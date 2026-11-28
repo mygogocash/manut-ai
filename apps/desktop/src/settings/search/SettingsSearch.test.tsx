@@ -155,6 +155,15 @@ describe("the banner", () => {
     expect(html).toContain('role="status"');
   });
 
+  it("has a Clear that forgets what was typed, which is all it does: the banner is a plain function, so its button can be pressed here", () => {
+    setSettingsQuery("font");
+    const banner = SearchBanner({ query: "font", total: 2 }) as ReactElement<{ children: ReactElement<{ onClick?: () => void; "data-testid"?: string }>[] }>;
+    const clear = banner.props.children.find((c) => c.props["data-testid"] === "settings-found-clear");
+    expect(clear?.props.onClick).toBeTypeOf("function");
+    clear!.props.onClick!();
+    expect(getSettingsQuery()).toBe("");
+  });
+
   it("shows Thai text as it was typed", () => {
     expect(words(renderToString(<SearchBanner query="ฟอนต์" total={0} />))).toBe("No setting matches “ฟอนต์” Clear");
   });
@@ -216,6 +225,7 @@ describe("Settings with a query typed", () => {
     expect(list.indexOf('role="search"')).toBeGreaterThan(-1);
     expect(list.indexOf('role="search"')).toBeLessThan(list.indexOf('data-testid="settings-nav-general"'));
     expect(list).not.toContain("st-count\">1<");
+    expect(list).not.toContain("aria-disabled");
     expect(body(draw("general"))).not.toContain("settings-found");
   });
 
@@ -225,6 +235,8 @@ describe("Settings with a query typed", () => {
     const html = draw("terminal");
     const list = nav(html);
     expect(list).toMatch(/aria-expanded="true"[^>]*data-testid="settings-hood"/);
+    // the hood's entry has nothing to open or shut while a search is on, and says so
+    expect(list).toMatch(/aria-disabled="true"[^>]*data-testid="settings-hood"/);
     expect(list).toMatch(/data-testid="settings-nav-terminal"[^>]*>.*?<span class="st-count">2<\/span>/);
     for (const p of [...EVERYDAY_PAGES, ...HOOD_PAGES].filter((p) => p.id !== "terminal")) expect(list, p.id).not.toContain(`settings-nav-${p.id}"`);
     // the team and the shop's people have no rows to find: they leave the list while a search is on

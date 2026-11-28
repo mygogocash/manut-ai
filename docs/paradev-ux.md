@@ -300,6 +300,18 @@ them on each page, shows only the matching rows with the words marked, and says 
 it. **Keep ours**: one column with Under the hood (`docs/design-audit.md`, finding 4), and the keys in General with the key
 sheet one press away.
 
+**Built (item 167i, `docs/decisions/167i-settings-search.md`).** A 40px field heads Settings' list (`src/settings/search/`), and ⌘F in
+Settings, which has no chat, goes to it with its words selected; Esc clears what is typed, and leaving Settings forgets it. While a
+query is typed the list keeps the pages that have a result, each with its count (the team and the shop's people leave it, and "Under
+the hood" opens for as long as a page of it has a result, without changing the state it is remembered in), the page opens on the
+first that has one, and only the rows that match are drawn, their words marked in the kit's amber; a banner over the page says "N
+results for “q”" with Clear, or that no setting matches, with no page drawn. A row is found by its name and its note, its group's
+heading ("keyboard" finds every key) and its page's name, in the language shown; a page's name, or a word only its notes say, finds
+the page whole. The index (`entries.ts`) lists the rows a page draws as it opens, by dictionary keys; the lists of the person's own
+things (agents, phones, workflows, servers) and a state's messages are not searched, and `coverage.test.tsx` draws every page and
+holds the index and the rows to each other. Where it differs from Paradev's: no keyword list, since a row says its own words;
+the banner goes up with the page and does not stick; and ⌘F is the field's only in Settings, as Paradev's settings have no such key.
+
 ### First run
 
 **Paradev.** A few screens, one choice each: the language, how the person runs agents (Chat or Terminal, with a sketch of

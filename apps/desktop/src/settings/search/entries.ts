@@ -9,7 +9,7 @@
 // a setting to search (a list of the person's own things, a state's message): it is hidden while a search is on.
 //
 // Only rows that a page draws as it opens belong here. A row that comes with a state (a switch turned on, a sign-in made, a file
-// read) would be counted and not shown, so it is left out; `entries.test.ts` holds this file to what the pages draw.
+// read) would be counted and not shown, so it is left out; `coverage.test.tsx` holds this file to what the pages draw.
 import type { Key } from "../../i18n";
 import { ACTION_WORDS, fixedKeys, membersKey } from "../../app/keyList";
 import { isMacHere, KEY_ACTIONS } from "../../app/keys";

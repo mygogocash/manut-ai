@@ -127,6 +127,13 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const whole = !!covered && found.whole.has(covered);
   const body = useRef<HTMLDivElement>(null);
   useTidy(body, found.active && !!covered && !whole);
+  // a search changes what the page is, so the page is looked at from its top: a column the person had scrolled would show the middle
+  // of the matches. A row no longer asks about a page once Settings is left (state.ts)
+  useEffect(() => {
+    // not returned: where a web view's scrollTo gives back a promise, an effect must return nothing but a clean-up
+    body.current?.scrollTo?.({ top: 0 });
+  }, [query]);
+  useEffect(() => () => scopeTo(null), []);
   const sought = useRef<string | null>(null);
   const was = useRef(marked);
   useEffect(() => {
@@ -134,7 +141,10 @@ export default function Settings({ page }: SlotProps["settings"]) {
     was.current = marked;
     if (!found.active || found.total === 0 || found.counts[marked]) return;
     // someone went to a page with no result on purpose (the palette, a link): the search gives way to where they went
-    if (moved && sought.current !== marked) return clearSettingsQuery();
+    if (moved && sought.current !== marked) {
+      clearSettingsQuery();
+      return;
+    }
     sought.current = found.pages[0]!;
     s.openSettings(found.pages[0]!);
     // `s` is the store's state, new at every change; the page and the results are what this follows
@@ -187,7 +197,10 @@ export default function Settings({ page }: SlotProps["settings"]) {
             className={`st-hood${!(found.active || hood) && inHood(current) ? " holds" : ""}`}
             aria-expanded={found.active || hood}
             aria-controls="st-hood-list"
-            onClick={toggleHood}
+            // while a search is on the list shows the pages that have a result, the hood's among them: there is nothing to open or
+            // shut, and a press must not change what the hood is remembered as for the next visit
+            aria-disabled={found.active || undefined}
+            onClick={found.active ? undefined : toggleHood}
             data-testid="settings-hood"
           >
             <NavIcon name={LIST_ICON.hood} />

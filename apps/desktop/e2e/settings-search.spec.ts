@@ -80,7 +80,6 @@ test("⌘F in Settings goes to the field with its words selected; in a chat it o
   await expect(field(page)).toBeFocused();
   expect(await field(page).evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 4]);
   // from another field of Settings the key comes to it too
-  await page.getByTestId("settings-hood").click();
   await page.getByTestId("settings-nav-terminal").click();
   await page.locator(".tm-font").first().focus();
   await page.keyboard.press(`${mod}+f`);
@@ -250,6 +249,12 @@ test("searching changes no setting and no kept state: the hood stays as it was l
   const before = await kept();
   await field(page).fill("font");
   await expect(page.getByTestId("settings-hood")).toHaveAttribute("aria-expanded", "true");
+  // pressing the hood's entry while a search is on (it says it is not to be pressed) opens and shuts nothing, and keeps nothing for
+  // the next visit
+  await expect(page.getByTestId("settings-hood")).toHaveAttribute("aria-disabled", "true");
+  await page.getByTestId("settings-hood").click({ force: true });
+  await expect(page.getByTestId("settings-hood")).toHaveAttribute("aria-expanded", "true");
+  expect(await page.evaluate(() => localStorage.getItem("manut.settings.hood"))).toBeNull();
   await field(page).fill("keyboard");
   await field(page).fill("zzz");
   await page.getByTestId("settings-found-clear").click();
@@ -262,12 +267,22 @@ test("searching changes no setting and no kept state: the hood stays as it was l
   await expect(page.getByTestId("settings-hood")).toHaveAttribute("aria-expanded", "true");
 });
 
+test("a search shows the page from its top, however far the person had scrolled", async ({ page }) => {
+  await open(page);
+  await settings(page);
+  await body(page).evaluate((el) => (el.scrollTop = 900));
+  expect(await body(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(300);
+  await field(page).fill("keyboard");
+  await expect(found(page)).toBeVisible();
+  await expect.poll(() => body(page).evaluate((el) => el.scrollTop)).toBe(0);
+});
+
 test("a page opened from the palette while a search is typed is where the person goes: the search gives way", async ({ page }) => {
   const mod = await open(page, { hood: "open" });
   await settings(page);
   await field(page).fill("font");
   await expect(page.getByTestId("settings-page-terminal")).toBeVisible();
-  await page.keyboard.press("Escape");
+  // (Esc would clear the field, so the key goes to the palette from the field itself)
   await page.keyboard.press(`${mod}+k`);
   await expect(page.getByTestId("palette")).toBeVisible();
   await page.getByTestId("palette-input").fill("Computer");
