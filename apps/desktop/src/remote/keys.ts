@@ -260,10 +260,14 @@ export interface PairedPhone {
   readonly pairedAt: number;
   readonly lastSeen: number | null;
   readonly grant: Grant;
+  /** The newest selection while its keychain write waits; it grants no authority until `grant` changes. */
+  readonly pendingGrant?: Grant;
 }
 
 interface Held {
   phone: PairedPhone;
+  levelVersion: number;
+  levelWrite: Promise<void>;
   /** Null while the switch is off: the shell gives no K then, and none is needed. */
   secret: CryptoKey | null;
   tokenHash: string;
@@ -271,7 +275,7 @@ interface Held {
 }
 
 /** What the page holds of the keychain item once read: the relay identity and each phone's K as keys script cannot read
- *  back, and the plain rest. Every change goes to the keychain first and is held only once the shell took it. */
+ *  back, and the plain rest. Widening waits for the keychain; narrowing and forgetting apply at once. */
 export class RemoteVault {
   readonly #keyring: Keyring;
   readonly #devices = new Map<string, Held>();
@@ -313,6 +317,8 @@ export class RemoteVault {
     }
     this.#devices.set(record.id, {
       phone: { id: record.id, name: record.name, pairedAt: record.pairedAt, lastSeen: record.lastSeen, grant },
+      levelVersion: 0,
+      levelWrite: Promise.resolve(),
       secret,
       tokenHash: record.tokenHash,
       passkey: { credentialId: fromBase64Url(record.credentialId), publicKey: fromBase64Url(record.publicKey), signCount: record.signCount },
@@ -358,16 +364,29 @@ export class RemoteVault {
 
   /** Sets what a phone may do from afar. A narrower level is held at once, before the keychain write is awaited, so the
    *  phone's next request already meets it, and it stays narrower here even if the keychain refused; a wider one is held
-   *  only once the keychain took it, as every other change is. */
+   *  only once the keychain took the newest intent. Per-phone writes run in order so an older write cannot finish after
+   *  the newest one; a completion superseded while it waited grants nothing (item 171). */
   async setLevel(id: string, grant: Grant): Promise<void> {
     const held = this.#devices.get(id);
     if (!held) throw new Error("not_found");
-    const narrows = within(grant, held.phone.grant);
-    if (narrows) held.phone = { ...held.phone, grant };
-    await this.#keyring.setLevel(id, grant);
-    // Held again by id: the phone may have been forgotten while the keychain wrote.
-    const now = this.#devices.get(id);
-    if (!narrows && now) now.phone = { ...now.phone, grant };
+    if (!isGrant(grant)) throw new Error("invalid");
+    const version = ++held.levelVersion;
+    held.phone = { ...held.phone, grant: within(grant, held.phone.grant) ? grant : held.phone.grant, pendingGrant: grant };
+    // A refused write must not block the next intent. Skip queued intents already replaced or unpaired.
+    const setting = held.levelWrite.catch(() => undefined).then(async () => {
+      if (this.#devices.get(id) !== held || held.levelVersion !== version) return;
+      await this.#keyring.setLevel(id, grant);
+      if (this.#devices.get(id) === held && held.levelVersion === version) held.phone = { ...held.phone, grant };
+    });
+    held.levelWrite = setting;
+    try {
+      await setting;
+    } finally {
+      if (this.#devices.get(id) === held && held.levelVersion === version) {
+        const { pendingGrant: _pending, ...phone } = held.phone;
+        held.phone = phone;
+      }
+    }
   }
 
   tokenHashes(): [string, string][] {

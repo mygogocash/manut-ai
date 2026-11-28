@@ -172,6 +172,39 @@ describe("Unpair", () => {
 });
 
 describe("a phone's level (item 108b)", () => {
+  it("publishes the newest selection while a stale Answer completion cannot authorize an open phone session", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const id = phone.deviceId!;
+    const session = await phone.connect();
+    await session.request({ t: "open", chat: "buddy" });
+    await h.remote.setLevel(id, "watch");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const persist = h.keyring.setLevel;
+    h.keyring.setLevel = async (deviceId, grant) => { await held; await persist(deviceId, grant); };
+    const shown: string[] = [];
+    const unsubscribe = h.remote.subscribe((s) => shown.push((s.phones[0]?.pendingGrant ?? s.phones[0]?.grant)!.level));
+    const widening = h.remote.setLevel(id, "answer");
+    await settle(1);
+    expect(shown.at(-1)).toBe("answer");
+    expect(h.remote.snapshot().phones[0]?.grant.level).toBe("watch");
+    const narrowing = h.remote.setLevel(id, "watch");
+    expect(shown.at(-1)).toBe("watch");
+    const allow = { t: "allow", chat: "buddy", ask: "req-1", revision: 1 };
+    expect(await session.request(allow)).toMatchObject({ t: "refused", reason: "level" });
+    release();
+    await Promise.all([widening, narrowing]);
+    expect(await session.request(allow)).toMatchObject({ t: "refused", reason: "level" });
+    expect(h.remote.snapshot().phones[0]).not.toHaveProperty("pendingGrant");
+    expect(h.remote.snapshot().phones[0]?.grant.level).toBe("watch");
+    expect(h.keyring.doc()?.devices[0]?.level).toBe("watch");
+    expect(h.remote.challenges.size).toBe(0);
+    expect(h.chats.done).toEqual([]);
+    unsubscribe();
+  });
+
   it("is Answer when paired, and a level set at this Mac applies to the phone's next request on its open session", async () => {
     const h = macHarness();
     await turnOn(h);

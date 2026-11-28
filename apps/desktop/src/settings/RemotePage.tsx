@@ -306,8 +306,10 @@ export function RemoteView(props: RemoteViewProps) {
         ) : (
           snapshot.phones.map((phone) => {
             const line = phone.lastSeen && phone.lastSeen !== phone.pairedAt ? t("rm.pairedSeen", { paired: when(phone.pairedAt), seen: when(phone.lastSeen) }) : t("rm.pairedAt", { paired: when(phone.pairedAt) });
+            // Show the newest intent while the vault keeps authority narrow until its write succeeds.
+            const grant = phone.pendingGrant ?? phone.grant;
             // Watch and Answer, and the phone's own level beside them when its record holds one not offered here.
-            const levels = OFFERED_LEVELS.includes(phone.grant.level) ? OFFERED_LEVELS : [...OFFERED_LEVELS, phone.grant.level];
+            const levels = OFFERED_LEVELS.includes(grant.level) ? OFFERED_LEVELS : [...OFFERED_LEVELS, grant.level];
             return (
               <Row
                 key={phone.id}
@@ -318,7 +320,7 @@ export function RemoteView(props: RemoteViewProps) {
                 <span className="st-pair">
                   <Modes
                     label={t("rm.level", { name: phone.name })}
-                    value={phone.grant.level}
+                    value={grant.level}
                     options={levels.map((level) => ({ value: level, label: t(LEVEL_WORDS[level]) }))}
                     onChange={(level) => props.onLevel?.(phone.id, level as Level)}
                     testId="remote-level"
