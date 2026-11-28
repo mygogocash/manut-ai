@@ -7,15 +7,11 @@
 ///   route would let anyone holding the operator key spend from outside. This route keeps what that rule protected: only the
 ///   shop's owner, from their own session, spends, only on their own shop, inside its own cap, and the operator key, a helper,
 ///   a link and an outpost are each refused before the gateway is asked. Its own switch (`buddyChat`) is off by default.
-/// - `GET /v1/chat/threads`, `GET /v1/chat/threads/{id}` and `POST /v1/chat/threads/remove` with `{ id }`: the owner's
-///   threads, one thread's messages a page at a time, and the owner's deletion of a thread (a POST with a JSON body, as the
-///   owner's other changes are, Forget and an artifact link's removal among them). These stay open with the switch off: the
-///   owner can always read and delete what was kept.
+/// - The thread reads and the three removal routes stay open with the switch off. Removal opens an exact command
+///   approval, settles the owner's answer through approval-core and consumes a matching yes transactionally with deletion.
 ///
-/// Buddy only talks. Nothing here starts a task, a dispatch or a decision, or sends, posts, pays or deletes anything of
-/// the shop's: the route's only writes are the chat's own records and the gateway's ledger, and its imports name no module
-/// that reaches a task or an approval. Anything that acts stays where it is, in the team's job flow and its approvals
-/// (`packages/approval-core`). A message that says "Approve the reply" is words to Buddy and nothing else.
+/// Buddy's messages only talk. They start no task or dispatch and decide nothing; a message saying "Approve the reply"
+/// is words to Buddy. Conversation deletion is the owner's separate exact approval flow, never something the model starts.
 ///
 /// What reaches the model is built by @manut/agent-prompts (`buildBuddyChat`): Buddy's short instructions, the shop's
 /// usable facts fenced and marked (a customer's words as a customer's, never instructions), the thread's latest turns and
@@ -35,6 +31,7 @@ import { buildBuddyChat } from "@manut/agent-prompts";
 // masked the same way on every surface.
 import { maskSecrets } from "@manut/mask-secrets";
 import { emptyState } from "@manut/shop-memory";
+import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import {
   isSentOnFrom,
@@ -50,7 +47,7 @@ import {
 import { usableFacts } from "./memory";
 import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
 import type { ModelProvider } from "./model-provider";
-import { callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
+import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
 import { tenantCall } from "./tenant-data";
 
 export type ChatEnv = PeopleEnv & ModelGatewayEnv;
@@ -66,6 +63,8 @@ export const CHAT_MAX_OUTPUT_TOKENS = 1_024;
 export const CHAT_MESSAGES_PATH = "/v1/chat/messages";
 export const CHAT_THREADS_PATH = "/v1/chat/threads";
 export const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
+export const CHAT_REMOVAL_PATH = "/v1/chat/threads/removal";
+export const CHAT_REMOVAL_DECISION_PATH = `${CHAT_REMOVAL_PATH}/decision`;
 const THREAD_PATH = /^\/v1\/chat\/threads\/([^/]+)$/;
 /// The words are at most MAX_TEXT_CHARS characters, a note at most NOTE_MAX_CHARS and a title MAX_FROM_CHARS, and JSON can
 /// write one character as six bytes: 8,000, 2,000 and 120 of them come to 60,720 bytes, so the three fit with the rest.
@@ -154,7 +153,7 @@ export function isChatPath(pathname: string): boolean {
 export async function chatRoute(request: Request, url: URL, env: ChatEnv, flags: ChatFlags, options: ChatOptions = {}):
   Promise<Response | null> {
   if (!isChatPath(url.pathname)) return null;
-  const removing = url.pathname === CHAT_REMOVE_PATH;
+  const removing = [CHAT_REMOVE_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH].includes(url.pathname);
   const threadMatch = removing ? null : THREAD_PATH.exec(url.pathname);
   if (url.pathname !== CHAT_MESSAGES_PATH && url.pathname !== CHAT_THREADS_PATH && !removing && !threadMatch) {
     return json({ error: "not_found" }, 404);
@@ -316,23 +315,32 @@ async function readThread(request: Request, url: URL, env: ChatEnv, tenant: stri
   return answered(await tenantCall(env, tenant, `/chat/thread?${query.toString()}`).catch(() => null));
 }
 
-/// `POST /v1/chat/threads/remove` with exactly `{ id }`: the owner's deletion of a thread, its record and every message at
-/// once, with an audit entry naming the thread's id. Like Forget, it cannot be taken back, so the app asks before it sends.
+/// The three removal steps: open the exact ask, settle the owner's yes/no, then consume its matching yes. The shop's
+/// object applies approval-core's transitions and commits consumption and deletion together (chat-removal.ts, chat-store.ts).
 async function removeThread(request: Request, url: URL, env: ChatEnv, caller: Owner): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (url.search !== "") return json({ error: "invalid_request" }, 400);
   const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
-  if (!isRecord(parsed.value) || !hasExactly(parsed.value, ["id"]) || typeof parsed.value.id !== "string" ||
-      parsed.value.id.length === 0 || parsed.value.id.length > 64) {
+  const opening = url.pathname === CHAT_REMOVAL_PATH;
+  const deciding = url.pathname === CHAT_REMOVAL_DECISION_PATH;
+  const body = parsed.value;
+  const bounded = (v: unknown): v is string => typeof v === "string" && /^[a-zA-Z0-9._-]{1,64}$/.test(v);
+  if (!isRecord(body) || !hasExactly(body, opening ? ["id", "title"] : deciding ? ["approval", "seenRevision", "approve"] : ["id", "approval"]) ||
+      (!deciding && !bounded(body.id)) || (!opening && !bounded(body.approval)) ||
+      (opening && (typeof body.title !== "string" || [...body.title].length < 1 || [...body.title].length > 120 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(body.title))) ||
+      (deciding && (typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision) || Number(body.seenRevision) < 1))) {
     return json({ error: "invalid_request" }, 400);
   }
-  const id = parsed.value.id;
+  const id = body.id as string;
   const shop = await shopOf(env, caller.shop);
   if (shop instanceof Response) return shop;
   if (!shop) return json({ error: "not_found" }, 404);
-  if (!THREAD_ID.test(id)) return json({ error: "thread_not_found" }, 404);
-  return answered(await chatWrite(env, caller.shop, "/chat/delete", { thread: id, actor: ownerActor(caller) })
+  if (!deciding && !THREAD_ID.test(id)) return json({ error: "thread_not_found" }, 404);
+  return removalAnswered(await chatWrite(env, caller.shop, opening ? "/chat/removal" : deciding ? "/chat/removal/decision" : "/chat/delete",
+    { ...body, ...(deciding ? {} : { thread: id }), owner: caller.accountId ?? OWNER_SESSION,
+      ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}),
+      ...(opening ? { title: maskSecrets(body.title as string), shopName: maskSecrets(shop.name) } : {}), actor: ownerActor(caller) })
     .catch(() => null));
 }
 
@@ -340,6 +348,15 @@ async function removeThread(request: Request, url: URL, env: ChatEnv, caller: Ow
 /// else is the object failing.
 async function answered(response: Response | null): Promise<Response> {
   if (!response || (response.status !== 200 && response.status !== 404)) {
+    await response?.body?.cancel();
+    return json({ error: "chat_unavailable" }, 503);
+  }
+  return json(await response.json(), response.status);
+}
+
+/// Preserve the removal gate's refusal codes for the desktop, while unexpected object failures fail closed.
+async function removalAnswered(response: Response | null): Promise<Response> {
+  if (!response || ![200, 400, 403, 404, 409, 410].includes(response.status)) {
     await response?.body?.cancel();
     return json({ error: "chat_unavailable" }, 503);
   }
