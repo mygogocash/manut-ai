@@ -82,6 +82,50 @@ test("sits under Kit's panel, before the terminals", async ({ page }) => {
   expect(terms!.y).toBeGreaterThan(run!.y + run!.height - 1);
 });
 
+test("shows CPU and memory for the app, terminal, lane, preview and command in the existing panel", async ({ page }, info) => {
+  const command = row({ session: terminal.pty });
+  const resource = (kind: string, session: number, pid: number, memoryBytes: number, cpuPercent: number | null) => ({
+    kind, session, pid, folder: ROOT, started: command.started, usage: { memoryBytes, cpuPercent },
+  });
+  await seed(page, [command]);
+  await page.evaluate((snapshot) => (window as any).__manutMockResources.set(snapshot), {
+    app: { memoryBytes: 256_000_000, cpuPercent: 5 },
+    sessions: [resource("pty", terminal.pty, 101, 128_000_000, 25), resource("chat", 99, 102, 512_000_000, 75), resource("preview", 99, 103, 64_000_000, null)],
+    commands: [resource("pty", terminal.pty, 4242, 96_000_000, 12.5)],
+  });
+  const app = page.getByTestId("running-app-resources");
+  await expect(app).toContainText("Manut AI");
+  await expect(app).toContainText("CPU 5.0% · Memory 256.0 MB");
+  const sessions = page.getByTestId("running-session-resources");
+  await expect(sessions).toHaveCount(3);
+  await expect(sessions.nth(0)).toContainText("Terminal");
+  await expect(sessions.nth(0)).toContainText("Shell");
+  await expect(sessions.nth(0)).toContainText("CPU 25.0% · Memory 128.0 MB");
+  await expect(sessions.nth(1)).toContainText("Lane");
+  await expect(sessions.nth(1)).toContainText("CPU 75.0% · Memory 512.0 MB");
+  await expect(sessions.nth(2)).toContainText("Preview");
+  await expect(sessions.nth(2)).toContainText("CPU Measuring · Memory 64.0 MB");
+  await expect(page.getByTestId("running-command-resources")).toHaveText("CPU 12.5% · Memory 96.0 MB");
+  await page.getByTestId("running-panel").screenshot({ path: info.outputPath("154-machine-resources.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 800, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByTestId("running-panel").screenshot({ path: info.outputPath("154-machine-resources-narrow.png"), animations: "disabled" });
+});
+
+test("reads resources every two seconds on Code and stops as soon as that page is left", async ({ page }) => {
+  const count = () => page.evaluate(() => (window as any).__manutMockResources.calls.length as number);
+  await expect.poll(count).toBeGreaterThan(0);
+  const before = await count();
+  await expect.poll(count, { timeout: 5_000 }).toBeGreaterThan(before);
+  await page.getByTestId("menu-home").click();
+  await expect(page.getByTestId("running-panel")).toHaveCount(0);
+  const hidden = await count();
+  await page.waitForTimeout(2_200);
+  expect(await count()).toBe(hidden);
+  await openCode(page);
+  await expect.poll(count).toBeGreaterThan(hidden);
+});
+
 test("a command that would not stop says so, and Stop can be pressed again", async ({ page }) => {
   await seed(page, [row()]);
   await page.evaluate(() => ((window as any).__manutMockRunning.stopMode = "refuse"));

@@ -190,6 +190,15 @@ each page; a leaf that asks whether it is shown), `SettingsSidebar` (the field a
 results for what, with a way to clear) and `HighlightText` (the longest word first, so a word that begins another leaves no end
 unmarked), all at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`; no file of Paradev's was lifted for it.
 
+Item 154 (machine resources in What keeps running) ports
+[`packages/macos-process-metrics/src/addon.cc`](https://github.com/paradevai/paradev/blob/e21ae8734c81033fd9bba2458f4d50fe6d60bc13/packages/macos-process-metrics/src/addon.cc)
+at `e21ae8734c81033fd9bba2458f4d50fe6d60bc13` into `apps/desktop/src-tauri/src/running.rs`:
+`proc_pid_rusage(RUSAGE_INFO_V4)` and `ri_phys_footprint`, the memory Activity Monitor shows. MIT, Copyright (c) 2025-2026
+Superset Inc.; the full MIT notice is in `apps/desktop/THIRD_PARTY_NOTICES.md`. Its
+`apps/desktop/src/main/lib/resource-metrics/` was read for grouping a session's process tree, then written anew over Manut AI's
+existing owned-session walk, with start-time checks and two-read CPU. The temporary upstream clone was inspected only;
+no upstream addon, package or script was installed or run.
+
 Libraries added for one feature are named here too: `qrcode` 1.5.4 (MIT, soldair/node-qrcode), already the web app's,
 pinned in the desktop for the pairing code's QR image (`apps/desktop/src/remote/QrCode.tsx`, lifted from
 `apps/web/src/ops/QrCode.tsx`); only its `create` is used, which returns the modules and reaches no network; `objc2-speech`, `objc2-avf-audio` and `objc2-av-foundation`

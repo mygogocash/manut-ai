@@ -551,6 +551,14 @@ async fn running_list(shell: State<'_, Shell>) -> Result<Vec<running::Row>, Stri
     tauri::async_runtime::spawn_blocking(move || running::list(&roots)).await.map_err(|e| e.to_string())?
 }
 
+/// An on-demand reading only. The shell chooses its own session roots; the page cannot supply a pid to inspect.
+#[tauri::command]
+async fn running_resources(shell: State<'_, Shell>, meter: State<'_, Arc<std::sync::Mutex<running::ResourceMeter>>>, reset: bool) -> Result<running::ResourceSnapshot, String> {
+    let roots = running::roots_of(&shell.sessions, &shell.chats, &shell.previews);
+    let meter = meter.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || meter.lock().map_err(|_| "resource meter is locked".to_string())?.read(&roots, reset)).await.map_err(|e| e.to_string())?
+}
+
 /// Stop one command of those and everything it started: `stopping` once each is told to end (what still runs a few
 /// seconds later is killed), `gone` when it is not there to stop. The page names the command by its session, its process
 /// id and when it started, never by words; the shell finds it under that session again, so nothing else can be reached.
@@ -1942,6 +1950,7 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let keys: Box<dyn computer::snap::Hotkeys> = Box::new(computer::snap::Nowhere);
             app.manage(computer::snap::Snap::start(user_home().ok(), keys, cfg!(target_os = "macos") && !app_store::APP_STORE));
+            app.manage(Arc::new(std::sync::Mutex::new(running::ResourceMeter::default())));
             app.manage(Shell {
                 logins: accounts::Logins::new(),
                 sessions: Sessions::new(),
@@ -2105,6 +2114,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         conversation_state,
         codex_conversation,
         running_list,
+        running_resources,
         running_stop,
         preview_read,
         preview_start,
