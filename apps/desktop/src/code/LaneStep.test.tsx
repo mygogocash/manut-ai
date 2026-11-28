@@ -8,6 +8,7 @@ import { LANGS, setLang, t } from "../i18n";
 import type { LanePull } from "../tasks/pulls";
 import { resetPulls } from "../tasks/pulls";
 import type { LaneStatus } from "./lane";
+import { HEAD_TAGGED, laneMarkOf } from "./laneMark";
 import { LaneHeadTagsView, LaneStepView, nextStep, pressStep, requestWords, type NextStep, type NextStepInput } from "./LaneStep";
 import { MockHost, type MockGlobals } from "../sessions/host";
 import { ReviewFlow, type FlowHost } from "./Review";
@@ -295,6 +296,14 @@ describe("the header's tags", () => {
     // what the state means, as the row's line says it, is the tag's tooltip
     expect(html).toContain(`title="${t("lane.line.checkedN", { n: 14 })}"`);
     expect(renderToString(<LaneHeadTagsView branch={own} status="tests_failed" line={null} />)).toMatch(/class="tag err"[^>]*>Tests failed</);
+  });
+
+  it("are the lane's one mark in the header (item 167b): the same tone and words as the band's tag and the menu's dot, for every state it says", () => {
+    for (const status of HEAD_TAGGED) {
+      const mark = laneMarkOf(status);
+      const html = renderToString(<LaneHeadTagsView branch={own} status={status} line={null} />);
+      expect(html, status).toMatch(new RegExp(`class="tag${mark.tone ? ` ${mark.tone}` : ""}"[^>]*data-testid="lane-head-state"[^>]*data-status="${status}"[^>]*data-tone="${mark.tone || "plain"}"[^>]*>${t(mark.words)}<`));
+    }
   });
 
   it("leave Working, Needs you and an ending to the header's own words", () => {

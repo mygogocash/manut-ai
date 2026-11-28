@@ -26,7 +26,8 @@ import { checksWord, reviewWord } from "../tasks/board";
 import { useLanePulls, type LanePull } from "../tasks/pulls";
 import { showBoardPull } from "../tasks/state";
 import type { Say } from "./command";
-import { laneTag, type LaneStatus } from "./lane";
+import type { LaneStatus } from "./lane";
+import { HEAD_TAGGED, laneMarkOf } from "./laneMark";
 import { branchTitle, laneRowOf, type LaneBranchTag } from "./Lanes";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { flowProps, ReviewView, useReviewFlow, type ReviewFlow } from "./Review";
@@ -195,14 +196,15 @@ export interface LaneHeadTagsViewProps {
 }
 
 /** The lane's states a tag in the header says. The header's own words already say Working, Needs you and an ending, so the tag says
- *  what the lane's work showed once a turn is over: its tests, or that it was reverted. */
-const TAGGED: readonly LaneStatus[] = ["checked", "tests_failed", "unconfirmed", "not_run", "reverted"];
+ *  what the lane's work showed once a turn is over: its tests, or that it was reverted. It is the lane's one mark in the header
+ *  (item 167b, code/laneMark.ts, which lists the states), the same tone and words as the band's tag and the menu's dot. */
+const TAGGED = HEAD_TAGGED;
 
 /** The board's two tags in the header: the lane's branch in mono, and its state. */
 export function LaneHeadTagsView({ branch, status, line }: LaneHeadTagsViewProps) {
   const tagged = TAGGED.includes(status);
   if (!branch && !tagged) return null;
-  const tag = laneTag(status);
+  const tag = laneMarkOf(status);
   return (
     <span className="ss-head-lane" data-testid="lane-head">
       {branch && (
@@ -211,8 +213,8 @@ export function LaneHeadTagsView({ branch, status, line }: LaneHeadTagsViewProps
         </span>
       )}
       {tagged && (
-        <span className={`tag ${tag.tone}`.trim()} title={line ? t(line.key, line.vars) : undefined} data-testid="lane-head-state" data-status={status}>
-          {t(tag.key)}
+        <span className={`tag ${tag.tone}`.trim()} title={line ? t(line.key, line.vars) : undefined} data-testid="lane-head-state" data-status={status} data-tone={tag.tone || "plain"}>
+          {t(tag.words)}
         </span>
       )}
     </span>

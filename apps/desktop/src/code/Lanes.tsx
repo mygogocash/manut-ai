@@ -5,6 +5,10 @@
 // `LanesView` takes the rows and the time as props and reads only the row marks (sidebar/rows.ts, item 76: pinned on top, settled below,
 // snoozed and archived put away behind one line), so a test can draw it; `useLaneRows` reads the stores.
 //
+// A row's state is one mark (item 167b, laneMark.ts): the kit's tag here, where there is room for its words, and the kit's status dot in
+// the side menu, the palette and the open lane's header, all from the same `LaneMark`. A lane whose turn ended while its chat was off
+// screen has its title in weight 600 and its line saying when it finished, until the person opens it.
+//
 // The canvas's New lane is the band's quiet link (item 68). It is not a second way to start a lane: it opens the + menu on its
 // Chat with Kit choice, with the folder chip on this project, so which agent and which folder are chosen where they always
 // were. The band shows with that link while the project has no lane, since a person with none has the most need of it.
@@ -28,7 +32,8 @@ import { getSessions, useSessions, type AgentLive } from "../sessions/sessions";
 import type { SessionsState } from "../sessions/sessionTypes";
 import { pickTitle } from "../sessions/titles";
 import { askText, getStore, selectAsks, useStore, type AppState } from "../state/store";
-import { failedNames, laneLine, laneStatus, laneTag, testState, type LaneRecord, type LaneStatus } from "./lane";
+import { failedNames, laneFactsOf, laneLine, laneStatus, testState, type LaneRecord, type LaneStatus } from "./lane";
+import { finishedWords, laneMarkOf } from "./laneMark";
 import { isLaneChat, laneOf, useLanesVersion } from "./laneStore";
 import type { Say } from "./command";
 import { useLanePulls, usePullsVersion, type LanePull } from "../tasks/pulls";
@@ -90,6 +95,12 @@ export interface LaneRow {
   /** The lane is Reverted by a rewind that put the files back, and the shell still keeps the files from before it: the row
    *  offers Bring it back. */
   canBringBack: boolean;
+  /** The lane's last turn ended while its chat was off screen and the person has not opened it since (item 167b): its title is weight
+   *  600 and its line says when it finished. The sessions store's `unseen` mark, shown only over the states a higher one does not
+   *  cover (laneMark.ts). */
+  notLooked: boolean;
+  /** When that last turn ended (ms); set only with `notLooked`, and none when the lane never learned of an end. */
+  finishedAt?: number;
   /** The job (Ask several agents, item 102a) whose one message started the lane; the band groups a job's lanes under one row. */
   job?: string;
   /** When the lane was started (ms): the order of a job's lanes under its row. */
@@ -115,6 +126,8 @@ export interface LaneRowInput {
   canBringBack?: boolean;
   /** When the last message either way was in its chat (ms); none: it has none yet. */
   lastMessage?: number;
+  /** The sessions store says its last turn ended while the person was not looking and they have not opened the lane since. */
+  unseen?: boolean;
 }
 
 /** The branch a lane works on and the branch it was made from (`lane.base`), while its folder is on that branch: what the lane's
@@ -135,8 +148,11 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
   if (own) branch = now && now !== own.name ? { name: now, kind: "moved", base: own.base, lane: own.name } : { name: own.name, kind: "own", base: own.base, ...(own.dir ? { dir: own.dir } : {}) };
   else if (now) branch = { name: now, kind: "folder" };
 
-  const ended = rec.status === "failed" || (rec.status === "exited" && !!rec.error);
-  const status = laneStatus({ ended, working: !!turn, asks: i.asks.length, reverted: lane.revertedAt !== undefined, test: testState(lane) });
+  const status = laneStatus(laneFactsOf(rec, lane, !!turn, i.asks.length));
+  const notLooked = laneMarkOf(status, i.unseen === true).notLooked;
+  const lastAt = rec.startedAt !== undefined || i.lastMessage !== undefined ? Math.max(rec.startedAt ?? 0, i.lastMessage ?? 0) : undefined;
+  // when the turn ended, as the lane saw it; else the last message's time, which an end the lane never saw (a program that ended) is near
+  const finishedAt = lane.endedAt ?? lastAt;
   const error = rec.error ?? "";
   // when the turn was rewound, or its files brought back
   const at = lane.revertedAt ?? lane.backAt;
@@ -160,17 +176,20 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     error,
     // only a rewind that put the files back has files to bring back: the agent's own rewind of the last message left them
     canBringBack: status === "reverted" && lane.revertedFiles === true && i.canBringBack === true,
+    notLooked,
+    ...(notLooked && finishedAt !== undefined ? { finishedAt } : {}),
     ...(rec.job ? { job: rec.job } : {}),
     ...(rec.helperOf ? { helper: { lead: rec.helperOf.lead, n: rec.helperOf.index + 1, leadTitle: i.leadTitle ?? "" } } : {}),
     ...(rec.startedAt !== undefined ? { startedAt: rec.startedAt } : {}),
-    ...(rec.startedAt !== undefined || i.lastMessage !== undefined ? { lastAt: Math.max(rec.startedAt ?? 0, i.lastMessage ?? 0) } : {}),
+    ...(lastAt !== undefined ? { lastAt } : {}),
   };
 }
 
 /** What the lanes are read from: the sessions, the app's chats and asks, the sessions whose last rewind's files the shell still
  *  keeps (the turn book's `backs`), and each session's chat. */
 export interface LaneStores {
-  ss: Pick<SessionsState, "list" | "agents" | "live">;
+  /** `unseen`: what each session did while the person looked elsewhere (sessions.ts), whose "end" is a lane not looked at. */
+  ss: Pick<SessionsState, "list" | "agents" | "live"> & Partial<Pick<SessionsState, "unseen">>;
   app: AppState;
   backs: Readonly<Record<string, unknown>>;
   chatKey: (id: string) => string | null;
@@ -220,6 +239,7 @@ export function laneRowsFrom({ ss, app, backs, chatKey }: LaneStores, keep: (rec
         canBringBack: backs[rec.id] !== undefined,
         // seconds, as a message's time is kept
         lastMessage: (app.chats[key]?.messages ?? []).reduce((m, x) => Math.max(m, x.ts * 1000), 0) || undefined,
+        unseen: ss.unseen?.[rec.id] === "end",
       }),
     ];
   });
@@ -393,18 +413,18 @@ function JobItem({ group, now, open, onToggle, onView, lane }: { group: JobGroup
           <span className="l1">{t("several.jobRow", { n: group.lanes.length, title: group.title })}</span>
           <span className="mut who job-who">
             {group.lanes.map((l) => {
-              const tag = laneTag(l.status);
+              const mark = laneMarkOf(l.status);
               return (
                 <span key={l.id} className="job-one" data-testid={`lane-job-agent-${l.id}`} data-status={l.status}>
                   {l.agentId && <AgentMark agent={l.agentId} size={16} />}
-                  <span className={`tag ${tag.tone}`.trim()}>
+                  <span className={`tag ${mark.tone}`.trim()}>
                     {l.status === "working" ? (
                       <>
-                        {l.testing ? t("lane.testing") : l.step || t(tag.key)}
+                        {l.testing ? t("lane.testing") : l.step || t(mark.words)}
                         {l.since !== null && <span className="when">{elapsed(now - l.since)}</span>}
                       </>
                     ) : (
-                      t(tag.key)
+                      t(mark.words)
                     )}
                   </span>
                 </span>
@@ -436,8 +456,11 @@ export function branchTitle(b: LaneBranchTag): string {
 }
 
 function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, mark }: { row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; place: RowPlace; mark: RowMark | undefined } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
-  const tag = laneTag(row.status);
+  // one mark a lane (laneMark.ts): the tag is the kit's, with the state's words and its tone, and only the working one moves
+  const lm = laneMarkOf(row.status, row.notLooked);
   const line = row.status === "failed" ? row.error : row.line ? t(row.line.key, row.line.vars) : "";
+  // a lane whose turn ended while the person was elsewhere says when, in front of what its state says
+  const finished = finishedWords(row.notLooked, row.finishedAt, now);
   return (
     <div
       className={`lane${place === "settled" ? " settled" : ""}${row.helper ? " lane-helper" : ""}`}
@@ -445,6 +468,7 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
       data-row-key={laneKey(row)}
       data-status={row.status}
       data-place={place}
+      data-not-looked={row.notLooked || undefined}
       {...(row.helper ? { "data-helper-of": row.helper.lead } : {})}
     >
       {/* dragged onto an open chat's box, the lane brings its context (item 97) */}
@@ -454,7 +478,9 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
             ◆
           </span>
         )}
-        <span className="grow l1">{row.title}</span>
+        <span className={`grow l1${row.notLooked ? " unread" : ""}`} data-testid="lane-title">
+          {row.title}
+        </span>
         <span className="mut who">
           {row.agentId && <AgentMark agent={row.agentId} size={16} />}
           {t("lane.who", { agent: row.agent })}
@@ -464,14 +490,14 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
             {row.branch.name}
           </span>
         )}
-        <span className={`tag ${tag.tone}`.trim()} data-testid="lane-state">
+        <span className={`tag ${lm.tone}`.trim()} data-testid="lane-state" data-tone={lm.tone || "plain"}>
           {row.status === "working" ? (
             <>
-              {row.testing ? t("lane.testing") : row.step || t(tag.key)}
+              {row.testing ? t("lane.testing") : row.step || t(lm.words)}
               {row.since !== null && <span className="when">{elapsed(now - row.since)}</span>}
             </>
           ) : (
-            t(tag.key)
+            t(lm.words)
           )}
         </span>
       </button>
@@ -492,8 +518,10 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
           {settledWhy(mark)}
         </p>
       )}
-      {line && (
+      {(line || finished) && (
         <p className="mut lline" data-testid="lane-line">
+          {finished && <span data-testid="lane-finished">{finished}</span>}
+          {finished && line && " "}
           {line}
           {row.status === "needs_you" && (
             <>

@@ -20,11 +20,13 @@ export type SlotName =
   | "addBot"
   | "routineLine";
 
-/** Timeline: the one activity line of a turn. `live` = this is the running turn (`chat.turn`). */
+/** Timeline: the one activity line of a turn. `live` = this is the running turn (`chat.turn`). `waiting` = that turn waits on a card of
+ *  its own (item 167b): nothing is being worked on, so the line has no spinner and no shimmer. */
 export interface ActivitySlotProps {
   bot: string;
   item: ActivityItem;
   live: boolean;
+  waiting?: boolean;
 }
 /** Timeline: an approval or clarify request (switch on `item.kind`). */
 export interface CardsSlotProps {
