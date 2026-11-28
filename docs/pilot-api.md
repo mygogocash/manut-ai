@@ -2786,6 +2786,12 @@ log under the operator's Access identity, naming the link by its id, never the a
   answers how many sessions it ended. From then on the account cannot delete the shop, not even by finishing an account
   deletion that stopped before the unlink (`not_owner_now`, "Deleting your own account", below). 404 `not_linked` when no account is linked; 400 `invalid_request` for a body that
   is not exactly `{ tenant }`.
+- **Unlinking an owner who is deleting the shop** (item 169). While the account's own deletion of the shop holds its
+  claim ("A transfer in the middle of it", below), the unlink first withdraws the owner confirmation that claim names, in
+  AuthObject through approval-core, so it can no longer be decided in that account's name; then the shop's record clears
+  the claim in the unlink's own write. If the owner already said yes, nothing is unlinked: 409 `shop_deleting`, and the
+  same deletion finishes the shop. A withdrawal that cannot be written, or a newer claim landing meanwhile, unlinks
+  nothing: 503 `shops_unavailable`, and pressing again goes on from there.
 - **People.** `GET /v1/admin/people` shows the link as `owner.account`, or `null`:
 
 ```ts
@@ -2819,7 +2825,7 @@ on 26 Nov 2026). The app's page is Settings › General › Delete account (`doc
 | 400 | `{ error: "invalid_request" }` | The body is not exactly `{ owned }` with each entry exactly `{ shop, name }`: an account, a role, a tenant or anything else is refused, not dropped |
 | 409 | `{ error: "owned_changed", owned: [{ id, name }] }` | `owned` is not exactly the shops the account owns now; `owned` in the answer is the list as it is. Nothing is deleted |
 | 409 | `{ error: "name_mismatch", shop }` | A name is not the shop's (outer spaces and how an accent was typed do not count, as for the operator's `confirmName`). Nothing is deleted |
-| 409 | `{ error: "not_owner_now", shop }` | A shop a stopped deletion still covers is not the account's now: an operator unlinked the account from it, or linked another, after the stop (item 140). That shop is left as it is: no confirmation is opened or decided for it, nothing goes to its log and nothing is wiped. The shops the account no longer owns are taken first, so nothing it owns now has been touched either. The record stops covering the shop, so the same request sent again is answered `owned_changed` with the list as it now is |
+| 409 | `{ error: "not_owner_now", shop }` | A shop a stopped deletion still covers is not the account's now: an operator unlinked the account from it, or linked another, after the stop (item 140), or in the moment before the deletion claimed it (item 169). That shop is left as it is: no confirmation is opened or decided for it, nothing goes to its log and nothing is wiped. The shops the account no longer owns are taken first, so nothing it owns now has been touched either. The record stops covering the shop, so the same request sent again is answered `owned_changed` with the list as it now is |
 | 409 | `{ error: "deletion_running" }` | Another request for the same account is running (a lease of 5 minutes). Nothing more is done |
 | 503 | `{ error: "account_unavailable" }`, `{ error: "audit_unavailable" }` | The person's shops, or the record of the deletion, could not be read or written. Nothing is deleted |
 | 500 | `{ error: "deletion_incomplete", step, failed }` | It stopped part way: `step` is `shops`, `helping` or `account`, `failed` what stopped it. The record is kept, and the same request finishes the same deletion |
@@ -2840,12 +2846,14 @@ on 26 Nov 2026). The app's page is Settings › General › Delete account (`doc
   operator's request and the owner's link use ("Export and deletion", above): one owner confirmation opened (or the one
   already waiting answered) and decided in AuthObject by approval-core as `owner`, `decidedBy` the linked account's id,
   before anything is wiped; then the tenant deletion, and the record completed. All of it only while the shop's people
-  record links that very account (`ownerDeletesShop` in `pilot.ts` reads it first; "A shop that is not theirs now", below). The shop's deletion record has
+  record links that very account (`ownerDeletesShop` in `pilot.ts` reads it first; "A shop that is not theirs now", below),
+  and only once the account has claimed the shop in that same record for the confirmation it decides ("A transfer in the
+  middle of it", below). The shop's deletion record has
   `deletedBy: null` and `askedBy`, the account's id; the shop's log gets `deletion.requested` and `deletion.decided`
   (`approved`) by the owner's account, which go with the shop, as the link's do. So the shop's messages, replies, both
   kinds of payment, the LINE connection, its people and every helper session, its memory, routines, vault, Google
   connection (revoked at Google first) and audit log all go, and it leaves the console's list last. A shop they began to
-  make and never finished goes too.
+  make and never finished goes too, the same way, while it is still theirs ("A make that is not theirs now", below).
 - **For a helper: their account and their place in the shop, nothing of the shop's.** They leave each shop they help at as
   the owner's removal would (`POST /people/leave` on the shop's object): every helper session of theirs ends, their
   invites and cover go and their decisions are refused from then on. The log says `helper.left`, the helper by their id as
@@ -2856,7 +2864,8 @@ on 26 Nov 2026). The app's page is Settings › General › Delete account (`doc
   (`tenantDelete`). The sessions go last of all.
 - **The record** (AuthObject, `account-deletion:<SHA-256 of the subject>`): the account by that hash, never its Apple id;
   `kind` (`apple` or `email`); `requestedAt`; `owned` (`{ shop, name, account }`) and `helping` (`{ shop, name, helper }`);
-  `makes`; `finishedAt`; and `apple`. It is written before anything is deleted, and a request that cannot write it
+  `makes`, the shops they began to make and never finished, less any that was not theirs when its turn came (taken off in
+  the write that finishes the record); `finishedAt`; and `apple`. It is written before anything is deleted, and a request that cannot write it
   deletes nothing. It outlives the account, as a shop's deletion record outlives the shop.
 - **A stop part way.** The steps run in a fixed order (the shops, the unfinished makes, the places as a helper, the index
   and the Apple token, the person's own data and sessions), and each answers again after its own work: a shop already
@@ -2872,9 +2881,29 @@ on 26 Nov 2026). The app's page is Settings › General › Delete account (`doc
   `not_owner_now` naming the shop, which is left as it is, and the record stops covering it, so the person can still
   delete their account without it. A shop that is gone (a stopped wipe took its records, people and all) has nobody left
   to own it, and what its wipe left is finished as before. The check is in `ownerDeletesShop`, the one path that decides
-  an owner's deletion of a shop, so every caller has it; an unfinished make (step 2) decides nothing and is not checked.
-  It is not one transaction with the decision, which AuthObject keeps apart from the shop's people: an unlink in the
-  moment between the check and the decision is not seen.
+  an owner's deletion of a shop, so every caller has it, an unfinished make (step 2) among them.
+- **A transfer in the middle of it** (item 169, the seventh security read's finding 5). The check above is a read, and
+  AuthObject decides the confirmation apart from the shop's people, so an unlink and a link in the moment between the two
+  would hand the decision, and the wipe, a shop that had become someone else's. Another read would only move that moment.
+  So once the confirmation is open, and before anything goes to the shop's log or is decided, the deletion claims the shop
+  in its people record (`POST /people/claim-deletion` on the shop's object), in one write with the check that its account
+  is the one linked, naming that confirmation. A claim refused there is `not_owner_now`, as above, with nothing decided
+  (the confirmation just opened waits, and the new owner's own deletion answers it); a shop wiped in that moment is finished
+  as one gone. While the claim stands, the operator's unlink must first withdraw the confirmation it names ("Unlinking an
+  owner who is deleting the shop", above), and the withdrawal and the decision are each one transaction on the same
+  record in AuthObject: if the owner's yes is first, the unlink is refused 409 `shop_deleting` until the wipe takes the
+  claim with the shop's people; if the withdrawal is first, the decision is refused, nothing is wiped, and the next try
+  is answered `not_owner_now`. An approved deletion is finished under a claim too, since a yes on the owner's link claims
+  nothing. A claim stays when the deletion stops after it: an answer lost on the way back may have been a yes, so it is
+  the unlink that ends a claim, by withdrawing its confirmation. A confirmation the operator asked for, answered on its
+  link, is not bound to an account and is not withdrawn on unlink.
+- **A make that is not theirs now** (item 169, the seventh security read's finding 1). The record keeps the makes it
+  covered, and a make whose deletion stopped can be made again, which lists it, and then be passed on by the operator.
+  So a make goes through the owner's own deletion of a shop above, decided in the person's name and under their claim,
+  only while its people record links the person; one that links anyone else, or nobody, is left whole and skipped (the
+  person never named it and no list showed it to them), and the record stops covering it when the deletion finishes. A
+  make whose people record cannot be read stops the deletion (500 `deletion_incomplete`), and the same request finishes
+  it.
 - **Sign in with Apple.** Apple's REST API needs a token Apple gave us: "In order to revoke authorization for a user, you
   must obtain a valid refresh token or access token. If you don't have either token for the user, you can generate tokens
   when validating an authorization code" (Token revocation). Until this item the sign-in kept none: `POST
