@@ -11,6 +11,7 @@ import { MENU_ROWS, rowPage, type MenuRow } from "../sidebar/menu";
 import type { Places } from "./places";
 import type { IconName } from "../ui/icons";
 import type { EditorInfo } from "../code/editor";
+import type { LaneMark } from "../code/laneMark";
 
 /** What the registry needs of the app: plain data and the functions the app's own buttons call. */
 export interface PaletteCtx {
@@ -49,6 +50,9 @@ export interface Row {
   icon?: IconName;
   /** a product the row names (an editor), drawn by its own logo in the icon's place: an id AgentIcon knows, and its name */
   mark?: { id: string; title: string };
+  /** the lane the row stands for, as its one mark (code/laneMark.ts, item 167b): the kit's status dot in the icon's place, and the title
+   *  in weight 600 while the lane was not looked at. The palette lists no lane yet; a row that stands for one sets this. */
+  lane?: LaneMark;
   run(): void;
 }
 

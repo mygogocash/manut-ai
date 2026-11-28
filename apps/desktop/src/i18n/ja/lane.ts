@@ -33,6 +33,8 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.line.broughtBack": "{time} にファイルを復元しました。チャットは巻き戻しが残した場所のままです。",
   "lane.line.unconfirmed": "Kit はテストを実行しましたが、結果を読み取れませんでした。成功としたものはありません。",
   "lane.line.stale": "最後のテスト実行のあとに、Kit がコードを変更しました。",
+  "lane.line.finished": "{when} に終わりました。",
+  "lane.notLooked": "まだ開いていません",
   "lane.answer": "Kit に答える",
   "lane.back": "復元する",
   "lane.moreNames": "ほか {n} 件",

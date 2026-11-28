@@ -52,7 +52,10 @@ import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
 import { LanePane } from "../code/LanePane";
 import { LaneReview } from "../code/Review";
-import { isLaneChat } from "../code/laneStore";
+import { isLaneChat, laneOf, useLanesVersion } from "../code/laneStore";
+import { laneFactsOf, laneStatus } from "../code/lane";
+import { headWords, laneMarkOf } from "../code/laneMark";
+import { LaneDot } from "../code/LaneDot";
 import { HelpersSwitch } from "../jobs/HelpersSwitch";
 import { MayReach } from "../jobs/MayReach";
 import { chatPullOf, useChatPullsVersion, type ChatPull } from "../code/chatPull";
@@ -794,6 +797,8 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
 export function SessionView() {
   const s = useStore();
   const ss = useSessions();
+  // a lane learns its test runs from events, so its mark in the header follows them (code/laneStore.ts)
+  useLanesVersion();
   const sp = useSplit();
   const rec = ss.list.find((r) => r.id === s.ui.session) ?? null;
   // looking at a session sees what its row carried for the person (it rang, it finished): at once when it is opened,
@@ -873,21 +878,27 @@ export function SessionView() {
   const asked = waitingSubs(c?.items);
   const bgWaits = bg > 0 && COUNTS_BACKGROUND_SUBAGENTS.includes(rec.agent) && bgSubs.length === bg && bgSubs.every((x) => asked.has(x.id));
   const bgText = tr(bgWaits ? (bg === 1 ? "ss.backgroundWaiting1" : "ss.backgroundWaitingN") : bg === 1 ? "ss.background1" : "ss.backgroundN", { n: bg });
+  // The open lane's one mark (item 167b, code/laneMark.ts): the state `laneStatus` decides from the same facts the Lanes band and the
+  // side menu read, drawn as the dot they draw, beside its words. Only a lane whose agent runs: a session that ended, or waits for
+  // Resume, says how in its own words, as it did. The person has the lane open, so it is never "not looked at" here.
+  const laneMark = showChat && isLaneChat(chatKey) && rec.status === "running" && !rec.paused ? laneMarkOf(laneStatus(laneFactsOf(rec, laneOf(chatKey), turn, needs ? 1 : 0))) : null;
   const status = rec.paused
     ? t("resume.pausedShort")
     : rec.view === "terminal" && canToggle
       ? tr("ss.terminalView")
       : rec.status === "exited" && rec.exitCode
         ? tr("ss.endedExit", { code: rec.exitCode })
-        : rec.status === "running" && showChat
-          ? needs
-            ? tr("ss.needsYou")
-            : turn
-              ? tr("ss.working")
-              : tr("ss.ready")
-          : STATUS[rec.status]
-            ? tr(STATUS[rec.status])
-            : rec.status;
+        : laneMark
+          ? tr(headWords(laneMark))
+          : rec.status === "running" && showChat
+            ? needs
+              ? tr("ss.needsYou")
+              : turn
+                ? tr("ss.working")
+                : tr("ss.ready")
+            : STATUS[rec.status]
+              ? tr(STATUS[rec.status])
+              : rec.status;
   return (
     <>
       <header className="head" data-testid="header">
@@ -909,10 +920,12 @@ export function SessionView() {
           </span>
           <span className="ss-head-now">
             <span
-              className={`ss-head-st ${rec.view === "terminal" && canToggle ? "mode" : rec.status}${mode === "terminal" ? " term" : ""}${showChat && !turn ? " idle" : ""}${showChat && needs ? " needs" : ""}`}
+              className={`ss-head-st ${rec.view === "terminal" && canToggle ? "mode" : rec.status}${mode === "terminal" ? " term" : ""}${laneMark ? " lane" : `${showChat && !turn ? " idle" : ""}${showChat && needs ? " needs" : ""}`}`}
               title={status}
               data-testid="session-status"
+              data-lane-status={laneMark?.status}
             >
+              {laneMark && <LaneDot mark={laneMark} testId="session-lane-mark" />}
               {status}
             </span>
             {bg > 0 && (

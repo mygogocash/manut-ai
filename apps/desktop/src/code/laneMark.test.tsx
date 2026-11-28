@@ -1,0 +1,139 @@
+// One mark a lane (item 167b; docs/paradev-ux.md, "An agent's state, and needing the person"): the state `laneStatus` decides, rolled up by
+// priority into the one thing every place that lists a lane draws; whether it moves; and a lane the person has not looked at, which has no
+// colour of its own.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { renderToString } from "react-dom/server";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLang, t } from "../i18n";
+import { LaneDot } from "./LaneDot";
+import { laneStatus, laneTag, type LaneFacts, type LaneStatus, type LaneTest } from "./lane";
+import { finishedWords, headWords, laneMarkFor, laneMarkOf } from "./laneMark";
+
+afterEach(() => setLang("en"));
+
+const NONE: LaneFacts = { ended: false, working: false, asks: 0, reverted: false, test: "none" };
+const facts = (over: Partial<LaneFacts>): LaneFacts => ({ ...NONE, ...over });
+const TESTS: LaneTest[] = ["none", "running", "stale", "passed", "failed", "unknown"];
+const STATUSES: LaneStatus[] = ["needs_you", "working", "failed", "reverted", "checked", "tests_failed", "unconfirmed", "not_run"];
+/** Every combination of the facts a state is read from. */
+const every = (): LaneFacts[] =>
+  [0, 1, 3].flatMap((asks) => [false, true].flatMap((working) => [false, true].flatMap((ended) => [false, true].flatMap((reverted) => TESTS.map((test) => ({ ended, working, asks, reverted, test }))))));
+
+describe("a lane's one mark, by priority", () => {
+  it("is the highest of the states that apply: an ask, a turn running, an error, a rewind, then what its tests said", () => {
+    // an ask beats everything, a turn that runs included (a turn waiting on its card is a lane that needs the person)
+    expect(laneMarkFor(facts({ asks: 1, working: true, ended: true, reverted: true, test: "failed" })).status).toBe("needs_you");
+    expect(laneMarkFor(facts({ working: true, ended: true, reverted: true, test: "failed" })).status).toBe("working");
+    expect(laneMarkFor(facts({ ended: true, reverted: true, test: "failed" })).status).toBe("failed");
+    expect(laneMarkFor(facts({ reverted: true, test: "passed" })).status).toBe("reverted");
+    expect(laneMarkFor(facts({ test: "passed" })).status).toBe("checked");
+    expect(laneMarkFor(facts({ test: "failed" })).status).toBe("tests_failed");
+    expect(laneMarkFor(facts({ test: "unknown" })).status).toBe("unconfirmed");
+    // a run in flight, a run of older code and no run say nothing yet
+    for (const test of ["none", "running", "stale"] as const) expect(laneMarkFor(facts({ test })).status, test).toBe("not_run");
+  });
+
+  it("is one mark for every combination of the facts: laneStatus's state, in the tone and words of its tag", () => {
+    const combos = every();
+    expect(combos).toHaveLength(3 * 2 * 2 * 2 * 6);
+    for (const f of combos) {
+      const mark = laneMarkFor(f);
+      expect(mark.status).toBe(laneStatus(f));
+      expect(mark.tone).toBe(laneTag(mark.status).tone);
+      expect(mark.words).toBe(laneTag(mark.status).key);
+    }
+    // all eight states come up, and each draws in one of the kit's four tones or the plain one
+    expect(new Set(combos.map((f) => laneMarkFor(f).status))).toEqual(new Set(STATUSES));
+    expect(new Set(combos.map((f) => laneMarkFor(f).tone))).toEqual(new Set(["ok", "err", "run", "warn", ""]));
+  });
+
+  it("draws colour with its four meanings: green for tests that passed, blue for work, amber for the person's turn, red for a failure", () => {
+    expect(laneMarkOf("checked").tone).toBe("ok");
+    expect(laneMarkOf("working").tone).toBe("run");
+    expect(laneMarkOf("needs_you").tone).toBe("warn");
+    expect(laneMarkOf("failed").tone).toBe("err");
+    expect(laneMarkOf("tests_failed").tone).toBe("err");
+    for (const s of ["reverted", "unconfirmed", "not_run"] as const) expect(laneMarkOf(s).tone, s).toBe("");
+  });
+});
+
+describe("what moves", () => {
+  it("is only work in progress: the working mark pulses, and Needs you, a failure and every other state stay still", () => {
+    for (const s of STATUSES) expect(laneMarkOf(s).pulses, s).toBe(s === "working");
+  });
+
+  it("is the same in every stylesheet that draws a lane's mark: one animation, on the working dot, and none on Needs you or a failure", () => {
+    const rules = (file: string) => [...readFileSync(join(__dirname, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
+    const dot = rules("laneDot.css");
+    const animated = dot.filter((r) => /animation/.test(r.body));
+    expect(animated.map((r) => r.selector)).toEqual([".lane-dot.run"]);
+    expect(animated[0].body).toContain("var(--anim-pulse)");
+    // the header's own dot is off for a lane: it pulsed whenever the session ran, Needs you included
+    const head = rules("../sessions/sessions.css").find((r) => r.selector === ".ss-head-st.lane::before");
+    expect(head?.body).toMatch(/content:\s*none/);
+  });
+
+  it("is drawn as one dot a lane, in the state's tone, hidden from a screen reader (its words are said beside it)", () => {
+    for (const s of STATUSES) {
+      const html = renderToString(<LaneDot mark={laneMarkOf(s)} testId="m" />);
+      expect(html.split("<span").length - 1, s).toBe(1);
+      expect(html, s).toContain('aria-hidden="true"');
+      expect(html, s).toContain(`data-status="${s}"`);
+      expect(html, s).toContain(`data-tone="${laneTag(s).tone || "plain"}"`);
+      expect(/class="lane-dot( [a-z]+)?"/.exec(html)?.[1]?.trim() ?? "", s).toBe(laneTag(s).tone);
+    }
+  });
+});
+
+describe("a lane that was not looked at", () => {
+  it("is a lane whose turn ended while its chat was off screen and that the person has not opened, over the states that read by a rewind or by tests", () => {
+    for (const s of ["reverted", "checked", "tests_failed", "unconfirmed", "not_run"] as const) {
+      expect(laneMarkOf(s, true).notLooked, s).toBe(true);
+      expect(laneMarkOf(s, false).notLooked, s).toBe(false);
+    }
+  });
+
+  it("is never one over an ask, a turn that runs or a failure: an ask always takes over, a turn that runs has not finished", () => {
+    for (const s of ["needs_you", "working", "failed"] as const) expect(laneMarkOf(s, true).notLooked, s).toBe(false);
+    for (const f of every()) if (["needs_you", "working", "failed"].includes(laneStatus(f))) expect(laneMarkFor(f, true).notLooked).toBe(false);
+  });
+
+  it("has no colour of its own: the mark keeps the state's tone and words, and it never moves", () => {
+    for (const s of STATUSES) {
+      const seen = laneMarkOf(s, false);
+      const unseen = laneMarkOf(s, true);
+      expect({ status: unseen.status, tone: unseen.tone, words: unseen.words, pulses: unseen.pulses }).toEqual({ status: seen.status, tone: seen.tone, words: seen.words, pulses: seen.pulses });
+    }
+  });
+
+  it("says when it finished, with the day first on any other day, and nothing for a lane that was looked at or has no time", () => {
+    const now = new Date(2026, 10, 28, 15, 0).getTime();
+    expect(finishedWords(true, new Date(2026, 10, 28, 14, 32).getTime(), now)).toBe("Finished at 14:32.");
+    expect(finishedWords(true, new Date(2026, 10, 27, 22, 10).getTime(), now)).toMatch(/^Finished at .*22:10\.$/);
+    expect(finishedWords(true, new Date(2026, 10, 27, 22, 10).getTime(), now)).not.toBe("Finished at 22:10.");
+    expect(finishedWords(false, now, now)).toBeNull();
+    expect(finishedWords(true, undefined, now)).toBeNull();
+  });
+
+  it("says it in every language, with the time slot", () => {
+    const now = new Date(2026, 10, 28, 15, 0).getTime();
+    const at = new Date(2026, 10, 28, 14, 32).getTime();
+    for (const lang of ["en", "ja", "ko", "zh"] as const) {
+      setLang(lang);
+      expect(finishedWords(true, at, now), lang).toContain("14:32");
+      expect(t("lane.notLooked"), lang).not.toBe("");
+    }
+  });
+});
+
+describe("the words beside an open lane's mark", () => {
+  it("are the state's own, and a lane with nothing to report is Ready, as the header always said", () => {
+    expect(t(headWords(laneMarkOf("not_run")))).toBe("Ready");
+    expect(t(headWords(laneMarkOf("needs_you")))).toBe("Needs you");
+    expect(t(headWords(laneMarkOf("working")))).toBe("Working");
+    expect(t(headWords(laneMarkOf("checked")))).toBe("Checked");
+    expect(t(headWords(laneMarkOf("tests_failed")))).toBe("Tests failed");
+    expect(t(headWords(laneMarkOf("reverted")))).toBe("Reverted");
+  });
+});

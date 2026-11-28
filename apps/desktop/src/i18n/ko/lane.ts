@@ -33,6 +33,8 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.line.broughtBack": "{time}에 파일을 되살렸어요. 채팅은 되감기가 남긴 자리에 그대로 있어요.",
   "lane.line.unconfirmed": "Kit이 테스트를 실행했지만 결과를 읽을 수 없었어요. 통과로 표시한 것은 없어요.",
   "lane.line.stale": "마지막 테스트 실행 뒤에 Kit이 코드를 바꿨어요.",
+  "lane.line.finished": "{when}에 끝났어요.",
+  "lane.notLooked": "아직 열지 않음",
   "lane.answer": "Kit에게 답하기",
   "lane.back": "되살리기",
   "lane.moreNames": "외 {n}개",

@@ -116,6 +116,14 @@
 .pal-row.on {
   background: var(--hov);
 }
+/* A row that stands for a lane (item 167b): its one mark as the kit's status dot, in the 16px the other rows' icons take, and its title
+   in weight 600 while the lane was not looked at. No colour of its own. */
+.pal-row .lane-dot {
+  margin: 0 4px;
+}
+.pal-row.unread .pal-n {
+  font-weight: 600;
+}
 .pal-n {
   flex: 1;
   min-width: 0;

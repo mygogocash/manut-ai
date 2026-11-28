@@ -4,6 +4,8 @@ import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { PaletteView, pointerMoved, type PaletteViewProps } from "./Palette";
 import type { Group } from "./groups";
+import { laneMarkOf } from "../code/laneMark";
+import type { LaneStatus } from "../code/lane";
 
 const noop = () => {};
 const row = (id: string, label: string, hint?: string) => ({ id, label, hint, run: noop });
@@ -77,5 +79,40 @@ describe("the cursor follows the pointer only when the pointer moves", () => {
     expect(pointerMoved({ x: 10, y: 20 }, 10, 20)).toBe(false);
     expect(pointerMoved({ x: 10, y: 20 }, 11, 20)).toBe(true);
     expect(pointerMoved({ x: 10, y: 20 }, 10, 19)).toBe(true);
+  });
+});
+
+describe("a palette row that stands for a lane (item 167b)", () => {
+  beforeEach(() => setLang("en"));
+  const lane = (status: LaneStatus, notLooked = false) => ({ ...row(`lane:${status}`, `Lane ${status}`, "kit/promptpay-qr"), lane: laneMarkOf(status, notLooked) });
+  const lanes = (rows: ReturnType<typeof lane>[]): Group[] => [{ key: "do", heading: "pal.do", rows, icon: "chevron-right" }];
+
+  it("draws the lane's one mark in the icon's place, in the state's tone, with its words for a screen reader", () => {
+    const html = draw({ groups: lanes([lane("checked"), lane("working"), lane("needs_you"), lane("tests_failed"), lane("not_run")]) });
+    expect(count(html, 'data-testid="palette-lane-mark"')).toBe(5);
+    for (const [status, tone, words] of [["checked", "ok", "Checked"], ["working", "run", "Working"], ["needs_you", "warn", "Needs you"], ["tests_failed", "err", "Tests failed"], ["not_run", "plain", "Not run yet"]] as const) {
+      const li = new RegExp(`<li[^>]*data-row="lane:${status}"[^>]*>[\\s\\S]*?</li>`).exec(html)?.[0] ?? "";
+      expect(li, status).toContain(`data-tone="${tone}"`);
+      expect(li, status).toContain(`<span class="vh">, ${words}</span>`);
+      // the mark stands where the other rows' icon does: there is no icon beside it
+      expect(li, status).not.toContain('<svg class="ic"');
+    }
+    // only the working dot is one that pulses, as everywhere else
+    expect(html).toContain('class="lane-dot run"');
+    expect(count(html, "lane-dot run")).toBe(1);
+  });
+
+  it("puts a lane that was not looked at in weight 600 (the row's `unread`), and no other row", () => {
+    const html = draw({ groups: lanes([lane("checked", true), lane("checked", false)]) });
+    expect(count(html, "pal-row on unread") + count(html, "pal-row unread")).toBe(1);
+    expect(html).toMatch(/pal-row[^"]*unread"[^>]*data-row="lane:checked"/);
+    // the mark is the state's: the same green dot either way, no colour of its own
+    expect(count(html, 'class="lane-dot ok"')).toBe(2);
+  });
+
+  it("draws no mark for a row that is no lane's", () => {
+    const html = draw();
+    expect(html).not.toContain("lane-dot");
+    expect(html).not.toContain("unread");
   });
 });
