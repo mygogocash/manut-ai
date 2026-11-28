@@ -42,6 +42,9 @@ branch=$(git -C "$wt" branch --show-current)
 lead_branch=$(git -C "$lead" branch --show-current)
 [ -n "$branch" ] || refuse "the item's worktree is not on a branch"
 case "$branch" in main|pilot/*) refuse "$branch is not an item branch" ;; esac
+# As finish-item.sh: the merge lands on the lead's checked-out branch, so never main and never a detached head (item 173).
+[ -n "$lead_branch" ] || refuse "the lead's worktree is not on a branch (a detached head)"
+[ "$lead_branch" != "main" ] || refuse "the lead's worktree is on main, which only the owner merges to"
 [ -z "$(git -C "$wt" status --porcelain)" ] || refuse "the item's worktree has uncommitted files"
 [ -z "$(git -C "$lead" status --porcelain)" ] || refuse "the lead's worktree has uncommitted files"
 git -C "$wt" merge-base --is-ancestor "$lead_branch" HEAD || refuse "$lead_branch is not in $branch: merge it in, push, and ask again"
@@ -60,6 +63,8 @@ if [ $dry -eq 1 ]; then echo "dry run: low risk; CI was not waited for and nothi
 "$here/finish-item.sh" --ci "$wt" "$msg" || refuse "finish-item.sh did not merge"
 
 if [ $push -eq 1 ]; then
+  # HEAD is what goes to pilot/week-1, so it must still be the branch that took the merge.
+  [ "$(git -C "$lead" branch --show-current)" = "$lead_branch" ] || { echo "the merge is done on $lead_branch, but the lead's worktree has left it: nothing pushed"; exit 1; }
   git -C "$lead" push origin HEAD:pilot/week-1 || { echo "the merge is done here, but the push to pilot/week-1 failed: push it yourself"; exit 1; }
   echo "pushed $lead_branch to pilot/week-1"
 else

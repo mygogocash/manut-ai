@@ -68,6 +68,8 @@ test.describe("shots", () => {
 
 test("Ctrl+` opens the panel at the open thread's folder, with the keyboard in the shell", async ({ page }) => {
   await openAt(page);
+  await expect(page.getByTestId("termpanel-split-right")).toHaveAttribute("aria-keyshortcuts", /D/);
+  await expect(page.getByTestId("termpanel-split-down")).toHaveAttribute("aria-keyshortcuts", /D/);
   const start = (await calls(page)).filter((c) => c.op === "start");
   expect(start).toEqual([expect.objectContaining({ op: "start", cwd: PROJECT, at: PROJECT })]);
   await expect(page.getByTestId("termpanel-tab")).toHaveText(["web-app"]);
@@ -76,6 +78,23 @@ test("Ctrl+` opens the panel at the open thread's folder, with the keyboard in t
   expect(Math.round(box!.x)).toBe(Math.round(main!.x));
   expect(Math.round(box!.width)).toBe(Math.round(main!.width));
   expect(Math.round(box!.y + box!.height)).toBe(Math.round(main!.y + main!.height));
+});
+
+test("Return starts an ended panel shell again, once, and leaves a running shell its Return", async ({ page }) => {
+  await openApp(page);
+  await page.evaluate(() => { (window as any).__manutShellDie = { code: 1 }; });
+  await setCwd(page, PROJECT);
+  await page.keyboard.press("Control+Backquote");
+  await expect(shown(page)).toContainText("shell ended with code 1");
+  await expect(shown(page)).toContainText("to start a new shell");
+  await page.evaluate(() => { delete (window as any).__manutShellDie; });
+  await page.locator('[data-testid="termpanel-terminal"] .xterm-helper-textarea').focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "start").length).toBe(2);
+  await expect(shown(page)).toContainText(`login shell in ${PROJECT}`);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "write").map((c) => c.data).join("")).toBe("\r");
+  expect((await calls(page)).filter((c) => c.op === "start")).toHaveLength(2);
 });
 
 test("with no thread folder the shell starts at home", async ({ page }) => {

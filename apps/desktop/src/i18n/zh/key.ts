@@ -3,7 +3,7 @@ import type { key as en } from "../en/key";
 export const key: Record<keyof typeof en, string> = {
   "key.openBot": "打开第 1–9 个机器人",
   "key.search": "命令面板：前往任何页面，执行任何操作",
-  "key.find": "在聊天中查找",
+  "key.find": "在聊天或设置中查找",
   "key.details": "显示或隐藏详情",
   "key.settings": "设置",
   "key.nextAsk": "下一个审批或问题",
@@ -48,4 +48,13 @@ export const key: Record<keyof typeof en, string> = {
   // the previous and next lane in the side menu's order (item 167a)
   "key.lanePrev": "上一个泳道",
   "key.laneNext": "下一个泳道",
+  "key.pane": "显示或隐藏泳道面板",
+  "key.paneDiff": "显示泳道的 Diff",
+  "key.panePreview": "显示泳道的预览",
+  "key.paneTests": "显示泳道的测试",
+  "key.panelSplitRight": "向右拆分终端面板",
+  "key.panelSplitDown": "向下拆分终端面板",
+  "key.shellReturn": "重新启动已结束的 shell（绝不启动智能体）",
+  "key.navBack": "后退",
+  "key.navForward": "前进",
 };

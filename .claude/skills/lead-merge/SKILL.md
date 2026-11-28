@@ -86,6 +86,14 @@ Read its report for what it did NOT do or could not check, then:
    minutes), and a docs-only push a few. When the organisation's 20 job places are taken (a burst of Dependabot pull
    requests, each a full run, held one run queued for 30 minutes that day), a run waits for places.
 
+   Or send them as a **merge train** (first done 29 Nov 2026 with items 174, 167g, 171, 167f and 167k): make a worktree
+   with `start-item.sh train<N> merge-train chore/merge-train-<N>`, merge each item's checked head into it with
+   `git merge --no-ff <head> -F <its message file>`, resolve where they meet and run the type check and the touched
+   folders' unit tests, push it and wait for its one CI run, then `finish-item.sh --ci` the train's worktree with a
+   message listing the items. Remove each item's worktree and branch as finish-item does, only after checking its head is
+   in the merge. One full run then checks the lot, where merging one at a time costs one more run per item; a red train
+   is fixed on its branch, or built again without the item that broke it. An item a helper still works on stays out.
+
 **When CI is down** (GitHub's status page, or runs that never start), gate on this Mac instead:
 `.claude/skills/lead-merge/scripts/gate.sh <item worktree>` installs, runs every package's tests, type checks and the
 whole Rust suite, one cargo at a time (a second time by itself when the first run fails), behind a lock so only one runs
@@ -102,8 +110,9 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    lead's own or a session's shared one, since it removes the item's worktree at the end; requires the item's head to be
    the branch's head on GitHub, waits for CI's run of exactly that commit and refuses unless it is green, merges that
    commit `--no-ff`, checks the merged tree is the checked one, and removes the worktree and the branch. A push while it
-   waits, or a lead's branch that moved, refuses the merge. Without `--ci` (when CI is down) it trusts the gate and
-   pushes the branch itself.
+   waits, or a lead's branch that moved, refuses the merge. The lead's worktree must be on its own branch, never `main` or
+   a detached head, and is checked again right before the merge: still on that branch and clean (item 173). Without `--ci`
+   (when CI is down) it trusts the gate and pushes the branch itself.
 3. Mark `docs/plan.md` (the row to `done`, with one line on what merged and what is still open) and `docs/handoff.md`
    (the running list, the Merged list, anything the owner must do). Commit, then push:
    `git push origin HEAD:pilot/week-1` from the lead's worktree. A run on `pilot/week-1` is never cancelled by the next

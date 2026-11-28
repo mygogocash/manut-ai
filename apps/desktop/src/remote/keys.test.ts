@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import vectors from "../../../api/test/fixtures/relay-v1-vectors.json";
 import { type DeviceRecord, MAX_PHONES, RemoteVault, cleanName, grantOf, hostIdentity, isDeviceRecord, isPageDeviceRecord, isRelayChallenge, memoryKeyring } from "./keys";
 import { DEFAULT_GRANT, type Grant } from "./levels";
+import { settle } from "./testkit/clock";
 
 const passkey = { credentialId: new Uint8Array(16).fill(1), publicKey: Uint8Array.of(4, ...new Uint8Array(64).fill(2)), signCount: 0 };
 const PHONE = "0B5C2D11-7E4A-4F0B-9C3D-2A1B3C4D5E6F";
@@ -179,6 +180,140 @@ describe("what each phone may do from afar (item 108b)", () => {
   const record = (more: Partial<DeviceRecord> = {}): DeviceRecord => ({ id: PHONE, name: "Pixel", pairedAt: 1, lastSeen: null, k: "ab".repeat(32), tokenHash: vectors.deviceToken.tokenHash, credentialId: "AQID", publicKey: toBase64Url(passkey.publicKey), signCount: 0, ...more });
   /** A keyring that already holds one phone kept as `more` says, as a record written by the shell. */
   const holding = (more: Partial<DeviceRecord>) => memoryKeyring({ v: 1, host: null, devices: [record(more)] });
+
+  /** Each write reaches the stand-in keychain only when the test finishes it. */
+  function slowLevels(keyring: ReturnType<typeof memoryKeyring>) {
+    const writes: { id: string; grant: Grant; finish(): Promise<void>; fail(): void }[] = [];
+    const persist = keyring.setLevel;
+    keyring.setLevel = (id, grant) => new Promise<void>((resolve, reject) => {
+      writes.push({ id, grant, finish: async () => { try { await persist(id, grant); resolve(); } catch (error) { reject(error); } }, fail: () => reject(new Error("keychain")) });
+    });
+    return writes;
+  }
+
+  it("keeps Watch after two older Answer writes finish around the latest Watch press (item 171)", async () => {
+    const keyring = holding({ level: "watch" });
+    const writes = slowLevels(keyring);
+    const vault = await RemoteVault.open(keyring, false);
+    const first = vault.setLevel(PHONE, ANSWER);
+    await settle(1);
+    const second = vault.setLevel(PHONE, ANSWER);
+    await writes[0]!.finish();
+    await first;
+    await settle(1);
+    const newest = vault.setLevel(PHONE, WATCH);
+    expect(vault.grant(PHONE)).toEqual(WATCH);
+    await writes[1]!.finish();
+    await second;
+    // The older Answer must not restore authority while Watch is still being written.
+    expect(vault.grant(PHONE)).toEqual(WATCH);
+    await settle(1);
+    await writes[2]!.finish();
+    await newest;
+    expect(vault.grant(PHONE)).toEqual(WATCH);
+    expect(grantOf(keyring.doc()!.devices[0]!)).toEqual(WATCH);
+    expect((await RemoteVault.open(keyring, false)).grant(PHONE)).toEqual(WATCH);
+  });
+
+  it.each([
+    { name: "narrow then widen", initial: ANSWER, presses: [WATCH, ANSWER] },
+    { name: "widen then narrow", initial: WATCH, presses: [ANSWER, WATCH] },
+    { name: "three presses ending narrower", initial: ANSWER, presses: [WATCH, ANSWER, WATCH] },
+    { name: "three presses ending wider", initial: WATCH, presses: [ANSWER, WATCH, ANSWER] },
+  ])("serializes $name and persists only the newest queued intent", async ({ initial, presses }) => {
+    const keyring = holding({ level: initial.level });
+    const writes = slowLevels(keyring);
+    const vault = await RemoteVault.open(keyring, false);
+    const settings = [vault.setLevel(PHONE, presses[0]!)];
+    await settle(1);
+    for (const grant of presses.slice(1)) settings.push(vault.setLevel(PHONE, grant));
+    const newest = presses.at(-1)!;
+    expect(vault.grant(PHONE)).toEqual(WATCH);
+    expect(vault.phones()[0]?.pendingGrant).toEqual(newest);
+    // No newer write can overtake the first, even when the keyring itself offers no ordering.
+    expect(writes.map((w) => w.grant)).toEqual([presses[0]]);
+    await writes[0]!.finish();
+    await settings[0];
+    await settle(1);
+    expect(vault.grant(PHONE)).toEqual(WATCH);
+    expect(vault.phones()[0]?.pendingGrant).toEqual(newest);
+    expect(writes.map((w) => w.grant)).toEqual([presses[0], newest]);
+    await writes[1]!.finish();
+    await Promise.all(settings);
+    expect(vault.grant(PHONE)).toEqual(newest);
+    expect(vault.phones()[0]).not.toHaveProperty("pendingGrant");
+    expect(grantOf(keyring.doc()!.devices[0]!)).toEqual(newest);
+  });
+
+  it("continues to the newest intent after an older keychain write fails", async () => {
+    const keyring = holding({ level: "watch" });
+    const writes = slowLevels(keyring);
+    const vault = await RemoteVault.open(keyring, false);
+    const older = vault.setLevel(PHONE, ANSWER).catch((error: Error) => error.message);
+    await settle(1);
+    const newest = vault.setLevel(PHONE, WATCH);
+    writes[0]!.fail();
+    expect(await older).toBe("keychain");
+    await settle(1);
+    expect(vault.grant(PHONE)).toEqual(WATCH);
+    expect(vault.phones()[0]?.pendingGrant).toEqual(WATCH);
+    await writes[1]!.finish();
+    await newest;
+    expect(vault.phones()[0]).not.toHaveProperty("pendingGrant");
+    expect(grantOf(keyring.doc()!.devices[0]!)).toEqual(WATCH);
+  });
+
+  it.each([
+    { name: "widening", initial: WATCH, selected: ANSWER },
+    { name: "narrowing", initial: ANSWER, selected: WATCH },
+  ])("clears the pending selection after failed $name while keeping authority narrow", async ({ initial, selected }) => {
+    const keyring = holding({ level: initial.level });
+    const writes = slowLevels(keyring);
+    const vault = await RemoteVault.open(keyring, false);
+    const setting = vault.setLevel(PHONE, selected).catch((error: Error) => error.message);
+    expect(vault.phones()[0]?.pendingGrant).toEqual(selected);
+    expect(vault.grant(PHONE)).toEqual(WATCH);
+    await settle(1);
+    writes[0]!.fail();
+    expect(await setting).toBe("keychain");
+    expect(vault.phones()[0]).not.toHaveProperty("pendingGrant");
+    expect(vault.grant(PHONE)).toEqual(WATCH);
+    expect(grantOf(keyring.doc()!.devices[0]!)).toEqual(initial);
+  });
+
+  it("lets another phone finish while this phone's write waits", async () => {
+    const secondId = "E621E1F8-C36C-495A-93FC-0C247A3E6E5F";
+    const keyring = memoryKeyring({ v: 1, host: null, devices: [record({ level: "watch" }), record({ id: secondId, credentialId: "BAUG", level: "watch" })] });
+    const writes = slowLevels(keyring);
+    const vault = await RemoteVault.open(keyring, false);
+    const first = vault.setLevel(PHONE, ANSWER);
+    const second = vault.setLevel(secondId, ANSWER);
+    await settle(1);
+    expect(writes.map((w) => w.id)).toEqual([PHONE, secondId]);
+    await writes[1]!.finish();
+    await second;
+    expect(vault.grant(secondId)).toEqual(ANSWER);
+    expect(vault.grant(PHONE)).toEqual(WATCH);
+    await writes[0]!.finish();
+    await first;
+    expect(keyring.doc()!.devices.map(grantOf)).toEqual([ANSWER, ANSWER]);
+  });
+
+  it("neither restores an unpaired phone nor writes its queued level", async () => {
+    const keyring = holding({ level: "watch" });
+    const writes = slowLevels(keyring);
+    const vault = await RemoteVault.open(keyring, false);
+    const older = vault.setLevel(PHONE, ANSWER).catch((error: Error) => error.message);
+    await settle(1);
+    const newest = vault.setLevel(PHONE, WATCH);
+    await vault.remove(PHONE);
+    await writes[0]!.finish();
+    expect(await older).toBe("not_found");
+    await newest;
+    expect(writes).toHaveLength(1);
+    expect(vault.phones()).toEqual([]);
+    expect(keyring.doc()!.devices).toEqual([]);
+  });
 
   it("reads a record kept before this item, with no level, as Answer", async () => {
     expect(grantOf(record())).toEqual(ANSWER);

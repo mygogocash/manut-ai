@@ -3,7 +3,7 @@ import type { key as en } from "../en/key";
 export const key: Record<keyof typeof en, string> = {
   "key.openBot": "ボット 1〜9 を開く",
   "key.search": "コマンドパレット: どこへでも移動、何でも操作",
-  "key.find": "チャット内を検索",
+  "key.find": "チャット内または設定内を検索",
   "key.details": "詳細の表示/非表示",
   "key.settings": "設定",
   "key.nextAsk": "次の承認または質問",
@@ -48,4 +48,13 @@ export const key: Record<keyof typeof en, string> = {
   // the previous and next lane in the side menu's order (item 167a)
   "key.lanePrev": "前のレーン",
   "key.laneNext": "次のレーン",
+  "key.pane": "レーンのパネルを表示または非表示",
+  "key.paneDiff": "レーンの Diff を表示",
+  "key.panePreview": "レーンのプレビューを表示",
+  "key.paneTests": "レーンのテストを表示",
+  "key.panelSplitRight": "ターミナルパネルを右に分割",
+  "key.panelSplitDown": "ターミナルパネルを下に分割",
+  "key.shellReturn": "終了したシェルを再起動（エージェントは起動しない）",
+  "key.navBack": "戻る",
+  "key.navForward": "進む",
 };

@@ -76,6 +76,7 @@ import { mode } from "./zh/mode";
 import { mp } from "./zh/mp";
 import { nav } from "./zh/nav";
 import { needs } from "./zh/needs";
+import { nextstep } from "./zh/nextstep";
 import { note } from "./zh/note";
 import { older } from "./zh/older";
 import { omh } from "./zh/omh";
@@ -119,6 +120,7 @@ import { rw } from "./zh/rw";
 import { sched } from "./zh/sched";
 import { sessions } from "./zh/sessions";
 import { set } from "./zh/set";
+import { setfind } from "./zh/setfind";
 import { several } from "./zh/several";
 import { shops } from "./zh/shops";
 import { side } from "./zh/side";
@@ -241,6 +243,7 @@ export const zh: Record<Key, string> = {
   ...mp,
   ...nav,
   ...needs,
+  ...nextstep,
   ...note,
   ...older,
   ...omh,
@@ -284,6 +287,7 @@ export const zh: Record<Key, string> = {
   ...sched,
   ...sessions,
   ...set,
+  ...setfind,
   ...several,
   ...shops,
   ...side,

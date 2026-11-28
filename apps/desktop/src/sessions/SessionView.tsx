@@ -28,7 +28,7 @@ import type { Bot } from "../lib/protocol";
 import { AgentMark } from "./AgentMark";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { SessionFace } from "./SessionFace";
-import { agentDef, agentLabel, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec } from "./agents";
+import { agentDef, agentLabel, continues, GONE, isCustom, isGone, isShell, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec } from "./agents";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
 import { windowWatched } from "../lib/notify";
@@ -46,11 +46,15 @@ import { useAccounts } from "../settings/accounts/useAccounts";
 import { t } from "../i18n";
 import { wireFileDrop, isWindows } from "../terminal/terms";
 import { isMac } from "../app/shortcuts";
+import { enterName } from "../app/keyHints";
 import { SplitView, useSplit, useSplitKeys } from "./SplitView";
 import { groupOf } from "./splitState";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
 import { LanePane } from "../code/LanePane";
+import { LaneOpens } from "../code/LaneOpens";
+import { PaneEdge, PaneToggle } from "../code/PaneEdge";
+import { usePane } from "../code/paneState";
 import { LaneHeadTags, LaneTop } from "../code/LaneStep";
 import { isLaneChat, laneOf, useLanesVersion } from "../code/laneStore";
 import { laneFactsOf, laneStatus } from "../code/lane";
@@ -271,15 +275,19 @@ function ChatPane({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
  *  `session-chat`; the pane is its own. A lane with a folder of its own has its next step (code/LaneStep.tsx, item 167e): the button in
  *  the header's `slot`, and the step's panel over the chat and the pane. */
 function LaneSplit({ rec, chatKey, chat, slot }: { rec: SessionRec; chatKey: string; chat: Chat | undefined; slot: Element | null }) {
+  const pane = usePane();
+  const [drag, setDrag] = useState<number | null>(null);
   return (
     <div className="ss-lane" data-testid="session-lane">
       {/* a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes */}
       {rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} />}
       <div className="ss-lane-body">
         <ChatPane rec={rec} chatKey={chatKey} />
-        {/* a new key for each lane, so each opens on Diff and keeps its own question about a secret; a preview runs only in the
-            lane's own folder */}
-        <LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} />
+        {!pane.hidden && <>
+          <PaneEdge width={drag ?? pane.width} onDrag={setDrag} />
+          {/* A lane keeps its selected chip; a preview runs only in the lane's own folder. */}
+          <LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} width={drag ?? pane.width} />
+        </>}
       </div>
     </div>
   );
@@ -576,6 +584,8 @@ function DraftPane({ rec }: { rec: SessionRec }) {
               ? missingNote(rec.agent)
               : t(terminal ? "sessions.firstStart" : "sessions.firstSend", { agent: label, folder })}
         </div>
+        {/* a chat draft is a lane once its first message goes: what opens there, each with its key (item 167g) */}
+        {mode === "chat" && ready && <LaneOpens />}
       </div>
       <OwnApprovals agent={rec.agent} />
       <ContinueLines rec={rec} />
@@ -642,6 +652,7 @@ function Ended({ rec }: { rec: SessionRec }) {
       <span className="ss-ended-t" title={why || undefined}>
         {signin ? tx("ss.signedOut", { agent: agentDef(rec.agent).label, cmd: <code>{signin}</code> }) : rec.status === "failed" ? tr("ss.couldNotStart") : tr("ss.ended")}
         {!signin && why ? ` · ${why}` : ""}
+        {isShell(rec.agent) && <> {tr("ss.shellReturn", { key: enterName(isMac()) })}</>}
       </span>
       {signin && rec.cwd && (
         <button type="button" className="ss-restart" onClick={() => void getSessions().openTerminal(rec.id)} data-testid="session-signin-terminal">
@@ -961,8 +972,9 @@ export function SessionView() {
         </span>
         {lane && <LaneHeadTags rec={rec} agent={label} chatKey={chatKey!} live={ss.live[rec.id]} turn={c?.turn ? { status: c.turn.status, startedAt: c.turn.startedAt } : null} needs={needs} />}
         {lane && <span className="ss-step-slot" ref={setStepSlot} />}
-        {showRight && (
+        {(showRight || lane) && (
           <div className="head-right ss-head-right" data-testid="head-right">
+            {lane && showChat && <PaneToggle />}
             {canToggle && (
               <button
                 type="button"

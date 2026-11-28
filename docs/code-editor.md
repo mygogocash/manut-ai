@@ -517,6 +517,20 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   the project the band shows and the first Chat with Kit row focused, so which agent and which folder are chosen where they
   always were, and `draftChat` and `ChatWay` are the only code that starts one. The + button, ⌘N and ⌘T still focus the terminal
   row. With no project at all there is no Kit panel, so no link; the + button is the way in.
+- **The empty Code page's box (item 167g).** While the project the Code page shows has nothing in it yet (no lane, terminal or chat,
+  `offersNextStep`), and while there is no project, the page asks "What should Kit build?" under the Lanes band, over the lane's own
+  chat box (Paradev's "What should we build next?"); a project with a lane or a terminal keeps New lane, so open work stays in view:
+  the agent (the menu's Chat with Kit rows, so never pi or OmO) and its approval level (the agent's Ask mode, the only one on offer,
+  with Kit's dial for the folder under it) in the box's row, and under it the folder (the Code page's project, else where a New
+  session would start, with the menu chip's choices) and the branch a lane starts from ("From main", read only; "No branch" for a
+  folder that is not a repository). Three suggestions (explain the project, fix a small bug, add missing tests) fill the box and send
+  nothing. Send is the menu's own path and nothing else (`startNextLane` in `code/NextStep.tsx`): `draftChat` in the chip's folder,
+  then the draft's own first message (`start`), so the lane's chat opens in front with its branch, folder and pane. `draftChat` names
+  the agent's Ask mode on its draft (Claude Code `default`, Codex `ask`), for the menu and the box alike; an agent with no modes here
+  starts in the careful one the shell picks, as before.
+- **What opens in the lane (item 167g).** A chat draft, a lane once its first message goes, lists under its note what opens there,
+  each with the person's key in 167d's caps and a press that does what the key does: Open a terminal, Open Details, Open the command
+  palette and Show every shortcut (`code/LaneOpens.tsx`).
 - **Not signed in, said before the first message.** Where the app already reads a sign-in, the row (in both parts of the menu)
   says "Not signed in" beside the name, and its tooltip says to sign in with the agent's own command in a terminal
   (`claude auth login`, `codex login`) and that it can still start. The row stays pickable: signing in is the person's own
@@ -541,7 +555,8 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   a copy outside its folder and named by path, and Mention a teammate.
 
 `newMenu.test.ts` pins which agents each part lists, `ChatWay.test.tsx` draws the part and presses a row, `lanes.test.ts` takes a
-pick through to the lane, and `e2e/kit-lanes.spec.ts`, `terminals.spec.ts` and `integrate.spec.ts` walk the menu in a browser.
+pick through to the lane, `code/NextStep.test.tsx` the box's chips, suggestions and Send (with the Ask mode `draftChat` names), and
+`e2e/kit-lanes.spec.ts`, `terminals.spec.ts`, `integrate.spec.ts` and `next-step.spec.ts` walk the menu and the box in a browser.
 
 ### oh-my-pi asks first; pi and OmO run in a terminal (item 139)
 
@@ -1120,7 +1135,8 @@ for it, which its changelog says); this Mac has 3.9, so that line was not run.
 
 The canvas's Code board puts a pane beside an open lane: "What to look at", with the chips Diff, Preview and Tests. The desktop
 draws it beside the chat of every lane (`isLaneChat`: a coding session that runs as a chat in the app; not the terminal view of
-the same session, and not a Hermes folder chat), opened on Diff. It looks at what the session did and changes nothing; the one
+the same session, and not a Hermes folder chat), initially opened on Diff, then on that lane's last chosen chip (item 167f).
+It looks at what the session did and changes nothing; the one
 thing it starts is the lane's preview, when the person presses Start.
 
 - **Where it is.** To the right of the chat while the session view holds both: the chat takes `3 1 440px` and the pane
@@ -1129,6 +1145,14 @@ thing it starts is the lane's preview, when the person presses Start.
   side pane goes under the page under 920px: a top rule, at most 45% of the window's height, a scroll of its own, so the chat
   keeps its box for typing. The width is the session view's own (a container query), not the window's, since the side menu and
   the Plans panel take theirs first. `e2e/lane-pane.spec.ts` measures both.
+- **Width and keys (167f).** Drag the pane's left edge to keep a width on this Mac, between 240 and 880px and fitted to leave
+  the chat 360px. Double-click the edge, or press Return with it focused, to restore the automatic width described above
+  (and the wider side-by-side Diff below). Left and Right resize it by 16px, Shift by 64px. The vertical edge hides in the
+  narrow layout. The lane header's pane button and Command+L show or hide it. Command+Option+D/P/T show Diff, Preview and
+  Tests and reveal the pane if hidden; Control replaces Command elsewhere. These four keys and the terminal panel's two
+  split keys are settable in Settings > General > Keyboard and shown in each action's tooltip. They start no preview or
+  agent. Pane keys leave fields, terminals and the code pane their own meaning. The chip is kept separately for every lane;
+  width and visibility are shared on this Mac (`code/paneState.ts`). See [Keyboard shortcuts](keys.md).
 - **Diff.** What really changed in the lane's own folder, read from git (item 71; `code/laneFolder.ts`, `code/useLaneFolder.ts`,
   `src-tauri/src/lane_diff.rs`): every file that differs from the commit the lane started from, uncommitted work, files git has
   not seen yet and the lane's own commits included, the file that changed last first. Each is drawn by the timeline's own diff
@@ -2329,11 +2353,44 @@ from `Previews::roots`): one row, the preview's own program (`pnpm run dev`), wi
 Preview instead of Running and named by its lane. Its Stop goes through the preview's own stop, which ends its process group, so
 its pane says Stopped.
 
+**Machine resources** (item 154). The same panel shows CPU and Memory for Manut AI's own process, every running terminal,
+lane chat and preview of the selected project, and each listed command. A session's total includes its program and its
+bounded process tree, including an agent's helpers; a command's total includes only that command and what it started. These
+are overlapping views, never figures to add together. Picking another project filters the session totals as it does commands;
+the app's own figure stays. The rows keep the panel's existing tags, quiet text and links to their sessions. Stop still belongs
+only to a command or preview, never to a resource total.
+
+`running_resources` takes only `reset`, never a pid or a folder. The shell chooses `roots_of` from `Sessions`, `ChatSessions`
+and `Previews`, and uses the same bounded `subtree` and `command_roots` as the list and Stop. A session retains its original
+start time before a reaper can release its pid; the worker refuses a root with another start time before walking it and again
+after the walk, before any counters are read. It captures
+each descendant's program and start time, then checks both again before reading that pid's counters, as before a signal, and discards a reading if the
+identity changed during it too. No known start, an ended process, an unreadable process or a reused number supplies no figure.
+Each pid is sampled once per look, even when a session and a command both include it. The app's own pid is the only additional
+process read: unrelated processes and macOS's separate WebKit processes are not counted. Linux's existing `/proc` parent map
+still reads parent links to find the attributed trees; resource counters are read only by attributed pid.
+
+On macOS, `proc_pid_rusage(RUSAGE_INFO_V4)` supplies `ri_phys_footprint`, the physical footprint Activity Monitor calls Memory,
+ported from Paradev's `packages/macos-process-metrics/src/addon.cc` with the already installed `libc` (source and commit in
+`CREDITS.md`). Linux reads this process's CPU ticks and resident pages from `/proc/<pid>/stat` using the system's clock tick
+and page sizes. Memory uses decimal MB or GB. CPU is the change in this process's own user and system times between two
+readings divided by elapsed monotonic time: one occupied core is 100%, and a tree using several cores can exceed 100%.
+Children's historical CPU counters are excluded to avoid counting them twice. macOS's cumulative CPU values are Mach absolute
+time units, converted to nanoseconds with `mach_timebase_info`, then checked in tests against this process's `getrusage` times.
+
+`src/running/resources.ts` asks immediately on mounting the panel, then every 2 seconds while the Code page and window show.
+It stops with the last reader, skips hidden-window reads, never overlaps calls, and discards an answer arriving after unmount.
+Starting again, or reading after a hidden-window interval, resets the CPU pair. The shell holds only the previous sample in
+memory and starts no timer or worker of its own. The first CPU figure says Measuring; a failed or missing reading says
+Unavailable instead of zero, and the next scheduled read retries. Command discovery retains its own 3-second interval and
+its existing post-Stop looks; those calls never collect resource counters. No measurement is saved, logged or sent away.
+
 **Files.** `src-tauri/src/running.rs` (the walk, its tests with a table of processes and with real ones, `running_list`
 and `running_stop` in `lib.rs`; `Sessions::roots` and `ChatSessions::roots` give the programs; `fg.rs` lends its readers).
 `src/running/model.ts` (the words of a row), `feed.ts` (the polling and Stop's states), `host.ts` (the shell, and a mock
 for a browser: `window.__manutMockRunning` seeds it and `window.__manutRunningCalls` records each stop),
-`RunningPanel.tsx` and `running.css`. `e2e/running.spec.ts` walks it in a browser, with Kit's panel and its project picker.
+`RunningPanel.tsx`, `resources.ts` (the metric host, polling, decoder and words) and `running.css`. `e2e/running.spec.ts` walks it
+in a browser, with Kit's panel and its project picker; its metric stand-in is `window.__manutMockResources`.
 
 ## Rewind to before a turn
 

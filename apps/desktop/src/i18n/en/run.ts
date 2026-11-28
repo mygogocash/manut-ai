@@ -12,4 +12,12 @@ export const run = {
   "run.ports": "ports {ports}",
   "run.unnamed": "A command",
   "run.others": "{n} more running in other projects",
+  // Machine resources are read only while this panel shows (item 154).
+  "run.resources": "Machine resources",
+  "run.app": "Manut AI",
+  "run.terminal": "Terminal",
+  "run.lane": "Lane",
+  "run.usage": "CPU {cpu} · Memory {memory}",
+  "run.measuring": "Measuring",
+  "run.unavailable": "Unavailable",
 };

@@ -77,6 +77,7 @@ import { mode } from "./en/mode";
 import { mp } from "./en/mp";
 import { nav } from "./en/nav";
 import { needs } from "./en/needs";
+import { nextstep } from "./en/nextstep";
 import { note } from "./en/note";
 import { older } from "./en/older";
 import { omh } from "./en/omh";
@@ -120,6 +121,7 @@ import { rw } from "./en/rw";
 import { sched } from "./en/sched";
 import { sessions } from "./en/sessions";
 import { set } from "./en/set";
+import { setfind } from "./en/setfind";
 import { several } from "./en/several";
 import { shops } from "./en/shops";
 import { side } from "./en/side";
@@ -242,6 +244,7 @@ export const en = {
   ...mp,
   ...nav,
   ...needs,
+  ...nextstep,
   ...note,
   ...older,
   ...omh,
@@ -285,6 +288,7 @@ export const en = {
   ...sched,
   ...sessions,
   ...set,
+  ...setfind,
   ...several,
   ...shops,
   ...side,
