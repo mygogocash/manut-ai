@@ -1,6 +1,7 @@
 import { memo, type ReactNode } from "react";
 import type { MessageItem } from "../../state/store";
-import { Avatar, LiveRing, SourceIcon } from "../../ui";
+import { Avatar, SourceIcon } from "../../ui";
+import { LiveFace } from "./Typing";
 import { Markdown } from "./Markdown";
 import { MediaList } from "./Media";
 import { splitMedia } from "./mediaLines";
@@ -30,6 +31,7 @@ export const Bubble = memo(function Bubble({
   face,
   faceEl,
   live,
+  waiting,
   onEdit,
   editKeepsFiles,
   from,
@@ -50,6 +52,8 @@ export const Bubble = memo(function Bubble({
   faceEl?: ReactNode;
   /** The answer being written: its face wears the live ring (the bot is still working). */
   live?: boolean;
+  /** The turn waits on a card of its own: the face wears its waiting look in the ring's place (item 167b). */
+  waiting?: boolean;
   /** A user bubble the agent can take back (a SESSIONS chat's last message): its Edit control. */
   onEdit?: () => void;
   /** The turn Edit takes back changed files: a quiet line beside it says they stay as they are. */
@@ -183,9 +187,8 @@ export const Bubble = memo(function Bubble({
   const body = (
     <div className={`msg a${streaming ? " streaming" : ""}${bot ? " face" : ""}`} data-testid={streaming ? "bubble-streaming" : "bubble-bot"}>
       {bot && live && face !== false ? (
-        <LiveRing on size={28} gap={3} testId="face-ring" seed={bot}>
-          {faceNode}
-        </LiveRing>
+        // the ring, or while the turn waits on a card the face's waiting look: LiveFace says which (the same node as `faceNode`)
+        <LiveFace bot={bot} face={faceEl ? faceNode : undefined} waiting={waiting} />
       ) : (
         faceNode
       )}
