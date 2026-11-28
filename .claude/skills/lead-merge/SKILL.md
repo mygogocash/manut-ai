@@ -102,8 +102,9 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    lead's own or a session's shared one, since it removes the item's worktree at the end; requires the item's head to be
    the branch's head on GitHub, waits for CI's run of exactly that commit and refuses unless it is green, merges that
    commit `--no-ff`, checks the merged tree is the checked one, and removes the worktree and the branch. A push while it
-   waits, or a lead's branch that moved, refuses the merge. Without `--ci` (when CI is down) it trusts the gate and
-   pushes the branch itself.
+   waits, or a lead's branch that moved, refuses the merge. The lead's worktree must be on its own branch, never `main` or
+   a detached head, and is checked again right before the merge: still on that branch and clean (item 173). Without `--ci`
+   (when CI is down) it trusts the gate and pushes the branch itself.
 3. Mark `docs/plan.md` (the row to `done`, with one line on what merged and what is still open) and `docs/handoff.md`
    (the running list, the Merged list, anything the owner must do). Commit, then push:
    `git push origin HEAD:pilot/week-1` from the lead's worktree. A run on `pilot/week-1` is never cancelled by the next
