@@ -919,7 +919,8 @@ from the menu and by the keys (`MENU_LANES_SHOTS=<dir>` keeps pictures in light 
   lane that asks is never put away.
 - **A row** is Recent's (`.rec`) with the kit's status dot before the title, in the colour of the band's tag (Checked green, Working
   blue, Needs you amber, Failed and Tests failed red, the rest grey), and the state's words after the title for a screen reader and
-  in the tooltip. Only the working dot pulses. The open lane has the hover fill and the ink, as KitNavigation marks an open Recent
+  in the tooltip. Only the working dot pulses. Since item 167b the dot is the lane's one mark (`LaneDot.tsx`), the same as the
+  palette's and the open lane's header's (see [One mark a lane](#one-mark-a-lane-item-167b)). The open lane has the hover fill and the ink, as KitNavigation marks an open Recent
   item (`aria-current="true"`; the Code row keeps `aria-current="page"`). Its More menu is the band's (`LaneMore`: Pin, Snooze, Done
   for now, Archive, Open in the editor), on the "more" button that shows on hover and while the row has the keyboard focus, and on
   a right-click. Dragged onto an open chat's box, a row brings its lane's context, as the band's row does.
@@ -934,6 +935,56 @@ from the menu and by the keys (`MENU_LANES_SHOTS=<dir>` keeps pictures in light 
   nothing is sent, no approval is touched, and a lane that asks opens with its card in view. `sidebar/MenuLanes.test.tsx` watches
   every action of the app's store and every call of the sessions store while the keys and a row open lanes, and the spec checks that
   no input reached an agent and that the card still waits.
+
+### One mark a lane (item 167b)
+
+Paradev rolls an agent's status up by priority and draws one glyph for a row (`docs/paradev-ux.md`, principle 2 and "An agent's
+state, and needing the person"). A lane is the same: `laneStatus` (`code/lane.ts`) decides its state once, in its own order of
+priority (an ask, a turn running, a session that ended in an error, a rewind, then what its tests said), and `code/laneMark.ts`
+turns that state into the one thing every place draws, so no two places can say different things about one lane.
+
+- **Where, and how it is drawn.** The Lanes band draws it as the kit's tag, which has the room for its words. The side menu's rows,
+  the palette's rows and the open lane's header draw it as the kit's status dot (`LaneDot.tsx`, `laneDot.css`; KitStatus's `dotst`)
+  with the words beside it, or after the title for a screen reader where there is no room. Each is the same `LaneMark`: its tone
+  (Checked green, Working blue, Needs you amber, Failed and Tests failed red, the rest grey; colour keeps its four meanings), its
+  words, and whether it moves. A row draws exactly one mark.
+- **What moves.** Only work in progress: the working mark pulses. Needs you, a failure and every other state appear and stay still
+  (`docs/motion.md`: approvals and errors do not bounce). Paradev's pinging dots are kept out on purpose. `laneMark.test.tsx` reads
+  `laneDot.css` and fails when any dot but the working one has an animation, and the header's own old dot, which pulsed whenever the
+  session ran, Needs you included, is off for a lane (`.ss-head-st.lane::before`).
+- **The open lane's header** says the mark once, from the same facts the band reads (`laneFactsOf`). For Working and Needs you it is the
+  dot beside the header's own words (the state's words; Needs you in amber, still, where the header's old dot pulsed whenever the
+  session ran). For what the lane's work showed once a turn is over (Checked, Tests failed, Not confirmed, Not run yet, Reverted) it is
+  the tag after the branch that the lane's next step put there (item 167e, `LaneStep.tsx`, the Code board's top bar), with the plain
+  word Ready beside it and no dot: the dot that said Ready was green, which says Checked and only passed tests do, and a dot and a tag
+  for one state would be two marks. `HEAD_TAGGED` (`laneMark.ts`) lists the tag's states, and both read their tone and words from
+  `laneMarkOf`. A session that ended, or waits for Resume, says how in its own words as before.
+- **Not looked at.** Paradev's ready for review: an agent that stopped and has not been looked at, cleared when its pane is
+  focused. A lane whose turn ended while its chat was not on screen is not looked at until the person opens it. It has no colour of
+  its own: the mark is still the state's, the title is weight 600 (the brand's one emphasis), and its line says when it finished
+  ("Finished at 14:32.", with the day first on another day), in front of what its state says in the band, as a quiet second line in
+  the menu (a settled lane's reason takes its place there), and in the menu row's tooltip, and "Not opened yet" follows the state's
+  words for a screen reader. Opening the lane clears it. An ask always takes over, and so do a turn that runs and a failure: the
+  weight and the line show only over a lane that reads by its tests or by a rewind (`laneMarkOf`).
+  - **Where the mark is kept.** The sessions store already keeps it, in memory for this run (`unseen`, `sessions/sessions.ts`
+    `flag` and `seen`): it is flagged when a turn ends done while the person is not watching the lane (`windowWatched` and the lane
+    open, so it is never flagged for the lane on screen), put behind by the lane's next turn, and cleared when the lane is opened
+    with the window in front of the person. Nothing of it is saved, so a restarted app has none. The lane's own record gained
+    one fact, when its last turn ended (`LaneRecord.endedAt`), for the line's time.
+- **While a turn waits on its card** nothing is being worked on: no working ring turns beside the face, the activity line has no
+  spinner and its words do not shimmer (a still amber dot and the words Needs you instead), and the face wears the kit's waiting
+  look (KitFaces' Needs you: the amber frame that breathes, the one loop for something that waits for the person, and the
+  question badge; `ui/Avatar.tsx` `WaitingFace`). It is drawn over the face's footprint as the ring is, so nothing moves, around a
+  team member's face and around a coding session's agent mark; Buddy's blue face has no frame to wear and stays plain, as the boards
+  draw it. `turnWaits` (`chat/parts/liveFace.ts`) says it: an ask is open and the turn's status says it waits, which tells a turn's
+  card from a shop's request. With reduced motion the frame stands still.
+- **The palette** lists no lane yet (item 167c adds its Lanes group). Its row can already carry a lane's mark (`Row.lane`): the dot
+  in the icon's place, the state's words for a screen reader, and weight 600 while the lane was not looked at.
+- **Tests.** `code/laneMark.test.tsx` (the mark for every combination of the facts, what moves, not looked at),
+  `code/notLooked.test.ts` (the sessions store flags and clears it, never for the lane on screen), `code/Lanes.test.tsx` and
+  `sidebar/MenuLanes.test.tsx` (the band's and the menu's rows), `palette/Palette.test.tsx`, `chat/parts/liveFace.test.ts` and
+  `chat/parts/waitingLook.test.tsx` (no ring, spinner or shimmer while a card waits), and `e2e/lane-mark.spec.ts`
+  (`LANE_MARK_SHOTS=<dir>` keeps pictures in light and dark).
 
 ### Titles and words by a model (item 96)
 
@@ -997,6 +1048,9 @@ session's events showed and what the app already knows:
 | Tests failed | the last test run failed | "1 of 14 tests failed. Nothing is live." and the failing tests |
 | Not confirmed | the last test run could not be read | that the result could not be read, and that nothing is marked as passed |
 | Not run yet | no test ran, or a file changed after the last run | nothing, or that the code changed after the last run |
+
+A lane whose turn ended while its chat was off screen is also not looked at, over any of the states from Reverted down, until it is
+opened (see [One mark a lane](#one-mark-a-lane-item-167b)).
 
 A lane stops being Reverted when a turn starts, and when its files are brought back. After Bring it back it reads by its
 tests again, which the rewind cleared, so it says Not run yet, with "You brought the files back at 10:02. The chat stays

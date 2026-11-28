@@ -148,6 +148,11 @@
 .kitp .lane .lline {
   padding: 0 10px 2px;
 }
+/* A lane whose turn ended while the person was elsewhere (item 167b): its title in weight 600, the brand's one emphasis, until they open
+   the lane. It has no colour of its own: the tag keeps the state's, and the line says when the turn finished. */
+.kitp .lane .l1.unread {
+  font-weight: 600;
+}
 /* A lead lane with helper lanes (item 102h): its helper lanes drawn under its row, indented with a quiet rule as a job's lanes are
    (jobs/ask.css .job-lanes), each saying whose helper it is on the line under its title. */
 .kitp .lane-with-helpers {
