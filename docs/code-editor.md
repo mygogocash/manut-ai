@@ -517,8 +517,9 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   the project the band shows and the first Chat with Kit row focused, so which agent and which folder are chosen where they
   always were, and `draftChat` and `ChatWay` are the only code that starts one. The + button, ⌘N and ⌘T still focus the terminal
   row. With no project at all there is no Kit panel, so no link; the + button is the way in.
-- **The empty Code page's box (item 167g).** While the project the Code page shows has no lane, and while there is no project, the
-  page asks "What should Kit build?" under the Lanes band, over the lane's own chat box (Paradev's "What should we build next?"):
+- **The empty Code page's box (item 167g).** While the project the Code page shows has nothing in it yet (no lane, terminal or chat,
+  `offersNextStep`), and while there is no project, the page asks "What should Kit build?" under the Lanes band, over the lane's own
+  chat box (Paradev's "What should we build next?"); a project with a lane or a terminal keeps New lane, so open work stays in view:
   the agent (the menu's Chat with Kit rows, so never pi or OmO) and its approval level (the agent's Ask mode, the only one on offer,
   with Kit's dial for the folder under it) in the box's row, and under it the folder (the Code page's project, else where a New
   session would start, with the menu chip's choices) and the branch a lane starts from ("From main", read only; "No branch" for a

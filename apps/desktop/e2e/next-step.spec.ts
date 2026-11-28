@@ -15,7 +15,8 @@ type Call = { op: string; cwd?: string; agent?: string; mode?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []));
 const sessionsNow = (page: Page) => page.evaluate(() => (window as any).__manutSessions.getState().list.map((r: { id: string; status: string }) => r.status) as string[]);
 
-/** A terminal in the project's folder lists the project on the Code page, with no lane yet. */
+/** A terminal in the project's folder lists the project on the Code page, with no lane yet; the page then offers New lane, not the
+ *  box, which shows only while a project has nothing in it. */
 const project = (page: Page) =>
   page.evaluate(async (root) => {
     const s = (window as any).__manutSessions;
@@ -34,8 +35,12 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
 });
 
+/** The project as a folder the person added, with nothing in it yet: the Code page lists it and offers the box. */
+const added = (page: Page) => page.addInitScript((root) => localStorage.setItem("manut.term.folders", JSON.stringify({ collapsed: [], order: [], added: [root] })), ROOT);
+
 test("from the empty Code page to a started lane: the chips, a suggestion that sends nothing, then Send by Chat with Kit in Ask mode", async ({ page }) => {
-  await project(page);
+  await added(page);
+  await page.reload();
   await openCode(page);
   const box = page.getByTestId("next-step");
   await expect(box).toBeVisible();
@@ -120,9 +125,11 @@ test("with no project yet the box starts where a New session would, and says a f
   }
 });
 
-test("a new lane's draft lists what opens there, each with its key, and a row does what its key does", async ({ page }) => {
+test("a project with a terminal and no lane keeps New lane and no box; a new lane's draft lists what opens there, each with its key", async ({ page }) => {
   await project(page);
   await openCode(page);
+  await expect(page.getByTestId("lanes-band")).toBeVisible();
+  await expect(page.getByTestId("next-step")).toHaveCount(0);
   await page.getByTestId("lane-new").click();
   await page.getByTestId("session-menu").getByTestId("session-chat-claude").click();
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");

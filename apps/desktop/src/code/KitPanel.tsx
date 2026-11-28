@@ -76,7 +76,7 @@ export interface KitPanelProps {
   kept?: ReactNode;
   /** The project's own icon (item 100b, ProjectIcon.tsx), shown before its name when its folder keeps one. */
   icon?: string | null;
-  /** The next step under the Lanes band while the project has no lane (item 167g; KitPanel fills it: NextStep.tsx). */
+  /** The next step under the Lanes band while the project has nothing in it yet (item 167g; KitPanel fills it: NextStep.tsx). */
   next?: ReactNode;
 }
 
@@ -201,6 +201,12 @@ export function KitPanelView(p: KitPanelProps) {
 export function onlyInOwnFolders(list: readonly Pick<SessionRec, "cwd" | "status" | "lane">[], root: string): boolean {
   const here = list.filter((r) => r.status !== "draft" && pathKey(r.cwd) === pathKey(root));
   return here.length > 0 && here.every((r) => !!r.lane?.dir);
+}
+
+/** Whether the Code page offers the next step for project `root` (item 167g): the project has nothing in it yet, no lane and no
+ *  other session (a terminal, a chat; a draft is not one), so the box never pushes work the person has open out of view. */
+export function offersNextStep(list: readonly Pick<SessionRec, "cwd" | "status">[], root: string): boolean {
+  return !list.some((r) => r.status !== "draft" && pathKey(r.cwd) === pathKey(root));
 }
 
 /** The projects the Code page lists: the folders sessions run in, newest first, then the folders the person added, then the
@@ -358,7 +364,7 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
         onOpenSession={(id) => getStore().actions.openSession(id)}
         kept={<KeptLanes root={root} />}
         icon={icon}
-        next={<NextStep root={root} />}
+        next={offersNextStep(ss.list, root) ? <NextStep root={root} /> : undefined}
       >
         {/* Settings › Source control › Automatically pull: what the last pull of this project's default branch did, or why not */}
         <AutoPull root={root} />

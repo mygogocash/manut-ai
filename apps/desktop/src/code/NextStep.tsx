@@ -1,7 +1,8 @@
-// The empty Code page's next step (item 167g, docs/paradev-ux.md, "Empty, loading and error states"; Paradev's "What should we
-// build next?" read at b0b0cdc6, MIT, CREDITS.md): while the project the Code page shows has no lane, and while there is no project
-// yet, the page asks "What should Kit build?" over the lane's own chat box (chat/parts/Composer.tsx): the agent and its approval level
-// in the box's row, the folder and the branch a lane starts from under it, and a few suggestions that fill the box and send nothing.
+// The empty Code page's next step (item 167g, docs/paradev-ux.md, "Empty, loading and error states"; Paradev's "What should
+// we build next?" read at b0b0cdc6, MIT, CREDITS.md): while the project the Code page shows has nothing in it yet (no lane,
+// terminal or chat; KitPanel.tsx `offersNextStep`), and while there is no project, the page asks "What should Kit build?" over
+// the lane's own chat box (chat/parts/Composer.tsx): the agent and its approval level in the box's row, the folder and the
+// branch a lane starts from under it, and a few suggestions that fill the box and send nothing.
 //
 // Send is the + menu's own Chat with Kit and nothing else: `draftChat` opens the agent's New session chat in the folder the chip
 // names, with the agent's Ask mode on it, and the draft's own first message (`start`) names the lane's branch, makes its folder and

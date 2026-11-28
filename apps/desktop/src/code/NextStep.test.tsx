@@ -15,7 +15,7 @@ import type { LaneMade } from "./laneBranch";
 import { resetLanes } from "./laneStore";
 import { resetKitProjects } from "./project";
 import { resetKitAsks } from "./kitAsks";
-import { KitPanelView } from "./KitPanel";
+import { KitPanelView, offersNextStep } from "./KitPanel";
 import { laneRowOf } from "./Lanes";
 import { emptyLane } from "./lane";
 import { fillNext, NEXT_BOX, NEXT_SUGGESTIONS, NextFootView, nextAgent, nextAgents, nextLevel, NextStepView, NextToolsView, startNextLane, type NextChips } from "./NextStep";
@@ -100,6 +100,15 @@ describe("the box on the Code page", () => {
     expect(renderToString(<KitPanelView {...base} lanes={[]} onNewLane={vi.fn()} />)).toMatch(/data-testid="lanes-band".*data-testid="the-box".*data-testid="kit-dial"/);
     const lane = laneRowOf({ rec: { id: "s1", agent: "claude", cwd: DEV, status: "running", promptTitle: "Fix the totals", lane: { name: "kit/fix-totals", base: "main" } }, agent: "Claude Code", live: {}, lane: emptyLane(), turn: null, asks: [] }, (ms) => `at ${ms}`);
     expect(renderToString(<KitPanelView {...base} lanes={[lane]} onNewLane={vi.fn()} />)).not.toContain("the-box");
+  });
+
+  it("is offered only while the project has nothing in it yet, so it never pushes open work out of view", () => {
+    expect(offersNextStep([], DEV)).toBe(true);
+    // a draft has not started, and another project's session is that project's
+    expect(offersNextStep([{ cwd: DEV, status: "draft" }, { cwd: "/w/elsewhere", status: "running" }], DEV)).toBe(true);
+    // a terminal or a chat in the project, running or ended, is work on the page: the band's New lane stays the way in
+    expect(offersNextStep([{ cwd: DEV, status: "running" }], DEV)).toBe(false);
+    expect(offersNextStep([{ cwd: `${DEV}/`, status: "exited" }], DEV)).toBe(false);
   });
 
   it("asks what Kit should build, and its suggestions fill the box and send nothing", () => {
