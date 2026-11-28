@@ -517,6 +517,20 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   the project the band shows and the first Chat with Kit row focused, so which agent and which folder are chosen where they
   always were, and `draftChat` and `ChatWay` are the only code that starts one. The + button, ⌘N and ⌘T still focus the terminal
   row. With no project at all there is no Kit panel, so no link; the + button is the way in.
+- **The empty Code page's box (item 167g).** While the project the Code page shows has nothing in it yet (no lane, terminal or chat,
+  `offersNextStep`), and while there is no project, the page asks "What should Kit build?" under the Lanes band, over the lane's own
+  chat box (Paradev's "What should we build next?"); a project with a lane or a terminal keeps New lane, so open work stays in view:
+  the agent (the menu's Chat with Kit rows, so never pi or OmO) and its approval level (the agent's Ask mode, the only one on offer,
+  with Kit's dial for the folder under it) in the box's row, and under it the folder (the Code page's project, else where a New
+  session would start, with the menu chip's choices) and the branch a lane starts from ("From main", read only; "No branch" for a
+  folder that is not a repository). Three suggestions (explain the project, fix a small bug, add missing tests) fill the box and send
+  nothing. Send is the menu's own path and nothing else (`startNextLane` in `code/NextStep.tsx`): `draftChat` in the chip's folder,
+  then the draft's own first message (`start`), so the lane's chat opens in front with its branch, folder and pane. `draftChat` names
+  the agent's Ask mode on its draft (Claude Code `default`, Codex `ask`), for the menu and the box alike; an agent with no modes here
+  starts in the careful one the shell picks, as before.
+- **What opens in the lane (item 167g).** A chat draft, a lane once its first message goes, lists under its note what opens there,
+  each with the person's key in 167d's caps and a press that does what the key does: Open a terminal, Open Details, Open the command
+  palette and Show every shortcut (`code/LaneOpens.tsx`).
 - **Not signed in, said before the first message.** Where the app already reads a sign-in, the row (in both parts of the menu)
   says "Not signed in" beside the name, and its tooltip says to sign in with the agent's own command in a terminal
   (`claude auth login`, `codex login`) and that it can still start. The row stays pickable: signing in is the person's own
@@ -541,7 +555,8 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   a copy outside its folder and named by path, and Mention a teammate.
 
 `newMenu.test.ts` pins which agents each part lists, `ChatWay.test.tsx` draws the part and presses a row, `lanes.test.ts` takes a
-pick through to the lane, and `e2e/kit-lanes.spec.ts`, `terminals.spec.ts` and `integrate.spec.ts` walk the menu in a browser.
+pick through to the lane, `code/NextStep.test.tsx` the box's chips, suggestions and Send (with the Ask mode `draftChat` names), and
+`e2e/kit-lanes.spec.ts`, `terminals.spec.ts`, `integrate.spec.ts` and `next-step.spec.ts` walk the menu and the box in a browser.
 
 ### oh-my-pi asks first; pi and OmO run in a terminal (item 139)
 

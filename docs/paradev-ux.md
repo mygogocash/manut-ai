@@ -334,10 +334,11 @@ missing with Delete workspace, Refresh and Browse workspaces.
 a shut Details (`src/pages/load.ts`); loading rows in the Loading shimmer (`src/pages/Loading.tsx`); "No lanes yet" with the
 New lane link (picture 1); "Kit has not changed any file yet." in the pane.
 
-**Verdict: adopt** an empty Code page that offers the next step: a box, "What should Kit build?", with the project, the
-branch it starts from and the agent with its approval level on chips under it, and a few suggestions that fill the box
-unsent. Sending starts the lane exactly as the + menu's Chat with Kit does (`src/sessions/newMenu.ts`), in the agent's Ask
-mode. A new lane's draft lists what can be opened there, each with its key. **Keep ours**: failures worded for people with
+**Verdict: adopt** an empty Code page that offers the next step: a box, "What should Kit build?", with the agent and its
+approval level on chips in the box's row and the project and the branch it starts from on chips under it (built so by item
+167g, as the lane's own box and Paradev's composer place them), and a few suggestions that fill the box unsent. Sending
+starts the lane exactly as the + menu's Chat with Kit does (`src/sessions/newMenu.ts`), in the agent's Ask mode. A new
+lane's draft lists what can be opened there, each with its key. **Keep ours**: failures worded for people with
 Try again and the error under Details, never a toast holding the raw error, and the Loading shimmer.
 
 ### Motion and density

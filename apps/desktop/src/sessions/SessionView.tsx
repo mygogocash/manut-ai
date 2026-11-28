@@ -51,6 +51,7 @@ import { groupOf } from "./splitState";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
 import { LanePane } from "../code/LanePane";
+import { LaneOpens } from "../code/LaneOpens";
 import { LaneHeadTags, LaneTop } from "../code/LaneStep";
 import { isLaneChat, laneOf, useLanesVersion } from "../code/laneStore";
 import { laneFactsOf, laneStatus } from "../code/lane";
@@ -576,6 +577,8 @@ function DraftPane({ rec }: { rec: SessionRec }) {
               ? missingNote(rec.agent)
               : t(terminal ? "sessions.firstStart" : "sessions.firstSend", { agent: label, folder })}
         </div>
+        {/* a chat draft is a lane once its first message goes: what opens there, each with its key (item 167g) */}
+        {mode === "chat" && ready && <LaneOpens />}
       </div>
       <OwnApprovals agent={rec.agent} />
       <ContinueLines rec={rec} />
