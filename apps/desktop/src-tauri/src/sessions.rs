@@ -748,7 +748,7 @@ pub fn launch_for(id: &str) -> Result<(Vec<OsString>, OsString), String> {
 /// Buddy), so the refusal of pi and OmO is here and covers each of them, and any path added later.
 pub fn launch_with(id: &str, mine: &crate::providers::Stored) -> Result<(Vec<OsString>, OsString), String> {
     let a = agent(id).ok_or_else(|| format!("unknown agent \"{id}\""))?;
-    // pi and OmO never start, whichever path asked and whatever Settings › Providers holds for them (item 170)
+    // pi and OmO never start, whichever path asked and whatever Settings › Providers holds for them (item 170).
     if NO_ASKS.contains(&a.id) {
         return Err(no_ask_path(a.label));
     }
@@ -1238,9 +1238,10 @@ impl Sessions {
         if agent_id == "dsh" {
             return Err("DeepSeek Harness has no terminal view here".into());
         }
-        let extra = terminal_args(agent_id, new_session, resume)?;
         let link_env = terminal_env(agent_id, link)?;
+        // Refuse agents that cannot ask before reading a saved conversation's arguments, so every restore says why.
         let (mut argv, path_env) = launch_with(agent_id, mine)?;
+        let extra = terminal_args(agent_id, new_session, resume)?;
         let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
         let mut env = crate::providers::session_env(agent_id, mine, account_env, true);
         env.extend(link_env);
@@ -2342,7 +2343,7 @@ mod tests {
         assert_eq!(resume_args("omo", id).unwrap(), [OsString::from("--session"), OsString::from(id)], "the argument it would have had");
         assert_eq!(s.start_agent_mine("omo", &dir, None, Some(id), None, &[], &omo, 80, 24, |_| {}).unwrap_err(), no_ask_path("OmO"));
         let (pi, pi_ran) = stand_in(&dir, "pi");
-        assert!(s.start_agent_mine("pi", &dir, None, Some(id), None, &[], &pi, 80, 24, |_| {}).is_err());
+        assert_eq!(s.start_agent_mine("pi", &dir, None, Some(id), None, &[], &pi, 80, 24, |_| {}).unwrap_err(), no_ask_path("pi"));
         assert_eq!(s.count(), 0);
         thread::sleep(Duration::from_millis(200));
         assert!(!omo_ran.exists() && !pi_ran.exists());

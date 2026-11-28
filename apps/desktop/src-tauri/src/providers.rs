@@ -1612,7 +1612,12 @@ mod tests {
         let e = crate::sessions::launch_with("claude", &off).unwrap_err();
         assert!(e.contains("turned off"), "{e}");
         for a in crate::sessions::AGENTS.iter().chain(crate::acp_agents::ACP_LIST.iter().map(|e| &e.agent)) {
-            assert!(crate::sessions::launch_with(a.id, &off).unwrap_err().contains("turned off"), "{}", a.id);
+            let err = crate::sessions::launch_with(a.id, &off).unwrap_err();
+            if crate::sessions::NO_ASKS.contains(&a.id) {
+                assert_eq!(err, crate::sessions::no_ask_path(a.label), "{}", a.id);
+            } else {
+                assert!(err.contains("turned off"), "{}: {err}", a.id);
+            }
         }
     }
 

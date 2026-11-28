@@ -305,6 +305,31 @@ test("a saved chat-mode session is not listed; a saved terminal one is", async (
   await expect(page.getByTestId("session-s1")).toHaveCount(0);
 });
 
+test("saved pi and OmO sessions show the reason with no Restart or Resume and start no program (item 170)", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>).__manutMockAgents = ["claude", "pi", "omo"];
+    localStorage.setItem("manut.resume", JSON.stringify({
+      v: 1, at: Date.now(), bot: "kami", view: "home", session: null,
+      panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts: {},
+      sessions: [
+        { id: "s170", agent: "pi", cwd: "/home/you/code/web-app", startedAt: 1, view: "terminal", running: true },
+        { id: "s171", agent: "omo", cwd: "/home/you/code/manut", startedAt: 2, view: "chat", running: true, agentSession: "01a1c85a-703a-72fe-ae88-c1f9ffb5c249" },
+      ],
+    }));
+  });
+  await page.goto("/");
+  await startDone(page);
+  for (const [id, label] of [["s170", "pi"], ["s171", "OmO"]]) {
+    await openCode(page);
+    await page.getByTestId(`session-${id}`).locator(".ss-open").click();
+    await expect(page.getByTestId("session-no-asks")).toHaveText(`${label} does not ask before it runs a command or changes a file, so Manut AI does not start it.`);
+    await expect(page.getByTestId("session-restart")).toHaveCount(0);
+    await expect(page.getByTestId("session-resume")).toHaveCount(0);
+    await expect(page.getByTestId("terminal")).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => (((window as any).__manutSessionCalls ?? []) as { op: string }[]).filter((c) => c.op === "start" || c.op === "chat.start"))).toEqual([]);
+});
+
 test("scroll: 12 bots x 6 threads and 15 terminals at 900px; each region scrolls on its own; the dock of bots out of view", async ({ page }) => {
   test.skip(true, NO_REGION_SCROLL);
   test.setTimeout(180_000);

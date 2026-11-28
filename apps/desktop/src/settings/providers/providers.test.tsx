@@ -66,6 +66,28 @@ describe("an agent turned off on Settings › Providers", () => {
 });
 
 describe("the settings of one agent", () => {
+  it("pi and OmO explain why they are not offered, with no settings or launch command in any language", async () => {
+    const host = new MockHost({ __manutMockAgents: ["pi", "omo", "omp"] });
+    const views = await host.providers();
+    for (const lang of LANGS) {
+      setLang(lang);
+      for (const [id, name] of [["pi", "pi"], ["omo", "OmO"]]) {
+        const v = views.find((v) => v.id === id)!;
+        expect(v.terminal, id).toBeNull();
+        expect(v.chat, id).toBeNull();
+        const html = renderToString(<ProviderDetail v={v} signin={null} onSaved={() => {}} />);
+        expect(html).toContain(t("prov.noAsks", { agent: name }));
+        expect(html).toContain('data-testid="provider-no-asks"');
+        expect(html).not.toMatch(/<(?:input|textarea|form)\b/);
+        expect(html).not.toMatch(/data-testid="provider-(?:install|runs-chat|runs-terminal|save)"/);
+      }
+    }
+    // Item 139's asking flags still appear on both oh-my-pi launch commands.
+    const omp = views.find((v) => v.id === "omp")!;
+    expect(omp.chat).toContain("--approval-mode=always-ask");
+    expect(omp.terminal).toContain("--approval-mode=always-ask");
+  });
+
   it("a display name is its name everywhere the app names it", async () => {
     const host = new MockHost({ __manutMockAgents: ["claude", "gemini"] } as Record<string, unknown>);
     await host.providerSave("claude", { name: "Claude at work" });

@@ -68,6 +68,23 @@ describe("pi and OmO are offered nowhere", () => {
 });
 
 describe("the sessions store asks the host for no start of theirs", () => {
+  it("still opens a Shell row and sends the person's own pi command unchanged", async () => {
+    const g: Record<string, unknown> = {};
+    const host = new MockHost(g);
+    const ss = createSessions(host, () => createStore(bridge));
+    expect(ss.startTerminal("shell", "/w/web-app")).not.toBeNull();
+    // Only the browser stand-in receives this typing; no real shell or agent is run.
+    const id = await host.start("shell", "/w/web-app", 80, 24, () => {}, () => {});
+    try {
+      await host.write(id, "pi\r");
+      const calls = g.__manutSessionCalls as MockCall[];
+      expect(calls.filter((c) => c.op === "start").map((c) => c.agent)).toEqual(["shell"]);
+      expect(calls.filter((c) => c.op === "write")).toEqual([{ op: "write", id, data: "pi\r" }]);
+    } finally {
+      await host.close(id);
+    }
+  });
+
   it("makes no terminal of theirs, whoever asks (the + menu, New terminal here, Settings › Accounts)", async () => {
     const { ss, starts } = setup();
     await ss.loadAgents();

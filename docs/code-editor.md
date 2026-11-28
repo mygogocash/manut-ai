@@ -7,7 +7,8 @@ terminal.
 
 The desktop's Code page (`apps/desktop/src/pages/CodePage.tsx`) is the fork's coding sessions and terminals, grouped by
 folder (`src/sessions/`), then the Tasks row (`src/tasks/`). A coding session runs the developer's own agent (Claude
-Code, Codex, pi and others) in a folder on this Mac, through the shell (`src-tauri/src/agent_chat.rs`).
+Code, Codex, oh-my-pi and others) in a folder on this Mac, through the shell (`src-tauri/src/agent_chat.rs`). pi and OmO are
+not offered or started until they have an approval path (item 170).
 
 Each state below says whether the desktop **has** it, has **part** of it, or **lacks** it, and where. **Owner** marks a
 state that needs the owner: a real GitHub account, money, a real sign-in or real secrets.
@@ -558,7 +559,7 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
 pick through to the lane, `code/NextStep.test.tsx` the box's chips, suggestions and Send (with the Ask mode `draftChat` names), and
 `e2e/kit-lanes.spec.ts`, `terminals.spec.ts`, `integrate.spec.ts` and `next-step.spec.ts` walk the menu and the box in a browser.
 
-### oh-my-pi asks first; pi and OmO run in a terminal (item 139)
+### oh-my-pi asks first (item 139)
 
 The sixth security read (H1) found that oh-my-pi's own `tools.approvalMode` defaults to `yolo`, which "auto-approves all
 tiers", and that the app started its chats with `--mode rpc` alone: every command, write and edit of an oh-my-pi chat or lane
@@ -636,7 +637,9 @@ neither anywhere until each has a way to ask that the app can carry as a card.
   passes (a terminal, a chat or lane, DeepSeek Harness's turns, a title, Buddy), and it refuses pi and OmO first, before the
   Providers switch is read or a program is looked for, in the person's words: "pi does not ask before it runs a command or changes
   a file, so Manut AI does not start it." (`no_ask_path`, shown translated as `ss.noAskPath`). A chat start says so earlier too, as
-  since item 139. A test per path runs a stand-in program set as their program on Settings › Providers and sees it never run: a new
+  since item 139. Terminal starts call the guard before reading conversation arguments too, so a restored pi conversation gets
+  the same reason, rather than "pi sessions cannot be resumed". A test per path supplies a stand-in program as the launcher's
+  Providers settings, without changing this Mac's settings, and sees it never run: a new
   terminal and one with an added account's home (`a_terminal_of_pi_or_omo_never_starts_a_process`), a saved OmO terminal
   continuing its conversation (`a_restored_omo_or_pi_terminal_continuing_a_conversation_never_starts`), a chat or lane with or
   without a conversation id (`a_chat_or_lane_of_pi_or_omo_never_starts_a_process`, in `agent_chat/live.rs`), and `launch_with`
@@ -663,8 +666,10 @@ neither anywhere until each has a way to ask that the app can carry as a card.
 - **oh-my-pi** is unchanged: its chats and lanes stay held to its asking mode, and its terminal starts with
   `--approval-mode=always-ask` (item 139).
 
-`noPiStart.test.ts`, `newMenu.test.ts`, `resume.test.ts` and `laneAsks.test.ts` pin the page's side, with
-`e2e/agents-settings.spec.ts`, `terminals.spec.ts` and `accounts.spec.ts` in a browser.
+`noPiStart.test.ts`, `newMenu.test.ts`, `resume.test.ts` and `laneAsks.test.ts` pin the page's side, including saved workflow and
+helper lanes and a person's own `pi` typing through the shell stand-in. `settings/providers/providers.test.tsx` renders each
+refusal in all four languages and checks that no settings or launch command are offered. `e2e/agents-settings.spec.ts`,
+`terminals.spec.ts` and `accounts.spec.ts` cover the browser behavior, including ended saved sessions; CI runs these specs.
 
 ### Providers: each agent's settings
 
@@ -2178,9 +2183,9 @@ held by the source list (neither can run a program or allow a tool on its own).
 | Cursor | `.cursor/cli.json` (`permissions.allow`), `.cursor/hooks.json` (needs workspace trust), `.cursor/mcp.json` (needs approval) | none found; `--trust` is the opposite and is refused | open |
 | Antigravity | not read: its hooks, MCP and project pages were not reached | `--include-default-customizations=false` is untested | open |
 | Grok | `.grok/config.toml` (`[permission]` rules, MCP servers, plugins, and `[env]` in a trusted folder), `.claude/settings.json` and `.claude/settings.local.json` up to the repository's root (permission rules, `defaultMode`), `.mcp.json`, and hooks, project skills and `AGENTS.md` after folder trust | folder trust (`--trust`, `GROK_FOLDER_TRUST`), whose `0` lets all of them in and is refused as a variable; none found that leaves out a project's permission rules | a `defaultMode` that skips asks refuses the start (item 101b); a project's allow rules: open |
-| pi | `.pi/extensions` (code), `.pi/settings.json` (`packages`, `extensions`), loaded after project trust (`defaultProjectTrust`, agent-folder settings only) | none for the rpc mode found | no chat or lane since item 139: only its own terminal |
+| pi | `.pi/extensions` (code), `.pi/settings.json` (`packages`, `extensions`), loaded after project trust (`defaultProjectTrust`, agent-folder settings only) | none for the rpc mode found | no app-started chat, lane or terminal since item 170; a person's own typing in a Shell row is unchanged |
 | oh-my-pi | extensions, hooks and custom tools in `.omp/` (hooks and tools in `.claude/` and `.codex/` too), plugins in `.omp/plugins`, MCP servers in its own and other tools' files, `PI_` and `OMP_` variables in `.env`, and a `tools.approval` policy in any of seven files of six tools' folders (`.omp/config.yml` and `settings.json`, `.claude/settings.json`, `.codex/config.toml`, `.cursor/settings.json`, `.gemini/settings.json`, `opencode.json(c)` and `.opencode/`) | none that leaves out only the project's extensions, hooks, tools or settings (`--no-extensions` drops the person's own too); `mcp.enableProjectConfig` for MCP | item 139: `--approval-mode=always-ask` outranks every layer's mode, and a project or person that allows a tool refuses the start. Item 139b: `--no-extensions` and `--no-lsp`, the person's own extensions and hooks named again, the project's MCP servers left out by the overlay, and a folder with its own tools, plugins or omp variables in `.env` refuses the start |
-| OmO | not read (not installed here) | | no chat or lane since item 139: only its own terminal |
+| OmO | not read (not installed here) | | no app-started chat, lane or terminal since item 170 |
 | DeepSeek Harness, a person's own agent | not read (not installed here, or the person's) | | open |
 
 Grok ran only as its own terminal until item 101b, where its own prompts apply. As a chat it reads a project's own files as
@@ -2675,8 +2680,9 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   one for this item.
 - From item 72 (MCP servers and skills): Claude Code's own MCP servers (user and local scope, in its `.claude.json`) in an
   added Claude Code account, which would need a safe way to write a file Claude Code rewrites while it runs; added accounts of
-  Grok, pi and oh-my-pi, and every added account on Windows; the lists of the agents other than Claude Code and Codex on
-  Settings › MCP and Skills (each reads its own files in its own format, to be checked against its documentation); Codex's
+  Grok and oh-my-pi (pi accounts are not offered since item 170), and every added account on Windows; the lists of the agents
+  other than Claude Code and Codex on Settings › MCP and Skills (each reads its own files in its own format, to be checked
+  against its documentation); Codex's
   plugins' servers and skills on that page, and whether Codex connected a server; project files of the other agents
   (Gemini's `.gemini/`, OpenCode's) in a lane; a skill that is a link, or a nested repository, in the developer's folder,
   which a lane leaves behind.
@@ -2705,12 +2711,12 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 - A closed lane's conversation: Claude Code and Codex keep it for the folder they ran in, the lane's own, so the + menu's
   past conversations of the project do not list it. And closing a lane says nothing at that moment about its folder being
   kept: the kept list on the Code page is where it shows.
-- Test output from OpenCode and the other ACP agents, and from pi: their steps hand on none, so their runs are Not
+- Test output from OpenCode and the other ACP agents, and from the retained pi fixtures: their steps hand on none, so their runs are Not
   confirmed. More runners than the nine: Cypress, ava, `deno test` and `cargo nextest` are recognised as test runs and always
   Not confirmed, since no reader takes their output yet. A mocha run whose counts the shell's 8 KiB tail cut off is Not
   confirmed (mocha prints its counts before its failures); the shell could hand on more of a long output.
 - Ask Kit to fix it on a lane, and the effort word. (Open pull request is item 75's Put up for review.)
-- A sign-in the app cannot read (pi, oh-my-pi, OpenCode, OmO, DeepSeek Harness, the ACP agents): no mark before the first
+- A sign-in the app cannot read (oh-my-pi, OpenCode, DeepSeek Harness, the ACP agents): no mark before the first
   message, only the chat's own words after it. A status command for each would need the shell's fixed list in
   `src-tauri/src/accounts.rs` to grow.
 - The pane beside a lane: a way to hide it (it is always there for a lane); the totals of a file's several changes, not only the

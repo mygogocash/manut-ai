@@ -76,7 +76,7 @@ async function plus(page: Page) {
   await page.waitForFunction(() => document.querySelector(".ss-pop")?.getAnimations().every((a) => a.playState !== "running"));
 }
 
-test("the page lists every agent with a switch and its status, between Terminal and Computer", async ({ page }) => {
+test("the page lists every agent's status and switches only for offered agents, between Terminal and Computer", async ({ page }) => {
   await open(page);
   await agentsPage(page);
   const rows = page.locator("[data-testid=providers-list] [data-testid^=provider-row-]");
@@ -89,6 +89,7 @@ test("the page lists every agent with a switch and its status, between Terminal 
   await expect(page.getByTestId("provider-status-qwen")).toHaveText("Not installed");
   await expect(page.getByTestId("provider-version-claude")).toHaveText("2.1.332");
   await expect(page.getByTestId("provider-switch-claude")).toHaveAttribute("aria-checked", "true");
+  for (const id of ["pi", "omo"]) await expect(page.getByTestId(`provider-switch-${id}`)).toHaveCount(0);
   await expect(page.getByTestId("agents-mine")).toContainText("No agents of your own yet");
   // the page sits where Agents was, between Terminal and Computer, and Accounts is a part of it, not a page of its own
   const names = await page.locator(".st-nav button").allTextContents();

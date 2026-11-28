@@ -398,4 +398,3 @@ test("screenshots: Accounts with a Grok account added (item 101d)", async ({ pag
   await page.getByTestId("accounts-grok").scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SHOTS, "101d-accounts-grok.png"), animations: "disabled" });
 });
-});
