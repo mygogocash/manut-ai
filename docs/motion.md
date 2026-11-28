@@ -114,6 +114,12 @@ something that waits for the person. Could not finish and Paused appear and stay
 stands on its still frame: the frame's colour, the badge and the word still say the state. `e2e/faces.spec.ts` checks
 that, and with `FACES_SHOTS` pictures every state beside the board.
 
+A turn that waits on its card is no work in progress (item 167b): in the chat the live face wears the same Needs you look in the
+working ring's place (`WaitingFace` in `src/ui/Avatar.tsx`, from `turnWaits` in `src/chat/parts/liveFace.ts`), so the amber frame
+that breathes is the one loop that runs, and no ring turns, no spinner spins and no line shimmers until the card is answered.
+The menu's, the band's, the palette's and the header's mark of a lane that waits is a still amber dot or tag; only the working
+mark pulses. `e2e/lane-mark.spec.ts` lists the animations that loop on the page while a card waits and fails on any but the breath.
+
 `e2e/motion-shots.spec.ts` shows the moves as a person sees them: a button's Hover and Press, the switch, the + menu,
 the model popover and the palette, held still at the start, the middle and the end of each move, in light and dark,
 and with reduced motion, where the first frame is already the last. `MOTION_SHOTS=<dir>` keeps the frames as PNGs.

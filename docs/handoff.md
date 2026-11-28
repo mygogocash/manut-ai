@@ -397,6 +397,10 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    The account's limit then stopped 167b, 167g and 167i (started meanwhile: search in Settings); it reset at 22:50. 167e
    merged at 22:54 (the lane's next step in its top bar: one dark button, Put up for review then Merge, each opening item
    75's one ask), and the three were sent on.
+   167b merged at 23:19 (one mark a lane, and not looked at). On the owner's word the lead also runs helpers on the
+   owner's other plans, so work goes on while the Claude limit is spent (`docs/decisions/2026-11-28-more-helpers.md`):
+   Codex (`gpt-6.1-sol`) on 167k and 167f, and Antigravity (`gemini-4-hydrogen-xhigh`) on 154, each sandboxed in its own
+   worktree, committing only; the lead pushes, waits for CI and merges as for any item.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`

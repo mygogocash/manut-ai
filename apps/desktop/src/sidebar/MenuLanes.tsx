@@ -5,17 +5,19 @@
 // in what order) are laneGroups.ts's; `MenuLanesView` draws whatever it is given, so a test can draw any state, and
 // `useMenuLanes` reads the stores.
 //
-// The state mark is the kit's status dot (KitStatus's `dotst`) in the tone `laneTag` gives the lane's state, the colour of the
-// tag the Lanes band draws, before the title like Paradev's lead glyph. The kit sets a dot beside a word: the state's words follow
-// the title for a screen reader and in the row's tooltip, since a 196px menu has no room for the band's tag. Only the working
-// dot pulses; Needs you and a failure appear and stay still (docs/motion.md).
+// The state mark is the lane's one mark (item 167b, code/laneMark.ts) as the kit's status dot (KitStatus's `dotst`, LaneDot.tsx) in
+// the tone of the tag the Lanes band draws, before the title like Paradev's lead glyph. The kit sets a dot beside a word: the state's
+// words follow the title for a screen reader and in the row's tooltip, since a 196px menu has no room for the band's tag. Only the
+// working dot pulses; Needs you and a failure appear and stay still (docs/motion.md). A lane whose turn ended while its chat was off
+// screen has its title in weight 600 and, under it, a quiet line saying when it finished, until the person opens it.
 //
 // A row only opens its lane (Lanes.tsx `openLane`, as its row in the band does): it answers no ask, sends nothing and touches no
 // approval, and a lane that asks opens with its card in view.
 import { Fragment } from "react";
 import { dragRef } from "../chat/box/threadContext";
 import { getCodeProject, useCodeProject } from "../code/codeProject";
-import { laneTag } from "../code/lane";
+import { LaneDot } from "../code/LaneDot";
+import { finishedWords, laneMarkOf } from "../code/laneMark";
 import { laneKey, LaneMore, laneStoresNow, useLaneStores } from "../code/Lanes";
 import { t } from "../i18n";
 import { Icon } from "../ui/icons";
@@ -33,38 +35,49 @@ export interface MenuLanesProps {
   onOpen: (id: string) => void;
   /** What the person did to each row (rows.ts), for each lane's More menu and a settled lane's quiet second line. */
   marks: RowMarks;
+  /** The time now (ms), which a not looked at lane's "Finished at" is written against. */
+  now?: number;
 }
 
-/** One lane's row: its state's dot, its pin when pinned, its title, the state's words for a screen reader, and its More menu. */
-function LaneMenuRow({ lane, open, onOpen, marks }: { lane: LaneGroup["lanes"][number] } & Pick<MenuLanesProps, "onOpen" | "marks"> & { open: boolean }) {
+/** One lane's row: its state's dot, its pin when pinned, its title, the state's words for a screen reader, and its More menu. A lane
+ *  that was not looked at has its title in weight 600 and a quiet line saying when it finished, which a settled lane's reason takes
+ *  the place of. `now` writes that time. */
+function LaneMenuRow({ lane, open, onOpen, marks, now }: { lane: LaneGroup["lanes"][number] } & Pick<MenuLanesProps, "onOpen" | "marks"> & { open: boolean; now: number }) {
   const { row, place, helper } = lane;
   const mark = marks[laneKey(row)];
-  const tag = laneTag(row.status);
-  const words = t(tag.key);
+  const lm = laneMarkOf(row.status, row.notLooked);
+  const words = t(lm.words);
   const why = place === "settled" ? settledWhy(mark) : null;
+  const finished = finishedWords(lm.notLooked, row.finishedAt, now);
   return (
     <li
-      className={`rec-li lane-li${place === "normal" ? "" : ` ${place}`}${helper ? " helper" : ""}`}
+      className={`rec-li lane-li${place === "normal" ? "" : ` ${place}`}${helper ? " helper" : ""}${lm.notLooked ? " unread" : ""}`}
       data-place={place}
       data-status={row.status}
+      data-not-looked={lm.notLooked || undefined}
       data-flip={row.id}
       // a lane that asks, or that failed, fades where it stands as it arrives: an ask or an error never rises (docs/motion.md)
       data-ask={ASKS_OR_FAILED.has(row.status) || undefined}
       data-testid={`menu-lane-${row.id}`}
     >
       {/* dragged onto an open chat's box, the lane brings its context, as its row in the band does (item 97) */}
-      <button type="button" className="rec" aria-current={open ? "true" : undefined} title={`${row.title} · ${words}`} onClick={() => onOpen(row.id)} {...dragRef({ kind: "session", id: row.id })} data-testid="menu-lane">
-        <span className={`dotst${tag.tone ? ` ${tag.tone}` : ""}`} aria-hidden="true" data-testid="menu-lane-mark" data-tone={tag.tone || "plain"} />
+      <button type="button" className="rec" aria-current={open ? "true" : undefined} title={`${row.title} · ${words}${finished ? ` · ${finished}` : ""}`} onClick={() => onOpen(row.id)} {...dragRef({ kind: "session", id: row.id })} data-testid="menu-lane">
+        <LaneDot mark={lm} testId="menu-lane-mark" />
         {place === "pinned" && (
           <span className="rec-pin" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid="menu-lane-pin">
             <Icon name="pin" />
           </span>
         )}
         {row.title}
-        <span className="vh">, {words}</span>
+        <span className="vh">, {words}{lm.notLooked ? `, ${t("lane.notLooked")}` : ""}</span>
         {why && (
           <span className="rec-why" data-testid="menu-lane-why">
             {why}
+          </span>
+        )}
+        {!why && finished && (
+          <span className="rec-why" data-testid="menu-lane-finished">
+            {finished}
           </span>
         )}
       </button>
@@ -74,7 +87,7 @@ function LaneMenuRow({ lane, open, onOpen, marks }: { lane: LaneGroup["lanes"][n
 }
 
 /** Each project's lanes: its name in the menu's quiet heading, then its lanes. */
-export function MenuLanesView({ groups, open, onOpen, marks }: MenuLanesProps) {
+export function MenuLanesView({ groups, open, onOpen, marks, now = Date.now() }: MenuLanesProps) {
   return (
     <>
       {groups.map((g) => (
@@ -85,7 +98,7 @@ export function MenuLanesView({ groups, open, onOpen, marks }: MenuLanesProps) {
           {/* the rows arrive once a session and slide when one is pinned or settled, as Recent's do (lib/firstPaint.ts) */}
           <ul className="sb-recent sb-lanes" aria-label={t("menu.lanesIn", { project: g.name })} data-arrive={`menu-lanes:${g.project}`} data-arrive-rows=".rec-li" data-flip-list data-testid="menu-lanes" data-project={g.project}>
             {g.lanes.map((l) => (
-              <LaneMenuRow key={l.row.id} lane={l} open={l.row.id === open} onOpen={onOpen} marks={marks} />
+              <LaneMenuRow key={l.row.id} lane={l} open={l.row.id === open} onOpen={onOpen} marks={marks} now={now} />
             ))}
           </ul>
         </Fragment>

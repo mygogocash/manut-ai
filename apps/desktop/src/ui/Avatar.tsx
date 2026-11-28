@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { chatTarget, getStore } from "../state/store";
 import { BUDDY, EXTRA, FACE_SIZES, HAIR, faceBox, faceStateIn, lookIn, type FaceLook, type FaceState } from "./face";
 import "./face.css";
@@ -165,6 +165,30 @@ export function Avatar({ bot: key, size = 32, className, live = false }: { bot: 
         style={fit ? { width: fit.width, height: fit.height, margin: fit.margin } : undefined}
       >
         <FaceSvg look={look} picture={own} />
+      </span>
+    </span>
+  );
+}
+
+/** The face of a turn that waits on a card of its own (item 167b), in the place the working ring takes (ui/Live.tsx). Nothing is being
+ *  worked on, so no ring turns: the face wears the kit's waiting look (KitFaces' Needs you, `data-st="ask"`: the amber frame that
+ *  breathes, the one loop for something that waits for the person, and the question badge) around `children`, which may be a team
+ *  member's face or a coding session's agent mark. The frame and the badge are the face's own parts (face.css) drawn over the
+ *  footprint without moving anything, as the ring is; the status word is always beside it (the activity line says Needs you), as the
+ *  kit asks of every face that shows a state. With reduced motion the frame stands still. `size`: the footprint's side in px. */
+export function WaitingFace({ size, testId = "face-waiting", children }: { size: number; testId?: string; children: ReactNode }) {
+  const box = faceBox(size);
+  return (
+    <span className="ui-ring-w" style={{ width: size, height: size }} data-testid={testId}>
+      {children}
+      <span className="face" data-st="ask" aria-hidden="true" style={{ position: "absolute", left: box.margin, top: box.margin, width: box.width, height: box.height, margin: 0, pointerEvents: "none" }}>
+        <svg viewBox="0 0 56 56">
+          <rect className="fr" x="2.5" y="2.5" width="51" height="51" rx="13.4" pathLength="100" />
+          <g className="fb">
+            <circle cx="46" cy="46" r="7.5" />
+            <path className="b-ask" d="M43.4 43.9a2.6 2.6 0 1 1 3.9 2.2c-.8.45-1.3.9-1.3 1.8M46 50.3v.1" />
+          </g>
+        </svg>
       </span>
     </span>
   );

@@ -26,6 +26,7 @@ import { buildGroups, flat, type Group } from "./groups";
 import type { PaletteCtx, Row } from "./registry";
 import { Icon } from "../ui/icons";
 import { AgentIcon } from "../ui/AgentIcon";
+import { LaneDot } from "../code/LaneDot";
 import { KeyCaps } from "../ui/KeyCaps";
 import { enterName, keyShown, useKeys } from "../app/keyHints";
 import { isMacHere } from "../app/keys";
@@ -110,7 +111,7 @@ export function PaletteView(p: PaletteViewProps) {
                       id={optionId(i)}
                       role="option"
                       aria-selected={i === p.cursor}
-                      className={`pal-row${i === p.cursor ? " on" : ""}`}
+                      className={`pal-row${i === p.cursor ? " on" : ""}${r.lane?.notLooked ? " unread" : ""}`}
                       // the mouse never takes the focus off the field
                       onMouseDown={(e) => e.preventDefault()}
                       onMouseMove={(e) => {
@@ -123,8 +124,9 @@ export function PaletteView(p: PaletteViewProps) {
                       data-row={r.id}
                       {...(shown ? { "aria-keyshortcuts": shown.aria } : {})}
                     >
-                      {r.mark ? <AgentIcon id={r.mark.id} title={r.mark.title} size={16} /> : <Icon name={r.icon ?? g.icon} />}
+                      {r.lane ? <LaneDot mark={r.lane} testId="palette-lane-mark" /> : r.mark ? <AgentIcon id={r.mark.id} title={r.mark.title} size={16} /> : <Icon name={r.icon ?? g.icon} />}
                       <span className="pal-n">{r.label}</span>
+                      {r.lane && <span className="vh">{`, ${t(r.lane.words)}`}</span>}
                       {r.hint && <span className="pal-sub">{r.hint}</span>}
                       {shown && <KeyCaps shown={shown} />}
                     </li>

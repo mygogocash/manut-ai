@@ -1,13 +1,15 @@
 // A lane's state (the design canvas's Code, StatesCode and KitCode boards): what the events of a coding session have
 // shown, the state the owner reads from that at a glance, and the line under the lane's row.
 //
-// Three things are kept per lane and nothing else: the test runs in flight, the last run that ended with what its output
-// said (testRun.ts) and the command that ran it, and whether a file changed after it. The rest of a state is what the app
-// already knows, and the functions here take it as facts, as thread/status.ts does for a thread: a turn running, the asks
-// that wait, how the session ended. A test's output is read when its step ends and is never kept, since it can hold anything
+// Four things are kept per lane and nothing else: the test runs in flight, the last run that ended with what its output
+// said (testRun.ts) and the command that ran it, whether a file changed after it, and when the last turn ended (item 167b,
+// for the line of a lane the person has not looked at). The rest of a state is what the app already knows, and the
+// functions here take it as facts, as thread/status.ts does for a thread: a turn running, the asks that wait, how the
+// session ended. A test's output is read when its step ends and is never kept, since it can hold anything
 // a test prints. The command is kept for the Tests view beside the lane (LanePane.tsx), with any key in it hidden first.
 import type { Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
+import type { SessionRec } from "../sessions/agents";
 import type { Say } from "./command";
 import { readTestOutput, runnerOf, runsTests, testsRunOutside, type TestRead } from "./testRun";
 
@@ -29,6 +31,9 @@ export interface LaneRecord {
   /** The person brought the files back (Bring it back, sessions/rewind.ts) at this time (ms), and no turn has started since: the
    *  files are as they were just before the rewind, and the chat is still where the rewind left it. */
   backAt?: number;
+  /** The last turn ended at this time (ms), however it ended. It is what "Finished at 14:32" says for a lane whose turn ended
+   *  while its chat was off screen (laneMark.ts); whether the person has looked at it since is the sessions store's own mark. */
+  endedAt?: number;
 }
 
 export const emptyLane = (): LaneRecord => ({ steps: {}, changed: false });
@@ -101,7 +106,7 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       return lane.revertedAt === undefined ? lane : { ...lane, revertedAt: undefined, revertedFiles: undefined, backAt: now };
     case "turn.end":
       // a run still in flight when its turn ended (Stop) has no end that counts
-      return Object.keys(lane.steps).length > 0 ? { ...lane, steps: {} } : lane;
+      return { ...lane, steps: Object.keys(lane.steps).length > 0 ? {} : lane.steps, endedAt: now };
     case "rewound":
       // the work the turn did is taken back, so what its tests said is of nothing that is there now
       return text(ev.id) ? { steps: {}, changed: false, revertedAt: now, revertedFiles: true } : { steps: {}, changed: false, revertedAt: now };
@@ -139,6 +144,13 @@ export interface LaneFacts {
   /** The person took the last turn back, and none has started since. */
   reverted: boolean;
   test: LaneTest;
+}
+
+/** The facts of a lane read from its session's record: the one place that says how a session's own state becomes a lane's, so the
+ *  row (Lanes.tsx) and the header of an open lane (SessionView.tsx) decide a state from the same facts. A session that could not
+ *  start, or ended with an error, is ended; one that ended by itself is not, and reads by its tests. */
+export function laneFactsOf(rec: Pick<SessionRec, "status" | "error">, lane: LaneRecord, working: boolean, asks: number): LaneFacts {
+  return { ended: rec.status === "failed" || (rec.status === "exited" && !!rec.error), working, asks, reverted: lane.revertedAt !== undefined, test: testState(lane) };
 }
 
 export type LaneStatus = "needs_you" | "working" | "failed" | "reverted" | "checked" | "tests_failed" | "unconfirmed" | "not_run";

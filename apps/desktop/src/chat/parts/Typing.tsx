@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import type { Chat } from "../../state/store";
 import { answerSoFar, askOpen } from "../../state/store";
-import { Avatar, LiveRing, TypingDots } from "../../ui";
+import { Avatar, LiveRing, TypingDots, WaitingFace } from "../../ui";
+import { BUDDY } from "../../ui/face";
+import { chatTarget } from "../../state/store";
 import { t } from "../../i18n";
 
 /** True while the bot works on an answer and nothing of it shows yet: a turn is running, no line of the answer
@@ -32,11 +34,17 @@ export function answeringOnSend(chat: Chat | undefined): boolean {
 
 /** The bot's 28px face in the live ring (`face`: a SESSIONS chat's agent mark instead of the picture). One of
  *  these sits in the live run while the bot works: beside the typing bubble, then the activity line, then the
- *  streaming answer (liveFaceRow). */
-export function LiveFace({ bot, face, testId = "face-ring" }: { bot: string; face?: ReactNode; testId?: string }) {
+ *  streaming answer (liveFaceRow).
+ *
+ *  `waiting` (item 167b): the turn waits on a card of its own, so nothing is being worked on and no ring turns; the face wears its
+ *  waiting look instead (ui/Avatar.tsx `WaitingFace`). Buddy's blue face has no frame to wear, as the boards draw it, so it stays plain:
+ *  the words Needs you beside it say what it waits for. */
+export function LiveFace({ bot, face, testId = "face-ring", waiting = false }: { bot: string; face?: ReactNode; testId?: string; waiting?: boolean }) {
+  const node = face ?? <Avatar bot={bot} size={28} className="msg-face" />;
+  if (waiting) return !face && chatTarget(bot).bot === BUDDY ? <span data-testid="face-waiting">{node}</span> : <WaitingFace size={28}>{node}</WaitingFace>;
   return (
     <LiveRing on size={28} gap={3} testId={testId} seed={bot}>
-      {face ?? <Avatar bot={bot} size={28} className="msg-face" />}
+      {node}
     </LiveRing>
   );
 }
