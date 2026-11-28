@@ -4,7 +4,8 @@
 //          do and the chats History finds; ⌘K again closes it (in a terminal on macOS it clears the terminal instead:
 //          engine-input.ts, and Ctrl+K in a terminal is the program's)
 //   ⌘F     find in the chat in view (src/chat/find): a bar over its messages and steps; in a terminal, in a pane or field that
-//          has a find of its own, or over an open menu or dialog it is theirs, and with no chat on screen it does nothing
+//          has a find of its own, or over an open menu or dialog it is theirs, and with no chat on screen it does nothing. In
+//          Settings it goes to the search field at the head of Settings' list instead (src/settings/search, item 167i)
 //   ⌘.     show or hide Details                    ⌘,  Settings
 //   ⌘/     the key sheet (src/keysheet, item 167d): every key below and the fixed ones, by group, with a search, read only; each
 //          settable one opens its row in Settings › General › Keyboard. While it is open it has the keyboard, as the palette does
@@ -42,6 +43,7 @@ import { keySheetOpen, toggleKeySheet } from "../keysheet/state";
 import { currentKeys, keysRecording, matches, type KeyAction, type Keys } from "./keys";
 import { toggleSide } from "../sidebar/sideState";
 import { keepsFind, openChatFind } from "../chat/find/host";
+import { focusSettingsSearch } from "../settings/search/state";
 import { openLane } from "../code/Lanes";
 import { menuLaneIds } from "../sidebar/laneGroups";
 import { menuLanesNow } from "../sidebar/MenuLanes";
@@ -193,8 +195,13 @@ export function onShortcutKey(e: KeyboardEvent): void {
   if (hit.kind === "find") {
     // ⌘F is first the place that already took it (a terminal's find says so with preventDefault, as does a field with its own),
     // then any place that keeps it (a terminal, its bar, a pane marked data-own-find, an open menu or dialog); the chat's bar
-    // opens only where none of them did, and only with a chat on screen. With none, the key is left as it was.
+    // opens only where none of them did, and only with a chat on screen. With none, the key is left as it was. While Settings
+    // is the page, no chat is on screen and the key is the search field's, which takes the keyboard (item 167i).
     if (e.defaultPrevented || keepsFind(e.target)) return;
+    if (getStore().getState().ui.view === "settings") {
+      if (focusSettingsSearch()) e.preventDefault();
+      return;
+    }
     if (openChatFind(e.target)) e.preventDefault();
     return;
   }

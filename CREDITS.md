@@ -184,6 +184,12 @@ pickers in the composer with the project and branch under it) and its `Workspace
 `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`. Three of its first-run sample prompts are adapted in this app's words
 (`apps/desktop/src/code/NextStep.tsx`); no file of Paradev's was lifted.
 
+Item 167i (search in Settings) read, to write anew over this app's own pages (`apps/desktop/src/settings/search/`), Paradev's
+`settings-search.ts` (an entry for each setting with its page, title, note and keywords; every word typed must be in them; a count for
+each page; a leaf that asks whether it is shown), `SettingsSidebar` (the field at the head of the list), `SearchResultsBanner` (how many
+results for what, with a way to clear) and `HighlightText` (the longest word first, so a word that begins another leaves no end
+unmarked), all at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`; no file of Paradev's was lifted for it.
+
 Libraries added for one feature are named here too: `qrcode` 1.5.4 (MIT, soldair/node-qrcode), already the web app's,
 pinned in the desktop for the pairing code's QR image (`apps/desktop/src/remote/QrCode.tsx`, lifted from
 `apps/web/src/ops/QrCode.tsx`); only its `create` is used, which returns the modules and reaches no network; `objc2-speech`, `objc2-avf-audio` and `objc2-av-foundation`

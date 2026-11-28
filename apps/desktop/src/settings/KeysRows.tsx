@@ -12,32 +12,9 @@ import { chordFromEvent, defaultKeys, keysText, KEY_ACTIONS, resetKeys, sameChor
 import { Row } from "./DevRow";
 import { onKeysFocus, takeKeysFocus } from "./keysFocus";
 import { useKeys } from "../app/keyHints";
+import { ACTION_WORDS } from "../app/keyList";
 
-/** Each action's words, as the fixed list's are (`key.*`). */
-export const ACTION_WORDS: Record<KeyAction, Key> = {
-  search: "key.search",
-  find: "key.find",
-  details: "key.details",
-  settings: "key.settings",
-  "key-sheet": "key.sheet",
-  "next-ask": "key.nextAsk",
-  "new-session": "key.newSession",
-  "session-next": "key.sessionNext",
-  "session-prev": "key.sessionPrev",
-  graph: "key.graph",
-  terminal: "key.terminal",
-  sidebar: "key.sidebar",
-  "lane-prev": "key.lanePrev",
-  "lane-next": "key.laneNext",
-  pane: "key.pane",
-  "pane-diff": "key.paneDiff",
-  "pane-preview": "key.panePreview",
-  "pane-tests": "key.paneTests",
-  "terminal-split-right": "key.panelSplitRight",
-  "terminal-split-down": "key.panelSplitDown",
-  "nav-back": "key.navBack",
-  "nav-forward": "key.navForward",
-};
+export { ACTION_WORDS };
 
 export interface KeysRowsViewProps {
   readonly keys: Keys;
