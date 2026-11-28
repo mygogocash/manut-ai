@@ -48,6 +48,6 @@ export const key: Record<keyof typeof en, string> = {
   // the previous and next lane in the side menu's order (item 167a)
   "key.lanePrev": "이전 레인",
   "key.laneNext": "다음 레인",
-  "key.navBack": "Go back",
-  "key.navForward": "Go forward",
+  "key.navBack": "뒤로 가기",
+  "key.navForward": "앞으로 가기",
 };
