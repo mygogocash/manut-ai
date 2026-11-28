@@ -13,6 +13,7 @@ import { ratioText } from "../theme/colour";
 import { freeName, MAX_THEMES, newThemeId, putTheme, removeTheme, useThemes } from "../theme/library";
 import { BRAND_ID, cleanName, copyOf, editKind, fullColors, kindsOf, ROLE_TOKEN, ROLES, withColour, type Band, type Kind, type Role, type Shortfall, type UserTheme } from "../theme/themes";
 import { importVsCode, VSCODE_MAX_BYTES, type ImportRefusal } from "../theme/vscode";
+import { Row } from "./DevRow";
 
 const BUBBLE_NAME: Record<BubbleStyle, Key> = { soft: "look.soft", solid: "look.solid", open: "look.open" };
 const BUBBLE_HINT: Record<BubbleStyle, Key> = { soft: "look.softHint", solid: "look.solidHint", open: "look.openHint" };
@@ -146,85 +147,55 @@ export function Appearance() {
       </div>
 
       <div className="st-grp">
-        <div className="st-row">
-          <div className="st-k">
-            <b>{t("look.theme")}</b>
-            <span>{t("look.themeHint")}</span>
-          </div>
-          <div className="st-v">
-            <Modes label={t("look.theme")} value={s.ui.theme} options={opts(THEMES)} onChange={(v) => s.setTheme(v as Theme)} testId="theme-seg" />
-          </div>
-        </div>
-        <div className="st-row">
-          <div className="st-k">
-            <b>{t("look.bubbles")}</b>
-            <span data-testid="bubbles-hint">{t(BUBBLE_HINT[look.bubbles])}</span>
-          </div>
-          <div className="st-v">
-            <Modes
-              label={t("look.bubbles")}
-              value={look.bubbles}
-              options={BUBBLE_STYLES.map((b) => ({ value: b, label: t(BUBBLE_NAME[b]) }))}
-              onChange={(b) => s.setLook({ bubbles: b as BubbleStyle })}
-              testId="bubbles-seg"
-            />
-          </div>
-        </div>
-        <div className="st-row">
-          <div className="st-k">
-            <b>{t("look.size")}</b>
-            <span>{t("look.sizeHint")}</span>
-          </div>
-          <div className="st-v">
-            <Modes
-              label={t("look.size")}
-              value={look.text}
-              options={opts(SIZES)}
-              onChange={(v) => s.setLook({ text: v as TextSize })}
-              testId="text-seg"
-            />
-          </div>
-        </div>
-        <div className="st-row">
-          <div className="st-k">
-            <b>{t("look.width")}</b>
-            <span>{t("look.widthHint")}</span>
-          </div>
-          <div className="st-v">
-            <Modes
-              label={t("look.width")}
-              value={look.width}
-              options={CHAT_WIDTHS.map((w) => ({ value: w, label: t(WIDTH_NAME[w]) }))}
-              onChange={(v) => s.setLook({ width: v as ChatWidth })}
-              testId="width-seg"
-            />
-          </div>
-        </div>
-        <div className="st-row">
-          <div className="st-k">
-            <b>{t("look.colours")}</b>
-            <span data-testid="colours-hint">{t(only === "dark" ? "look.onlyDark" : only === "light" ? "look.onlyLight" : "look.coloursHint")}</span>
-          </div>
-          <div className="st-v">
-            <select
-              className="dev-in"
-              value={picked ? picked.id : BRAND_ID}
-              aria-label={t("look.colours")}
-              onChange={(e) => {
-                setNote(null);
-                show(themes.find((th) => th.id === e.currentTarget.value) ?? null);
-              }}
-              data-testid="theme-pick"
-            >
-              <option value={BRAND_ID}>{t("look.brand")}</option>
-              {themes.map((th) => (
-                <option key={th.id} value={th.id}>
-                  {th.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
+        <Row title={t("look.theme")} hint={t("look.themeHint")}>
+          <Modes label={t("look.theme")} value={s.ui.theme} options={opts(THEMES)} onChange={(v) => s.setTheme(v as Theme)} testId="theme-seg" />
+        </Row>
+        <Row title={t("look.bubbles")} hint={t(BUBBLE_HINT[look.bubbles])} hintTestId="bubbles-hint">
+          <Modes
+            label={t("look.bubbles")}
+            value={look.bubbles}
+            options={BUBBLE_STYLES.map((b) => ({ value: b, label: t(BUBBLE_NAME[b]) }))}
+            onChange={(b) => s.setLook({ bubbles: b as BubbleStyle })}
+            testId="bubbles-seg"
+          />
+        </Row>
+        <Row title={t("look.size")} hint={t("look.sizeHint")}>
+          <Modes
+            label={t("look.size")}
+            value={look.text}
+            options={opts(SIZES)}
+            onChange={(v) => s.setLook({ text: v as TextSize })}
+            testId="text-seg"
+          />
+        </Row>
+        <Row title={t("look.width")} hint={t("look.widthHint")}>
+          <Modes
+            label={t("look.width")}
+            value={look.width}
+            options={CHAT_WIDTHS.map((w) => ({ value: w, label: t(WIDTH_NAME[w]) }))}
+            onChange={(v) => s.setLook({ width: v as ChatWidth })}
+            testId="width-seg"
+          />
+        </Row>
+        <Row title={t("look.colours")} hint={t(only === "dark" ? "look.onlyDark" : only === "light" ? "look.onlyLight" : "look.coloursHint")} hintTestId="colours-hint">
+          <select
+            className="dev-in"
+            value={picked ? picked.id : BRAND_ID}
+            aria-label={t("look.colours")}
+            onChange={(e) => {
+              setNote(null);
+              show(themes.find((th) => th.id === e.currentTarget.value) ?? null);
+            }}
+            data-testid="theme-pick"
+          >
+            <option value={BRAND_ID}>{t("look.brand")}</option>
+            {themes.map((th) => (
+              <option key={th.id} value={th.id}>
+                {th.name}
+              </option>
+            ))}
+          </select>
+        </Row>
         <div className="st-row ap-acts">
           {note ? (
             <span className={`ap-note${note.bad ? " bad" : ""}`} role={note.bad ? "alert" : "status"} data-testid="theme-note">
@@ -284,27 +255,21 @@ function ThemeEditor({ theme, mode, onDeleted }: { theme: UserTheme; mode: Kind;
   };
   return (
     <div className="ap-edit" data-testid="theme-editor" data-kind={kind}>
-      <div className="st-row">
-        <div className="st-k">
-          <b>{t("look.name")}</b>
-          <span>{kindsOf(theme).length > 1 ? t(kind === "dark" ? "look.editsDark" : "look.editsLight") : t("look.nameHint")}</span>
-        </div>
-        <div className="st-v">
-          <input
-            className="dev-in"
-            value={name}
-            maxLength={60}
-            aria-label={t("look.name")}
-            onChange={(e) => setName(e.currentTarget.value)}
-            onBlur={rename}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
-              if (e.key === "Escape") setName(theme.name);
-            }}
-            data-testid="theme-name"
-          />
-        </div>
-      </div>
+      <Row title={t("look.name")} hint={kindsOf(theme).length > 1 ? t(kind === "dark" ? "look.editsDark" : "look.editsLight") : t("look.nameHint")}>
+        <input
+          className="dev-in"
+          value={name}
+          maxLength={60}
+          aria-label={t("look.name")}
+          onChange={(e) => setName(e.currentTarget.value)}
+          onBlur={rename}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+            if (e.key === "Escape") setName(theme.name);
+          }}
+          data-testid="theme-name"
+        />
+      </Row>
       {ROLES.map((role) => (
         <ColourRow key={role} theme={theme} kind={kind} role={role} value={full[ROLE_TOKEN[role]]} />
       ))}

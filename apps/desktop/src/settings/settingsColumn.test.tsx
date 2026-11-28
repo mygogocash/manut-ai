@@ -163,7 +163,8 @@ describe("Settings' stylesheets", () => {
   it("keeps the rhythm: rows 44, buttons 34, fields 40, text 696 at most, body 14, 24 between groups", () => {
     expect(decl(".st-row", "min-height")).toBe("44px");
     expect(decl(".st-btn", "min-height")).toBe("34px");
-    for (const field of [".dev-in", ".bots-q", ".vc-select", ".be-name-edit input"]) expect(decl(field, "min-height"), field).toBe("40px");
+    // the search field at the list's head (item 167i) is a field like the others
+    for (const field of [".dev-in", ".bots-q", ".vc-select", ".be-name-edit input", ".st-find"]) expect(decl(field, "min-height"), field).toBe("40px");
     expect(decl(".st-page", "max-width")).toBe("696px");
     expect(decl(".st-page.st-wide", "max-width")).toBe("696px");
     expect(decl(".st", "font-size")).toBe("14px");

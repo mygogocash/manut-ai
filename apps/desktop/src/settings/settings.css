@@ -108,6 +108,85 @@
 /* the hood's pages stand on the list's one column of icons and words (item 122); the open entry above and the space
    after it say they are its own */
 
+/* Search in Settings (item 167i). The field heads the list: a 40px field as every field is, a hairline that turns to ink when it has
+   the keyboard, the person's key for find as caps while it is empty and a clear button once it is not. At a narrow main column the
+   list wraps and the field takes a row of its own. */
+.st-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 40px;
+  margin-bottom: 8px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--aui-border-strong);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--aui-muted);
+}
+.st-find:focus-within {
+  border-color: var(--ink);
+}
+.st-find-in {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 38px;
+  padding: 0;
+  font-size: 14px;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+.st-find-in::placeholder {
+  color: var(--aui-placeholder);
+}
+/* the clear button is a button inside the list, so the list's own button rules are undone for it */
+.st-nav .st-find .st-find-x {
+  flex: none;
+  justify-content: center;
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--rad-sm);
+}
+/* what the search found, over the page it opened on: how many, for what, and Clear */
+.st-found {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 696px;
+  margin: 0 auto 16px;
+  padding: 0 10px;
+  min-height: 34px;
+  font-size: 13px;
+  color: var(--aui-muted);
+}
+.st-found-n {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* the words the search matched, in the amber the chat's find marks with (find.css), under the text; the marked words take the ink so
+   the muted grey of a note keeps its contrast on the tint */
+.st-mark {
+  padding: 0;
+  border-radius: 2px;
+  background: rgba(224, 180, 58, 0.28);
+  color: var(--ink);
+}
+/* what a search leaves empty on a page: a heading with no row under it, a note, a list, a preview (search/tidy.ts) */
+.st-body [data-st-hide] {
+  display: none !important;
+}
+@container settings (max-width: 755px) {
+  .st-find {
+    flex: 1 1 100%;
+    margin-bottom: 4px;
+  }
+}
+
 /* the page: one reading column, 736 wide with 20px at its sides, so its text runs 696 at most (BrandLayout) */
 .st-body {
   overflow-y: auto;

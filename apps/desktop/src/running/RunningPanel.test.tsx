@@ -5,7 +5,8 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { MIN_AGE_MS, rowKey, type RunningRow } from "./model";
-import { RunningPanelView, othersOf, runningItems, type ItemContext, type RunningItem } from "./RunningPanel";
+import { RunningPanelView, othersOf, runningItems, resourceItems, type ItemContext, type RunningItem } from "./RunningPanel";
+import type { ResourceRow, ResourceSnapshot } from "./resources";
 
 const NOW = 10_000_000;
 const ROOT = "/home/you/code/baanmali-preorder";
@@ -25,6 +26,33 @@ const byId = (items: RunningItem[], id: string, onStop = vi.fn(), others = 0) =>
 const html = (items: RunningItem[], others = 0) => renderToString(createElement(RunningPanelView, view(items, vi.fn(), others)));
 
 afterEach(() => setLang("en"));
+
+describe("machine readings", () => {
+  const usage = { memoryBytes: 128_000_000, cpuPercent: 25 };
+  const rec = (kind: ResourceRow["kind"], pid: number): ResourceRow => ({ kind, session: 1, folder: ROOT, pid, started: NOW - 60_000, usage });
+  const resources: ResourceSnapshot = { app: { memoryBytes: 256_000_000, cpuPercent: 5 }, sessions: [rec("pty", 10), rec("chat", 20), rec("preview", 30)], commands: [{ ...row(), usage }] };
+
+  it("shows the app, each lane, terminal and preview, and each command's own figures", () => {
+    const rows = resourceItems(resources, { project: ROOT, projectOf: (r) => r.folder, lane: (r) => ({ name: `${r.kind} work`, open: vi.fn() }) });
+    const out = renderToString(createElement(RunningPanelView, { ...view(runningItems(state([row()]), ctx())), resources, resourceRows: rows }));
+    for (const text of ["Manut AI", "CPU 5.0%", "Memory 256.0 MB", "Terminal", "Lane", "Preview", "pty work", "chat work", "preview work"]) expect(out).toContain(text);
+    expect(out.match(/CPU 25.0%/g)).toHaveLength(4);
+    expect(out.match(/Memory 128.0 MB/g)).toHaveLength(4);
+    const elements = drawn(RunningPanelView({ ...view([]), resources, resourceRows: rows }));
+    const names = elements.filter((e) => e.type === "button");
+    (names[1].props.onClick as () => void)();
+    expect(rows[1].open).toHaveBeenCalledOnce();
+  });
+
+  it("filters totals by the session's project and refuses a command reading from an older use of its pid", () => {
+    expect(resourceItems(resources, { project: "/other", projectOf: () => ROOT, lane: () => null })).toEqual([]);
+    expect(resourceItems(resources, { project: "/other", projectOf: () => "/other", lane: () => null })).toHaveLength(3);
+    const stale = { ...resources, commands: [{ ...resources.commands[0], started: 1 }] };
+    const out = renderToString(createElement(RunningPanelView, { ...view(runningItems(state([row()]), ctx())), resources: stale }));
+    expect(out).toContain("CPU Unavailable");
+    expect(out).not.toContain("CPU 25.0%");
+  });
+});
 
 describe("the items", () => {
   it("make a row of each command that has run a few seconds, the oldest first, with its words", () => {

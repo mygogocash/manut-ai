@@ -203,6 +203,31 @@ describe("auto-merge.sh", () => {
     assert.equal(w.leadHead(), before);
   });
 
+  it("refuses a lead worktree on main or a detached head: no classifier read, no CI asked, nothing merged", () => {
+    const m = world("lead-on-main", { "docs/a.md": "two\n" });
+    const main = git(m.env, m.repo, "rev-parse", "main");
+    const pilotBefore = m.pilot();
+    git(m.env, m.lead, "checkout", "-q", "--ignore-other-worktrees", "main");
+    const onMain = m.merge();
+    assert.equal(onMain.status, 1);
+    assert.match(onMain.out, /auto-merge refused: the lead's worktree is on main, which only the owner merges to/);
+    assert.equal(git(m.env, m.repo, "rev-parse", "main"), main);
+    const d = world("lead-detached", { "docs/a.md": "two\n" });
+    git(d.env, d.lead, "checkout", "-q", "--detach");
+    const before = d.leadHead();
+    const detachedPilot = d.pilot();
+    const detached = d.merge();
+    assert.equal(detached.status, 1);
+    assert.match(detached.out, /auto-merge refused: the lead's worktree is not on a branch \(a detached head\)/);
+    assert.equal(d.leadHead(), before);
+    assert.equal(m.pilot(), pilotBefore);
+    assert.equal(d.pilot(), detachedPilot);
+    for (const w of [m, d]) {
+      assert.equal(w.asked(), "");
+      assert.ok(existsSync(w.item));
+    }
+  });
+
   it("refuses without the lead's worktree named: no classifier read, no CI asked, nothing merged", () => {
     const w = world("no-lead", { "docs/a.md": "two\n" });
     const before = w.leadHead();

@@ -405,6 +405,19 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    three medium and one low: items 169 to 173. Found sound: item 148's path checks and editor launch, item 139/139b's omp
    start, the phone's recheck after a passkey, the lane's git reads, item 167e's flow, the chat's note and title handling.
    Antigravity's Starter Quota ran out on its first item (resets in about five days); its item, 154, went to Codex.
+   MERGE TRAIN 1 merged at 00:15 on 29 Nov: 174 (Gortex's read tools allowed, `docs/gortex.md`), 167g (the empty Code page
+   offers the next step), 171 (a phone's level never widens after a newer narrowing), 167f (the lane pane and the terminal
+   panel by keys) and 167k (back and forward on Command+[ and Command+]), merged one after another on one branch and checked
+   by one CI run instead of one more run per item (the routine is in the lead-merge skill, section 2). The lead fixed 167f's
+   and 167k's red runs (their key names written in zh, ja and ko; Command+] now goes forward). 167i (search in Settings) is
+   green and merges next; 154 (CPU and memory in What keeps running, by Codex) and 173 (the merge scripts refuse a lead on
+   main or a detached head) are committed and wait for their runs. Started: 172 (conversation removal through approval-core,
+   Opus), and 167h and 161 on Codex, one on each of the owner's two ChatGPT accounts; 169 and 170 are still being fixed.
+   MERGE TRAIN 2 merged at 06:40 on 29 Nov: 173, 167i (search in Settings) and 154 (CPU and memory, by Codex), one CI run
+   with both Rust jobs green (CI finished by 00:35). The Claude limit stopped 169, 170, 172 and the lead from about 00:30;
+   it reset at 03:50. From 29 Nov the owner
+   wants Opus for thinking and review only, and execution on Codex (ChatGPT, two accounts) and Gemini (Antigravity, out of
+   quota until about 3 Dec); `docs/decisions/2026-11-29-execution-off-claude.md`.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`

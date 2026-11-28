@@ -144,6 +144,14 @@ test("a Claude Code terminal whose conversation cannot be continued after a rest
   await expect(page.getByTestId("session-fresh")).toBeVisible();
   expect(await shellStarts(page)).toEqual([]);
 
+  // Return in an ended agent's terminal starts neither that agent nor a shell.
+  const beforeReturn = await starts(page);
+  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("session-restart")).toBeVisible();
+  expect(await starts(page)).toEqual(beforeReturn);
+  expect(await shellStarts(page)).toEqual([]);
+
   // the conversation is back (the account folder returned): Restart continues it, with no new id
   await fromNow(page, {});
   await page.getByTestId("session-restart").click();

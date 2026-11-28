@@ -1,0 +1,82 @@
+/* The empty Code page's box (item 167g, NextStep.tsx): the page's own empty state (its drawing, a heading and a line) over the lane's
+   chat box, then the suggestions as quiet rows under it, as Paradev lists its sample prompts under its composer. The box and its
+   chips are the chat box's own (chat/box/box.css, sessions/sessions.css); only the spacing is set here. */
+.mpage .next {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 8px;
+}
+.mpage .next .next-head {
+  padding: 24px 20px 4px;
+}
+.mpage .next .next-head p {
+  max-width: 52ch;
+}
+/* the box spans the page's column, as the bands above and below it do, where a chat's box keeps a gap at each side */
+.mpage .next .cw {
+  width: 100%;
+  margin: 0;
+}
+.next-sugg {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin: 0;
+  padding: 0 2px;
+  list-style: none;
+}
+.next-s {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--r);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+}
+.next-s > svg {
+  flex: none;
+}
+.next-s:hover,
+.next-s:focus-visible {
+  background: var(--raise2);
+  color: var(--ink);
+}
+/* the line under the box keeps its chips on one row and lets the folder's name shorten first */
+.next-ctx {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+/* A new lane's draft lists what opens in the lane, each with its key (LaneOpens.tsx), as Paradev's empty workspace does: quiet
+   rows under the draft's note, as wide as the chat's box (the thread's own width), the key caps at each row's end. */
+.lane-opens {
+  display: grid;
+  gap: 2px;
+}
+.lane-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--r);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+}
+.lane-open > svg {
+  flex: none;
+}
+.lane-open-n {
+  flex: 1;
+  min-width: 0;
+}
+.lane-open:hover,
+.lane-open:focus-visible {
+  background: var(--raise2);
+  color: var(--ink);
+}

@@ -22,6 +22,9 @@ import { getHost } from "../sessions/host";
 import { pathsTyped, shellQuote } from "../sessions/attach";
 import { termEnd } from "../sessions/agents";
 import { forgetHistory, restoredText, trackHistory } from "../sessions/term/history";
+import { onShellReturn } from "../sessions/shellReturn";
+import { enterName } from "../app/keyHints";
+import { isMacHere } from "../app/keys";
 
 /** A size goes to the shell once it has held this long (a drag gives one per frame). */
 const RESIZE_SETTLE_MS = 32;
@@ -46,6 +49,8 @@ interface PanelTerm {
   /** output drawn before the id came back, acknowledged once it does */
   owed: number;
   ended: boolean;
+  /** A retry replaces its callbacks, so the old shell cannot write into or acknowledge the new one. */
+  run: number;
   /** the person pressed a key or pasted in it once its shell ran, not the terminal's own replies to the shell's
    *  queries (a shell that ends after that closes its pane) */
   typed: boolean;
@@ -140,6 +145,7 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number): PanelTerm {
     id: null,
     owed: 0,
     ended: false,
+    run: 0,
     typed: false,
     saved: false,
     folder: null,
@@ -165,10 +171,12 @@ const histKey = (key: number) => `panel-${key}`;
 
 async function start(key: number, p: PanelTerm, want: string | null, restored: boolean, gh?: { host: string | null }): Promise<void> {
   const host = getShellHost();
+  const run = ++p.run;
+  const owns = () => terms.get(key) === p && p.run === run;
   // a tab put back after a restart shows what it showed before first, dimmed, under a divider
   if (restored) {
     const back = await restoredText(getHost(), histKey(key));
-    if (!terms.has(key)) return;
+    if (!owns()) return;
     if (back) feed(p.term, back);
   }
   p.hist = trackHistory(getHost(), histKey(key), () => (terms.get(key) === p && !isParked(p.raw) ? p.term : null));
@@ -176,27 +184,30 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
     gh ? host.startGhLogin(gh.host, p.term.cols, p.term.rows, onData, onExit) : host.start(want, p.term.cols, p.term.rows, onData, onExit);
   void begin(
       (d) => {
+        if (!owns()) return;
         // acknowledged once drawn, in order: the shell reads no further ahead of the page than its credit
         const bytes = typeof d === "string" ? utf8.encode(d).length : d.byteLength;
         feed(p.term, d, () => {
+          if (!owns()) return;
           if (p.id === null) p.owed += bytes;
           else host.ack(p.id, bytes);
         });
         p.hist?.touch();
       },
       (code) => {
+        if (!owns()) return;
         p.ended = true;
         setPaneFg(key, null);
         if (gh && typeof window !== "undefined") window.dispatchEvent(new CustomEvent(GH_LOGIN_ENDED));
         // as a TERMINALS shell: one that ends (exit, Ctrl+D, any code once the person typed) closes its pane and the
         // pane beside it takes the room; one that ended with an error before any typing stays, saying so
         if (termEnd({ ofChat: false, shell: true, keyed: p.typed, code }) === "close") closePane(key);
-        else feed(p.term, `\r\n\x1b[2m[${code ? t("termpanel.endedCode", { code }) : t("termpanel.ended")}]\x1b[0m\r\n`);
+        else feed(p.term, `\r\n\x1b[2m[${code ? t("termpanel.endedCode", { code }) : t("termpanel.ended")}]${gh ? "" : ` ${t("termpanel.shellReturn", { key: enterName(isMacHere()) })}`}\x1b[0m\r\n`);
       },
     )
     .then(
       (started) => {
-        if (!terms.has(key)) {
+        if (!owns()) {
           // the tab closed while the shell started
           void host.close(started.id).catch(() => undefined);
           return;
@@ -210,9 +221,11 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         setPaneCwd(key, started.cwd);
       },
       (e) => {
+        if (!owns()) return;
         p.ended = true;
         // (a terminal the App Store edition's sandbox refused is said in plain words, src/appStore.ts)
         feed(p.term, `\x1b[31m${t("termpanel.couldNotStart", { error: sandboxSaid(e instanceof Error ? e.message : String(e), t) })}\x1b[0m\r\n`);
+        if (!gh) feed(p.term, `${t("termpanel.shellReturn", { key: enterName(isMacHere()) })}\r\n`);
       },
     );
 }
@@ -231,6 +244,18 @@ export function attachTerm(key: number, want: string | null, box: HTMLElement, m
     if (fresh) {
       pt.raw.open(pt.el);
       pt.undo = afterOpen(pt.raw, pt.el, readTermSettings(), pt.remake);
+      pt.el.addEventListener("keydown", (e) => {
+        onShellReturn(e, { shell: !gh, ended: pt.ended, held: false }, () => {
+          // Claim the retry before starting, so a held key cannot open a second shell.
+          pt.ended = false;
+          pt.id = null;
+          pt.owed = 0;
+          pt.typed = false;
+          pt.fgOff?.();
+          pt.hist?.stop();
+          void start(key, pt, pt.folder ?? want, false);
+        });
+      }, true);
     }
     applyLook(pt.term, termTheme(look, readTermSettings()), readTermSettings());
     refit(pt);

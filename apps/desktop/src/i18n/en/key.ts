@@ -1,7 +1,7 @@
 export const key = {
   "key.openBot": "Open bot 1 to 9",
   "key.search": "Command palette: go anywhere, do anything",
-  "key.find": "Find in a chat",
+  "key.find": "Find in a chat or in Settings",
   "key.details": "Show or hide Details",
   "key.settings": "Settings",
   "key.nextAsk": "Next approval or question",
@@ -46,4 +46,13 @@ export const key = {
   // the previous and next lane in the side menu's order (item 167a)
   "key.lanePrev": "Previous lane",
   "key.laneNext": "Next lane",
+  "key.pane": "Show or hide the lane pane",
+  "key.paneDiff": "Show the lane Diff",
+  "key.panePreview": "Show the lane Preview",
+  "key.paneTests": "Show the lane Tests",
+  "key.panelSplitRight": "Split the terminal panel right",
+  "key.panelSplitDown": "Split the terminal panel down",
+  "key.shellReturn": "Start an ended shell again (never an agent)",
+  "key.navBack": "Go back",
+  "key.navForward": "Go forward",
 };

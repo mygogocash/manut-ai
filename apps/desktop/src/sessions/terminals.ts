@@ -9,6 +9,9 @@
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
 import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, programEnded } from "./term/engine";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
+import { onShellReturn } from "./shellReturn";
+import { enterName } from "../app/keyHints";
+import { isMacHere } from "../app/keys";
 import { onCwd, onProgress } from "./term/engine-marks";
 import { setTermFolder } from "./term/engine-paths";
 import { applyLook, termOptions } from "./term/look";
@@ -296,6 +299,7 @@ export function createTerminals(d: TerminalsDeps) {
           tellEnd(id, "ended", { code });
         }
         feed(t.term, `\r\n\x1b[2m[${code ? tr("ss.termEndedExit", { agent: label, code }) : tr("ss.termEnded", { agent: label })}]\x1b[0m\r\n`);
+        if (shell && !ofChat) feed(t.term, `${tr("ss.shellReturn", { key: enterName(isMacHere()) })}\r\n`);
       };
       // a Shell row is the person's login shell (the bottom panel's `shell_start`: only a folder and a size go out)
       // this computer's name first, so the program's first OSC 7 already counts as local
@@ -465,6 +469,14 @@ export function createTerminals(d: TerminalsDeps) {
       };
       terms.set(id, t);
       const tt = t;
+      el.addEventListener("keydown", (e) => {
+        const r = rec(id);
+        if (!r) return;
+        onShellReturn(e, { shell: isShell(r.agent) && sessionMode(d.agents(), r) === "terminal", ended: !r.paused && tt.closed && (r.status === "exited" || r.status === "failed"), held: !!tt.held }, () => {
+          patchRec(id, { status: "starting", exitCode: null, error: undefined });
+          void startTerm(id, tt);
+        });
+      }, true);
       // file paths in its output open in the person's editor when they are inside the session's own folder (term/engine-paths.ts)
       setTermFolder(el, () => {
         const r = rec(id);

@@ -980,6 +980,8 @@ struct Live {
     writer_done: Arc<AtomicBool>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     pid: Option<u32>,
+    /// The child's original identity is kept before its reaper can release the pid.
+    started: Option<u64>,
     exited: Arc<AtomicBool>,
     /// Its output on the way to the page.
     out: Arc<Out>,
@@ -1138,6 +1140,7 @@ impl Sessions {
         let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let killer = child.clone_killer();
         let pid = child.process_id();
+        let started = pid.and_then(crate::running::process_start);
         let exited = Arc::new(AtomicBool::new(false));
         let sink: Sink = Arc::new(Mutex::new(Box::new(sink)));
 
@@ -1174,7 +1177,7 @@ impl Sessions {
                 }
             });
         }
-        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), cwd: cwd.to_path_buf() });
+        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, started, exited, out, account_env: account_env.to_vec(), cwd: cwd.to_path_buf() });
         Ok(id)
     }
 
@@ -1182,9 +1185,9 @@ impl Sessions {
     /// commands that keep running are read from ([`crate::running`]). With [`crate::agent_chat::ChatSessions::roots`] it
     /// is the one place that names which processes are this app's own, so nothing outside the trees under these is ever
     /// read or stopped. A session that ended is not listed (its pid may be someone else's by now).
-    pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf)> {
+    pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
         let g = self.live.lock().unwrap();
-        g.iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).filter_map(|(id, l)| Some((*id, l.pid?, l.cwd.clone()))).collect()
+        g.iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).filter_map(|(id, l)| Some((*id, l.pid?, l.cwd.clone(), l.started))).collect()
     }
 
     /// Start allow-listed agent `agent` in `cwd`. Anything not in [`AGENTS`] is refused before a process
@@ -2688,7 +2691,8 @@ mod tests {
         // the one that ended is not listed: its number may be someone else's by now
         let roots = s.roots();
         assert_eq!(roots.len(), 1, "{roots:?}");
-        let (id, pid, folder) = &roots[0];
+        let (id, pid, folder, started) = &roots[0];
+        assert!(started.is_some());
         assert_eq!(*id, running);
         assert!(*pid > 1);
         assert_eq!(folder, &std::env::temp_dir().canonicalize().unwrap());

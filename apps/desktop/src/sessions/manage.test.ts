@@ -154,8 +154,8 @@ describe("shortcuts", () => {
     expect(shortcutFor(k("}", { meta: true, shift: true, code: "BracketRight" }), true)).toEqual({ kind: "session", step: 1 });
     expect(shortcutFor(k("{", { meta: true, shift: true, code: "BracketLeft" }), true)).toEqual({ kind: "session", step: -1 });
     expect(shortcutFor(k("]", { ctrl: true, shift: true }), false)).toEqual({ kind: "session", step: 1 });
-    // without ⇧, ⌘] is not ours
-    expect(shortcutFor(k("]", { meta: true, code: "BracketRight" }), true)).toBeNull();
+    // without ⇧, ⌘] is not a session step: since item 167k it goes forward through the places opened in this run
+    expect(shortcutFor(k("]", { meta: true, code: "BracketRight" }), true)).toEqual({ kind: "navigation", step: 1 });
   });
 
   it("nothing fires while an input method is composing", () => {

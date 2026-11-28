@@ -364,6 +364,8 @@ type Sink = Arc<Mutex<Box<dyn FnMut(PreviewOut) + Send>>>;
 
 struct Live {
     pid: u32,
+    /// The child's original identity is kept before its reaper can release the pid.
+    started: Option<u64>,
     /// The lane folder it runs in, as a real path: one preview per folder.
     folder: PathBuf,
     child: Arc<Mutex<Child>>,
@@ -431,6 +433,7 @@ impl Previews {
         }
         let mut child = cmd.spawn().map_err(|e| format!("spawn: {e}"))?;
         let pid = child.id();
+        let started = crate::running::process_start(pid);
         let tree = Arc::new(ProcessTree::adopt(&child));
         let stdout = child.stdout.take().ok_or("no stdout")?;
         let stderr = child.stderr.take().ok_or("no stderr")?;
@@ -443,7 +446,7 @@ impl Previews {
         let closed = Arc::new(AtomicBool::new(false));
         let output_done = Arc::new(AtomicBool::new(false));
         // listed before anything watches it, so a program that ends at once is still taken off the list when it does
-        self.live.lock().unwrap().insert(id, Live { pid, folder: dir.to_path_buf(), child: child.clone(), tree: tree.clone(), exited: exited.clone(), stopped: stopped.clone() });
+        self.live.lock().unwrap().insert(id, Live { pid, started, folder: dir.to_path_buf(), child: child.clone(), tree: tree.clone(), exited: exited.clone(), stopped: stopped.clone() });
 
         let (tx, rx) = mpsc::channel::<String>();
         let tx2 = tx.clone();
@@ -540,8 +543,8 @@ impl Previews {
     }
 
     /// Every preview still running: its id, its program's process id and its folder (what keeps running walks from these).
-    pub fn roots(&self) -> Vec<(u32, u32, PathBuf)> {
-        self.live.lock().unwrap().iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).map(|(id, l)| (*id, l.pid, l.folder.clone())).collect()
+    pub fn roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
+        self.live.lock().unwrap().iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).map(|(id, l)| (*id, l.pid, l.folder.clone(), l.started)).collect()
     }
 
     #[cfg(test)]
@@ -949,7 +952,8 @@ mod tests {
         let helper: u32 = lines.iter().find_map(|l| l.strip_prefix("helper ")).unwrap().trim().parse().unwrap();
         let roots = previews.roots();
         assert_eq!(roots.len(), 1);
-        let (rid, pid, folder) = roots[0].clone();
+        let (rid, pid, folder, started) = roots[0].clone();
+        assert!(started.is_some());
         assert_eq!((rid, folder), (id, lane.clone()));
         assert!(previews.is(id, pid) && !previews.is(id, pid + 1) && !previews.is(id + 1, pid));
         assert!(alive(pid) && alive(helper));

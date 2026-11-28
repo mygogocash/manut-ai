@@ -7,8 +7,34 @@
 // Pure, so a test reads the whole list for either platform without a DOM.
 import { t, type Key } from "../i18n";
 import { matches } from "../palette/filter";
-import { ACTION_WORDS } from "../settings/KeysRows";
 import { chordText, KEY_ACTIONS, type KeyAction, type Keys } from "./keys";
+
+/** Each settable action's words, as the fixed list's are (`key.*`). They are here, not in Settings' Keyboard rows, so that the
+ *  search over Settings (src/settings/search) reads them without loading a page. */
+export const ACTION_WORDS: Record<KeyAction, Key> = {
+  search: "key.search",
+  find: "key.find",
+  details: "key.details",
+  settings: "key.settings",
+  "key-sheet": "key.sheet",
+  "next-ask": "key.nextAsk",
+  "new-session": "key.newSession",
+  "session-next": "key.sessionNext",
+  "session-prev": "key.sessionPrev",
+  graph: "key.graph",
+  terminal: "key.terminal",
+  sidebar: "key.sidebar",
+  "lane-prev": "key.lanePrev",
+  "lane-next": "key.laneNext",
+  "nav-back": "key.navBack",
+  "nav-forward": "key.navForward",
+  pane: "key.pane",
+  "pane-diff": "key.paneDiff",
+  "pane-preview": "key.panePreview",
+  "pane-tests": "key.paneTests",
+  "terminal-split-right": "key.panelSplitRight",
+  "terminal-split-down": "key.panelSplitDown",
+};
 
 export type KeyGroup = "go" | "chat" | "panels" | "terminals" | "help";
 
@@ -32,11 +58,19 @@ export const GROUP_OF: Record<KeyAction, KeyGroup> = {
   // the previous and next lane in the side menu's order (item 167a)
   "lane-prev": "go",
   "lane-next": "go",
+  "nav-back": "go",
+  "nav-forward": "go",
   find: "chat",
   details: "panels",
   sidebar: "panels",
   graph: "panels",
   terminal: "panels",
+  pane: "panels",
+  "pane-diff": "panels",
+  "pane-preview": "panels",
+  "pane-tests": "panels",
+  "terminal-split-right": "terminals",
+  "terminal-split-down": "terminals",
   "new-session": "terminals",
   "session-next": "terminals",
   "session-prev": "terminals",
@@ -71,6 +105,7 @@ export function fixedKeys(mac: boolean): FixedKey[] {
       : [f("Ctrl+Shift+C · Ctrl+Shift+V · Ctrl+Insert · Shift+Insert", "key.termCopyPaste")]),
     f(mac ? "⌘Home · ⌘End" : "Ctrl+Home · Ctrl+End", "key.termScroll"),
     f(mac ? "⌘⇧C" : "Alt+Shift+C", "key.copyLink"),
+    f(mac ? "Return" : "Enter", "key.shellReturn"),
     // the card's own keys, taken by the focused card (src/chat/cards) and never by the app: the sheet only says so
     f("1 · 2 · 3", "key.cardKeys", "chat"),
     f("Esc", "key.stop", "chat"),
