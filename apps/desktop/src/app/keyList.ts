@@ -7,8 +7,26 @@
 // Pure, so a test reads the whole list for either platform without a DOM.
 import { t, type Key } from "../i18n";
 import { matches } from "../palette/filter";
-import { ACTION_WORDS } from "../settings/KeysRows";
 import { chordText, KEY_ACTIONS, type KeyAction, type Keys } from "./keys";
+
+/** Each settable action's words, as the fixed list's are (`key.*`). They are here, not in Settings' Keyboard rows, so that the
+ *  search over Settings (src/settings/search) reads them without loading a page. */
+export const ACTION_WORDS: Record<KeyAction, Key> = {
+  search: "key.search",
+  find: "key.find",
+  details: "key.details",
+  settings: "key.settings",
+  "key-sheet": "key.sheet",
+  "next-ask": "key.nextAsk",
+  "new-session": "key.newSession",
+  "session-next": "key.sessionNext",
+  "session-prev": "key.sessionPrev",
+  graph: "key.graph",
+  terminal: "key.terminal",
+  sidebar: "key.sidebar",
+  "lane-prev": "key.lanePrev",
+  "lane-next": "key.laneNext",
+};
 
 export type KeyGroup = "go" | "chat" | "panels" | "terminals" | "help";
 

@@ -1,5 +1,5 @@
 // Ctrl+` (the bottom terminal panel) on every OS, by the physical key, and never while an input method composes.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { shortcutFor } from "./shortcuts";
 import { defaultKeys } from "./keys";
 import { closePalette, openPalette, paletteOpen } from "../palette/state";
@@ -270,6 +270,106 @@ describe("⌘F and the chat's find (item 150)", () => {
     closePalette({ restore: false });
     expect(await press(null, { isComposing: true })).toBe(false);
     expect(chat.opened).toBe(0);
+    off();
+  });
+});
+
+describe("⌘F in Settings (item 167i)", () => {
+  const mod = (mac: boolean) => (mac ? { metaKey: true } : { ctrlKey: true });
+  const fakeHost = () => ({ opened: 0, holds: () => true, shown: () => true, open() { this.opened += 1; }, close() {}, isOpen: () => false });
+  /** Press ⌘F (Ctrl+F off macOS) at `target`; true when the page's own handling of the key was stopped. */
+  const press = async (target: unknown = null, defaultPrevented = false) => {
+    const { isMac, onShortcutKey } = await import("./shortcuts");
+    let prevented = false;
+    const ev = { ...k("f", "KeyF", mod(isMac())), target, repeat: false, defaultPrevented, preventDefault() { prevented = true; }, stopPropagation() {} };
+    onShortcutKey(ev as unknown as KeyboardEvent);
+    return prevented;
+  };
+  const inside = (...kept: string[]) => ({ closest: (sel: string) => (sel.split(/\s*,\s*/).some((s) => kept.includes(s)) ? {} : null) });
+  const ready = async (view: "settings" | "chat") => {
+    const { getStore } = await import("../state/store");
+    const store = getStore();
+    await store.actions.init();
+    store.actions.firstRunEnd();
+    closePalette({ restore: false });
+    if (view === "settings") store.actions.openSettings();
+    else store.actions.closeSettings();
+    return store;
+  };
+  const field = async () => {
+    const { registerSettingsSearch } = await import("../settings/search/state");
+    const focus = vi.fn();
+    return { focus, off: registerSettingsSearch(focus) };
+  };
+  afterEach(async () => {
+    closePalette({ restore: false });
+    const { getStore } = await import("../state/store");
+    getStore().actions.closeSettings();
+  });
+
+  it("lands in the search field when Settings is the page, from anywhere in it, and the key stops there", async () => {
+    await ready("settings");
+    const { focus, off } = await field();
+    expect(await press(null)).toBe(true);
+    expect(await press(inside())).toBe(true);
+    // from a field of the page too: the search takes the keyboard from it
+    expect(await press({ closest: () => null, tagName: "INPUT" })).toBe(true);
+    expect(focus).toHaveBeenCalledTimes(3);
+    off();
+  });
+
+  it("is the field's even when a chat is on screen: no bar opens over a chat that Settings has covered", async () => {
+    await ready("settings");
+    const { registerFindHost } = await import("../chat/find/host");
+    const chat = fakeHost();
+    const offChat = registerFindHost(chat);
+    const { focus, off } = await field();
+    expect(await press(null)).toBe(true);
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(chat.opened).toBe(0);
+    off();
+    offChat();
+  });
+
+  it("is not the field's anywhere else: a chat's bar opens, and a field that is not on screen takes nothing", async () => {
+    await ready("chat");
+    const { registerFindHost } = await import("../chat/find/host");
+    const chat = fakeHost();
+    const offChat = registerFindHost(chat);
+    // a field left registered (it is only registered while Settings draws it) is still not reached from another page
+    const { focus, off } = await field();
+    expect(await press(null)).toBe(true);
+    expect(chat.opened).toBe(1);
+    expect(focus).not.toHaveBeenCalled();
+    off();
+    offChat();
+  });
+
+  it("is left alone in Settings when the search is not on screen, and says so by not stopping the key", async () => {
+    await ready("settings");
+    expect(await press(null)).toBe(false);
+  });
+
+  it("is still a terminal's, its find bar's and an open menu's or dialog's, and a find that already took it", async () => {
+    await ready("settings");
+    const { focus, off } = await field();
+    for (const own of [".xterm", ".tfind", "[data-own-find]", ".cfind", "[role=dialog]", "[role=menu]", "[role=listbox]"]) expect(await press(inside(own)), own).toBe(false);
+    expect(await press(null, true)).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("is not the field's while the palette is open or while an input method composes", async () => {
+    await ready("settings");
+    const { focus, off } = await field();
+    openPalette(null);
+    expect(await press(null)).toBe(false);
+    closePalette({ restore: false });
+    const { onShortcutKey } = await import("./shortcuts");
+    let prevented = false;
+    onShortcutKey({ ...k("f", "KeyF", { ...mod((await import("./shortcuts")).isMac()), isComposing: true }), target: null, repeat: false, defaultPrevented: false, preventDefault() { prevented = true; }, stopPropagation() {} } as unknown as KeyboardEvent);
+    expect(prevented).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
     off();
   });
 });
