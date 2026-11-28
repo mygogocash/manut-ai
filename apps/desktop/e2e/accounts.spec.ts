@@ -30,7 +30,8 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
 const callsOf = async (op: string) =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === op);
 
-/** The desktop app's part, as the Rust commands answer it: claude/codex/pi on this computer, Claude signed in
+/** The desktop app's part, as the Rust commands answer it: claude/codex/pi on this computer (pi has no accounts since item
+ *  170, so none of its shows), Claude signed in
  *  (`claude auth status --json` -> owner@example.com, max_20x), every sign-in recorded and held open. */
 function installHost() {
   type Ev = { kind: "line"; text: string } | { kind: "exit"; code: number | null };
@@ -89,10 +90,11 @@ test("Settings › Providers holds Accounts: one plain header line, CLIs on this
   await expect(page.getByTestId("settings-nav-accounts")).toHaveCount(0);
   // the menu's account row is current while Settings is open, as on the design canvas's Settings board
   await expect(page.getByTestId("nav-settings")).toHaveAttribute("aria-current", "page");
-  await expect(page.getByTestId("accounts-lead")).toHaveText("Logins Manut AI uses when it runs Claude Code, Codex, Grok or pi for you. Your team is set up under Team members.");
-  // the coding CLIs found here, then the GitHub accounts Tasks › Me reads as (GithubAccounts.tsx)
-  await expect(page.locator(".acc-g")).toHaveCount(4);
-  await expect(page.locator(".acc-g .acc-gh b")).toHaveText(["Claude Code", "Codex", "pi", "GitHub"]);
+  await expect(page.getByTestId("accounts-lead")).toHaveText("Logins Manut AI uses when it runs Claude Code, Codex or Grok for you. Your team is set up under Team members.");
+  // the coding CLIs found here, then the GitHub accounts Tasks › Me reads as (GithubAccounts.tsx); pi is on this computer
+  // but has no accounts since item 170 (the app starts pi nowhere), so it is in neither list
+  await expect(page.locator(".acc-g")).toHaveCount(3);
+  await expect(page.locator(".acc-g .acc-gh b")).toHaveText(["Claude Code", "Codex", "GitHub"]);
   await expect(page.getByTestId("accounts-missing")).toHaveText("Not on this computer: oh-my-pi, Grok, Gemini CLI.");
   // "Bots" in the header line opens Settings › Bots
   await page.getByTestId("accounts-to-bots").click();
@@ -129,9 +131,8 @@ test("This computer: Claude's own login from its status: email, then source · p
   // + Add account only where manut can run the CLI's own sign-in
   await expect(page.getByTestId("add-account-claude")).toBeVisible();
   await expect(page.getByTestId("add-account-codex")).toBeVisible();
-  // pi: its own /login in a pi terminal (item 101d), so the button is live
-  await expect(page.getByTestId("add-account-pi")).toBeEnabled();
-  await expect(page.getByTestId("add-account-pi")).not.toContainText("Soon");
+  // pi: none since item 170, whose sign-in was a pi terminal the app opened
+  await expect(page.getByTestId("add-account-pi")).toHaveCount(0);
   const html = await page.content();
   for (const k of ["access_token", "refresh_token", "id_token", "api_key", "OPENAI_API_KEY"]) expect(html).not.toContain(k);
 });
@@ -328,7 +329,7 @@ test("screenshots: Accounts in dark and light (T11b)", async ({ page }) => {
   }
 });
 
-// ---- Grok and pi accounts (item 101d) ---------------------------------------------------------------------------
+// ---- Grok accounts (item 101d), and pi's until item 170 --------------------------------------------------------
 
 test("Grok: + Add account runs grok's own sign-in in the new folder; the row reads signed in from that folder alone", async ({ page }) => {
   await openAccounts(page, "dark", true);
@@ -365,70 +366,36 @@ test("Grok: + Add account runs grok's own sign-in in the new folder; the row rea
   for (const k of ["access_token", "refresh_token", "auth.json"]) expect(html).not.toContain(k);
 });
 
-test("pi: + Add account makes the folder, runs no sign-in line, and opens a pi terminal as that account for its /login", async ({ page }) => {
+test("pi has no accounts since item 170: no group, no + Add account and no pi terminal, even with an account the list still holds", async ({ page }) => {
   await openAccounts(page);
-  const g = page.getByTestId("accounts-pi");
-  await g.getByTestId("add-account-pi").click();
-  await g.getByTestId("add-label-pi").fill("Play");
-  await expect(g.getByTestId("add-confirm-pi")).toHaveText("Add");
-  await g.getByTestId("add-confirm-pi").click();
-  const panel = g.getByTestId("pi-signin-panel");
-  await expect(panel).toContainText("Sign in to pi as Play");
-  await expect(panel).toContainText("type /login there");
-  expect((await callsOf("accounts.add")).map((c) => c.params)).toEqual([{ cli: "pi", label: "Play" }]);
-  // the app runs nothing for pi and asks for no key
-  expect(await page.evaluate(() => (window as any).__acct.signIns)).toEqual([]);
-  await expect(g.locator("input")).toHaveCount(0);
-  // pi can be signed in by a key in its environment, so the new row is not held back, and says what the folder shows
-  await expect(row(page, "pi", "play").getByTestId("account-pill")).toHaveText("Not signed in");
-  await row(page, "pi", "play").getByTestId("account-menu").click();
-  await expect(page.getByRole("button", { name: "Use for new sessions" })).toBeEnabled();
-  await page.keyboard.press("Escape");
-  // Open pi: a pi terminal that runs as this account (and not as the one picked for new sessions)
-  await g.getByTestId("pi-signin-open").click();
-  await expect
-    .poll(async () => (await page.evaluate(() => ((window as any).__manutSessionCalls ?? []) as { op: string; agent?: string; account?: string }[])).filter((c) => c.op === "start" && c.agent === "pi").map((c) => c.account))
-    .toEqual(["play"]);
-  // back in Settings the account is there, and nothing was typed for the person
+  // a pi account added before item 170, still in the list a stand-in or an older shell sends, and picked for new sessions
+  await mock("accounts.add", { cli: "pi", label: "Play" });
+  await mock("accounts.set_active", { cli: "pi", account: "play" });
+  await openSettings(page, "bots");
   await openSettings(page, "providers");
-  await expect(row(page, "pi", "play").locator(".acc-n")).toHaveText("Play");
-  await expect(g.getByTestId("pi-signin-panel")).toHaveCount(0);
-  // Done closes the panel and reads the accounts again; the next account is added the same way
-  await g.getByTestId("add-account-pi").click();
-  await g.getByTestId("add-label-pi").fill("Later");
-  await g.getByTestId("add-confirm-pi").click();
-  await expect(g.getByTestId("pi-signin-panel")).toContainText("Sign in to pi as Later");
-  await g.getByTestId("pi-signin-done").click();
-  await expect(g.getByTestId("pi-signin-panel")).toHaveCount(0);
-  await expect(g.getByTestId("add-account-pi")).toBeVisible();
-  await expect(row(page, "pi", "later")).toBeVisible();
+  await expect(page.getByTestId("accounts-page")).toBeVisible();
+  await expect(page.getByTestId("accounts-claude")).toBeVisible();
+  await expect(page.getByTestId("accounts-pi")).toHaveCount(0);
+  await expect(page.getByTestId("add-account-pi")).toHaveCount(0);
+  await expect(page.getByTestId("pi-signin-panel")).toHaveCount(0);
+  await expect(page.getByTestId("accounts-missing")).not.toContainText("pi,");
+  // nothing on the page started a terminal of pi's, or of anything else
+  expect(await page.evaluate(() => (((window as any).__manutSessionCalls ?? []) as { op: string }[]).filter((c) => c.op === "start" || c.op === "chat.start"))).toEqual([]);
 });
 
-test("screenshots: Accounts with a Grok and a pi account added (item 101d)", async ({ page }) => {
+test("screenshots: Accounts with a Grok account added (item 101d)", async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });
   await page.setViewportSize({ width: 1180, height: 1100 });
   await openAccounts(page, "dark", true);
   await mock("accounts.add", { cli: "grok", label: "Team" });
-  await mock("accounts.add", { cli: "pi", label: "Play" });
   await page.evaluate(() => {
     const w = window as any;
     w.__acct.status["grok:team"] = { logged_in: true, email: null, plan: null, method: null };
-    w.__acct.status["pi:play"] = { logged_in: true, email: null, plan: null, method: null };
-    w.__acct.status["pi:default"] = { logged_in: true, email: null, plan: null, method: null };
   });
-  await mock("accounts.set_active", { cli: "pi", account: "play" });
   await expect(row(page, "grok", "team")).toBeVisible();
-  await expect(row(page, "pi", "play")).toHaveAttribute("data-in-use", "true");
-  await page.getByTestId("accounts-pi").scrollIntoViewIfNeeded();
   await page.mouse.move(5, 5);
   await page.waitForTimeout(350);
   await page.getByTestId("accounts-grok").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(SHOTS, "101d-accounts-grok-pi.png"), animations: "disabled" });
-  await page.getByTestId("accounts-pi").getByTestId("add-account-pi").click();
-  await page.getByTestId("add-label-pi").fill("Second");
-  await page.getByTestId("add-confirm-pi").click();
-  await expect(page.getByTestId("pi-signin-panel")).toBeVisible();
-  await page.mouse.move(5, 5);
-  await page.getByTestId("pi-signin-panel").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(SHOTS, "101d-pi-signin.png"), animations: "disabled" });
+  await page.screenshot({ path: join(SHOTS, "101d-accounts-grok.png"), animations: "disabled" });
+});
 });

@@ -232,12 +232,14 @@ export function hermesOnly(agents: AgentInfo[] | null | undefined): boolean {
   return !!agents?.some((a) => a.id === "omh" && a.via === "hermes" && !!a.path);
 }
 
-/** The agents Manut AI offers for a new session: every one the shell found except oh-my-hermes and the ones the person
- *  turned off on Settings › Providers (item 74), which the shell would refuse to start anyway. oh-my-hermes' chat is a
- *  Hermes chat in a folder (`folder.open`), which needed the Hermes bridge this app no longer starts, so it is not
- *  offered; the entry stays in `AGENTS` because the shell's allow-list and a saved session may still name it. Both parts
- *  of the + menu, its tooltip and the drafts read this. */
-export const offeredAgents = (agents: AgentInfo[]): AgentInfo[] => agents.filter((a) => a.id !== "omh" && !a.off);
+/** The agents Manut AI offers for a new session: every one the shell found except oh-my-hermes, pi and OmO, and the ones
+ *  the person turned off on Settings › Providers (item 74), which the shell would refuse to start anyway. oh-my-hermes' chat
+ *  is a Hermes chat in a folder (`folder.open`), which needed the Hermes bridge this app no longer starts, so it is not
+ *  offered; the entry stays in `AGENTS` because the shell's allow-list and a saved session may still name it. pi and OmO
+ *  cannot ask before a tool runs, so the app starts them nowhere since item 170 ([`NO_ASKS`]): not In a terminal, and not
+ *  under More agents with an install line either, since that would suggest an agent the app then refuses. Both parts of the
+ *  + menu, its tooltip and the drafts read this. */
+export const offeredAgents = (agents: AgentInfo[]): AgentInfo[] => agents.filter((a) => a.id !== "omh" && !a.off && asksFirst(a.id));
 
 /** How an agent is named on this computer: "Hermes" for the oh-my-hermes row of a person without `omh`. */
 export function agentLabel(id: AgentId, agents: AgentInfo[] | null | undefined): string {
@@ -290,20 +292,22 @@ export function parseOpens(raw: string | null): Opens {
   }
 }
 
-/** The built-in agents that cannot ask the person before a tool runs, so they never run as the app's chat or lane, only as
- *  their own terminal, where the person types to them (item 139). pi asks before nothing (its own security page); OmO's engine
- *  asks only under a preset that is not its default, and its dialog is not one the app carries as a card yet. The shell keeps
- *  the same list (`NO_ASKS` in src-tauri/src/sessions.rs, pinned by its tests) and refuses their chats itself. */
+/** The built-in agents that cannot ask the person before a tool runs, so the app starts them nowhere: no chat or lane since
+ *  item 139, and since item 170 no terminal either (a terminal the app starts is still the app starting an agent that never
+ *  asks, the seventh security read). pi asks before nothing (its own security page); OmO's engine asks only under a preset
+ *  that is not its default, and its dialog is not one the app carries as a card yet. A person may still type `pi` in a Shell
+ *  row themselves, which is their own act. The shell keeps the same list (`NO_ASKS` in src-tauri/src/sessions.rs, pinned by
+ *  its tests) and refuses every start of theirs itself, where every start passes (`launch_with`). */
 export const NO_ASKS: readonly BuiltinId[] = ["pi", "omo"];
-/** Whether `agent` can ask before a tool runs, as a chat or lane of the app's must (item 139). */
+/** Whether `agent` can ask before a tool runs, as every agent the app starts must (items 139 and 170). */
 export const asksFirst = (agent: AgentId): boolean => !(NO_ASKS as readonly string[]).includes(agent);
 
 /** Which ways `agent` can open: manut's chat and/or its own terminal. oh-my-hermes has a terminal (`omh`) but, for a
  *  person who has Hermes and no `omh`, only the Hermes chat; DSH has no terminal here. Grok has both since item 101b. pi
- *  and OmO have only their terminal since item 139 ([`NO_ASKS`]). */
+ *  and OmO have neither: no chat since item 139 and no terminal since item 170 ([`NO_ASKS`]). */
 export function opensAs(agent: AgentId, agents?: AgentInfo[] | null): Record<OpenAs, boolean> {
   if (agent === SHELL) return { chat: false, terminal: true };
-  if (!asksFirst(agent)) return { chat: false, terminal: true };
+  if (!asksFirst(agent)) return { chat: false, terminal: false };
   if (agent === "dsh") return { chat: true, terminal: false };
   if (agent === "omh" && hermesOnly(agents)) return { chat: true, terminal: false };
   // an agent the person added (Settings › Agents) runs only through ACP on pipes: the shell's terminal start knows
@@ -801,12 +805,13 @@ export function menuParts(agents: AgentInfo[], list: Recent[]): { shown: AgentIn
 }
 
 /** The agent a New session chat starts on: the last one used if it is installed, else the first installed (menu
- *  order), else the last one used or Claude Code. Before the look-up (`agents` null) the last one used stands. */
+ *  order), else the last one used or Claude Code. Before the look-up (`agents` null) the last one used stands. pi and OmO
+ *  are never one ([`NO_ASKS`], item 170), even when they were the last one used before then. */
 export function draftAgent(list: Recent[], all: AgentInfo[] | null): AgentId {
-  const last = lastAgent(list);
+  const last = lastAgent(list.filter((r) => asksFirst(r.agent)));
   if (!all) return last ?? AGENTS[0].id;
-  // an agent turned off on Settings › Providers is never a draft's agent
-  const agents = all.filter((a) => !a.off);
+  // an agent turned off on Settings › Providers is never a draft's agent, nor one the app starts nowhere
+  const agents = all.filter((a) => !a.off && asksFirst(a.id));
   const installed = (id: AgentId) => agents.some((a) => a.id === id && !!a.path);
   if (last && installed(last)) return last;
   const first = menuOrder(agents, []).find((a) => !!a.path);

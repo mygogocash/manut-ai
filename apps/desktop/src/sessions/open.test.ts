@@ -38,11 +38,11 @@ describe("opensAs", () => {
     expect(table).toEqual({
       claude: { chat: true, terminal: true },
       codex: { chat: true, terminal: true },
-      // item 139: pi and OmO cannot ask before a tool runs, so only their own terminal
-      omo: { chat: false, terminal: true },
+      // pi and OmO cannot ask before a tool runs: no chat since item 139, no terminal since item 170
+      omo: { chat: false, terminal: false },
       dsh: { chat: true, terminal: false },
       omh: { chat: true, terminal: true },
-      pi: { chat: false, terminal: true },
+      pi: { chat: false, terminal: false },
       omp: { chat: true, terminal: true },
       grok: { chat: true, terminal: true },
       opencode: { chat: true, terminal: true },

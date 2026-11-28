@@ -501,14 +501,14 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
 - **Chat with Kit**, first: one row for each installed agent that runs as the app's chat (`chatAgents`: Claude Code, Codex,
   oh-my-pi, Grok (since item 101b), OpenCode, DeepSeek Harness, the ACP agents (Cursor and Antigravity among them since
   item 74) and a person's own, in the menu's order), with the account a new session runs as. pi and OmO are not among them
-  since item 139: they cannot ask before a tool runs, so they are offered only In a terminal (see
-  [oh-my-pi asks first](#oh-my-pi-asks-first-pi-and-omo-run-in-a-terminal-item-139)). An agent turned off on Settings ›
+  since item 139, and not in the terminal part either since item 170: they cannot ask before a tool runs, so the app offers
+  and starts them nowhere (see [pi and OmO start nowhere](#pi-and-omo-start-nowhere-item-170)). An agent turned off on Settings ›
   Providers is in neither part of the menu (`offeredAgents`), and the shell would refuse its start anyway (see [Providers](#providers-each-agents-settings)). Never oh-my-hermes. Picking one opens its New session chat in the
   folder the chip names (`draftChat`), as a chat whatever way the draft last kept for that agent. Nothing runs until the first
   message: it names the lane's branch, the shell makes the lane's folder (see [Where a lane works](#where-a-lane-works)), and the
   agent starts there. The chat then has the pane beside it, and the Code page's Lanes band lists the lane; TERMINALS does not.
-- **In a terminal**, as since 16 November and unchanged: the Shell (with Shell ▸), the installed agents and More agents with their
-  install lines. The first focus is still the last agent's terminal row, so ⌘N then Enter starts a terminal.
+- **In a terminal**, as since 16 November: the Shell (with Shell ▸), the installed agents and More agents with their install
+  lines, never pi or OmO (item 170). The first focus is still the last agent's terminal row, so ⌘N then Enter starts a terminal.
 - **Not installed.** Not in Chat with Kit: More agents names it with its install line, and once it is installed it shows in both
   parts. With no agent that can chat installed, Chat with Kit says so in one line.
 - **New lane.** The Lanes band of Kit's panel has a quiet New lane link (the canvas's), drawn while the project has lanes and
@@ -600,16 +600,56 @@ No message was sent to any agent.
 - **pi and OmO.** pi asks before nothing ("it does not ask for approval before every tool call", its own
   `packages/coding-agent/docs/security.md`). OmO's engine, senpi, asks only under `--permission-preset ask`, its default being
   `full-access`, and its dialog ("Permission required: …" with Allow once, Allow always, Deny) is not one the pi adapter turns into
-  a card; OmO is not installed here to check it. Both therefore run only as their own terminal (`NO_ASKS`, in the shell and in
+  a card; OmO is not installed here to check it. So neither runs as a chat (`NO_ASKS`, in the shell and in
   `src/sessions/agents.ts`): the + menu's Chat with Kit does not list them, a card's lane, a helper row, a workflow, Ask several and
-  an outside program's `open_chat` refuse them before any folder is made, the shell refuses their chat start itself, and Settings ›
-  Providers says why in one line. A pi or OmO chat saved before item 139 comes back as its own terminal (OmO's continuing its
-  conversation there). In a terminal the person types to them themselves.
+  an outside program's `open_chat` refuse them before any folder is made, and the shell refuses their chat start itself. Item 139
+  kept them as their own terminal; since item 170 the app does not start that either (below).
 
 `laneAsks.test.ts`, `omp_asks.rs` and the live start test in `agent_chat/live.rs` pin it; `real_omp_settings_refuse_each_unsafe_layer`
 (ignored, needs oh-my-pi) runs the real omp's listings over made-up layers in temporary folders, and
 `real_omp_loads_only_the_persons_own_extensions_and_hooks` (ignored) starts the real omp with a chat's arguments in made-up
 folders, sends nothing, and checks which modules it imported.
+
+### pi and OmO start nowhere (item 170)
+
+The seventh security read found that item 139 kept pi and OmO "In a terminal" as the person's own typing, while the app itself
+still started them there: `terminal_args("pi", None, None)` gave no arguments and `start_agent_mine` ran pi, so an app-started pi
+ran every command and change with no card, and the `NO_ASKS` refusal stood on the chat path only. Since item 170 the app starts
+neither anywhere until each has a way to ask that the app can carry as a card.
+
+- **The shell refuses every start.** `launch_with` in `src-tauri/src/sessions.rs` is the one place every start of an agent
+  passes (a terminal, a chat or lane, DeepSeek Harness's turns, a title, Buddy), and it refuses pi and OmO first, before the
+  Providers switch is read or a program is looked for, in the person's words: "pi does not ask before it runs a command or changes
+  a file, so Manut AI does not start it." (`no_ask_path`, shown translated as `ss.noAskPath`). A chat start says so earlier too, as
+  since item 139. A test per path runs a stand-in program set as their program on Settings › Providers and sees it never run: a new
+  terminal and one with an added account's home (`a_terminal_of_pi_or_omo_never_starts_a_process`), a saved OmO terminal
+  continuing its conversation (`a_restored_omo_or_pi_terminal_continuing_a_conversation_never_starts`), a chat or lane with or
+  without a conversation id (`a_chat_or_lane_of_pi_or_omo_never_starts_a_process`, in `agent_chat/live.rs`), and `launch_with`
+  itself, turned on or off (`launch_with_refuses_pi_and_omo_before_a_program_is_looked_for`); the same stand-in as Grok's or Claude
+  Code's program does run. The page's version and sign-in reads, the only other runners of an agent's program, name neither.
+- **Offered nowhere.** `offeredAgents` leaves them out, so neither part of the + menu lists them, installed or not, More agents
+  names no install line for them, and the empty section's tooltip, Ask several, Continue with and the drafts do not name them.
+  `opensAs` gives them no way to open, a draft is never on them (`draftAgent`, `draft`, `setDraft`; one asked for on them is on the
+  usual agent), Continue with refuses them, and `startTerminal` makes no row for them, whoever asks.
+- **Saved before item 170.** A pi or OmO session saved before this item (a terminal, or a chat from before item 139) comes back
+  ended, never paused, with that one line and no Restart or Resume (`Ended` in `SessionView.tsx`); Restart and Resume do nothing
+  for it, its row has no New terminal here, and New session here opens the usual agent in its folder. A draft on them comes back on
+  the usual agent. A terminal view of theirs, however it was mounted, ends with the line and never asks the host
+  (`startTerm` in `src/sessions/terminals.ts`), and the browser stand-in refuses their terminal as the shell does.
+- **Settings › Providers** still lists both, so the person can see why: the row has no switch, and its settings are one line,
+  "pi is not offered: it does not ask before it runs a command or changes a file, so Manut AI does not start it in a chat, a lane or
+  a terminal.", with where the program was found and no field, install line or command line (`view_of` gives neither a chat nor a
+  terminal line).
+- **Settings › Accounts** lists no pi accounts (`LISTED_CLIS`, `session_cli`): an account only said which home a pi session the app
+  started ran in, and its sign-in was a pi terminal the app opened as the account. Folders added before this item stay where they
+  are, unlisted; nothing is deleted.
+- **A person's own typing.** A person may still type `pi` in a Shell row themselves. That is their own act, as in any terminal; the
+  app neither suggests nor starts it (the row's mark follows the CLI in the foreground, as for any program).
+- **oh-my-pi** is unchanged: its chats and lanes stay held to its asking mode, and its terminal starts with
+  `--approval-mode=always-ask` (item 139).
+
+`noPiStart.test.ts`, `newMenu.test.ts`, `resume.test.ts` and `laneAsks.test.ts` pin the page's side, with
+`e2e/agents-settings.spec.ts`, `terminals.spec.ts` and `accounts.spec.ts` in a browser.
 
 ### Providers: each agent's settings
 
@@ -626,8 +666,9 @@ start, so a file changed by hand never starts what the page would refuse.
   `models`, item 101b; no check is made up
   for any other agent) and a switch. oh-my-hermes, offered nowhere, is not
   listed. Pressing a row opens its settings under it.
-- **Only a terminal (item 139).** pi's and OmO's settings say in one line that Manut AI does not start them as a chat or a lane,
-  since they cannot ask before a tool runs, and that they still run in a terminal. Their row shows no chat line.
+- **Not offered (items 139 and 170).** pi's and OmO's settings are one line saying Manut AI does not start them in a chat, a lane
+  or a terminal, since they cannot ask before a tool runs. Their row has no switch and shows no field, install line or command
+  ([pi and OmO start nowhere](#pi-and-omo-start-nowhere-item-170)).
 - **Off.** Offered nowhere: neither part of the + menu, the empty section's tooltip, a new draft, Buddy (which says where to turn
   it on). The shell refuses its start before any program is looked up: terminals and chats (`sessions::launch_with`), Buddy
   (`start_buddy_mine`), DeepSeek Harness, and a person's own agent before its entry is resolved. Sessions already running
@@ -637,8 +678,9 @@ start, so a file changed by hand never starts what the page would refuse.
   `.exe`, or a shim `cmd.exe` takes whole), checked again at each start. It replaces only where the program is found: the
   arguments, the chat mode and the asks stay the app's, and the install-layout warning is not shown for a path the person
   chose.
-- **Home folder.** The agent's own home variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` for pi and
-  oh-my-pi, `GROK_HOME`, `GEMINI_CLI_HOME`: the ones an added account already sets), an existing folder. It is what "This
+- **Home folder.** The agent's own home variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` for oh-my-pi
+  (and pi, whose settings the page no longer shows since item 170), `GROK_HOME`, `GEMINI_CLI_HOME`: the ones an added account
+  already sets), an existing folder. It is what "This
   computer" means for that agent: a session without an added account gets it, the "This computer" row's sign-in is read
   there, and an added account's settings are linked from it. A session as an added account gets the account's own folder
   instead, never both, and a variable of the same name is refused, so the two never fight.
@@ -1955,7 +1997,7 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   `.credentials.json`, `.claude.json`. On macOS Claude Code keeps an account's sign-in in the keychain under its config folder,
   so the shared files carry none. Left as before: Claude Code's servers added with `claude mcp add` (user scope, and a folder's
   local scope) live in its `.claude.json` beside the account's own details, and Claude Code rewrites that file while it runs,
-  so no part of it is split off; Grok, pi and oh-my-pi accounts; and every added account on Windows, where a link needs
+  so no part of it is split off; Grok and oh-my-pi accounts (pi has none since item 170); and every added account on Windows, where a link needs
   rights a person rarely has.
 - **An ACP agent** (`acp_mcp.rs`). Each ACP agent reads its own MCP configuration itself. It is now also handed, at
   `session/new`, `session/load` and `session/resume`, the project's `.mcp.json` servers that Claude Code would connect in

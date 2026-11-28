@@ -17,10 +17,10 @@ export const NO_ASKS = /^(.+) did not start because its own settings let it run 
 export const MODE_KEPT = /^(.+) stayed in its (.+) mode, which does not ask before it acts, so Manut AI sends it nothing more\. Close this chat and start a new one\.$/;
 
 /** The shell's sentence when oh-my-pi's own settings could not be checked before its chat (`no_check` in omp_asks.rs, item
- *  139), and when a chat of pi or OmO, which cannot ask before a tool runs, was refused (`no_ask_path` in sessions.rs). A test
- *  keeps each equal to the shell's. */
+ *  139), and when any start of pi or OmO, which cannot ask before a tool runs, was refused (`no_ask_path` in sessions.rs,
+ *  items 139 and 170). A test keeps each equal to the shell's. */
 export const NO_CHECK = /^(.+) did not start because Manut AI could not check that its own settings make it ask first\.$/;
-export const NO_ASK_PATH = /^(.+) does not ask before it runs a command or changes a file, so Manut AI runs it only in a terminal\.$/;
+export const NO_ASK_PATH = /^(.+) does not ask before it runs a command or changes a file, so Manut AI does not start it\.$/;
 
 /** The shell's sentence when an oh-my-pi chat did not start in a folder that holds its own tools, plugins or `.env` variables
  *  for omp, which would act as it starts (`project_code_refusal` in omp_asks.rs, item 139b), naming what it found. A test

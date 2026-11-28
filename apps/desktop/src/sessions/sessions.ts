@@ -1197,7 +1197,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * used, else the first installed) in the last folder used (else home). An open draft is reused rather than
    * stacking a second one, and takes the agent picked. Nothing starts here.
    */
-  const draft = (agent?: AgentId): string => {
+  const draft = (want?: AgentId): string => {
+    // pi and OmO are never a draft's agent (item 170): the usual agent instead, as for one the person did not name
+    const agent = want && asksFirst(want) ? want : undefined;
     // a workflow's lane, a draft only while it starts, is never the person's
     // nor a chat Continue with made (item 97): it is tied to its lane and the chat it continues
     const open = state.list.find((r) => r.status === "draft" && !r.workflow && !r.job && !r.helperOf && !r.continuedFrom);
@@ -1496,6 +1498,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const continueWith = (id: string, pick: ContinuePick, context?: { title: string; text: string; ref: string; scope: Scope }): string | null => {
     const old = rec(id);
     if (!old || old.status === "draft" || !keys.get(id)) return null;
+    // the menu offers only agents that ask before they act; pi and OmO are refused here too, whoever asks (items 139 and 170)
+    if (!asksFirst(pick.agent)) return null;
     const linkId = old.linkId ?? freshLinkId();
     if (!old.linkId) patchRec(id, { linkId });
     const r = continuedDraft({ ...old, linkId }, pick, { id: `s${++seq}`, linkId: freshLinkId(), now: Date.now() });
@@ -1523,8 +1527,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const draftHere = (id: string): string | null => {
     const r = rec(id);
     if (!r) return null;
-    // an agent manut no longer offers: a New session on the usual agent, in the same folder
-    if (isGone(r.agent)) {
+    // an agent manut no longer offers, or one it starts nowhere (pi and OmO, item 170): a New session on the usual agent, in
+    // the same folder
+    if (isGone(r.agent) || !asksFirst(r.agent)) {
       const d = draft();
       if (r.cwd) setDraft(d, { cwd: r.cwd });
       return d;
@@ -1538,10 +1543,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * TERMINALS +: start `agent` (or the Shell, `SHELL`) in a terminal in `cwd` (none: the last folder used, else home)
    * at once, and open it. Never a chat: an agent that usually opens as manut's chat is opened as its own terminal.
    * A Shell runs `shell` (an id from the shell's list; none: Settings › Terminal › Default shell, else the login shell).
-   * `as`: the account the terminal runs as, instead of the one picked for new sessions (Settings › Accounts opens pi's
-   * terminal as the account it just added, so the person can type pi's own /login there; item 101d).
+   * `as`: the account the terminal runs as, instead of the one picked for new sessions (Settings › Accounts opened pi's
+   * terminal this way, items 101d to 170). pi and OmO get no terminal at all (item 170): null, and nothing is made.
    */
   const startTerminal = (agent: AgentId, cwd?: string, shell?: string, as?: string): string | null => {
+    // pi and OmO cannot ask before a tool runs, so no terminal of theirs is made or started, whoever asked (item 170)
+    if (!asksFirst(agent)) return null;
     const at = cwd || draftFolder(state.recent, state.home);
     if (!at) return null;
     const id = `s${++seq}`;
@@ -1667,10 +1674,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
   };
 
-  /** Change a draft's agent or folder (refused once it has started). */
+  /** Change a draft's agent or folder (refused once it has started). pi and OmO are never a draft's agent (item 170). */
   const setDraft = (id: string, p: { agent?: AgentId; cwd?: string }) => {
     const r = rec(id);
     if (!r || r.status !== "draft") return;
+    if (p.agent && !asksFirst(p.agent)) p = { cwd: p.cwd };
     const patch: Partial<SessionRec> = {};
     if (p.agent) patch.agent = p.agent;
     if (p.cwd) patch.cwd = p.cwd;
@@ -1888,9 +1896,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /**
    * Start an ended session's agent again: a chat agent in the same chat, a terminal agent in a fresh terminal, in
    * the same folder and account. Agents in `CONTINUES` continue their conversation (Claude Code `--resume`, Codex
-   * `thread/resume`, OmO `--session`, DSH `--session-id`); the others (pi, oh-my-pi, Grok's terminal) start a new one.
+   * `thread/resume`, DSH `--session-id`); the others (oh-my-pi, Grok's terminal) start a new one. pi and OmO never start
+   * again (item 170).
    */
   const restart = async (id: string) => {
+    // pi and OmO never start again (item 170): their row says why and offers no Restart
+    const was = rec(id);
+    if (was && !asksFirst(was.agent)) return;
     lostTerminal(id);
     const r = rec(id);
     if (!r || (r.status !== "exited" && r.status !== "failed") || isGone(r.agent)) return;
@@ -1921,10 +1933,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   /**
-   * Start a session that was running when manut closed and did not continue by itself (pi, oh-my-pi, Grok,
-   * oh-my-hermes, a chat whose conversation id was never reported), in the same folder and account. Once only.
+   * Start a session that was running when manut closed and did not continue by itself (oh-my-pi, Grok, oh-my-hermes, a
+   * chat whose conversation id was never reported), in the same folder and account. Once only. Never pi or OmO (item 170).
    */
   const resume = async (id: string) => {
+    // pi and OmO never come back paused (item 170), and are never started here either
+    const was = rec(id);
+    if (was && !asksFirst(was.agent)) return;
     lostTerminal(id);
     const r = rec(id);
     if (!r?.paused || procs.has(id) || terms.has(id)) return;
@@ -1981,8 +1996,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     for (const kept of saved) {
       // a Grok session saved while Grok was a terminal only is that terminal (item 101b)
       const s = savedOpen(kept);
-      if (isGone(s.agent) && s.draft) {
-        // a New session never started on an agent manut no longer offers: a draft again, on the usual agent
+      if ((isGone(s.agent) || (!asksFirst(s.agent) && !s.job && !s.helperOf)) && s.draft) {
+        // a New session never started on an agent manut no longer offers, or on pi or OmO (item 170): a draft again, on the
+        // usual agent
         list.push({ id: s.id, agent: draftAgent(state.recent, state.agents), cwd: s.cwd, startedAt: s.startedAt, view: "chat", status: "draft" });
         picked.set(s.id, { cwd: true });
         seq = Math.max(seq, Number(s.id.slice(1)) || 0);
@@ -1995,6 +2011,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         seq = Math.max(seq, Number(s.id.slice(1)) || 0);
         keys.set(s.id, `agent:${s.id}`);
         openChat(s.id, s.model ?? "", (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts })));
+        continue;
+      }
+      if (!asksFirst(s.agent) && !s.draft) {
+        // pi or OmO, saved before item 170 (a terminal, or a chat from before item 139): ended, with its name, one plain line
+        // saying why and no Restart or Resume (SessionView's Ended). Nothing is started, now or later: the app starts them
+        // nowhere, since neither can ask before a tool runs
+        list.push({ id: s.id, agent: s.agent, cwd: s.cwd, startedAt: s.startedAt, view: "terminal", status: "exited", exitCode: null, ...(s.title ? { title: s.title } : {}), ...(s.modelTitle ? { modelTitle: s.modelTitle } : {}), ...(s.agentTitle ? { agentTitle: s.agentTitle } : {}), ...(s.promptTitle ? { promptTitle: s.promptTitle } : {}) });
+        seq = Math.max(seq, Number(s.id.slice(1)) || 0);
         continue;
       }
       // a job's lane that was still starting when the app closed: it never ran, and a draft of the person's it is not

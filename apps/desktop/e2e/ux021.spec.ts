@@ -139,9 +139,7 @@ test.skip("U14: a missing agent's Not installed tooltip carries its install line
   await page.getByTestId("session-new").click();
   const lines: Record<string, string> = {
     codex: "npm i -g @openai/codex",
-    omo: "npm i -g omo-ai",
     dsh: "npm i -g @deepseek-ai/dsh",
-    pi: "npm i -g --ignore-scripts @earendil-works/pi-coding-agent",
     omp: "curl -fsSL https://omp.sh/install | sh",
     grok: "curl -fsSL https://x.ai/cli/install.sh | bash",
     opencode: "npm install -g opencode-ai",

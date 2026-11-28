@@ -26,7 +26,8 @@ describe("draft defaults", () => {
     expect(draftAgent(recent, info(["claude", "codex"]))).toBe("codex");
     // the last one is gone from this computer: the first installed takes over
     expect(draftAgent(recent, info(["omh", "pi"]))).toBe("omh");
-    expect(draftAgent([], info(["pi", "grok"]))).toBe("pi");
+    // pi is never a draft's agent since item 170, though it comes first in menu order
+    expect(draftAgent([], info(["pi", "grok"]))).toBe("grok");
     // nothing installed: still a choice to show (it is disabled with its install line)
     expect(draftAgent(recent, info([]))).toBe("codex");
     expect(draftAgent([], info([]))).toBe("claude");
