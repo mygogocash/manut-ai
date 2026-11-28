@@ -32,6 +32,8 @@ export const GROUP_OF: Record<KeyAction, KeyGroup> = {
   // the previous and next lane in the side menu's order (item 167a)
   "lane-prev": "go",
   "lane-next": "go",
+  "nav-back": "go",
+  "nav-forward": "go",
   find: "chat",
   details: "panels",
   sidebar: "panels",

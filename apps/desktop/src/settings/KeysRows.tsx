@@ -35,6 +35,8 @@ export const ACTION_WORDS: Record<KeyAction, Key> = {
   "pane-tests": "key.paneTests",
   "terminal-split-right": "key.panelSplitRight",
   "terminal-split-down": "key.panelSplitDown",
+  "nav-back": "key.navBack",
+  "nav-forward": "key.navForward",
 };
 
 export interface KeysRowsViewProps {

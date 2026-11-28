@@ -103,6 +103,8 @@ describe("the shortcuts while the first-run setup fills the window", () => {
     press(k("2", "Digit2", mod)); // the second member's chat
     press(k("`", "Backquote", { ctrlKey: true })); // the terminal panel
     press(k("f", "KeyF", mod)); // find in the chat
+    press(k("[", "BracketLeft", mod)); // back through this run's places
+    press(k("]", "BracketRight", mod)); // forward through this run's places
     expect(store.getState()).toBe(before);
     expect(getTermPanel().open).toBe(false);
     expect(paletteOpen()).toBe(false);

@@ -55,4 +55,6 @@ export const key: Record<keyof typeof en, string> = {
   "key.panelSplitRight": "터미널 패널 오른쪽으로 분할",
   "key.panelSplitDown": "터미널 패널 아래로 분할",
   "key.shellReturn": "종료된 셸 다시 시작(에이전트는 시작하지 않음)",
+  "key.navBack": "뒤로 가기",
+  "key.navForward": "앞으로 가기",
 };

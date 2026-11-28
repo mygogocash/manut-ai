@@ -55,4 +55,6 @@ export const key: Record<keyof typeof en, string> = {
   "key.panelSplitRight": "ターミナルパネルを右に分割",
   "key.panelSplitDown": "ターミナルパネルを下に分割",
   "key.shellReturn": "終了したシェルを再起動（エージェントは起動しない）",
+  "key.navBack": "戻る",
+  "key.navForward": "進む",
 };

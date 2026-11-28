@@ -53,4 +53,6 @@ export const key = {
   "key.panelSplitRight": "Split the terminal panel right",
   "key.panelSplitDown": "Split the terminal panel down",
   "key.shellReturn": "Start an ended shell again (never an agent)",
+  "key.navBack": "Go back",
+  "key.navForward": "Go forward",
 };

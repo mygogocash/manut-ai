@@ -55,4 +55,6 @@ export const key: Record<keyof typeof en, string> = {
   "key.panelSplitRight": "向右拆分终端面板",
   "key.panelSplitDown": "向下拆分终端面板",
   "key.shellReturn": "重新启动已结束的 shell（绝不启动智能体）",
+  "key.navBack": "后退",
+  "key.navForward": "前进",
 };

@@ -17,6 +17,8 @@
 //   ⌘⇧]    the next terminal session (the Code page's order, wrapping)  ⌘⇧[  the previous one
 //   ⌘⌥↑ ⌘⌥↓ the previous and the next lane in the side menu's order, wrapping (item 167a; Ctrl+Shift+Alt with the arrow off
 //          macOS, as Paradev's previous and next workspace); it only opens the lane, and answers none of its asks
+//   ⌘[ ⌘] back and forward through the pages and lanes opened in this run (item 167k), without answering or sending anything;
+//          text fields, terminals and the code pane keep their keys
 //   ⌘W     (the menu's Close Window) closes the focused split pane while a split has the keyboard, else the window
 //   Esc    stop the running answer (only when no popover, field or dialog wants Esc first)
 //   Ctrl+` the bottom terminal panel, show or hide, on every OS (Ctrl on macOS too, as in VS Code; a maximised side
@@ -54,7 +56,7 @@ export function shortcutFor(
   e: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean; keyCode?: number },
   mac: boolean,
   keys: Keys = currentKeys(mac),
-): { kind: "bot"; index: number } | { kind: "session" | "lane"; step: 1 | -1 } | { kind: "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" } | null {
+): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" } | null {
   if (composing(e)) return null;
   const hit = (a: KeyAction) => keys[a].some((c) => matches(c, e));
   // the bottom terminal panel first: its key is taken before a terminal sees it (onTerminalKey)
@@ -78,6 +80,9 @@ export function shortcutFor(
   if (hit("key-sheet")) return { kind: "key-sheet" };
   // Added after the existing actions, so a chord the person had already assigned remains theirs.
   for (const kind of ["pane", "pane-diff", "pane-preview", "pane-tests"] as const) if (hit(kind)) return { kind };
+  // New defaults follow all older actions, so keys a person already gave another action stay theirs.
+  if (hit("nav-back")) return { kind: "navigation", step: -1 };
+  if (hit("nav-forward")) return { kind: "navigation", step: 1 };
   if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return { kind: "stop" };
   return null;
 }
@@ -158,6 +163,11 @@ export function onShortcutKey(e: KeyboardEvent): void {
   if (isFirstRunOpen(getStore().getState().ui) || keysRecording()) return;
   const hit = shortcutFor(e, isMac());
   if (!hit || hit.kind === "terminal") return;
+  if (hit.kind === "navigation") {
+    // A field may indent with these keys, and a terminal steps panes. The code pane owns its keys too, as it owns find.
+    // Respect a key already handled below this window listener, even outside one of these places.
+    if (e.defaultPrevented || (e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role=textbox], .xterm, .tfind, [data-own-find], [role=dialog], [role=menu], [role=listbox]')) return;
+  }
   if (!SESSIONS_ENTRY && (hit.kind === "new-session" || hit.kind === "session" || hit.kind === "lane")) return;
   // In a terminal session, Ctrl+<key> belongs to the program (Ctrl+K kills a line); ⌘ on macOS stays ours.
   if (!isMac() && inTerminal(e.target)) return;
@@ -220,7 +230,9 @@ export function onShortcutKey(e: KeyboardEvent): void {
     return;
   }
   e.preventDefault();
-  if (hit.kind === "graph") {
+  if (hit.kind === "navigation") {
+    a.navigateHistory(hit.step);
+  } else if (hit.kind === "graph") {
     // maximise the side panel in place, or restore it; a closed panel opens on Plans
     if (s.ui.panelMax && s.ui.panelOpen) a.setPanelMax(false);
     else if (s.selectedBot) {

@@ -127,6 +127,24 @@ later item adds an action with one entry in `ACTIONS`.
 The pane beside a lane also has settable keys for showing it and its Diff, Preview and Tests chips; the bottom terminal
 panel has settable split keys. [Keyboard shortcuts](../../docs/keys.md) lists their defaults and where each acts (167f).
 
+## Back and forward
+
+Command+[ and Command+] (Ctrl+[ and Ctrl+] elsewhere) revisit the pages, chats and lanes opened in this run, in their
+opening order (item 167k). The first and last place are ends; opening a different place after Back drops the forward part.
+Opening the same place twice adds no visit. Settings remembers its subpage and its own return place. This list lives only
+in the store's memory (`src/state/navigation.ts`), starts afresh on reload, and clears when the shop changes; the existing
+resume snapshot keeps the current place as before, with no history in it.
+
+Both actions, `nav-back` and `nav-forward`, are set in Settings > General > Keyboard (item 99a), after Previous lane and
+Next lane. The key sheet's Go to group shows the person's own keys with Change, as for every other settable action (167d).
+They follow older actions in shortcut matching, so a bracket key already given to another action keeps its meaning.
+
+The keys belong to a text field, contenteditable, terminal, terminal find bar, the code pane (`data-own-find`), open menu,
+list or dialog while it has focus. A claimed key, composition, key recording, first-run setup, the palette and the key
+sheet also keep them. In particular a terminal keeps Command+[ and Command+] for its own panes. Outside those places a
+move dispatches only `ui.navigate`, restoring navigation fields, never replaying what opened the place and never flushing
+queued messages. No ask, message or approval is sent or settled.
+
 ## Find in a chat
 
 Command-F (Ctrl+F off macOS) in a chat's view (Buddy's, a member's, a coding chat, a lane's, and a job's lanes side by side)
