@@ -8,16 +8,16 @@
 // by the letter it types on a Latin layout (so Dvorak's ⌘K is the K key), and by where it stands on another script's layout
 // (Korean, Thai, Russian); the backquote only by where it stands, as layouts print other characters there; any other key by
 // where it stands or by the character it types. Fixed, and never set here: ⌘1 to ⌘9 (team members), Esc (stop), an approval
-// card's 1, 2 and 3, and the terminal's and split panes' own keys. Keys macOS or text editing keep (⌘Q, ⌘W, ⌘C and the like)
+// card's 1, 2 and 3, and session splits' own keys. The bottom panel's splits are settable too. Keys macOS or text editing keep (⌘Q, ⌘W, ⌘C and the like)
 // are refused, and so are keys another action already has.
 //
 // Pure but for the small store at the end, so a test reads every rule without a DOM.
 import { changes } from "../lib/changes";
 
-export type KeyAction = "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next";
+export type KeyAction = "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "terminal-split-right" | "terminal-split-down";
 
 /** In the order Settings lists them. */
-export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "sidebar", "graph", "terminal"];
+export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "sidebar", "graph", "terminal", "pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down"];
 
 export interface Chord {
   readonly meta: boolean;
@@ -84,6 +84,14 @@ export function defaultKeys(mac: boolean): Keys {
     // arrow elsewhere
     "lane-prev": [chord("ArrowUp", mac ? { meta: true, alt: true } : { ctrl: true, shift: true, alt: true })],
     "lane-next": [chord("ArrowDown", mac ? { meta: true, alt: true } : { ctrl: true, shift: true, alt: true })],
+    // The pane is Paradev's show/hide chord; its three chips use the same modifier family.
+    pane: [chord("KeyL", m)],
+    "pane-diff": [chord("KeyD", { ...m, alt: true })],
+    "pane-preview": [chord("KeyP", { ...m, alt: true })],
+    "pane-tests": [chord("KeyT", { ...m, alt: true })],
+    // These keep the panel's existing defaults, now settable separately from session splits.
+    "terminal-split-right": [chord("KeyD", mac ? { meta: true } : { ctrl: true, shift: true })],
+    "terminal-split-down": [chord("KeyD", mac ? { meta: true, shift: true } : { alt: true, shift: true })],
   };
 }
 

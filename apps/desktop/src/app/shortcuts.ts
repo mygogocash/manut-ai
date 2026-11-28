@@ -9,6 +9,7 @@
 //   ⌘/     the key sheet (src/keysheet, item 167d): every key below and the fixed ones, by group, with a search, read only; each
 //          settable one opens its row in Settings › General › Keyboard. While it is open it has the keyboard, as the palette does
 //   ⌘J     jump to the next approval or question waiting on you (any bot or SESSIONS chat)
+//   ⌘L     show or hide the lane pane; ⌘⌥D/P/T show its Diff, Preview or Tests, outside typing and code panes
 //   ⌘⇧S   show or hide the side menu
 //   ⌘⇧G   maximise the side panel in place, or restore it (Esc restores; a closed panel opens on Plans)
 //   ⌘N ⌘T  the Code page's TERMINALS + menu (a CLI as a chat with Kit, or the Shell or a CLI in a terminal, which has
@@ -42,6 +43,8 @@ import { keepsFind, openChatFind } from "../chat/find/host";
 import { openLane } from "../code/Lanes";
 import { menuLaneIds } from "../sidebar/laneGroups";
 import { menuLanesNow } from "../sidebar/MenuLanes";
+import { isLaneChat } from "../code/laneStore";
+import { setPaneView, togglePane } from "../code/paneState";
 
 export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -51,7 +54,7 @@ export function shortcutFor(
   e: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean; keyCode?: number },
   mac: boolean,
   keys: Keys = currentKeys(mac),
-): { kind: "bot"; index: number } | { kind: "session" | "lane"; step: 1 | -1 } | { kind: "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" } | null {
+): { kind: "bot"; index: number } | { kind: "session" | "lane"; step: 1 | -1 } | { kind: "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" } | null {
   if (composing(e)) return null;
   const hit = (a: KeyAction) => keys[a].some((c) => matches(c, e));
   // the bottom terminal panel first: its key is taken before a terminal sees it (onTerminalKey)
@@ -73,6 +76,8 @@ export function shortcutFor(
   // another action stays theirs
   if (hit("find")) return { kind: "find" };
   if (hit("key-sheet")) return { kind: "key-sheet" };
+  // Added after the existing actions, so a chord the person had already assigned remains theirs.
+  for (const kind of ["pane", "pane-diff", "pane-preview", "pane-tests"] as const) if (hit(kind)) return { kind };
   if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return { kind: "stop" };
   return null;
 }
@@ -93,6 +98,9 @@ export function nextAsk(asks: Ask[], last: FocusAsk | null): Ask | null {
 }
 
 const inTerminal = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.(".xterm");
+
+/** Pane shortcuts leave typing, terminal programs, code editors and modal surfaces their own keys. */
+export const keepsPaneKeys = (target: EventTarget | null): boolean => !!(target as Element | null)?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], .term-wrap, [data-own-find], [data-code-editor], .cm-editor, .monaco-editor, [role="dialog"], [role="menu"], [role="listbox"]');
 
 /** Terminal session ids in TERMINALS order: one group per folder however its path is spelled (`folderGroups`, as the
  *  Code page groups them), the groups in the saved order. */
@@ -159,6 +167,19 @@ export function onShortcutKey(e: KeyboardEvent): void {
   if (paletteOpen() && hit.kind !== "search") return;
   // The key sheet is as modal: its own key closes it, and nothing behind it takes a key meanwhile (Esc is its own, in its field).
   if (keySheetOpen() && hit.kind !== "key-sheet") return;
+  if (hit.kind === "pane" || hit.kind === "pane-diff" || hit.kind === "pane-preview" || hit.kind === "pane-tests") {
+    if (e.defaultPrevented || e.repeat || keepsPaneKeys(e.target)) return;
+    const s = getStore().getState();
+    const ss = getSessions();
+    const rec = s.ui.view === "session" ? ss.getState().list.find((r) => r.id === s.ui.session) : undefined;
+    if (!rec || rec.view === "terminal") return;
+    const key = ss.chatKey(rec.id);
+    if (!isLaneChat(key)) return;
+    e.preventDefault();
+    if (hit.kind === "pane") togglePane();
+    else setPaneView(key, hit.kind === "pane-diff" ? "diff" : hit.kind === "pane-preview" ? "preview" : "tests");
+    return;
+  }
   if (hit.kind === "find") {
     // ⌘F is first the place that already took it (a terminal's find says so with preventDefault, as does a field with its own),
     // then any place that keeps it (a terminal, its bar, a pane marked data-own-find, an open menu or dialog); the chat's bar

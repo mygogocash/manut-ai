@@ -133,3 +133,22 @@ describe("the person's keys on this Mac", () => {
     expect(chordText(c("ArrowUp", { ctrl: true, alt: true }), false)).toBe("Ctrl+Alt+↑");
   });
 });
+
+
+describe("the pane's keys and the panel's splits (item 167f)", () => {
+  it("accepts all six defaults, keeps each change and lets the person remove it", () => {
+    const actions = ["pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down"] as const;
+    for (const mac of [true, false]) for (const action of actions) {
+      resetKeys();
+      const defaults = defaultKeys(mac);
+      for (const ch of defaults[action]) expect(reservedFor(ch, mac)).toBeNull();
+      expect(takenBy(defaults, action, defaults[action][0])).toBeNull();
+      const own = c("F8", { alt: true });
+      expect(setKeys(action, [own], mac)).toEqual({ ok: true });
+      forgetKeys();
+      expect(currentKeys(mac)[action]).toEqual([own]);
+      expect(setKeys(action, [], mac)).toEqual({ ok: true });
+      expect(currentKeys(mac)[action]).toEqual([]);
+    }
+  });
+});

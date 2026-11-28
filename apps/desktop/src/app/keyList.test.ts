@@ -131,6 +131,7 @@ describe("the fixed keys, as Settings › General › Keyboard listed them befor
       ["⌘K", "key.termClear"],
       ["⌘Home · ⌘End", "key.termScroll"],
       ["⌘⇧C", "key.copyLink"],
+      ["Return", "key.shellReturn"],
       ["1 · 2 · 3", "key.cardKeys"],
       ["Esc", "key.stop"],
     ]);
@@ -146,6 +147,7 @@ describe("the fixed keys, as Settings › General › Keyboard listed them befor
       ["Ctrl+Shift+C · Ctrl+Shift+V · Ctrl+Insert · Shift+Insert", "key.termCopyPaste"],
       ["Ctrl+Home · Ctrl+End", "key.termScroll"],
       ["Alt+Shift+C", "key.copyLink"],
+      ["Enter", "key.shellReturn"],
       ["1 · 2 · 3", "key.cardKeys"],
       ["Esc", "key.stop"],
     ]);
