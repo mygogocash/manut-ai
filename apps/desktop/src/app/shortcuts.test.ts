@@ -103,6 +103,8 @@ describe("the shortcuts while the first-run setup fills the window", () => {
     press(k("2", "Digit2", mod)); // the second member's chat
     press(k("`", "Backquote", { ctrlKey: true })); // the terminal panel
     press(k("f", "KeyF", mod)); // find in the chat
+    press(k("[", "BracketLeft", mod)); // back through this run's places
+    press(k("]", "BracketRight", mod)); // forward through this run's places
     expect(store.getState()).toBe(before);
     expect(getTermPanel().open).toBe(false);
     expect(paletteOpen()).toBe(false);
@@ -354,5 +356,31 @@ describe("⌘/ and the key sheet (item 167d)", () => {
     closePalette({ restore: false });
     await press(k("/", "Slash", { ...mod(isMac()), isComposing: true }));
     expect(keySheetOpen()).toBe(false);
+  });
+});
+
+
+describe("the lane pane's shortcuts", () => {
+  it("leaves text fields, terminals and code panes their own keys", async () => {
+    const { keepsPaneKeys, onShortcutKey } = await import("./shortcuts");
+    const { getStore } = await import("../state/store");
+    getStore().actions.firstRunEnd();
+    for (const selector of ["input", "textarea", "select", '[contenteditable]', '[role="textbox"]', ".term-wrap", "[data-own-find]", ".cm-editor", ".monaco-editor", '[role="dialog"]']) {
+      const target = { closest: (query: string) => query.includes(selector) ? {} : null };
+      expect(keepsPaneKeys(target as unknown as EventTarget), selector).toBe(true);
+      const preventDefault = () => { throw Error(`took a key in ${selector}`); };
+      onShortcutKey({ ...k("l", "KeyL", { ctrlKey: true }), target, preventDefault } as unknown as KeyboardEvent);
+    }
+    expect(keepsPaneKeys(null)).toBe(false);
+  });
+  it("matches the current pane actions without assigning Return to an app action", () => {
+    const keys = defaultKeys(true);
+    expect(shortcutFor(k("l", "KeyL", { metaKey: true }), true, keys)).toEqual({ kind: "pane" });
+    for (const [letter, action] of [["d", "diff"], ["p", "preview"], ["t", "tests"]]) {
+      expect(shortcutFor(k(letter, `Key${letter.toUpperCase()}`, { metaKey: true, altKey: true }), true, keys)).toEqual({ kind: `pane-${action}` });
+    }
+    expect(shortcutFor(k("Enter", "Enter"), true, keys)).toBeNull();
+    const own = { ...keys, find: keys.pane };
+    expect(shortcutFor(k("l", "KeyL", { metaKey: true }), true, own)).toEqual({ kind: "find" });
   });
 });

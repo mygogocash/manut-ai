@@ -180,6 +180,15 @@ test("a shell that cannot start stays listed with its error; one that dies at on
   const died = (await list(page))[0];
   expect(died.status).toBe("exited");
   await onRow(page, died.id, (r) => expect(r).toHaveAttribute("data-term-status", "err"), false);
+  // Return retries the ended shell in its own terminal; it is never an agent restart shortcut.
+  await page.evaluate(() => { delete (window as any).__manutShellDie; });
+  await page.getByTestId(`session-${died.id}`).locator(".ss-open").click();
+  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
+  const before = (await shellCalls(page)).filter((c) => c.op === "start").length;
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await shellCalls(page)).filter((c) => c.op === "start").length).toBe(before + 1);
+  await expect(screen(page)).toContainText("login shell");
+  await expect.poll(async () => (await list(page)).find((r) => r.id === died.id)?.status).toBe("running");
 });
 
 // ---- 2. a CLI that ends goes back to the shell in the same row --------------------------------------------------------

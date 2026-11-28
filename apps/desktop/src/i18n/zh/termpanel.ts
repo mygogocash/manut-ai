@@ -15,4 +15,7 @@ export const termpanel: Record<keyof typeof en, string> = {
   "termpanel.divider": "调整分屏大小（双击：均分）",
   "termpanel.rang": "响铃了",
   "termpanel.splitRight": "向右拆分（{keys}）",
+  "termpanel.splitRightAction": "Split right",
+  "termpanel.splitDownAction": "Split down",
+  "termpanel.shellReturn": "Press {key} to start a new shell.",
 };

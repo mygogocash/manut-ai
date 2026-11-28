@@ -72,6 +72,12 @@ test("⌘/ opens the key sheet over the page: every key by group, a search that 
   await expect(page.locator("[data-testid=keysheet-change]")).toHaveCount(settable);
   await expect(sheet.locator('[data-row="key:search"]').getByTestId("keysheet-keys")).toHaveText(shown("K"));
   await expect(sheet.locator('[data-row="key:key-sheet"]').getByTestId("keysheet-keys")).toHaveText(shown("/"));
+  for (const [action, label, key] of [["nav-back", "Go back", "["], ["nav-forward", "Go forward", "]"]]) {
+    const row = page.getByTestId("keysheet-group-go").locator(`[data-row="key:${action}"]`);
+    await expect(row).toContainText(label);
+    await expect(row.getByTestId("keysheet-keys")).toHaveText(shown(key));
+    await expect(row.getByTestId("keysheet-change")).toBeVisible();
+  }
   // fixed keys are listed with nothing to change
   const card = sheet.locator('[data-row="fixed:key.cardKeys"]');
   await expect(card).toContainText("1 · 2 · 3");

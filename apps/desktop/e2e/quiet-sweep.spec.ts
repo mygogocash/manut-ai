@@ -130,13 +130,15 @@ test("Team's Pause everyone is the quiet button, and Customize says it did not l
   }
 });
 
-test("Code opens on the grey Lanes band and its empty state; each coding tool is its own mark and its name, the task sources words", async ({ page }) => {
+test("Code opens on the grey Lanes band and its next step; each coding tool is its own mark and its name, the task sources words", async ({ page }) => {
   await start(page);
   await page.getByTestId("menu-code").click();
   const code = page.getByTestId("page-code");
   // the + menu's key stands beside New lane, as the palette's rows carry theirs (item 167d): ⌘N here, Ctrl+N off a Mac
   await expect(code.getByTestId("lanes-band")).toHaveText(/^Lanes(⌘N|CtrlN)New lane$/);
-  await expect(code.getByTestId("lanes-empty-state")).toContainText("No lanes yet");
+  // with no lane yet the band's empty state is the next step (item 167g): what Kit should build, over the lane's own chat box
+  await expect(code.getByTestId("next-step")).toContainText("What should Kit build?");
+  await expect(code.getByTestId("next-step").getByTestId("composer")).toBeVisible();
   // the lanes come first; the terminals' list is under them, under a grey band in sentence case
   const [lanes, terms] = await Promise.all([code.getByTestId("lanes-band").boundingBox(), code.getByTestId("side-sessions").boundingBox()]);
   expect(lanes!.y).toBeLessThan(terms!.y);

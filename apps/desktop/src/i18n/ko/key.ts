@@ -48,4 +48,13 @@ export const key: Record<keyof typeof en, string> = {
   // the previous and next lane in the side menu's order (item 167a)
   "key.lanePrev": "이전 레인",
   "key.laneNext": "다음 레인",
+  "key.pane": "레인 패널 표시 또는 숨기기",
+  "key.paneDiff": "레인 Diff 표시",
+  "key.panePreview": "레인 미리보기 표시",
+  "key.paneTests": "레인 테스트 표시",
+  "key.panelSplitRight": "터미널 패널 오른쪽으로 분할",
+  "key.panelSplitDown": "터미널 패널 아래로 분할",
+  "key.shellReturn": "종료된 셸 다시 시작(에이전트는 시작하지 않음)",
+  "key.navBack": "뒤로 가기",
+  "key.navForward": "앞으로 가기",
 };
