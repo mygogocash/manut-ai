@@ -13,7 +13,10 @@
 // board draws it, and the pane starts with its chips, as the board's does.
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
 import "./lanepane.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { keyedProps, keyShown, useKeys } from "../app/keyHints";
+import { currentKeys, isMacHere, type Keys } from "../app/keys";
+import { paneView, setPaneView, usePane, type PaneView } from "./paneState";
 import { hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
@@ -34,10 +37,12 @@ import { frameHere } from "./previewFrame";
 import { isLive, previewSecrets } from "./previewRun";
 import { openPreview, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
 
-export type PaneView = "diff" | "preview" | "tests";
+export type { PaneView } from "./paneState";
 const VIEWS: readonly PaneView[] = ["diff", "preview", "tests"];
 
 export interface LanePaneProps {
+  width?: number | null;
+  keys?: Keys;
   /** The chip that is pressed: Diff until the person picks another. */
   view: PaneView;
   onView: (view: PaneView) => void;
@@ -140,14 +145,14 @@ function TestsPane({ tests, time }: { tests: LaneTests; time: (ms: number) => st
 const NONE: Current = { key: null, was: 0 };
 const nothing = () => undefined;
 
-export function LanePaneView({ view, onView, files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
-    <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-own-find {...(view === "diff" && prefs.layout === "split" ? { "data-wide": "" } : {})}>
+    <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-own-find data-sized={width !== null ? "" : undefined} style={width === null ? undefined : { "--lane-pane-w": `${width}px` } as CSSProperties} {...(view === "diff" && prefs.layout === "split" ? { "data-wide": "" } : {})}>
       <div className="fgroup" role="group" aria-label={t("lane.pane.title")}>
         {VIEWS.map((v) => (
-          <button key={v} type="button" className="fchip" aria-pressed={view === v} onClick={() => onView(v)} data-testid={`lane-chip-${v}`}>
+          <button key={v} type="button" className="fchip" aria-pressed={view === v} {...keyedProps(t(`lane.pane.${v}`), keyShown(keys, `pane-${v}`, isMacHere()))} onClick={() => onView(v)} data-testid={`lane-chip-${v}`}>
             {t(`lane.pane.${v}` satisfies Key)}
           </button>
         ))}
@@ -174,11 +179,13 @@ function useChangedFiles(chat: Chat | undefined): DiffFile[] {
 
 /** The pane of the lane whose chat has key `chatKey`, which holds `chat`. `laneDir` is the lane's own folder, or null when the
  *  session works in the developer's own folder, where no preview is started. */
-export function LanePane({ chatKey, chat, laneDir = null }: { chatKey: string; chat: Chat | undefined; laneDir?: string | null }) {
+export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chatKey: string; chat: Chat | undefined; laneDir?: string | null; width?: number | null }) {
   // the lane and what Kit's changes read move with the session's events
   useLanesVersion();
   usePreviewVersion();
-  const [view, setView] = useState<PaneView>("diff");
+  usePane();
+  const view = paneView(chatKey);
+  const keys = useKeys();
   const [asked, setAsked] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   // Where the page runs does not change while it is open.
@@ -234,7 +241,9 @@ export function LanePane({ chatKey, chat, laneDir = null }: { chatKey: string; c
   return (
     <LanePaneView
       view={view}
-      onView={setView}
+      onView={(v) => setPaneView(chatKey, v)}
+      width={width}
+      keys={keys}
       files={files}
       moreFiles={folder?.moreFiles ?? 0}
       needs={onSample(all)}

@@ -260,6 +260,9 @@ Item 148's three terminal fixes lift code from Paradev (`paradevai/paradev` at `
 the link parser in them is VS Code's, as Paradev ported it. Both licences are MIT, reproduced in full. The files and what they
 came from are listed in `CREDITS.md`.
 
+Item 154 ports Paradev's `packages/macos-process-metrics/src/addon.cc` (at `e21ae8734c81033fd9bba2458f4d50fe6d60bc13`) into
+`src-tauri/src/running.rs`, for a process's memory and CPU on macOS, under the same MIT licence below.
+
 ### Paradev (paradevai/paradev)
 
 ```

@@ -165,6 +165,11 @@ describe("what each phone may do from afar (item 108b)", () => {
     expect(choices(view({ on: true, link: "ready", phones: [phone("C", "Mac mini", "work")] }))).toEqual([["What Mac mini can do", ["Watch", "Answer", "Work (chosen)"]]]);
   });
 
+  it("shows the newest selection while its wider authority is still waiting on the keychain", () => {
+    const pending = { ...phone("B", "Pixel", "watch"), pendingGrant: ANSWER };
+    expect(choices(view({ phones: [pending] }))).toEqual([["What Pixel can do", ["Watch", "Answer (chosen)"]]]);
+  });
+
   it("has its words in every language", () => {
     for (const l of LANGS) {
       for (const key of ["rm.level", "rm.level.watch", "rm.level.answer", "rm.level.work", "rm.levels"] as const) expect(DICT[l][key], `${l} ${key}`).toBeTruthy();

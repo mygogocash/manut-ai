@@ -76,6 +76,7 @@ import { mode } from "./ja/mode";
 import { mp } from "./ja/mp";
 import { nav } from "./ja/nav";
 import { needs } from "./ja/needs";
+import { nextstep } from "./ja/nextstep";
 import { note } from "./ja/note";
 import { older } from "./ja/older";
 import { omh } from "./ja/omh";
@@ -119,6 +120,7 @@ import { rw } from "./ja/rw";
 import { sched } from "./ja/sched";
 import { sessions } from "./ja/sessions";
 import { set } from "./ja/set";
+import { setfind } from "./ja/setfind";
 import { several } from "./ja/several";
 import { shops } from "./ja/shops";
 import { side } from "./ja/side";
@@ -241,6 +243,7 @@ export const ja: Record<Key, string> = {
   ...mp,
   ...nav,
   ...needs,
+  ...nextstep,
   ...note,
   ...older,
   ...omh,
@@ -284,6 +287,7 @@ export const ja: Record<Key, string> = {
   ...sched,
   ...sessions,
   ...set,
+  ...setfind,
   ...several,
   ...shops,
   ...side,

@@ -32,6 +32,7 @@ import { useShells } from "../../sessions/newMenu";
 import { ANSI_NORMAL, CUSTOM_THEME_ID, customTermTheme, TERM_THEMES, termThemePick, type TermTheme } from "../../sessions/term/themes";
 import { TermPreview } from "./TermPreview";
 import { TermImport, type ImportCandidate } from "./TermImport";
+import { Row } from "../DevRow";
 
 type Mode = "dark" | "light";
 
@@ -54,18 +55,6 @@ const round = (n: number) => Math.round(n * 100) / 100;
 
 export function useTermSettings(): TermSettings {
   return useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
-}
-
-function Row({ title, hints, children, testId }: { title: string; hints?: (string | null)[]; children: React.ReactNode; testId?: string }) {
-  return (
-    <div className="st-row" data-testid={testId}>
-      <div className="st-k">
-        <b>{title}</b>
-        {hints?.map((h) => h && <span key={h}>{h}</span>)}
-      </div>
-      <div className="st-v">{children}</div>
-    </div>
-  );
 }
 
 /** A number with a step either side. Typing a value in range applies it as it is typed; anything else waits and

@@ -68,11 +68,14 @@ import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from ".
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
 import { reduce, type Action } from "./reducer";
+import { createNavigation } from "./navigation";
 
 // ---- store ----------------------------------------------------------------------------------
 
 export interface Actions {
   init(): Promise<void>;
+  /** Revisit a place opened in this run. Only the view moves; no bridge operation or queued message runs. */
+  navigateHistory(step: -1 | 1): void;
   selectBot(bot: string): Promise<void>;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. While a turn runs, `how`
@@ -406,6 +409,7 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
   const now = opts.now ?? Date.now;
   let state = initialState();
+  const navigation = createNavigation();
   const listeners = changes();
   let localSeq = 0;
   let snapshot: (AppState & Actions) | null = null;
@@ -424,18 +428,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[] }>();
   const flushing = new Set<string>();
   const interrupting = new Set<string>();
-  const dispatch = (a: Action) => {
+  const dispatch = (a: Action, remember = true) => {
     // what Settings › Report a problem lists (kept in memory only, one masked line each)
     if (a.type === "error" && a.message) recordError("chat", a.message);
     else if (a.type === "send.failed") recordError("chat", a.error);
     else if (a.type === "chat.failed") recordError("chat", a.message);
     const next = reduce(state, a);
     if (next === state) return;
+    if (a.type === "shop.switched") navigation.clear();
+    else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
     state = next;
     snapshot = null;
     listeners.emitSnapshot();
     opts.onAction?.(a, state);
-    flushQueues();
+    // Moving through history is a view change only, including when a message is waiting in the queue.
+    if (a.type !== "ui.navigate") flushQueues();
   };
   // The first-run setup's profile as it is kept: cleaned (no stray spaces, known places only), in the state for the
   // account row and Home, and on this computer for the next start.
@@ -703,10 +710,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     setRoster([...(roster ?? []), ...seed.filter((n) => !roster?.includes(n))]);
   };
 
-  const selectBot = async (bot: string, behind = false) => {
+  const selectBot = async (bot: string, behind = false, remember = true) => {
     // the open chat always has its row: a bot opened from Needs you, an @mention or Settings joins the list
     if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
-    dispatch({ type: "select", bot, ...(behind ? { behind: true } : {}) });
+    dispatch({ type: "select", bot, ...(behind ? { behind: true } : {}) }, remember);
     if (!behind) markWatchSeen(bot);
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
     if (!state.threads[bot]) jobs.push(loadThreads(bot));
@@ -944,19 +951,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const moved = state.ui.view !== "chat" || state.ui.thread !== null || !!state.ui.session;
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
-        const loading = first ? selectBot(first, moved) : Promise.resolve();
+        const loading = first ? selectBot(first, moved, false) : Promise.resolve();
         if (moved) {
           // the page the person opened stays; what was saved before the restart is not put back over it
         } else if (back?.bot && back.bot === first) {
           const { panelOpen, panelTab, runsFull, runId } = back;
           // a TERMINALS session comes back open (sessions/entry.ts)
           const session = SESSIONS_ENTRY ? back.session : null;
-          dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
-        } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
+          dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } }, false);
+        } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session }, false);
         // Home is where the app starts: on a first run, after a restart that left Home open, and when the member saved
         // before the restart is gone. The first member is still chosen above, so its chat, lists and drafts load behind
         // Home. A chat or a terminal session the person left open comes back instead (resume.ts).
-        if (!moved && state.ui.view === "chat" && (!back?.bot || back.view === "home")) dispatch({ type: "ui.page", page: "home" });
+        if (!moved && state.ui.view === "chat" && (!back?.bot || back.view === "home")) dispatch({ type: "ui.page", page: "home" }, false);
         await loading;
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
         // the list is not opened as a chat (that would make its Bot Chat, and list it): it is only asked for the
@@ -977,6 +984,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       opts.onSettled?.();
     },
     selectBot,
+    navigateHistory(step) {
+      const place = navigation.move(step);
+      if (place) dispatch({ type: "ui.navigate", place });
+    },
     send: (text, how) => sendIn(state.selectedBot, text, how),
     async sendAway(bot, text) {
       if (!text.trim()) return;
@@ -1250,7 +1261,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       writeStored(ONBOARDED_KEY, "1");
       dispatch({ type: "ui.firstRun", flow: null });
       // The setup ends on Home, as the canvas's Open Manut AI does, wherever the app was behind it.
-      dispatch({ type: "ui.page", page: "home" });
+      navigation.clear();
+      dispatch({ type: "ui.page", page: "home" }, false);
     },
     openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("shop", state.ui.shop) }),
     async peek(sessionId, limit, bot) {

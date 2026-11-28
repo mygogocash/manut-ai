@@ -362,10 +362,36 @@
     flex-basis: 520px;
     max-width: 880px;
   }
+  .lpane[data-sized] {
+    flex: 0 0 min(var(--lane-pane-w), calc(100cqw - 360px));
+    max-width: none;
+  }
+}
+
+/* The handle overlaps the rule, leaving the brand's column spacing intact. */
+.lp-edge {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 6px;
+  margin: 0 -3px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.lp-edge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.lp-edge:hover::after, .lp-edge:focus-visible::after, .lp-edge:active::after {
+  background: var(--aui-border-strong);
+}
+.lp-edge:focus-visible {
+  outline: 2px solid var(--aui-border-strong);
 }
 
 /* Last, so it wins over the pane's own rules above it: the same selectors with the same weight go by their order. */
 @container lane (max-width: 819px) {
+  .lp-edge { display: none; }
   .ss-lane-body {
     flex-direction: column;
   }

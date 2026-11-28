@@ -199,4 +199,8 @@ export const lane = {
   "lane.pane.diff.generatedOne": "1 generated file",
   "lane.pane.diff.generatedMany": "{n} generated files",
   "lane.pane.diff.tryAgain": "Try again",
+  "lane.pane.show": "Show lane pane",
+  "lane.pane.hide": "Hide lane pane",
+  "lane.pane.resize": "Lane pane width",
+  "lane.pane.resizeTip": "Drag to resize. Double-click or press {key} to reset.",
 };

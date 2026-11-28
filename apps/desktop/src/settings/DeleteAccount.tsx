@@ -23,6 +23,7 @@ import type { AccountDeletion, AppleEnd, ShopName } from "../runtime/http/sessio
 import { restartApp, saveRuntimeChoice, useSignIn } from "../runtime/link";
 import { readRuntimeSetting } from "../runtime/setting";
 import { useStore } from "../state/store";
+import { Row } from "./DevRow";
 
 /** What the row and the page are about: no account (Practice, or Connected and signed out), or the signed-in account. */
 export type AccountStatus = "practice" | "signed_out" | "loading" | "signed_in" | "deleted";
@@ -268,19 +269,18 @@ export function DeleteAccountRow({ status, onOpen }: { status: AccountStatus; on
     <>
       <div className="st-gh">{t("acct.group")}</div>
       <div className="st-grp" data-testid="account-group">
-        <div className="st-row" data-testid="account-delete-row" data-status={status}>
-          <div className="st-k">
-            <b>{t("acct.delete")}</b>
-            <span>{hint}</span>
-          </div>
-          {status === "signed_in" && (
-            <div className="st-v">
-              <button type="button" className="st-btn danger" onClick={onOpen} data-testid="account-delete-open">
-                {t("acct.delete")}
-              </button>
-            </div>
-          )}
-        </div>
+        <Row
+          title={t("acct.delete")}
+          hint={hint}
+          testId="account-delete-row"
+          attrs={{ "data-status": status }}
+        >
+          {status === "signed_in" ? (
+            <button type="button" className="st-btn danger" onClick={onOpen} data-testid="account-delete-open">
+              {t("acct.delete")}
+            </button>
+          ) : undefined}
+        </Row>
       </div>
     </>
   );

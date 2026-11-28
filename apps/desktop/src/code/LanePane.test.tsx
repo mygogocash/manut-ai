@@ -948,3 +948,16 @@ describe("Viewed and folded files (item 167h)", () => {
     }
   });
 });
+
+describe("keys on the pane chips", () => {
+  it("shows each saved key and no hint when a chip has no key", async () => {
+    const { defaultKeys, parseChord, isMacHere } = await import("../app/keys");
+    const keys = { ...defaultKeys(false), "pane-diff": [parseChord("Ctrl+KeyB")!], "pane-tests": [] };
+    const p = props({ keys });
+    expect(html(p)).toContain(`title="Diff (${isMacHere() ? '⌃B' : 'Ctrl+B'})"`);
+    expect(html(p)).toContain('aria-keyshortcuts="Control+B"');
+    const tests = byId(p, "lane-chip-tests")[0];
+    expect(tests.props.title).toBe("Tests");
+    expect(tests.props["aria-keyshortcuts"]).toBeUndefined();
+  });
+});
