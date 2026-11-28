@@ -73,7 +73,7 @@ function LabelView({ label }: { label: Label }) {
 
 /** Old text moves up and fades, new text rises from below (one step of the board's Roll, activity.css; still under
  *  reduced motion). */
-function Ticker({ label }: { label: Label }) {
+function Ticker({ label, still = false }: { label: Label; still?: boolean }) {
   const text = labelText(label);
   const [cur, setCur] = useState({ label, text, k: 0 });
   const [prev, setPrev] = useState<{ label: Label; k: number } | null>(null);
@@ -82,7 +82,7 @@ function Ticker({ label }: { label: Label }) {
     setCur({ label, text, k: cur.k + 1 });
   }
   return (
-    <span className="act-tick mo-shimmer">
+    <span className={`act-tick${still ? "" : " mo-shimmer"}`}>
       {prev && (
         <span key={`p${prev.k}`} className="act-tick-t out" aria-hidden onAnimationEnd={() => setPrev(null)}>
           <LabelView label={prev.label} />
@@ -202,7 +202,7 @@ export function StepRow({ step, live, now, io }: { step: Step; live: boolean; no
   );
 }
 
-export default function Activity({ bot, item, live }: SlotProps["activity"]) {
+export default function Activity({ bot, item, live, waiting = false }: SlotProps["activity"]) {
   const t = item.turn;
   const [open, setOpen] = useState(false);
   // The chat's find bar (src/chat/find). While it is open, the steps are drawn even when the line is folded, hidden, so the
@@ -236,7 +236,7 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
   else if (state === "error") summary = `${tr("act.failedAfter", { t: total })}${t.error ? ` · ${t.error}` : ""}`;
 
   return (
-    <div className={`act${shown ? " open" : ""}`} data-testid="activity" data-state={state}>
+    <div className={`act${shown ? " open" : ""}`} data-testid="activity" data-state={state} data-waiting={waiting || undefined}>
       <button
         type="button"
         className="act-h"
@@ -252,7 +252,12 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
         }}
       >
         {state === "live" ? (
-          <Spinner size={11} label={tr("ui.working")} />
+          // a turn that waits on a card is not being worked on: a still amber dot, not the spinner, and the line does not shimmer
+          waiting ? (
+            <span className="act-wait" aria-hidden data-testid="activity-wait" />
+          ) : (
+            <Spinner size={11} label={tr("ui.working")} />
+          )
         ) : (
           <span className={`act-ic ${state}${landed ? " mo-settle" : ""}`} aria-hidden>
             {state === "done" ? "✓" : state === "error" ? "!" : "■"}
@@ -266,7 +271,7 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
           ))}
         {live ? (
           <span className="act-live" title={labelText(shownLabel(liveLabel(t)))}>
-            <Ticker label={clipCode(shownLabel(liveLabel(t)))} />
+            <Ticker label={clipCode(shownLabel(liveLabel(t)))} still={waiting} />
           </span>
         ) : (
           <span className={`act-sum${state === "error" ? " wrap" : ""}`} data-testid="activity-text">

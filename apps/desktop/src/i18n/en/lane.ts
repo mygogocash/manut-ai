@@ -33,6 +33,8 @@ export const lane = {
   "lane.line.broughtBack": "You brought the files back at {time}. The chat stays where the rewind left it.",
   "lane.line.unconfirmed": "Kit ran the tests, but the result could not be read. Nothing is marked as passed.",
   "lane.line.stale": "Kit changed the code after the last test run.",
+  "lane.line.finished": "Finished at {when}.",
+  "lane.notLooked": "Not opened yet",
   "lane.answer": "Answer Kit",
   "lane.back": "Bring it back",
   "lane.moreNames": "and {n} more",

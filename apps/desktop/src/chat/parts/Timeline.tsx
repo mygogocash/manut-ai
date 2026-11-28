@@ -18,7 +18,7 @@ import { quoteFor } from "./answers";
 import { SystemDetail } from "./SystemDetail";
 import { ErrorBoundary } from "../../ui/ErrorBoundary";
 import { LiveFace, TypingRow, answeringOnSend, awaitingFirstToken } from "./Typing";
-import { liveFaceRow } from "./liveFace";
+import { liveFaceRow, turnWaits } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
@@ -101,6 +101,8 @@ export function Timeline({
   wasWriting.current = !!writing;
   // the one row of the live run that carries the bot's ringed face
   const faceRow = liveFaceRow(items, chat?.turn, typing);
+  // the turn waits on a card of its own: nothing is being worked on, so no ring turns and the face wears its waiting look (item 167b)
+  const waits = turnWaits(chat);
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const lastTop = useRef(0);
@@ -202,7 +204,7 @@ export function Timeline({
         return <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} />;
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
-        return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} />;
+        return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} waiting={waits && chat?.turn?.id === it.turn.id} />;
       }
       case "approval":
       case "clarify": {
@@ -256,6 +258,7 @@ export function Timeline({
         face={!botSpoke(slotId ? items[items.findIndex((i) => i.id === slotId) - 1] : items[items.length - 1])}
         faceEl={face}
         live={faceRow === "streaming"}
+        waiting={waits}
         quote={quoteFor(items, slotId ? items.findIndex((i) => i.id === slotId) : items.length)}
         onQuote={showMessage}
       />
@@ -341,7 +344,7 @@ export function Timeline({
             {aboveLine && it.id === liveId && typingRow}
             <div
               className={`row row-${it.kind}${liveLine ? " live-line" : ""}${fresh.has(it.id) && !liveLine ? (it.kind === "approval" || it.kind === "clarify" ? " arrived-ask" : " mo-rise") : ""}`} data-kind={it.kind} data-row={it.id} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
-              {liveFace && <LiveFace bot={bot.name} face={face} />}
+              {liveFace && <LiveFace bot={bot.name} face={face} waiting={waits} />}
               {/* one row that cannot be drawn says so in its place; the rest of the chat, and the app, stay */}
               <ErrorBoundary source="chat" fallback={(_e, retry) => <RowFailed retry={retry} />}>
                 {render(it, label ? undefined : items[i - 1], i)}

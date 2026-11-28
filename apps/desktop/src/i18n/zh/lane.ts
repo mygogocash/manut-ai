@@ -33,6 +33,8 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.line.broughtBack": "你在 {time} 找回了这些文件。聊天仍停留在回退后的位置。",
   "lane.line.unconfirmed": "Kit 运行了测试，但无法读取结果。没有任何内容被标为通过。",
   "lane.line.stale": "上次运行测试之后，Kit 又改了代码。",
+  "lane.line.finished": "完成于 {when}。",
+  "lane.notLooked": "尚未打开",
   "lane.answer": "回复 Kit",
   "lane.back": "找回",
   "lane.moreNames": "另有 {n} 个",
