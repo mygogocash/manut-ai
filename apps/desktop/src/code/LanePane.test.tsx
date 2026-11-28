@@ -13,6 +13,7 @@ import { emptyLane, laneTests, noteLane, type LaneRecord } from "./lane";
 import { isLaneChat } from "./laneStore";
 import type { LanePreviewProps } from "./LanePreview";
 import type { Need } from "./preview";
+import { diffKey, OPEN_FILES, setViewed } from "./viewedDiff";
 import { NOT_STARTED, SHOWN, type PreviewRun } from "./previewRun";
 import type { PreviewRecord } from "./previewStore";
 
@@ -23,6 +24,7 @@ vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof import("react")>();
   return {
     ...react,
+    useMemo: (make: () => unknown) => make(),
     useRef: () => ({ current: { scrollIntoView: scrolled } }),
     useLayoutEffect: (effect: () => void) => {
       effect();
@@ -97,6 +99,7 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(drawn);
   if (!isValidElement(node)) return [];
   const el = node as ReactElement<Record<string, unknown>>;
+  if (typeof el.type === "object" && "type" in el.type) return drawn((el.type as { type: (props: unknown) => ReactNode }).type(el.props));
   if (typeof el.type === "function") return drawn((el.type as (props: unknown) => ReactNode)(el.props));
   return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
 }
@@ -802,6 +805,10 @@ describe("the Diff as a review", () => {
     const unread = diff({ scopes: scopes({ scope: "commits", review: { ...REVIEW, commits: [REVIEW.commits[2]], moreCommits: 0 } }) });
     expect(words(unread)).toContain("This commit's files could not be read.");
     expect(html(unread)).toContain('data-testid="lane-diff-unread"');
+    const retry = vi.fn();
+    const retryable = { ...unread, scopes: { ...unread.scopes!, retry, busy: true } };
+    expect(words(retryable)).toContain("Try again");
+    expect(html(retryable)).toContain('disabled=""');
     const empty = diff({ scopes: scopes({ scope: "commits", review: { ...REVIEW, commits: [REVIEW.commits[3]], moreCommits: 0 } }) });
     expect(words(empty)).toContain("This commit changed no file.");
   });
@@ -848,5 +855,96 @@ describe("the Diff as a review", () => {
     const long = "x".repeat(300);
     const review: LaneReview = { uncommitted: { files: [], moreFiles: 0 }, commits: [{ id: "bbbbbbbbbbbb", subject: long, files: [], moreFiles: 0, unread: false }], moreCommits: 0 };
     expect(html(diff({ scopes: scopes({ scope: "commits", review }) }))).toContain(long);
+  });
+});
+
+
+describe("Viewed and folded files (item 167h)", () => {
+  const diff = (over: Partial<LanePaneProps> = {}) => props({ files: [CHECKOUT, PROMPTPAY], ...over });
+
+  it("puts a Viewed box on every header, counts the listed versions, and hides nothing when marked", () => {
+    const viewed = setViewed(setViewed(new Set(), CHECKOUT, true), PROMPTPAY, true);
+    const onViewed = vi.fn();
+    const p = diff({ viewed, onViewed });
+    expect(byId(p, "lane-diff-viewed").map((e) => e.props.checked)).toEqual([true, true]);
+    expect(words(p)).toContain("2 of 2 viewed");
+    expect(byId(p, "lane-diff-body")).toHaveLength(2);
+    const changed = { ...CHECKOUT, lines: [...CHECKOUT.lines, "+changed again"] };
+    const next = diff({ files: [changed, PROMPTPAY], viewed });
+    expect(words(next)).toContain("1 of 2 viewed");
+    expect(byId(next, "lane-diff-viewed").map((e) => e.props.checked)).toEqual([false, true]);
+    (byId(p, "lane-diff-viewed")[0].props.onChange as (e: unknown) => void)({ currentTarget: { checked: false } });
+    expect(onViewed).toHaveBeenCalledExactlyOnceWith(CHECKOUT, false);
+    expect(viewed.has(diffKey(PROMPTPAY))).toBe(true);
+  });
+
+  it("Collapse all keeps every header and mark, Expand all restores every body, and each file can be opened alone", () => {
+    let p = diff();
+    const onFolds = vi.fn((folds) => { p = { ...p, folds }; });
+    p.onFolds = onFolds;
+    (byId(p, "lane-diff-collapse-all")[0].props.onClick as () => void)();
+    expect(byId(p, "lane-diff-body")).toHaveLength(0);
+    expect(byId(p, "lane-diff-viewed")).toHaveLength(2);
+    expect(byId(p, "lane-diff-fold").map((e) => e.props["aria-expanded"])).toEqual([false, false]);
+    (byId(p, "lane-diff-fold")[0].props.onClick as () => void)();
+    expect(byId(p, "lane-diff-body")).toHaveLength(1);
+    (byId(p, "lane-diff-expand-all")[0].props.onClick as () => void)();
+    expect(byId(p, "lane-diff-body")).toHaveLength(2);
+    expect(byId(p, "lane-diff-fold").every((e) => e.props["aria-expanded"])).toBe(true);
+  });
+
+  it("folds generated files under one counted row, opens on a press, and includes them in Viewed and the bulk controls", () => {
+    const lock = { ...CHECKOUT, path: "pnpm-lock.yaml", note: "too_large" as const, lines: [] };
+    const min = { ...PROMPTPAY, path: "dist/a.min.js" };
+    const map = { ...PROMPTPAY, path: "dist/a.js.map" };
+    let p = diff({ files: [CHECKOUT, lock, min, map], viewed: setViewed(new Set(), lock, true) });
+    p.onFolds = (folds) => { p = { ...p, folds }; };
+    expect(words(p)).toContain("3 generated files");
+    expect(words(p)).toContain("1 of 4 viewed");
+    expect(byId(p, "lane-diff-file")).toHaveLength(1);
+    expect(html(p)).not.toContain("pnpm-lock.yaml");
+    const head = byId(p, "lane-diff-generated-head")[0];
+    expect(head.props["aria-expanded"]).toBe(false);
+    (head.props.onClick as () => void)();
+    expect(byId(p, "lane-diff-file")).toHaveLength(4);
+    expect(words(p)).toContain("Too large to show.");
+    expect(byId(p, "lane-diff-viewed").map((e) => e.props.checked)).toEqual([false, true, false, false]);
+    (byId(p, "lane-diff-collapse-all")[0].props.onClick as () => void)();
+    expect(byId(p, "lane-diff-file")).toHaveLength(1);
+    expect(byId(p, "lane-diff-body")).toHaveLength(0);
+    (byId(p, "lane-diff-expand-all")[0].props.onClick as () => void)();
+    expect(byId(p, "lane-diff-file")).toHaveLength(4);
+    expect(byId(p, "lane-diff-body")).toHaveLength(4);
+  });
+
+  it("keeps generated files folded when walking one at a time and counts the whole scope", () => {
+    const lock = { ...CHECKOUT, path: "Cargo.lock" };
+    const p = diff({ files: [lock, PROMPTPAY], prefs: { layout: "split", one: true } });
+    expect(words(p)).toContain("1 generated file");
+    expect(words(p)).toContain("0 of 2 viewed");
+    expect(words(p)).toContain("1 of 2");
+    expect(byId(p, "lane-diff-file")).toHaveLength(0);
+    expect(byId(p, "lane-diff-generated-head")[0].props["aria-expanded"]).toBe(false);
+    const open = { ...p, folds: { ...OPEN_FILES, expandedGroups: new Set(["all"]) } };
+    expect(html(open)).toContain('class="dv tall"');
+    expect(byId(open, "lane-diff-file")).toHaveLength(1);
+  });
+
+  it("says when either read failed, offers Try again once, disables it while reading, and keeps the old files visible", () => {
+    for (const scope of ["all", "uncommitted", "commits"] as const) {
+      const retry = vi.fn();
+      const files = { files: [CHECKOUT], moreFiles: 0 };
+      const review: LaneReview = { uncommitted: files, commits: [{ id: "abc", subject: "Change", unread: false, ...files }], moreCommits: 0 };
+      const p = diff({ prefs: { layout: "unified", one: true }, read: { failed: true, busy: false, retry }, scopes: { scope, onScope: vi.fn(), review, failed: true, retry } });
+      expect(words(p)).toContain("The lane's folder could not be read just now.");
+      expect(byId(p, "lane-diff-retry")).toHaveLength(1);
+      expect(html(p)).toContain("src/checkout.tsx");
+      (byId(p, "lane-diff-retry")[0].props.onClick as () => void)();
+      expect(retry).toHaveBeenCalledTimes(1);
+      const busy = { ...p, read: { ...p.read!, busy: true }, scopes: { ...p.scopes!, busy: true } };
+      expect(byId(busy, "lane-diff-retry")[0].props.disabled).toBe(true);
+      const empty = diff({ files: [], read: p.read });
+      expect(byId(empty, "lane-diff-none")).toHaveLength(0);
+    }
   });
 });

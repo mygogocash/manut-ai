@@ -190,4 +190,13 @@ export const lane = {
   "lane.sync.level": "Level with {remote}",
   "lane.sync.unpushed": "{n} not pushed yet",
   "lane.sync.tip": "Counted from what git already holds in this lane's folder. Nothing is fetched, so the remote's side is as of the last fetch or push.",
+  "lane.pane.diff.viewed": "Viewed",
+  "lane.pane.diff.viewedCount": "{n} of {total} viewed",
+  "lane.pane.diff.collapseAll": "Collapse all",
+  "lane.pane.diff.expandAll": "Expand all",
+  "lane.pane.diff.collapseFile": "Collapse {path}",
+  "lane.pane.diff.expandFile": "Expand {path}",
+  "lane.pane.diff.generatedOne": "1 generated file",
+  "lane.pane.diff.generatedMany": "{n} generated files",
+  "lane.pane.diff.tryAgain": "Try again",
 };

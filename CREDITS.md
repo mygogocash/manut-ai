@@ -166,6 +166,13 @@ lines is, `<path>:L<start>-L<end>` with a few words for deleted lines and for a 
 written here as `atText` in `apps/desktop/src/chat/box/carry.ts`, the first line of a note's quote, with its words changed to say
 which file's numbers the lines are; and it read, to write anew, its Changes pane's scope control (all changes, uncommitted, one
 commit; `DiffPaneScope`, `ChangesScopeControl`). Its diff library `@pierre/diffs` is not used.
+Item 167h (Viewed and folding in the review) read Paradev at `12e398f2420356d71da97b6e9fa0b59c41c26a9e`:
+`apps/desktop/src/renderer/routes/_authenticated/_dashboard/workspace/$workspaceId/hooks/useViewedFiles/useViewedFiles.ts`
+and that folder's `usePaneRegistry/components/DiffPane/` (`DiffPane.tsx`, `DiffPaneFileList` and `DiffPaneHeaderActions`).
+Its per-workspace Viewed marks and bulk collapse controls informed this app's own implementation in `code/PaneDiff.tsx`,
+`viewedDiff.ts` and `diffPrefs.ts`; no module was copied. Manut AI uses path plus diff hash, with marks in memory per lane,
+instead of Paradev's stored paths, and keeps its existing bounded, masked reader for Try again. The requested short hook path
+has moved to the workspace route above. The MIT credit and licence for Paradev remain as above and in the third-party notices.
 Item 167a (lanes in the side menu) took, at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`, its previous and next workspace keys and
 their rule (`PREV_WORKSPACE` and `NEXT_WORKSPACE` in `apps/desktop/src/renderer/hotkeys/registry.ts`: ⌘⌥↑ and ⌘⌥↓ on macOS,
 Ctrl+Shift+Alt with the arrow elsewhere, through the sidebar's order and wrapping at its ends, as

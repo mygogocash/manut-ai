@@ -5,6 +5,8 @@
 import { useSyncExternalStore } from "react";
 import type { DiffLayout } from "../chat/activity/diffLayout";
 import { changes } from "../lib/changes";
+import type { DiffFile } from "../lib/protocol";
+import { setViewed } from "./viewedDiff";
 
 export interface DiffPrefs {
   layout: DiffLayout;
@@ -64,4 +66,19 @@ export function useDiffPrefs(): DiffPrefs {
     diffPrefs,
     diffPrefs,
   );
+}
+
+// Marks live only in memory for this run, by lane. Keeping them separate leaves layout preferences small and writes no diff data.
+const viewedLanes = new Map<string, ReadonlySet<string>>();
+const noMarks: ReadonlySet<string> = new Set();
+const viewedChanges = changes();
+export const viewedDiffs = (lane: string): ReadonlySet<string> => viewedLanes.get(lane) ?? noMarks;
+
+export function setDiffViewed(lane: string, file: DiffFile, viewed: boolean): void {
+  viewedLanes.set(lane, setViewed(viewedDiffs(lane), file, viewed));
+  viewedChanges.emit();
+}
+
+export function useViewedDiffs(lane: string): ReadonlySet<string> {
+  return useSyncExternalStore((listener) => viewedChanges.subscribe(listener), () => viewedDiffs(lane), () => noMarks);
 }
