@@ -177,6 +177,13 @@ Item 167d (keys where the actions are) read, to write anew in this app's own reg
 chord as a cap for each key), `CommandPaletteFooter`, `WorkspaceEmptyState`, `HotkeyTooltip` and `HotkeyLabel`, and the keys settings
 page's groups and search, all at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`; no file of Paradev's was lifted for it.
 
+Item 167g (the empty Code page's next step) read, to write anew in this app's own chat box and look, Paradev's new workspace screen
+(`apps/desktop/src/renderer/routes/_authenticated/components/DashboardNewWorkspaceModal/components/NewWorkspaceScreen/`: "What
+should we build next?", its sample prompts under the composer, which fill it and go once it holds words, and the agent and mode
+pickers in the composer with the project and branch under it) and its `WorkspaceEmptyState` (what opens, each with its key), at
+`b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`. Three of its first-run sample prompts are adapted in this app's words
+(`apps/desktop/src/code/NextStep.tsx`); no file of Paradev's was lifted.
+
 Libraries added for one feature are named here too: `qrcode` 1.5.4 (MIT, soldair/node-qrcode), already the web app's,
 pinned in the desktop for the pairing code's QR image (`apps/desktop/src/remote/QrCode.tsx`, lifted from
 `apps/web/src/ops/QrCode.tsx`); only its `create` is used, which returns the modules and reaches no network; `objc2-speech`, `objc2-avf-audio` and `objc2-av-foundation`
