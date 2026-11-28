@@ -8,7 +8,7 @@
 // it (`accounts` at its accounts). Pages are `bot:<name>` and the App page names; the page lives in the store
 // (`ui.settingsPage`) so the model popover can deep-link to a bot, and a link to a page under the hood opens the hood.
 // Oh My Hermes also had Providers (`hermes auth`) and Remote machines (Hermes over SSH) here; both needed its bridge.
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import "./settings.css";
 import type { SlotProps } from "../features";
 import type { Bot, ModelOptions } from "../lib/protocol";
@@ -38,10 +38,16 @@ import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
 import { TITLE_EFFORTS, TITLE_MODELS, setTitleModel, useTitleModel } from "../lib/titleModel";
 import { Icon, type IconName } from "../ui/icons";
 import { KeysRows } from "./KeysRows";
-import { Row as BareRow } from "./DevRow";
+import { Row } from "./DevRow";
 import { fixedKeys, membersKey } from "../app/keyList";
 import { openKeySheet } from "../keysheet/state";
 import { parseChannel, setUpdateChannel, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
+import { SEARCH_PAGES } from "./search/entries";
+import { searchSettings } from "./search/find";
+import { SearchBanner } from "./search/SearchBanner";
+import { SearchField } from "./search/SearchField";
+import { clearSettingsQuery, scopeTo, useSettingsQuery } from "./search/state";
+import { useTidy } from "./search/tidy";
 
 export const slot = "settings";
 
@@ -111,77 +117,129 @@ export default function Settings({ page }: SlotProps["settings"]) {
   // An App page is drawn by the component its entry in pages.ts names; General has none and is drawn here.
   const View = APP_PAGES.find((p) => p.id === current)?.view;
 
+  // The search over every page's rows (item 167i): the list keeps the pages that have a result, each with its count, and the page
+  // shown keeps the rows that match. A page the search does not cover (a team member's, the shop's people) has no result to show.
+  const query = useSettingsQuery();
+  const found = useMemo(() => searchSettings(query), [query, s.ui.lang]);
+  const covered = SEARCH_PAGES[current] ? current : null;
+  // the rows drawn below read it (state.ts): set as the page is drawn, so a row knows its page the moment it draws
+  scopeTo(covered);
+  const whole = !!covered && found.whole.has(covered);
+  const body = useRef<HTMLDivElement>(null);
+  useTidy(body, found.active && !!covered && !whole);
+  // a search changes what the page is, so the page is looked at from its top: a column the person had scrolled would show the middle
+  // of the matches. A row no longer asks about a page once Settings is left (state.ts)
+  useEffect(() => {
+    // not returned: where a web view's scrollTo gives back a promise, an effect must return nothing but a clean-up
+    body.current?.scrollTo?.({ top: 0 });
+  }, [query]);
+  useEffect(() => () => scopeTo(null), []);
+  const sought = useRef<string | null>(null);
+  const was = useRef(marked);
+  useEffect(() => {
+    const moved = was.current !== marked;
+    was.current = marked;
+    if (!found.active || found.total === 0 || found.counts[marked]) return;
+    // someone went to a page with no result on purpose (the palette, a link): the search gives way to where they went
+    if (moved && sought.current !== marked) {
+      clearSettingsQuery();
+      return;
+    }
+    sought.current = found.pages[0]!;
+    s.openSettings(found.pages[0]!);
+    // `s` is the store's state, new at every change; the page and the results are what this follows
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [found, marked]);
+  const shown = (id: string) => !found.active || !!found.counts[id];
+  const count = (id: string) => found.active && <span className="st-count">{found.counts[id]}</span>;
+  const hoodPages = HOOD_PAGES.filter((p) => shown(p.id));
+
   return (
     <div className="st" data-testid="settings-view">
       <nav className="st-nav" aria-label={t("set.sections")}>
-        {EVERYDAY_PAGES.map((p) => (
+        <SearchField />
+        {EVERYDAY_PAGES.filter((p) => shown(p.id)).map((p) => (
           <NavItem key={p.id} id={p.id} current={marked} onPick={s.openSettings}>
             <NavIcon name={p.icon} />
             <span className="st-nav-n">{t(p.label)}</span>
+            {count(p.id)}
           </NavItem>
         ))}
-        <div className="st-sh">{t("set.bots")}</div>
-        <NavItem id="bots" current={current} onPick={s.openSettings}>
-          <NavIcon name={LIST_ICON.bots} />
-          <span className="st-nav-n">{t("set.allBots")}</span>
-          <span className="st-count">{s.bots.length}</span>
-        </NavItem>
-        {s.bots.map((b) => (
-          <NavItem key={b.name} id={`bot:${b.name}`} current={current} onPick={s.openSettings}>
-            <Avatar bot={b.name} size={18} />
-            <span className="st-nav-n">{b.display_name}</span>
-          </NavItem>
-        ))}
-        {/* who can use Manut AI for the shop the switcher shows: the shop's owner's, so it sits with the shop and not with the app */}
-        {peopleOffered() && (
+        {!found.active && (
           <>
-            <div className="st-sh">{t("set.shop")}</div>
-            <NavItem id="people" current={current} onPick={s.openSettings}>
-              <NavIcon name={LIST_ICON.people} />
-              <span className="st-nav-n">{t("set.people")}</span>
+            <div className="st-sh">{t("set.bots")}</div>
+            <NavItem id="bots" current={current} onPick={s.openSettings}>
+              <NavIcon name={LIST_ICON.bots} />
+              <span className="st-nav-n">{t("set.allBots")}</span>
+              <span className="st-count">{s.bots.length}</span>
             </NavItem>
+            {s.bots.map((b) => (
+              <NavItem key={b.name} id={`bot:${b.name}`} current={current} onPick={s.openSettings}>
+                <Avatar bot={b.name} size={18} />
+                <span className="st-nav-n">{b.display_name}</span>
+              </NavItem>
+            ))}
+            {/* who can use Manut AI for the shop the switcher shows: the shop's owner's, so it sits with the shop and not with the app */}
+            {peopleOffered() && (
+              <>
+                <div className="st-sh">{t("set.shop")}</div>
+                <NavItem id="people" current={current} onPick={s.openSettings}>
+                  <NavIcon name={LIST_ICON.people} />
+                  <span className="st-nav-n">{t("set.people")}</span>
+                </NavItem>
+              </>
+            )}
           </>
         )}
-        <button
-          type="button"
-          className={`st-hood${!hood && inHood(current) ? " holds" : ""}`}
-          aria-expanded={hood}
-          aria-controls="st-hood-list"
-          onClick={toggleHood}
-          data-testid="settings-hood"
-        >
-          <NavIcon name={LIST_ICON.hood} />
-          <span className="st-nav-n">{t("set.hood")}</span>
-          <HoodChevron />
-        </button>
-        {hood && (
+        {hoodPages.length > 0 && (
+          <button
+            type="button"
+            className={`st-hood${!(found.active || hood) && inHood(current) ? " holds" : ""}`}
+            aria-expanded={found.active || hood}
+            aria-controls="st-hood-list"
+            // while a search is on the list shows the pages that have a result, the hood's among them: there is nothing to open or
+            // shut, and a press must not change what the hood is remembered as for the next visit
+            aria-disabled={found.active || undefined}
+            onClick={found.active ? undefined : toggleHood}
+            data-testid="settings-hood"
+          >
+            <NavIcon name={LIST_ICON.hood} />
+            <span className="st-nav-n">{t("set.hood")}</span>
+            <HoodChevron />
+          </button>
+        )}
+        {(found.active || hood) && hoodPages.length > 0 && (
           <div className="st-hood-list" id="st-hood-list" role="group" aria-label={t("set.hood")} data-testid="settings-hood-list">
-            {HOOD_PAGES.map((p) => (
+            {hoodPages.map((p) => (
               <NavItem key={p.id} id={p.id} current={current} onPick={s.openSettings}>
                 <NavIcon name={p.icon} />
                 <span className="st-nav-n">{t(p.label)}</span>
+                {count(p.id)}
               </NavItem>
             ))}
           </div>
         )}
       </nav>
-      <div className="st-body" data-testid={`settings-page-${current.replace(":", "-")}`}>
-        {/* keyed by the page, so each page's content comes in once, quietly, as it opens (settings.css) */}
-        <Fragment key={current}>
-        {bot ? (
-          <BotPage bot={bot} />
-        ) : current === "bots" ? (
-          <BotsPage />
-        ) : current === "people" ? (
-          <PeoplePage />
-        ) : current === DELETE_PAGE ? (
-          <DeleteAccountPage />
-        ) : View ? (
-          <View page={page} />
-        ) : (
-          <GeneralPage />
+      <div className="st-body" ref={body} data-testid={`settings-page-${current.replace(":", "-")}`} data-find={found.active ? (whole ? "whole" : "rows") : undefined}>
+        {found.active && <SearchBanner query={query} total={found.total} />}
+        {/* keyed by the page, so each page's content comes in once, quietly, as it opens (settings.css); with nothing found there is no page to open */}
+        {found.active && found.total === 0 ? null : (
+          <Fragment key={current}>
+            {bot ? (
+              <BotPage bot={bot} />
+            ) : current === "bots" ? (
+              <BotsPage />
+            ) : current === "people" ? (
+              <PeoplePage />
+            ) : current === DELETE_PAGE ? (
+              <DeleteAccountPage />
+            ) : View ? (
+              <View page={page} />
+            ) : (
+              <GeneralPage />
+            )}
+          </Fragment>
         )}
-        </Fragment>
       </div>
     </div>
   );
@@ -209,31 +267,6 @@ function NavItem({
     >
       {children}
     </button>
-  );
-}
-
-function Row({
-  title,
-  hint,
-  icon,
-  children,
-}: {
-  title: string;
-  hint?: string;
-  icon?: React.ReactNode;
-  children?: React.ReactNode;
-}) {
-  return (
-    <div className="st-row">
-      <div className="st-k">
-        <b className={icon ? "st-kt" : undefined}>
-          {icon}
-          {title}
-        </b>
-        {hint && <span>{hint}</span>}
-      </div>
-      {children !== undefined && <div className="st-v">{children}</div>}
-    </div>
   );
 }
 
@@ -875,11 +908,11 @@ function GeneralPage() {
           </Row>
         ))}
         {/* the key sheet lists all of these, and the fixed ones, by group with a search (item 167d) */}
-        <BareRow>
+        <Row>
           <button type="button" className="st-btn" onClick={() => openKeySheet()} data-testid="keys-sheet-open">
             {t("key.sheet")}
           </button>
-        </BareRow>
+        </Row>
       </div>
       <div className="st-gh">{t("set.runtime")}</div>
       <div className="st-grp">

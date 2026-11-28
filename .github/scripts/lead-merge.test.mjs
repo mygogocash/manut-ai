@@ -134,6 +134,8 @@ describe("finish-item.sh --ci", () => {
     writeFileSync(join(bin, "ci-wait.sh"), `#!/bin/bash
 echo "$@" >> "${bin}/asked"
 [ -n "\${WAIT_PUSHES:-}" ] && ( cd "${item}" && echo more > late.txt && git add late.txt && git commit -q -m late && git push -q origin feat/x )
+[ -n "\${WAIT_SWITCHES:-}" ] && git -C "${lead}" checkout -q -b elsewhere
+[ -n "\${WAIT_DIRTIES:-}" ] && echo stray > "${lead}/stray.txt"
 exit "\${WAIT_VERDICT:-0}"
 `);
     chmodSync(join(bin, "ci-wait.sh"), 0o755);
@@ -239,6 +241,46 @@ exit "\${WAIT_VERDICT:-0}"
     assert.ok(existsSync(other));
     assert.notEqual(git(w.env, w.repo, "ls-remote", "origin", "refs/heads/pilot/week-2"), "");
     assert.equal(w.leadHead(), before);
+  });
+
+  it("refuses a lead worktree on main or a detached head, before asking CI, merging and removing nothing", () => {
+    const m = world("lead-on-main");
+    const main = git(m.env, m.repo, "rev-parse", "main");
+    git(m.env, m.lead, "checkout", "-q", "--ignore-other-worktrees", "main");
+    const onMain = m.finish({}, "--ci");
+    assert.equal(onMain.status, 1);
+    assert.match(onMain.out, /the lead's worktree is on main, which only the owner merges to: nothing merged or removed/);
+    assert.equal(git(m.env, m.repo, "rev-parse", "main"), main);
+    const d = world("lead-detached");
+    git(d.env, d.lead, "checkout", "-q", "--detach");
+    const before = d.leadHead();
+    const detached = d.finish({}, "--ci");
+    assert.equal(detached.status, 1);
+    assert.match(detached.out, /the lead's worktree is not on a branch \(a detached head\): nothing merged or removed/);
+    assert.equal(d.leadHead(), before);
+    for (const w of [m, d]) {
+      assert.equal(w.asked(), "");
+      assert.ok(existsSync(w.item));
+      assert.notEqual(git(w.env, w.repo, "ls-remote", "origin", "refs/heads/feat/x"), "");
+    }
+  });
+
+  it("checks the lead's worktree again right before merging: still on its branch and clean after CI's wait", () => {
+    const s = world("lead-switched");
+    const branchBefore = git(s.env, s.lead, "rev-parse", "feat/continue-pilot-week-1");
+    const switched = s.finish({ WAIT_SWITCHES: "1" }, "--ci");
+    assert.equal(switched.status, 1);
+    assert.match(switched.out, /the lead's worktree is no longer on feat\/continue-pilot-week-1: nothing merged/);
+    assert.equal(git(s.env, s.lead, "rev-parse", "feat/continue-pilot-week-1"), branchBefore);
+    assert.equal(s.leadHead(), branchBefore);
+    assert.ok(existsSync(s.item));
+    const d = world("lead-dirtied");
+    const before = d.leadHead();
+    const dirtied = d.finish({ WAIT_DIRTIES: "1" }, "--ci");
+    assert.equal(dirtied.status, 1);
+    assert.match(dirtied.out, /the lead's worktree has uncommitted files: nothing merged/);
+    assert.equal(d.leadHead(), before);
+    assert.ok(existsSync(d.item));
   });
 
   it("takes only a helper's worktree that start-item.sh made, never a session's shared one", () => {

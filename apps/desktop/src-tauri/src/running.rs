@@ -20,8 +20,9 @@
 //! out. Windows has no such reader yet, so the page is told `unsupported` and draws nothing.
 #![cfg_attr(not(unix), allow(dead_code))]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::Instant;
 
 use serde::Serialize;
 
@@ -69,14 +70,16 @@ pub struct Root {
     pub session: u32,
     pub pid: u32,
     pub folder: PathBuf,
+    /// Captured while the child is still owned, before a reaper can free its pid for another process.
+    pub started: Option<u64>,
 }
 
 /// Every session of this app that has a program running now, and every preview.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub fn roots_of(sessions: &Sessions, chats: &ChatSessions, previews: &Previews) -> Vec<Root> {
-    let ptys = sessions.roots().into_iter().map(|(session, pid, folder)| Root { kind: Kind::Pty, session, pid, folder });
-    let chat = chats.roots().into_iter().map(|(session, pid, folder)| Root { kind: Kind::Chat, session, pid, folder });
-    let shown = previews.roots().into_iter().map(|(session, pid, folder)| Root { kind: Kind::Preview, session, pid, folder });
+    let ptys = sessions.roots().into_iter().map(|(session, pid, folder, started)| Root { kind: Kind::Pty, session, pid, folder, started });
+    let chat = chats.roots().into_iter().map(|(session, pid, folder, started)| Root { kind: Kind::Chat, session, pid, folder, started });
+    let shown = previews.roots().into_iter().map(|(session, pid, folder, started)| Root { kind: Kind::Preview, session, pid, folder, started });
     ptys.chain(chat).chain(shown).collect()
 }
 
@@ -98,6 +101,120 @@ pub trait Procs {
     fn info(&self, pid: u32) -> Option<Info>;
     /// The TCP ports `pid` itself is listening on.
     fn ports(&self, pid: u32) -> Vec<u16>;
+    /// Only the metrics sampler calls this, after checking the attributed process's identity again.
+    fn counters(&self, _pid: u32) -> Option<Counters> { None }
+}
+
+/// Read once while a newly spawned child cannot yet have been reaped. This identity travels with its session root.
+pub fn process_start(pid: u32) -> Option<u64> {
+    #[cfg(unix)]
+    return system::started(pid);
+    #[cfg(not(unix))]
+    { let _ = pid; None }
+}
+
+/// Cumulative CPU in nanoseconds and memory in bytes, before a percentage is calculated.
+#[derive(Debug, Clone, Copy)]
+pub struct Counters {
+    pub memory_bytes: u64,
+    pub cpu_ns: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub memory_bytes: u64,
+    /// One fully occupied core is 100%; the first read has no percentage yet.
+    pub cpu_percent: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ResourceRow {
+    pub kind: Kind,
+    pub session: u32,
+    pub folder: String,
+    pub pid: u32,
+    pub started: Option<u64>,
+    pub usage: Option<Usage>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct ResourceSnapshot {
+    pub app: Option<Usage>,
+    pub sessions: Vec<ResourceRow>,
+    pub commands: Vec<ResourceRow>,
+}
+
+/// Holds only the previous on-demand sample. There is no thread or timer in the shell.
+#[derive(Default)]
+pub struct ResourceMeter {
+    previous: HashMap<(u32, u64), (u64, Instant)>,
+}
+
+impl ResourceMeter {
+    pub fn read(&mut self, roots: &[Root], reset: bool) -> Result<ResourceSnapshot, String> {
+        if reset { self.previous.clear(); }
+        #[cfg(unix)]
+        return Ok(self.sample(&system::System::new(), roots, std::process::id(), Instant::now()));
+        #[cfg(not(unix))]
+        { let _ = roots; Err("unsupported".into()) }
+    }
+
+    fn sample(&mut self, os: &dyn Procs, roots: &[Root], app: u32, at: Instant) -> ResourceSnapshot {
+        let mut sessions = Vec::new();
+        let mut commands = Vec::new();
+        for root in roots {
+            let Some(info) = os.info(root.pid) else { continue };
+            if root.started.is_none() || info.started != root.started { continue; }
+            let session = resource_tree(os, root, root.pid, &info);
+            let listed = if root.kind == Kind::Preview { vec![(root.pid, info)] } else { command_roots(os, root.pid) };
+            let children: Vec<_> = listed.into_iter().map(|(pid, info)| resource_tree(os, root, pid, &info)).collect();
+            // A root replaced during the walk must not authorise any of the replacement's descendants either.
+            if !os.info(root.pid).is_some_and(|now| now.started == root.started) { continue; }
+            sessions.push(session);
+            commands.extend(children);
+        }
+        let own = os.info(app).map(|i| (app, i));
+        let mut sampled = HashMap::new();
+        let mut next = HashMap::new();
+        for (pid, info) in sessions.iter().chain(&commands).flat_map(|(_, tree)| tree).chain(own.iter()) {
+            // A preview and a session, or a command and its session, can name the same process. Read it only once.
+            if sampled.contains_key(pid) { continue; }
+            let value = checked_counters(os, *pid, info).map(|c| {
+                let key = (*pid, info.started.unwrap());
+                let cpu_percent = self.previous.get(&key).and_then(|(cpu, then)| {
+                    let seconds = at.checked_duration_since(*then)?.as_secs_f64();
+                    (seconds > 0.0).then(|| c.cpu_ns.checked_sub(*cpu).map(|ns| ns as f64 / 1e9 / seconds * 100.0)).flatten()
+                });
+                next.insert(key, (c.cpu_ns, at));
+                Usage { memory_bytes: c.memory_bytes, cpu_percent }
+            });
+            sampled.insert(*pid, value);
+        }
+        self.previous = next;
+        let finish = |groups: Vec<(ResourceRow, Vec<(u32, Info)>)>| groups.into_iter().map(|(mut row, tree)| {
+            row.usage = tree.iter().try_fold(Usage { memory_bytes: 0, cpu_percent: Some(0.0) }, |total, (pid, _)| {
+                let value = sampled.get(pid).copied().flatten()?;
+                Some(Usage { memory_bytes: total.memory_bytes.checked_add(value.memory_bytes)?, cpu_percent: total.cpu_percent.zip(value.cpu_percent).map(|(a, b)| a + b) })
+            }).filter(|_| !tree.is_empty());
+            row
+        }).collect();
+        ResourceSnapshot { app: sampled.get(&app).copied().flatten(), sessions: finish(sessions), commands: finish(commands) }
+    }
+}
+
+/// A reused pid must be refused before its counters are read, just as before a signal.
+fn checked_counters(os: &dyn Procs, pid: u32, then: &Info) -> Option<Counters> {
+    if then.started.is_none() || !same(os, pid, then) { return None; }
+    let value = os.counters(pid)?;
+    // Refuse a process that ended or changed during the system call as well.
+    same(os, pid, then).then_some(value)
+}
+
+fn resource_tree(os: &dyn Procs, root: &Root, pid: u32, info: &Info) -> (ResourceRow, Vec<(u32, Info)>) {
+    let row = ResourceRow { kind: root.kind, session: root.session, folder: root.folder.to_string_lossy().into_owned(), pid, started: info.started, usage: None };
+    let tree = subtree(os, pid).into_iter().filter_map(|p| if p == pid { Some((p, info.clone())) } else { os.info(p).map(|i| (p, i)) }).collect();
+    (row, tree)
 }
 
 /// One command that still runs: the page's `RunningRow` (src/running/model.ts), field for field.
@@ -362,7 +479,7 @@ mod system {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{same, to_stop, Info, Procs, Root, Target};
+    use super::{same, to_stop, Counters, Info, Procs, Root, Target};
 
     /// How many children of one process are read.
     #[cfg(target_os = "macos")]
@@ -382,6 +499,13 @@ mod system {
                 kids: std::cell::OnceCell::new(),
             }
         }
+    }
+
+    pub(super) fn started(pid: u32) -> Option<u64> {
+        #[cfg(target_os = "macos")]
+        return macos::started(pid);
+        #[cfg(not(target_os = "macos"))]
+        return linux::started(pid);
     }
 
     impl Procs for System {
@@ -411,6 +535,13 @@ mod system {
             return macos::listening(pid);
             #[cfg(not(target_os = "macos"))]
             return linux::listening(pid);
+        }
+
+        fn counters(&self, pid: u32) -> Option<Counters> {
+            #[cfg(target_os = "macos")]
+            return macos::counters(pid);
+            #[cfg(not(target_os = "macos"))]
+            return linux::counters(pid);
         }
     }
 
@@ -452,6 +583,18 @@ mod system {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(super) fn socket_inode(link: &str) -> Option<u64> {
         link.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok()
+    }
+
+    /// Linux stat fields 14/15 are this process's CPU ticks, excluding its children's; field 24 is RSS in pages.
+    /// Counting after the last parenthesis also accepts a program name with spaces and parentheses.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(super) fn stat_counters(stat: &str, hz: libc::c_long, page_size: libc::c_long) -> Option<Counters> {
+        if hz <= 0 || page_size <= 0 { return None; }
+        let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+        let field = |n: usize| fields.get(n - 3)?.parse::<u64>().ok();
+        let ticks = field(14)?.checked_add(field(15)?)?;
+        let cpu_ns = u64::try_from(u128::from(ticks) * 1_000_000_000 / hz as u128).ok()?;
+        Some(Counters { memory_bytes: field(24)?.checked_mul(page_size as u64)?, cpu_ns })
     }
 
     /// The local ports of the listening sockets in a `/proc/net/tcp` (or `tcp6`) table whose inode is one of `inodes`:
@@ -508,6 +651,31 @@ mod system {
             let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
             let n = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
             (n == size).then(|| info.pbi_start_tvsec * 1000 + info.pbi_start_tvusec / 1000)
+        }
+
+        /// Port of Paradev's macos-process-metrics/src/addon.cc at e21ae8734c81033fd9bba2458f4d50fe6d60bc13.
+        /// MIT, Copyright (c) 2025-2026 Superset Inc. The full notice is in CREDITS.md.
+        /// Physical footprint includes compressed memory, as Activity Monitor does. XNU supplies CPU in Mach time units.
+        pub fn counters(pid: u32) -> Option<super::Counters> {
+            let mut ru: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+            let ok = unsafe { libc::proc_pid_rusage(pid as libc::c_int, libc::RUSAGE_INFO_V4, (&mut ru as *mut libc::rusage_info_v4).cast()) };
+            if ok != 0 { return None; }
+            // Intel's ratio is 1:1, but Apple silicon's is not. Without this conversion CPU is understated. The call is
+            // declared here from <mach/mach_time.h> because libc's binding is deprecated in favour of the mach2 crate, and
+            // one call does not warrant a dependency.
+            #[repr(C)]
+            struct Timebase { numer: u32, denom: u32 }
+            extern "C" {
+                fn mach_timebase_info(info: *mut Timebase) -> libc::c_int;
+            }
+            static TIMEBASE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+            let (numer, denom) = (*TIMEBASE.get_or_init(|| {
+                let mut tb = Timebase { numer: 0, denom: 0 };
+                (unsafe { mach_timebase_info(&mut tb) } == 0 && tb.denom > 0).then_some((tb.numer, tb.denom))
+            }))?;
+            let ticks = ru.ri_user_time.checked_add(ru.ri_system_time)?;
+            let cpu_ns = u64::try_from(u128::from(ticks) * u128::from(numer) / u128::from(denom)).ok()?;
+            Some(super::Counters { memory_bytes: ru.ri_phys_footprint, cpu_ns })
         }
 
         /// The local port of a `socket_fdinfo` that is a TCP socket in LISTEN. The port is a network-order `u16` in an `int`.
@@ -579,6 +747,11 @@ mod system {
             (hz > 0).then(|| boot_time().map(|b| b * 1000 + ticks * 1000 / hz as u64))?
         }
 
+        pub fn counters(pid: u32) -> Option<super::Counters> {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            super::stat_counters(&stat, unsafe { libc::sysconf(libc::_SC_CLK_TCK) }, unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+        }
+
         /// The TCP ports `pid` listens on: the inodes of its sockets (`/proc/<pid>/fd`), matched to the listening rows of
         /// this computer's TCP tables.
         pub fn listening(pid: u32) -> Vec<u16> {
@@ -627,6 +800,10 @@ mod tests {
         kids: HashMap<u32, Vec<u32>>,
         info: HashMap<u32, Info>,
         ports: HashMap<u32, Vec<u16>>,
+        metrics: HashMap<u32, Counters>,
+        reads: std::cell::RefCell<Vec<u32>>,
+        replace_on_walk: Option<u32>,
+        walked: std::cell::Cell<bool>,
     }
 
     impl Fake {
@@ -643,18 +820,109 @@ mod tests {
 
     impl Procs for Fake {
         fn children(&self, pid: u32) -> Vec<u32> {
+            if self.replace_on_walk == Some(pid) { self.walked.set(true); }
             self.kids.get(&pid).cloned().unwrap_or_default()
         }
         fn info(&self, pid: u32) -> Option<Info> {
-            self.info.get(&pid).cloned()
+            let mut info = self.info.get(&pid).cloned()?;
+            if self.replace_on_walk == Some(pid) && self.walked.get() { info.started = info.started.map(|s| s + 1); }
+            Some(info)
         }
         fn ports(&self, pid: u32) -> Vec<u16> {
             self.ports.get(&pid).cloned().unwrap_or_default()
         }
+        fn counters(&self, pid: u32) -> Option<Counters> {
+            self.reads.borrow_mut().push(pid);
+            self.metrics.get(&pid).copied()
+        }
+    }
+
+    #[test]
+    fn resources_read_only_attributed_pids_once_and_sum_each_tree() {
+        let mut f = shell_terminal();
+        f.add(1, 90, "/bin/stranger", &["stranger"], 9_000);
+        f.add(1, 99, "/app/manut", &["manut"], 9_001);
+        for pid in [10, 11, 12, 13, 90, 99] {
+            f.metrics.insert(pid, Counters { memory_bytes: 1024, cpu_ns: 10 });
+        }
+        let mut meter = ResourceMeter::default();
+        let at = Instant::now();
+        let roots = [root(Kind::Pty, 1, 10)];
+        let first = meter.sample(&f, &roots, 99, at);
+        assert_eq!(first.app.unwrap().memory_bytes, 1024);
+        assert_eq!(first.sessions[0].usage.unwrap().memory_bytes, 4096);
+        assert_eq!(first.commands[0].usage.unwrap().memory_bytes, 3072);
+        assert!(first.sessions[0].usage.unwrap().cpu_percent.is_none());
+        let mut read = f.reads.borrow().clone();
+        read.sort_unstable();
+        assert_eq!(read, [10, 11, 12, 13, 99]);
+        for v in f.metrics.values_mut() { v.cpu_ns += 500_000_000; }
+        let next = meter.sample(&f, &roots, 99, at + std::time::Duration::from_secs(2));
+        assert_eq!(next.app.unwrap().cpu_percent, Some(25.0));
+        assert_eq!(next.sessions[0].usage.unwrap().cpu_percent, Some(100.0));
+        assert_eq!(next.commands[0].usage.unwrap().cpu_percent, Some(75.0));
+        f.reads.borrow_mut().clear();
+        meter.sample(&f, &[], 99, at + std::time::Duration::from_secs(4));
+        assert_eq!(*f.reads.borrow(), [99]);
+        assert_eq!(meter.previous.len(), 1);
+    }
+
+    #[test]
+    fn resources_refuse_a_reused_ended_or_unknown_start_before_reading() {
+        let mut f = shell_terminal();
+        let then = f.info(11).unwrap();
+        f.metrics.insert(11, Counters { memory_bytes: 10, cpu_ns: 20 });
+        assert!(checked_counters(&f, 11, &then).is_some());
+        f.reads.borrow_mut().clear();
+        f.info.get_mut(&11).unwrap().started = Some(2_001);
+        assert!(checked_counters(&f, 11, &then).is_none());
+        f.info.get_mut(&11).unwrap().started = None;
+        assert!(checked_counters(&f, 11, &Info { started: None, ..then.clone() }).is_none());
+        f.info.remove(&11);
+        assert!(checked_counters(&f, 11, &then).is_none());
+        assert!(f.reads.borrow().is_empty(), "a refused identity must never reach the metrics reader");
+    }
+
+    #[test]
+    fn resources_keep_preview_and_chat_ids_apart_and_never_invent_missing_readings() {
+        let mut f = shell_terminal();
+        for pid in [10, 11, 12, 13] { f.metrics.insert(pid, Counters { memory_bytes: 1_000, cpu_ns: 20 }); }
+        let roots = [root(Kind::Chat, 1, 10), Root { started: Some(2_000), ..root(Kind::Preview, 1, 11) }];
+        let mut meter = ResourceMeter::default();
+        let snapshot = meter.sample(&f, &roots, 99, Instant::now());
+        assert!(snapshot.app.is_none());
+        assert_eq!(snapshot.sessions.iter().map(|r| (r.kind, r.session)).collect::<Vec<_>>(), [(Kind::Chat, 1), (Kind::Preview, 1)]);
+        assert_eq!(snapshot.sessions[1].usage.unwrap().memory_bytes, 3_000);
+        assert_eq!(snapshot.commands[1].kind, Kind::Preview);
+        f.metrics.remove(&12);
+        assert!(meter.sample(&f, &roots, 99, Instant::now()).sessions.iter().all(|r| r.usage.is_none()));
+    }
+
+    #[test]
+    fn resources_refuse_a_root_reused_after_attribution_before_any_tree_is_read() {
+        let mut f = shell_terminal();
+        let roots = [root(Kind::Pty, 1, 10)];
+        // The original session has ended while the blocking worker was queued. Its pid now belongs to a stranger.
+        f.info.get_mut(&10).unwrap().started = Some(9_000);
+        for pid in [10, 11, 12, 13] { f.metrics.insert(pid, Counters { memory_bytes: 1, cpu_ns: 1 }); }
+        let mut meter = ResourceMeter::default();
+        let sample = meter.sample(&f, &roots, 99, Instant::now());
+        assert!(sample.sessions.is_empty());
+        assert!(sample.commands.is_empty());
+        assert!(f.reads.borrow().is_empty());
+        f.info.get_mut(&10).unwrap().started = None;
+        assert!(meter.sample(&f, &roots, 99, Instant::now()).sessions.is_empty());
+        // A replacement during traversal must refuse the entire tree, before even a descendant's counters are read.
+        f.info.get_mut(&10).unwrap().started = Some(1_000);
+        f.replace_on_walk = Some(10);
+        let during_walk = meter.sample(&f, &roots, 99, Instant::now());
+        assert!(during_walk.sessions.is_empty());
+        assert!(during_walk.commands.is_empty());
+        assert!(f.reads.borrow().is_empty());
     }
 
     fn root(kind: Kind, session: u32, pid: u32) -> Root {
-        Root { kind, session, pid, folder: PathBuf::from("/home/you/code/app") }
+        Root { kind, session, pid, folder: PathBuf::from("/home/you/code/app"), started: Some(1_000) }
     }
 
     /// Claude Code's wrapper for a Bash command, as a live process list shows it.
@@ -692,7 +960,7 @@ mod tests {
         f.add(30, 31, "/bin/sh", &["sh", "-c", "vite"], 4_010);
         f.add(31, 32, "/opt/homebrew/bin/node", &["node", "/lanes/web-app/promptpay-qr/node_modules/vite/bin/vite.js"], 4_020);
         f.listen(32, &[5173, 24678]);
-        let lane = Root { kind: Kind::Preview, session: 1, pid: 30, folder: PathBuf::from("/home/you/.manut/lanes/web-app/promptpay-qr") };
+        let lane = Root { kind: Kind::Preview, session: 1, pid: 30, folder: PathBuf::from("/home/you/.manut/lanes/web-app/promptpay-qr"), started: Some(4_000) };
         let rows = commands(&f, std::slice::from_ref(&lane));
         assert_eq!(rows.len(), 1);
         let r = &rows[0];
@@ -942,7 +1210,7 @@ mod tests {
         }
 
         fn root_of(child: &Child) -> Root {
-            Root { kind: Kind::Pty, session: 1, pid: child.id(), folder: PathBuf::from("/tmp") }
+            Root { kind: Kind::Pty, session: 1, pid: child.id(), folder: PathBuf::from("/tmp"), started: process_start(child.id()) }
         }
 
         /// Everything under `child`, and `child`, ended: a test leaves nothing running.
@@ -962,6 +1230,47 @@ mod tests {
 
         fn alive(pid: u32) -> bool {
             look().info(pid).is_some()
+        }
+
+        #[test]
+        fn resources_read_this_process_footprint_and_cpu_between_two_reads() {
+            let mut meter = ResourceMeter::default();
+            let first = meter.read(&[], true).unwrap().app.expect("the test's own process can be read");
+            assert!(first.memory_bytes > 0);
+            assert!(first.cpu_percent.is_none());
+            let until = Instant::now() + Duration::from_millis(80);
+            let mut value = 1u64;
+            while Instant::now() < until { value = std::hint::black_box(value.wrapping_mul(17).wrapping_add(3)); }
+            let next = meter.read(&[], false).unwrap().app.unwrap();
+            assert!(next.memory_bytes > 0);
+            assert!(next.cpu_percent.unwrap() > 0.0, "the busy test process used CPU between its two reads");
+            let cpu_time = || {
+                let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+                assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) }, 0);
+                (ru.ru_utime.tv_sec as u64 + ru.ru_stime.tv_sec as u64) * 1_000_000_000 + (ru.ru_utime.tv_usec as u64 + ru.ru_stime.tv_usec as u64) * 1000
+            };
+            let before = cpu_time();
+            let os = look();
+            let own = os.info(std::process::id()).unwrap();
+            let counters = checked_counters(&os, std::process::id(), &own).unwrap();
+            let after = cpu_time();
+            // A tick treated as a nanosecond on Apple silicon underreports by the Mach timebase factor.
+            assert!(counters.cpu_ns + 20_000_000 >= before && counters.cpu_ns <= after + 20_000_000,
+                "CPU must be nanoseconds: getrusage {before}..{after}, reader {}", counters.cpu_ns);
+            assert!(meter.read(&[], true).unwrap().app.unwrap().cpu_percent.is_none());
+        }
+
+        #[test]
+        fn resources_refuse_a_real_process_once_it_ends() {
+            let mut child = sh("sleep 60");
+            let info = wait_for("the test child's counters after exec", || {
+                let os = look();
+                let info = os.info(child.id())?;
+                checked_counters(&os, child.id(), &info).map(|_| info)
+            });
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(checked_counters(&look(), child.id(), &info).is_none());
         }
 
         #[test]
@@ -1088,7 +1397,7 @@ mod tests {
 
     #[cfg(unix)]
     mod parsers {
-        use super::super::system::{parse_listening, socket_inode, stat_start_ticks};
+        use super::super::system::{parse_listening, socket_inode, stat_start_ticks, stat_counters};
         use std::collections::HashSet;
 
         #[test]
@@ -1124,6 +1433,18 @@ mod tests {
             assert_eq!(stat_start_ticks(odd), Some(424_242));
             assert_eq!(stat_start_ticks("1 (short) S 1"), None);
             assert_eq!(stat_start_ticks("no parenthesis at all"), None);
+        }
+
+        #[test]
+        fn resources_linux_counts_own_cpu_ticks_and_rss_pages_with_the_system_units() {
+            let stat = "99 (my (weird) name) R 1 99 99 0 -1 4194560 1 0 0 0 125 75 999 999 20 0 1 0 424242 12345678 1000";
+            let got = stat_counters(stat, 100, 4096).unwrap();
+            assert_eq!(got.cpu_ns, 2_000_000_000);
+            assert_eq!(got.memory_bytes, 4_096_000);
+            for (text, hz, page) in [("short", 100, 4096), (stat, 0, 4096), (stat, 100, -1)] {
+                assert!(stat_counters(text, hz, page).is_none());
+            }
+            assert!(stat_counters(&stat.replace("1000", "-1"), 100, 4096).is_none());
         }
     }
 

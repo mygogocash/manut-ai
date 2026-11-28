@@ -315,7 +315,7 @@ test("the pane beside a lane keeps the key: with the keyboard in it, Cmd+F opens
   await expect(composer(page)).toBeFocused();
 });
 
-test("the palette and a field of another page keep the key; with no chat on screen it does nothing", async ({ page }) => {
+test("the palette and a field of another page keep the key; with no chat on screen no bar opens", async ({ page }) => {
   await stage(page);
   const mod = await modKey(page);
   await page.keyboard.press(`${mod}+k`);
@@ -324,12 +324,13 @@ test("the palette and a field of another page keep the key; with no chat on scre
   await expect(bar(page)).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("palette")).toHaveCount(0);
-  // Settings has no chat: the key is left alone
+  // Settings has no chat: the key is Settings' search field's (item 167i, e2e/settings-search.spec.ts), and no chat's bar opens
   await page.getByTestId("nav-settings").click();
   await expect(page.getByTestId("settings-view")).toBeVisible();
   await page.keyboard.press(`${mod}+f`);
   await page.waitForTimeout(200);
   await expect(bar(page)).toHaveCount(0);
+  await expect(page.getByTestId("settings-search")).toBeFocused();
 });
 
 test.describe("shots", () => {

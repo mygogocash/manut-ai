@@ -42,6 +42,11 @@ lead_branch=$(git -C "$lead" branch --show-current)
 # security read, 27 Nov 2026, L6; auto-merge.sh has the same guard).
 [ -n "$branch" ] || { echo "the item's worktree is not on a branch: nothing merged or removed"; exit 1; }
 case "$branch" in main|pilot/*) echo "$branch is not an item branch: nothing merged or removed"; exit 1 ;; esac
+# The merge lands on whatever the lead's worktree has checked out, so that must be the lead's own branch: never main,
+# which only the owner merges to, and never a detached head, where the merge would belong to no branch and the push
+# afterwards would send it all the same (the seventh security read, 28 Nov 2026, item 173; auto-merge.sh checks too).
+[ -n "$lead_branch" ] || { echo "the lead's worktree is not on a branch (a detached head): nothing merged or removed"; exit 1; }
+[ "$lead_branch" != "main" ] || { echo "the lead's worktree is on main, which only the owner merges to: nothing merged or removed"; exit 1; }
 
 [ -z "$(git -C "$wt" status --porcelain)" ] || { echo "the item's worktree has uncommitted files"; exit 1; }
 [ -z "$(git -C "$lead" status --porcelain)" ] || { echo "the lead's worktree has uncommitted files"; exit 1; }
@@ -61,6 +66,11 @@ else
   git -C "$wt" push -q -u origin "$branch"
 fi
 
+# Checked again right before merging, as CI's wait can be long and two sessions once shared one worktree: the lead's
+# worktree is still on the branch it was on, still clean, and what it has checked out is still in the checked commit.
+[ "$(git -C "$lead" branch --show-current)" = "$lead_branch" ] || { echo "the lead's worktree is no longer on $lead_branch: nothing merged"; exit 1; }
+[ -z "$(git -C "$lead" status --porcelain)" ] || { echo "the lead's worktree has uncommitted files: nothing merged"; exit 1; }
+git -C "$lead" merge-base --is-ancestor HEAD "$head" || { echo "$lead_branch moved: merge it into $branch again"; exit 1; }
 # The commit itself, not the branch's name, so the merge is of the commit that was checked.
 git -C "$lead" merge -q --no-ff "$head" -F "$msg"
 [ -z "$(git -C "$lead" diff --stat HEAD "$head")" ] || { echo "the merged tree is not the checked tree"; exit 1; }

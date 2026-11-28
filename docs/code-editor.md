@@ -2321,11 +2321,44 @@ from `Previews::roots`): one row, the preview's own program (`pnpm run dev`), wi
 Preview instead of Running and named by its lane. Its Stop goes through the preview's own stop, which ends its process group, so
 its pane says Stopped.
 
+**Machine resources** (item 154). The same panel shows CPU and Memory for Manut AI's own process, every running terminal,
+lane chat and preview of the selected project, and each listed command. A session's total includes its program and its
+bounded process tree, including an agent's helpers; a command's total includes only that command and what it started. These
+are overlapping views, never figures to add together. Picking another project filters the session totals as it does commands;
+the app's own figure stays. The rows keep the panel's existing tags, quiet text and links to their sessions. Stop still belongs
+only to a command or preview, never to a resource total.
+
+`running_resources` takes only `reset`, never a pid or a folder. The shell chooses `roots_of` from `Sessions`, `ChatSessions`
+and `Previews`, and uses the same bounded `subtree` and `command_roots` as the list and Stop. A session retains its original
+start time before a reaper can release its pid; the worker refuses a root with another start time before walking it and again
+after the walk, before any counters are read. It captures
+each descendant's program and start time, then checks both again before reading that pid's counters, as before a signal, and discards a reading if the
+identity changed during it too. No known start, an ended process, an unreadable process or a reused number supplies no figure.
+Each pid is sampled once per look, even when a session and a command both include it. The app's own pid is the only additional
+process read: unrelated processes and macOS's separate WebKit processes are not counted. Linux's existing `/proc` parent map
+still reads parent links to find the attributed trees; resource counters are read only by attributed pid.
+
+On macOS, `proc_pid_rusage(RUSAGE_INFO_V4)` supplies `ri_phys_footprint`, the physical footprint Activity Monitor calls Memory,
+ported from Paradev's `packages/macos-process-metrics/src/addon.cc` with the already installed `libc` (source and commit in
+`CREDITS.md`). Linux reads this process's CPU ticks and resident pages from `/proc/<pid>/stat` using the system's clock tick
+and page sizes. Memory uses decimal MB or GB. CPU is the change in this process's own user and system times between two
+readings divided by elapsed monotonic time: one occupied core is 100%, and a tree using several cores can exceed 100%.
+Children's historical CPU counters are excluded to avoid counting them twice. macOS's cumulative CPU values are Mach absolute
+time units, converted to nanoseconds with `mach_timebase_info`, then checked in tests against this process's `getrusage` times.
+
+`src/running/resources.ts` asks immediately on mounting the panel, then every 2 seconds while the Code page and window show.
+It stops with the last reader, skips hidden-window reads, never overlaps calls, and discards an answer arriving after unmount.
+Starting again, or reading after a hidden-window interval, resets the CPU pair. The shell holds only the previous sample in
+memory and starts no timer or worker of its own. The first CPU figure says Measuring; a failed or missing reading says
+Unavailable instead of zero, and the next scheduled read retries. Command discovery retains its own 3-second interval and
+its existing post-Stop looks; those calls never collect resource counters. No measurement is saved, logged or sent away.
+
 **Files.** `src-tauri/src/running.rs` (the walk, its tests with a table of processes and with real ones, `running_list`
 and `running_stop` in `lib.rs`; `Sessions::roots` and `ChatSessions::roots` give the programs; `fg.rs` lends its readers).
 `src/running/model.ts` (the words of a row), `feed.ts` (the polling and Stop's states), `host.ts` (the shell, and a mock
 for a browser: `window.__manutMockRunning` seeds it and `window.__manutRunningCalls` records each stop),
-`RunningPanel.tsx` and `running.css`. `e2e/running.spec.ts` walks it in a browser, with Kit's panel and its project picker.
+`RunningPanel.tsx`, `resources.ts` (the metric host, polling, decoder and words) and `running.css`. `e2e/running.spec.ts` walks it
+in a browser, with Kit's panel and its project picker; its metric stand-in is `window.__manutMockResources`.
 
 ## Rewind to before a turn
 

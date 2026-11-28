@@ -44,6 +44,9 @@ The fixes are items 85e to 85i in `docs/plan.md`; the motion is items 85a to 85c
 4. **Settings** is the other project's: a second list 168px wide with the developer pages (Terminal, Providers,
    Worktrees, Source control, MCP and Skills, Developer) beside the everyday ones. The Settings board is one quiet
    column. Smallest change: the developer pages under one "Under the hood" entry, as the Voice board names it. Seen.
+   *Item 167i (28 Nov):* a search field heads the list, over every page's rows (Under the hood's included): the list keeps the pages
+   that have a result with a count each, the page shows only the matching rows with the words marked, and a banner says how many with
+   Clear; ⌘F in Settings goes to the field (`docs/paradev-ux.md`, "Settings for developers").
 5. **Code** opens on the old TERMINALS section with other companies' logos on an otherwise empty page. The Code board
    shows lanes, the conversation and a diff: at least a grey Lanes band and `StatesCode`'s empty state. Seen. Fixed in
    item 85i (26 Nov): it opens on the grey Lanes band with New lane over an empty state, then Terminals under a grey band
