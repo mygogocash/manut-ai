@@ -156,6 +156,9 @@ export function createHelperRuns(deps: RunDeps) {
   const runs = new Map<string, HelperRun[]>();
   /** the leads with rounds, in the order their first round was approved */
   const leads: string[] = [];
+  /** One admission order for helper rounds and the person's issue lanes. Their starts share the same cap and serial maker. */
+  const waiting: ({ kind: "helper"; lead: string; round: string; index: number } | { kind: "task"; id: string; start: () => Promise<boolean> })[] = [];
+  const tasks = new Set<string>();
   const bySession = new Map<string, { round: string; index: number }>();
   const live = new Map<string, Live>();
   const jobs = new Map<string, string>();
@@ -195,7 +198,7 @@ export function createHelperRuns(deps: RunDeps) {
     return n;
   };
   /** How many agents of this design run now: every helper out in a round, across every lead, and Ask several's working lanes. */
-  const running = () => leads.reduce((n, lead) => n + deps.rounds(lead).rounds.reduce((m, r) => m + r.out.length, 0), 0) + deps.othersRunning();
+  const running = () => leads.reduce((n, lead) => n + deps.rounds(lead).rounds.reduce((m, r) => m + r.out.length, 0), 0) + deps.othersRunning() + tasks.size;
 
   /** The lead's helper lanes share one job, saved with each, so a restart keeps them together. */
   const jobOf = (lead: string): string => {
@@ -318,16 +321,31 @@ export function createHelperRuns(deps: RunDeps) {
       do {
         again = false;
         const n = await cap();
-        for (const lead of leads) {
-          for (;;) {
+        while (waiting.length && running() < n) {
+          const next = waiting.shift()!;
+          if (next.kind === "task") {
+            // Reserve before making the folder, so an async start cannot admit another lane over the cap.
+            tasks.add(next.id);
+            making = making.then(async () => {
+              if (!tasks.has(next.id)) return;
+              // The sessions callback records failures on the lane and returns false for a refused start.
+              if (await next.start()) return;
+              tasks.delete(next.id);
+              emit();
+              void pump();
+            });
+          } else {
+            const { lead, round, index } = next;
+            // A stopped round or a breaker already removed this entry from the rules' waiting list.
+            if (!deps.rounds(lead).waiting.some((w) => w.round === round && w.index === index)) continue;
             const took = startNext(deps.rounds(lead), running(), n);
-            if (!took.next) break;
+            if (!took.next) continue;
             deps.setRounds(lead, took.rounds);
-            const { round, index } = took.next;
             patch(round, index, { state: "starting" });
             making = making.then(() => launch(lead, round, index)).catch(() => undefined);
           }
         }
+        emit();
       } while (again);
     } finally {
       pumping = false;
@@ -465,6 +483,20 @@ export function createHelperRuns(deps: RunDeps) {
   };
 
   return {
+    /** Issue lanes use this scheduler, but keep their ordinary chat's asks, turns and lifecycle. */
+    enqueueTask(id: string, start: () => Promise<boolean>): void {
+      if (tasks.has(id) || waiting.some((w) => w.kind === "task" && w.id === id)) return;
+      waiting.push({ kind: "task", id, start });
+      emit();
+      void pump();
+    },
+    taskQueued: (id: string): boolean => tasks.has(id) || waiting.some((w) => w.kind === "task" && w.id === id),
+    taskCounts(n: number): { now: number; waiting: number } {
+      const ahead = waiting.filter((w) => w.kind === "task" || deps.rounds(w.lead).waiting.some((x) => x.round === w.round && x.index === w.index)).length;
+      const room = Math.max(0, (atOnce ?? agentsAtOnce(null)) - running() - ahead);
+      const now = Math.min(n, room);
+      return { now, waiting: n - now };
+    },
     /** Item 102e's hand-off: a round the person approved with Start helpers. Its helper lanes start as this Mac has room. */
     approved(r: HelperRoundApproved): void {
       if (runs.has(r.round)) return;
@@ -473,11 +505,17 @@ export function createHelperRuns(deps: RunDeps) {
         r.round,
         r.helpers.map((row, index): HelperRun => ({ lead: r.lead, round: r.round, index, row, state: "waiting" })),
       );
+      waiting.push(...r.helpers.map((_, index) => ({ kind: "helper" as const, lead: r.lead, round: r.round, index })));
       emit();
       void pump();
     },
     /** An event of session `id`'s agent, after the sessions store handled it. Only a helper lane's are read. */
     event(id: string, ev: ChatEvent): void {
+      if (ev.event === "turn.end" || ev.event === "exit") {
+        tasks.delete(id);
+        emit();
+        void pump();
+      }
       const l = live.get(id);
       if (!l || !bySession.has(id)) return;
       const run = runOf(id);
@@ -535,6 +573,11 @@ export function createHelperRuns(deps: RunDeps) {
     /** Session `id` closed: a helper lane that had not reported is back as stopped by the person; a lead's waiting helpers leave the
      *  queue and its running ones stop, and nothing of theirs lands (R11). */
     closed(id: string): void {
+      const index = waiting.findIndex((w) => w.kind === "task" && w.id === id);
+      if (index >= 0) waiting.splice(index, 1);
+      tasks.delete(id);
+      emit();
+      void pump();
       if (bySession.has(id)) {
         gone(id, true);
         bySession.delete(id);

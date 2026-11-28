@@ -66,4 +66,8 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.varKeep": "{what} 已保存的值不见了，请重新输入。",
   "prov.why.varNone": "{agent} 在这里不使用环境变量。",
   "prov.why.file": "Manut AI 读不了它的提供方文件，所以保持原样。",
+  "prov.issueTemplate.title": "Issue prompt template",
+  "prov.issueTemplate.hint": "Used for Start in thread and Start lanes. Slots: {title}, {number}, {link}, {body}. Saved for this agent on this Mac. The result is masked before it is sent.",
+  "prov.issueTemplate.reset": "Use default template",
+  "prov.issueTemplate.failed": "The template could not be saved on this Mac. Try again.",
 };

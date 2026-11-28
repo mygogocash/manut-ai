@@ -64,4 +64,8 @@ export const prov = {
   "prov.why.varKeep": "The saved value of {what} is gone; type it again.",
   "prov.why.varNone": "{agent} takes no environment variables here.",
   "prov.why.file": "Manut AI could not read its providers file, so it left it as it is.",
+  "prov.issueTemplate.title": "Issue prompt template",
+  "prov.issueTemplate.hint": "Used for Start in thread and Start lanes. Slots: {title}, {number}, {link}, {body}. Saved for this agent on this Mac. The result is masked before it is sent.",
+  "prov.issueTemplate.reset": "Use default template",
+  "prov.issueTemplate.failed": "The template could not be saved on this Mac. Try again.",
 };

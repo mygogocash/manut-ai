@@ -66,4 +66,8 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.varKeep": "{what}의 저장된 값이 없어요. 다시 입력해 주세요.",
   "prov.why.varNone": "{agent}에는 환경 변수를 줄 수 없어요.",
   "prov.why.file": "Manut AI가 프로바이더 파일을 읽지 못해 그대로 두었어요.",
+  "prov.issueTemplate.title": "Issue prompt template",
+  "prov.issueTemplate.hint": "Used for Start in thread and Start lanes. Slots: {title}, {number}, {link}, {body}. Saved for this agent on this Mac. The result is masked before it is sent.",
+  "prov.issueTemplate.reset": "Use default template",
+  "prov.issueTemplate.failed": "The template could not be saved on this Mac. Try again.",
 };
