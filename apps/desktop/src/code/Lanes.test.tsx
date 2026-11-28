@@ -562,3 +562,108 @@ describe("helper lanes under their lead (item 102h)", () => {
     }
   });
 });
+
+// ---- one mark a lane, and a lane the person has not looked at (item 167b) -------------------------------------------
+
+describe("a lane's row when the person has not looked at it", () => {
+  const row = (over: Partial<LaneRowInput> = {}) => laneRowOf(input(over), (ms) => `at ${ms}`);
+  /** A run that passed and a turn that ended, at 1002 as the lane saw it. */
+  const finished = () => feed([...tests(true, PASS14), { event: "turn.end", outcome: "done" }]);
+
+  it("is not looked at when the sessions store says its turn ended unseen, and says when the lane saw the turn end", () => {
+    const r = row({ lane: finished(), unseen: true });
+    expect(r).toMatchObject({ status: "checked", notLooked: true, finishedAt: 1_002 });
+    // the same lane, looked at: the mark is still Checked, and nothing else changes
+    expect(row({ lane: finished(), unseen: false })).toMatchObject({ status: "checked", notLooked: false });
+    expect(row({ lane: finished() })).toMatchObject({ notLooked: false });
+    expect("finishedAt" in row({ lane: finished(), unseen: false })).toBe(false);
+  });
+
+  it("keeps the state's own mark and line, whatever it is: a lane that was not looked at has no state of its own", () => {
+    for (const [lane, status] of [
+      [feed([...tests(false, FAIL1), { event: "turn.end", outcome: "done" }]), "tests_failed"],
+      [feed([...tests(true, "all done"), { event: "turn.end", outcome: "done" }]), "unconfirmed"],
+      [feed([{ event: "turn.end", outcome: "done" }]), "not_run"],
+      [feed([...tests(true, PASS14), { event: "rewound" }]), "reverted"],
+    ] as const) {
+      const seen = row({ lane, unseen: false });
+      const unseen = row({ lane, unseen: true });
+      expect(unseen.status, status).toBe(status);
+      expect(unseen.notLooked, status).toBe(true);
+      expect({ ...unseen, notLooked: seen.notLooked, finishedAt: undefined }).toEqual({ ...seen, finishedAt: undefined });
+    }
+  });
+
+  it("falls back to the last message's time, then the start, when the lane never saw a turn end (a program that ended by itself)", () => {
+    const base = { rec: { ...input().rec, status: "exited" as const, startedAt: 5_000 }, unseen: true };
+    expect(row({ ...base, lastMessage: 9_000 })).toMatchObject({ status: "not_run", notLooked: true, finishedAt: 9_000 });
+    expect(row(base)).toMatchObject({ notLooked: true, finishedAt: 5_000 });
+    // nothing known, nothing said
+    expect("finishedAt" in row({ rec: { ...input().rec, status: "exited" as const }, unseen: true })).toBe(false);
+  });
+
+  it("is never one for a lane that asks, a lane whose turn runs, or a session that failed, whatever the store says", () => {
+    expect(row({ asks: ["Which year?"], turn: { status: "", startedAt: 1 }, unseen: true })).toMatchObject({ status: "needs_you", notLooked: false });
+    expect(row({ turn: { status: "Reading the code", startedAt: 1 }, unseen: true })).toMatchObject({ status: "working", notLooked: false });
+    expect(row({ rec: { ...input().rec, status: "failed", error: "Claude Code is not signed in." }, unseen: true })).toMatchObject({ status: "failed", notLooked: false });
+  });
+});
+
+describe("the Lanes band draws one mark a lane, and a lane not looked at as the brand's one emphasis", () => {
+  const NOW = new Date(2026, 10, 28, 15, 0).getTime();
+  const at = new Date(2026, 10, 28, 14, 32).getTime();
+  const done = (id: string, title: string, over: Partial<LaneRowInput> = {}) =>
+    laneRowOf(input({ rec: { id, agent: "claude", cwd: "/x", status: "running", promptTitle: title, lane: { name: `kit/${id}`, base: "main" } }, live: { branch: `kit/${id}` }, ...over }));
+  const finished = () => noteLane(feed(tests(true, PASS14)), { event: "turn.end", outcome: "done" }, at);
+  const draw = (rows: LaneRow[]) => renderToString(createElement(LanesView, { rows, now: NOW, onOpen: vi.fn() }));
+  /** One lane's row in the drawn band: from its box to the next lane's `data-row-key` (each box has one). */
+  const lane = (html: string, id: string) => {
+    const start = html.indexOf(`data-testid="lane-${id}" data-row-key`);
+    const next = html.indexOf(" data-row-key=", html.indexOf(" data-row-key=", start) + 10);
+    return html.slice(start, next < 0 ? undefined : next).replaceAll("<!-- -->", "");
+  };
+
+  it("draws exactly one state tag in each lane's row, in the tone of its mark", () => {
+    const rows = [done("a", "Checked one", { lane: finished(), unseen: true }), done("b", "Working one", { turn: { status: "Reading", startedAt: NOW - 5_000 } }), done("c", "Asking one", { asks: ["Which year?"], turn: { status: "", startedAt: 1 } }), done("d", "Not run one")];
+    const out = draw(rows);
+    expect(out.split('data-testid="lane-state"').length - 1).toBe(4);
+    expect(byId(rows, "lane-state").map((e) => [e.props.className, e.props["data-tone"]])).toEqual([["tag ok", "ok"], ["tag run", "run"], ["tag warn", "warn"], ["tag", "plain"]]);
+  });
+
+  it("puts a lane not looked at in weight 600 (the title's `unread`) and says when it finished in front of what its state says", () => {
+    const out = draw([done("a", "Checked one", { lane: finished(), unseen: true }), done("b", "Looked at one", { lane: finished(), unseen: false })]);
+    const a = lane(out, "a");
+    const b = lane(out, "b");
+    expect(a).toContain('data-not-looked="true"');
+    expect(a).toMatch(/class="grow l1 unread" data-testid="lane-title"/);
+    expect(a).toContain('data-testid="lane-finished">Finished at 14:32.</span> 14 tests passed.');
+    // the mark is the same Checked tag, with no tone of its own
+    expect(a).toMatch(/class="tag ok" data-testid="lane-state"/);
+    expect(b).not.toContain("data-not-looked");
+    expect(b).toMatch(/class="grow l1" data-testid="lane-title"/);
+    expect(b).not.toContain("lane-finished");
+    expect(b).toContain("14 tests passed.");
+  });
+
+  it("says when it finished alone for a lane that has nothing else to say (Not run yet), and never over an ask or a failure", () => {
+    const quiet = draw([done("a", "Quiet one", { lane: noteLane(emptyLane(), { event: "turn.end", outcome: "done" }, at), unseen: true })]);
+    expect(quiet).toContain('data-testid="lane-line"');
+    expect(quiet).toContain("Finished at 14:32.");
+    const ask = draw([done("a", "Asking one", { asks: ["Which year?"], turn: { status: "", startedAt: 1 }, lane: finished(), unseen: true })]);
+    expect(ask).not.toContain("lane-finished");
+    expect(ask).not.toContain("unread");
+    const failed = draw([done("a", "Failed one", { rec: { id: "a", agent: "claude", cwd: "/x", status: "failed", error: "Claude Code is not signed in." }, lane: finished(), unseen: true })]);
+    expect(failed).not.toContain("lane-finished");
+    expect(failed).not.toContain("unread");
+  });
+
+  it("writes the day first when it finished on another day, and says it in every language", () => {
+    const yesterday = noteLane(feed(tests(true, PASS14)), { event: "turn.end", outcome: "done" }, new Date(2026, 10, 27, 22, 10).getTime());
+    expect(draw([done("a", "Late one", { lane: yesterday, unseen: true })])).toMatch(/Finished at [^<]*22:10\./);
+    expect(draw([done("a", "Late one", { lane: yesterday, unseen: true })])).not.toContain("Finished at 22:10.");
+    for (const lang of LANGS) {
+      setLang(lang);
+      expect(draw([done("a", "Late one", { lane: finished(), unseen: true })]), lang).toContain(t("lane.line.finished", { when: "14:32" }));
+    }
+  });
+});

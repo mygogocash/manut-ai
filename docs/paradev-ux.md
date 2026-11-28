@@ -222,7 +222,13 @@ screen is not looked at until it is opened, drawn with no fifth colour (its titl
 and its line saying when it finished); an ask always takes over. **Keep ours**: the Needs you mark and a failure appear and
 stay still (`docs/motion.md`: approvals and errors do not bounce), only work in progress loops, colour keeps its four
 meanings, and the card stays the kit's (item 85g). While a turn waits on its card it looks waiting everywhere: no working
-ring turns, and the face's waiting look shows (KitFaces).
+ring turns, and the face's waiting look shows (KitFaces). As built (167b, `docs/decisions/167b-one-mark.md`): one `LaneMark`
+(`src/code/laneMark.ts`) is drawn as the kit's tag in the band, which has the room for its words, and as the kit's status dot in the
+menu, the palette's rows and the header; not looked at is the sessions store's own `unseen` mark, in memory for this run, shown over
+the states from Reverted down and never over an ask, a turn that runs or a failure; the header says the mark once, as the dot beside
+Working or Needs you, or as the tag after the branch (167e) with the plain word Ready beside it; no ring turns, the activity line's spinner and shimmer stop and the face wears the Needs you look
+(an amber frame that breathes and the question badge) while a card waits; the palette lists no lane until 167c, and its rows already
+carry the mark.
 
 ### Review
 

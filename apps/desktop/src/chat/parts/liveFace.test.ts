@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialState, reduce, selectTimeline, type Action, type AppState } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { awaitingFirstToken } from "./Typing";
-import { liveFaceRow } from "./liveFace";
+import { liveFaceRow, turnWaits } from "./liveFace";
 import { ringDelay } from "../../ui/Live";
 
 const T0 = 1_800_000_000_000;
@@ -95,5 +95,49 @@ describe("ringDelay: a ring that moves to another row keeps its angle", () => {
     expect((((a - b) * 1000) % 1200 + 1200) % 1200).toBeCloseTo(400, 6);
     // two bots still start apart
     expect(ringDelay("kami", 0)).not.toBe(ringDelay("friren", 0));
+  });
+});
+
+describe("turnWaits: a running turn that waits on its card (item 167b)", () => {
+  it("is true from the card's coming until the last card is answered, and false for a turn that works and for no turn", () => {
+    let s = initialState();
+    const seen: boolean[] = [];
+    const evs: BridgeEvent[] = [
+      { event: "turn.start", bot: "kami" },
+      { event: "tool.start", bot: "kami", tool_id: "t1", name: "terminal", detail: "ls" },
+      { event: "approval.request", bot: "kami", request_id: "r1", title: "Run", command: "rm x", choices: ["once", "deny"] },
+      { event: "approval.request", bot: "kami", request_id: "r2", title: "Run", command: "rm y", choices: ["once", "deny"] },
+    ];
+    seen.push(turnWaits(undefined), turnWaits(s.chats.kami));
+    evs.forEach((ev, i) => {
+      s = at(s, ev, i);
+      seen.push(turnWaits(s.chats.kami));
+    });
+    // one card answered, another still open: the turn still waits
+    s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r1", choice: "once" } as Action);
+    seen.push(turnWaits(s.chats.kami));
+    s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r2", choice: "once" } as Action);
+    seen.push(turnWaits(s.chats.kami));
+    expect(seen).toEqual([false, false, false, false, true, true, true, false]);
+  });
+
+  it("is true for a question as well, and false once the turn is over with the card unanswered", () => {
+    let s = initialState();
+    [
+      { event: "turn.start", bot: "kami" },
+      { event: "clarify.request", bot: "kami", request_id: "q1", question: "Which year?" },
+    ].forEach((ev, i) => (s = at(s, ev as BridgeEvent, i)));
+    expect(turnWaits(s.chats.kami)).toBe(true);
+    s = at(s, { event: "turn.end", bot: "kami", outcome: "done" }, 5);
+    expect(turnWaits(s.chats.kami)).toBe(false);
+  });
+
+  it("is not a wait for a shop's request, which is no turn's and leaves the turn working", () => {
+    let s = initialState();
+    [
+      { event: "turn.start", bot: "kami" },
+      { event: "approval.request", bot: "kami", request_id: "r9", title: "Send a refund", choices: ["once", "deny"], shop: true },
+    ].forEach((ev, i) => (s = at(s, ev as BridgeEvent, i)));
+    expect(turnWaits(s.chats.kami)).toBe(false);
   });
 });

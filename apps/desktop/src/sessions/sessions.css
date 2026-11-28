@@ -1115,6 +1115,15 @@ body.split-dragging .xterm {
 .ss-head-st.needs::before {
   background: var(--needs);
 }
+/* An open lane's one mark (item 167b) is the dot the side menu and the palette draw (LaneDot.tsx), an element of its own, so the dot this
+   header drew before its words is off for it: that one pulsed whenever the session ran, Needs you included, and a lane that waits on
+   the person stays still (docs/motion.md). Needs you keeps its amber words. */
+.ss-head-st.lane::before {
+  content: none;
+}
+.ss-head-st.lane[data-lane-status="needs_you"] {
+  color: var(--needs);
+}
 /* a session's face outside its row (Needs-you list, typing bubble): the agent mark in the row's box */
 .ss-face {
   display: grid;

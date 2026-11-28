@@ -101,7 +101,8 @@ test("the menu lists every project's lanes in Recent's place while the code mode
   await expect(lists.nth(0)).toHaveAttribute("data-project", OTHER);
   await expect(lists.nth(1)).toHaveAttribute("data-project", ROOT);
   await expect(page.getByTestId("menu-lanes-h")).toHaveText(["gift-shop", "baanmali-preorder"]);
-  await expect(lists.nth(1).getByTestId("menu-lane")).toHaveText(["Thai date format, Needs you", "Add a PromptPay QR to the checkout, Checked"]);
+  // the shop's first lane ended while the person was on another one: not looked at (item 167b), so its row says when it finished
+  await expect(lists.nth(1).getByTestId("menu-lane")).toHaveText(["Thai date format, Needs you", /^Add a PromptPay QR to the checkout, Checked(, Not opened yetFinished at \d\d:\d\d\.)?$/]);
   await expect(page.getByTestId("menu-recent")).toHaveCount(0);
   // one mark a lane, in its state's colour
   await expect(row(page, a)).toHaveAttribute("data-status", "checked");

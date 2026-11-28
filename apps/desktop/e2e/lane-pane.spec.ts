@@ -33,8 +33,9 @@ const pane = (page: Page) => page.getByTestId("lane-pane");
 const chip = (page: Page, view: "diff" | "preview" | "tests") => page.getByTestId(`lane-chip-${view}`);
 type Call = { op: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []).map((c) => c.op));
-/** The turn is over: the session says it is ready. */
-const ready = (page: Page) => expect(page.getByTestId("session-status")).toHaveText("Ready");
+/** The turn is over: the header's one mark (item 167b) says what the lane's state is now, and it is not working or asking. A lane that
+ *  ran its tests says so in the header, as it does in the band, so Ready is only the lane that has not. */
+const ready = (page: Page) => expect(page.getByTestId("session-status")).toHaveText(/^(Ready|Checked|Tests failed|Not confirmed|Reverted)$/);
 /** A box's place on the page, which a test of a layout reads. */
 async function box(page: Page, id: string) {
   const b = await page.getByTestId(id).boundingBox();

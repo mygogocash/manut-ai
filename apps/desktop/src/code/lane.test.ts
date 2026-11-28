@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DICT, LANGS, setLang, t } from "../i18n";
-import { COMMAND_MAX, emptyLane, failedNames, laneLine, laneStatus, laneTag, laneTests, noteLane, resultLine, testState, type LaneRecord, type LaneStatus } from "./lane";
+import { COMMAND_MAX, emptyLane, failedNames, laneFactsOf, laneLine, laneStatus, laneTag, laneTests, noteLane, resultLine, testState, type LaneRecord, type LaneStatus } from "./lane";
 
 const out = (name: string) => readFileSync(join(__dirname, "__fixtures__", "test-output", `${name}.txt`), "utf8");
 
@@ -14,6 +14,28 @@ const end = (id: string, ok: boolean, output?: string): Ev => ({ event: "tool.en
 const feed = (events: Ev[], from: LaneRecord = emptyLane()): LaneRecord => events.reduce((lane, ev, i) => noteLane(lane, ev, 1_000 + i), from);
 /** A run of `command` that ended with `output`, as the lane saw it. */
 const ran = (command: string, ok: boolean, output?: string): Ev[] => [start("t1", command), end("t1", ok, output)];
+
+describe("the facts a lane's state is read from, from its session's record (item 167b)", () => {
+  const rec = (over: { status?: "running" | "failed" | "exited"; error?: string } = {}) => ({ status: "running" as const, ...over });
+  const passed = feed(ran("pnpm test", true, out("vitest-pass")));
+
+  it("takes a turn running, the asks that wait and the lane's tests as they are", () => {
+    expect(laneFactsOf(rec(), emptyLane(), false, 0)).toEqual({ ended: false, working: false, asks: 0, reverted: false, test: "none" });
+    expect(laneFactsOf(rec(), passed, true, 2)).toEqual({ ended: false, working: true, asks: 2, reverted: false, test: "passed" });
+  });
+
+  it("reads a session that could not start, or ended in an error, as ended, and one that ended by itself as not", () => {
+    expect(laneFactsOf(rec({ status: "failed" }), emptyLane(), false, 0).ended).toBe(true);
+    expect(laneFactsOf(rec({ status: "exited", error: "boom" }), emptyLane(), false, 0).ended).toBe(true);
+    expect(laneFactsOf(rec({ status: "exited" }), emptyLane(), false, 0).ended).toBe(false);
+  });
+
+  it("reads a rewind as reverted until a turn starts", () => {
+    const back = feed([{ event: "rewound" }], passed);
+    expect(laneFactsOf(rec(), back, false, 0)).toMatchObject({ reverted: true, test: "none" });
+    expect(laneFactsOf(rec(), feed([{ event: "turn.start" }], back), false, 0).reverted).toBe(false);
+  });
+});
 
 describe("what a lane learns from its events", () => {
   it("knows nothing before anything happened", () => {
@@ -185,9 +207,24 @@ describe("what a lane learns from its events", () => {
 
   it("leaves the record as it was for an event it does not use", () => {
     const lane = feed(ran("pnpm test", true, out("vitest-pass")));
-    for (const ev of [{ event: "delta", text: "hi" }, { event: "message", id: "m", text: "done" }, { event: "approval.request", request_id: "r" }, { event: "turn.start" }, { event: "turn.end", outcome: "done" }, { event: "session.info" }]) {
+    for (const ev of [{ event: "delta", text: "hi" }, { event: "message", id: "m", text: "done" }, { event: "approval.request", request_id: "r" }, { event: "turn.start" }, { event: "session.info" }]) {
       expect(noteLane(lane, ev, 9_999), ev.event).toBe(lane);
     }
+  });
+
+  it("keeps when the last turn ended, however it ended, for the line of a lane the person has not looked at (item 167b)", () => {
+    const lane = feed(ran("pnpm test", true, out("vitest-pass")));
+    expect(lane.endedAt).toBeUndefined();
+    const done = noteLane(lane, { event: "turn.end", outcome: "done" }, 9_999);
+    // it keeps what the lane learned: the run, and that it passed
+    expect(done).toMatchObject({ endedAt: 9_999, changed: false, run: lane.run });
+    expect(testState(done)).toBe("passed");
+    // a later turn that ended says its own time; a stopped one counts too, and ends a run still in flight
+    expect(noteLane(done, { event: "turn.end", outcome: "interrupted" }, 12_000).endedAt).toBe(12_000);
+    const running = feed([start("t2", "pnpm test")]);
+    expect(noteLane(running, { event: "turn.end", outcome: "interrupted" }, 5)).toMatchObject({ steps: {}, endedAt: 5 });
+    // a new turn does not take it away: the line is only read while the person has not looked, and the next turn clears that
+    expect(noteLane(done, { event: "turn.start" }, 20_000).endedAt).toBe(9_999);
   });
 
   it("keeps a key that a failing test's name holds out of what it keeps", () => {

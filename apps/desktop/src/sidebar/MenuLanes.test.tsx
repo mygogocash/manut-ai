@@ -112,7 +112,8 @@ describe("lanes in the side menu", () => {
     }
     expect(li(html, "s3")).toContain("Thai date format");
     // only the working dot is one that pulses (its class); the others stand still
-    expect(li(html, "s2")).toContain('class="dotst run"');
+    expect(li(html, "s2")).toContain('class="lane-dot run"');
+    for (const id of ["s1", "s3", "s4", "d1"]) expect(li(html, id), id).not.toMatch(/class="lane-dot[^"]*run/);
     // a lane that asks or failed fades where it stands as the rows arrive, and never rises (docs/motion.md)
     for (const id of ["s3", "s4"]) expect(li(html, id), id).toContain('data-ask="true"');
     for (const id of ["s1", "s2", "d1"]) expect(li(html, id), id).not.toContain("data-ask");
@@ -206,5 +207,67 @@ describe("opening a lane", () => {
     const step = readFileSync(here + "../app/shortcuts.ts", "utf8").match(/export function stepLane[\s\S]*?\n}\n/)?.[0] ?? "";
     expect(step).toContain("openLane(to)");
     for (const text of [...files, step]) for (const bad of [/settleApproval/, /respondApproval/, /resolveAsk/, /chat\/cards/, /\.send\(/, /approval-core/, /answer\w*\(/]) expect(text, String(bad)).not.toMatch(bad);
+  });
+});
+
+// ---- a lane the person has not looked at (item 167b) ----------------------------------------------------------------------
+
+describe("a lane that was not looked at, in the side menu", () => {
+  const AT = new Date(2026, 10, 28, 14, 30).getTime();
+  const LATER = new Date(2026, 10, 28, 15, 0).getTime();
+  /** Passed its tests, and its turn ended at 14:30. */
+  const ended = (id: string, title: string, over: Partial<LaneRowInput> = {}) =>
+    lane(id, title, { lane: [...PASS, { event: "turn.end", outcome: "done" }].reduce((l, ev, i) => noteLane(l, ev, AT + i), emptyLane()), unseen: true, ...over });
+  const view = (rows: LaneRow[], m: RowMarks = {}) => menu("code", props({ groups: [{ project: "/w/shop", name: "shop", lanes: laneOrder(rows, m, NOW) }], marks: m, now: LATER, open: null }));
+
+  it("has its title in weight 600 (the row's `unread`) and a quiet line saying when it finished, and keeps the state's one dot", () => {
+    const html = view([ended("a", "PromptPay QR"), ended("b", "Looked at one", { unseen: false })]);
+    const a = li(html, "a");
+    expect(a).toMatch(/class="rec-li lane-li unread"/);
+    expect(a).toContain('data-not-looked="true"');
+    expect(a).toContain('data-testid="menu-lane-finished">Finished at 14:30.</span>');
+    // the same Checked mark as when it was looked at: one dot, green, not pulsing, no colour of its own
+    expect(count(a, 'data-testid="menu-lane-mark"')).toBe(1);
+    expect(a).toContain('class="lane-dot ok"');
+    // a screen reader hears the state, then that it was not opened, and the tooltip says when it finished
+    expect(a).toContain('<span class="vh">, Checked, Not opened yet</span>');
+    expect(a).toContain('title="PromptPay QR · Checked · Finished at 14:30."');
+    const b = li(html, "b");
+    expect(b).not.toMatch(/unread/);
+    expect(b).not.toContain("data-not-looked");
+    expect(b).not.toContain("menu-lane-finished");
+    expect(b).toContain('<span class="vh">, Checked</span>');
+  });
+
+  it("gives its quiet line to a settled lane's reason, which is already there, and keeps the weight", () => {
+    const html = view([ended("a", "Old one")], { "session:a": { settled: true, why: "quiet", days: 3 } });
+    const a = li(html, "a");
+    expect(a).toContain("Done after 3 quiet days");
+    expect(a).not.toContain("menu-lane-finished");
+    expect(a).toMatch(/lane-li settled unread/);
+  });
+
+  it("is not drawn over an ask, a turn that runs or a failure: an ask takes over, whatever the store says", () => {
+    const html = view([
+      ended("a", "Asking one", { asks: ["Which year?"], turn: { status: "", startedAt: 1 } }),
+      ended("b", "Working one", { turn: { status: "Reading", startedAt: 1 } }),
+      ended("c", "Failed one", { rec: { id: "c", agent: "claude", cwd: "/w/shop", status: "failed", error: "Claude Code stopped." } }),
+    ]);
+    for (const id of ["a", "b", "c"]) {
+      expect(li(html, id), id).not.toMatch(/unread/);
+      expect(li(html, id), id).not.toContain("menu-lane-finished");
+    }
+    // the marks are still the ask's amber, the work's blue and the failure's red
+    expect(li(html, "a")).toContain('class="lane-dot warn"');
+    expect(li(html, "b")).toContain('class="lane-dot run"');
+    expect(li(html, "c")).toContain('class="lane-dot err"');
+  });
+
+  it("draws its weight and its ink in the menu's stylesheet, with no colour of the four states", () => {
+    const css = readFileSync(new URL("./menu.css", import.meta.url).pathname, "utf8");
+    const rule = /\.sb \.lane-li\.unread \.rec \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/font-weight:\s*600/);
+    expect(rule).toMatch(/color:\s*var\(--ink\)/);
+    expect(rule).not.toMatch(/amber|blue|red|--ok|--needs|--danger/);
   });
 });

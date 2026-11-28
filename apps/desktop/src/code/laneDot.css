@@ -1,0 +1,26 @@
+/* A lane's one mark as the kit's status dot (KitStatus's dotst), the same in the side menu, the open lane's header and the palette
+   (LaneDot.tsx, item 167b). Its tone is the colour of the band's tag for the same state: Checked green, Working blue, Needs you amber,
+   Failed and Tests failed red, the rest grey. Only the working dot pulses; Needs you and a failure appear and stay still, as docs/motion.md
+   asks, and Paradev's pinging dots are left out on purpose. */
+.lane-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-muted);
+  vertical-align: middle;
+}
+.lane-dot.ok {
+  background: var(--ok);
+}
+.lane-dot.run {
+  background: var(--aui-blue);
+  animation: var(--anim-pulse);
+}
+.lane-dot.warn {
+  background: var(--aui-amber);
+}
+.lane-dot.err {
+  background: var(--aui-red);
+}
