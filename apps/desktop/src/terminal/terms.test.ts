@@ -1,0 +1,79 @@
+// Drive the panel's real retry wiring without a browser or a real login shell.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+const h = vi.hoisted(() => ({ runs: [] as { out: (s: string) => void; exit: (code: number) => void }[], ack: vi.fn(), close: vi.fn(async () => {}), closePane: vi.fn(), feed: vi.fn(), startError: false }));
+vi.mock("./host", () => ({ getShellHost: () => ({
+  start: async (_cwd: string, _cols: number, _rows: number, out: (s: string) => void, exit: (n: number) => void) => {
+    if (h.startError) throw Error("no shell");
+    h.runs.push({ out, exit }); return { id: h.runs.length, cwd: "/work" };
+  }, ack: h.ack, close: h.close,
+}) }));
+vi.mock("@xterm/xterm", () => ({ Terminal: class {
+  cols = 80; rows = 24;
+  parser = { registerOscHandler() {} };
+  loadAddon() {} onData() {} onResize() {} onBell() {} open() {} focus() {} dispose() {}
+} }));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+vi.mock("../sessions/term/engine", () => ({
+  CELLS_EVENT: "cells",
+  live: (t: unknown) => t, afterOpen: () => () => {}, isParked: () => false, onVisible() {},
+  feed: (_t: unknown, d: string, done?: () => void) => { h.feed(d); done?.(); },
+}));
+vi.mock("../sessions/term/fonts", () => ({ termFontsReady: async () => {} }));
+vi.mock("../sessions/term/look", () => ({ applyLook() {}, termOptions: () => ({}) }));
+vi.mock("../sessions/term/themes", () => ({ termTheme: () => ({}) }));
+vi.mock("../sessions/term/engine-paths", () => ({ setTermFolder() {} }));
+vi.mock("../sessions/term/engine-marks", () => ({ onCwd: () => () => {} }));
+vi.mock("../sessions/term/history", () => ({ trackHistory: () => ({ touch() {}, stop() {} }), forgetHistory() {} }));
+vi.mock("../sessions/fg", () => ({ onSessionFg: () => () => {} }));
+vi.mock("../sessions/host", () => ({ getHost: () => ({}) }));
+vi.mock("./state", () => ({ closePane: h.closePane, setPaneFg() {}, setPaneCwd() {} }));
+
+class Box extends EventTarget {
+  className = ""; clientWidth = 600; clientHeight = 200; isConnected = true;
+  child: Box | null = null; parentElement: Box | null = null;
+  appendChild(el: Box) { this.child = el; el.parentElement = this; }
+  removeChild(el: Box) { if (this.child === el) this.child = null; el.parentElement = null; }
+  remove() { this.parentElement?.removeChild(this); }
+}
+const { attachTerm, disposeTerm } = await import("./terms");
+let box: Box;
+let detach: () => void;
+beforeEach(() => {
+  h.runs.length = 0; h.startError = false; vi.clearAllMocks();
+  vi.stubGlobal("document", { createElement: () => new Box() });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  box = new Box();
+});
+afterEach(() => { detach?.(); disposeTerm(800); vi.unstubAllGlobals(); });
+function enter() {
+  const e = new Event("keydown", { cancelable: true });
+  Object.assign(e, { key: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false });
+  box.child!.dispatchEvent(e);
+  return e;
+}
+describe("the panel's shell Return wiring", () => {
+  it("retries an ended shell once and rejects its old output and exit callbacks", async () => {
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark");
+    await vi.waitFor(() => expect(h.runs).toHaveLength(1));
+    expect(enter().defaultPrevented).toBe(false);
+    h.runs[0].exit(1);
+    expect(h.closePane).not.toHaveBeenCalled();
+    expect(enter().defaultPrevented).toBe(true);
+    enter();
+    await vi.waitFor(() => expect(h.runs).toHaveLength(2));
+    h.feed.mockClear(); h.ack.mockClear();
+    h.runs[0].out("late old bytes"); h.runs[0].exit(1);
+    expect(h.feed).not.toHaveBeenCalled(); expect(h.ack).not.toHaveBeenCalled();
+    expect(enter().defaultPrevented).toBe(false);
+    h.runs[1].out("new bytes");
+    expect(h.feed).toHaveBeenCalledWith("new bytes");
+  });
+  it("also retries when the shell could not be started", async () => {
+    h.startError = true;
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark");
+    await vi.waitFor(() => expect(h.feed).toHaveBeenCalledWith(expect.stringContaining("no shell")));
+    h.startError = false;
+    expect(enter().defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(h.runs).toHaveLength(1));
+  });
+});

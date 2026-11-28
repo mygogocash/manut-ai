@@ -420,8 +420,12 @@ credential vault, and Settings. A connection with Manage changes levels and pair
   every record whose phone was never narrowed; a level this build does not know makes the whole item unreadable, as any
   field it cannot read does, never Answer. A new pairing is Answer. `remote_keys_set_level` changes it, switch on or off.
 - Settings, Sharing and access shows each phone's level and sets Watch or Answer (`OFFERED_LEVELS`); a narrower level is
-  held in the page before the keychain write, so the phone's next request meets it. The phone says the Mac's `level` in
-  plain words on the ask it answered.
+  held in the page before the keychain write, so the phone's next request meets it. Item 171 versions each phone's
+  selection and serializes its writes: superseded queued selections are skipped, and an older completion never changes
+  the active grant. The selector shows the newest pending selection, while a wider grant becomes active only after its
+  current write succeeds. A failed write clears that pending selection, keeps authority narrow and lets later writes
+  continue; the newest successful intent is the final keychain record. The phone says the Mac's `level` in plain words
+  on the ask it answered.
 
 ### 12. The desktop as a client
 

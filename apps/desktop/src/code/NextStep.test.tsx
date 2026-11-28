@@ -1,0 +1,252 @@
+// The empty Code page's next step (item 167g): the chips, the suggestions and Send. The views are drawn with react-dom/server from
+// props and their presses read from the elements they return, as KitPanel.test.tsx and ChatWay.test.tsx do; Send runs through the
+// real sessions store against a fake shell, as lanes.test.ts does, so what is checked is the + menu's own path (`draftChat`, then the
+// draft's `start`) and the mode the agent is started in. The box in a browser is e2e/next-step.spec.ts's.
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import { renderToString } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLang, t } from "../i18n";
+import { clearDrafts, getDraft } from "../app/drafts";
+import { createStore, type BridgeLike } from "../state/store";
+import { createSessions } from "../sessions/sessions";
+import type { AgentInfo } from "../sessions/agents";
+import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
+import type { LaneMade } from "./laneBranch";
+import { resetLanes } from "./laneStore";
+import { resetKitProjects } from "./project";
+import { resetKitAsks } from "./kitAsks";
+import { KitPanelView, offersNextStep } from "./KitPanel";
+import { laneRowOf } from "./Lanes";
+import { emptyLane } from "./lane";
+import { fillNext, NEXT_BOX, NEXT_SUGGESTIONS, NextFootView, nextAgent, nextAgents, nextLevel, NextStepView, NextToolsView, startNextLane, type NextChips } from "./NextStep";
+import { LANE_OPENS, LaneOpensView, laneOpenRows } from "./LaneOpens";
+import { defaultKeys } from "../app/keys";
+
+function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
+  if (Array.isArray(node)) return node.flatMap(drawn);
+  if (!isValidElement(node)) return [];
+  const el = node as ReactElement<Record<string, unknown>>;
+  if (typeof el.type === "function") return drawn((el.type as (props: unknown) => ReactNode)(el.props));
+  return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
+}
+
+const DEV = "/w/baanmali-preorder";
+const AGENTS: AgentInfo[] = [
+  { id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" },
+  { id: "codex", label: "Codex", mode: "chat", path: "/bin/codex" },
+  { id: "opencode", label: "OpenCode", mode: "chat", path: "/bin/opencode" },
+  // pi and OmO cannot ask before a tool runs (item 139): even a shell that called them chats must not get them a lane
+  { id: "pi", label: "pi", mode: "chat", path: "/bin/pi" },
+  { id: "omo", label: "OmO", mode: "chat", path: "/bin/omo" },
+] as AgentInfo[];
+
+const chips = (over: Partial<NextChips> = {}): NextChips => ({
+  folder: DEV,
+  home: "/w",
+  branch: "main",
+  remote: false,
+  agent: "claude",
+  agentWord: "Claude Code",
+  level: nextLevel("claude", "asks_every_time"),
+  kitLevel: "asks_every_time",
+  ...over,
+});
+
+beforeEach(() => setLang("en"));
+afterEach(() => clearDrafts());
+
+describe("the chips", () => {
+  it("show the Code page's project and the branch a lane starts from under the box", () => {
+    const html = renderToString(createElement(NextFootView, { c: chips(), recent: [], onFolder: vi.fn(), onChoose: vi.fn() }));
+    expect(html).toContain('data-testid="next-folder"');
+    expect(html).toMatch(/data-testid="next-folder"[^>]*>.*baanmali-preorder/);
+    expect(html).toMatch(/data-testid="next-branch" data-branch="main"[^>]*>.*From main/);
+    expect(html).toContain(t("nextstep.branchTip", { branch: "main" }));
+    // Start from the remote on: the tooltip says it starts from the remote's branch when it can
+    expect(renderToString(createElement(NextFootView, { c: chips({ remote: true }), recent: [], onFolder: vi.fn(), onChoose: vi.fn() }))).toContain("the remote&#x27;s main");
+    // a folder that is not a repository: no branch of its own, and why
+    const plain = renderToString(createElement(NextFootView, { c: chips({ branch: "" }), recent: [], onFolder: vi.fn(), onChoose: vi.fn() }));
+    expect(plain).toContain("No branch");
+    expect(plain).toContain("not a git repository");
+    // while the branch is read, no chip says a branch it does not know
+    expect(renderToString(createElement(NextFootView, { c: chips({ branch: null }), recent: [], onFolder: vi.fn(), onChoose: vi.fn() }))).not.toContain("next-branch");
+  });
+
+  it("show the agent with its approval level in the box's row: the agent's Ask mode, the only one on offer", () => {
+    const html = renderToString(createElement(NextToolsView, { c: chips(), agents: [], onAgent: vi.fn(), onKitLevel: vi.fn() }));
+    expect(html).toMatch(/data-testid="next-agent" data-chosen="claude"[^>]*>.*Claude Code/);
+    expect(html).toMatch(/data-testid="next-approval" data-mode="default"[^>]*>.*Ask/);
+    expect(nextLevel("claude", "edits_alone")).toEqual({ mode: "default", word: "Ask" });
+    expect(nextLevel("codex", "edits_alone")).toEqual({ mode: "ask", word: "Ask" });
+    // an agent with no modes here shows Kit's level for the project, as the chat box does
+    expect(nextLevel("opencode", "edits_alone")).toEqual({ mode: null, word: t("kit.level.edits_alone") });
+  });
+
+  it("offer only the agents the + menu's Chat with Kit lists, never one that cannot ask, and start on the usual one", () => {
+    const offered = nextAgents(AGENTS, []);
+    expect(offered.map((a) => a.id)).toEqual(["claude", "codex", "opencode"]);
+    expect(nextAgents(null, [])).toEqual([]);
+    // the last agent used, when offered; a pick while offered; pi never, even when it was the last one used
+    expect(nextAgent(offered, null, [{ agent: "codex", cwd: DEV, at: 1 }], AGENTS)).toBe("codex");
+    expect(nextAgent(offered, "opencode", [], AGENTS)).toBe("opencode");
+    expect(nextAgent(offered, "pi", [{ agent: "pi", cwd: DEV, at: 1 }], AGENTS)).toBe("claude");
+    expect(nextAgent([], null, [], AGENTS)).toBeNull();
+  });
+});
+
+describe("the box on the Code page", () => {
+  it("is offered under the Lanes band while the project has no lane, and never beside a lane", () => {
+    const base = { root: DEV, projects: [DEV], project: { level: "asks_every_time", blocked: [], rules: [], folders: [] } as never, keys: [], home: "/w", onProject: vi.fn(), onLevel: vi.fn(), onAllow: vi.fn(), onDropRule: vi.fn(), onDropFolder: vi.fn(), onOpenSession: vi.fn(), next: <i data-testid="the-box" /> };
+    expect(renderToString(<KitPanelView {...base} lanes={[]} onNewLane={vi.fn()} />)).toMatch(/data-testid="lanes-band".*data-testid="the-box".*data-testid="kit-dial"/);
+    const lane = laneRowOf({ rec: { id: "s1", agent: "claude", cwd: DEV, status: "running", promptTitle: "Fix the totals", lane: { name: "kit/fix-totals", base: "main" } }, agent: "Claude Code", live: {}, lane: emptyLane(), turn: null, asks: [] }, (ms) => `at ${ms}`);
+    expect(renderToString(<KitPanelView {...base} lanes={[lane]} onNewLane={vi.fn()} />)).not.toContain("the-box");
+  });
+
+  it("is offered only while the project has nothing in it yet, so it never pushes open work out of view", () => {
+    expect(offersNextStep([], DEV)).toBe(true);
+    // a draft has not started, and another project's session is that project's
+    expect(offersNextStep([{ cwd: DEV, status: "draft" }, { cwd: "/w/elsewhere", status: "running" }], DEV)).toBe(true);
+    // a terminal or a chat in the project, running or ended, is work on the page: the band's New lane stays the way in
+    expect(offersNextStep([{ cwd: DEV, status: "running" }], DEV)).toBe(false);
+    expect(offersNextStep([{ cwd: `${DEV}/`, status: "exited" }], DEV)).toBe(false);
+  });
+
+  it("asks what Kit should build, and its suggestions fill the box and send nothing", () => {
+    const onFill = vi.fn();
+    const html = renderToString(<NextStepView box={<textarea data-testid="composer" />} empty onFill={onFill} />);
+    expect(html).toContain("What should Kit build?");
+    const rows = drawn(NextStepView({ box: null, empty: true, onFill })).filter((e) => String(e.props["data-testid"] ?? "").startsWith("next-s-"));
+    expect(rows.map((e) => e.props["data-testid"])).toEqual(NEXT_SUGGESTIONS.map((s) => `next-s-${s.id}`));
+    (rows[1].props.onClick as () => void)();
+    expect(onFill).toHaveBeenCalledWith(t("nextstep.s.bugAsk"));
+    // the press puts the whole message in the box's draft and makes the box again; no session is made and nothing starts
+    const s = { draftChat: vi.fn(), start: vi.fn() };
+    const remount = vi.fn();
+    fillNext(t("nextstep.s.bugAsk"), remount);
+    expect(getDraft(NEXT_BOX)).toBe(t("nextstep.s.bugAsk"));
+    expect(remount).toHaveBeenCalledOnce();
+    expect(s.draftChat).not.toHaveBeenCalled();
+    expect(s.start).not.toHaveBeenCalled();
+    // once the box holds words the suggestions go, as Paradev's do
+    expect(renderToString(<NextStepView box={null} empty={false} onFill={onFill} />)).not.toContain("next-suggestions");
+  });
+});
+
+/** The sessions store over a fake shell, as lanes.test.ts makes it: the starts it was asked for, with their mode. */
+async function sessions() {
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  resetKitProjects();
+  resetKitAsks();
+  const starts: { agent: string; cwd: string; mode?: string }[] = [];
+  const made: string[] = [];
+  const sent: string[] = [];
+  const folders: Record<string, string> = { [DEV]: "main" };
+  const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+  const host = {
+    kind: "mock",
+    reset: async () => {},
+    agents: async () => AGENTS,
+    home: async () => "/w",
+    pickFolder: async () => null,
+    branch: async (cwd: string) => folders[cwd] ?? "",
+    laneWorktree: async (cwd: string, names: string[]) => {
+      made.push(cwd);
+      const dir = `/w/.manut/lanes/baanmali-preorder/${names[0].slice(4)}`;
+      folders[dir] = names[0];
+      return { branch: names[0], base: folders[cwd], dir, worktree: dir, left: 0, from: "", local: "", config: 0, stayed: 0 } satisfies LaneMade;
+    },
+    chatStart: async (agent: string, cwd: string, _on: (e: ChatEvent) => void, _r?: string, _a?: string, _s?: string, _g?: boolean, mode?: string) => {
+      starts.push({ agent, cwd, ...(mode ? { mode } : {}) });
+      return starts.length;
+    },
+    chatInput: async (_id: number, i: ChatInput) => {
+      if (i.kind === "send") sent.push(i.text);
+    },
+    chatClose: async () => {},
+    removeFiles: async () => {},
+    pruneFiles: async () => {},
+    historyPrune: async () => {},
+  } as unknown as SessionHost;
+  const store = createStore(bridge);
+  const ss = createSessions(host, () => store);
+  await ss.loadAgents();
+  return { ss, store, starts, made, sent };
+}
+
+describe("Send", () => {
+  beforeEach(() => resetLanes());
+
+  it("starts the lane by the + menu's own Chat with Kit path, in the agent's Ask mode", async () => {
+    const x = await sessions();
+    // a draft left open with Terminal picked for the agent: the + menu's Chat with Kit reuses it and opens it as the app's chat,
+    // so the box does too, which no other way of starting a session would
+    const before = x.ss.draft("claude" as never);
+    x.ss.setOpen(before, "terminal");
+    const id = startNextLane(x.ss, { agent: "claude", folder: DEV, text: "Fix the totals" });
+    expect(id).toBe(before);
+    expect(x.ss.getState().opens.claude).toBe("chat");
+    expect(x.store.getState().ui).toMatchObject({ view: "session", session: id });
+    await vi.waitFor(() => expect(x.sent).toEqual(["Fix the totals"]));
+    // a lane: its own branch and folder, made from the project the chip named, the agent started there in its Ask mode
+    expect(x.made).toEqual([DEV]);
+    expect(x.starts).toEqual([{ agent: "claude", cwd: "/w/.manut/lanes/baanmali-preorder/fix-totals", mode: "default" }]);
+    expect(x.ss.getState().list.find((r) => r.id === id)).toMatchObject({ cwd: DEV, mode: "default", lane: { name: "kit/fix-totals", base: "main" } });
+  });
+
+  it("names each agent's own Ask mode, and none for an agent with no modes here, whose careful one the shell picks", async () => {
+    const x = await sessions();
+    const codex = startNextLane(x.ss, { agent: "codex", folder: DEV, text: "Add tests for the cart" });
+    await vi.waitFor(() => expect(x.starts).toHaveLength(1));
+    expect(x.starts[0]).toMatchObject({ agent: "codex", mode: "ask" });
+    expect(x.ss.getState().list.find((r) => r.id === codex)?.status).not.toBe("draft");
+    startNextLane(x.ss, { agent: "opencode", folder: DEV, text: "Explain the checkout" });
+    await vi.waitFor(() => expect(x.starts).toHaveLength(2));
+    expect(x.starts[1].mode).toBeUndefined();
+  });
+
+  it("the + menu's Chat with Kit names the Ask mode on its draft, whatever the draft held before", async () => {
+    const x = await sessions();
+    const id = x.ss.draftChat("claude" as never, DEV);
+    expect(x.ss.getState().list.find((r) => r.id === id)?.mode).toBe("default");
+    // the menu picks another agent for the same draft: the mode follows the agent
+    x.ss.draftChat("codex" as never, DEV);
+    expect(x.ss.getState().list.find((r) => r.id === id)).toMatchObject({ agent: "codex", mode: "ask" });
+    x.ss.draftChat("opencode" as never, DEV);
+    expect(x.ss.getState().list.find((r) => r.id === id)?.mode).toBeUndefined();
+  });
+
+  it("never starts an agent that cannot ask, nor an empty message: nothing is made", async () => {
+    const s = { draftChat: vi.fn(() => "s1"), start: vi.fn(async () => true) };
+    expect(startNextLane(s, { agent: "pi", folder: DEV, text: "Fix the totals" })).toBeNull();
+    expect(startNextLane(s, { agent: "omo", folder: DEV, text: "Fix the totals" })).toBeNull();
+    expect(startNextLane(s, { agent: "claude", folder: DEV, text: "   " })).toBeNull();
+    expect(s.draftChat).not.toHaveBeenCalled();
+    expect(s.start).not.toHaveBeenCalled();
+    // the box's own words go with the person's account, as the draft's Send does
+    expect(startNextLane(s, { agent: "claude", folder: DEV, text: "Fix the totals", account: "as work@…" })).toBe("s1");
+    expect(s.draftChat).toHaveBeenCalledWith("claude", DEV);
+    expect(s.start).toHaveBeenCalledWith("s1", "Fix the totals", "as work@…");
+  });
+});
+
+describe("a new lane's draft", () => {
+  it("lists what opens in the lane, each with the key the person has for it", () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    const keys = defaultKeys(true);
+    const rows = laneOpenRows(keys, true);
+    expect(rows.map((r) => r.open.action)).toEqual(LANE_OPENS.map((o) => o.action));
+    const html = renderToString(<LaneOpensView rows={rows} onOpen={vi.fn()} />);
+    expect(html).toMatch(/data-testid="lane-open-terminal"[^>]*>.*Open a terminal.*<kbd class="kcap">⌃<\/kbd><kbd class="kcap">`<\/kbd>/);
+    expect(html).toMatch(/data-testid="lane-open-details"[^>]*>.*Open Details.*<kbd class="kcap">⌘<\/kbd><kbd class="kcap">\.<\/kbd>/);
+    expect(html).toMatch(/data-testid="lane-open-key-sheet"[^>]*>.*Show every shortcut.*<kbd class="kcap">⌘<\/kbd><kbd class="kcap">\/<\/kbd>/);
+    // an action the person gave no key shows none
+    const none = renderToString(<LaneOpensView rows={laneOpenRows({ ...keys, details: [] }, true)} onOpen={vi.fn()} />);
+    expect(none).toMatch(/data-testid="lane-open-details"(?:(?!<\/button>).)*Open Details<\/span><\/button>/);
+    // a press does what the key does
+    const onOpen = vi.fn();
+    const buttons = drawn(LaneOpensView({ rows, onOpen }) as ReactNode).filter((e) => e.type === "button");
+    (buttons[0].props.onClick as () => void)();
+    expect(onOpen).toHaveBeenCalledWith("terminal");
+    vi.unstubAllGlobals();
+  });
+});

@@ -15,4 +15,7 @@ export const termpanel: Record<keyof typeof en, string> = {
   "termpanel.divider": "ペインのサイズ変更（ダブルクリックで均等）",
   "termpanel.rang": "ベルが鳴りました",
   "termpanel.splitRight": "右に分割（{keys}）",
+  "termpanel.splitRightAction": "Split right",
+  "termpanel.splitDownAction": "Split down",
+  "termpanel.shellReturn": "Press {key} to start a new shell.",
 };

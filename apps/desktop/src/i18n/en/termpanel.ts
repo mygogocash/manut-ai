@@ -13,4 +13,7 @@ export const termpanel = {
   "termpanel.divider": "Resize panes (double-click: even)",
   "termpanel.rang": "Rang its bell",
   "termpanel.splitRight": "Split right ({keys})",
+  "termpanel.splitRightAction": "Split right",
+  "termpanel.splitDownAction": "Split down",
+  "termpanel.shellReturn": "Press {key} to start a new shell.",
 };

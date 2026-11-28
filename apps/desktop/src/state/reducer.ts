@@ -1,6 +1,7 @@
 // The one reducer: every action and every bridge event, applied to the state. Split out of store.ts (item 125d),
 // which re-exports what it exported before.
 import type { BridgeStatus } from "../lib/bridge";
+import type { Place } from "./navigation";
 import { t as tr, type Lang } from "../i18n";
 import type { FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
@@ -147,6 +148,8 @@ export type Action =
   | { type: "ui.activity" }
   /** A page of the side menu fills the main column; `find` also asks History's search box for the focus. */
   | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string }
+  /** A history move restores navigation fields only. It never replays the action that opened the place. */
+  | { type: "ui.navigate"; place: Place }
   | { type: "ui.lang"; lang: Lang }
   /** The person and their shop as now kept on this computer (the first-run setup). */
   | { type: "ui.shop"; shop: ShopProfile }
@@ -811,6 +814,8 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, view: "job", back: backOf(state.ui), job: a.job } };
     case "ui.activity":
       return { ...state, ui: { ...state.ui, view: "activity", back: backOf(state.ui) } };
+    case "ui.navigate":
+      return { ...state, selectedBot: a.place.selectedBot, ui: { ...state.ui, ...a.place.ui } };
     case "ui.page":
       // A menu page is a place of its own, not a page in front of one, so it keeps no way back: the shortcuts that
       // leave a page for the chat (⌘., ⌘⇧G) call closeSettings, and from here that must land on the chat.

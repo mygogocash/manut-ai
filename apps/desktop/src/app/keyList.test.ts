@@ -38,6 +38,10 @@ describe("the sheet lists every key", () => {
     expect(row("new-session").keys).toEqual(["⌘N", "⌘T"]);
     expect(row("key-sheet").keys).toEqual(["⌘/"]);
     expect(row("key-sheet").label).toBe("Show every shortcut");
+    expect(row("nav-back")).toMatchObject({ label: "Go back", keys: ["⌘["] });
+    expect(row("nav-forward")).toMatchObject({ label: "Go forward", keys: ["⌘]"] });
+    expect(GROUP_OF["nav-back"]).toBe("go");
+    expect(GROUP_OF["nav-forward"]).toBe("go");
   });
 
   it("is drawn for the keyboard: Ctrl+K and Ctrl+Shift+S off a Mac", () => {
@@ -53,6 +57,18 @@ describe("the sheet lists every key", () => {
     const rows = rowsOf(sheetGroups(currentKeys(true), true));
     expect(rows.find((r) => r.action === "details")!.keys).toEqual(["⌘B"]);
     expect(rows.find((r) => r.action === "find")!.keys).toEqual([]);
+  });
+
+  it("shows both saved navigation keys under Go to, and no key after one is disabled", () => {
+    expect(setKeys("nav-back", [c("KeyU", { meta: true, shift: true })], true)).toEqual({ ok: true });
+    expect(setKeys("nav-forward", [c("KeyY", { meta: true, shift: true })], true)).toEqual({ ok: true });
+    forgetKeys();
+    const go = sheetGroups(currentKeys(true), true).find((g) => g.group === "go")!;
+    expect(go.rows.find((r) => r.action === "nav-back")!.keys).toEqual(["⇧⌘U"]);
+    expect(go.rows.find((r) => r.action === "nav-forward")!.keys).toEqual(["⇧⌘Y"]);
+    expect(setKeys("nav-back", [], true)).toEqual({ ok: true });
+    const rows = rowsOf(sheetGroups(currentKeys(true), true));
+    expect(rows.find((r) => r.action === "nav-back")!.keys).toEqual([]);
   });
 
   it("lists the fixed keys after the settable ones of their group, with no action to change", () => {
@@ -131,6 +147,7 @@ describe("the fixed keys, as Settings › General › Keyboard listed them befor
       ["⌘K", "key.termClear"],
       ["⌘Home · ⌘End", "key.termScroll"],
       ["⌘⇧C", "key.copyLink"],
+      ["Return", "key.shellReturn"],
       ["1 · 2 · 3", "key.cardKeys"],
       ["Esc", "key.stop"],
     ]);
@@ -146,6 +163,7 @@ describe("the fixed keys, as Settings › General › Keyboard listed them befor
       ["Ctrl+Shift+C · Ctrl+Shift+V · Ctrl+Insert · Shift+Insert", "key.termCopyPaste"],
       ["Ctrl+Home · Ctrl+End", "key.termScroll"],
       ["Alt+Shift+C", "key.copyLink"],
+      ["Enter", "key.shellReturn"],
       ["1 · 2 · 3", "key.cardKeys"],
       ["Esc", "key.stop"],
     ]);

@@ -517,6 +517,20 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   the project the band shows and the first Chat with Kit row focused, so which agent and which folder are chosen where they
   always were, and `draftChat` and `ChatWay` are the only code that starts one. The + button, ⌘N and ⌘T still focus the terminal
   row. With no project at all there is no Kit panel, so no link; the + button is the way in.
+- **The empty Code page's box (item 167g).** While the project the Code page shows has nothing in it yet (no lane, terminal or chat,
+  `offersNextStep`), and while there is no project, the page asks "What should Kit build?" under the Lanes band, over the lane's own
+  chat box (Paradev's "What should we build next?"); a project with a lane or a terminal keeps New lane, so open work stays in view:
+  the agent (the menu's Chat with Kit rows, so never pi or OmO) and its approval level (the agent's Ask mode, the only one on offer,
+  with Kit's dial for the folder under it) in the box's row, and under it the folder (the Code page's project, else where a New
+  session would start, with the menu chip's choices) and the branch a lane starts from ("From main", read only; "No branch" for a
+  folder that is not a repository). Three suggestions (explain the project, fix a small bug, add missing tests) fill the box and send
+  nothing. Send is the menu's own path and nothing else (`startNextLane` in `code/NextStep.tsx`): `draftChat` in the chip's folder,
+  then the draft's own first message (`start`), so the lane's chat opens in front with its branch, folder and pane. `draftChat` names
+  the agent's Ask mode on its draft (Claude Code `default`, Codex `ask`), for the menu and the box alike; an agent with no modes here
+  starts in the careful one the shell picks, as before.
+- **What opens in the lane (item 167g).** A chat draft, a lane once its first message goes, lists under its note what opens there,
+  each with the person's key in 167d's caps and a press that does what the key does: Open a terminal, Open Details, Open the command
+  palette and Show every shortcut (`code/LaneOpens.tsx`).
 - **Not signed in, said before the first message.** Where the app already reads a sign-in, the row (in both parts of the menu)
   says "Not signed in" beside the name, and its tooltip says to sign in with the agent's own command in a terminal
   (`claude auth login`, `codex login`) and that it can still start. The row stays pickable: signing in is the person's own
@@ -541,7 +555,8 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   a copy outside its folder and named by path, and Mention a teammate.
 
 `newMenu.test.ts` pins which agents each part lists, `ChatWay.test.tsx` draws the part and presses a row, `lanes.test.ts` takes a
-pick through to the lane, and `e2e/kit-lanes.spec.ts`, `terminals.spec.ts` and `integrate.spec.ts` walk the menu in a browser.
+pick through to the lane, `code/NextStep.test.tsx` the box's chips, suggestions and Send (with the Ask mode `draftChat` names), and
+`e2e/kit-lanes.spec.ts`, `terminals.spec.ts`, `integrate.spec.ts` and `next-step.spec.ts` walk the menu and the box in a browser.
 
 ### oh-my-pi asks first; pi and OmO run in a terminal (item 139)
 
@@ -1120,7 +1135,8 @@ for it, which its changelog says); this Mac has 3.9, so that line was not run.
 
 The canvas's Code board puts a pane beside an open lane: "What to look at", with the chips Diff, Preview and Tests. The desktop
 draws it beside the chat of every lane (`isLaneChat`: a coding session that runs as a chat in the app; not the terminal view of
-the same session, and not a Hermes folder chat), opened on Diff. It looks at what the session did and changes nothing; the one
+the same session, and not a Hermes folder chat), initially opened on Diff, then on that lane's last chosen chip (item 167f).
+It looks at what the session did and changes nothing; the one
 thing it starts is the lane's preview, when the person presses Start.
 
 - **Where it is.** To the right of the chat while the session view holds both: the chat takes `3 1 440px` and the pane
@@ -1129,6 +1145,14 @@ thing it starts is the lane's preview, when the person presses Start.
   side pane goes under the page under 920px: a top rule, at most 45% of the window's height, a scroll of its own, so the chat
   keeps its box for typing. The width is the session view's own (a container query), not the window's, since the side menu and
   the Plans panel take theirs first. `e2e/lane-pane.spec.ts` measures both.
+- **Width and keys (167f).** Drag the pane's left edge to keep a width on this Mac, between 240 and 880px and fitted to leave
+  the chat 360px. Double-click the edge, or press Return with it focused, to restore the automatic width described above
+  (and the wider side-by-side Diff below). Left and Right resize it by 16px, Shift by 64px. The vertical edge hides in the
+  narrow layout. The lane header's pane button and Command+L show or hide it. Command+Option+D/P/T show Diff, Preview and
+  Tests and reveal the pane if hidden; Control replaces Command elsewhere. These four keys and the terminal panel's two
+  split keys are settable in Settings > General > Keyboard and shown in each action's tooltip. They start no preview or
+  agent. Pane keys leave fields, terminals and the code pane their own meaning. The chip is kept separately for every lane;
+  width and visibility are shared on this Mac (`code/paneState.ts`). See [Keyboard shortcuts](keys.md).
 - **Diff.** What really changed in the lane's own folder, read from git (item 71; `code/laneFolder.ts`, `code/useLaneFolder.ts`,
   `src-tauri/src/lane_diff.rs`): every file that differs from the commit the lane started from, uncommitted work, files git has
   not seen yet and the lane's own commits included, the file that changed last first. Each is drawn by the timeline's own diff

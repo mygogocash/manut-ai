@@ -17,6 +17,23 @@ const press = (key: string, code: string | undefined, m: Partial<P> = {}): P => 
 const c = (code: string, m: Partial<Omit<Chord, "code">> = {}): Chord => ({ meta: false, ctrl: false, alt: false, shift: false, ...m, code });
 
 describe("the defaults", () => {
+  it("registers browser-style back and forward as settable keys on both platforms (167k)", () => {
+    for (const mac of [true, false]) {
+      const mod = mac ? { metaKey: true } : { ctrlKey: true };
+      const shown = (key: string) => mac ? `⌘${key}` : `Ctrl+${key}`;
+      for (const [action, key, code, step] of [["nav-back", "[", "BracketLeft", -1], ["nav-forward", "]", "BracketRight", 1]] as const) {
+        expect(KEY_ACTIONS).toContain(action);
+        expect(keysText(defaultKeys(mac)[action], mac)).toBe(shown(key));
+        expect(reservedFor(defaultKeys(mac)[action][0], mac)).toBeNull();
+        expect(shortcutFor(press(key, code, mod), mac)).toEqual({ kind: "navigation", step });
+        expect(setKeys(action, [c(action === "nav-back" ? "KeyU" : "KeyY", mac ? { meta: true, shift: true } : { ctrl: true, shift: true })], mac)).toEqual({ ok: true });
+        expect(shortcutFor(press(action === "nav-back" ? "u" : "y", action === "nav-back" ? "KeyU" : "KeyY", { ...mod, shiftKey: true }), mac)).toEqual({ kind: "navigation", step });
+        expect(shortcutFor(press(key, code, mod), mac)).toBeNull();
+        resetKeys(action);
+      }
+    }
+  });
+
   it("are ⌘ on macOS and Ctrl elsewhere, ⌘T only on macOS, and Ctrl+` on both", () => {
     expect(keysText(defaultKeys(true).search, true)).toBe("⌘K");
     expect(keysText(defaultKeys(false).search, false)).toBe("Ctrl+K");
@@ -131,5 +148,24 @@ describe("the person's keys on this Mac", () => {
   it("a setting is written as macOS shows keys, and as Windows and Linux do", () => {
     expect(chordText(c("KeyG", { meta: true, alt: true, shift: true, ctrl: true }), true)).toBe("⌃⌥⇧⌘G");
     expect(chordText(c("ArrowUp", { ctrl: true, alt: true }), false)).toBe("Ctrl+Alt+↑");
+  });
+});
+
+
+describe("the pane's keys and the panel's splits (item 167f)", () => {
+  it("accepts all six defaults, keeps each change and lets the person remove it", () => {
+    const actions = ["pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down"] as const;
+    for (const mac of [true, false]) for (const action of actions) {
+      resetKeys();
+      const defaults = defaultKeys(mac);
+      for (const ch of defaults[action]) expect(reservedFor(ch, mac)).toBeNull();
+      expect(takenBy(defaults, action, defaults[action][0])).toBeNull();
+      const own = c("F8", { alt: true });
+      expect(setKeys(action, [own], mac)).toEqual({ ok: true });
+      forgetKeys();
+      expect(currentKeys(mac)[action]).toEqual([own]);
+      expect(setKeys(action, [], mac)).toEqual({ ok: true });
+      expect(currentKeys(mac)[action]).toEqual([]);
+    }
   });
 });

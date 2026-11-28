@@ -149,6 +149,12 @@ and archived lanes are left out of the menu, as Recent leaves chats out, and sta
 gives its place too; and Recent stays while no lane is listed. The Lanes band on the Code page stays, for the lines and actions a menu row has no
 room for. Back and forward: adopt, on a chord `src/app/keys.ts` accepts (Paradev's ⌘[ and ⌘]).
 
+Back and forward is built as item 167k (`docs/decisions/167k-back-forward.md`): Command+[ and Command+] (Ctrl+[ and Ctrl+]
+elsewhere), set in Settings > General > Keyboard and listed under Go to in the key sheet. Only the places opened in this
+run are remembered, in memory; the ends stop, and a new visit after Back drops the forward part. Each move restores only
+the place, never replays its opening action or flushes a queued message. Fields, terminals and the code pane keep their
+keys, including a terminal's Command+[ and Command+] for stepping panes. KitNavigation is the canvas board this touches.
+
 ### Switching between lanes
 
 **Paradev.** ⌘1 to ⌘9 open the sidebar's first nine workspaces (a row shows its key on hover), ⌘⌥↑ and ⌘⌥↓ the previous and
@@ -334,10 +340,11 @@ missing with Delete workspace, Refresh and Browse workspaces.
 a shut Details (`src/pages/load.ts`); loading rows in the Loading shimmer (`src/pages/Loading.tsx`); "No lanes yet" with the
 New lane link (picture 1); "Kit has not changed any file yet." in the pane.
 
-**Verdict: adopt** an empty Code page that offers the next step: a box, "What should Kit build?", with the project, the
-branch it starts from and the agent with its approval level on chips under it, and a few suggestions that fill the box
-unsent. Sending starts the lane exactly as the + menu's Chat with Kit does (`src/sessions/newMenu.ts`), in the agent's Ask
-mode. A new lane's draft lists what can be opened there, each with its key. **Keep ours**: failures worded for people with
+**Verdict: adopt** an empty Code page that offers the next step: a box, "What should Kit build?", with the agent and its
+approval level on chips in the box's row and the project and the branch it starts from on chips under it (built so by item
+167g, as the lane's own box and Paradev's composer place them), and a few suggestions that fill the box unsent. Sending
+starts the lane exactly as the + menu's Chat with Kit does (`src/sessions/newMenu.ts`), in the agent's Ask mode. A new
+lane's draft lists what can be opened there, each with its key. **Keep ours**: failures worded for people with
 Try again and the error under Details, never a toast holding the raw error, and the Loading shimmer.
 
 ### Motion and density
