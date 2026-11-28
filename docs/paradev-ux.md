@@ -190,6 +190,16 @@ presses what a button elsewhere presses, and never answers an ask, removes a lan
 deletes a workspace (`R/commandPalette/ui/DeleteWorkspaceMount/DeleteWorkspaceMount.tsx`); here such a row would open the
 panel where the ask is answered. Import and Export of keys are not needed while keys stay on this Mac.
 
+**Built (item 167d, `docs/decisions/167d-keys-shown.md`).** The sheet is a settable action of its own, `key-sheet`, on ⌘/ (Ctrl+/ off
+a Mac), with a search over the words and the keys, five groups (Go to, Chat, Panels, Terminals, Help), a Change on each settable
+row that opens that row in Settings › General › Keyboard, and a link to the list at its foot; it is read only and holds the
+keyboard while it is open, as the palette does. The palette's rows carry the person's key at their tail, a cap for each key as the
+Search board draws it, only where the row does what the key does (New chat or terminal, Settings › General, and two rows added for
+it, the side menu's switch and the sheet); its foot says Return, Esc and the palette's own key. Buttons name the key in their tooltip
+and `aria-keyshortcuts` (Search, the side menu's Hide and Show, Settings, Details, the + menu, the terminal panel's Hide, the graph's
+Full view), and the Lanes band's New lane and the empty Terminals row show the + menu's key beside what they open. Every one reads
+the key the person set (`src/app/keyHints.ts`), and shows none for an action they gave none.
+
 ### An agent's state, and needing the person
 
 **Paradev.** Principle 2's four states and the one glyph; a dot on each tab
@@ -215,8 +225,8 @@ meanings, and the card stays the kit's (item 85g). While a turn waits on its car
 ring turns, and the face's waiting look shows (KitFaces). As built (167b, `docs/decisions/167b-one-mark.md`): one `LaneMark`
 (`src/code/laneMark.ts`) is drawn as the kit's tag in the band, which has the room for its words, and as the kit's status dot in the
 menu, the palette's rows and the header; not looked at is the sessions store's own `unseen` mark, in memory for this run, shown over
-the states from Reverted down and never over an ask, a turn that runs or a failure; the header says Ready, in the plain dot, for a
-lane the band calls Not run yet; no ring turns, the activity line's spinner and shimmer stop and the face wears the Needs you look
+the states from Reverted down and never over an ask, a turn that runs or a failure; the header says the mark once, as the dot beside
+Working or Needs you, or as the tag after the branch (167e) with the plain word Ready beside it; no ring turns, the activity line's spinner and shimmer stop and the face wears the Needs you look
 (an amber frame that breathes and the question badge) while a card waits; the palette lists no lane until 167c, and its rows already
 carry the mark.
 
@@ -353,7 +363,7 @@ The lead updates the canvas. These are the boards each change would touch, with 
 | One mark a lane, not looked at, and a wait that looks waiting | 167b | KitStatus, StatesCode, KitCode, KitFaces |
 | The lane switcher, and lanes in the palette | 167c | Search |
 | Keys where the actions are, and the key sheet | 167d | Search, Settings, KitActions |
-| The lane's next step in its top bar | 167e | Code, StatesCodeDev, KitApproval |
+| The lane's next step in its top bar | 167e | Code, StatesCodeDev (built 28 Nov: KitApproval needs no change, since each press opens item 75's ask as it was) |
 | The pane's width and keys, and the panel's keys | 167f | Code, BrandLayout |
 | The empty Code page with its box | 167g | StatesCode, StatesSystem, KitForms |
 | Review: viewed, folded, and Try again | 167h | KitCode, Code |

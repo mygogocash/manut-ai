@@ -46,10 +46,17 @@ export function laneMarkOf(status: LaneStatus, unseen = false): LaneMark {
 /** The same from the facts a lane's state is read from, in `laneStatus`'s order of priority. */
 export const laneMarkFor = (facts: LaneFacts, unseen = false): LaneMark => laneMarkOf(laneStatus(facts), unseen);
 
-/** The words beside the mark in an open lane's header. They are the state's own, and a lane with nothing to report is Ready, as the
- *  header has always said of a session waiting for its next message: the mark beside them is the plain one the other places draw
- *  for the same lane, which they call Not run yet. */
-export const headWords = (m: LaneMark): Key => (m.status === "not_run" ? "ss.ready" : m.words);
+/** The states the open lane's header says with a tag after its branch, as the Code board's top bar draws them (code/LaneStep.tsx): what
+ *  the lane's work showed once a turn is over. That tag is the lane's one mark there. Working, Needs you and an ending are the header's
+ *  own words, which say them where the person looks first, and the dot beside those words is the mark. */
+export const HEAD_TAGGED: readonly LaneStatus[] = ["checked", "tests_failed", "unconfirmed", "not_run", "reverted"];
+
+/** Whether the open lane's header draws the dot: only for the states it does not say with a tag, so a lane has one mark there. */
+export const headDot = (m: LaneMark): boolean => !HEAD_TAGGED.includes(m.status);
+
+/** The words beside the dot in an open lane's header: the state's own (Working, Needs you), and Ready, as the header has always said
+ *  of a session waiting for its next message, when the tag after the branch says the state. */
+export const headWords = (m: LaneMark): Key => (headDot(m) ? m.words : "ss.ready");
 
 /** "Finished at 14:32." for a lane that was not looked at, with the day first on any other day (`dayTime`); null when it was not, or
  *  when no time is known. `finishedAt`: when its last turn ended (ms), which `LaneRow` carries. */

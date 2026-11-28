@@ -1,5 +1,6 @@
 // One mark a lane (item 167b; docs/paradev-ux.md, "An agent's state, and needing the person"): the state `laneStatus` decides, drawn the
-// same in the side menu, the Lanes band and the open lane's header, only the working mark moving; a lane whose turn ended while its chat
+// same in the side menu, the Lanes band and the open lane's header (the dot beside Working or Needs you, or the tag after the branch
+// that says what the lane's work showed once a turn is over: one, never both), only the working mark moving; a lane whose turn ended while its chat
 // was off screen is not looked at until the person opens it (its title in weight 600 and its line saying when it finished, with no colour
 // of its own); and while a turn waits on its card nothing turns: no working ring beside the face, no spinner or shimmer on the activity
 // line, and the face wears its waiting look. The stand-in coding agent (src/sessions/host.mock.ts) answers `/kit slow` (a turn of about
@@ -31,6 +32,8 @@ const send = (page: Page, id: string, text: string) => page.evaluate(([i, t]) =>
 const menuRow = (page: Page, id: string) => page.getByTestId(`menu-lane-${id}`);
 const bandRow = (page: Page, id: string) => page.getByTestId(`lane-${id}`);
 const status = (page: Page) => page.getByTestId("session-status");
+/** The tag after the branch in the open lane's header, which says the state once a turn is over (code/LaneStep.tsx). */
+const tag = (page: Page) => page.getByTestId("lane-head-state");
 const animation = (el: Locator) => el.evaluate((e) => getComputedStyle(e).animationName);
 /** The animations that turn for ever on the page, by the keyframes' names. */
 const loops = (page: Page) =>
@@ -85,7 +88,7 @@ test("a lane whose turn ended while its chat was off screen is not looked at unt
 
   // opening it puts the weight and the line behind it, in the menu and in the band
   await menuRow(page, a).getByTestId("menu-lane").click();
-  await expect(status(page)).toHaveText("Checked");
+  await expect(tag(page)).toHaveText("Checked");
   await expect(menuRow(page, a)).not.toHaveAttribute("data-not-looked", "true");
   await expect(menuRow(page, a).getByTestId("menu-lane")).not.toHaveCSS("font-weight", "600");
   await expect(menuRow(page, a).getByTestId("menu-lane-finished")).toHaveCount(0);
@@ -93,7 +96,7 @@ test("a lane whose turn ended while its chat was off screen is not looked at unt
   // a turn that ends with the lane on screen is looked at as it ends: leaving afterwards finds nothing new
   await send(page, a, "/kit pass");
   await expect(status(page)).toHaveText("Working");
-  await expect(status(page)).toHaveText("Checked", { timeout: 20_000 });
+  await expect(tag(page)).toHaveText("Checked", { timeout: 20_000 });
   await openCode(page);
   await expect(menuRow(page, a)).toHaveAttribute("data-status", "checked");
   await expect(menuRow(page, a)).not.toHaveAttribute("data-not-looked", "true");
@@ -102,43 +105,51 @@ test("a lane whose turn ended while its chat was off screen is not looked at unt
   await expect(bandRow(page, a).getByTestId("lane-title")).not.toHaveCSS("font-weight", "600");
 });
 
-test("the open lane's header draws the lane's one mark, the dot the menu draws: Ready, Working, Needs you and Checked, and only work moves", async ({ page }) => {
+test("the open lane's header says the lane's one mark once: the dot for Working and Needs you, the tag after the branch for the rest, and only work moves", async ({ page }) => {
   const a = await startIn(page, "Add a PromptPay QR to the checkout.");
   const dot = page.getByTestId("session-lane-mark");
-  // nothing to report: Ready, in the plain dot (the green that said Ready said Checked, which only passed tests do)
+  // nothing to report: the plain word Ready, and the tag Not run yet is the mark, in the plain tone, with no dot beside Ready (the
+  // green dot that said Ready said Checked, which only passed tests do)
   await expect(status(page)).toHaveText("Ready");
-  await expect(dot).toHaveAttribute("data-tone", "plain");
-  expect(await animation(dot)).toBe("none");
+  await expect(tag(page)).toHaveText("Not run yet");
+  await expect(tag(page)).toHaveAttribute("data-tone", "plain");
+  await expect(dot).toHaveCount(0);
+  expect(await page.getByTestId("session-status").evaluate((e) => getComputedStyle(e, "::before").content)).toBe("none");
   await expect(menuRow(page, a).getByTestId("menu-lane-mark")).toHaveAttribute("data-tone", "plain");
 
-  // work in progress is the one mark that pulses, here and in the menu
+  // work in progress is the one mark that pulses, here and in the menu; the tag gives way to the dot
   await send(page, a, "/kit slow");
   await expect(status(page)).toHaveText("Working");
+  await expect(tag(page)).toHaveCount(0);
+  await expect(dot).toHaveCount(1);
   await expect(dot).toHaveAttribute("data-tone", "run");
   expect(await animation(dot)).toBe("pulse");
   expect(await animation(menuRow(page, a).getByTestId("menu-lane-mark"))).toBe("pulse");
-  // the header's own dot is not drawn besides: one mark
-  await expect(page.locator('[data-testid="session-status"] .lane-dot')).toHaveCount(1);
+  // the header's own old dot is not drawn besides: one mark
   expect(await page.getByTestId("session-status").evaluate((e) => getComputedStyle(e, "::before").content)).toBe("none");
 
-  // tests passed: green, still
-  await expect(status(page)).toHaveText("Checked", { timeout: 20_000 });
-  await expect(dot).toHaveAttribute("data-tone", "ok");
-  expect(await animation(dot)).toBe("none");
-  await expect(page.getByTestId("session-status")).toHaveAttribute("data-lane-status", "checked");
+  // tests passed: green, in the tag, and still
+  await expect(tag(page)).toHaveText("Checked", { timeout: 20_000 });
+  await expect(tag(page)).toHaveAttribute("data-tone", "ok");
+  await expect(status(page)).toHaveText("Ready");
+  await expect(dot).toHaveCount(0);
+  expect(await animation(tag(page))).toBe("none");
+  expect(await animation(menuRow(page, a).getByTestId("menu-lane-mark"))).toBe("none");
+  await expect(menuRow(page, a).getByTestId("menu-lane-mark")).toHaveAttribute("data-tone", "ok");
 
-  // tests failed: red, still (a failure appears and stays still)
+  // tests failed: red, in the tag, still (a failure appears and stays still)
   await send(page, a, "/kit fail");
-  await expect(status(page)).toHaveText("Tests failed", { timeout: 20_000 });
-  await expect(dot).toHaveAttribute("data-tone", "err");
-  expect(await animation(dot)).toBe("none");
+  await expect(tag(page)).toHaveText("Tests failed", { timeout: 20_000 });
+  await expect(tag(page)).toHaveAttribute("data-tone", "err");
+  expect(await animation(tag(page))).toBe("none");
   expect(await animation(menuRow(page, a).getByTestId("menu-lane-mark"))).toBe("none");
 
-  // a lane that asks: amber, still, the ask's words, and the same dot in the menu
+  // a lane that asks: amber, still, the ask's words and the same dot in the menu; no tag besides
   const b = await startIn(page, "Thai date format");
   await send(page, b, "/kit install");
   await expect(page.getByTestId("card-approval")).toBeVisible();
   await expect(status(page)).toHaveText("Needs you");
+  await expect(tag(page)).toHaveCount(0);
   await expect(dot).toHaveAttribute("data-tone", "warn");
   expect(await animation(dot)).toBe("none");
   await expect(menuRow(page, b).getByTestId("menu-lane-mark")).toHaveAttribute("data-tone", "warn");
@@ -156,7 +167,7 @@ test("while a turn waits on its card no working ring turns anywhere, and the fac
   await expect(live.locator(".ui-spin")).toHaveCount(1);
   await expect(live.locator(".mo-shimmer")).toHaveCount(1);
   expect(await loops(page)).toContain("ui-ring-turn");
-  await expect(status(page)).toHaveText("Checked", { timeout: 20_000 });
+  await expect(tag(page)).toHaveText("Checked", { timeout: 20_000 });
 
   await send(page, a, "/kit install");
   await expect(page.getByTestId("card-approval")).toBeVisible();
@@ -218,4 +229,9 @@ for (const theme of ["light", "dark"] as const)
     await motionDone(page);
     await page.screenshot({ path: join(SHOTS!, `lane-mark-waiting-${theme}.png`), animations: "disabled" });
     await page.screenshot({ path: join(SHOTS!, `lane-mark-header-${theme}.png`), clip: { x: 220, y: 0, width: 1060, height: 120 }, animations: "disabled" });
+    // a lane whose tests passed, open: the tag after its branch is the mark, beside the plain word Ready
+    await menuRow(page, a).getByTestId("menu-lane").click();
+    await expect(page.getByTestId("lane-head-state")).toHaveText("Checked");
+    await motionDone(page);
+    await page.screenshot({ path: join(SHOTS!, `lane-mark-header-checked-${theme}.png`), clip: { x: 220, y: 0, width: 1060, height: 120 }, animations: "disabled" });
   });

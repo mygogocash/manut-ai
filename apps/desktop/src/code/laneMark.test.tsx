@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import { LaneDot } from "./LaneDot";
 import { laneStatus, laneTag, type LaneFacts, type LaneStatus, type LaneTest } from "./lane";
-import { finishedWords, headWords, laneMarkFor, laneMarkOf } from "./laneMark";
+import { HEAD_TAGGED, finishedWords, headDot, headWords, laneMarkFor, laneMarkOf } from "./laneMark";
 
 afterEach(() => setLang("en"));
 
@@ -127,13 +127,26 @@ describe("a lane that was not looked at", () => {
   });
 });
 
-describe("the words beside an open lane's mark", () => {
-  it("are the state's own, and a lane with nothing to report is Ready, as the header always said", () => {
-    expect(t(headWords(laneMarkOf("not_run")))).toBe("Ready");
-    expect(t(headWords(laneMarkOf("needs_you")))).toBe("Needs you");
-    expect(t(headWords(laneMarkOf("working")))).toBe("Working");
-    expect(t(headWords(laneMarkOf("checked")))).toBe("Checked");
-    expect(t(headWords(laneMarkOf("tests_failed")))).toBe("Tests failed");
-    expect(t(headWords(laneMarkOf("reverted")))).toBe("Reverted");
+describe("an open lane's header says its one mark once, as the dot or as the tag after its branch", () => {
+  it("draws the dot, with the state's own words, for Working and Needs you, which the header's own words say", () => {
+    for (const status of ["working", "needs_you"] as const) {
+      expect(headDot(laneMarkOf(status)), status).toBe(true);
+      expect(t(headWords(laneMarkOf(status))), status).toBe(status === "working" ? "Working" : "Needs you");
+    }
+  });
+
+  it("leaves what the lane's work showed once a turn is over to the tag after the branch: no dot, and Ready, as the header always said", () => {
+    expect([...HEAD_TAGGED].sort()).toEqual(["checked", "not_run", "reverted", "tests_failed", "unconfirmed"]);
+    for (const status of HEAD_TAGGED) {
+      expect(headDot(laneMarkOf(status)), status).toBe(false);
+      expect(t(headWords(laneMarkOf(status))), status).toBe("Ready");
+    }
+  });
+
+  it("has exactly one of the two for every state a running lane can be in: the dot, or a state the tag says", () => {
+    for (const status of STATUSES) {
+      const m = laneMarkOf(status);
+      expect(headDot(m) !== HEAD_TAGGED.includes(status), status).toBe(true);
+    }
   });
 });
