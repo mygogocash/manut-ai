@@ -31,6 +31,8 @@ struct ChatLive {
     sink: ChatSink,
     child: Arc<Mutex<Child>>,
     pid: u32,
+    /// The child's original identity is kept before its reaper can release the pid.
+    started: Option<u64>,
     /// the program and everything it started (`cmd.exe` and its `node.exe` on Windows)
     tree: Arc<Option<ProcessTree>>,
     exited: Arc<AtomicBool>,
@@ -586,6 +588,7 @@ impl ChatSessions {
         });
         let stdin: ChatInputQueue = Arc::new(Mutex::new(Some(tx)));
         let pid = child.id();
+        let started = crate::running::process_start(pid);
         let sink: ChatSink = Arc::new(Mutex::new(Box::new(sink)));
         let first = adapter.start();
         let adapter: Arc<Mutex<Box<dyn Adapter>>> = Arc::new(Mutex::new(adapter));
@@ -742,16 +745,16 @@ impl ChatSessions {
             });
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.live.lock().unwrap().insert(id, ChatLive { stdin, adapter, sink, child, pid, tree, exited, cwd: cwd.to_path_buf() });
+        self.live.lock().unwrap().insert(id, ChatLive { stdin, adapter, sink, child, pid, started, tree, exited, cwd: cwd.to_path_buf() });
         Ok(id)
     }
 
     /// The program of every chat still running, with its id and the folder it started in: what the commands that keep
     /// running are read from ([`crate::running`]), as [`crate::sessions::Sessions::roots`] gives it for the terminals. A DSH
     /// chat has no process between its messages, so it is not here; a chat that ended is not listed.
-    pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf)> {
+    pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
         let g = self.live.lock().unwrap();
-        g.iter().filter(|(_, c)| !c.exited.load(Ordering::SeqCst)).map(|(id, c)| (*id, c.pid, c.cwd.clone())).collect()
+        g.iter().filter(|(_, c)| !c.exited.load(Ordering::SeqCst)).map(|(id, c)| (*id, c.pid, c.cwd.clone(), c.started)).collect()
     }
 
     /// The model values chat `id`'s agent listed in this process ([`Adapter::models`]), or none for a chat that is gone.
@@ -1996,7 +1999,8 @@ mod tests {
         // the one that ended is not listed: its number may be someone else's by now
         let roots = c.roots();
         assert_eq!(roots.len(), 1, "{roots:?}");
-        let (id, pid, folder) = &roots[0];
+        let (id, pid, folder, started) = &roots[0];
+        assert!(started.is_some());
         assert_eq!(*id, running);
         assert!(*pid > 1);
         assert_eq!(folder, &tmp);
