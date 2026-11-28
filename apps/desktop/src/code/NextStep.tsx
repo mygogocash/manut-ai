@@ -1,0 +1,380 @@
+// The empty Code page's next step (item 167g, docs/paradev-ux.md, "Empty, loading and error states"; Paradev's "What should we
+// build next?" read at b0b0cdc6, MIT, CREDITS.md): while the project the Code page shows has no lane, and while there is no project
+// yet, the page asks "What should Kit build?" over the lane's own chat box (chat/parts/Composer.tsx): the agent and its approval level
+// in the box's row, the folder and the branch a lane starts from under it, and a few suggestions that fill the box and send nothing.
+//
+// Send is the + menu's own Chat with Kit and nothing else: `draftChat` opens the agent's New session chat in the folder the chip
+// names, with the agent's Ask mode on it, and the draft's own first message (`start`) names the lane's branch, makes its folder and
+// starts the agent there, exactly as a pick in that menu and a message in that draft do. Only the agents that menu lists are offered
+// (`chatAgents`: never pi or OmO, which cannot ask before a tool runs, item 139), and the level is the agent's Ask mode, fixed: the
+// box offers no mode that skips an ask. `NextStepView` and `NextChipsView` take everything as props and use no store, so a test
+// draws them; `NextStep` reads the stores.
+import "./nextstep.css";
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { KIT_LEVELS, type KitLevel } from "@manut/member-grants";
+import { t, type Key } from "../i18n";
+import { Composer } from "../chat/parts/Composer";
+import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
+import { CheckIcon } from "../chat/model/CheckIcon";
+import { ChevronDown, Popover } from "../ui";
+import { Icon } from "../ui/icons";
+import { getDraft, onDraftChange, setDraft } from "../app/drafts";
+import type { Bot } from "../lib/protocol";
+import { ASK_MODE, modeLabel, modesOf } from "../sessions/controls";
+import { agentLabel, asksFirst, chatAgents, draftAgent, draftFolder, folderChoices, folderName, offeredAgents, parentPath, tildePath, type AgentId, type AgentInfo, type Recent } from "../sessions/agents";
+import { getSessions, useSessions } from "../sessions/sessions";
+import { ChatWay, sessionAccountSuffix, type ChatWayAgent } from "../sessions/SessionsSection";
+import { AgentMark } from "../sessions/AgentMark";
+import { agentSignedOut } from "../sessions/signedOut";
+import { getHost } from "../sessions/host";
+import { useAccounts } from "../settings/accounts/useAccounts";
+import { worktreeSettings } from "../lib/worktrees";
+import { MenuIcon } from "../sidebar/menuIcons";
+import { setLevel, updateKitProjects, useKitProject } from "./project";
+import { projectName } from "./kitAsks";
+
+/** The box's own key: its unsent text is kept as any chat's is (app/drafts.ts), so it outlasts a visit to another page. */
+export const NEXT_BOX = "agent:next-step";
+
+/** A suggestion: the short words on its row, and the whole message it puts in the box (Paradev's sample prompts, in this app's words). */
+export interface NextSuggestion {
+  id: string;
+  label: Key;
+  ask: Key;
+}
+
+/** Paradev's first-run three that fit any project here: explain it, a small fix, missing tests. Its "set up this project for
+ *  Paradev" has no counterpart: a lane needs no setup of its own. */
+export const NEXT_SUGGESTIONS: readonly NextSuggestion[] = [
+  { id: "explain", label: "nextstep.s.explain", ask: "nextstep.s.explainAsk" },
+  { id: "bug", label: "nextstep.s.bug", ask: "nextstep.s.bugAsk" },
+  { id: "tests", label: "nextstep.s.tests", ask: "nextstep.s.testsAsk" },
+];
+
+/** The agents the box offers: the + menu's Chat with Kit rows, so never one that cannot ask before a tool runs (item 139), one turned
+ *  off on Settings › Providers, or one that is not installed. */
+export const nextAgents = (agents: AgentInfo[] | null, recent: Recent[]): AgentInfo[] => (agents ? chatAgents(offeredAgents(agents), recent) : []);
+
+/** The agent the box starts on: the one the person picked while the box offers it, else the one a New session would take, else
+ *  the box's first. Null while it offers none. */
+export function nextAgent(offered: readonly AgentInfo[], picked: AgentId | null, recent: Recent[], agents: AgentInfo[] | null): AgentId | null {
+  if (picked && offered.some((a) => a.id === picked)) return picked;
+  const usual = draftAgent(recent, agents);
+  return offered.find((a) => a.id === usual)?.id ?? offered[0]?.id ?? null;
+}
+
+/** The approval level a lane of `agent` starts at, worded as the chat box words it (sessions/SessionView.tsx `SessionApproval`):
+ *  the agent's Ask mode where it has modes here, else Kit's level for the project, since such an agent's asks are Kit's to read. */
+export function nextLevel(agent: AgentId, level: KitLevel): { mode: string | null; word: string } {
+  const ask = ASK_MODE[agent];
+  return ask && modesOf(agent).includes(ask) ? { mode: ask, word: modeLabel(ask) } : { mode: null, word: t(`kit.level.${level}`) };
+}
+
+/** What Send needs of the sessions store: the + menu's own Chat with Kit and the draft's own first message, nothing else. */
+export type NextSessions = Pick<ReturnType<typeof getSessions>, "draftChat" | "start">;
+
+/**
+ * Send: the lane starts by the + menu's own Chat with Kit, never a second way. `draftChat` opens the agent's New session chat in
+ * `folder` (an open draft is reused, as a pick in the menu reuses it) with the agent's Ask mode on it, and `start` sends `text` as
+ * that draft's first message, which names the lane's branch, makes its folder and starts the agent there in that mode. An agent that
+ * cannot ask before a tool runs is refused before anything is made (item 139); the box never offers one, so this only holds. The
+ * session's id, or null when nothing was started.
+ */
+export function startNextLane(s: NextSessions, p: { agent: AgentId; folder: string; text: string; account?: string }): string | null {
+  if (!asksFirst(p.agent) || !p.text.trim()) return null;
+  const id = s.draftChat(p.agent, p.folder || undefined);
+  void s.start(id, p.text, p.account || undefined);
+  return id;
+}
+
+/** A suggestion's press: its message goes into the box, unsent, and the box is made again so it shows it. Nothing starts. */
+export function fillNext(text: string, remount: () => void): void {
+  setDraft(NEXT_BOX, text);
+  remount();
+}
+
+// ---- views ----------------------------------------------------------------------------------------------------------
+
+/** The box's heading, the box itself (`box`), and the suggestions while the box is empty. No store: a test draws it as it is. */
+export function NextStepView({ box, empty, onFill }: { box: ReactNode; empty: boolean; onFill: (text: string) => void }) {
+  return (
+    <section className="next" aria-labelledby="next-h" data-testid="next-step">
+      <div className="empty next-head">
+        <span className="ico" aria-hidden="true">
+          <MenuIcon row="code" />
+        </span>
+        <h2 id="next-h">{t("nextstep.title")}</h2>
+        <p>{t("nextstep.text")}</p>
+      </div>
+      {box}
+      {/* as Paradev's, they go once the box holds words, and come back when it is empty again */}
+      {empty && (
+        <ul className="next-sugg" aria-label={t("nextstep.suggest")} data-testid="next-suggestions">
+          {NEXT_SUGGESTIONS.map((s) => (
+            <li key={s.id}>
+              <button type="button" className="next-s" title={t(s.ask)} onClick={() => onFill(t(s.ask))} data-testid={`next-s-${s.id}`}>
+                <Icon name="sparkle" />
+                <span>{t(s.label)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** What the chips show: the folder, the branch a lane starts from there (null while it is read, "" for a folder that is not a
+ *  repository), whether Start from the remote is on, the agent with its words and its level. */
+export interface NextChips {
+  folder: string;
+  home: string | null;
+  branch: string | null;
+  remote: boolean;
+  agent: AgentId;
+  agentWord: string;
+  level: { mode: string | null; word: string };
+  kitLevel: KitLevel;
+}
+
+/** The chips in the box's row: the agent, which opens the + menu's Chat with Kit rows to pick another (nothing starts), and its
+ *  approval level, the chat box's own control with the agent's Ask mode alone on offer and Kit's dial for the folder under it. The
+ *  box sits high on the page, so its menus open below it, where a chat's open above its box. */
+export function NextToolsView({ c, agents, onAgent, onKitLevel }: { c: NextChips; agents: ChatWayAgent[]; onAgent: (id: AgentId) => void; onKitLevel: (l: KitLevel) => void }) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  return (
+    <>
+      <span className="ss-pick-w">
+        <button
+          type="button"
+          className="ss-pick next-agent"
+          title={t("nextstep.agentTip", { agent: c.agentWord })}
+          aria-label={`${t("nextstep.agent")}: ${c.agentWord}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          data-testid="next-agent"
+          data-chosen={c.agent}
+        >
+          <AgentMark agent={c.agent} size={14} />
+          <span className="ss-pick-n">{c.agentWord}</span>
+          <ChevronDown />
+        </button>
+        <Popover open={open} onClose={close} side="bottom" align="right" width={280} label={t("nextstep.agent")} className="ss-dpop">
+          <div role="menu" aria-label={t("nextstep.agent")} data-testid="next-agent-menu">
+            <ChatWay
+              agents={agents}
+              onPick={(id) => {
+                setOpen(false);
+                onAgent(id);
+              }}
+            />
+          </div>
+        </Popover>
+      </span>
+      <ApprovalMenu
+        modes={c.level.mode ? [c.level.mode] : []}
+        current={c.level.mode ?? undefined}
+        live
+        onPick={() => undefined}
+        label={c.level.word}
+        foot={t(c.level.mode ? "nextstep.modeFoot" : "nextstep.levelFoot", { agent: c.agentWord })}
+        testId="next-approval"
+        side="bottom"
+        extra={
+          <DialRows
+            title={`${t("kit.dial")} · ${projectName(c.folder)}`}
+            levels={KIT_LEVELS}
+            level={c.kitLevel}
+            label={(l) => t(`kit.level.${l}`)}
+            line={t(`kit.line.${c.kitLevel}`)}
+            note={t("kit.live")}
+            onLevel={onKitLevel}
+            testId="next-level"
+          />
+        }
+      />
+    </>
+  );
+}
+
+/** The line under the box: the folder a lane is made from (a menu of the recent folders, Choose folder… and home, as the + menu's
+ *  chip), then the branch it starts from, read only. */
+export function NextFootView({ c, recent, onFolder, onChoose }: { c: NextChips; recent: Recent[]; onFolder: (cwd: string) => void; onChoose: () => void }) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const name = c.folder ? folderName(c.folder) : t("sessions.findingHome");
+  const choices = folderChoices(recent, c.home);
+  const row = (cwd: string, label: string, testid: string, path = true) => {
+    const on = cwd === c.folder;
+    return (
+      <button
+        key={`${testid}:${cwd}`}
+        type="button"
+        className={`ss-item${on ? " on" : ""}`}
+        title={cwd}
+        aria-pressed={on}
+        onClick={() => {
+          setOpen(false);
+          onFolder(cwd);
+        }}
+        data-testid={testid}
+      >
+        <span className="ss-ic" aria-hidden="true">
+          <Icon name={path ? "folder" : "home"} />
+        </span>
+        <span className="ss-n">{label}</span>
+        {path && <span className="ss-path">{parentPath(tildePath(cwd, c.home)) || tildePath(cwd, c.home)}</span>}
+        <span className="ss-ck">{on && <CheckIcon />}</span>
+      </button>
+    );
+  };
+  const branchTip = c.branch ? `${t("nextstep.branchTip", { branch: c.branch })}${c.remote ? ` ${t("nextstep.branchRemote", { branch: c.branch })}` : ""}` : t("nextstep.noBranchTip");
+  return (
+    <div className="ss-ctx next-ctx" data-testid="next-context">
+      <span className="ss-chip-w">
+        <button
+          type="button"
+          className="ss-chip"
+          title={c.folder || undefined}
+          aria-label={`${t("sessions.folder")}: ${name}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          disabled={!c.folder}
+          onClick={() => setOpen((v) => !v)}
+          data-testid="next-folder"
+        >
+          <Icon name="folder" />
+          <span className="ss-chip-n">{name}</span>
+          <ChevronDown />
+        </button>
+        <Popover open={open} onClose={close} side="bottom" align="left" width={280} label={t("sessions.folder")} className="ss-dpop">
+          <div data-testid="next-folder-menu">
+            {choices.recent.length > 0 && <div className="ss-h">{t("sessions.recent")}</div>}
+            {choices.recent.map((cwd) => row(cwd, folderName(cwd), "next-recent"))}
+            {choices.recent.length > 0 && <div className="ss-sep" />}
+            <button
+              type="button"
+              className="ss-item"
+              onClick={() => {
+                setOpen(false);
+                onChoose();
+              }}
+              data-testid="next-choose"
+            >
+              <span className="ss-ic" aria-hidden="true">
+                <Icon name="search" />
+              </span>
+              <span className="ss-n">{t("sessions.choose")}</span>
+            </button>
+            {choices.home && row(choices.home, t("sessions.home"), "next-home", false)}
+          </div>
+        </Popover>
+      </span>
+      {c.folder && c.branch !== null && (
+        <span className="ss-chip ro next-branch" title={branchTip} data-testid="next-branch" data-branch={c.branch}>
+          <Icon name="git-branch" />
+          <span className="ss-chip-n">{c.branch ? t("nextstep.branch", { branch: c.branch }) : t("nextstep.noBranch")}</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+// ---- reading the stores ----------------------------------------------------------------------------------------------
+
+/** The branch `folder` is on, as the shell reads it (`branch`, what a lane is made from): null while it is read or when the shell
+ *  could not say, "" for a folder that is not a repository. Read again when the window comes back, since the person may have
+ *  switched branches in a terminal meanwhile. */
+function useBranch(folder: string): string | null {
+  const [read, setRead] = useState<{ folder: string; branch: string | null } | null>(null);
+  useEffect(() => {
+    if (!folder) return;
+    let live = true;
+    const get = () =>
+      void getHost()
+        .branch(folder)
+        .then(
+          (branch) => live && setRead({ folder, branch: typeof branch === "string" ? branch : null }),
+          () => live && setRead({ folder, branch: null }),
+        );
+    get();
+    window.addEventListener("focus", get);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", get);
+    };
+  }, [folder]);
+  return read && read.folder === folder ? read.branch : null;
+}
+
+const emptyNow = () => !getDraft(NEXT_BOX).trim();
+
+/** The box on the Code page. `root` is the project the page shows ("" with none yet): the folder chip starts on it, else where a New
+ *  session would (the last folder used, else home). */
+export function NextStep({ root }: { root: string }) {
+  const ss = useSessions();
+  const accounts = useAccounts();
+  useEffect(() => {
+    if (ss.agents === null) void getSessions().loadAgents();
+  }, [ss.agents]);
+  // the folder the person chose in the chip, until the page shows another project
+  const [chosen, setChosen] = useState<string | null>(null);
+  useEffect(() => setChosen(null), [root]);
+  const folder = chosen ?? (root || draftFolder(ss.recent, ss.home));
+  const [picked, setPicked] = useState<AgentId | null>(null);
+  const offered = nextAgents(ss.agents, ss.recent);
+  const agent = nextAgent(offered, picked, ss.recent, ss.agents);
+  const project = useKitProject(folder);
+  const branch = useBranch(folder);
+  // the box is made again when a suggestion fills it, since it reads its draft as it mounts
+  const [seed, setSeed] = useState(0);
+  const empty = useSyncExternalStore(onDraftChange, emptyNow, emptyNow);
+  useEffect(() => {
+    if (seed) document.querySelector<HTMLTextAreaElement>('[data-testid="next-step"] [data-testid="composer"]')?.focus();
+  }, [seed]);
+  const word = agent ? agentLabel(agent, ss.agents) : "";
+  const account = agent ? sessionAccountSuffix(accounts.groups, agent) : "";
+  const bot: Bot = { name: NEXT_BOX, display_name: word || t("nextstep.kit"), is_default: false, model: "", provider: "", description: "", status: "online", running: false };
+  const loading = ss.agents === null;
+  const ready = !loading && !!agent && !!folder;
+  const chips: NextChips | null = agent ? { folder, home: ss.home, branch, remote: !!folder && worktreeSettings(folder).remote, agent, agentWord: word, level: nextLevel(agent, project.level), kitLevel: project.level } : null;
+  const box = (
+    <Composer
+      key={`${NEXT_BOX}:${seed}`}
+      bot={bot}
+      running={false}
+      offline={!ready}
+      offlineText={loading || !folder ? t("sessions.findingHome") : t("ss.way.chatNone")}
+      onSend={(text) => {
+        // the lane's chat opens in front at once, so the box goes before it could save its emptied text: the draft is cleared here
+        if (agent && startNextLane(getSessions(), { agent, folder, text, account })) setDraft(NEXT_BOX, "");
+      }}
+      onStop={() => undefined}
+      steers={false}
+      rows
+      tools={
+        chips ? (
+          <NextToolsView
+            c={chips}
+            agents={offered.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id) }))}
+            onAgent={setPicked}
+            onKitLevel={(l) => updateKitProjects((x) => setLevel(x, folder, l))}
+          />
+        ) : undefined
+      }
+      foot={
+        chips ? (
+          <NextFootView
+            c={chips}
+            recent={ss.recent}
+            onFolder={setChosen}
+            onChoose={() => void getSessions().pickFolder(folder || ss.home || "").then((got) => got && setChosen(got))}
+          />
+        ) : undefined
+      }
+    />
+  );
+  return <NextStepView box={box} empty={empty && ready} onFill={(text) => fillNext(text, () => setSeed((n) => n + 1))} />;
+}

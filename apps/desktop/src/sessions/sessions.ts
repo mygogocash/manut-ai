@@ -1227,13 +1227,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * The + menu's Chat with Kit: a New session chat on `agent` in `cwd` (none: the last folder used, else home), opened
    * as the app's chat whatever way was picked for the agent before, so its first message starts a lane (`startLane`: a
    * branch and a folder of its own) that the Code page's Lanes band lists. Nothing starts until that message: the lane's
-   * branch is named from it. An open draft is reused, as `draft` does.
+   * branch is named from it. An open draft is reused, as `draft` does. The draft carries the agent's Ask mode, so the lane's agent
+   * starts in it whatever mode the person used last (item 167g); the empty Code page's box starts its lanes through here too.
    */
   const draftChat = (agent: AgentId, cwd?: string): string => {
     const id = draft(agent);
     if (cwd) setDraft(id, { cwd });
     // kept for the agent on this computer, as the draft's own Chat or Terminal choice is (an agent with no chat keeps none)
     setOpen(id, "chat");
+    // named on its command line when it starts (item 89), as every other lane's Ask mode is; an agent with no modes here starts in
+    // the careful one the shell picks
+    const ask = ASK_MODE[agent];
+    if (rec(id)?.status === "draft") patchRec(id, { mode: ask && modesOf(agent).includes(ask) ? ask : undefined });
     return id;
   };
 
