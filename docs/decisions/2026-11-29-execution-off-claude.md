@@ -1,0 +1,5 @@
+# Execution off Claude: Opus thinks and reviews, Codex and Gemini build (29 Nov 2026)
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 29 Nov 2026 | Claude Opus is used for thinking and review only: the lead's planning, briefs, design calls, the review of every branch before it merges, and merging. Building, finishing a helper's half-done work, translations, tests and docs go to Codex (`gpt-6.1-sol`, on the owner's two ChatGPT accounts) and Gemini (Antigravity's `gemini-4-hydrogen-xhigh`, when its quota allows); a Claude helper is started only when neither can do the item | The owner, 29 Nov: "use Opus for thinking or review only; for the rest, execution or anything, please use a lower model, maybe Gemini and ChatGPT, so we can save Claude tokens". The 5-hour Claude limit stopped three Opus helpers and the lead from about 00:30 to 03:50 that night. Codex's sandbox cannot commit or start a browser, so the lead commits its work and CI runs the browser specs (`docs/decisions/2026-11-28-more-helpers.md`) | Owner | Start Claude helpers again for building, per `.claude/skills/lead-merge/SKILL.md`'s model table |
