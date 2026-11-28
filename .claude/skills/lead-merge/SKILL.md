@@ -86,6 +86,14 @@ Read its report for what it did NOT do or could not check, then:
    minutes), and a docs-only push a few. When the organisation's 20 job places are taken (a burst of Dependabot pull
    requests, each a full run, held one run queued for 30 minutes that day), a run waits for places.
 
+   Or send them as a **merge train** (first done 29 Nov 2026 with items 174, 167g, 171, 167f and 167k): make a worktree
+   with `start-item.sh train<N> merge-train chore/merge-train-<N>`, merge each item's checked head into it with
+   `git merge --no-ff <head> -F <its message file>`, resolve where they meet and run the type check and the touched
+   folders' unit tests, push it and wait for its one CI run, then `finish-item.sh --ci` the train's worktree with a
+   message listing the items. Remove each item's worktree and branch as finish-item does, only after checking its head is
+   in the merge. One full run then checks the lot, where merging one at a time costs one more run per item; a red train
+   is fixed on its branch, or built again without the item that broke it. An item a helper still works on stays out.
+
 **When CI is down** (GitHub's status page, or runs that never start), gate on this Mac instead:
 `.claude/skills/lead-merge/scripts/gate.sh <item worktree>` installs, runs every package's tests, type checks and the
 whole Rust suite, one cargo at a time (a second time by itself when the first run fails), behind a lock so only one runs
