@@ -40,6 +40,9 @@ it("a page opened while the app connects stays, with the first member chosen beh
   await settle();
   expect(f.store.getState().ui.view).toBe("customize");
   expect(f.store.getState().selectedBot).toBe("kami");
+  const current = f.store.getState();
+  f.store.actions.navigateHistory(-1);
+  expect(f.store.getState()).toBe(current);
 });
 
 it("with nothing opened meanwhile, the app still starts on Home with the first member chosen", async () => {
@@ -50,4 +53,7 @@ it("with nothing opened meanwhile, the app still starts on Home with the first m
   await settle();
   expect(f.store.getState().ui.view).toBe("home");
   expect(f.store.getState().selectedBot).toBe("kami");
+  const home = f.store.getState();
+  f.store.actions.navigateHistory(-1);
+  expect(f.store.getState()).toBe(home);
 });

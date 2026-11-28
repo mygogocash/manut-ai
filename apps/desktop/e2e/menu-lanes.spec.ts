@@ -162,6 +162,18 @@ test("walking the lanes from the menu and by the keys opens each, marks it, wrap
   expect(await inputs(page)).toBe(sent);
   await expect(page.getByTestId("menu-needs-count")).toHaveText("1");
   await expect(row(page, b)).toHaveAttribute("data-status", "needs_you");
+  // History (167k) revisits that same lane, independently of the menu order, and still only opens it.
+  await openCode(page);
+  await page.getByTestId("menu-code").focus();
+  const mod = (await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? "Meta" : "Control";
+  await page.keyboard.press(`${mod}+BracketLeft`);
+  await expect.poll(() => open(page)).toBe(b);
+  await expect(page.getByTestId("card-approval")).toBeVisible();
+  await page.getByTestId("menu-code").focus();
+  await page.keyboard.press(`${mod}+BracketRight`);
+  await expect(page.getByTestId("page-code")).toBeVisible();
+  expect(await inputs(page)).toBe(sent);
+  await expect(row(page, b)).toHaveAttribute("data-status", "needs_you");
 });
 
 test("a lane's More menu opens from its row in the menu on hover and from the keyboard, and Pin moves it to the top", async ({ page }) => {

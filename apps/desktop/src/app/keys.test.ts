@@ -17,6 +17,23 @@ const press = (key: string, code: string | undefined, m: Partial<P> = {}): P => 
 const c = (code: string, m: Partial<Omit<Chord, "code">> = {}): Chord => ({ meta: false, ctrl: false, alt: false, shift: false, ...m, code });
 
 describe("the defaults", () => {
+  it("registers browser-style back and forward as settable keys on both platforms (167k)", () => {
+    for (const mac of [true, false]) {
+      const mod = mac ? { metaKey: true } : { ctrlKey: true };
+      const shown = (key: string) => mac ? `⌘${key}` : `Ctrl+${key}`;
+      for (const [action, key, code, step] of [["nav-back", "[", "BracketLeft", -1], ["nav-forward", "]", "BracketRight", 1]] as const) {
+        expect(KEY_ACTIONS).toContain(action);
+        expect(keysText(defaultKeys(mac)[action], mac)).toBe(shown(key));
+        expect(reservedFor(defaultKeys(mac)[action][0], mac)).toBeNull();
+        expect(shortcutFor(press(key, code, mod), mac)).toEqual({ kind: "navigation", step });
+        expect(setKeys(action, [c(action === "nav-back" ? "KeyU" : "KeyY", mac ? { meta: true, shift: true } : { ctrl: true, shift: true })], mac)).toEqual({ ok: true });
+        expect(shortcutFor(press(action === "nav-back" ? "u" : "y", action === "nav-back" ? "KeyU" : "KeyY", { ...mod, shiftKey: true }), mac)).toEqual({ kind: "navigation", step });
+        expect(shortcutFor(press(key, code, mod), mac)).toBeNull();
+        resetKeys(action);
+      }
+    }
+  });
+
   it("are ⌘ on macOS and Ctrl elsewhere, ⌘T only on macOS, and Ctrl+` on both", () => {
     expect(keysText(defaultKeys(true).search, true)).toBe("⌘K");
     expect(keysText(defaultKeys(false).search, false)).toBe("Ctrl+K");

@@ -29,6 +29,8 @@ export const ACTION_WORDS: Record<KeyAction, Key> = {
   sidebar: "key.sidebar",
   "lane-prev": "key.lanePrev",
   "lane-next": "key.laneNext",
+  "nav-back": "key.navBack",
+  "nav-forward": "key.navForward",
 };
 
 export interface KeysRowsViewProps {

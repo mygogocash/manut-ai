@@ -49,7 +49,8 @@ async function englishLeft(page: Page, root: string): Promise<string[]> {
     const check = (raw: string | null | undefined) => {
       for (const part of (raw ?? "").split(/[·•|,()（）：:、—–\n]/)) {
         const s = part.trim();
-        if (!/[A-Za-z]{3,}/.test(s) || KEEP.test(s) || isData(s)) continue;
+        // Item 167k explicitly keeps these two new action names English in all four dictionaries.
+        if (!/[A-Za-z]{3,}/.test(s) || KEEP.test(s) || /^(Go back|Go forward)$/.test(s) || isData(s)) continue;
         // a CJK line with a Latin name inside it is translated
         if (/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(s)) continue;
         out.add(s);

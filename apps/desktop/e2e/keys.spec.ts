@@ -21,6 +21,8 @@ test("a shortcut set in Settings: refused when taken, works at once and after a 
 
   await page.keyboard.press(`${mod}+,`);
   await expect(page.getByTestId("settings-view")).toBeVisible();
+  await expect(page.getByTestId("keys-nav-back").getByTestId("keys-now")).toHaveText(shown("["));
+  await expect(page.getByTestId("keys-nav-forward").getByTestId("keys-now")).toHaveText(shown("]"));
   const row = page.getByTestId("keys-details");
   await expect(row.getByTestId("keys-now")).toHaveText(shown("."));
 
@@ -73,4 +75,42 @@ test("a shortcut set in Settings: refused when taken, works at once and after a 
   await expect(page.getByTestId("keysheet")).toHaveCount(0);
   await page.keyboard.press(`${mod}+u`);
   await expect(page.getByTestId("keysheet")).toBeVisible();
+});
+
+test("back and forward can be changed, shown in the sheet, kept after reload, and reset", async ({ page }) => {
+  await usePlatform(page);
+  await page.goto("/");
+  await chatOpen(page);
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+  const mod = mac ? "Meta" : "Control";
+  await page.keyboard.press(`${mod}+,`);
+  for (const [action, key] of [["nav-back", "u"], ["nav-forward", "y"]]) {
+    await page.getByTestId(`keys-${action}`).getByTestId("keys-change").click();
+    await page.keyboard.press(`${mod}+Shift+${key}`);
+    await expect(page.getByTestId(`keys-${action}`).getByTestId("keys-now")).toHaveText(mac ? `⇧⌘${key.toUpperCase()}` : `Ctrl+Shift+${key.toUpperCase()}`);
+  }
+  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-code").click();
+  await page.keyboard.press(`${mod}+Shift+u`);
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await page.keyboard.press(`${mod}+Shift+y`);
+  await expect(page.getByTestId("page-code")).toBeVisible();
+  await page.keyboard.press(`${mod}+/`);
+  await page.getByTestId("keysheet-input").fill("go");
+  for (const [action, key] of [["nav-back", "U"], ["nav-forward", "Y"]]) {
+    await expect(page.locator(`[data-row="key:${action}"]`).getByTestId("keysheet-keys")).toHaveText(mac ? `⇧⌘${key}` : `Ctrl+Shift+${key}`);
+  }
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await chatOpen(page);
+  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-code").click();
+  await page.keyboard.press(`${mod}+Shift+u`);
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await page.keyboard.press(`${mod}+Shift+y`);
+  await expect(page.getByTestId("page-code")).toBeVisible();
+  await page.keyboard.press(`${mod}+,`);
+  await page.getByTestId("keys-reset-all").click();
+  await expect(page.getByTestId("keys-nav-back").getByTestId("keys-now")).toHaveText(mac ? "⌘[" : "Ctrl+[");
+  await expect(page.getByTestId("keys-nav-forward").getByTestId("keys-now")).toHaveText(mac ? "⌘]" : "Ctrl+]");
 });

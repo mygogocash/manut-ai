@@ -38,6 +38,10 @@ describe("the sheet lists every key", () => {
     expect(row("new-session").keys).toEqual(["⌘N", "⌘T"]);
     expect(row("key-sheet").keys).toEqual(["⌘/"]);
     expect(row("key-sheet").label).toBe("Show every shortcut");
+    expect(row("nav-back")).toMatchObject({ label: "Go back", keys: ["⌘["] });
+    expect(row("nav-forward")).toMatchObject({ label: "Go forward", keys: ["⌘]"] });
+    expect(GROUP_OF["nav-back"]).toBe("go");
+    expect(GROUP_OF["nav-forward"]).toBe("go");
   });
 
   it("is drawn for the keyboard: Ctrl+K and Ctrl+Shift+S off a Mac", () => {

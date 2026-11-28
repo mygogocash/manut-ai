@@ -46,4 +46,6 @@ export const key = {
   // the previous and next lane in the side menu's order (item 167a)
   "key.lanePrev": "Previous lane",
   "key.laneNext": "Next lane",
+  "key.navBack": "Go back",
+  "key.navForward": "Go forward",
 };

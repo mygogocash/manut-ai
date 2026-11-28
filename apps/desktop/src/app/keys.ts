@@ -14,10 +14,10 @@
 // Pure but for the small store at the end, so a test reads every rule without a DOM.
 import { changes } from "../lib/changes";
 
-export type KeyAction = "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next";
+export type KeyAction = "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "nav-back" | "nav-forward";
 
 /** In the order Settings lists them. */
-export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "sidebar", "graph", "terminal"];
+export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "nav-back", "nav-forward", "sidebar", "graph", "terminal"];
 
 export interface Chord {
   readonly meta: boolean;
@@ -84,6 +84,9 @@ export function defaultKeys(mac: boolean): Keys {
     // arrow elsewhere
     "lane-prev": [chord("ArrowUp", mac ? { meta: true, alt: true } : { ctrl: true, shift: true, alt: true })],
     "lane-next": [chord("ArrowDown", mac ? { meta: true, alt: true } : { ctrl: true, shift: true, alt: true })],
+    // History through pages and lanes, as Paradev's NAVIGATE_BACK and NAVIGATE_FORWARD. A terminal keeps its pane keys.
+    "nav-back": [chord("BracketLeft", m)],
+    "nav-forward": [chord("BracketRight", m)],
   };
 }
 

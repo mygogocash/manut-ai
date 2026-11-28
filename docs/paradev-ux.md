@@ -149,6 +149,12 @@ and archived lanes are left out of the menu, as Recent leaves chats out, and sta
 gives its place too; and Recent stays while no lane is listed. The Lanes band on the Code page stays, for the lines and actions a menu row has no
 room for. Back and forward: adopt, on a chord `src/app/keys.ts` accepts (Paradev's ⌘[ and ⌘]).
 
+Back and forward is built as item 167k (`docs/decisions/167k-back-forward.md`): Command+[ and Command+] (Ctrl+[ and Ctrl+]
+elsewhere), set in Settings > General > Keyboard and listed under Go to in the key sheet. Only the places opened in this
+run are remembered, in memory; the ends stop, and a new visit after Back drops the forward part. Each move restores only
+the place, never replays its opening action or flushes a queued message. Fields, terminals and the code pane keep their
+keys, including a terminal's Command+[ and Command+] for stepping panes. KitNavigation is the canvas board this touches.
+
 ### Switching between lanes
 
 **Paradev.** ⌘1 to ⌘9 open the sidebar's first nine workspaces (a row shows its key on hover), ⌘⌥↑ and ⌘⌥↓ the previous and
