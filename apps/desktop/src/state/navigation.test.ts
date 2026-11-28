@@ -147,4 +147,21 @@ describe("back and forward in this run (item 167k)", () => {
     store.actions.navigateHistory(-1);
     expect(store.getState()).toBe(switched);
   });
+
+  it("writes no history to storage while visiting or replaying places", () => {
+    const setItem = vi.fn();
+    const removeItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem, removeItem });
+    try {
+      const { store } = fixture();
+      store.actions.openPage("code");
+      store.actions.openSession("lane");
+      store.actions.navigateHistory(-1);
+      store.actions.navigateHistory(1);
+      expect(setItem).not.toHaveBeenCalled();
+      expect(removeItem).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

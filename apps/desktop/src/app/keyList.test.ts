@@ -59,6 +59,18 @@ describe("the sheet lists every key", () => {
     expect(rows.find((r) => r.action === "find")!.keys).toEqual([]);
   });
 
+  it("shows both saved navigation keys under Go to, and no key after one is disabled", () => {
+    expect(setKeys("nav-back", [c("KeyU", { meta: true, shift: true })], true)).toEqual({ ok: true });
+    expect(setKeys("nav-forward", [c("KeyY", { meta: true, shift: true })], true)).toEqual({ ok: true });
+    forgetKeys();
+    const go = sheetGroups(currentKeys(true), true).find((g) => g.group === "go")!;
+    expect(go.rows.find((r) => r.action === "nav-back")!.keys).toEqual(["⇧⌘U"]);
+    expect(go.rows.find((r) => r.action === "nav-forward")!.keys).toEqual(["⇧⌘Y"]);
+    expect(setKeys("nav-back", [], true)).toEqual({ ok: true });
+    const rows = rowsOf(sheetGroups(currentKeys(true), true));
+    expect(rows.find((r) => r.action === "nav-back")!.keys).toEqual([]);
+  });
+
   it("lists the fixed keys after the settable ones of their group, with no action to change", () => {
     const groups = sheetGroups(defaultKeys(true), true);
     const fixed = rowsOf(groups).filter((r) => !r.action);
