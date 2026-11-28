@@ -54,9 +54,9 @@ test("a changed diff clears only its Viewed box and drops the count", async ({ p
   await expect(page.getByTestId("lane-diff-viewed-count")).toHaveText("1 of 2 viewed");
   await expect(page.getByTestId("lane-diff-file")).toHaveCount(2);
   // A later read of the same diff leaves the mark alone.
-  await expect(page.getByTestId("session-status")).toHaveText("Checked");
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-lane-status", "checked");
   await send(page, id, "/kit pass");
-  await expect(page.getByTestId("session-status")).toHaveText("Checked");
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-lane-status", "checked");
   await expect(changed(page, "src/promptpay.ts").getByRole("checkbox", { name: "Viewed" })).toBeChecked();
   await expect(page.getByTestId("lane-diff-viewed-count")).toHaveText("1 of 2 viewed");
 });
