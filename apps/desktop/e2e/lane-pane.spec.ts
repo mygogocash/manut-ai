@@ -61,6 +61,8 @@ test("a lane has the pane beside its chat, opened on Diff, and the terminal view
   await expect(chip(page, "preview")).toHaveAttribute("aria-pressed", "false");
   await expect(chip(page, "tests")).toHaveAttribute("aria-pressed", "false");
   await expect(pane(page)).toHaveAttribute("data-view", "diff");
+  await expect(page.getByTestId("lane-pane-toggle")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("lane-pane-resizer")).toBeVisible();
   // the chat is still the session's chat, and the pane is not part of it
   await expect(page.getByTestId("session-chat")).toBeVisible();
   await expect(page.getByTestId("session-chat").getByTestId("lane-pane")).toHaveCount(0);
@@ -218,6 +220,7 @@ test("at a narrow width the pane goes under the chat, which keeps its box for ty
   await ready(page);
 
   await page.setViewportSize({ width: 900, height: 760 });
+  await expect(page.getByTestId("lane-pane-resizer")).toBeHidden();
   const chat = await box(page, "session-chat");
   const side = await box(page, "lane-pane");
   // under the chat, across the same column, and no taller than the share it is given

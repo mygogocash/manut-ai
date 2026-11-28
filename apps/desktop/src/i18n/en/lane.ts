@@ -188,4 +188,8 @@ export const lane = {
   "lane.sync.level": "Level with {remote}",
   "lane.sync.unpushed": "{n} not pushed yet",
   "lane.sync.tip": "Counted from what git already holds in this lane's folder. Nothing is fetched, so the remote's side is as of the last fetch or push.",
+  "lane.pane.show": "Show lane pane",
+  "lane.pane.hide": "Hide lane pane",
+  "lane.pane.resize": "Lane pane width",
+  "lane.pane.resizeTip": "Drag to resize. Double-click or press {key} to reset.",
 };

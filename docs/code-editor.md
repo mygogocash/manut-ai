@@ -1066,7 +1066,8 @@ for it, which its changelog says); this Mac has 3.9, so that line was not run.
 
 The canvas's Code board puts a pane beside an open lane: "What to look at", with the chips Diff, Preview and Tests. The desktop
 draws it beside the chat of every lane (`isLaneChat`: a coding session that runs as a chat in the app; not the terminal view of
-the same session, and not a Hermes folder chat), opened on Diff. It looks at what the session did and changes nothing; the one
+the same session, and not a Hermes folder chat), initially opened on Diff, then on that lane's last chosen chip (item 167f).
+It looks at what the session did and changes nothing; the one
 thing it starts is the lane's preview, when the person presses Start.
 
 - **Where it is.** To the right of the chat while the session view holds both: the chat takes `3 1 440px` and the pane
@@ -1075,6 +1076,14 @@ thing it starts is the lane's preview, when the person presses Start.
   side pane goes under the page under 920px: a top rule, at most 45% of the window's height, a scroll of its own, so the chat
   keeps its box for typing. The width is the session view's own (a container query), not the window's, since the side menu and
   the Plans panel take theirs first. `e2e/lane-pane.spec.ts` measures both.
+- **Width and keys (167f).** Drag the pane's left edge to keep a width on this Mac, between 240 and 880px and fitted to leave
+  the chat 360px. Double-click the edge, or press Return with it focused, to restore the automatic width described above
+  (and the wider side-by-side Diff below). Left and Right resize it by 16px, Shift by 64px. The vertical edge hides in the
+  narrow layout. The lane header's pane button and Command+L show or hide it. Command+Option+D/P/T show Diff, Preview and
+  Tests and reveal the pane if hidden; Control replaces Command elsewhere. These four keys and the terminal panel's two
+  split keys are settable in Settings > General > Keyboard and shown in each action's tooltip. They start no preview or
+  agent. Pane keys leave fields, terminals and the code pane their own meaning. The chip is kept separately for every lane;
+  width and visibility are shared on this Mac (`code/paneState.ts`). See [Keyboard shortcuts](keys.md).
 - **Diff.** What really changed in the lane's own folder, read from git (item 71; `code/laneFolder.ts`, `code/useLaneFolder.ts`,
   `src-tauri/src/lane_diff.rs`): every file that differs from the commit the lane started from, uncommitted work, files git has
   not seen yet and the lane's own commits included, the file that changed last first. Each is drawn by the timeline's own diff

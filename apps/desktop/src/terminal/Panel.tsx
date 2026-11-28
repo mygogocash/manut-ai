@@ -16,7 +16,7 @@ import { FindBar } from "../sessions/term/find-bar";
 import { FIND_EVENT, type FindRequest } from "../sessions/term/engine-find";
 import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBeforePanel, focusPane, getTermPanel, leafName, movePane, movePaneFocus, pickTerminalTab, seenTerminalTab, setPaneRatio, splitPane, stepPaneFocus, toggleTerminal, useTermPanel, zoomPane, type TermPane, type TermTab } from "./state";
 import { attachTerm, disposeTerm, dropOnPane, focusTerm, relookTerms, showTerm, wireFileDrop } from "./terms";
-import { clampRatio, isPane, MAX_PANES, paneKey, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
+import { clampRatio, isPane, MAX_PANES, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
 import { readTermSettings } from "../sessions/term/settings";
 import { useDimStyle } from "../sessions/SplitView";
 import { isMac } from "../app/shortcuts";
@@ -25,6 +25,8 @@ import { composing } from "../lib/ime";
 import { markPaneClosed } from "../app/menuClose";
 import { fgName, TermRowMark } from "../sessions/TermRowMark";
 import { Icon } from "../ui/icons";
+import { panelPaneKey } from "./panelKeys";
+import { keysRecording } from "../app/keys";
 
 /** The thread view's hook (re-exported from ./state, which loads no terminal code): the open thread's folder. */
 export { setTerminalCwd } from "./state";
@@ -64,9 +66,6 @@ const paneMinH = () => {
   const t = readTermSettings();
   return Math.ceil(t.fontSize * t.lineHeight) * PANE_MIN_ROWS + 12;
 };
-
-/** The split key named for this platform, for a button's tooltip. */
-const splitKeys = () => (isMac() ? "⌘D" : "Ctrl+Shift+D");
 
 type NodeProps = { tab: TermTab; front: boolean; shown: boolean; split: boolean; mode: "dark" | "light"; focus: number };
 
@@ -210,9 +209,12 @@ function giveBackFocus(last: HTMLElement | null): void {
 }
 
 /** The pane keys, taken on the way down inside the panel (before xterm, which would send ⌘D/Ctrl+Shift+D on). */
-function onPaneKey(e: globalThis.KeyboardEvent): void {
-  if (composing(e)) return;
-  const k = paneKey(e, isMac());
+export function onPaneKey(e: globalThis.KeyboardEvent): void {
+  if (composing(e) || keysRecording() || e.defaultPrevented) return;
+  // A find field in the panel is text editing, even though its shell takes the pane's layout keys.
+  const target = e.target as Element | null;
+  if (target?.closest?.('input, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"]') || (target?.closest?.("textarea") && !target.closest(".xterm"))) return;
+  const k = panelPaneKey(e, isMac());
   if (!k) return;
   const s = getTermPanel();
   const tab = s.tabs.find((x) => x.key === s.active);
@@ -301,6 +303,8 @@ export function TerminalPanel() {
   const front = p.tabs.find((x) => x.key === p.active);
   // Hide's key is the panel's own key as the person set it (item 167d), not a Ctrl+` written into the words
   const hideKey = useKeyShown("terminal");
+  const splitRightKey = useKeyShown("terminal-split-right");
+  const splitDownKey = useKeyShown("terminal-split-down");
 
   const set = (v: number) => {
     const c = clampPanelH(v, window.innerHeight);
@@ -395,13 +399,16 @@ export function TerminalPanel() {
         <button
           type="button"
           className="termpanel-ib"
-          aria-label={t("termpanel.splitRight", { keys: splitKeys() })}
-          title={t("termpanel.splitRight", { keys: splitKeys() })}
+          aria-label={t("termpanel.splitRightAction")}
+          {...keyedProps(t("termpanel.splitRightAction"), splitRightKey)}
           data-testid="termpanel-split-right"
           disabled={!front || front.panes.length >= MAX_PANES}
           onClick={() => splitPane("right")}
         >
           <SplitIcon />
+        </button>
+        <button type="button" className="termpanel-ib" aria-label={t("termpanel.splitDownAction")} {...keyedProps(t("termpanel.splitDownAction"), splitDownKey)} data-testid="termpanel-split-down" disabled={!front || front.panes.length >= MAX_PANES} onClick={() => splitPane("down")}>
+          <Icon name="rows-2" />
         </button>
         <button type="button" className="termpanel-ib" aria-label={t("termpanel.hide")} {...keyedProps(t("termpanel.hide"), hideKey)} data-testid="termpanel-hide" onClick={toggleTerminal}>
           <ChevronDown />

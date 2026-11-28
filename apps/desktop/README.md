@@ -122,6 +122,11 @@ when its other place is gone. An action that needs a place that is not open (a c
 Settings › Developer) is not listed, because that place registers it while it shows (`src/palette/places.ts`), and a
 later item adds an action with one entry in `ACTIONS`.
 
+## Lane pane and terminal keys
+
+The pane beside a lane also has settable keys for showing it and its Diff, Preview and Tests chips; the bottom terminal
+panel has settable split keys. [Keyboard shortcuts](../../docs/keys.md) lists their defaults and where each acts (167f).
+
 ## Find in a chat
 
 Command-F (Ctrl+F off macOS) in a chat's view (Buddy's, a member's, a coding chat, a lane's, and a job's lanes side by side)
