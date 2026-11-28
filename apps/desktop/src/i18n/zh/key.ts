@@ -48,11 +48,11 @@ export const key: Record<keyof typeof en, string> = {
   // the previous and next lane in the side menu's order (item 167a)
   "key.lanePrev": "上一个泳道",
   "key.laneNext": "下一个泳道",
-  "key.pane": "Show or hide the lane pane",
-  "key.paneDiff": "Show the lane Diff",
-  "key.panePreview": "Show the lane Preview",
-  "key.paneTests": "Show the lane Tests",
-  "key.panelSplitRight": "Split the terminal panel right",
-  "key.panelSplitDown": "Split the terminal panel down",
-  "key.shellReturn": "Start an ended shell again (never an agent)",
+  "key.pane": "显示或隐藏泳道面板",
+  "key.paneDiff": "显示泳道的 Diff",
+  "key.panePreview": "显示泳道的预览",
+  "key.paneTests": "显示泳道的测试",
+  "key.panelSplitRight": "向右拆分终端面板",
+  "key.panelSplitDown": "向下拆分终端面板",
+  "key.shellReturn": "重新启动已结束的 shell（绝不启动智能体）",
 };

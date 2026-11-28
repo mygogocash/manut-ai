@@ -48,11 +48,11 @@ export const key: Record<keyof typeof en, string> = {
   // the previous and next lane in the side menu's order (item 167a)
   "key.lanePrev": "前のレーン",
   "key.laneNext": "次のレーン",
-  "key.pane": "Show or hide the lane pane",
-  "key.paneDiff": "Show the lane Diff",
-  "key.panePreview": "Show the lane Preview",
-  "key.paneTests": "Show the lane Tests",
-  "key.panelSplitRight": "Split the terminal panel right",
-  "key.panelSplitDown": "Split the terminal panel down",
-  "key.shellReturn": "Start an ended shell again (never an agent)",
+  "key.pane": "レーンのパネルを表示または非表示",
+  "key.paneDiff": "レーンの Diff を表示",
+  "key.panePreview": "レーンのプレビューを表示",
+  "key.paneTests": "レーンのテストを表示",
+  "key.panelSplitRight": "ターミナルパネルを右に分割",
+  "key.panelSplitDown": "ターミナルパネルを下に分割",
+  "key.shellReturn": "終了したシェルを再起動（エージェントは起動しない）",
 };
