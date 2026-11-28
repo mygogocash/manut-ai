@@ -837,7 +837,8 @@ export interface PilotApi {
   /// the shop there.
   linkOwner(input: NewOwnerLink): Promise<LinkedOwner>;
   /// `POST /v1/admin/shops/owner/unlink`: the account is signed out of the shop on every device in the same step. Rejects
-  /// with 400 `tenant_required` or `invalid_request`, 404 `shop_not_found` or `not_linked`, and 503 `shops_unavailable`.
+  /// with 400 `tenant_required` or `invalid_request`, 404 `shop_not_found` or `not_linked`, 409 `shop_deleting` (the owner
+  /// said yes to deleting the shop themselves, and that deletion is under way), and 503 `shops_unavailable`.
   unlinkOwner(input: { tenant: string }): Promise<UnlinkedOwner>;
 
   /// `GET /v1/admin/model/usage`: a shop's model spend, cap and calls for one Bangkok month (`YYYY-MM`), the current

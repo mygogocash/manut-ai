@@ -20,7 +20,8 @@
 /// - **What goes.** For each shop they own: the shop's whole data, through the same deletion record and wipe as the
 ///   operator's request and the owner's link (pilot.ts, `ownerDeletesShop`). For each shop they help at: their place there
 ///   and every session of theirs (`helper.left`), and nothing of the shop's. A shop they began to make and never finished
-///   goes too. Then their own sign-in's data: their index of shops, their link code and every session, on every device
+///   goes too, the same way, while it is still theirs (item 169). Then their own sign-in's data: their index of shops,
+///   their link code and every session, on every device
 ///   (tenant-data.ts, `tenantDelete`, as `DELETE /v1/tenant/data` runs it). For an account made with Sign in with Apple,
 ///   the Apple token a sign-in kept is revoked at Apple (account-store.ts); a failure there never stops the deletion: it
 ///   is recorded and retried.
@@ -35,7 +36,10 @@
 /// - **A shop that is not theirs now** (item 140). A shop the record covers is deleted only while the account owns it now,
 ///   or finished once it is gone. One an operator unlinked from the account after a stop, or linked to someone else, is
 ///   answered 409 `not_owner_now` naming it: it is left as it is, with nothing decided in the account's name, and the
-///   record stops covering it, so the person can still delete their account without it.
+///   record stops covering it, so the person can still delete their account without it. An unlink in the very moment
+///   after that check cannot slip in either (item 169): the deletion claims the shop in the shop's own object before it is
+///   decided, and the unlink must withdraw the confirmation first, which fails once the owner said yes. A make that is not
+///   theirs now is left whole and skipped.
 ///
 /// Every try counts against the address's limit on deleting one's own data (`TENANT_DELETE_LIMITER`, index.ts) before the
 /// session is read.
@@ -209,14 +213,17 @@ async function deleteAccount(env: AccountEnv, person: SignedInPerson, asked: { s
     }
     if (!done.ok) return stop("shops", [shop.shop]);
   }
-  // 2. Shops they began to make and never finished.
+  // 2. Shops they began to make and never finished, each only while it is still theirs (pilot.ts, `deleteUnfinishedMake`;
+  //    item 169). One that is not (finished since, and passed on by the operator or unlinked) is left whole and skipped,
+  //    not refused: the person never named it and no list showed it to them, and the journal of makes would put it back
+  //    on the record at every try, so a refusal would stop their account's deletion for good. The record stops covering
+  //    it when the deletion finishes.
+  const notMade: string[] = [];
   for (const tenant of record.makes) {
-    // The record names who asked by the account the make linked as the shop's owner, when its people record got so far.
-    const people = await readPeople(env, tenant);
-    const askedBy = people?.ownerAccount?.subject === person.tenant ? people.ownerAccount.id : "owner";
-    const done = await deleteUnfinishedMake(env, tenant, askedBy).catch(() =>
+    const done = await deleteUnfinishedMake(env, tenant, person.tenant).catch(() =>
       ({ ok: false, error: "shop_unavailable" }) as OwnerShopDeletion);
-    if (!done.ok) return stop("shops", [tenant]);
+    if (!done.ok && done.error === "not_owner_now") notMade.push(tenant);
+    else if (!done.ok) return stop("shops", [tenant]);
   }
   // 3. The shops they help at: they leave, and nothing of the shop's goes.
   for (const place of record.helping) {
@@ -245,9 +252,10 @@ async function deleteAccount(env: AccountEnv, person: SignedInPerson, asked: { s
     return stop("account", body?.failed ?? ["sessions"]);
   }
   await wipe.body?.cancel();
-  // The record says it finished, and what became of the Apple token by now (the alarm may have tried again meanwhile).
-  // Its own write failing leaves nothing of the person's: the record only reads unfinished.
-  const finished = await authWrite(env, "/account-deletion/finish", { subject: person.tenant });
+  // The record says it finished, and what became of the Apple token by now (the alarm may have tried again meanwhile),
+  // without the makes that were not the person's to delete. Its own write failing leaves nothing of the person's: the
+  // record only reads unfinished.
+  const finished = await authWrite(env, "/account-deletion/finish", { subject: person.tenant, notMade });
   if (finished?.ok) apple = ((await finished.json()) as { record: AccountDeletionRecord }).record.apple ?? apple;
   else await finished?.body?.cancel();
 

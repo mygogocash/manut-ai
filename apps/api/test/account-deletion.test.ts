@@ -205,6 +205,82 @@ async function stopAtDecision(person: { headers: { authorization: string } }, ow
   expect(stopped.body).toMatchObject({ error: "deletion_incomplete", step: "shops" });
 }
 
+/// Bindings with AUTH failing the requests `auth` picks and TENANT the ones `tenant` picks, each as `failingWhere` fails one.
+function failingBoth(auth: (request: Request) => boolean, tenant: (request: Request) => boolean): typeof bindings {
+  return { ...failingWhere("AUTH", auth), TENANT: failingWhere("TENANT", tenant).TENANT };
+}
+
+/// The Worker's bindings with `run` done once, just before the first request to `name`'s objects that `picks` chooses goes
+/// on to its object. An operator's change then lands in that very moment of a deletion, whatever the load: two requests
+/// sent at once would only overlap there by luck.
+function landingBefore(name: "AUTH" | "TENANT", picks: (request: Request) => boolean, run: () => Promise<void>):
+  typeof bindings {
+  const namespace = bindings[name];
+  let ran = false;
+  return { ...bindings, [name]: {
+    idFromName: (id: string) => namespace.idFromName(id),
+    get: (id: DurableObjectId) => {
+      const stub = namespace.get(id);
+      return { fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        if (!ran && picks(request)) {
+          ran = true;
+          await run();
+        }
+        return stub.fetch(request);
+      } };
+    },
+  } as unknown as DurableObjectNamespace };
+}
+
+/// Whether `request` is `method path`, and for a read, a read of `tenant`'s, which names it in its query (a write names it
+/// in its body, which this leaves unread).
+function shopAsked(request: Request, tenant: string, method: string, path: string): boolean {
+  const url = new URL(request.url);
+  if (request.method !== method || url.pathname !== path) return false;
+  return method === "GET" ? url.searchParams.get("tenant") === tenant : true;
+}
+
+/// The person's makes on AuthObject's journal of makes.
+function journalOf(person: SignedIn) {
+  return runInDurableObject(authStub(), (_instance, state) =>
+    [...state.storage.kv.list<{ tenant: string; by: string | null }>({ prefix: "pilot-making:" })].map(([, row]) => row)
+      .filter((row) => row.by === person.tenant));
+}
+
+/// A shop the person begins to make that stops at its very last step, listing it: whole in its own object, on no list, and
+/// on the journal of makes. Answers its tenant.
+async function makeStoppingAtList(person: SignedIn, name: string): Promise<string> {
+  const stopping = failingWhere("AUTH", (request) => new URL(request.url).pathname === "/shops-made/finish");
+  const made = await callWith(stopping, "/v1/shops/new", { method: "POST",
+    headers: { ...person.headers, "cf-connecting-ip": freshAddress() } as { authorization: string },
+    body: { name, ownerName: "Dao", template: null } });
+  expect(made.status).toBe(503);
+  const [make] = await journalOf(person);
+  expect(make).toBeDefined();
+  return make!.tenant;
+}
+
+/// The operator asks to delete a live shop: nothing is deleted, and the answer is the owner's link. Answers its token.
+async function askedOnLink(shop: Shop): Promise<string> {
+  const asked = await admin<{ status: string; confirmUrl: string }>("POST", "/v1/admin/pilot/deletions",
+    { tenant: shop.tenant, confirmName: shop.name });
+  expect(asked.status).toBe(202);
+  return asked.body.confirmUrl.split("/delete/")[1]!;
+}
+
+/// The owner says yes on the link, through `target`, from a source address of its own (the link's limit is per address).
+function linkSaysYes(target: typeof bindings, token: string) {
+  return callWith(target, `/v1/pilot/deletions/${token}/decision`, { method: "POST",
+    headers: { "cf-connecting-ip": freshAddress() } as { authorization?: string }, body: { approve: true } });
+}
+
+/// The same make asked for again, which finds it on the journal, finishes it and lists the shop as the person's.
+async function makeAgain(person: SignedIn, name: string): Promise<void> {
+  const again = await asSession(person.headers, "POST", "/v1/shops/new", { name, ownerName: "Dao", template: null });
+  expect(again.status).toBe(201);
+}
+
 type Confirmation = { status: string; request: { id: string }; decision?: { decidedBy: string; role: string } };
 
 /// The shop's current owner confirmation, which outlives the shop as its deletion record does.
@@ -387,9 +463,9 @@ describe("a shop the account no longer owns", () => {
     const refused = await deleteAccount(owner.person, owned);
     expect(refused).toEqual({ status: 409, body: { error: "not_owner_now", shop: shop.tenant } });
     await expectWhole(shop);
-    // Nothing was decided in the former owner's name: the confirmation waits as it did, and the shop's log holds only
-    // the first request, made while they owned it.
-    expect(await shopConfirmation(shop.tenant)).toEqual(waiting);
+    // Nothing was decided in the former owner's name: their stopped request had claimed the shop for that confirmation,
+    // so the unlink withdrew it (item 169), and the shop's log holds only the first request, made while they owned it.
+    expect(await shopConfirmation(shop.tenant)).toEqual({ ...waiting, status: "withdrawn", withdrawnAt: expect.any(Number) });
     const actions = (await auditEntries(shop.tenant)).map((entry) => entry.action);
     expect(actions.filter((action) => action === "deletion.requested")).toHaveLength(1);
     expect(actions).not.toContain("deletion.decided");
@@ -416,20 +492,19 @@ describe("a shop the account no longer owns", () => {
     // The shop has an owner again, and it is not them.
     expect(await deleteAccount(owner.person, owned)).toEqual({ status: 409, body: { error: "not_owner_now", shop: shop.tenant } });
     await expectWhole(shop);
-    expect(await shopConfirmation(shop.tenant)).toEqual(waiting);
+    expect(await shopConfirmation(shop.tenant)).toMatchObject({ status: "withdrawn", request: { id: waiting!.request.id } });
     expect((await asSession(next.headers, "GET", "/v1/people")).status).toBe(200);
 
-    // The new owner deletes their account and the shop with it: the confirmation waiting is decided in their name.
+    // The new owner deletes their account and the shop with it. The former owner's confirmation was withdrawn when they
+    // were unlinked, so the new owner's request opens one of its own and decides it in their name.
     const answer = await deleteAccount(next.person, owned);
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({ deleted: true, shops: [{ id: shop.tenant, name: shop.name }], left: [] });
     expect(await listedShops()).not.toContain(shop.tenant);
     const decided = await shopConfirmation(shop.tenant);
-    expect(decided?.request.id).toBe(waiting?.request.id);
+    expect(decided?.request.id).not.toBe(waiting?.request.id);
     expect(decided).toMatchObject({ status: "decided", decision: { decidedBy: next.accountId, role: "owner" } });
-    // Who asked stays the request that opened the confirmation, as the deletion record's rule is (pilot-store.ts,
-    // `openConfirmation`): the former owner asked while they owned the shop, and the new owner decided.
-    expect(await shopDeletion(shop.tenant)).toMatchObject({ askedBy: owner.accountId, deletedBy: null });
+    expect(await shopDeletion(shop.tenant)).toMatchObject({ askedBy: next.accountId, deletedBy: null });
   });
 
   it("a stopped deletion is finished by the owner who still owns the shop, decided in their name", async () => {
@@ -526,31 +601,269 @@ describe("a shop the account no longer owns", () => {
   });
 });
 
+// Item 169, the seventh security read's finding 5: item 140's check reads the owner, then AuthObject decides and the wipe
+// runs, so an unlink and a link landing between the two used to wipe the new owner's shop. Now an owner's deletion claims
+// the shop in its people record, in one write with the check, for the one confirmation it is about to decide; an unlink
+// while that claim stands must first withdraw that confirmation, which fails once the owner's yes is in. Each test lands
+// the operator's change in one exact moment of the deletion.
+describe("an operator's transfer timed against an owner's deletion", () => {
+  it("after the owner check and before anything is claimed: refused, with nothing decided or wiped", async () => {
+    const { shop, owner } = await ownedShop("Baan Race");
+    const owned = [{ shop: shop.tenant, name: shop.name }];
+    let next: Awaited<ReturnType<typeof linkedOwner>> | undefined;
+    const transfer = landingBefore("AUTH", (request) => new URL(request.url).pathname === "/pilot-deletions/open",
+      async () => {
+        expect((await unlink(shop.tenant)).status).toBe(200);
+        next = await linkedOwner(shop, await appleSignIn());
+      });
+    expect(await deleteThrough(transfer, owner.person, owned))
+      .toEqual({ status: 409, body: { error: "not_owner_now", shop: shop.tenant } });
+    await expectWhole(shop);
+    // The confirmation the request opened in that moment waits, decided by nobody, and the shop's log says nothing of it.
+    const waiting = await shopConfirmation(shop.tenant);
+    expect(waiting).toMatchObject({ status: "pending" });
+    const actions = (await auditEntries(shop.tenant)).map((entry) => entry.action);
+    expect(actions).not.toContain("deletion.requested");
+    expect(actions).not.toContain("deletion.decided");
+    expect((await asSession(next!.headers, "GET", "/v1/people")).status).toBe(200);
+
+    // The new owner's own deletion answers it, in their own name.
+    expect((await deleteAccount(next!.person, owned)).status).toBe(200);
+    expect(await listedShops()).not.toContain(shop.tenant);
+    expect(await shopConfirmation(shop.tenant)).toMatchObject({ status: "decided", request: { id: waiting!.request.id },
+      decision: { decidedBy: next!.accountId, role: "owner" } });
+  });
+
+  it("after the claim and before the decision: the unlink withdraws the confirmation, and the decision is refused", async () => {
+    const { shop, owner } = await ownedShop("Baan Race");
+    const owned = [{ shop: shop.tenant, name: shop.name }];
+    let unlinked: { status: number } | undefined;
+    const transfer = landingBefore("AUTH", (request) => new URL(request.url).pathname === "/pilot-deletions/decide",
+      async () => {
+        unlinked = await unlink(shop.tenant);
+        await linkedOwner(shop, await appleSignIn());
+      });
+    expect(await deleteThrough(transfer, owner.person, owned))
+      .toEqual({ status: 500, body: { error: "deletion_incomplete", step: "shops", failed: [shop.tenant] } });
+    expect(unlinked?.status).toBe(200);
+    await expectWhole(shop);
+    const withdrawn = await shopConfirmation(shop.tenant);
+    expect(withdrawn).toMatchObject({ status: "withdrawn" });
+    expect(withdrawn?.decision).toBeUndefined();
+    expect((await auditEntries(shop.tenant)).map((entry) => entry.action)).not.toContain("deletion.decided");
+    // From now on the former owner is refused, as item 140 refuses them.
+    expect(await deleteAccount(owner.person, owned)).toEqual({ status: 409, body: { error: "not_owner_now", shop: shop.tenant } });
+    await expectWhole(shop);
+  });
+
+  it("after the owner's yes: the unlink is refused until the deletion is done", async () => {
+    const { shop, owner } = await ownedShop("Baan Race");
+    const owned = [{ shop: shop.tenant, name: shop.name }];
+    let unlinked: { status: number; body: unknown } | undefined;
+    // The wipe's first step reads the shop's index of tasks; the operator unlinks the owner just before it.
+    const during = landingBefore("TENANT", (request) => shopAsked(request, shop.tenant, "GET", "/index"), async () => {
+      unlinked = await unlink(shop.tenant);
+    });
+    expect((await deleteThrough(during, owner.person, owned)).status).toBe(200);
+    expect(unlinked).toEqual({ status: 409, body: { error: "shop_deleting" } });
+    expect(await listedShops()).not.toContain(shop.tenant);
+    expect(await shopConfirmation(shop.tenant)).toMatchObject({ status: "decided",
+      decision: { decidedBy: owner.accountId, role: "owner" } });
+  });
+
+  it("an unlink whose withdrawal cannot be written changes nothing, and the claim stands", async () => {
+    const { shop, owner } = await ownedShop("Baan Race");
+    const owned = [{ shop: shop.tenant, name: shop.name }];
+    await stopAtDecision(owner.person, owned);
+    const failing = failingWhere("AUTH", (request) => new URL(request.url).pathname === "/pilot-deletions/withdraw");
+    expect(await callWith(failing, "/v1/admin/shops/owner/unlink", { method: "POST", operator: true,
+      body: { tenant: shop.tenant } })).toEqual({ status: 503, body: { error: "shops_unavailable" } });
+    expect((await shopConfirmation(shop.tenant))?.status).toBe("pending");
+    expect((await asSession(owner.headers, "GET", "/v1/people")).status).toBe(200);
+    // The owner still owns the shop, so the same request finishes their deletion.
+    expect((await deleteAccount(owner.person, owned)).status).toBe(200);
+    expect(await listedShops()).not.toContain(shop.tenant);
+  });
+
+  it("an unlink clears only the claim whose confirmation it withdrew, and takes that claim with it", async () => {
+    const { shop, owner } = await ownedShop("Baan Race");
+    const owned = [{ shop: shop.tenant, name: shop.name }];
+    await stopAtDecision(owner.person, owned);
+    const waiting = await shopConfirmation(shop.tenant);
+    // The shop's object refuses an unlink that names any other confirmation than the one its claim is for.
+    const { peopleCall } = await import("../src/people");
+    const refused = await peopleCall(bindings, shop.tenant, "/people/unlink-owner",
+      { actor: { kind: "system" }, clears: crypto.randomUUID() });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "deletion_claimed", confirmationId: waiting!.request.id });
+    expect((await asSession(owner.headers, "GET", "/v1/people")).status).toBe(200);
+    // The operator's own unlink withdraws it first, and the claim goes in the unlink's write: the next owner, who never
+    // claimed anything, is unlinked without any withdrawal at all.
+    expect((await unlink(shop.tenant)).status).toBe(200);
+    // With nobody linked, a claim naming no account is refused as one naming nobody, never written.
+    const nobody = await peopleCall(bindings, shop.tenant, "/people/claim-deletion", { confirmationId: crypto.randomUUID() });
+    expect(nobody.status).toBe(400);
+    await nobody.body?.cancel();
+    await linkedOwner(shop, await appleSignIn());
+    const noWithdrawal = failingWhere("AUTH", (request) => new URL(request.url).pathname === "/pilot-deletions/withdraw");
+    expect((await callWith(noWithdrawal, "/v1/admin/shops/owner/unlink", { method: "POST", operator: true,
+      body: { tenant: shop.tenant } })).status).toBe(200);
+  });
+
+  it("a claim that cannot be written stops the deletion, and is never taken for a refusal", async () => {
+    const { shop, owner } = await ownedShop("Baan Race");
+    const owned = [{ shop: shop.tenant, name: shop.name }];
+    const failing = failingWhere("TENANT", (request) => new URL(request.url).pathname === "/people/claim-deletion");
+    expect(await deleteThrough(failing, owner.person, owned))
+      .toEqual({ status: 500, body: { error: "deletion_incomplete", step: "shops", failed: [shop.tenant] } });
+    await expectWhole(shop);
+    expect((await shopConfirmation(shop.tenant))?.status).toBe("pending");
+    expect((await accountRecord(owner.person.tenant))?.owned.map((one) => one.shop)).toEqual([shop.tenant]);
+    expect((await deleteAccount(owner.person, owned)).status).toBe(200);
+    expect(await listedShops()).not.toContain(shop.tenant);
+  });
+
+  it("a yes given on the owner's link is finished under the account's claim, so the shop cannot be passed on", async () => {
+    const { shop, owner } = await ownedShop("Baan Race");
+    const owned = [{ shop: shop.tenant, name: shop.name }];
+    // The operator asks; the owner says yes on the link, and that wipe stops at its first read. The link claims nothing.
+    const token = await askedOnLink(shop);
+    const stoppedWipe = failingWhere("TENANT", (request) => shopAsked(request, shop.tenant, "GET", "/index"));
+    expect((await linkSaysYes(stoppedWipe, token)).body).toMatchObject({ state: "deleting" });
+    // The owner deletes their account, which finishes that approved deletion; the operator tries to unlink them as it runs.
+    let unlinked: { status: number; body: unknown } | undefined;
+    const during = landingBefore("TENANT", (request) => shopAsked(request, shop.tenant, "GET", "/index"), async () => {
+      unlinked = await unlink(shop.tenant);
+    });
+    expect((await deleteThrough(during, owner.person, owned)).status).toBe(200);
+    expect(unlinked).toEqual({ status: 409, body: { error: "shop_deleting" } });
+    expect(await listedShops()).not.toContain(shop.tenant);
+  });
+
+  it("a yes given on the owner's link in the moment before the owner's own request opens one is finished the same way",
+    async () => {
+      const { shop, owner } = await ownedShop("Baan Race");
+      const owned = [{ shop: shop.tenant, name: shop.name }];
+      const token = await askedOnLink(shop);
+      let unlinked: { status: number; body: unknown } | undefined;
+      // The link's yes lands just before the account's deletion opens the confirmation (its wipe stopping at its first
+      // read), and the operator tries to unlink the owner as the account's deletion then wipes.
+      const stoppedWipe = failingWhere("TENANT", (request) => shopAsked(request, shop.tenant, "GET", "/index"));
+      const linkFirst = landingBefore("AUTH", (request) => new URL(request.url).pathname === "/pilot-deletions/open",
+        async () => {
+          expect((await linkSaysYes(stoppedWipe, token)).body).toMatchObject({ state: "deleting" });
+        });
+      const during = landingBefore("TENANT", (request) => shopAsked(request, shop.tenant, "GET", "/index"), async () => {
+        unlinked = await unlink(shop.tenant);
+      });
+      expect((await deleteThrough({ ...linkFirst, TENANT: during.TENANT }, owner.person, owned)).status).toBe(200);
+      expect(unlinked).toEqual({ status: 409, body: { error: "shop_deleting" } });
+      expect(await listedShops()).not.toContain(shop.tenant);
+      expect(await shopConfirmation(shop.tenant)).toMatchObject({ status: "decided", decision: { decidedBy: "owner-link" } });
+    });
+
+  it("a shop wiped in the moment before its claim is finished as one already gone, not refused", async () => {
+    const { shop, owner } = await ownedShop("Baan Race");
+    const owned = [{ shop: shop.tenant, name: shop.name }];
+    const wipe = landingBefore("TENANT", (request) => shopAsked(request, shop.tenant, "POST", "/people/claim-deletion"),
+      async () => {
+        const { tenantDelete } = await import("../src/tenant-data");
+        expect((await tenantDelete(bindings, shop.tenant)).status).toBe(200);
+      });
+    const answer = await deleteThrough(wipe, owner.person, owned);
+    expect(answer.status).toBe(200);
+    expect(answer.body.shops).toEqual([{ id: shop.tenant, name: shop.name }]);
+    expect(await listedShops()).not.toContain(shop.tenant);
+  });
+});
+
 describe("a shop the person began to make and never finished", () => {
   it("goes with the account, though no list shows it, and its make leaves the journal", async () => {
     const { forgetTodaysMakes } = await import("./people-fixtures");
     await forgetTodaysMakes();
     const person = await appleSignIn({ withCode: false });
     // The make stops at its very last step, listing the shop: the shop is whole in its own object and on no list.
-    const stopping = failingWhere("AUTH", (request) => new URL(request.url).pathname === "/shops-made/finish");
-    const made = await callWith(stopping, "/v1/shops/new", { method: "POST",
-      headers: { ...person.headers, "cf-connecting-ip": "203.0.113.91" } as { authorization: string },
-      body: { name: "Half Made", ownerName: "Dao", template: null } });
-    expect(made.status).toBe(503);
-    const journal = () => runInDurableObject(authStub(), (_instance, state) =>
-      [...state.storage.kv.list<{ tenant: string; by: string | null }>({ prefix: "pilot-making:" })].map(([, row]) => row)
-        .filter((row) => row.by === person.tenant));
-    const [make] = await journal();
-    expect(make).toBeDefined();
+    const tenant = await makeStoppingAtList(person, "Half Made");
     const { readShop } = await import("../src/people");
-    expect(await readShop(bindings, make!.tenant)).not.toBeNull();
+    expect(await readShop(bindings, tenant)).not.toBeNull();
     expect((await asSession<{ shops: unknown[] }>(person.headers, "GET", "/v1/shops")).body.shops).toEqual([]);
 
     expect((await deleteAccount(person, [])).status).toBe(200);
-    expect(await readShop(bindings, make!.tenant)).toBeNull();
-    expect(await journal()).toEqual([]);
-    expect((await shopDeletion(make!.tenant))?.deletedAt).toBeDefined();
-    expect((await accountRecord(person.tenant))?.makes).toEqual([make!.tenant]);
+    expect(await readShop(bindings, tenant)).toBeNull();
+    expect(await journalOf(person)).toEqual([]);
+    expect((await shopDeletion(tenant))?.deletedAt).toBeDefined();
+    expect((await accountRecord(person.tenant))?.makes).toEqual([tenant]);
+  });
+
+  // Item 169, the seventh security read's finding 1: the account's record keeps the makes it covered, and a make whose
+  // deletion stopped part way used to be wiped when the same request came again, whoever owned the shop by then.
+  it("listed and passed to someone else since its deletion stopped, is left whole with them", async () => {
+    const { forgetTodaysMakes } = await import("./people-fixtures");
+    await forgetTodaysMakes();
+    const person = await appleSignIn({ withCode: false });
+    const tenant = await makeStoppingAtList(person, "Half Made");
+    // The account's deletion stops at the make before anything of it goes: the decision cannot be settled, and the
+    // wipe's first read fails.
+    const stopping = failingBoth((request) => new URL(request.url).pathname === "/pilot-deletions/decide",
+      (request) => shopAsked(request, tenant, "GET", "/index"));
+    expect(await deleteThrough(stopping, person, []))
+      .toEqual({ status: 500, body: { error: "deletion_incomplete", step: "shops", failed: [tenant] } });
+    expect((await accountRecord(person.tenant))?.makes).toEqual([tenant]);
+    // The person makes the same shop again, which lists it as theirs; then the operator passes it to someone else.
+    await makeAgain(person, "Half Made");
+    expect(await listedShops()).toContain(tenant);
+    expect((await unlink(tenant)).status).toBe(200);
+    const next = await linkedOwner({ tenant }, await appleSignIn());
+
+    // The record still covers the make, which is not the person's now: their account goes without it.
+    expect(await deleteAccount(person, [])).toEqual({ status: 200, body: { deleted: true, shops: [], left: [],
+      apple: "no_token" } });
+    expect(await listedShops()).toContain(tenant);
+    const { readShop } = await import("../src/people");
+    expect(await readShop(bindings, tenant)).toMatchObject({ name: "Half Made" });
+    expect((await asSession(next.headers, "GET", "/v1/people")).status).toBe(200);
+    expect((await shopDeletion(tenant))?.deletedAt).toBeUndefined();
+    expect((await auditEntries(tenant)).map((entry) => entry.action)).not.toContain("deletion.decided");
+    // The record says what the deletion took, and the make is not among it.
+    expect((await accountRecord(person.tenant))?.makes).toEqual([]);
+  });
+
+  it("whose people record cannot be read stops the deletion, and is never skipped as someone else's", async () => {
+    const { forgetTodaysMakes } = await import("./people-fixtures");
+    await forgetTodaysMakes();
+    const person = await appleSignIn({ withCode: false });
+    const tenant = await makeStoppingAtList(person, "Half Made");
+    const failing = failingWhere("TENANT", (request) => shopAsked(request, tenant, "GET", "/people"));
+    expect(await deleteThrough(failing, person, []))
+      .toEqual({ status: 500, body: { error: "deletion_incomplete", step: "shops", failed: [tenant] } });
+    const { readShop } = await import("../src/people");
+    expect(await readShop(bindings, tenant)).not.toBeNull();
+    expect((await accountRecord(person.tenant))?.makes).toEqual([tenant]);
+    // The same request finishes it, decided in the maker's name.
+    expect((await deleteAccount(person, [])).status).toBe(200);
+    expect(await readShop(bindings, tenant)).toBeNull();
+    expect(await shopConfirmation(tenant)).toMatchObject({ status: "decided", decision: { role: "owner" } });
+  });
+
+  it("listed since its owner said yes to its deletion, cannot be passed on, and the same request finishes it", async () => {
+    const { forgetTodaysMakes } = await import("./people-fixtures");
+    await forgetTodaysMakes();
+    const person = await appleSignIn({ withCode: false });
+    const tenant = await makeStoppingAtList(person, "Half Made");
+    // The deletion stops at the wipe's first read, after everything that decides it.
+    const stopping = failingWhere("TENANT", (request) => shopAsked(request, tenant, "GET", "/index"));
+    expect(await deleteThrough(stopping, person, []))
+      .toEqual({ status: 500, body: { error: "deletion_incomplete", step: "shops", failed: [tenant] } });
+    await makeAgain(person, "Half Made");
+    expect(await listedShops()).toContain(tenant);
+    // The person said yes while the shop was theirs, and that deletion is under way: nobody else can be made its owner.
+    expect(await unlink(tenant)).toEqual({ status: 409, body: { error: "shop_deleting" } });
+    // It is on the person's own list now, so they name it, and the same deletion finishes, decided in their name.
+    const answer = await deleteAccount(person, [{ shop: tenant, name: "Half Made" }]);
+    expect(answer.status).toBe(200);
+    expect(answer.body.shops).toEqual([{ id: tenant, name: "Half Made" }]);
+    expect(await listedShops()).not.toContain(tenant);
+    expect(await shopConfirmation(tenant)).toMatchObject({ status: "decided", decision: { role: "owner" } });
   });
 });
 

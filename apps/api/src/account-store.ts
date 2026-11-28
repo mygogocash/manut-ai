@@ -207,7 +207,9 @@ type Ops = {
 /// - `POST /forget` `{ subject }`: in one transaction, every row of the person's index of shops (shops-store.ts), and their
 ///   Apple token moved from kept to pending revoke, with the alarm brought forward to try it.
 /// - `POST /revoke` `{ subject }`: one try at the pending revoke now, and what it came to.
-/// - `POST /finish` `{ subject }`: the deletion finished; the lease goes.
+/// - `POST /finish` `{ subject, notMade? }`: the deletion finished; the lease goes. `notMade` names makes the record covers
+///   that were not the person's when their turn came (item 169, account-deletion.ts), which the deletion left whole and
+///   the record stops covering in the same write, so it says what was taken.
 export async function accountDeletionRoute(storage: DurableObjectStorage, request: Request, url: URL, ops: Ops):
   Promise<Response> {
   if (request.method === "GET" && url.pathname === "/account-deletion") {
@@ -289,11 +291,14 @@ export async function accountDeletionRoute(storage: DurableObjectStorage, reques
     case "/account-deletion/revoke":
       return json({ apple: await tryRevoke(storage, ops.env, hash) });
     case "/account-deletion/finish": {
+      // It can only take makes off this record's own list, so anything that is not one of them changes nothing.
+      const notMade: unknown[] = Array.isArray(body.notMade) ? body.notMade : [];
       const record = storage.transactionSync(() => {
         const kept = storage.kv.get<AccountDeletionRecord>(key);
         if (!kept) return null;
         const { runningUntil: _done, ...rest } = kept;
-        const finished: AccountDeletionRecord = { ...rest, finishedAt: kept.finishedAt ?? new Date().toISOString() };
+        const finished: AccountDeletionRecord = { ...rest, makes: rest.makes.filter((one) => !notMade.includes(one)),
+          finishedAt: kept.finishedAt ?? new Date().toISOString() };
         storage.kv.put(key, finished);
         return finished;
       });

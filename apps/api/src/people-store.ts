@@ -18,6 +18,11 @@
 /// - `ownerAccount` and `ownerSessions`: the account the shop's owner signs in with, once the operator linked it, and
 ///   every owner shop session, by the SHA-256 of its token (docs/several-shops.md). Unlinking the account marks each of
 ///   its sessions ended in the same write, as removal does for a helper's. Both are absent until an account is linked.
+/// - `deletionClaim`: the linked account's own deletion of the shop, while it runs (item 169; pilot.ts, `ownerDeletesShop`):
+///   the account and the one confirmation it is deciding. It is written only in one write with the check that the account
+///   is the one linked, and while it stands the account cannot be unlinked until the Worker has withdrawn that confirmation
+///   (`unlink-owner`), so the owner's decision and the owner's link cannot change places. The shop's wipe takes it with the
+///   rest of the record.
 /// - `signIns`: the sign-ins helpers made lately, newest first, one for each helper session opened, so the owner's app can
 ///   tell them once of a new device (docs/people.md, "A helper's new device"). A sign-in is only a session's id, whose it
 ///   is and when, never the token or its hash, and it is not a session: nothing that checks a session reads it. It is
@@ -67,6 +72,10 @@ export type OwnerAccount = { id: string; subject: string; linkedAt: number };
 /// One owner shop session: the linked account it belongs to, when it runs out, and when unlinking ended it.
 export type OwnerSession = { sessionId: string; accountId: string; expiresAt: number; endedAt?: number };
 
+/// The linked account's own deletion of the shop, while it runs: the account, by its link's id, and the owner confirmation
+/// (pilot-store.ts) it decides.
+export type DeletionClaim = { accountId: string; confirmationId: string };
+
 /// One sign-in a helper made: the id of the session it opened, whose it is, and when, by the object's own clock.
 export type HelperSignIn = { sessionId: string; helperId: string; at: number };
 
@@ -87,6 +96,8 @@ export type PeopleRecord = {
   ownerAccount?: OwnerAccount;
   /// Absent on a record no owner session was ever opened for.
   ownerSessions?: Record<string, OwnerSession>;
+  /// Absent unless the linked account's own deletion of the shop has claimed it.
+  deletionClaim?: DeletionClaim;
   /// Newest first. Absent on a record written before sign-ins were kept, which lists none.
   signIns?: HelperSignIn[];
 };
@@ -505,24 +516,50 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     };
   },
 
-  /// `{ actor }`: the operator unlinks the owner's account. Every one of its sessions still running ends in this same
-  /// write, so the account is signed out of this shop on every device at once. Nothing about another shop changes.
+  /// `{ actor, clears? }`: the operator unlinks the owner's account. Every one of its sessions still running ends in this
+  /// same write, so the account is signed out of this shop on every device at once. Nothing about another shop changes.
+  ///
+  /// While the account's own deletion of the shop has claimed it (`claim-deletion`), the unlink is refused 409
+  /// `deletion_claimed` with the confirmation the claim names, unless `clears` names that very confirmation: the Worker
+  /// sends it only once it has withdrawn that confirmation through approval-core (shops.ts), so the account can no longer
+  /// decide it, and the claim goes in this same write. A claim whose confirmation the owner already approved is never
+  /// cleared: that withdrawal fails, and the Worker answers the operator that the shop is being deleted.
   "POST /people/unlink-owner": (record, body, nowMs) => {
     const current = record.ownerAccount;
     if (!current) return refused(404, "not_linked");
+    const claim = record.deletionClaim;
+    if (claim && body.clears !== claim.confirmationId) {
+      return refused(409, "deletion_claimed", { confirmationId: claim.confirmationId });
+    }
     let ended = 0;
     const ownerSessions = Object.fromEntries(Object.entries(record.ownerSessions ?? {}).map(([hash, session]) => {
       if (!ownerSessionLive(record, session, nowMs)) return [hash, session];
       ended++;
       return [hash, { ...session, endedAt: nowMs }];
     }));
-    const { ownerAccount: _unlinked, ...rest } = record;
+    const { ownerAccount: _unlinked, deletionClaim: _withdrawn, ...rest } = record;
     return {
       // The subject goes back to the Worker only, which takes the shop out of that account's index (shops.ts).
       answer: { status: 200, body: { unlinked: current.id, subject: current.subject, sessionsEnded: ended } },
       next: { ...rest, ownerSessions },
       audit: entry(body.actor, SYSTEM, "owner.unlinked", { ownerAccountId: current.id }),
     };
+  },
+
+  /// `{ accountId, confirmationId }`: the linked account's own deletion of the shop claims it for the one confirmation it
+  /// is about to decide (item 169; pilot.ts, `ownerDeletesShop`), in one write with the check that `accountId` is the account
+  /// linked now. Any other account, or none, is refused 409 `not_owner_now` and nothing is written. The account claiming it
+  /// again, for that confirmation or the shop's next one, replaces its claim. No entry: the Worker logs the deletion's
+  /// request and decision, and the claim says nothing about the shop's people.
+  ///
+  /// Why it is here: the confirmation is decided in AuthObject and the wipe spans several objects, so no transaction holds
+  /// the owner check and the decision together. The claim makes the operator's unlink wait on that confirmation instead:
+  /// either the owner's yes lands first and the unlink is refused, or the unlink withdraws it first and the yes is refused.
+  "POST /people/claim-deletion": (record, body) => {
+    if (!text(body.accountId) || !text(body.confirmationId)) return refused(400, "invalid_request");
+    if (record.ownerAccount?.id !== body.accountId) return refused(409, "not_owner_now");
+    const deletionClaim: DeletionClaim = { accountId: body.accountId, confirmationId: body.confirmationId };
+    return { answer: { status: 200, body: { claimed: deletionClaim } }, next: { ...record, deletionClaim } };
   },
 
   /// `{ subject, sessionId, tokenHash, expiresAt }`: the linked account opens the shop on a device. Anyone else is not
