@@ -401,6 +401,10 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    owner's other plans, so work goes on while the Claude limit is spent (`docs/decisions/2026-11-28-more-helpers.md`):
    Codex (`gpt-6.1-sol`) on 167k and 167f, and Antigravity (`gemini-4-hydrogen-xhigh`) on 154, each sandboxed in its own
    worktree, committing only; the lead pushes, waits for CI and merges as for any item.
+   A SEVENTH SECURITY READ, by Codex in its read-only sandbox over today's merges (7184f913 to dacb6dfe), found two high,
+   three medium and one low: items 169 to 173. Found sound: item 148's path checks and editor launch, item 139/139b's omp
+   start, the phone's recheck after a passkey, the lane's git reads, item 167e's flow, the chat's note and title handling.
+   Antigravity's Starter Quota ran out on its first item (resets in about five days); its item, 154, went to Codex.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
