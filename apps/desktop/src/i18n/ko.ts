@@ -40,6 +40,7 @@ import { ef } from "./ko/ef";
 import { ew } from "./ko/ew";
 import { failed } from "./ko/failed";
 import { fb } from "./ko/fb";
+import { files } from "./ko/files";
 import { find } from "./ko/find";
 import { gate } from "./ko/gate";
 import { gathered } from "./ko/gathered";
@@ -207,6 +208,7 @@ export const ko: Record<Key, string> = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,

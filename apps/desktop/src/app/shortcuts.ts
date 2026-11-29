@@ -27,6 +27,7 @@
 //          terminal sees it, so it works with the keyboard inside a terminal (it is manut's, not the program's)
 // An approval card's own 1/2/3 keys live on the card (src/chat/cards), never here.
 // None of these fire while an input method is composing (a Korean, Japanese or Chinese word not yet committed).
+import { getPlaces } from "../palette/places";
 import { folderGroups, getFolderPrefs, orderFolders } from "../sessions/folders";
 import { useEffect } from "react";
 import { getStore, selectAsks, selectSidebarBots, type Ask, type FocusAsk } from "../state/store";
@@ -38,7 +39,7 @@ import { composing } from "../lib/ime";
 import { getTermPanel, toggleTerminal } from "../terminal/state";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { listenMenuClose } from "./menuClose";
-import { paletteOpen, togglePalette } from "../palette/state";
+import { paletteOpen, togglePalette, openQuickOpen } from "../palette/state";
 import { keySheetOpen, toggleKeySheet } from "../keysheet/state";
 import { currentKeys, keysRecording, matches, type KeyAction, type Keys } from "./keys";
 import { toggleSide } from "../sidebar/sideState";
@@ -59,7 +60,7 @@ export function shortcutFor(
   e: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean; keyCode?: number },
   mac: boolean,
   keys: Keys = currentKeys(mac),
-): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "lane-switcher" } | null {
+): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "lane-switcher" } | null {
   if (composing(e)) return null;
   const hit = (a: KeyAction) => keys[a].some((c) => matches(c, e));
   // the bottom terminal panel first: its key is taken before a terminal sees it (onTerminalKey)
@@ -87,6 +88,7 @@ export function shortcutFor(
   if (hit("nav-back")) return { kind: "navigation", step: -1 };
   if (hit("nav-forward")) return { kind: "navigation", step: 1 };
   if (keys["lane-switcher"].some((c) => matches(c, e) || (!c.shift && matches({ ...c, shift: true }, e)))) return { kind: "lane-switcher" };
+  if (hit("quick-open")) return { kind: "quick-open" };
   if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return { kind: "stop" };
   return null;
 }
@@ -181,7 +183,7 @@ export function onShortcutKey(e: KeyboardEvent): void {
   // ⌘K in a macOS terminal clears it (engine-input.ts); the terminal keeps the key
   if (hit.kind === "search" && inTerminal(e.target)) return;
   // While the palette is open its field has the keys: only ⌘K (which closes it) is still a shortcut.
-  if (paletteOpen() && hit.kind !== "search") return;
+  if (paletteOpen() && hit.kind !== "search" && hit.kind !== "quick-open") return;
   // The key sheet is as modal: its own key closes it, and nothing behind it takes a key meanwhile (Esc is its own, in its field).
   if (keySheetOpen() && hit.kind !== "key-sheet") return;
   if (hit.kind === "pane" || hit.kind === "pane-diff" || hit.kind === "pane-preview" || hit.kind === "pane-tests") {
@@ -195,6 +197,12 @@ export function onShortcutKey(e: KeyboardEvent): void {
     e.preventDefault();
     if (hit.kind === "pane") togglePane();
     else setPaneView(key, hit.kind === "pane-diff" ? "diff" : hit.kind === "pane-preview" ? "preview" : "tests");
+    return;
+  }
+  if (hit.kind === "quick-open") {
+    if (e.defaultPrevented || e.repeat || !getPlaces().laneFiles) return;
+    e.preventDefault();
+    openQuickOpen();
     return;
   }
   if (hit.kind === "find") {

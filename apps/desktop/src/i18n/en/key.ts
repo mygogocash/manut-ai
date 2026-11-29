@@ -56,4 +56,5 @@ export const key = {
   "key.navBack": "Go back",
   "key.navForward": "Go forward",
   "key.laneSwitcher": "Switch lanes",
+  "key.quickOpen": "Quick open a lane file",
 };

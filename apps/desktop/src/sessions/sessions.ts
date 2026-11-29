@@ -393,7 +393,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         void letLaneGo({ name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree }, r.cwd);
         return false;
       }
-      patchRec(id, { lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree } });
+      patchRec(id, { lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree, ...(made.sparse_error ? { sparseError: made.sparse_error } : {}) } });
       const key = keys.get(id);
       if (key) {
         const said = [tr("lane.note.made", { branch: made.branch, base: made.base, folder: made.dir })];

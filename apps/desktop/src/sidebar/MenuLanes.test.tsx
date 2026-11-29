@@ -271,3 +271,12 @@ describe("a lane that was not looked at, in the side menu", () => {
     expect(rule).not.toMatch(/amber|blue|red|--ok|--needs|--danger/);
   });
 });
+
+it("shows the same quiet listener chips in each menu lane row", () => {
+  const g = groups();
+  g[0].lanes[0].row.ports = [{ port: 3000, label: "Web", target: "source" }];
+  const html = renderToString(MenuLanesView(props({ groups: g })));
+  expect(html).toContain('data-testid="lane-port"');
+  expect(html).toContain('data-port="3000"');
+  expect(html).toContain("Web");
+});

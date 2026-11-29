@@ -1,0 +1,51 @@
+// The shell's bounded, masked answers. This parser also guards stand-in hosts and an older shell's malformed answer.
+import { maskSecrets } from "@manut/mask-secrets";
+import { compareItemsByFuzzyScore, prepareQuery, scoreItemFuzzy, type FuzzyScorerCache, type IItemAccessor } from "./fuzzy-scorer";
+
+export interface LaneFiles { paths: string[]; cut: boolean }
+export interface FileHit { path: string; row: number; text: string }
+export interface FileSearch { hits: FileHit[]; cut: boolean }
+export interface FileView { path: string; kind: "text" | "markdown" | "image" | "binary"; content: string; cut: boolean }
+export interface FilesHost {
+  laneFiles?(worktree: string): Promise<LaneFiles | null>;
+  laneFile?(worktree: string, path: string): Promise<FileView>;
+  laneFindFiles?(worktree: string, query: string): Promise<FileSearch>;
+  laneFileEditor?(worktree: string, path: string, editor: string, row?: number): Promise<void>;
+}
+export const relativeFile = (path: string): boolean => !!path && path.length <= 4096 && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && !path.startsWith("~") && path.split("/").every((s) => !!s && s !== "." && s !== ".." && s.toLowerCase() !== ".git") && maskSecrets(path) === path;
+const object = (v: unknown): Record<string, unknown> => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
+export function readFiles(raw: unknown): LaneFiles | null {
+  const o = object(raw);
+  if (!Array.isArray(o.paths) || typeof o.cut !== "boolean") return null;
+  return { paths: [...new Set(o.paths.slice(0, 20_000).filter((p): p is string => typeof p === "string" && relativeFile(p)))], cut: o.cut || o.paths.length > 20_000 };
+}
+export function readFile(raw: unknown): FileView {
+  const o = object(raw);
+  if (typeof o.path !== "string" || !relativeFile(o.path) || !["text", "markdown", "image", "binary"].includes(String(o.kind)) || typeof o.content !== "string" || typeof o.cut !== "boolean") throw new Error("unread");
+  const kind = o.kind as FileView["kind"];
+  if (kind === "image" && (!/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(o.content) || o.content.length > 2_800_000)) throw new Error("unread");
+  return { path: o.path, kind, content: kind === "binary" ? "" : kind === "image" ? o.content : maskSecrets(o.content).slice(0, 256 * 1024), cut: o.cut || (kind !== "image" && o.content.length > 256 * 1024) };
+}
+export function readSearch(raw: unknown): FileSearch {
+  const o = object(raw);
+  if (!Array.isArray(o.hits) || typeof o.cut !== "boolean") throw new Error("unread");
+  return { cut: o.cut || o.hits.length > 500, hits: o.hits.slice(0, 500).flatMap((v) => {
+    const h = object(v);
+    return typeof h.path === "string" && relativeFile(h.path) && typeof h.row === "number" && Number.isSafeInteger(h.row) && h.row > 0 && typeof h.text === "string" ? [{ path: h.path, row: h.row, text: maskSecrets(h.text).slice(0, 4096) }] : [];
+  }) };
+}
+
+const accessor: IItemAccessor<string> = {
+  getItemLabel: (p) => p.slice(p.lastIndexOf("/") + 1),
+  getItemDescription: (p) => p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "",
+  getItemPath: (p) => p,
+};
+/** A typed query uses VS Code's ranking; an empty query and score ties put the files opened last first. */
+export function rankFiles(paths: readonly string[], query: string, recent: readonly string[] = []): string[] {
+  const q = prepareQuery(query.slice(0, 256));
+  const cache: FuzzyScorerCache = Object.create(null);
+  const order = new Map(recent.map((p, i) => [p, i]));
+  const age = (p: string) => order.get(p) ?? Number.MAX_SAFE_INTEGER;
+  const files = q.normalized ? paths.filter((p) => scoreItemFuzzy(p, q, true, accessor, cache).score > 0) : [...paths];
+  return files.sort((a, b) => (q.normalized ? compareItemsByFuzzyScore(a, b, q, true, accessor, cache) : 0) || age(a) - age(b) || a.localeCompare(b));
+}

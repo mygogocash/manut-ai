@@ -4,6 +4,7 @@
 // else in the app, each calling the function that button calls; every definition names where else it is pressed
 // (`elsewhere`, found in the app's own files), and a test fails when that place is gone. Nothing here approves, sends,
 // removes or pays: an ask stays an ask on its own card (registry.test.ts holds the registry to that).
+import { openQuickOpen } from "./state";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import type { MenuPage } from "../state/store";
 import { APP_PAGES, LIST_ICON } from "../settings/pages";
@@ -121,6 +122,11 @@ export interface ActionDef {
 }
 
 export const ACTIONS: ActionDef[] = [
+  {
+    id: "quick-open",
+    elsewhere: "lane-files-quick",
+    offer: (c) => c.places.laneFiles ? [{ id: "do:quick-open", label: t("files.quickOpen"), keyAction: "quick-open", icon: "code", run: () => openQuickOpen() }] : [],
+  },
   {
     // the Team page's member menu, "New thread with ..."; the chat box offers it too
     id: "new-chat",

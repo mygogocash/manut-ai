@@ -203,4 +203,7 @@ export const lane = {
   "lane.pane.hide": "Hide lane pane",
   "lane.pane.resize": "Lane pane width",
   "lane.pane.resizeTip": "Drag to resize. Double-click or press {key} to reset.",
+  "lane.sparseFallback": "Whole checkout: git refused the chosen folders. {error}",
+  "lane.pane.files": "Files",
+  "lane.portSource": "Open the terminal or chat for port {port}",
 };

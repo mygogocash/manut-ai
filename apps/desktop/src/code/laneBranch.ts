@@ -39,6 +39,8 @@ export interface LaneBranch {
   base: string;
   dir?: string;
   worktree?: string;
+  /** Said once on the lane row when git refused sparse setup, already masked by the shell. */
+  sparseError?: string;
 }
 
 /** What a landing did (src-tauri/src/lane_land.rs `Landed`, item 102g): `landed` (conflicts included), `nothing`, or `kept` with
@@ -74,6 +76,7 @@ export interface LaneMade {
    *  because git would see them there, or they are links or too big. Both 0 from a shell older than item 72. */
   config: number;
   stayed: number;
+  sparse_error?: string;
 }
 
 /** A lane's working folder the app made, as the shell lists it (`lane_list`): still there or not, how many of its files are
@@ -180,8 +183,9 @@ export function readMade(raw: unknown): LaneMade | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const made = { branch: str(r.branch), base: str(r.base), dir: str(r.dir), worktree: str(r.worktree), left: count(r.left) ?? 0, from: str(r.from), local: str(r.local), config: count(r.config) ?? 0, stayed: count(r.stayed) ?? 0 };
+  const sparseError = str(r.sparse_error);
   const abs = (p: string) => p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p);
-  return isLaneBranch(made.branch) && made.base && abs(made.dir) && abs(made.worktree) ? made : null;
+  return isLaneBranch(made.branch) && made.base && abs(made.dir) && abs(made.worktree) ? { ...made, ...(sparseError ? { sparse_error: sparseError } : {}) } : null;
 }
 
 /** The shell's list (`lane_list`), with every entry that is not one left out. */

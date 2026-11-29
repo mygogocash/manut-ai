@@ -14,7 +14,8 @@
 //
 // One project can set its own (item 99, "settings for one project"): start from the remote, the branch prefix and both
 // clean-ups, each left out to follow every project's choice. Where lanes are made stays one choice for all projects, as it is
-// a place on this Mac, not a habit of one repository. Kept on this computer beside the rest (`manut.worktrees.projects`, by the
+// a place on this Mac, not a habit of one repository. Sparse folders (item 164) are only a project's own choice; an empty
+// list means a whole checkout, and a changed list applies only to its next lane. Kept on this computer beside the rest (`manut.worktrees.projects`, by the
 // project's folder as `pathKey` spells it), and read by the lane code with the project it acts for.
 import { useSyncExternalStore } from "react";
 import { LANE_FOLDER, validPrefix } from "../code/laneBranch";
@@ -28,6 +29,22 @@ export interface WorktreeSettings {
   prefix: string;
   cleanDeleted: boolean;
   cleanMerged: boolean;
+  /** Only a project's own choice can restrict its new lanes. Empty means the whole checkout. */
+  sparse?: string[];
+}
+
+/** The same bounded cone-folder rule as lane.rs, including UTF-8 bytes rather than JavaScript characters. */
+export function sparseProblem(folders: readonly unknown[]): "count" | "empty" | "absolute" | "parent" | "option" | "control" | "long" | null {
+  if (folders.length > 50) return "count";
+  for (const folder of folders) {
+    if (typeof folder !== "string" || !folder.length) return "empty";
+    if (/^[/\\]|^[A-Za-z]:/.test(folder)) return "absolute";
+    if (folder.split(/[/\\]/).includes("..")) return "parent";
+    if (folder.startsWith("-")) return "option";
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(folder)) return "control";
+    if (new TextEncoder().encode(folder).length > 200) return "long";
+  }
+  return null;
 }
 
 export const WORKTREE_DEFAULTS: WorktreeSettings = { root: "", remote: false, prefix: LANE_FOLDER, cleanDeleted: true, cleanMerged: false };
@@ -87,7 +104,7 @@ export function worktreeSettings(project?: string): WorktreeSettings {
 }
 
 /** What one project sets for itself; each field it leaves out follows every project's choice. */
-export type ProjectWorktrees = Partial<Pick<WorktreeSettings, "remote" | "prefix" | "cleanDeleted" | "cleanMerged">>;
+export type ProjectWorktrees = Partial<Pick<WorktreeSettings, "remote" | "prefix" | "cleanDeleted" | "cleanMerged" | "sparse">>;
 const PROJECTS_KEY = "manut.worktrees.projects";
 /** At most this many projects keep their own choices. */
 const MAX_PROJECTS = 100;
@@ -111,6 +128,7 @@ export function parseProjectWorktrees(text: string | null): Record<string, Proje
       ...(typeof r.prefix === "string" && validPrefix(r.prefix) ? { prefix: r.prefix } : {}),
       ...(typeof r.cleanDeleted === "boolean" ? { cleanDeleted: r.cleanDeleted } : {}),
       ...(typeof r.cleanMerged === "boolean" ? { cleanMerged: r.cleanMerged } : {}),
+      ...(Array.isArray(r.sparse) && r.sparse.length && !sparseProblem(r.sparse) ? { sparse: r.sparse as string[] } : {}),
     };
     if (Object.keys(own).length) out[project] = own;
   }
@@ -168,7 +186,7 @@ export function useWorktreeSettings(): WorktreeSettings {
 }
 
 /** What the shell is told when a lane is made. */
-export const startOf = (s: WorktreeSettings): { root: string; remote: boolean } => ({ root: s.root, remote: s.remote });
+export const startOf = (s: WorktreeSettings): { root: string; remote: boolean; sparse?: string[] } => ({ root: s.root, remote: s.remote, ...(s.sparse?.length ? { sparse: [...s.sparse] } : {}) });
 
 /** Why a prefix is refused, or null when it is fine. */
 export function prefixProblem(text: string): "empty" | "slash" | "form" | null {
