@@ -21,6 +21,8 @@ for it on 28 Nov 2026 (`docs/decisions/2026-11-28-capsules-and-gortex.md`).
   are unchanged; `mcp__gortex__change`, which may edit, is left to ask like any edit). No generated skills: forty
   machine-named skills would cost every turn's context more than they save. No repository hooks: the user-level hooks
   already run in `consult-unlock`, and the repository's `deny` would stack on top of them.
+- Held on 29 Nov 2026 (`docs/decisions/2026-11-29-owner-delegated-calls.md`): the main checkout is not tracked, since the
+  trial spent more Claude tokens and saving them comes first now. To turn it on later:
 - Gortex serves every linked worktree through the main checkout. Track it once, from a session started after the install
   (so its MCP tools are loaded): `gortex track ~/Developer/manut-ai`. Then every Paradev workspace and every helper
   worktree of this repository is indexed and watched. Do not track it from a session that has no Gortex tools: the

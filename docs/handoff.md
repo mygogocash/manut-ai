@@ -418,6 +418,12 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    it reset at 03:50. From 29 Nov the owner
    wants Opus for thinking and review only, and execution on Codex (ChatGPT, two accounts) and Gemini (Antigravity, out of
    quota until about 3 Dec); `docs/decisions/2026-11-29-execution-off-claude.md`.
+   Train 3 (169, 167h, 161) failed CI on two tests Codex wrote blind; 169 merged alone as train 3b at 07:05, and 167h and 161
+   were fixed on their branches. The owner then left their open calls to the lead's recommendation
+   (`docs/decisions/2026-11-29-owner-delegated-calls.md`): CodeMirror 6 for 165, 141c's row, Gortex not tracked, no
+   Antigravity upgrade; merging to main stays the owner's, best once 170 and 172 land. Row 175 (removals outside
+   approval-core, from 172's survey) added. Building on Codex: 167c, 155, 141c and 175; the canvas boards for the merged 167
+   rows on a Sonnet helper.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
