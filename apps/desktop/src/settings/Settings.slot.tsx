@@ -789,7 +789,7 @@ function FollowUpSeg() {
 function GeneralPage() {
   const s = useStore();
   const setting = machineSetting();
-  const machine = useSyncExternalStore(setting.subscribe, setting.snapshot).status?.on === true;
+  const machine = useSyncExternalStore(setting.subscribe, setting.snapshot, setting.snapshot).status?.on === true;
   const h = s.hello;
   return (
     <div className="st-page">

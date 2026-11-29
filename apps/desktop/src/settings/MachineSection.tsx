@@ -52,7 +52,7 @@ export function MachineView({ snapshot, onSwitch, onAccept, onCancel, onRead }: 
 
 export function MachineSection() {
   const setting = machineSetting();
-  const snapshot = useSyncExternalStore(setting.subscribe, setting.snapshot);
+  const snapshot = useSyncExternalStore(setting.subscribe, setting.snapshot, setting.snapshot);
   useEffect(() => {
     const read = () => { void setting.load(); };
     read();
