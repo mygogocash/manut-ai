@@ -22,6 +22,8 @@ const phones = [
   { id: "A", name: "Somchai's iPhone", pairedAt: NOW - 3 * 86_400_000, lastSeen: NOW - 120_000, connected: true, push: true, grant: { level: "answer", terminal: false, manage: false } },
   { id: "B", name: "Pixel 9", pairedAt: NOW - 86_400_000, lastSeen: NOW - 86_400_000, connected: false, push: false, grant: { level: "watch", terminal: false, manage: false } },
 ] as const;
+// A connection at Work with Terminal given, and the terminal it has open from afar (item 108f).
+const mini = { id: "C", name: "Mac mini", pairedAt: NOW - 86_400_000, lastSeen: NOW - 60_000, connected: true, push: false, grant: { level: "work", terminal: true, manage: false } } as const;
 const STATES: Record<string, { snapshot: RemoteSnapshot; consenting?: boolean }> = {
   off: { snapshot: { on: false, link: "stopped", pairing: { phase: "idle" }, phones: [] } },
   consent: { snapshot: { on: false, link: "stopped", pairing: { phase: "idle" }, phones: [] }, consenting: true },
@@ -32,6 +34,7 @@ const STATES: Record<string, { snapshot: RemoteSnapshot; consenting?: boolean }>
   finishing: { snapshot: { on: true, link: "ready", pairing: { phase: "finishing" }, phones: [] } },
   wrong: { snapshot: { on: true, link: "ready", pairing: { phase: "failed", reason: "wrong_code" }, phones: [] } },
   paired: { snapshot: { on: true, link: "ready", pairing: { phase: "paired", name: "Somchai's iPhone" }, phones: phones.slice(0, 1) } },
+  terminal: { snapshot: { on: true, link: "ready", pairing: { phase: "idle" }, phones: [mini, phones[1]!], terminals: [{ terminal: "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f", device: "C" }] } },
 };
 const chosen = STATES[params.get("state") ?? "off"] ?? STATES.off!;
 const noop = () => undefined;

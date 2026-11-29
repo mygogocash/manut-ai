@@ -427,6 +427,70 @@ it. On the client a terminal from afar does not let a program write to the clipb
 The browser page needs a terminal emulator; the desktop has `@xterm/xterm`, and adding it to `apps/web` is the owner's
 to allow.
 
+**What 108f built** (29 Nov 2026, built switched off like the rest of 108: a connection has no Terminal until the person
+gives it at the machine).
+
+- *The requests.* `term_open` takes `project` (an id from `projects`, or `null` for home), `cols`, `rows` and `passkey`;
+  `term_input` takes `terminal` and `data` (at most 16 KiB); `term_resize` takes `terminal`, `cols` and `rows`;
+  `term_close` takes `terminal`. Any other field, a command, program, arguments, environment, folder, path, shell or
+  script among them, refuses the whole request as `malformed` before a passkey is issued or a folder is looked up.
+  `apps/desktop/src/remote/terminals.ts` is the machine's side, and `serve.ts` serves the four only when the machine has it.
+- *The folder.* `terminalFolder` (in `fromMachine.ts`) maps a project id to the folder of a project the machine itself
+  listed, and `null` to home; any other word is unknown and refused. The shell starts through the app's own terminal
+  host, which sends the shell a folder, a size and its two callbacks and nothing else: no shell id, no script and no first
+  input, so it is the person's own login shell, chosen by the app's shell as for the terminal panel.
+- *The permission and the passkey.* Work and Terminal are checked from the connection's own record before anything is looked
+  up or challenged, again after its passkey, after the folder is read, after the shell has started, at each input and
+  resize, and before each part of output. The passkey signs the channel and the exact opening (`["term_open", {project,
+  cols, rows}]`), is used once, and is asked again at the next opening; one made for an Allow opens no terminal and one made
+  for a terminal answers nothing else. Taking Terminal away, narrowing the level, a `set_level` from a Manage connection,
+  Unpair and the switch each close that device's terminals at once, since every change is published and `enforce()` closes
+  what the record no longer allows.
+- *Input, resize and close* name the terminal's UUID (the shell's own number never leaves the machine) and work only for the
+  connection that opened it, on the channel it opened it on: another device, or the same device's other channel, is told
+  `no_terminal`. Output (`term_output`, base64url, at most 16 KiB a part) goes only to that channel.
+- *Closing.* After 15 minutes without input (counted from the opening and from each input; output and a resize do not
+  renew it), when the channel drops, when the device's last channel goes, on Unpair, when the switch goes off, when the
+  shell exits, when permission is withdrawn, at the machine's own Close, and when more than 8 MiB of output waits to be sent.
+  The device is told with a fixed reason. A shell that finishes starting after its channel went is stopped as its number
+  arrives.
+- *Output and its pace.* A part is sent, then the shell's output credit goes back, and a flood is held to 512 KiB a second
+  after a 256 KiB burst, so the reply to a keystroke waits behind at most one part, not megabytes, and the shell is held
+  back by its own credit as a slow terminal would hold it. The machine keeps the newest 5,000 lines and 8 MiB in memory and
+  erases them at close; no request reads them back yet, since a terminal ends with its session.
+- *The journal* records that a terminal opened and that it closed, with the device and a fixed reason, in memory. It never
+  holds a byte typed or printed, nor the folder. The machine's window (Settings, Sharing and access) shows a Terminal toggle
+  beside each Work connection and lists the terminals opened from afar, with the device that opened each and Close.
+- *The client.* `@manut/machine-client` has `MachineTerminal` and `MacRemote.openTerminal`: the scrollback (the same two
+  limits) lives in memory and is erased when the terminal ends, the session drops, the machine is forgotten or Terminal is
+  taken away; output is believed only as base64url of at most one part for a terminal it knows, with the output of at most
+  four unknown terminals held while an opening is awaited. The desktop's card (Settings, Machines) offers home or the
+  machine's own projects, Open (with the passkey sheet) and Close, in an `@xterm/xterm` with no addon: a program's request
+  to write or read the clipboard (OSC 52) is consumed before it is parsed, a link it prints (OSC 8) is shown and never
+  followed, and typing goes out in slices of at most 4,096 characters with at most 64 KiB waiting.
+- *The web half waits for the owner.* The page has no terminal: `@xterm/xterm` in `apps/web` is a dependency, and adding it
+  is the owner's to allow. The shared client already carries the requests, so the page needs only an emulator and a card.
+- *Tests.* `terminals.test.ts` (every named field, each level, a passkey each opening and for its words, the folder rule, the
+  15-minute idle on a stand-in clock, the channel's end, narrowing during each await, the scrollback, the pace, and the
+  journal), `terminalsHost.test.ts` (through the real `RemoteMac` and a fake relay), `apps/api/test/remote-mac.test.ts` (a
+  terminal across the real relay object, no marker in any frame), `machine-client`'s `terminal.test.ts`,
+  `machines/terminalIo.test.ts` (the clipboard rule on xterm's own parser), the Settings tests, and two browser specs
+  (`e2e/machine-terminal.spec.ts` for the card and its screen, and a terminal state in `e2e/remote-settings.spec.ts`).
+  Sixty mutants were each run against the tests that name them, and all fail them: a field check removed, `command`
+  allowed in `term_open`, a shell handed to the shell host, the folder read from the request or falling back to the word
+  sent, the requests served without a store; each Terminal check removed (after the folder, after the shell starts, at
+  input, at resize, at output, `enforce`, the publish on a level change from afar, Work-only for the Settings toggle); the
+  opening's passkey skipped; ownership by device or by session dropped; idle renewed by output, set to 16 minutes or not
+  renewed by input; the end with the channel, with the device and with the switch removed; the journal given the folder or
+  output; the scrollback limits changed and its erasure removed; the pace, the credit order, the clock clamp and the backlog
+  close removed; the size limits widened; the client's early-output hold, bounds, project check and end on a status removed;
+  the card's close of a terminal that opens after it went, and its Settings note and Work-only switches; and the clipboard
+  handler, the link handler, the slicing, the replay and the cap on a paste (the last four in a real browser). Four survived
+  at first (output after a narrowing, the switch's own clear, the erasure of the buffer, and the cap on a paste, which only
+  a real xterm exercises), a test was added for each, and every file was restored. Not checked
+  here: a real shell started by the Rust side from a remote request, the real passkey sheet, and a second Mac; the Rust
+  shell start is the terminal panel's own, unchanged.
+
 ### 7. The browser and pictures from that machine
 
 **Pictures** in a chat (what the person or an agent attached, a screenshot an agent took) come with Watch, on request,

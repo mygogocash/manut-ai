@@ -79,7 +79,7 @@ export async function raster(blob: Blob): Promise<{ mime: string; bytes: Uint8Ar
   } finally { bitmap.close(); }
 }
 
-export function fromMachine(d: MachineDeps, image = raster): MachineWork {
+export function knownMachineProjects(d: Pick<MachineDeps, "sessions" | "host">) {
   const folders = async () => [...new Set([
     ...d.sessions.getState().list.map((r) => r.cwd),
     ...d.sessions.getState().recent.map((r) => r.cwd),
@@ -89,6 +89,17 @@ export function fromMachine(d: MachineDeps, image = raster): MachineWork {
     id: toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(cwd)))),
     name: maskSecrets(folderName(cwd)), cwd,
   })));
+  return knownProjects;
+}
+
+/** The folder a terminal from afar may start in: null for the user's home, a listed project's folder for its id, and
+ *  undefined for any other word, so a request can never name a folder the machine did not list itself. */
+export function terminalFolder(known: () => Promise<readonly { id: string; cwd: string }[]>): (project: string | null) => Promise<string | null | undefined> {
+  return async (project) => project === null ? null : (await known()).find((p) => p.id === project)?.cwd;
+}
+
+export function fromMachine(d: MachineDeps, image = raster): MachineWork {
+  const knownProjects = knownMachineProjects(d);
   const projects = async () => {
     const listed: (MachineProject & { cwd: string })[] = [];
     // Each identity uses the shell's git runner. Reading in order avoids starting a process for every saved folder at once.

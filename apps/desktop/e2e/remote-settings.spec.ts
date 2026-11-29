@@ -114,7 +114,7 @@ test("Run as a machine registers only after consent, Cancel changes nothing, and
 
 for (const theme of ["light", "dark"] as const) {
   test(`each state of the page draws on the app's stylesheets (${theme})`, async ({ page }) => {
-    for (const state of ["off", "consent", "unavailable", "ready", "showing", "code", "finishing", "wrong", "paired"]) {
+    for (const state of ["off", "consent", "unavailable", "ready", "showing", "code", "finishing", "wrong", "paired", "terminal"]) {
       await page.goto(`/e2e/remote.html?state=${state}&theme=${theme}`);
       await expect(page.getByTestId("remote-page")).toBeVisible();
       if (state === "showing") await expect(page.getByTestId("remote-qr")).toBeVisible();
@@ -128,6 +128,25 @@ for (const theme of ["light", "dark"] as const) {
         await expect(levels.nth(1).getByRole("radio", { name: "Watch" })).toHaveAttribute("aria-checked", "true");
         await expect(levels.nth(1).getByRole("radio")).toHaveText(["Watch", "Answer", "Work"]);
         await expect(page.getByTestId("remote-levels-note")).toContainText("A change applies to the phone's next request.");
+      }
+      if (state === "terminal") {
+        // Terminal is the machine's to give, beside Manage, for a connection at Work only; what is open from afar is listed
+        // with the device that opened it and a Close (item 108f).
+        const given = page.getByTestId("remote-terminal");
+        await expect(given).toHaveCount(1);
+        await expect(given).toHaveAttribute("aria-label", "Let Mac mini open terminals");
+        await expect(given).toHaveAttribute("aria-checked", "true");
+        // Each switch is named beside it, and the page says what Terminal gives.
+        await expect(page.locator(".rm-perm", { hasText: "Terminal" })).toBeVisible();
+        await expect(page.locator(".rm-perm", { hasText: "Manage" })).toBeVisible();
+        await expect(page.getByTestId("remote-terminal-note")).toContainText("lets it open a login shell on this Mac");
+        await expect(page.getByTestId("remote-manage")).toHaveCount(1);
+        await expect(page.getByText("Terminals opened from afar")).toBeVisible();
+        await expect(page.getByText("Opened by Mac mini")).toBeVisible();
+        await expect(page.getByTestId("remote-terminal-close")).toBeVisible();
+      } else {
+        await expect(page.getByTestId("remote-terminal")).toHaveCount(0);
+        await expect(page.getByTestId("remote-terminal-close")).toHaveCount(0);
       }
       // No text under 12px, and no capitals by style, on what this page adds.
       const small = await page.evaluate(() =>
