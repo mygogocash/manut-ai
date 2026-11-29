@@ -300,6 +300,9 @@ importers:
       '@manut/format':
         specifier: workspace:*
         version: link:../../packages/format
+      '@manut/machine-client':
+        specifier: workspace:*
+        version: link:../../packages/machine-client
       '@manut/mask-secrets':
         specifier: workspace:*
         version: link:../../packages/mask-secrets
@@ -531,6 +534,19 @@ importers:
         version: 5.1.1(@types/node@26.6.10)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.10)(esbuild@0.28.2))
 
   packages/format:
+    devDependencies:
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.1
+        version: 5.1.1(@types/node@26.6.10)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.10)(esbuild@0.28.2))
+
+  packages/machine-client:
+    dependencies:
+      '@manut/remote-channel':
+        specifier: workspace:*
+        version: link:../remote-channel
     devDependencies:
       typescript:
         specifier: 7.0.2

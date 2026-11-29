@@ -75,6 +75,7 @@ export const set: Record<keyof typeof en, string> = {
   "set.source": "ソース管理",
   "set.artifacts": "成果物",
   "set.remote": "共有とアクセス",
+  "set.machines": "Machines",
   "set.mcp": "MCP とスキル",
   "set.developer": "開発者",
   "set.report": "問題を報告",

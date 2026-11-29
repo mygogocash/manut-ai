@@ -190,6 +190,8 @@ export async function pairWithMac(deps: PairDeps, text: string, onStep: (step: P
   const pipe = dialled.pipe;
   let channel: Channel | null = null;
   let grant: { deviceId: string; doorToken: Uint8Array; secret: Uint8Array } | null = null;
+  // K's bytes, kept only for a vault that holds K outside the page (the desktop's keychain item); zeroed whatever happens.
+  let kept: Uint8Array | null = null;
   try {
     let started: Awaited<ReturnType<typeof startPairing>>;
     try {
@@ -217,8 +219,9 @@ export async function pairWithMac(deps: PairDeps, text: string, onStep: (step: P
     if (request?.t !== "passkey" || !challenge || challenge.length !== 32 || rp?.id !== deps.rpId || request.user !== grant.deviceId) {
       return fail("ended");
     }
-    // K becomes a key that cannot be read back, and its bytes go.
+    // K becomes a key that cannot be read back; its bytes go, except the one copy `vault.save` is handed at the end.
     const k = await importSharedSecret(grant.secret);
+    kept = grant.secret.slice();
     grant.secret.fill(0);
 
     const registration = await makePasskey(deps, pipe, onStep, { rpId: deps.rpId, challenge, userId: grant.deviceId, label: deps.label });
@@ -248,7 +251,7 @@ export async function pairWithMac(deps: PairDeps, text: string, onStep: (step: P
       ...(tailnet ? { tailnet } : {}),
     };
     try {
-      await deps.vault.save(mac);
+      await deps.vault.save(mac, kept);
     } catch {
       mac.doorToken.fill(0);
       return fail("storage");
@@ -258,6 +261,7 @@ export async function pairWithMac(deps: PairDeps, text: string, onStep: (step: P
   } catch {
     return fail("ended");
   } finally {
+    kept?.fill(0);
     channel?.close();
     if (grant) {
       grant.secret.fill(0);

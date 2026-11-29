@@ -37,6 +37,8 @@ mod lane_scripts;
 mod lane_source;
 mod lock;
 mod machine;
+mod machine_keys;
+mod machine_passkey;
 mod machine_project;
 mod omp_asks;
 mod outside_use;
@@ -763,6 +765,64 @@ async fn remote_keys_remove_device(id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || remote_keys::change(|doc| Ok(remote_keys::without_device(doc, &id))))
         .await
         .map_err(|_| "keychain".to_string())?
+}
+
+/// What the keychain keeps for reaching other machines (machine_keys.rs), as the page is given it: each machine's ids, door
+/// token and K, and never the passkey's private half; null when none is kept. `unavailable` on a computer with no keychain
+/// support, where the page keeps nothing. Reading makes nothing.
+#[tauri::command]
+async fn machine_keys_read() -> Result<Option<String>, String> {
+    let text = tauri::async_runtime::spawn_blocking(machine_keys::read).await.map_err(|_| "keychain".to_string())??;
+    Ok(text.map(|t| t.as_str().to_owned()))
+}
+
+/// Opens (for at most five minutes) or closes the shell's window for pairing one machine, while the page shows a pairing.
+#[tauri::command]
+fn machine_pairing(open: bool) {
+    machine_keys::set_pairing(open);
+}
+
+/// Makes a key for the machine being paired, after the person's own unlock (Touch ID or the login password), and answers
+/// as a passkey's creation does. Refused (`no_pairing`) outside an open window; `cancelled` when the sheet was closed.
+#[tauri::command]
+async fn machine_passkey_make(request: machine_keys::MakeRequest) -> Result<machine_keys::Registration, String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::make_passkey(&request)).await.map_err(|_| "keychain".to_string())?
+}
+
+/// Keeps a machine the page says is paired, with the key the shell made for it, spending the open window. Refused
+/// (`no_pairing`) with no window or another key, `invalid` for a malformed record, `exists` or `credential_taken` for one held.
+#[tauri::command]
+async fn machine_keys_add(machine: machine_keys::MachineIn) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::add_machine(machine)).await.map_err(|_| "keychain".to_string())?
+}
+
+/// Signs one 32-byte challenge with a machine's key, after the person's own unlock, and answers as a passkey's answer does.
+/// Refused for a credential not kept (`not_found`) and another relying party (`wrong_rp`); `cancelled` when the sheet was closed.
+#[tauri::command]
+async fn machine_passkey_sign(request: machine_keys::SignRequest) -> Result<machine_keys::Assertion, String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::sign_passkey(&request)).await.map_err(|_| "keychain".to_string())?
+}
+
+/// Keeps a machine's tailnet door, or drops it with null; only the door's one port under a plain `ts.net` name.
+#[tauri::command]
+async fn machine_keys_road(host: String, road: Option<machine_keys::Road>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::change(|doc| machine_keys::with_road(doc, &host, road)))
+        .await
+        .map_err(|_| "keychain".to_string())?
+}
+
+/// Forgets a machine, K and the passkey's key with it.
+#[tauri::command]
+async fn machine_keys_remove(host: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::change(|doc| Ok(machine_keys::without_machine(doc, &host))))
+        .await
+        .map_err(|_| "keychain".to_string())?
+}
+
+/// Marks a pairing code's door as started on this desktop, and says whether it was new.
+#[tauri::command]
+async fn machine_keys_spend(door: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || machine_keys::spend(&door)).await.map_err(|_| "keychain".to_string())?
 }
 
 /// Keystrokes (and pastes) from the terminal view into session `id`.
@@ -2439,6 +2499,14 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_keys_touch_device,
         remote_keys_set_level,
         remote_keys_remove_device,
+        machine_keys_read,
+        machine_pairing,
+        machine_passkey_make,
+        machine_keys_add,
+        machine_passkey_sign,
+        machine_keys_road,
+        machine_keys_remove,
+        machine_keys_spend,
         term_link::term_link_take,
         disk::disk_watch,
         turn_files::turn_files_take,

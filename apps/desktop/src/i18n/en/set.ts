@@ -73,6 +73,7 @@ export const set = {
   "set.source": "Source control",
   "set.artifacts": "Artifacts",
   "set.remote": "Sharing and access",
+  "set.machines": "Machines",
   "set.mcp": "MCP and Skills",
   // Settings › Developer: Practice or Connected, the API origin, and signing in to it
   "set.developer": "Developer",

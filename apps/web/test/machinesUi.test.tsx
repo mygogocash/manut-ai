@@ -2,8 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { importSharedSecret, toBase64Url, type Grant } from "@manut/remote-channel";
 import { expect, it, vi } from "vitest";
 import { MacTab } from "../src/app/mac/MacTab";
-import { CLEAR_MS, type MacBackend } from "../src/app/mac/remote";
-import type { MacLink, Message } from "../src/app/mac/session";
+import { CLEAR_MS, type MacBackend, type MacLink, type Message } from "@manut/machine-client";
 import { memoryVault } from "../src/app/mac/vault";
 import { en as s } from "../src/app/strings";
 import { whenText } from "../src/ui/owner";

@@ -226,6 +226,9 @@ export class MacRemote {
 
   get hostId(): string | null { return this.#mac?.hostId ?? null; }
 
+  /// The passkey's credential id for this machine, which a client that shows its own sheet names the machine by.
+  get credentialId(): Uint8Array | null { return this.#mac?.credentialId ?? null; }
+
   may(name: string, request: Message = {}, own = false): boolean {
     return this.#view.phase === "paired" && this.#view.link === "live" && mayRequest(this.#view.machine, name, request, own);
   }
@@ -489,10 +492,16 @@ export class MacRemote {
 
   /// The app came into view or went out of it. In view, a dropped session is dialled again at once.
   setVisible(visible: boolean): void {
+    const wasVisible = this.#visible;
     this.#visible = visible;
-    if (!visible) return;
+    if (!visible) {
+      if (this.#listTimer !== null) this.#backend.timers.clear(this.#listTimer);
+      this.#listTimer = null;
+      return;
+    }
     this.#checkClear();
     if (this.#view.phase === "paired" && !this.#link) void this.#connect();
+    else if (!wasVisible && this.#link) void this.#refresh();
   }
 
   /// The phone said it went offline or came back.
@@ -712,14 +721,24 @@ export class MacRemote {
     const signed = await decisionChallenge(nonceBytes, { deviceId: mac.deviceId, requestId: askBinding(chat, id), revision, optionId: decision.optionId });
     const settle = (answer: Message | null) =>
       this.#setAsk(chat, id, { busy: null, confirm: null, note: !answer ? "no_answer" : answer.t === "done" ? decision.done : noteFor(answer.reason) });
+    const stillAllowed = (): boolean => {
+      if (this.#link !== link || !this.#shown(id)) return false;
+      // A level narrowed while the person's sheet was open must also stop this client from sending its proof.
+      if (!this.may(decision.request.t as string, decision.request)) {
+        this.#setAsk(chat, id, { busy: null, confirm: null, note: "level" });
+        return false;
+      }
+      return true;
+    };
     const prompt = (): void => {
-      if (this.#link !== link || !this.#shown(id)) return;
+      if (!stillAllowed()) return;
       // Started inside the person's tap when it comes from Confirm: the prompt opens before anything awaits.
-      const asked = this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId });
+      const asked = this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, purpose: decision.busy === "allow" ? "allow" : "answer" });
       this.#setAsk(chat, id, { busy: decision.busy, confirm: null });
       asked.then(
-        async (passkey) => { if (this.#link === link && this.#shown(id)) settle(await this.#ask({ ...decision.request, ...decision.second, [decision.proofField]: proofOf(nonce, passkey) })); },
+        async (passkey) => { if (stillAllowed()) settle(await this.#ask({ ...decision.request, ...decision.second, [decision.proofField]: proofOf(nonce, passkey) })); },
         (error: unknown) => {
+          if (!stillAllowed()) return;
           // A closed prompt, or one the browser would not open without a fresh tap: the challenge still holds, so the
           // person can confirm again while it lasts. The Mac refuses it once it ran out.
           if (error instanceof PasskeyCancelled) this.#setAsk(chat, id, { busy: null, note: "confirm", confirm: prompt });
@@ -796,7 +815,7 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(name === "start" || name === "send" || name === "revoke" ? { purpose: name } : {}) });
         if (!current()) return finish(null);
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }));
       } catch (error) {

@@ -13,6 +13,8 @@ export default defineConfig({
       // names the channel package as the web app does, by an alias (apps/web/vite.config.ts), since the web app does not
       // list it as a dependency.
       "@manut/remote-channel": decodeURIComponent(new URL("../../packages/remote-channel/src/index.ts", import.meta.url).pathname),
+      // The client of the person's machines (packages/machine-client), which the same test runs, named the same way.
+      "@manut/machine-client": decodeURIComponent(new URL("../../packages/machine-client/src/index.ts", import.meta.url).pathname),
     },
   },
   plugins: [

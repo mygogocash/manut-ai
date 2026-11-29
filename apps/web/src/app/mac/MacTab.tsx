@@ -1,15 +1,28 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { Machines } from "./machines";
+import {
+  type ApprovalAsk,
+  type AskNote,
+  type AskState,
+  type AskView,
+  type ChatRow,
+  type ChatState,
+  type MacBackend,
+  Machines,
+  MacRemote,
+  type MacView,
+  type MessageView,
+  type NotifyView,
+  type OpenChat,
+  type QuestionAsk,
+} from "@manut/machine-client";
 import { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./MachineWork";
 import "./machines.css";
 import { BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon } from "../../ui/marks";
 import { Loading, Notice, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../../ui/owner";
 import type { AppStrings, MacStrings } from "../strings";
 import type { PracticeBackend } from "./practice";
-import { type AskNote, type AskState, MacRemote, type MacBackend, type MacView, type NotifyView, type OpenChat } from "./remote";
 import { browserScanner, type Scanner } from "./scan";
 import type { OpenedLink } from "./setup";
-import type { ApprovalAsk, AskView, ChatRow, ChatState, MessageView, QuestionAsk } from "./wire";
 
 /// The Your Mac tab (docs/remote-access.md, "What a person does", steps 3 to 5): pair this phone with the person's Mac
 /// by its code and the four digits, then watch the Mac's chats and answer their asks. It is drawn from `MacRemote`'s
