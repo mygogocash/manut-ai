@@ -42,6 +42,8 @@ enum CodexAsk {
 pub struct Codex {
     cwd: String,
     resume: Option<String>,
+    fork: bool,
+    fork_failed: bool,
     seq: u64,
     /// request id -> method, for matching responses
     calls: HashMap<u64, &'static str>,
@@ -96,6 +98,8 @@ impl Codex {
         Codex {
             cwd: cwd.into(),
             resume: resume.map(String::from),
+            fork: false,
+            fork_failed: false,
             seq: 0,
             calls: HashMap::new(),
             thread: None,
@@ -124,6 +128,12 @@ impl Codex {
             steers: HashMap::new(),
         }
     }
+    /// Fork is a protocol operation, not the interactive CLI command (0.169.0 ThreadForkParams).
+    pub fn forking(mut self, fork: bool) -> Codex {
+        self.fork = fork;
+        self
+    }
+
     /// This chat's thread starts (or continues) in `mode`, one of [`modes_for`]`("codex")`, and every turn carries it, so
     /// neither Codex's own configuration nor a project's `.codex/config.toml` chooses how it asks (item 89). Anything
     /// else leaves the adapter as it was; [`start_mode`] has already refused it.
@@ -147,6 +157,14 @@ impl Codex {
             base["sandbox"] = Value::String(sandbox.into());
         }
         base
+    }
+    fn refuse_fork(&mut self, st: &mut Step, why: &str) {
+        // A refused copy must never resume or send into its source thread.
+        self.queued.clear();
+        self.fork_failed = true;
+        let message = clip(&format!("Codex could not fork the conversation: {why}"), 200);
+        self.end(st, "error", Some(message.clone()));
+        st.emit(ev("session.error", json!({"kind": "fork_failed", "message": message})));
     }
     fn call(&mut self, st: &mut Step, method: &'static str, params: Value) {
         self.seq += 1;
@@ -411,6 +429,8 @@ impl Adapter for Codex {
                     st.emit(ev("session.note", json!({"kind": "new_conversation", "text": clip(&format!("The earlier Codex conversation was not found ({msg}); a new one started."), 240)})));
                     let params = self.thread_params(json!({"cwd": self.cwd.clone()}));
                     self.call(&mut st, "thread/start", params);
+                } else if what == "thread/fork" {
+                    self.refuse_fork(&mut st, &msg);
                 } else if what == "thread/revert" {
                     self.revert_to = None;
                     st.emit(ev("session.error", json!({"message": clip(&format!("Not taken back: {msg}"), 200)})));
@@ -445,8 +465,10 @@ impl Adapter for Codex {
                     st.out(json!({"method": "initialized"}));
                     match self.resume.clone() {
                         Some(thread) => {
-                            let params = self.thread_params(json!({"threadId": thread}));
-                            self.call(&mut st, "thread/resume", params)
+                            let mut base = json!({"threadId": thread});
+                            if self.fork { base["cwd"] = json!(self.cwd); }
+                            let params = self.thread_params(base);
+                            self.call(&mut st, if self.fork { "thread/fork" } else { "thread/resume" }, params)
                         }
                         None => {
                             let params = self.thread_params(json!({"cwd": self.cwd.clone()}));
@@ -457,7 +479,11 @@ impl Adapter for Codex {
                     let cwd = self.cwd.clone();
                     self.call(&mut st, "skills/list", json!({"cwds": [cwd]}));
                 }
-                "thread/start" | "thread/resume" => {
+                "thread/start" | "thread/resume" | "thread/fork" => {
+                    if what == "thread/fork" && (!is_uuid(&s(&r["thread"], "id")) || self.resume.as_deref() == r["thread"]["id"].as_str()) {
+                        self.refuse_fork(&mut st, "the agent did not return a new conversation id");
+                        return st;
+                    }
                     self.thread = r["thread"].get("id").and_then(Value::as_str).map(String::from);
                     self.model_id = s(r, "model");
                     let mut f = json!({"agent_session": self.thread.clone().unwrap_or_default(), "model": self.label(&self.model_id)});
@@ -800,6 +826,9 @@ impl Adapter for Codex {
     }
 
     fn on_input(&mut self, input: Input) -> Result<Step, String> {
+        if self.fork_failed {
+            return Err("The conversation could not be forked. Restart to try again.".into());
+        }
         let mut st = Step::default();
         match input {
             Input::Send { text, images, id } => {
@@ -958,6 +987,40 @@ mod tests {
     };
 
     // ---- Codex app-server (fixture from the protocol schema, codex-rs/app-server-protocol) --------
+
+    #[test]
+    fn fork_lane_codex_uses_the_new_thread_and_never_falls_back_to_the_source() {
+        let source = "01a1cad5-b3bb-7f52-9de5-0bfc4cd293f4";
+        let copied = "01a1cad5-b3bb-7f52-9de5-0bfc4cd293f5";
+        let init = r#"{"id":1,"result":{}}"#;
+        let mut x = Codex::new("/lanes/copy", Some(source)).forking(true).starting_in("ask");
+        x.start();
+        let st = x.on_line(init);
+        let fork = written(&st).into_iter().find(|v| v["method"] == "thread/fork").unwrap();
+        assert_eq!(fork["params"], json!({"threadId": source, "cwd": "/lanes/copy", "approvalPolicy": "untrusted", "sandbox": "workspace-write"}));
+        assert!(!written(&st).iter().any(|v| v["method"] == "turn/start"));
+        let id = fork["id"].as_u64().unwrap();
+        let st = x.on_line(&json!({"id": id, "result": {"thread": {"id": copied}, "model": "gpt-test", "approvalPolicy": "untrusted", "sandbox": {"type": "workspaceWrite"}}}).to_string());
+        assert!(st.events.iter().any(|v| v["agent_session"] == copied));
+        assert!(st.write.is_empty(), "copying sends no turn");
+        let st = x.on_input(Input::send("Try something else")).unwrap();
+        let turn = written(&st).into_iter().find(|v| v["method"] == "turn/start").unwrap();
+        assert_eq!(turn["params"]["threadId"], copied);
+        assert_eq!(turn["params"]["approvalPolicy"], "untrusted");
+        for answer in [json!({"error": {"message": "unknown method"}}), json!({"result": {"thread": {"id": source}}}), json!({"result": {"thread": {}}})] {
+            let mut x = Codex::new("/lanes/copy", Some(source)).forking(true).starting_in("ask");
+            x.start();
+            let st = x.on_line(init);
+            let id = written(&st).into_iter().find(|v| v["method"] == "thread/fork").unwrap()["id"].clone();
+            x.on_input(Input::send("queued until ready")).unwrap();
+            let mut answer = answer;
+            answer["id"] = id;
+            let st = x.on_line(&answer.to_string());
+            assert!(st.write.is_empty(), "a refusal never resumes or starts another thread");
+            assert!(st.events.iter().any(|v| v["event"] == "session.error"));
+            assert!(x.on_input(Input::send("do not send to the source")).is_err());
+        }
+    }
 
     #[test]
     fn codex_handshake_thread_then_turn_with_command_approval() {

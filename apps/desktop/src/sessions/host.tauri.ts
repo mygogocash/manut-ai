@@ -56,13 +56,13 @@ export class TauriHost implements SessionHost, BuddyHost {
     exit.onmessage = (c) => onExit(c);
     return invoke<number>("session_start", { agent, cwd, sessionId: sessionId ?? null, resume: resume ?? null, link: link ?? null, account: account ?? null, cols, rows, onData: data, onExit: exit });
   }
-  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string) {
+  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean) {
     const { invoke, Channel } = await this.core();
     const ch = new Channel<ChatEvent>();
     ch.onmessage = (ev) => onEvent(ev);
     // `suggest`: the person turned on suggested next messages (lib/suggest.ts); the shell passes Claude Code its own flag for it.
     // `mode`: checked again in the shell against the agent's own list, and none means its careful one
-    return invoke<number>("chat_start", { agent, cwd, resume: resume ?? null, account: account ?? null, session: session ?? null, suggest: suggest === true, mode: mode ?? null, onEvent: ch });
+    return invoke<number>("chat_start", { agent, cwd, resume: resume ?? null, account: account ?? null, session: session ?? null, suggest: suggest === true, mode: mode ?? null, fork: fork === true, onEvent: ch });
   }
   async chatInput(id: number, input: ChatInput) {
     const { invoke } = await this.core();
@@ -269,6 +269,12 @@ export class TauriHost implements SessionHost, BuddyHost {
   async laneWorktree(cwd: string, names: string[], start?: LaneStart) {
     const { invoke } = await this.core();
     const made = readMade(await invoke<unknown>("lane_worktree", { cwd, names, start: start ?? null }));
+    if (!made) throw new Error("no_folder");
+    return made;
+  }
+  async laneForkWorktree(source: string, names: string[]) {
+    const { invoke } = await this.core();
+    const made = readMade(await invoke<unknown>("lane_fork_worktree", { source, names }));
     if (!made) throw new Error("no_folder");
     return made;
   }

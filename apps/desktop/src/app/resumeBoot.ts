@@ -56,6 +56,7 @@ function snapshot(): ResumeSnap {
         ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}),
         ...(r.error ? { error: r.error } : {}),
         ...(r.agentSession ? { agentSession: r.agentSession } : {}),
+        ...(r.forkFrom ? { forkFrom: r.forkFrom } : {}),
         ...(r.account ? { account: r.account } : {}),
         ...(r.bot ? { bot: r.bot } : {}),
         ...(r.model ? { model: r.model } : {}),

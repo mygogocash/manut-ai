@@ -363,6 +363,8 @@ export interface SessionRec {
   open?: OpenAs;
   /** The chat's own session id (Claude Code session, Codex thread, pi session), when the agent said. */
   agentSession?: string;
+  /** A pending conversation copy. Never resume this id without the fork operation. */
+  forkFrom?: string;
   /** The chat's model, when known. */
   model?: string;
   /** A model picked while a turn ran: the agent takes it from the next turn on (Claude Code), shown until then. */
