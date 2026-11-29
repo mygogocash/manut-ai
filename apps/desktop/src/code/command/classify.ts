@@ -276,9 +276,9 @@ export function classify(words: string[], where: Where): Verdict {
     // as printenv does, so they are read as it is. A field or a key called env (`.env`, `{env: 1}`) and jq's own `$env`
     // variable are only names. yq's `load` and its kinds (`load_str`, `load_xml`) read any file the expression names,
     // which no word shows as a path (item 116), and yq's `eval` runs an expression built from strings as it runs (item 120).
-    if (looked.some((w) => /(?<![.\w$])(?:env|strenv|envsubst)\b(?!\s*:)|\$ENV\b|\$__prog_args\b/.test(w))) return thisMac();
-    if (name === "yq" && looked.some((w) => /(?<![.\w$])load(_\w+)?\s*\(/.test(w))) return thisMac();
-    if (name === "yq" && looked.some((w) => /(?<![.\w$])eval\s*\(/.test(w))) return unknownProgram(name);
+    if (looked.some((w) => /(?:^|[^.\w$])(?:env|strenv|envsubst)\b(?!\s*:)|\$ENV\b|\$__prog_args\b/.test(w))) return thisMac();
+    if (name === "yq" && looked.some((w) => /(?:^|[^.\w$])load(_\w+)?\s*\(/.test(w))) return thisMac();
+    if (name === "yq" && looked.some((w) => /(?:^|[^.\w$])eval\s*\(/.test(w))) return unknownProgram(name);
     return (v("read", say("kit.say.read"), undefined, { text: new Set(ops.slice(0, 1)) }));
   }
   if (name === "sort") return (hasIn("ktST", words.slice(1), "-o", "--output") ? v("change", say("kit.say.change"), 1) : v("read", say("kit.say.read")));

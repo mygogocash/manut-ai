@@ -50,13 +50,13 @@ test("reads a masked diff, open threads first, folded resolved threads, and Next
   await expect(review).not.toContainText(FAKE);
   expect(await review.getByTestId("prs-thread").evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-thread")))).toEqual(["open", "resolved"]);
   const resolved = review.locator('[data-thread="resolved"]');
-  await expect(resolved.getByRole("button")).toHaveAttribute("aria-expanded", "false");
+  await expect(resolved.locator(".prs-thread-head")).toHaveAttribute("aria-expanded", "false");
   await expect(resolved.getByTestId("prs-comment")).toHaveCount(0);
   await expect(review.getByTestId("prs-comment-prev")).toBeDisabled();
   await review.getByTestId("prs-comment-next").click();
   await expect(review.locator('[data-current="true"]')).toContainText("And the tax");
   await review.getByTestId("prs-comment-next").click();
-  await expect(resolved.getByRole("button")).toHaveAttribute("aria-expanded", "true");
+  await expect(resolved.locator(".prs-thread-head")).toHaveAttribute("aria-expanded", "true");
   await expect(review.locator('[data-current="true"]')).toContainText("Fixed already");
   await review.getByTestId("prs-comment-prev").click();
   await expect(review.locator('[data-current="true"]')).toContainText("And the tax");

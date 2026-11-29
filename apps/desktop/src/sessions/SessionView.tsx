@@ -29,6 +29,7 @@ import { ownSetting } from "./ownSetting";
 import type { Bot } from "../lib/protocol";
 import { AgentMark } from "./AgentMark";
 import { fgName, TermRowMark } from "./TermRowMark";
+import { terminalMark, TerminalStateMark } from "./terminalState";
 import { SessionFace } from "./SessionFace";
 import { agentDef, agentLabel, asksFirst, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec, isShell } from "./agents";
 import { pickTitle } from "./titles";
@@ -916,6 +917,7 @@ export function SessionView() {
   // a lane whose agent runs: a session that ended, or waits for Resume, says how in its own words, as it did. The person has the lane
   // open, so it is never "not looked at" here.
   const laneMark = lane && rec.status === "running" && !rec.paused ? laneMarkOf(laneStatus(laneFactsOf(rec, laneOf(chatKey), turn, needs ? 1 : 0))) : null;
+  const termMark = mode === "terminal" ? terminalMark(rec, ss.unseen[rec.id]) : null;
   const status = rec.paused
     ? t("resume.pausedShort")
     : rec.view === "terminal" && canToggle
@@ -930,7 +932,7 @@ export function SessionView() {
               : turn
                 ? tr("ss.working")
                 : tr("ss.ready")
-            : STATUS[rec.status]
+            : termMark ? tr(termMark.words) : STATUS[rec.status]
               ? tr(STATUS[rec.status])
               : rec.status;
   return (
@@ -955,12 +957,13 @@ export function SessionView() {
           </span>
           <span className="ss-head-now">
             <span
-              className={`ss-head-st ${rec.view === "terminal" && canToggle ? "mode" : rec.status}${mode === "terminal" ? " term" : ""}${laneMark ? " lane" : `${showChat && !turn ? " idle" : ""}${showChat && needs ? " needs" : ""}`}`}
+              className={`ss-head-st ${rec.view === "terminal" && canToggle ? "mode" : rec.status}${mode === "terminal" ? " term" : ""}${laneMark || termMark ? " lane" : `${showChat && !turn ? " idle" : ""}${showChat && needs ? " needs" : ""}`}`}
               title={status}
               data-testid="session-status"
-              data-lane-status={laneMark?.status}
+              data-lane-status={laneMark?.status ?? termMark?.status}
             >
               {laneMark && headDot(laneMark) && <LaneDot mark={laneMark} testId="session-lane-mark" />}
+              {termMark && <TerminalStateMark mark={termMark} />}
               {status}
             </span>
             {bg > 0 && (

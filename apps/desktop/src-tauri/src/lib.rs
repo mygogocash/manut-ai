@@ -12,6 +12,7 @@ mod appimage;
 mod ask_tool;
 mod buddy_chat;
 mod claude_usage;
+mod terminal_status;
 mod credits;
 mod computer;
 mod custom_agents;
@@ -52,6 +53,7 @@ mod review;
 mod preview;
 mod pulls;
 mod pull_review;
+mod pull_replies;
 mod pulls_other;
 mod providers;
 mod remote_door;
@@ -796,6 +798,12 @@ async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || sessions.close_all()).await.map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn terminal_state(shell: State<'_, Shell>, id: u32) -> Result<Option<terminal_status::Record>, String> {
+    let home = user_home()?;
+    Ok(shell.sessions.terminal_state(id, &home))
+}
+
 /// Start allow-listed agent `agent` in folder `cwd` as a chat: its structured mode (the fixed arguments in
 /// the allow-list), with events for the chat view on `on_event` and, once, `{event:"exit", code, error}`.
 /// Only an agent id, a folder, optionally a Claude Code session id or Codex thread id, optionally the account a
@@ -1016,6 +1024,24 @@ async fn pulls_view(boards: State<'_, Arc<pulls::Boards>>, source: String, repo:
 #[tauri::command]
 async fn pulls_diff(request: pull_review::Request) -> Result<pull_review::Diff, String> {
     tauri::async_runtime::spawn_blocking(move || pull_review::diff(request)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pull_action_ask(asks: State<'_, Arc<pull_replies::Ledger>>, request: pull_replies::Request) -> Result<pull_replies::Ask, String> {
+    let l = Arc::clone(&asks);
+    tauri::async_runtime::spawn_blocking(move || l.ask(request)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pull_action_settle(asks: State<'_, Arc<pull_replies::Ledger>>, approval: serde_json::Value) -> Result<pull_replies::Done, String> {
+    let l = Arc::clone(&asks);
+    tauri::async_runtime::spawn_blocking(move || l.settle(approval)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pull_action_withdraw(asks: State<'_, Arc<pull_replies::Ledger>>, id: String) -> Result<(), String> {
+    asks.withdraw(&id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1465,6 +1491,30 @@ async fn lane_files(worktree: String) -> Result<lane_files::Files, String> {
 async fn lane_file(worktree: String, path: String) -> Result<lane_files::FileView, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || lane_files::read(&home, &worktree, &path)).await.map_err(|_| "unread")?
+}
+
+#[tauri::command]
+async fn lane_file_save(worktree: String, path: String, content: String, hash: String) -> Result<lane_files::write::Saved, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::save(&home, &worktree, &path, &content, &hash)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
+async fn lane_file_create(worktree: String, path: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::create(&home, &worktree, &path)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
+async fn lane_file_rename(worktree: String, path: String, to: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::rename(&home, &worktree, &path, &to)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
+async fn lane_file_remove(worktree: String, path: String, untracked: bool) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::remove(&home, &worktree, &path, untracked)).await.map_err(|_| "unwritten")?
 }
 
 #[tauri::command]
@@ -1978,6 +2028,11 @@ pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     Some(claude_usage::relay_main(args))
 }
 
+/// Observations from a terminal's lifecycle hooks can never answer its permission prompts.
+pub fn terminal_status_relay(args: &[std::ffi::OsString]) -> Option<i32> {
+    terminal_status::relay(args)
+}
+
 pub fn run() {
     let machine = run_as_machine::Machine::new(user_home().ok().map(|home| run_as_machine::file(&home)), Box::new(run_as_machine::Os));
     // There is no reliable launch reason at this early point without legacy process inspection. The consent sheet
@@ -2054,6 +2109,7 @@ pub fn run() {
             app.manage(Arc::new(gh_me::Me::default()));
             // the asks that push a lane and open or merge its pull request, each settled once (review.rs)
             app.manage(Arc::new(review::Ledger::default()));
+            app.manage(Arc::new(pull_replies::Ledger::default()));
             app.manage(Arc::new(pulls::Boards::default()));
             // pull requests on Azure DevOps, Gitea and Forgejo, read only (pulls_other.rs)
             app.manage(Arc::new(pulls_other::Others::default()));
@@ -2211,6 +2267,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         session_resize,
         session_close,
         session_close_all,
+        terminal_state,
         chat_start,
         chat_input,
         chat_close,
@@ -2273,6 +2330,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_diff,
         lane_files,
         lane_file,
+        lane_file_save,
+        lane_file_create,
+        lane_file_rename,
+        lane_file_remove,
         lane_find_files,
         lane_file_editor,
         lane_review,
@@ -2315,6 +2376,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         pulls_view,
         pulls_diff,
         pulls_comments,
+        pull_action_ask,
+        pull_action_settle,
+        pull_action_withdraw,
         pulls_methods,
         pulls_other_remote,
         pulls_other_board,

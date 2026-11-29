@@ -2082,3 +2082,7 @@ body.split-dragging .xterm {
   font-size: 12px;
   font-weight: 600;
 }
+
+/* A finished terminal turn uses the same weight as a lane not opened yet. */
+.tr-n.unread { font-weight: 600; }
+.terminal-state-mark { display: inline-flex; align-items: center; flex: none; }

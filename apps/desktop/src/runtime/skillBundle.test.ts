@@ -113,3 +113,7 @@ describe("what the shell answers", () => {
     expect(readInstallAsk({ id: "a1", agent: "cursor", folder: "x", skills: [] })).toBeNull();
   });
 });
+it("refuses unpaired surrogates and accepts valid pairs without needing regex lookbehind", () => {
+  for (const text of ["\ud800", "\udc00", "a\udc00", "\ud800\ud800\udc00", "\ud800\udc00\udc00"]) expect(skillsRefusal([{ name: "x", files: [{ path: "SKILL.md", text }] }])?.reason).toBe("binary_file");
+  for (const text of ["plain", "😀", "a😀b"]) expect(skillsRefusal([{ name: "x", files: [{ path: "SKILL.md", text }] }])).toBeNull();
+});

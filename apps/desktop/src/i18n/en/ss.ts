@@ -36,6 +36,7 @@ export const ss = {
   "ss.needsYou": "Needs you",
   "ss.working": "Working",
   "ss.ready": "Ready",
+  "ss.done": "Done",
   "ss.backToChat": "Back to the chat",
   "ss.openTerminal": "Open in Terminal",
   "ss.open.label": "Open as",

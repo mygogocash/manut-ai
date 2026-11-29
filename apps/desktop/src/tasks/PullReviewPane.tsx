@@ -15,6 +15,8 @@ import type { BoardRow } from "./board";
 import type { TaskHost } from "./host";
 import type { PullDetail } from "./types";
 import { commentPlaces, commentStep, fillRepairDraft, NO_COMMENTS, orderedThreads, repairPrompt, reviewBoxKey, reviewLane, type PullComments, type RepairKind, type ReviewComment } from "./pullReview";
+import { PullReplyEditor } from "./PullReplyEditor";
+import type { PullAction } from "./pullReply";
 import "../code/lanepane.css";
 
 function useRead<T>(read: () => Promise<T>) {
@@ -31,7 +33,8 @@ function useRead<T>(read: () => Promise<T>) {
     void read().then((d) => { if (live) setData(d); }, (e) => { if (live) { setFailed(true); setTooLarge((e instanceof Error ? e.message : String(e)) === "review_too_large"); } }).finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
   }, [read, attempt]);
-  return { data, failed, busy, tooLarge, retry: () => setAttempt((n) => n + 1) };
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { data, failed, busy, tooLarge, retry };
 }
 
 function reviewState(state: string): string {
@@ -45,12 +48,13 @@ function reviewState(state: string): string {
   }
 }
 
-export function ReviewCommentsView({ data, current, opened, onOpen, onMove }: {
+export function ReviewCommentsView({ data, current, opened, onOpen, onMove, onAction }: {
   data: PullComments;
   current: number;
   opened: ReadonlySet<string>;
   onOpen: (id: string, open: boolean) => void;
   onMove: (by: -1 | 1) => void;
+  onAction?: (action: PullAction) => void;
 }) {
   const places = commentPlaces(data);
   const selected = places[current]?.key;
@@ -62,7 +66,7 @@ export function ReviewCommentsView({ data, current, opened, onOpen, onMove }: {
   );
   return <section className="prs-sec" data-testid="prs-comments">
     <div className="band">{t("prs.comments")}</div>
-    <p className="l2">{t("prs.readOnly")}</p>
+    <p className="l2">{t(onAction ? "prs.action.readThenAsk" : "prs.readOnly")}</p>
     {places.length > 0 && <div className="prs-comment-nav" role="group" aria-label={t("prs.comments")}>
       <button type="button" className="btn" data-testid="prs-comment-prev" disabled={current <= 0} onClick={() => onMove(-1)}>{t("prs.previousComment")}</button>
       <span role="status">{t("prs.commentPlace", { n: current + 1, total: places.length })}</span>
@@ -77,6 +81,10 @@ export function ReviewCommentsView({ data, current, opened, onOpen, onMove }: {
         </button>
         {open && thread.comments.map((c) => draw(c, `${thread.id}:${c.id}`))}
         {open && thread.more && <p className="l2">{t("prs.commentsMore")}</p>}
+        {open && onAction && thread.comments[0] && <div className="prs-repair">
+          <button type="button" className="btn" data-testid="prs-thread-reply" onClick={() => onAction({ kind: "reply", thread: thread.id, comment: thread.comments[0].id, body: "" })}>{t("prs.action.reply")}</button>
+          <button type="button" className="btn" data-testid="prs-thread-resolve" onClick={() => onAction({ kind: thread.resolved ? "unresolve" : "resolve", thread: thread.id, comment: thread.comments[0].id })}>{t(thread.resolved ? "prs.action.unresolve" : "prs.action.resolve")}</button>
+        </div>}
       </div>;
     })}
     {data.comments.map((c) => draw(c, `conversation:${c.id}`))}
@@ -97,6 +105,14 @@ export function PullReview({ host, row, detail, lane }: { host: TaskHost; row: B
   const [current, setCurrent] = useState(0);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [draftFull, setDraftFull] = useState(false);
+  const [action, setAction] = useState<PullAction | null>(null);
+  const [requestClosed, setRequestClosed] = useState(detail.pull.state === "closed");
+  const { retry: retryComments } = comments;
+  const actionDone = useCallback((a: PullAction) => {
+    if (a.kind === "close") setRequestClosed(true);
+    if (a.kind === "reopen") setRequestClosed(false);
+    retryComments();
+  }, [retryComments]);
   const root = useRef<HTMLDivElement>(null);
   const places = commentPlaces(comments.data ?? NO_COMMENTS);
   const place = Math.min(current, Math.max(places.length - 1, 0));
@@ -133,6 +149,11 @@ export function PullReview({ host, row, detail, lane }: { host: TaskHost; row: B
     getStore().dispatch({ type: "ui.draft", bot: lane.key, text: getDraft(lane.key) });
   };
   return <div ref={root} data-testid="prs-pull-review">
+    {host.pullActionAsk && <div className="prs-repair">
+      <button type="button" className="btn" disabled={!!action} data-testid="prs-request-state" onClick={() => setAction({ kind: requestClosed ? "reopen" : "close" })}>{t(requestClosed ? "prs.action.reopen" : "prs.action.close")}</button>
+      {!requestClosed && <button type="button" className="btn" disabled={!!action} data-testid="prs-request-reopen" onClick={() => setAction({ kind: "reopen" })}>{t("prs.action.reopen")}</button>}
+    </div>}
+    {action && <PullReplyEditor host={host} repo={row.repo} number={row.pull.number} initial={action} files={diff.data?.files.map((f) => f.path) ?? []} onClose={() => setAction(null)} onDone={actionDone} />}
     {lane && <div className="prs-repair">
       <button type="button" className="btn" data-testid="prs-fix-checks" disabled={!detail.checks.some((c) => c.state === "failed")} onClick={() => repair("checks")}>{t("prs.fixChecks")}</button>
       <button type="button" className="btn" data-testid="prs-address-comments" disabled={!comments.data || comments.failed || comments.busy || !repairPrompt(detail, comments.data, "comments")} onClick={() => repair("comments")}>{t("prs.addressComments")}</button>
@@ -145,9 +166,10 @@ export function PullReview({ host, row, detail, lane }: { host: TaskHost; row: B
         {diff.data?.tooLarge && <p role="status">{t("prs.diffTooLarge")}</p>}
         {!diff.data?.tooLarge && <PaneDiffView whole={diff.data ?? { files: [], moreFiles: 0 }} scopes={null} prefs={prefs} onPrefs={setDiffPrefs} current={currentFile} onCurrent={setCurrentFile} viewed={viewed} onViewed={(file, yes) => setViewedFiles((was) => setViewed(was, file, yes))} folds={folds} onFolds={setFolds} read={{ failed: diff.failed, busy: diff.busy, retry: diff.retry }} />}
       </>}
+      {host.pullActionAsk && !requestClosed && !!diff.data?.files.length && <button type="button" className="btn" data-testid="prs-lines-comment" disabled={!!action} onClick={() => setAction({ kind: "lines", path: diff.data!.files[0].path, start: 1, line: 1, side: "RIGHT", body: "" })}>{t("prs.action.lines")}</button>}
     </section>
     {comments.failed && <p role="alert">{t(comments.tooLarge ? "prs.commentsTooLarge" : "prs.commentsFailed")} <button type="button" className="btn" data-testid="prs-comments-retry" disabled={comments.busy} onClick={comments.retry}>{t("prs.retry")}</button></p>}
     {comments.busy && !comments.data && <Spinner />}
-    {comments.data && <ReviewCommentsView data={comments.data} current={place} opened={opened} onOpen={open} onMove={move} />}
+    {comments.data && <ReviewCommentsView data={comments.data} current={place} opened={opened} onOpen={open} onMove={move} onAction={host.pullActionAsk && !action && !requestClosed ? setAction : undefined} />}
   </div>;
 }

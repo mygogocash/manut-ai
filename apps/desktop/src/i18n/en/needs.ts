@@ -10,4 +10,5 @@ export const needs = {
   "needs.emptyText": "When the team wants to send, spend or publish, it asks here first.",
   // Needs you says since when an ask waits; History's chips and kinds
   "needs.since": "Waiting since {when}",
+  "needs.terminal": "{agent} is waiting for you in its terminal. Open it to read and answer there.",
 };

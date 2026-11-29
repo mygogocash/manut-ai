@@ -1245,16 +1245,31 @@ impl Sessions {
         let extra = terminal_args(agent_id, new_session, resume)?;
         let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
         let mut env = crate::providers::session_env(agent_id, mine, account_env, true);
+        if agent_id == "claude" && crate::claude_usage::RelayHost::current().enabled() {
+            env.retain(|(k, _)| k != crate::terminal_status::ENV);
+            env.push((crate::terminal_status::ENV.into(), crate::terminal_status::new_key()));
+        }
         env.extend(link_env);
         argv.extend(extra);
         // Claude Code's status line runs manut's relay, which records the usage it reports and runs the person's own
         // status line unchanged (`claude_usage.rs`; Claude Code with the person's own status line, on macOS and Linux
-        // outside an AppImage). It reads the home the session runs with: an added account's, else the one set here.
-        let home_env = crate::providers::session_env(agent_id, mine, account_env, false);
+        // outside an AppImage). The same one-session settings add silent lifecycle hooks, with a distinct run key.
+        // It reads the home the session runs with: an added account's, else the one set here.
+        let mut home_env = crate::providers::session_env(agent_id, mine, account_env, false);
+        home_env.retain(|(k, _)| k != crate::terminal_status::ENV);
+        home_env.extend(env.iter().filter(|(k, _)| k == crate::terminal_status::ENV).cloned());
         argv.extend(crate::claude_usage::terminal_args(agent_id, cwd, &home_env, &crate::claude_usage::RelayHost::current()));
         // the person's own arguments, last
         argv.extend(crate::providers::extra_args(agent_id, mine, through_cmd)?);
         self.spawn(argv, cwd, Some(path_env), &env, cols, rows, sink)
+    }
+
+    /// Only this PTY's run key is read, never a path supplied by the page or the hook payload.
+    pub fn terminal_state(&self, id: u32, home: &Path) -> Option<crate::terminal_status::Record> {
+        let live = self.live.lock().ok()?;
+        let l = live.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
+        let (_, key) = l.account_env.iter().find(|(k, _)| k == crate::terminal_status::ENV)?;
+        crate::terminal_status::read(home, key)
     }
 
     /// The conversation the Codex in the foreground of session `id` holds open ([`crate::fg::codex_conversation`]), in
@@ -2288,6 +2303,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         base.canonicalize().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_hook_records_belong_to_a_pty_run_not_a_resumed_conversation() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = no_ask_dir("terminal-state");
+        let program = dir.join("stand-in");
+        std::fs::write(&program, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PWD/$MANUT_TERMINAL_STATUS.args.tmp\"\nmv \"$PWD/$MANUT_TERMINAL_STATUS.args.tmp\" \"$PWD/$MANUT_TERMINAL_STATUS.args\"\nread line\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mine = crate::providers::Stored { path: program.to_string_lossy().into_owned(), ..Default::default() };
+        let config = [("CLAUDE_CONFIG_DIR".into(), dir.join("config").to_string_lossy().into_owned()),
+            (crate::terminal_status::ENV.into(), "not-the-apps-key".into())];
+        let s = Sessions::default();
+        let conversation = "12345678-1234-4234-8234-123456789abc";
+        let a = s.start_agent_mine("claude", &dir, None, Some(conversation), None, &config, &mine, 80, 24, |_| {}).unwrap();
+        let b = s.start_agent_mine("claude", &dir, None, Some(conversation), None, &config, &mine, 80, 24, |_| {}).unwrap();
+        let key = |id| s.live.lock().unwrap().get(&id).unwrap().account_env.iter().find(|(k, _)| k == crate::terminal_status::ENV).unwrap().1.clone();
+        let (ka, kb) = (key(a), key(b));
+        assert_ne!(ka, kb);
+        for run in [&ka, &kb] {
+            let args = dir.join(format!("{run}.args"));
+            assert!(wait_for(|| args.exists()));
+            let text = std::fs::read_to_string(args).unwrap();
+            let words: Vec<_> = text.lines().collect();
+            assert_eq!(&words[..3], ["--resume", conversation, "--settings"]);
+            let settings: serde_json::Value = serde_json::from_str(words[3]).unwrap();
+            let hook = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"].as_str().unwrap();
+            assert!(hook.ends_with(&format!("--terminal-status-relay {run} working")));
+            assert!(settings.get("statusLine").is_none());
+        }
+        let dest = crate::terminal_status::path(&dir, &ka).unwrap();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, r#"{"state":"needs_you","at":152}"#).unwrap();
+        assert_eq!(s.terminal_state(a, &dir).unwrap().state, crate::terminal_status::State::NeedsYou);
+        assert!(s.terminal_state(b, &dir).is_none());
+        assert!(s.terminal_state(u32::MAX, &dir).is_none());
+        s.close(a);
+        assert!(s.terminal_state(a, &dir).is_none());
+        s.close_all();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Item 170 (the seventh security read): pi and OmO are refused in [`launch_with`], the one place every start of an agent

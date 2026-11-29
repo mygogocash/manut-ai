@@ -38,3 +38,13 @@ describe("the read-only threads", () => {
     expect(html).toContain("&lt;img");
   });
 });
+
+
+it("offers only ask-opening controls when a write handler is present, including unresolve on an opened resolved thread", () => {
+  const html = renderToString(<ReviewCommentsView data={data} current={0} opened={new Set(["resolved"])} onOpen={() => {}} onMove={() => {}} onAction={() => {}} />);
+  expect(html).toContain("Reply to thread");
+  expect(html).toContain("Resolve thread");
+  expect(html).toContain("Reopen thread");
+  expect(html).toContain("Each action asks you first.");
+  expect(html).not.toContain("Yes, this once");
+});
