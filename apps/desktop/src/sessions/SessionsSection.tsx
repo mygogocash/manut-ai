@@ -440,7 +440,8 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
         e.preventDefault();
         items[(to + items.length) % items.length]?.focus({ preventScroll: true });
       }}>
-        <p className="ss-h" data-testid="lane-source">{t("lane.from.chosen", { branch: sourceName(source) })}</p>
+        <p className="ss-h">{t("lane.from.startOn")}</p>
+        <p className="ss-from mono" data-testid="lane-source" title={sourceName(source)}>{sourceName(source)}</p>
         <div className="ss-scroll" style={fit ? { maxHeight: fit.max } : undefined}>
           <button type="button" role="menuitem" className="ss-item" onClick={() => { setSource(undefined); setBranches(false); }}>{t("lane.from.back")}</button>
           {ready && <ChatWay agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id) }))} onPick={pickChat} />}

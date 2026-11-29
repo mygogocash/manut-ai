@@ -47,7 +47,9 @@ pub(crate) fn checked_out(git: &Git, cwd: &Path, branch: &str) -> Result<bool, S
     Ok(ran.out.lines().any(|l| l == format!("branch refs/heads/{branch}")))
 }
 
-/// The list uses refs already on disk. Symbolic remote HEADs are never branch choices.
+/// The list uses refs already on disk. Symbolic remote HEADs are never branch choices. A row is checked by [`branch_name`] alone,
+/// with no git process for each one: a project can hold hundreds of remote branches and the person waits for this list. The
+/// branch that is chosen is checked by git's own `check-ref-format --branch` before anything uses it ([`resolve`]).
 pub fn branches(home: &Path, cwd: &Path) -> Result<Vec<Branch>, String> {
     let git = Git::automatic(home)?;
     let remotes = remote_names(&git, cwd)?;
@@ -63,7 +65,7 @@ pub fn branches(home: &Path, cwd: &Path) -> Result<Vec<Branch>, String> {
             let Some(remote) = remotes.iter().find(|r| rest.starts_with(&format!("{r}/"))) else { continue };
             (&rest[remote.len()+1..], remote.as_str())
         } else { continue };
-        if branch_ok(&git, cwd, branch) { out.push(Branch { branch: branch.into(), remote: remote.into() }); }
+        if branch_name(branch) { out.push(Branch { branch: branch.into(), remote: remote.into() }); }
     }
     Ok(out)
 }
@@ -193,6 +195,12 @@ mod tests {
         assert!(rows.contains(&Branch { branch: "main".into(), remote: "".into() }));
         assert!(rows.contains(&Branch { branch: "feature".into(), remote: "origin".into() }));
         assert!(!rows.iter().any(|r| r.branch == "HEAD"));
+        // git can hold a branch named like an option (made with plumbing); it is never a choice, here or on any other row
+        sh(&d, &["update-ref", "refs/heads/-option", "HEAD"]);
+        sh(&d, &["update-ref", "refs/remotes/origin/--help", "HEAD"]);
+        let rows = branches(&home, &d).unwrap();
+        assert!(!rows.iter().any(|r| r.branch.starts_with('-')), "{rows:?}");
+        assert!(rows.contains(&Branch { branch: "main".into(), remote: "".into() }));
         let start = Start { source: Some(Source::Branch { branch: "feature".into(), remote: "origin".into() }), unattended: true, ..Start::default() };
         let made = lane::make_with(&home, &d, &names(&["kit/remote"]), &start).unwrap();
         assert_eq!(made.branch, "feature");
@@ -264,7 +272,10 @@ mod tests {
         sh(&d, &["checkout", "-q", "-b", "base/日本語"]);
         sh(&d, &["push", "-q", "origin", "base/日本語"]);
         sh(&d, &["branch", "feature/Existing"]);
-        let made = lane::make_with(&home, &d, &names(&["kit/review"]), &branch("feature/Existing")).unwrap();
+        // The stand-in GitHub address is an `insteadOf` rewrite, which a lane made with nobody there refuses (item 114), so this
+        // lane is the person's own, as a lane started from the + menu is.
+        let own = Start { source: Some(Source::Branch { branch: "feature/Existing".into(), remote: String::new() }), ..Start::default() };
+        let made = lane::make_with(&home, &d, &names(&["kit/review"]), &own).unwrap();
         commit_in(Path::new(&made.worktree), "review.txt", "review this\n");
         let ledger = crate::review::tests::ledger(&home);
         assert_eq!(ledger.draft(&home, &made.worktree).unwrap().count, 1);

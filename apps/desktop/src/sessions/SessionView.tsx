@@ -586,7 +586,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
               : t(terminal ? "sessions.firstStart" : "sessions.firstSend", { agent: label, folder })}
         </div>
         {/* a chat draft is a lane once its first message goes: what opens there, each with its key (item 167g) */}
-        {rec.laneSource && <p className="day" data-testid="draft-source">{tr("lane.from.chosen", { branch: sourceName(rec.laneSource) })}</p>}
+        {rec.laneSource && <p className="day" data-testid="draft-source">{tr("lane.from.draft", { branch: sourceName(rec.laneSource) })}</p>}
         {mode === "chat" && ready && <LaneOpens />}
       </div>
       <OwnApprovals agent={rec.agent} />

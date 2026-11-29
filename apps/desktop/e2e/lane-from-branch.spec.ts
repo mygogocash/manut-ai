@@ -39,10 +39,10 @@ test.beforeEach(async ({ page }) => {
 
 async function pickAgent(page: Page, source: string, agent: "claude" | "codex") {
   const menu = page.getByTestId("session-menu");
-  await expect(menu.getByTestId("lane-source")).toHaveText(`Start on ${source}. Choose an agent, then send your first message.`);
+  await expect(menu.getByTestId("lane-source")).toHaveText(source);
   await menu.getByTestId(`session-chat-${agent}`).click();
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
-  await expect(page.getByTestId("draft-source")).toHaveText(`Start on ${source}. Choose an agent, then send your first message.`);
+  await expect(page.getByTestId("draft-source")).toHaveText(`The lane starts on ${source} with your first message.`);
   await expect(page.getByTestId("session-way-terminal")).toHaveCount(0);
   // A selection only opens a draft. Neither the checkout nor an agent starts before the first message.
   expect((await calls(page)).filter((c) => ["lane.worktree", "chat.start", "start"].includes(c.op))).toEqual([]);
@@ -74,6 +74,9 @@ for (const row of [
     const made = await pickAgent(page, shown, row.agent);
     expect(made.source).toEqual({ kind: "branch", branch: row.branch, remote: row.remote });
     expect(made.branch).toBe(row.branch);
+    // the lane took the branch itself, so it says its commits go on that branch and does not say it was made from another
+    await expect(page.getByTestId("timeline")).toContainText(`Kit works on ${row.branch} in a folder of its own:`);
+    await expect(page.getByTestId("timeline")).toContainText(`What Kit commits there goes on ${row.branch}.`);
   });
 }
 
@@ -103,6 +106,7 @@ for (const source of ["github", "gitlab"] as const) {
     const made = await pickAgent(page, `${REPO} #12`, "codex");
     expect(made.source).toEqual({ kind: "pull", source, repo: REPO, number: 12 });
     expect(made.branch).toBe(`manut/${source === "github" ? "pr" : "mr"}-12`);
+    await expect(page.getByTestId("timeline")).toContainText(`Kit works on ${made.branch} in a folder of its own:`);
   });
 }
 

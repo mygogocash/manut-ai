@@ -326,7 +326,11 @@ function PullDetailPane({ host, merge, row, worktree, chat, onClose, onMerged }:
       onOpenChat={() => chat && getStore().actions.openSession(chat.id)}
       onStartLane={() => {
         const source = pullLaneSource(row.source, row.repo, row.pull.number);
-        if (source) openNewSessionMenu({ chat: true, folder: row.folder, source });
+        if (!source) return;
+        // The + menu lives on the Code page: from Tasks that page opens first and the menu opens as it mounts (newMenu.ts), as
+        // ⌘N does. Asked from Tasks alone, the press would wait for a page nobody went to.
+        if (getStore().getState().ui.view !== "code") getStore().actions.openPage("code");
+        openNewSessionMenu({ chat: true, folder: row.folder, source });
       }}
       onClose={onClose}
       onOpenUrl={(url) => void openExternal(url).catch(() => undefined)}

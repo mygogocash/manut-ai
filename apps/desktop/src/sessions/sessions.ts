@@ -397,8 +397,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       patchRec(id, { lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree } });
       const key = keys.get(id);
       if (key) {
-        const said = [tr("lane.note.made", { branch: made.branch, base: made.base, folder: made.dir })];
-        if (made.left > 0) said.push(made.left === 1 ? tr("lane.note.leftOne", { base: made.base }) : tr("lane.note.leftMany", { n: made.left, base: made.base }));
+        // A branch the person chose and the lane took itself (item 147) was not made from the developer's: its commits go on it, and
+        // what stayed behind is measured against its own last commit. One a folder held was copied, and reads as any lane made from a branch.
+        const own = !!r.laneSource && made.local !== "branch_taken";
+        const from = own ? made.branch : made.base;
+        const said = [own ? tr("lane.from.made", { branch: made.branch, folder: made.dir }) : tr("lane.note.made", { branch: made.branch, base: made.base, folder: made.dir })];
+        if (made.left > 0) said.push(made.left === 1 ? tr("lane.note.leftOne", { base: from }) : tr("lane.note.leftMany", { n: made.left, base: from }));
         // the one exception: the project's own agent settings git does not hold, kept out of git in the lane
         if (made.config > 0) said.push(made.config === 1 ? tr("lane.note.configOne") : tr("lane.note.configMany", { n: made.config }));
         if (made.stayed > 0) said.push(made.stayed === 1 ? tr("lane.note.stayedOne") : tr("lane.note.stayedMany", { n: made.stayed }));

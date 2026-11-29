@@ -29,7 +29,8 @@ test("the branch list shows loading, empty and failed reads with retry", () => {
   expect(renderToString(<FromBranchView {...props({ rows: [] })} />)).toContain("No branches found");
   const p = props({ error: "not_a_repository" });
   const view = FromBranchView(p);
-  expect(renderToString(view)).toContain("not_a_repository");
+  // a failed read is not a failed start: nothing was started
+  expect(renderToString(view)).toContain("Could not read this project&#x27;s branches: not_a_repository");
   const retry = elements(view).find((e) => e.type === "button")!;
   (retry.props.onClick as () => void)();
   expect(p.onRetry).toHaveBeenCalledOnce();

@@ -451,6 +451,23 @@ test("a busy branch says the lane is on a newly named branch", async () => {
   expect(x.notes(id).join(" ")).toContain("feature is already checked out in another folder. Kit uses a new branch, kit/new, made from it.");
 });
 
+test("a chosen branch the lane takes itself says its commits go on it, and measures what stayed behind against it", async () => {
+  const x = await setup({ made: { branch: "feature", base: "main", left: 2 } });
+  const id = x.ss.draftChat("claude", DEV, true, { kind: "branch", branch: "feature" });
+  await x.ss.start(id, "Read it");
+  const said = x.notes(id).join(" ");
+  expect(said).toContain("Kit works on feature in a folder of its own:");
+  expect(said).toContain("What Kit commits there goes on feature.");
+  expect(said).toContain("2 changed files in your folder did not come along: Kit starts from the last commit on feature.");
+  expect(said).not.toContain("made from");
+  // a lane nobody pointed at a branch reads as before
+  const y = await setup({ made: { branch: "kit/read-it", base: "main", left: 2 } });
+  const plain = y.ss.draftChat("claude", DEV, true);
+  await y.ss.start(plain, "Read it");
+  expect(y.notes(plain).join(" ")).toContain("Kit works on kit/read-it in a folder of its own, made from main:");
+  expect(y.notes(plain).join(" ")).toContain("Kit starts from the last commit on main.");
+});
+
 test("an ordinary draft after an explicit draft clears the starting point", async () => {
   const x = await setup();
   const id = x.ss.draftChat("claude", DEV, false, { kind: "branch", branch: "feature" });

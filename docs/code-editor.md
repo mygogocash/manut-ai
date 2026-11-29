@@ -532,9 +532,14 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
 - **From a branch (item 147).** New lane opens the same + menu, whose From a branch lists the project's local branches and
   remote branches git already knows (`for-each-ref` through the shell's runner; opening the list never fetches). Choosing one
   then an agent opens a fresh chat draft that names the starting point. The first message makes its folder and starts the
-  agent in its Ask mode (`default` for Claude Code, `ask` for Codex). Its draft stays a chat. Nothing in the selected branch
-  runs on selection or checkout; setup still asks first. An explicit start that fails keeps a failed session with the reason
-  and starts no agent in the developer's folder.
+  agent in its Ask mode (`default` for Claude Code, `ask` for Codex). Its draft stays a chat and says where its lane starts.
+  The menu's own step shows the choice in the case it was written (the label above it is in capitals). A lane that takes the
+  chosen branch itself says that what Kit commits there goes on that branch, and measures the files that stayed behind
+  against it; one made from a branch another folder holds says it was made from it. Nothing in the selected branch runs on
+  selection or checkout, and the setup item 145 adds asks first. An explicit start that fails keeps a failed session with
+  the reason and starts no agent in the developer's folder. Each row of the list is checked by the rules of `git
+  check-ref-format --branch` without a git process of its own, so a project with hundreds of remote branches lists at once;
+  the chosen branch is checked by git itself when the lane starts.
 - **Make again (item 147).** Each of Kit's kept folders offers Make again, even when its folder is gone: the same agent
   choice and fresh draft, starting from its kept branch. It brings committed work only; files not committed in the old folder
   stay there. A branch still checked out in the old folder gets a newly named lane branch, as From a branch does.
@@ -1964,8 +1969,8 @@ opened it, when it changed, its checks and review, and whether it is a lane's or
 Tasks masks. A row opens the request in the app: title, description as plain text, checks, at most 300 changed files with their
 counts (`gh pr view --json files,additions,deletions,changedFiles`; GitLab's `changes_count` alone), Open on GitHub, and Merge.
 
-**Start lane on this request (item 147)** opens the same + menu's agent choice and an unsent chat draft in the row's project,
-including a fork's request. Its first message fetches the head through the lane runner, from the exact remote address Tasks
+**Start lane on this request (item 147)** opens the Code page, where the + menu lives (newMenu.ts keeps the press until that
+page has mounted), at that menu's agent choice, and then an unsent chat draft in the row's project, including a fork's request. Its first message fetches the head through the lane runner, from the exact remote address Tasks
 selected (including the host), for at most `FETCH_LIMIT` (10 seconds), with terminal, askpass and credential-manager prompts
 disabled. GitHub fetches `refs/pull/<n>/head:refs/heads/manut/pr-<n>`; GitLab fetches
 `refs/merge-requests/<n>/head:refs/heads/manut/mr-<n>`. The number comes from the list as a positive JSON integer of at most

@@ -935,10 +935,13 @@ export class MockHost implements SessionHost, BuddyHost {
     const folders = (this.g.__manutBranches ??= { "/home/you/code/manut": "feat/session-controls" });
     const source = start?.source;
     const selected = source?.kind === "branch" ? source.branch : source?.kind === "pull" ? `manut/${source.source === "github" ? "pr" : "mr"}-${source.number}` : undefined;
-    const base = selected ?? folders[cwd];
-    if (!base) throw new Error("not_a_repository");
+    const current = folders[cwd];
+    if (!current) throw new Error("not_a_repository");
     const taken = (this.g.__manutMockTaken ??= []);
-    const busy = selected && Object.values(folders).includes(selected);
+    // As lane_source.rs does (item 147): a chosen branch no folder holds is the lane's own branch, and the lane is made from the
+    // developer's, as ever; one a folder holds gets a branch of the usual name, made from it.
+    const busy = !!selected && Object.values(folders).includes(selected);
+    const base = busy ? selected : current;
     const branch = selected && !busy ? selected : names.find((n) => !taken.includes(n));
     if (!branch) throw new Error("taken");
     const lanes = (this.g.__manutLanes ??= []);

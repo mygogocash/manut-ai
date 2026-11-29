@@ -13,6 +13,11 @@
 
 | Date | Decision | Why | By | Undo by |
 | --- | --- | --- | --- | --- |
+| 29 Nov 2026 | Start lane on this request opens the Code page first when Tasks is showing, then asks for the + menu with the request as its source | The + menu lives on the Code page and `openNewSessionMenu` only keeps a press until a menu mounts, so from Tasks the button did nothing the person could see; the browser spec found it | Claude | `onStartLane` in `PullsView.tsx` |
+| 29 Nov 2026 | The + menu's source step shows the chosen branch or request in a row of its own in the case it was written, with its full name on hover in the list; the draft says "The lane starts on {branch} with your first message"; a lane that takes the chosen branch itself says what Kit commits there goes on it and measures the files that stayed behind against it (`lane.from.made`), instead of "made from {base}" | The label style is capitals, which turns `feature/Existing` into `FEATURE/EXISTING` for a name that git keeps case-sensitive; "Choose an agent" in a draft read oddly once an agent was chosen; "made from main" is wrong for a branch that already existed, and so is "starts from the last commit on main" for a lane that starts from the chosen branch | Claude | `SessionsSection.tsx`, `SessionView.tsx`, `startLane` in `sessions.ts`, `.ss-from` in `sessions.css` |
+| 29 Nov 2026 | A failed read of the branch list says "Could not read this project's branches" (`lane.from.listFailed`), not the start failure's words | Nothing is started when the list cannot be read (a folder that is not a repository, git missing); the start sentence told the person something untrue | Claude | Use `lane.from.failed` in `FromBranchView` |
+| 29 Nov 2026 | Each row of the list is checked by `branch_name` alone, with no `git check-ref-format` process per row; the chosen branch still goes through git's own check in `resolve` | A process per row cost about 16 ms on this loaded Mac (3.3 s for 200 names), so a project with hundreds of remote branches would keep the person on "Reading branches"; `for-each-ref` only returns names git itself accepts as refs, `branch_name` drops the ones an option could be read from, and a name only the stricter check refuses fails with `bad_name` at the start, before any git command is built from it | Claude | Call `branch_ok` instead of `branch_name` in `branches` |
+| 29 Nov 2026 | The browser stand-in keeps the developer's branch as a reused lane's base, copies from the chosen branch when a folder holds it, and refuses a source in a folder that is no repository | The shell does (`make_with`); a browser walk then reads the same top bar and notes as the app | Claude | `MockHost.laneWorktree` |
 | 29 Nov 2026 | Preserve Tasks' exact selected remote URL when choosing a request's fetch remote, including its host | Two GitLab hosts can have the same repository slug; a matching slug alone can fetch another request | Codex, for the lead | Change `pull_remote` in `lane_source.rs` |
 | 29 Nov 2026 | Existing lane consumers accept git-valid branch names: review, cleanup results and remote counts. Use qualified branch refs for commit counts; explicit-source drafts offer only Chat | The old generated-name checks rejected valid selected branches; raw `@` resolves as HEAD and can undercount commits before deletion; Terminal in a draft disagreed with the chat start path | Codex, for the lead | Restore the generated-name guards and raw count ranges in the affected modules |
 | 29 Nov 2026 | Keep the exact request refspec non-forcing. A checked-out request branch or a non-fast-forward update refuses; From a branch can copy its already-fetched tip | Updating a branch held by a worktree would leave its index and files on an older commit. Fetching somewhere else would change the lead's specified destination | Codex, for the lead | Change `fetch_pull` with a separately reviewed destination and update policy |
@@ -22,8 +27,12 @@
 
 ## Verification
 
-The earlier commit already supplied the entry points, the Rust branch and request implementation and the first unit tests.
-The continuation adds the browser spec, docs, mutation checks and regressions for the compatibility and identity boundaries.
+Codex built the Rust branch and request implementation, the entry points, the first unit tests, the browser spec, the docs
+and the mutation script in two sessions and could not run Playwright or finish its checks. Claude finished the item on 29 Nov:
+one Rust test started its lane with nobody there while its stand-in GitHub address is an `insteadOf` rewrite, which item 114
+refuses, so it now starts the person's own lane; `laneHost.test.ts` still expected `main` to be refused as a branch name; and
+the browser spec found that Start lane on this request did nothing from Tasks (the + menu lives on the Code page).
+
 All repositories and fetches in tests are temporary local fixtures or stand-in programs; no real remote is used.
 
 Run the focused Rust checks in `apps/desktop/src-tauri` with
@@ -31,9 +40,10 @@ Run the focused Rust checks in `apps/desktop/src-tauri` with
 From the repository root, `python3 apps/desktop/scripts/check-lane-source-mutations.py` runs the guard tests on the unchanged
 source, then separately removes the lower integer bound, the upper integer bound and the leading-dash refusal. Each mutant
 must compile and fail its named assertion test; the script restores the source and checks the unchanged guard tests again.
-Compiler failures, timeouts and zero matching tests do not count as caught mutants.
+Compiler failures, timeouts and zero matching tests do not count as caught mutants. It edits `lane_source.rs` in place for
+the length of the run, so nothing else may build or edit that file meanwhile.
 
-`e2e/lane-from-branch.spec.ts` covers the menu, local and remote branches, busy-branch notice, GitHub and GitLab request
-actions, Make again, unsent drafts and both Claude Code's and Codex's Ask modes. It is deliberately left for CI, per the
-brief. The current i18n test suite has no snapshot directory or `UPDATE_I18N_SNAPSHOT` handler; its dictionary, area and
-literal checks validate the four existing area dictionaries instead.
+`e2e/lane-from-branch.spec.ts` covers the menu, local and remote branches, the busy-branch notice, the lane's own start
+note, GitHub and GitLab request actions from Tasks, Make again, unsent drafts and both Claude Code's and Codex's Ask modes.
+The i18n test suite has no snapshot directory or `UPDATE_I18N_SNAPSHOT` handler, so its dictionary, area and literal checks
+validate the four area dictionaries instead.
