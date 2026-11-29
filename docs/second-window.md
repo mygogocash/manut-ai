@@ -1,0 +1,398 @@
+# A lane or a terminal in a second window (item 163)
+
+Design draft, 29 Nov 2026. Codex, for the lead. Claude Opus decides and commits. No implementation is
+claimed here. This document proposes the child rows of item 163; it does not change the plan or handoff.
+Decisions proposed for the lead are recorded in [the item ledger](decisions/163-second-window.md).
+
+## What a person gets
+
+Choose **Open in its own window** from a lane's More menu, a TERMINALS row, or a bottom terminal pane.
+The same lane or terminal moves into an ordinary macOS window that can sit on another display. A lane
+keeps its chat, composer, branch, status and existing Diff, Preview, Tests and Files pane. A terminal
+keeps the running program and its screen. Opening a window never starts, resumes, approves or types
+anything. A failed open leaves the original view usable and explains why.
+
+Recommend one additional window in the first version, with the fixed shell label `secondary`. Asking
+for the target already there focuses it. Asking for another target first returns the current target to
+main, then moves the new one; an unsaved file or pending action can prevent that replacement. A lane
+window does not include another global sidebar, shop switcher or bottom terminal panel. A terminal
+window contains one terminal, not a second set of sessions or split layouts. No free-standing empty
+window is needed for this first slice.
+
+Each target has one interactive display location. Main keeps its sidebar/board row and an **Open in
+other window** placeholder where its full view was. Clicking that row, Answer Kit, Needs you's Look
+first, the palette, a terminal link or a notification focuses its window. A detached lane's ask has
+one in-app decision card, in that lane's window. Main's lists keep their existing summaries and counts,
+without a second set of buttons for that detached ask. **Return to main**, the red close button, or
+closing that window returns its target; none ends its agent, terminal or preview or removes a lane.
+
+Local display choices include window bounds, focus, scroll, selection and the lane pane's current tab.
+Settings, theme, language, keybindings, drafts, file edit buffers, session membership, terminal layouts,
+worktrees, asks and their results have one owner. A file buffer moves with its target; returning or
+closing cannot discard it. The second window follows main's runtime and shop, with that context named
+in its header. Independent shops in different windows and automatic extra-window restore are deferred.
+No new runtime dependency, account, daemon, service, secret or recurring charge is proposed.
+
+## What exists today, and why opening another App is unsafe
+
+Paths below are relative to `apps/desktop/` unless written otherwise. The inspected Manut AI baseline
+is `73bcecd6` on `docs/second-window-design`.
+
+| Evidence read | Consequence for 163 |
+| --- | --- |
+| `src/state/store.ts:getStore`, `src/state/createStore.ts:createStore`, `src/state/reducer.ts`, `src/state/selectors.ts` | The singleton is a JavaScript module variable in one webview. It is not shared between windows. `getSnapshot()` contains functions as well as state, so it is not a wire format. |
+| `src/main.tsx`, `src/sessions/sessions.ts:getSessions`, `src/sessions/host.tauri.ts:reset` | Startup resets `session_close_all`, `chat_close_all` and previews, restores sessions, starts terminal links/share, phone access and snapshots. Running this entry normally in a second webview could stop existing work and duplicate services. |
+| `src/state/chatRoutes.ts`, `src/sessions/sessions.ts:registerRoute` | Session routes contain closures leading to the live agent. Moving only AppState would leave these behind or recreate another agent owner. |
+| `src/chat/cards/respond.ts:settleApproval`, `src/state/createStore.ts:respondApproval` | The button calls the store, which uses its current chat route or `approval.respond`; it marks resolved after success. `settleApproval` itself is not a concurrency lock. |
+| `src/pages/NeedsPage.tsx`, `src/pages/HomePage.tsx`, `src/state/store.ts:approveFromNotification`, `src/remote/serve.ts` | Needs you is an index opening the chat's card. Home, allowed system-notification actions and the paired phone already have decision entry points. Multi-window work must preserve one settlement path across all of them. |
+| `packages/approval-core/src/in-memory-store.ts`, `transitions.ts`, `standing.ts` (repo root) | Pending records leave that state once, with role, revision, option, expiry and running-attempt checks. A synchronized copy of two approval stores would still violate the invariant. |
+| `src/sessions/terminals.ts`, `src/terminal/terms.ts`, `src/sessions/host.ts`, `src/terminal/host.ts` | Both session terminals and panel shells have page-owned xterms and callbacks. A Tauri Channel carries output to the page that started it; acknowledgements are once per output message. DOM/xterm objects cannot move between webviews. |
+| `src/sessions/term/engine.ts`, `park.ts`, `history.ts` | There is an existing serialize/restore mechanism with cursor, tab-stop and Kitty extras and explicit unsupported states. Saved history alone excludes modes and the alternate screen and cannot reattach a live TUI. |
+| `src-tauri/src/design_mode.rs`, `src-tauri/src/lib.rs:setup` | Item 156 builds exactly one configured main window using `from_config` plus its credential-free all-frames picker. Configured automatic creation is off. Preserve this ordering. |
+| `src-tauri/src/lib.rs:app_window_guard`, `invoke_handler`, `src-tauri/capabilities/default.json` | Navigation protection currently names only `main`. The outpost is separately denied all custom commands. The only capability names `main`; local application commands also need explicit caller checks, not just plugin ACLs. |
+| `src-tauri/src/app_menu.rs`, `src/app/menuClose.ts`, `src-tauri/src/tray.rs`, `src-tauri/src/outpost/mod.rs` | `menu-close` is currently broadcast. Main close normally hides to tray, but actual destruction stops the outpost. Extra windows must not accidentally keep an ownerless process alive after main is destroyed. |
+
+The product vocabulary comes from [code-editor.md](code-editor.md), especially "How an ask is read",
+"How a lane is read" and "The pane beside a lane". [paradev-parity.md](paradev-parity.md#look-and-use)
+marks multiple windows as absent and assigns this design to 163. Item 153's
+[terminal daemon](terminal-daemon.md) is a separate proposal, not an implemented dependency of this one.
+
+## One store, owned by main
+
+Keep the existing `main` webview as the sole live application owner. It alone constructs the runtime,
+`createStore`, the sessions store, chat routes, terminal/process hosts, approval stores and ledgers, the
+dial, queues, history/resume writers, notifications, sounds and phone/deep-link services. It continues
+consuming events and answering bridge requests when hidden. Existing item 136 rules can pause paint
+and display clocks, but must not pause this owner work. Shell-managed process and Rust approval ledgers
+remain in Rust as today; they are not recreated for a window.
+
+The secondary renderer receives immutable, target-scoped view snapshots and sends explicit user
+intents to main. Its cache has a subscription interface for React, but no reducer, runtime connection,
+approval ledger, background service, persistence writer or authority to dispatch. It is a view of the
+owner, not a second application store. Never import the normal startup path into it. Select the role
+from the actual shell caller before dynamically importing owner-only modules; a hash or query string
+is not proof of a window's role. Audit reused components for hidden `getStore`, `getSessions`, host,
+module-initializer and localStorage writes before enabling them in secondary.
+
+Do not replace the app state with a Rust port, add a hidden third owner window, or synchronize reducers
+through localStorage, BroadcastChannel or whole-state Tauri events. Those options add another owner
+or a large rewrite. Existing code also has module stores outside `src/state/`, including sessions,
+terminal layouts, previews, pane preferences and file edits: each domain stays main-owned. Moving the
+entry point alone is insufficient.
+
+### A small shell bridge, not arbitrary remote method calls
+
+Proposed files are `src/windows/` for the view contract/client/owner integration and
+`src-tauri/src/windows.rs` for caller checks, lifecycle and transport. Names in this section describe
+new interfaces, not existing Tauri APIs.
+
+The shell keeps a registry with the exact window labels, current target, lifecycle state, focus order,
+owner epoch and display generation. It can cache the last published projection and bounded intent
+receipts in memory. These are transport records, not domain state: Rust cannot decide an ask, send an
+agent message or reconstruct an application owner from them.
+
+| Flow | Required contract |
+| --- | --- |
+| Bootstrap | Derive the caller from Tauri's injected webview, look up its registration and return its role and assigned target. No caller-supplied owner flag, label, shop or raw process id grants access. |
+| Read/subscribe | Secondary registers its invalidation listener before asking the shell for its current snapshot. Only main can publish a projection or complete an intent. Secondary reads only its assigned target; events carry wake-up hints, not authoritative state. Read again on focus and reconnect so a lost hint does not strand a view. |
+| Snapshot identity | Include protocol version, owner epoch, runtime/shop scope generation, typed target identity, display generation and monotonically increasing sequence. Ignore old/duplicate sequences and epochs; a gap requires a fresh snapshot before enabling actions. |
+| Intent | A closed union of target-specific actions: draft/edit, send, interrupt, pane reads/actions, explicit approval/clarification response, terminal input/resize, return and focus. Every mutation has an operation id, a start deadline and the generations the person saw. Reject an expired queued mutation before starting it; a timeout after it starts means unknown, not cancelled. No generic `dispatch`, `invoke`, method-name string, executable callback or path-to-process lookup. Explicit target arguments replace `selectedBot` and `ui.session` fallbacks. |
+| Routing | A secondary command enters Rust first. Rust derives and stamps its sender and assigned target, validates the envelope and queues it for main. Main drains that mailbox through an owner-only command and rechecks current domain scope before acting. Main completes a receipt; secondary reads it through its own caller-checked command. A forged Tauri event cannot supply a mailbox entry, a result or a snapshot. |
+| Results | Return accepted/refused/pending/unknown with a masked reason and resulting sequence. An IPC acknowledgement is not an agent/action success. Reusing an operation id with another body is refused; replaying the same id returns its receipt without running again. Serialize mutations per target; bound receipt storage with a per-generation operation-sequence high-water mark, so an evicted old id is refused as unknown rather than executed again. Never automatically retry send, input, delete or approve after an unknown outcome. |
+| Bounds | Set explicit, tested byte/field/count limits for snapshots, drafts, file buffers, terminal batches and queued intents before coding the transport. Carry large views as bounded pages/chunks with one snapshot identity. Reject overflow or resync, without truncating the exact action of an ask. On owner timeout disable mutations and offer Reconnect or Return to main; a stalled view cannot elect itself owner. |
+
+Use Rust-checked command responses for data and target-specific event hints for prompt updates. Tauri's
+`Event` has an id and payload, not an authenticated sender identity. `core:default` includes event emit
+permissions, so an event called "from-main" proves nothing. A valid secondary view must not be able to
+publish a fake approved state by emitting that name. Rate-limit/coalesce hints and keep mailbox and
+receipt limits explicit. Queue acceptance and started/completed receipts must remain distinguishable
+so a deadline cannot silently resend a completed effect.
+
+Project only the chosen lane's presentation data and that window's settings, or the chosen terminal's
+screen. Do not serialize `AppState & Actions`, closures, all shops, runtime credentials, account
+configuration or private `ApprovalItem.tool`. Keep raw tool data and the dial in main. Derive card
+words with existing masking rules, preserve every visible part of the exact action, and render
+untrusted strings as text. File editing uses the existing lane-bound read/save/conflict path through
+main; a view cannot turn a projected filename into an arbitrary filesystem request.
+
+### An ask appears once and settles once
+
+1. A display assignment gives one window the lane's interactive transcript, including its ask cards.
+   During transfer the old view loses its buttons before the new view gains them. Main's Needs you
+   index still shows one summary; Home's quick Approve must be suppressed for that detached lane.
+   `jumpToAsk` and the registered chat route focus the assigned window and scroll its card there.
+   Questions, helper/reach cards and other action cards follow the same assignment rule.
+2. Main issues an ask render receipt for the exact request and presentation version it published.
+   Secondary returns that receipt, the item/request identity and an offered choice, never a replacement
+   command or `by` identity. `ApprovalItem` currently has no public revision field: do not pretend it
+   does. Main retains a version tied to its canonical item, visible body, options, scope and assignment;
+   an updated request invalidates the old receipt. This supplements the runtime's existing revision
+   checks without changing the public agent/API event schema.
+3. Before any await, main checks assignment, generations, `askOpen`, offered choice, current role/shop
+   and receipt, and reserves the canonical ask identity in an in-flight set. It then calls
+   `settleApproval(getStore(), bot, canonicalItem, choice)`. Existing `respondApproval`, session route,
+   runtime and `packages/approval-core` remain the only decision route. Never implement an independent
+   child `approval.respond`, `chat_input` approval or `InMemoryApprovalStore`.
+4. Put the single-flight guard at the common owner settlement entry used by existing main cards,
+   Home, notification and paired-phone callers as well. Runtime/core settlement remains the final
+   arbiter across devices; the guard alone does not replace its atomic transition. A second competing
+   choice waits/refreshes and reports the real winner. `by` keeps its existing verified phone meaning;
+   a window is not a new approving person.
+5. Publish pending before running and settled only after the existing path confirms it. A declined,
+   expired, replaced, removed or externally answered ask loses its buttons in every projection.
+   A lost response is unknown until main reconciles the current request. `respond.ts:respond` currently
+   also returns null when a card has disappeared or is already resolved; null alone does not prove
+   that this caller won. Receipts must distinguish confirmed acceptance from an externally settled
+   card or an unknown outcome, using the existing runtime result and canonical state. Retrying an
+   operation id cannot execute twice. Closing a view while its response is pending changes only where the card
+   will be displayed; the same in-flight operation remains main-owned.
+
+System notification approval remains limited to the cases already permitted; no second notification
+service starts in secondary. A terminal CLI's own prompt remains terminal input, as
+`NeedsPage.tsx:terminalNeedRows` specifies. Do not infer approval from terminal text, manufacture a `y`,
+or automatically answer any prompt when a window opens, focuses or closes.
+
+### Terminal display transfer needs proof first
+
+Main keeps the live PTY Channel, terminal identity, canonical parser/xterm state, history and activity
+tracking. Secondary gets a presentation xterm with side effects disabled: replay must not ring twice,
+write history again, open links, run OSC clipboard actions or answer terminal device queries back into
+the PTY. Only the canonical main-side engine supplies protocol replies and output credit. User input
+and resize from the active display travel through the checked intent path; inactive displays cannot
+type or resize. Do not hand a raw `hostId` to a child as authority.
+
+Use typed targets distinguishing a session terminal from a panel pane. Panel pane numbers and session
+ids are not interchangeable. Keep the original slot/split relationship as a placeholder so Return
+restores it without creating a shell. Main owns draft/file/paste policy and the existing input gates;
+secondary never calls `session_start`, `shell_start`, `session_close`, `ack` or host `resize` directly.
+
+A transfer freezes input, takes a canonical screen snapshot at an output sequence boundary, then
+replays subsequent bounded output batches. The child acknowledges display readiness for that exact
+generation; only then does it become interactive. Resize updates the canonical state and PTY together
+before publishing the resulting screen sequence. The canonical engine acknowledges each PTY output
+message once after processing it; the child acknowledges delivery only to the display queue. A slow,
+closed or hidden child cannot add PTY credit or grow an unbounded queue. On overflow request a fresh
+screen; never discard bytes from the canonical terminal parser.
+
+Reuse the current engine's serialize/restore and `park.ts` extras, not `history.ts:serializeTail`.
+SerializeAddon plus extras is not proved to reproduce every live state. **To verify in 163a:** normal
+and alternate screens, mouse/origin modes, scroll regions, saved cursor, tab stops, Kitty keys,
+bracketed paste, graphemes, images, a partial escape sequence and a resize during capture. Prove
+that the input adapter distinguishes user keys/paste/IME from parser-generated `onData` replies; the
+existing `TERM_INPUT_EVENT` in `sessions/term/paste-guard.ts` is relevant prior art, not that proof. Reuse the
+current unsupported-state checks; if a safe live snapshot cannot be taken, leave that terminal in
+main with a clear explanation. Do not restart its agent or send repaint keystrokes as a shortcut.
+This is a prerequisite for offering terminal detachment, independent of the lane-only milestone.
+Item 153 may later replace the PTY transport; it must still have no second approval owner.
+
+## Build the window with the same protections
+
+Use the configured main window as the template, with a unique explicit label and the same local app
+entry. Extend item 156's `design_mode.rs` factory into one shared app-window builder, so main and
+secondary both receive the same credential-free all-frames picker. Clone `WindowConfig` before
+changing label, title, bounds and startup visibility. Keep `create: false` for main, build it once in
+setup, and create secondary on an asynchronous command path. A local entry hash can select the boot
+screen, but registration, not the hash, decides the role and target.
+
+In `capabilities/default.json`, add the exact `secondary` label beside `main` and keep the permission
+list identical. Today that list is `core:default`, `notification:default`, `dialog:allow-open`,
+`process:allow-restart`, `updater:default`, `core:window:allow-set-badge-count`,
+`core:window:allow-unminimize`, `core:window:allow-show` and `core:window:allow-set-focus`.
+Do not add `*`, an outpost label, a `remote` origin, JavaScript window creation, shell/fs access or a
+new plugin grant. If a grant is genuinely required later, evaluate it for both app windows first.
+A second view of the same app is no reason to acquire authority the main view lacks.
+
+Plugin capability parity is necessary but insufficient. Locked Tauri allows local custom application
+commands without an app ACL manifest, independently of plugin grants. Extend the existing
+`invoke_handler` caller guard: main keeps its existing commands; a registered secondary reaches only
+the bridge and explicitly scoped window controls, not the raw runtime/process/filesystem/approval
+commands; the outpost remains refused and unknown labels are refused. New commands need the same
+caller check even if future app ACL permissions are added. The common plugin set remains the same
+trust boundary as main, including existing restart/update authority; this design does not claim a
+compromised trusted renderer is sandboxed from every other trusted renderer.
+
+Keep both release `csp` and `devCsp` from `tauri.conf.json` unchanged, including the existing development
+exceptions and `dangerousDisableAssetCspModification` setting. The new window serves the same local
+assets through Tauri, so it receives the same CSP injection. In particular there is no new remote
+script source, wildcard connection source or framing exception. CSP, navigation and IPC are separate
+guards: apply `preview::app_window_may_load` to both registered app windows, not merely `MAIN`.
+Retain frame sandboxing, item 155's preview validation and item 156's exact-frame/origin picker guards.
+A loopback frame is not trusted just because the shell permits its navigation. Neither it nor a new
+top-level remote navigation may access any command, bridge mailbox or snapshot. Reject unsolicited
+new-window requests rather than creating privileged windows for page-supplied URLs.
+
+### Tauri APIs checked in the locked source
+
+`apps/desktop/src-tauri/Cargo.lock` locks `tauri` **2.12.7**. The following references were read in
+`$HOME/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tauri-2.12.7/`, not inferred from Electron
+or a current online example:
+
+| Source | Checked API or rule |
+| --- | --- |
+| `src/webview/webview_window.rs:101,150,489` | `WebviewWindowBuilder::new`, `from_config`, `build`; its own example clones `WindowConfig` and changes `label`. The Windows warning requires asynchronous commands/separate threads rather than synchronous creation handlers. |
+| `src/webview/webview_window.rs:1053` | `initialization_script_for_all_frames`; this is the existing picker injection API. |
+| `src/webview/webview_window.rs:1606` and `src/ipc/mod.rs:550` | The command-injected `WebviewWindow` comes from the actual message; `webview_ref()` identifies that caller. A payload's label is not needed as identity. |
+| `src/lib.rs:1009`, `src/event/mod.rs:146` | `Emitter::emit_to`, including `EventTarget::webview_window`; `Event` exposes only id and payload. Targeted delivery is not sender authentication. |
+| `src/app.rs:103,111`, `src/webview/webview_window.rs:1863,2103,2344,2349,2387` | `prevent_close`, `WindowEvent::{CloseRequested,Destroyed,Focused}`, `is_focused`, `unminimize`, `close`, `destroy`, `set_focus`. `close` raises close handling; `destroy` bypasses it and cannot be the normal return path. |
+| `src/webview/mod.rs:2005-2108` | IPC origin and ACL checks; local custom commands are not automatically covered by a capability unless the app defines its own ACL manifest. Preserve remote-origin denial and check callers in app code. |
+| `permissions/event/autogenerated/reference.md`, `permissions/window/autogenerated/reference.md` | Event default includes listen/emit/emit-to. Window default does not grant arbitrary create. There is no need to widen either default for Rust-created secondary windows. |
+
+**To verify in a built app:** actual CSP on the dynamic window in release and development; event and
+Channel ordering; no commands from preview frames; WebKit handling when main is hidden; and native
+focus/close/menu behavior. Source reading and Tauri mocks cannot establish those facts.
+
+## Focus, keys, menus and closing
+
+The shell registry receives native focus changes and selects an exact window for each menu event.
+Do not broadcast `menu-close` as `lib.rs` does today. Even a per-window Tauri menu listener hears global
+menu events (the builder's source says so), so it is not proof of the focused target. Capture the
+focused registered window at dispatch, target its hint, and consume its checked menu request once.
+No live focused app window means no Close action; it must not close a previously focused hidden one.
+The Window menu lists main and the current secondary by their masked display titles and can focus
+either; Return to main is available for secondary. New actions use the existing palette/keybinding
+registry, with no new default detach shortcut to collide with lane keys. Keep normal system window
+cycling. New native labels and page strings go through the four existing language dictionaries.
+Focus the target content on an explicit open and restore main focus on return; background output
+and new asks alone do not steal the keyboard.
+
+| Person's action or event | Result |
+| --- | --- |
+| Open the lane/terminal again | Focus its assigned window with show, unminimize and focus; do not change the other window's route or send anything. |
+| Click an ask notification, Needs you, Answer Kit or press the ask key | Main resolves the canonical target, brings its assigned window forward and focuses the exact card. For a failed/unready detached display, return to main before showing that card. Never navigate every window to the same ask. |
+| Type a key | Only the focused view handles it. Reuse the configured keys and the current field, CodeMirror, terminal, IME and reduced-motion rules. Lane navigation/switcher can focus an assigned target; global Settings opens in main. Register no duplicate OS shortcuts or snapshot services. |
+| Close Window / Command+W in secondary | Use the current pane-first rule where applicable, with the existing same-press guard. At its last target, return that target and close the display instead of ending its session. Explicit Close terminal / Stop remains a separate owner action with the current undo/approval rules. No hidden second handler runs in main. |
+| Red close button, Alt+F4 or Return to main in secondary | Revoke its input/ask generation, return its target and buffers to main, then close secondary. The registry handles Destroyed too, so a renderer crash returns the assignment without waiting for a page callback. Pending owner operations continue once. |
+| Main closes with Keep running, or run-as-machine | Preserve today's hide behavior and its one owner. Secondary can remain visible and usable. Tray/Dock Open brings main back; closing secondary afterwards still leaves the hidden owner running. |
+| Main closes with the Quit setting, tray Quit, app Quit or an allowed update restart | Explicitly exit the whole app, including secondary, through the existing shutdown path. Do not merely destroy main and let secondary keep Tauri alive. Outpost, remote door and process cleanup still run once; terminal/lane survival after a quit is item 153, not a promise here. |
+| Main reloads/crashes or its owner heartbeat is lost | Disable child mutations immediately on disconnect/lease expiry; no takeover. A new owner epoch invalidates old bridge requests and assignments. Secondary cannot run normal startup or reset the shell. After main recovers, return targets there using the existing resume/reset behavior; reconcile effects before any retry. A stuck native process may still need the person's normal Quit/reopen. |
+| Runtime changes, sign-out or shop switch | Freeze/revoke secondary, return its draft/edit buffers under their original scope, and invalidate its projections before switching. Refuse switching if an unsaved buffer cannot be retained or an in-flight effect cannot yet be reconciled. Never retarget an old approval or input to the new shop. |
+| Target ends or is removed elsewhere | An ended terminal keeps its final screen. A genuinely removed target becomes an unavailable view with Return to main; it is not recreated. Window closure never invokes lane removal or filesystem cleanup. |
+| Relaunch | Restore main with today's resume behavior; all targets start assigned to main. Do not persist a second resume writer or replay saved intents. Extra-window bounds/restore can be added later after owner review. |
+
+The handoff of a display is a state machine: `main -> opening -> secondary -> returning -> main`.
+During `opening` and `returning`, only one generation may accept actions. Prepare the new snapshot,
+revoke the old interactive display, then grant the new one after its readiness acknowledgement.
+Creation failure restores main's lease. A secondary close is completed only after main retains its
+buffers; an unresponsive renderer can still be destroyed after the shell has revoked its lease.
+Unsaved edits must be copied to the owner while typed, not first on unload; normal close waits for
+outstanding buffer acknowledgements. There is no reliable unload promise. A sudden renderer crash
+can lose its last unacknowledged keystrokes; retain the latest acknowledged buffer and report recovery
+without claiming those missing changes were saved. Focus changes and terminal output do not by themselves mean the person has read a result;
+feed actual visibility/focus to main's existing read/unseen and notification rules.
+
+## Threat model and evidence required
+
+Trusted: the installed app assets, Rust shell, main's runtime adapters and existing authenticated
+runtime/core decision rules. Untrusted: repository/preview content, agent output, terminal escapes,
+external URLs, wire payloads, event names and stale renderers. Windows belong to the same signed-in
+person; a new window supplies no new role or consent.
+
+| Threat / boundary | Failure to prevent | Required control | Proof before release |
+| --- | --- | --- | --- |
+| Second renderer startup | Another reset kills work; two stores each decide the same ask | Role-aware entry before owner imports; one runtime, sessions store and ledger owner | Boot both roles with counters: owner services/reset exactly once; secondary constructs none |
+| Duplicate or raced approval | Double click, phone, Home and detached card race an effect | One assigned card, owner single-flight, render receipt, same `settleApproval` and atomic core/runtime transition | Race allow/deny/replay/phone; one decision and one effect; losing caller reads actual result |
+| Stale/malicious intent | Another lane's request id, choice, process id or old shop is substituted | Actual caller identity, typed assignment, scope/owner/display generations, current domain and offered-choice check | Wrong target/role/choice, same-id revision, stale epoch and switched-shop cases execute zero effects |
+| Forged or lost event | `emit_to` pretends to be main or hides an update | Events only invalidate; command-read snapshots/mailbox/results; sequence resync | Child emits fake snapshot/result/menu hint; nothing becomes authorized; lost hint recovers on focus |
+| Preview frame / remote navigation | Project JavaScript gets app commands, phone state or approval rights | Identical CSP, navigation guard for both app labels, no remote capability, sandbox/origin checks, outpost denial | Extend existing `lib.rs` frame-origin command/plugin tests to secondary and unknown labels, plus real WKWebView frame probe |
+| Capability drift | A broader second-window permission set bypasses main's limits | One capability permission list, exact two labels; Rust-only creation, no remote or wildcard grants | Parsed capability parity test and packaged-config check; unknown/outpost labels receive no app grant |
+| Custom command bypass | A child skips the owner with raw `chat_input`, process or file commands | Fail-closed app invoke caller allowlist independent of plugin ACL | Invoke every existing custom command as secondary/outpost/unknown; only declared bridge/window controls accepted |
+| View/data leakage | Whole store, hidden tool commands, credentials or another shop reach secondary | Explicit bounded projection, current scope, existing maskers, no credential transport or payload logs | Sentinel credentials and unrelated-shop data absent; exact visible action retained; URL/frame injection tests |
+| Terminal replay | Two consumers acknowledge bytes, reply to device queries, ring, paste or resize | Canonical main parser/Channel/credit; passive display, one input lease; scoped input and resize | Exact ack count, one protocol reply, no replay input/OSC effects, forced close and slow-consumer tests |
+| Transfer / unsaved edits | Both displays can type, or close drops a draft/file buffer | Owner-held buffers, revoke-before-grant, generations, crash return and existing save-conflict rules | Output/input and save races across open/close/crash; preserved draft and conflict state; no spawned replacement process |
+| Main destruction / reload | Secondary becomes an orphan owner or repeats a send | Explicit app exit or owner recovery; heartbeat fail-closed; no election or automatic mutation replay | Close modes, tray/Dock, forced owner loss and reload with a pending request; no duplicate operation |
+| Excess output / windows | Memory grows or owner blocks on a child | One secondary initially, bounded queues/screens, coalescing, main processes output independent of child delivery | High-output fake PTY with hidden/stalled child; bounded buffers and continued canonical processing |
+
+A compromised trusted app renderer remains a risk at main's current privilege level. Do not call
+capability parity a new per-lane security sandbox. This item must not increase that level or let
+untrusted framed content cross it.
+
+## Implementation phases to propose as plan rows
+
+Rows stay here for the lead to schedule. Each row is a bounded helper task with its own tests and
+ledger updates, not authority to merge or ship the feature. Proposed new test filenames are scopes,
+not files claimed to exist. Keep secondary creation disabled until its relevant proof gates pass.
+
+| Status | Item / one helper's scope | Depends on | Completion evidence |
+| --- | --- | --- | --- |
+| proposed | 163a. Prove terminal screen transfer with the existing engine, SerializeAddon and `park.ts` extras, behind a pure transport stand-in; write its supported-state matrix. No window or daemon work. | 163 design accepted | `src/windows/terminalTransfer.test.ts` covers the screen/mode cases above, user-input provenance, boundary capture and resize. Record unsupported states and the fallback without restarting a program. |
+| proposed | 163b. Define and validate the bounded view/intent/receipt protocol in `src/windows/`, including generations, explicit targets, result states and replay rules. No UI. | design accepted | Pure contract tests refuse malformed, oversize, stale and conflicting replay envelopes, including replay after receipt eviction; exact ask text is never truncated. |
+| proposed | 163c. Add the Rust registry/mailbox and caller guards in `src-tauri/src/windows.rs` and `lib.rs`. No dynamic window yet. | 163b | Rust mocks prove actual caller binding, owner-only publishing/completion, wrong-target denial, bounded queues and rejection of raw commands for secondary/outpost/unknown labels. |
+| proposed | 163d. Separate owner and secondary bootstrap, and expose read-only lane projections with explicit target actions through the bridge. Keep existing single-window behavior. | 163b, 163c | Boot/reset/services once; no child store/host constructor; stable subscription/resync tests plus existing store/session tests in touched scope. |
+| proposed | 163e. Add owner approval render receipts, common settlement single-flight and assignment-aware ask routing for chat, Home, Needs you, notifications and phone. No new decision ledger. | 163d | Raced and revised asks, externally settled/disappeared cards, lost response and stale shop/display: one `settleApproval` route and one effect. Existing approval-core/notification/phone tests remain meaningful. |
+| proposed | 163f. Build the fixed secondary with the shared item 156 factory; extend exact capability labels and navigation guards. Add minimal loading/disconnected/failed views. | 163c, 163d | Rust builder/IPC tests for main and secondary, unchanged CSP/permission list checks, and rejection of arbitrary URL/window creation. Still no user-facing detach action. |
+| proposed | 163g. Move the lane transcript and owner-held composer using the display state machine. Add scoped send/interrupt/draft actions and More/palette Return actions, with four-language strings. Leave pane adaptation to 163h. | 163e, 163f | Lane-view browser tests prove one transcript/card, send once, retained draft and creation-failure return. Not enabled yet. |
+| proposed | 163h. Adapt the lane pane's existing read/write paths to the explicit lane target; keep file edit buffers/conflicts in main and preview Design isolated. | 163g | Pane-context, diff/test/file reads, save conflict, return with an unsaved edit and Design frame/origin cases. Completes the lane-only milestone, still awaiting lifecycle/native gates. |
+| proposed | 163i. Extract canonical terminal output/credit/input ownership from session terminal mounting in `sessions/terminals.ts`, using the 163a matrix. No panel shell changes. | 163a, 163b, 163d | Existing terminal tests plus fake-PTY tests: detach does not start/close a process, exact ack count, passive replay, one writer/resize authority and bounded resync. |
+| proposed | 163j. Display one session terminal in secondary and move it back on failure/close, preserving its identity and supported screen state. | 163f, 163i | Transfer/close/crash/ended cases, paste and key gates, unsupported-state explanation; one process before and after. |
+| proposed | 163k. Apply the same terminal transport to bottom-panel shells in `terminal/terms.ts` and layout placeholders in `terminal/state.ts`. No new terminal backend. | 163j | Panel pane id versus session id collisions, split-slot return, no `shell_start` on move and no close on window disposal. |
+| proposed | 163l. Target native focus/menu/key delivery in the registry, `app_menu.rs`, `menuClose.ts` and the existing notification/deep-link callers. | 163h, 163j, 163k | Focused-target mocks and browser key tests: one Command+W closes one intended thing; no broadcast, background focus theft or duplicate notification. |
+| proposed | 163m. Implement main hide/quit, owner-loss/reload and shop/runtime-switch lifecycle handling, preserving tray/outpost shutdown and owner-held buffers. No window restore. | 163l | All close/focus/scope transitions above, pending effects and unsaved buffers, no owner election or orphan secondary. Feature remains off until 163n. |
+| proposed | 163n. Final native/security/accessibility pass, packaged CSP checks, documentation/credits and release enablement after the lead's review. No new capability or scope. | 163m | Real macOS two-window checks by the authorized lead/owner, frame IPC probe, changed tests/types/Rust/E2E gates, hidden-main high-output bounds, focus/VoiceOver/IME/Reduce Motion. Mark every unrun platform case to verify. |
+
+Helpers should run the touched Vitest files, desktop typecheck, the whole locked Rust suite when Rust
+changes and affected Playwright specs under the standing helper rules. Existing suites to examine
+include `state/store.*`, `chat/cards/respond.test.ts`, `sessions/term/park.test.ts`, terminal input/credit
+and menu-close tests, plus lane pane, preview-frame, Design, terminal and keyboard browser specs.
+A mocked browser cannot prove two actual Tauri webviews. Do not enable terminal detach merely because
+the lane milestone passed. Any negative security proof above that is unrun keeps the relevant path off.
+
+## Paradev: behavior reused and precise provenance
+
+The lead supplied `/tmp/lead-cc/paradev-163/`. I read `mw-study.mdx`, `mw-head.mdx` and the eight saved
+TypeScript files listed below without installing or running Paradev. The corresponding study commit
+is **`2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20`**, as recorded in `docs/paradev-parity.md`.
+The supplied `tree-study-sha.txt` and `tree-head-sha.txt` contain **blob hashes and paths**, not the
+commits enclosing those trees. Recomputing Git blob hashes from all nine saved sources matches both
+manifests, including the two identical docs copies. Thus the inspected files did not differ between
+those supplied trees. **To verify:** the newer head's commit id; it is not recorded in these manifests.
+Do not infer that id from another item's study or cite a floating `main` as a pinned revision.
+
+Paradev's MIT notice is documented in `paradev-parity.md`: Copyright (c) 2025-2026 Superset Inc. This
+is behavioral study, not a source lift. A later implementation that ports registry/screen logic must
+retain its notices/tests and add the exact source commit to `CREDITS.md`. No third file is changed by
+this design-only task.
+
+| Paradev path at the study commit | What was read / adopt or adapt |
+| --- | --- |
+| [`apps/docs/content/docs/multiple-windows.mdx`](https://github.com/paradevai/paradev/blob/2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20/apps/docs/content/docs/multiple-windows.mdx) | File/org-menu/palette New window; independent page/org/tab/focus/bounds/zoom; settings and host work shared; same-workspace tabs/panes synchronized with local selection; saved-window restore; different last-window behavior on macOS/Linux. Adopt process continuity on display close, adapt to exclusive lane/terminal display. |
+| [`apps/desktop/src/main/lib/window-registry/window-registry.ts`](https://github.com/paradevai/paradev/blob/2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20/apps/desktop/src/main/lib/window-registry/window-registry.ts) | Register/unregister, stable window keys, organization context and focus-order fallback. Adapt to shell-owned exact labels, target assignments and focus routing; no browser-supplied role. |
+| [`apps/desktop/src/main/windows/main.ts`](https://github.com/paradevai/paradev/blob/2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20/apps/desktop/src/main/windows/main.ts) | App services initialized once, shared services started with the first window, per-window creation/cleanup and quit snapshot. Adopt once-only service ownership; do not port Electron's webview/plugin/session configuration to Tauri. |
+| [`apps/desktop/src/main/lib/window-state/window-state.ts`](https://github.com/paradevai/paradev/blob/2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20/apps/desktop/src/main/lib/window-state/window-state.ts) | Validated bounds/zoom, stable persisted keys, atomic saved-window set and legacy migration. Defer multiple-window persistence; existing main resume keeps ownership. |
+| [`apps/desktop/src/lib/trpc/routers/window.ts`](https://github.com/paradevai/paradev/blob/2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20/apps/desktop/src/lib/trpc/routers/window.ts) | `ctx.senderWindow` supplies caller context; `openNew` captures its organization before focus can change. Adopt caller-derived target context; no tRPC dependency. |
+| [`apps/desktop/src/renderer/stores/syncPersistedStoreAcrossWindows/syncPersistedStoreAcrossWindows.ts`](https://github.com/paradevai/paradev/blob/2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20/apps/desktop/src/renderer/stores/syncPersistedStoreAcrossWindows/syncPersistedStoreAcrossWindows.ts) | Storage events rehydrate matching Zustand persistence. This is settings synchronization, not proof that two approval stores share one decision authority. Do not reuse it for asks or runtime state. |
+| [`apps/desktop/src/lib/window-loader.ts`](https://github.com/paradevai/paradev/blob/2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20/apps/desktop/src/lib/window-loader.ts), [`electron-app/factories/windows/create.ts`](https://github.com/paradevai/paradev/blob/2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20/apps/desktop/src/lib/electron-app/factories/windows/create.ts), [`electron-app/utils/open-initial-window.ts`](https://github.com/paradevai/paradev/blob/2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20/apps/desktop/src/lib/electron-app/utils/open-initial-window.ts) | Common local renderer loading; creation cleanup; install content guards before restoring windows. Adapt as one guarded Tauri factory and safe bootstrap, not `window.open`. |
+
+Paradev lets the same workspace appear in two full windows and its notification click navigates every
+open window to that workspace. Manut AI should instead focus the assigned view, retain one interactive
+ask card, and keep main as the unique runtime/approval owner. Its host-owned continuity is not evidence
+that today's Manut AI terminals survive quitting. Independent organizations and full window restore
+also remain outside this first slice.
+
+## Questions for the owner, with recommendations
+
+These are proposed product choices, not permissions to change safety rules. Reversible implementation
+calls remain with the lead under `CLAUDE.md`; no answer is required to review this design.
+
+| Question | Recommendation | Tradeoff / what would change it |
+| --- | --- | --- |
+| One additional window first, or several immediately? | One fixed `secondary` first, reusable for a lane or terminal. | Lower renderer/memory and lifecycle cost on this 8 GB Mac. Expand after measuring real use; several requires bounded registry/capability naming and per-window routing tests. |
+| Should the ask be answerable where the lane moved, or always bring main forward? | Keep its one card with the lane; main executes the response through its existing path. | Most natural on another display; needs render receipts and a read-only view adapter. Main-only review is a smaller fallback if that adapter cannot preserve the exact card. Never two stores. |
+| Should a second window switch shops independently? | Follow main; return/revoke it on shop/runtime changes. | Avoids a second account/runtime context and wrong-shop drafts/decisions. Independent shops is a separate design. |
+| When main is closed with Keep running, should secondary stay visible? | Yes. Main remains the hidden owner; the secondary still works. Quit still ends the whole app. | Matches a person keeping only a terminal on another display, but native hidden-main responsiveness must be proved. If it fails, require main visible until repaired. |
+| Reopen secondary automatically after quit/update? | No for the first version; restore all work through main's existing path. | Fewer stale/off-screen windows and no second persistence writer. Add bounded per-display restore later if the owner uses it often. |
+| Offer terminal detachment when its full screen/modes cannot be transferred exactly? | Refuse that move with an explanation and leave it running in main; ship lane detachment independently. | A smaller supported terminal set until 163a proves more states. Restarting a program or losing its screen is not an acceptable fallback. |
+
+## What remains to verify
+
+This task checks source and designs behavior; it does not launch the app, change a capability, send a
+real agent message or run implementation tests. Remaining evidence belongs to the rows above:
+
+- The newer Paradev head commit's identity; the saved source blobs and study revision are documented.
+- Live terminal screen fidelity and output/input/resize ordering, including unsupported modes and
+  backpressure. No assumption that a DOM terminal can move or history can restore a live TUI.
+- Main's service responsiveness while hidden, and owner-loss detection/recovery under real WebKit.
+- Packaged release/dev CSP equality; real frame/remote IPC denial on secondary; outpost isolation.
+- macOS menu/focus/Dock/tray/Command+W behavior, close versus quit/update, and no orphan secondary.
+- File/composer buffers, scoped pane actions and all existing ask surfaces under races and shop changes.
+- Memory/CPU with a high-output detached terminal, keyboard/IME/VoiceOver, Reduce Motion, multiple
+  displays and their DPI; Windows/Linux behavior is unverified and must stay unadvertised until checked.
