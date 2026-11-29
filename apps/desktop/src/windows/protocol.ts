@@ -225,6 +225,14 @@ export function decodeIntent(input: unknown): Result<Intent> {
   });
 }
 const refusals: readonly Refusal[] = ["malformed", "unsupported_version", "too_large", "stale_owner", "stale_scope", "wrong_target", "stale_display", "stale_sequence", "sequence_gap", "snapshot_required", "expired", "deadline_too_far", "operation_conflict", "queue_full", "not_available"];
+// The shell's masked command rejections are plain strings: only one of these closed names may reach a view.
+export function isRefusal(input: unknown): input is Refusal {
+  return typeof input === "string" && (refusals as readonly string[]).includes(input);
+}
+// A target the shell assigned to a window, checked by the same rules as the one inside a snapshot or an intent.
+export function decodeTarget(input: unknown): Result<Target> {
+  return decode(input, LIMITS.labelBytes, target);
+}
 export function decodeReceipt(input: unknown): Result<Receipt> {
   return decode(input, LIMITS.receiptBytes, (value) => {
     const o = object(value, ["kind", "operationId", "identity", "state", "reason"]);
