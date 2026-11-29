@@ -175,7 +175,7 @@ describe("answering from the phone", () => {
     expect(sent[0]).toEqual({ t: "allow", chat: "buddy", ask: "req-1", revision: 2 });
     // The passkey signed the challenge the phone computed from its own screen: this device, this ask, revision 2, once.
     const expected = await decisionChallenge(nonce, { deviceId: DEVICE, requestId: JSON.stringify(["buddy", "req-1"]), revision: 2, optionId: "once" });
-    expect(passkeys.signed).toEqual([{ rpId: "phone.manut.test", challenge: expected, credentialId: passkeys.credentialId }]);
+    expect(passkeys.signed).toEqual([{ rpId: "phone.manut.test", challenge: expected, credentialId: passkeys.credentialId, purpose: "allow" }]);
     const answer = sent[1]!.answer as Record<string, string>;
     expect(sent[1]).toMatchObject({ t: "allow", chat: "buddy", ask: "req-1", revision: 2, option: "once" });
     expect(answer.challengeId).toBe(toBase64Url(nonce));
@@ -238,6 +238,8 @@ describe("answering from the phone", () => {
     expect(sent[0]).toEqual({ t: "reply", chat: "buddy", ask: "q-1", revision: 1, answer: "Friday" });
     const expected = await decisionChallenge(nonce, { deviceId: DEVICE, requestId: JSON.stringify(["buddy", "q-1"]), revision: 1, optionId: option });
     expect(passkeys.signed.map((x) => x.challenge)).toEqual([expected]);
+    // The client that shows its own sheet (the desktop's) is told what it is being asked to approve.
+    expect(passkeys.signed.map((x) => x.purpose)).toEqual(["answer"]);
     expect(sent[1]).toMatchObject({ t: "reply", chat: "buddy", ask: "q-1", revision: 1, answer: "Friday", passkey: { challengeId: toBase64Url(nonce) } });
     expect(paired(remote.view).open!.asks.get("q-1")?.note).toBe("answered");
     // A challenge bound to another answer than the one on the screen opens no prompt.

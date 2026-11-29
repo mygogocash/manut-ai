@@ -92,7 +92,7 @@ export class StandInPasskeys implements Passkeys {
   readonly available: boolean;
   readonly credentialId = new Uint8Array(16).fill(0xc1);
   readonly created: { rpId: string; challenge: Uint8Array; userId: string }[] = [];
-  readonly signed: { rpId: string; challenge: Uint8Array; credentialId: Uint8Array }[] = [];
+  readonly signed: { rpId: string; challenge: Uint8Array; credentialId: Uint8Array; purpose?: string }[] = [];
   refuse: Error[] = [];
   #keys: CryptoKeyPair | null = null;
 
@@ -122,8 +122,8 @@ export class StandInPasskeys implements Passkeys {
     return { credentialId: this.credentialId, clientDataJSON, authenticatorData: await this.#authData(request.rpId, 0x01 | 0x04 | 0x40, attested) };
   }
 
-  async get(request: { rpId: string; challenge: Uint8Array; credentialId: Uint8Array }): Promise<Assertion> {
-    this.signed.push({ rpId: request.rpId, challenge: request.challenge.slice(), credentialId: request.credentialId.slice() });
+  async get(request: { rpId: string; challenge: Uint8Array; credentialId: Uint8Array; purpose?: string }): Promise<Assertion> {
+    this.signed.push({ rpId: request.rpId, challenge: request.challenge.slice(), credentialId: request.credentialId.slice(), ...(request.purpose ? { purpose: request.purpose } : {}) });
     const refusal = this.refuse.shift();
     if (refusal) throw refusal;
     const keys = await this.#pair();

@@ -113,6 +113,41 @@ describe("pairing a phone", () => {
     expect(socket.closed).not.toBeNull();
   });
 
+  it("hands a vault that keeps K outside the page K's bytes once, at save and after the Mac said paired, and zeroes them after", async () => {
+    const memory = memoryVault();
+    const saved: { bytes: number[]; live: Uint8Array | undefined; mac: unknown }[] = [];
+    const vault = { ...memory, save: async (mac: Parameters<typeof memory.save>[0], secret?: Uint8Array) => {
+      saved.push({ bytes: secret ? [...secret] : [], live: secret, mac });
+      await memory.save(mac);
+    } };
+    const { sockets, deps } = setup({ vault });
+    const { link, offer } = pairingCode();
+    const mac = macPairing(offer, NOW);
+    const { steps, result } = start(deps, link);
+    const socket = await sockets.next();
+    await throughDigits(socket, mac);
+    await until(() => digitsOf(steps) !== null);
+    const channel = mac.allow(digitsOf(steps)!, NOW);
+    const grant = newPairingGrant();
+    const secret = [...grant.secret];
+    for (const frame of await channel.seal(encodePairingGrant(grant))) socket.deliver(frame);
+    await sayJson(socket, channel, { t: "passkey", challenge: toBase64Url(crypto.getRandomValues(new Uint8Array(32))), rp: { id: RP.id }, user: grant.deviceId });
+    await until(() => passkeyStep(steps) !== null);
+    passkeyStep(steps)!.make();
+    await readJson(socket, channel);
+    // Not before the Mac says so.
+    await settle();
+    expect(saved).toEqual([]);
+    await sayJson(socket, channel, { t: "paired" });
+    const done = await result;
+    expect(done.ok).toBe(true);
+    // Handed over once, as the bytes the Mac's grant carried, and the pairing's own copy is zero afterwards.
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.bytes).toEqual(secret);
+    expect(secret.some((b) => b !== 0)).toBe(true);
+    expect([...saved[0]!.live!]).toEqual(new Array(32).fill(0));
+  });
+
   it("is one try: a code started once is refused before anything is dialled, after a failure, after a reload and in a second tab", async () => {
     const { sockets, vault, deps } = setup();
     const { link } = pairingCode();

@@ -46,6 +46,7 @@ it("binds the browser's first Work request to its exact fields, verifies its pas
   const s = await setup();
   expect((await s.remote.startThread(START))?.t).toBe("done");
   expect(s.work.start).toHaveBeenCalledOnce(); expect(s.passkeys.signed).toHaveLength(1);
+  expect(s.passkeys.signed[0]?.purpose).toBe("start");
   expect(s.work.start.mock.calls[0]?.[0]).toEqual(START);
   expect((await s.remote.startThread(START))?.t).toBe("done");
   expect(s.passkeys.signed).toHaveLength(1);
