@@ -9,7 +9,11 @@ import { agentsAtOnce } from "../jobs/rules";
 import { asksFirst, folderName, sessionMode, type AgentId } from "../sessions/agents";
 import type { SessionsStore } from "../sessions/sessions";
 import type { SessionHost } from "../sessions/host";
-import type { Store } from "../state/store";
+import { askOpen, askFrom, type Store } from "../state/store";
+import { machineText } from "./manage";
+import { pendingMachineInputs } from "./updateGate";
+import type { MachineStatus } from "./work";
+import type { UpdateActivity } from "./update";
 import type { MachineProject, MachineWork, PictureChunk, ProjectIdentity } from "./work";
 
 export const MAX_PICTURE_BYTES = 4 * 1024 * 1024;
@@ -20,6 +24,32 @@ export interface MachineDeps {
   host: Pick<SessionHost, "machineMemory" | "diskWatch" | "laneProjects">;
   identity(cwd: string): Promise<ProjectIdentity | null>;
   signedIn(agent: AgentId): Promise<boolean>;
+  telemetry?(): Promise<Pick<MachineStatus, "version" | "keepAwake" | "update"> & { name?: string }>;
+}
+
+/** The update's idle rule reads every chat, including an empty one that has already started its first turn. */
+export function machineActivity(d: Pick<MachineDeps, "store" | "sessions">): UpdateActivity {
+  const state = d.store.getState();
+  const turns = Object.entries(state.chats).flatMap(([key, chat]) => chat.turn ? [{
+    id: JSON.stringify([key, chat.turn.id]), title: machineText(askFrom(state, key)),
+  }] : []);
+  const pending = new Set(pendingMachineInputs(d.store.actions));
+  for (const [key, chat] of Object.entries(state.chats)) {
+    if (chat.pendingTurn || chat.queue?.length || chat.steering || chat.items.some((item) => item.kind === "user" && item.wait === "queued")) pending.add(key);
+  }
+  for (const key of pending) {
+    if (!state.chats[key]?.turn) turns.push({ id: JSON.stringify([key, "pending-input"]), title: machineText(askFrom(state, key)) });
+  }
+  // A lane preparing its process and an agent's own terminal are conservatively busy even before a chat turn exists.
+  for (const row of d.sessions.getState().list) {
+    if (row.status !== "starting" && !(row.view === "terminal" && row.status === "running")) continue;
+    const key = `agent:${row.id}`;
+    if (state.chats[key]?.turn) continue;
+    turns.push({ id: JSON.stringify([key, `${row.status}:${row.startedAt}`]), title: machineText(row.title || row.agentTitle || row.agent) });
+  }
+  const asks = Object.values(state.chats).reduce((n, chat) => n + chat.items.filter((item) =>
+    (item.kind === "approval" || item.kind === "clarify") && askOpen(chat.items, item)).length, 0);
+  return { turns, asks };
 }
 
 /** Browser decoding strips metadata, refuses SVG, and scales an oversized raster before it crosses the channel. */
@@ -69,13 +99,19 @@ export function fromMachine(d: MachineDeps, image = raster): MachineWork {
   };
   const agents = async () => {
     await d.sessions.loadAgents();
-    return Promise.all((d.sessions.getState().agents ?? []).filter((a) => asksFirst(a.id) && sessionMode([a], { agent: a.id, open: "chat" }) === "chat").map(async (a) => ({ id: a.id, name: maskSecrets(a.name || a.label), ready: !!a.path && !a.off && await d.signedIn(a.id) })));
+    return Promise.all((d.sessions.getState().agents ?? []).filter((a) => asksFirst(a.id) && sessionMode([a], { agent: a.id, open: "chat" }) === "chat").map(async (a) => {
+      const installed = !!a.path, enabled = !a.off, signedIn = installed && await d.signedIn(a.id);
+      return { id: a.id, name: maskSecrets(a.name || a.label), installed, enabled, signedIn, ready: installed && enabled && signedIn };
+    }));
   };
   return {
     projects: async () => (await projects()).map(({ cwd: _cwd, ...project }) => project),
     status: async () => {
       const [memory, disk, ready] = await Promise.all([d.host.machineMemory?.() ?? null, d.host.diskWatch(diskWarn()), agents()]);
-      return { name: t("rm.work.machine"), memory, atOnce: agentsAtOnce(memory), ...d.sessions.machineLoad(), disk: { level: disk.level, free: disk.free_bytes }, agents: ready };
+      const activity = machineActivity(d);
+      const telemetry = await d.telemetry?.();
+      return { memory, atOnce: agentsAtOnce(memory), ...d.sessions.machineLoad(), disk: { level: disk.level, free: disk.free_bytes }, agents: ready,
+        asks: activity.asks, lanes: activity.turns, ...telemetry, name: machineText(telemetry?.name ?? "") || t("rm.work.machine") };
     },
     start: async (p, may) => {
       const project = (await knownProjects()).find((v) => v.id === p.project);

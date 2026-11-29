@@ -1,3 +1,4 @@
+import { machineUpdateHeld } from "../remote/updateGate";
 // The terminals of the sessions store (lifted out of sessions.ts, the refactor of 27 Nov 2026): each session's xterm, made when
 // its view first shows and kept across views, the program started in it (a CLI, or the person's login shell after it), its size
 // told to the program once it settles, the bell and the notification escapes read as a ring, a Codex row's conversation id asked
@@ -319,6 +320,7 @@ export function createTerminals(d: TerminalsDeps) {
       await learnThisHost();
       let hostId: number;
       if (shell) {
+        if (machineUpdateHeld()) throw new Error("updating");
         const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell);
         hostId = got.id;
         if (got.missing && t.run === run) {
@@ -339,7 +341,10 @@ export function createTerminals(d: TerminalsDeps) {
           // a collapsed group would hide its notice
           if (at) openFolderGroup(r.cwd);
         }
-      } else hostId = await host.start(r.agent, workDir(r), cols, rows, onData, onExit, resume, accountOf(r), sessionId, link);
+      } else {
+        if (machineUpdateHeld()) throw new Error("updating");
+        hostId = await host.start(r.agent, workDir(r), cols, rows, onData, onExit, resume, accountOf(r), sessionId, link);
+      }
       if (t.run !== run) {
         // replaced while starting
         void io.close(hostId).catch(() => undefined);

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fromMachine, raster, MAX_PICTURE_BYTES, PICTURE_CHUNK_BYTES, type MachineDeps } from "./fromMachine";
+import { fromMachine, machineActivity, raster, MAX_PICTURE_BYTES, PICTURE_CHUNK_BYTES, type MachineDeps } from "./fromMachine";
 import { fromStore } from "./fromStore";
 import { Projector } from "./project";
 import type { AgentInfo } from "../sessions/agents";
@@ -27,6 +27,29 @@ it("returns selected status fields, never program paths, mount paths, accounts o
   expect(status).toMatchObject({ atOnce: 2, working: 1, waiting: 0, disk: { level: "ok", free: 123 }, agents: [{ id: "claude", ready: true }, { id: "codex", ready: false }] });
   expect(JSON.stringify(status)).not.toContain("/private");
   expect(JSON.stringify(status)).not.toContain("pi");
+});
+
+it("uses the machine's own name and reports agent sign-in flags and active turn receipts without paths", async () => {
+  const s = setup();
+  s.d.telemetry = async () => ({ name: "Shop Mini", version: "1.0.0", keepAwake: true, update: { newest: "1.1.0", state: "idle", reason: null } });
+  const status = await s.work.status();
+  expect(status).toMatchObject({ name: "Shop Mini", version: "1.0.0", keepAwake: true, asks: 0,
+    lanes: [{ id: '["agent:s1","turn"]' }], agents: [{ id: "claude", installed: true, enabled: true, signedIn: true, ready: true }, { id: "codex", installed: true, enabled: false, signedIn: true, ready: false }] });
+  expect(JSON.stringify(status)).not.toContain("/private/");
+});
+
+it("counts an open ask after the turn ends, and preparing lanes and agent terminals before a chat exists", () => {
+  const s = setup(), chat = s.d.store.getState().chats["agent:s1"]!;
+  chat.turn = null;
+  chat.items.push({ kind: "approval", id: "a1", request_id: "a1", ts: 1, title: "Run checks", command: "pnpm test", choices: ["once", "deny"] });
+  expect(machineActivity(s.d)).toEqual({ turns: [], asks: 1 });
+  const ask = chat.items.find((item) => item.kind === "approval")!;
+  if (ask.kind === "approval") ask.resolved = "deny";
+  const row = s.d.sessions.getState().list[0]!;
+  row.status = "starting"; row.startedAt = 1; row.title = "Check /tmp/private/project";
+  expect(machineActivity(s.d)).toEqual({ turns: [{ id: '["agent:s1","starting:1"]', title: "Check [path]" }], asks: 0 });
+  row.status = "running"; row.view = "terminal";
+  expect(machineActivity(s.d).turns).toEqual([{ id: '["agent:s1","running:1"]', title: "Check [path]" }]);
 });
 
 it("lists opaque project ids and their shell-read identity, and starts only a listed project through openLane", async () => {

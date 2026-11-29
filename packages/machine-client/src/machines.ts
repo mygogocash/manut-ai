@@ -1,6 +1,7 @@
 // Each paired host owns a session and a memory-only view. Switching the selected machine never mixes their asks.
 import { MacRemote, type MacBackend, type NotifyView } from "./remote";
 import type { PairedMac, PhoneVault } from "./vault";
+import type { Preference } from "@manut/remote-channel";
 
 export interface MachineEntry { id: string; remote: MacRemote }
 export class Machines {
@@ -11,10 +12,18 @@ export class Machines {
   #pairing: MacRemote | null = null;
   #disposed = false;
   #notifyBusy = false;
+  readonly #preferences = new Map<string, Preference>();
   selected: string | null = null;
   ready = false;
   failed = false;
   constructor(backend: MacBackend) { this.#backend = backend; }
+  preference(id: string): Preference { return this.#preferences.get(id) ?? this.#backend.preferences?.read(id) ?? "normal"; }
+  setPreference(id: string, preference: Preference): void {
+    if (!["prefer", "normal", "less", "manual"].includes(preference) || !this.#entries.has(id)) return;
+    this.#preferences.set(id, preference);
+    this.#backend.preferences?.write(id, preference);
+    this.#emit();
+  }
   // Push is one browser subscription, so the switch belongs to the whole list rather than to one machine.
   get notify(): NotifyView {
     const views = this.entries.flatMap((e) => e.remote.view.phase === "paired" ? [e.remote.view.notify] : []);

@@ -53,6 +53,7 @@ describe("a session with the Mac", () => {
     const opened = await opening;
     if (!opened.ok) throw new Error(opened.end.why);
     const session = opened.session;
+    expect(session.road).toBe("relay");
     const events: unknown[] = [];
     session.onEvent = (message) => events.push(message);
     const list = session.request({ t: "list" });
@@ -65,6 +66,10 @@ describe("a session with the Mac", () => {
     await sayJson(socket, channel, { t: "chat", id: 2, view: {}, cursor: null });
     await sayJson(socket, channel, { t: "event", chat: "buddy", event: { k: "state" }, cursor: { journal: "j", seq: 1 } });
     await sayJson(socket, channel, { t: "chats", id: 1, chats: [] });
+    await sayJson(socket, channel, { t: "status", status: { name: "Mini" }, binding: "channel" });
+    await settle();
+    expect(events).toContainEqual({ t: "status", status: { name: "Mini" }, binding: "channel" });
+    events.pop();
     expect(await list).toEqual({ t: "chats", id: 1, chats: [] });
     expect(await open).toMatchObject({ t: "chat", id: 2 });
     expect(events).toEqual([{ t: "event", chat: "buddy", event: { k: "state" }, cursor: { journal: "j", seq: 1 } }]);

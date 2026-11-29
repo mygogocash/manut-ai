@@ -8,7 +8,7 @@
 // keychain item at launch (`resumeMachines`) and builds the client only when it holds one, or when the person opens
 // Settings › Machines to pair the first.
 import { useSyncExternalStore } from "react";
-import { type MacBackend, Machines, type PhoneConnect, browserConnect, liveBackend, systemTimers, type Timers } from "@manut/machine-client";
+import { type MacBackend, Machines, type PhoneConnect, browserConnect, liveBackend, preferenceStore, systemTimers, type Timers } from "@manut/machine-client";
 import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
 import { readRuntimeSetting } from "../runtime/setting";
@@ -50,6 +50,7 @@ export function desktopBackend(env: ClientEnv, names: { nameOf(credentialId: Uin
   });
   return {
     ...live,
+    ...(typeof localStorage === "undefined" ? {} : { preferences: preferenceStore(localStorage) }),
     pair: async (text, onStep) => {
       await env.keyring.setPairing(true);
       try {

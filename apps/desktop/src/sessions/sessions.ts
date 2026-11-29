@@ -1,3 +1,4 @@
+import { beginMachineInput, machineUpdateHeld } from "../remote/updateGate";
 // SESSIONS: the agent sessions manut started in this run of the app. Each one is an allow-listed agent
 // (claude, codex, omo, dsh, omh, pi, omp, grok) in a folder the person picked. Most open as a chat: Claude Code,
 // Codex, OmO, pi and oh-my-pi run in their structured mode in the desktop shell (src-tauri/src/agent_chat.rs),
@@ -833,7 +834,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // and so no turn kept before it can be rewound: their snapshots go
     turns.forget(id);
     try {
-      const machineDenied = machineStarts.get(id)?.();
+      const machineDenied = machineUpdateHeld() ? "updating" : machineStarts.get(id)?.();
       if (machineDenied) throw new Error(tr("rm.work.notStarted"));
       // a lane's agent works in the lane's own folder, and starts in the mode the person picked (a restart, a Restart, a
       // workflow's Ask): named at the start (item 89), so it holds from the first turn; none, and the shell picks the careful one
@@ -875,6 +876,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   const startFolderChat = async (id: string) => {
+    if (machineUpdateHeld()) return tr("rm.work.notStarted");
     const r = rec(id)!;
     const bot = r.bot;
     const proc: ChatProc = { kind: "folder", bot };
@@ -950,6 +952,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The local ids of messages the app itself sends (the helpers' report, item 102j), which are not the person speaking. */
   const fromApp = new Set<string>();
   const input = async (id: string, i: ChatInput) => {
+    if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
     const proc = procs.get(id);
     const r = rec(id);
     if (!proc || !r) throw new Error(tr("ss.agentNotRunning", { agent: r ? agentDef(r.agent).label : tr("ss.theAgent") }));
@@ -969,7 +972,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         const reached = reach.wire(id, i.text);
         i = { ...i, text: !app || leads.roundsLeft(id) ? leads.wire(id, reached) : reached };
       }
-      await host.chatInput(proc.hostId, i);
+      // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
+      if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
+      const release = i.kind === "send" && key ? beginMachineInput(store().actions, key, i.id) : null;
+      try {
+        await host.chatInput(proc.hostId, i);
+      } catch (error) { release?.(); throw error; }
       return;
     }
     const a = store().actions;
@@ -1051,6 +1059,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  box's Cmd+Enter or Settings' choice, chat/box/keys.ts) it is handed to the running turn at once, as its ↵ does, when
    *  the agent takes a steer and nothing waits ahead of it. */
   const send = async (id: string, text: string, how?: FollowUp): Promise<boolean> => {
+    if (machineUpdateHeld()) return false;
     const t = text.trim();
     const key = keys.get(id);
     if (!t || !key) return false;
@@ -1635,6 +1644,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * terminal this way, items 101d to 170). pi and OmO get no terminal at all (item 170): null, and nothing is made.
    */
   const startTerminal = (agent: AgentId, cwd?: string, shell?: string, as?: string): string | null => {
+    if (machineUpdateHeld()) return null;
     // pi and OmO cannot ask before a tool runs, so no terminal of theirs is made or started, whoever asked (item 170)
     if (!asksFirst(agent)) return null;
     const at = cwd || draftFolder(state.recent, state.home);
@@ -1820,6 +1830,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   const start = async (id: string, first?: string, startedAs?: string, files: OutFile[] = [], admission?: symbol): Promise<boolean> => {
+    if (machineUpdateHeld()) return false;
     if (runs.taskQueued(id) && admission !== taskStart) return false;
     const r0 = rec(id);
     if (!r0 || r0.status !== "draft" || !r0.cwd) return false;
@@ -2068,7 +2079,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * oh-my-hermes folder chat is attached again (`folder.resume`), paused with the reason when the bridge refuses; any
    * other running one comes back paused; ended ones stay ended (with Restart).
    */
-  const restore = (saved: SavedSession[]) => {
+  const restore = (saved: SavedSession[], manual = false) => {
     if (restored || state.list.length > 0) return;
     restored = true;
     if (!saved.length) {
@@ -2154,12 +2165,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       const terminalOnly = !isTerminalRec(state.agents, { agent: s.agent, open: s.open, status: "exited" });
       // a helper lane is not started again by itself: it comes back paused, and its round, saved with its lead, comes back held
       // for the person's Land what they did and Report to Kit (items 102h and 102j-2)
-      const auto = !terminalOnly && s.running && mode === "chat" && continuesItself(s) && !s.helperOf;
+      const auto = !manual && !terminalOnly && s.running && mode === "chat" && continuesItself(s) && !s.helperOf;
       // a TERMINALS Claude Code or Codex session that was running continues its own conversation in a fresh terminal;
       // an oh-my-hermes one starts again, and `omh` reopens what it dropped there
-      const termAuto = !terminalOnly && s.running && mode === "terminal" && termComesBack(s);
+      const termAuto = !manual && !terminalOnly && s.running && mode === "terminal" && termComesBack(s);
       // an oh-my-hermes folder chat that was running is attached again (rule 3: only one the bridge made)
-      const folderAuto = s.running && mode === "hermes" && !!s.agentSession && !!s.bot && !folderTaken.has(`${s.bot}\0${s.agentSession}`);
+      const folderAuto = !manual && s.running && mode === "hermes" && !!s.agentSession && !!s.bot && !folderTaken.has(`${s.bot}\0${s.agentSession}`);
       if (folderAuto) folderTaken.add(`${s.bot}\0${s.agentSession}`);
       const r: SessionRec = {
         id: s.id,
@@ -2211,7 +2222,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (termAuto && TERM_REOPENS.includes(s.agent)) omhLater.push(s.id);
       if (folderAuto) folderAgain.push(s.id);
       if (!terminalOnly && mode === "terminal") histBack.add(s.id);
-      else if (s.running && s.agentSession && !isBuiltin(s.agent) && !acpRow(s.agent) && !terminalOnly) later.push(s.id);
+      else if (!manual && s.running && s.agentSession && !isBuiltin(s.agent) && !acpRow(s.agent) && !terminalOnly) later.push(s.id);
     }
     // each keeps its link (a session saved before links existed, or a clash, gets a fresh one)
     const taken = new Set(state.list.map((r) => r.linkId).filter((x): x is string => !!x));

@@ -43,6 +43,7 @@ export interface SessionDeps {
 
 /// What the tab needs of a session, so practice mode can stand in for the Mac.
 export interface MacLink {
+  readonly road?: "relay" | "tailnet" | null;
   request(message: Message, ms?: number): Promise<Message | null>;
   close(): void;
   onEvent: ((message: Message) => void) | null;
@@ -67,7 +68,7 @@ export class MacSession implements MacLink {
   onRoad: ((road: Road | null) => void) | null = null;
   onEnd: ((end: SessionEnd) => void) | null = null;
 
-  constructor(pipe: RelayPipe, channel: Channel, timers: Timers) {
+  constructor(pipe: RelayPipe, channel: Channel, timers: Timers, readonly road: "relay" | "tailnet" | null = null) {
     this.#pipe = pipe;
     this.#channel = channel;
     this.#timers = timers;
@@ -103,7 +104,7 @@ export class MacSession implements MacLink {
       waiting.resolve(message);
       return;
     }
-    if (message.t === "event") this.onEvent?.(message);
+    if (message.t === "event" || message.t === "status") this.onEvent?.(message);
     else if (message.t === "road") {
       const road = readRoad(message);
       if (road !== undefined) this.onRoad?.(road);
@@ -156,7 +157,7 @@ export class MacSession implements MacLink {
 /// dialled first and the relay after `TAILNET_HEAD_START_MS`, or at once if the tailnet turns the phone away first; the
 /// first to say `ready` carries the session and the other is closed when it comes. The same hello, token and channel go
 /// down either road. Turned away by both, the relay's reason is the one said, since it names what the Mac decided.
-export function dialRoads(deps: SessionDeps, mac: PairedMac, timers: Timers): Promise<{ ok: true; pipe: RelayPipe } | { ok: false; end: RelayEnd }> {
+export function dialRoads(deps: SessionDeps, mac: PairedMac, timers: Timers): Promise<{ ok: true; pipe: RelayPipe; road: "relay" | "tailnet" } | { ok: false; end: RelayEnd }> {
   return dialDoor(deps, { hostId: mac.hostId, device: mac.deviceId, token: toBase64Url(mac.doorToken), ...(mac.tailnet ? { tailnet: mac.tailnet } : {}) }, timers);
 }
 
@@ -169,12 +170,15 @@ export interface DoorTarget {
 }
 
 /// `dialRoads` for any door: the tailnet first when it is known, the relay after the head start or at once.
-export function dialDoor(deps: SessionDeps, target: DoorTarget, timers: Timers): Promise<{ ok: true; pipe: RelayPipe } | { ok: false; end: RelayEnd }> {
+export function dialDoor(deps: SessionDeps, target: DoorTarget, timers: Timers): Promise<{ ok: true; pipe: RelayPipe; road: "relay" | "tailnet" } | { ok: false; end: RelayEnd }> {
   const relay = relayUrl(deps.origin, target.hostId);
   const tail = target.tailnet ? tailnetUrl(target.tailnet, target.hostId) : null;
-  const dial = (url: string) => dialRelay({ connect: deps.connect, url, device: target.device, token: target.token, timers });
-  if (!tail) return relay ? dial(relay) : Promise.resolve({ ok: false, end: { why: "lost" } });
-  if (!relay) return dial(tail);
+  const dial = async (url: string, road: "relay" | "tailnet") => {
+    const result = await dialRelay({ connect: deps.connect, url, device: target.device, token: target.token, timers });
+    return result.ok ? { ...result, road } : result;
+  };
+  if (!tail) return relay ? dial(relay, "relay") : Promise.resolve({ ok: false, end: { why: "lost" } });
+  if (!relay) return dial(tail, "tailnet");
   return new Promise((resolve) => {
     let done = false;
     let relayStarted = false;
@@ -185,10 +189,10 @@ export function dialDoor(deps: SessionDeps, target: DoorTarget, timers: Timers):
       if (relayStarted || done) return;
       relayStarted = true;
       pending += 1;
-      void dial(relay).then((r) => settle(r, "relay"));
+      void dial(relay, "relay").then((r) => settle(r, "relay"));
     };
     const head = timers.set(startRelay, TAILNET_HEAD_START_MS);
-    const settle = (r: { ok: true; pipe: RelayPipe } | { ok: false; end: RelayEnd }, road: "tail" | "relay") => {
+    const settle = (r: { ok: true; pipe: RelayPipe; road: "relay" | "tailnet" } | { ok: false; end: RelayEnd }, road: "tail" | "relay") => {
       pending -= 1;
       if (r.ok) {
         if (done) return r.pipe.close();
@@ -209,7 +213,7 @@ export function dialDoor(deps: SessionDeps, target: DoorTarget, timers: Timers):
       }
     };
     pending += 1;
-    void dial(tail).then((r) => settle(r, "tail"));
+    void dial(tail, "tailnet").then((r) => settle(r, "tail"));
   });
 }
 
@@ -231,7 +235,7 @@ export async function openSession(deps: SessionDeps, mac: PairedMac): Promise<{ 
     }
     const { finish, channel } = await phone.receiveWelcome(welcome);
     pipe.send(finish);
-    return { ok: true, session: new MacSession(pipe, channel, timers) };
+    return { ok: true, session: new MacSession(pipe, channel, timers, dialled.road) };
   } catch {
     pipe.close();
     return { ok: false, end: { why: "refused" } };

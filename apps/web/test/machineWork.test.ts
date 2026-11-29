@@ -25,11 +25,13 @@ async function setup(initial: Grant = WORK, first: (m: Message) => Message = (m)
   await vault.save(mac); writes.length = 0;
   const chats = new FakeChats();
   chats.chats.push({ ...chats.chats[1]!, key: "agent:one" });
-  const work = { status: vi.fn(async () => ({ name: "Mini", memory: null, atOnce: 2, working: 1, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [{ id: "claude", name: "Claude Code", ready: true }] })),
+  const work = { status: vi.fn(async () => ({ name: "Mini", memory: null, atOnce: 2, working: 1, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [{ id: "claude", name: "Claude Code", ready: true }], version: "1.0.0", update: { newest: "1.1.0", state: "idle" as const, reason: null } })),
     projects: vi.fn(async () => [{ id: "p", name: "Shop", identity: null }]), start: vi.fn(async (_request: unknown, _may: unknown) => ({ ok: true as const, chat: "agent:one" })), send: vi.fn(async () => null),
     picture: vi.fn(async (p: { offset: number }) => ({ mime: "image/png", data: toBase64Url(new Uint8Array(Math.min(32768, 40000 - p.offset)).fill(1)), total: 40000, offset: p.offset })) };
   const revoke = vi.fn(async (id: string) => { if (id === DEVICE) paired = false; });
-  const server = new Server({ chats, actions: chats.actions, phones: { has: () => paired, grant: () => grant, passkey: () => registration.passkey, seen: async () => {} }, work, revoke,
+  const manage = { report: vi.fn(async () => "Masked report"), update: vi.fn(async () => null) };
+  const devices = { connections: () => [], setLevel: vi.fn(async () => {}), pairCode: vi.fn(async () => ({ phase: "showing", link: "test-code" })), pairAllow: vi.fn(async () => true) };
+  const server = new Server({ chats, actions: chats.actions, phones: { has: () => paired, grant: () => grant, passkey: () => registration.passkey, seen: async () => {} }, work, revoke, manage, devices,
     now: () => clock.now, rp: RP, challenges: new DecisionChallenges(), push: () => {} });
   let mutate: (m: Message) => Message = first;
   const backend: MacBackend = { vault, passkeys, timers: clock, now: () => clock.now, relay: async () => "on", pair: async () => ({ ok: false, why: "bad_link" }),
@@ -40,7 +42,7 @@ async function setup(initial: Grant = WORK, first: (m: Message) => Message = (m)
     } };
   const remote = new MacRemote(backend);
   await remote.start(); await settle();
-  return { remote, work, revoke, server, passkeys, clock, sent, writes, vault, links, backend, grant: (g: Grant) => { grant = g; }, mutate: (m: typeof mutate) => { mutate = m; } };
+  return { remote, work, revoke, manage, devices, server, passkeys, clock, sent, writes, vault, links, backend, grant: (g: Grant) => { grant = g; }, mutate: (m: typeof mutate) => { mutate = m; } };
 }
 it("binds the browser's first Work request to its exact fields, verifies its passkey on the real server, and renews grace only for Work", async () => {
   const s = await setup();
@@ -201,4 +203,31 @@ it("reads the grant again while a chat is open, so a narrowing takes the buttons
   expect(s.remote.may("send")).toBe(false); expect(s.remote.may("allow")).toBe(false);
   expect(s.remote.may("reply", { no: true })).toBe(true); expect(s.remote.may("stop")).toBe(true);
   s.remote.dispose();
+});
+
+it("a real management update verifies its own passkey and sends no source or version field", async () => {
+  const s = await setup({ ...WORK, manage: true });
+  try {
+    expect(await s.remote.update(false, [])).toMatchObject({ t: "done" });
+    expect(s.passkeys.signed[0]?.purpose).toBe("update");
+    expect(s.manage.update).toHaveBeenCalledWith(false, [], expect.any(Function), "1.1.0");
+    const sent = s.sent.filter((r) => r.t === "update");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toEqual({ t: "update", now: false, turns: [] });
+    expect(Object.keys(sent[1]!).sort()).toEqual(["now", "passkey", "t", "turns"]);
+    expect(s.writes).toEqual([]);
+  } finally { s.remote.dispose(); }
+});
+it("management pairing and another device's level each need their own passkey; grants above the manager never leave the client", async () => {
+  const s = await setup({ ...WORK, manage: true });
+  try {
+    expect(await s.remote.pairCode()).toMatchObject({ t: "pair_code" });
+    expect(await s.remote.pairAllow("1234", WORK)).toMatchObject({ t: "done" });
+    expect(await s.remote.setLevel(OTHER, WORK)).toMatchObject({ t: "done" });
+    expect(s.passkeys.signed.map((p) => p.purpose)).toEqual(["pair_code", "pair_allow", "set_level"]);
+    const before = s.sent.length;
+    expect(await s.remote.pairAllow("1234", { ...WORK, terminal: true })).toBeNull();
+    expect(await s.remote.setLevel(OTHER, { ...WORK, terminal: true })).toBeNull();
+    expect(s.sent.length).toBe(before);
+  } finally { s.remote.dispose(); }
 });

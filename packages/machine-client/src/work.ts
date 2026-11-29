@@ -8,7 +8,15 @@ export interface MachineStatus {
   working: number;
   waiting: number;
   disk: { level: "ok" | "low" | "critical"; free: number };
-  agents: { id: string; name: string; ready: boolean }[];
+  agents: { id: string; name: string; ready: boolean; installed?: boolean; enabled?: boolean; signedIn?: boolean }[];
+  version?: string;
+  update?: { newest: string | null; state: "idle" | "waiting" | "installing" | "failed"; reason: string | null };
+  asks?: number;
+  keepAwake?: boolean;
+  tailscale?: "off" | "starting" | "on" | "failed";
+  roads?: { relay: boolean; tailnet: boolean };
+  lanes?: { id: string; title: string }[];
+  pairing?: { phase: string; link?: string; expiresAt?: number };
 }
 export interface MachineInfo {
   status: MachineStatus;
@@ -30,9 +38,39 @@ export function readMachine(message: Message): MachineInfo | null {
   for (const raw of s.agents) {
     const a = object(raw);
     if (!a || typeof a.id !== "string" || typeof a.name !== "string" || typeof a.ready !== "boolean") return null;
-    agents.push({ id: a.id, name: a.name, ready: a.ready });
+    const flags: Pick<MachineStatus["agents"][number], "installed" | "enabled" | "signedIn"> = {};
+    for (const key of ["installed", "enabled", "signedIn"] as const) {
+      if (a[key] !== undefined && typeof a[key] !== "boolean") return null;
+      if (typeof a[key] === "boolean") flags[key] = a[key];
+    }
+    agents.push({ id: a.id, name: a.name, ready: a.ready, ...flags });
   }
-  return { status: { name: s.name, atOnce: s.atOnce, working: s.working, waiting: s.waiting, disk: { level: disk.level as MachineStatus["disk"]["level"], free: disk.free }, agents },
+  const extra: Partial<MachineStatus> = {};
+  if (s.version !== undefined) { if (typeof s.version !== "string") return null; extra.version = s.version; }
+  if (s.asks !== undefined) { if (!count(s.asks)) return null; extra.asks = s.asks; }
+  if (s.keepAwake !== undefined) { if (typeof s.keepAwake !== "boolean") return null; extra.keepAwake = s.keepAwake; }
+  if (s.tailscale !== undefined) { if (!["off", "starting", "on", "failed"].includes(String(s.tailscale))) return null; extra.tailscale = s.tailscale as NonNullable<MachineStatus["tailscale"]>; }
+  if (s.roads !== undefined) {
+    const roads = object(s.roads);
+    if (!roads || typeof roads.relay !== "boolean" || typeof roads.tailnet !== "boolean") return null;
+    extra.roads = { relay: roads.relay, tailnet: roads.tailnet };
+  }
+  if (s.lanes !== undefined) {
+    if (!Array.isArray(s.lanes) || s.lanes.length > 1000) return null;
+    extra.lanes = [];
+    for (const raw of s.lanes) { const lane = object(raw); if (!lane || typeof lane.id !== "string" || typeof lane.title !== "string") return null; extra.lanes.push({ id: lane.id, title: lane.title }); }
+  }
+  if (s.update !== undefined) {
+    const u = object(s.update);
+    if (!u || u.newest !== null && typeof u.newest !== "string" || !["idle", "waiting", "installing", "failed"].includes(String(u.state)) || u.reason !== null && typeof u.reason !== "string") return null;
+    extra.update = { newest: u.newest as string | null, state: u.state as NonNullable<MachineStatus["update"]>["state"], reason: u.reason as string | null };
+  }
+  if (s.pairing !== undefined) {
+    const p = object(s.pairing);
+    if (!p || typeof p.phase !== "string" || p.link !== undefined && typeof p.link !== "string" || p.expiresAt !== undefined && !count(p.expiresAt)) return null;
+    extra.pairing = { phase: p.phase, ...(typeof p.link === "string" ? { link: p.link } : {}), ...(typeof p.expiresAt === "number" ? { expiresAt: p.expiresAt } : {}) };
+  }
+  return { status: { name: s.name, atOnce: s.atOnce, working: s.working, waiting: s.waiting, disk: { level: disk.level as MachineStatus["disk"]["level"], free: disk.free }, agents, ...extra },
     grant: { level: message.grant.level, terminal: message.grant.terminal, manage: message.grant.manage }, requests: [...message.requests], binding: message.binding };
 }
 
