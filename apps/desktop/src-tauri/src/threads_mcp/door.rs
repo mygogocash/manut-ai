@@ -861,8 +861,16 @@ mod tests {
         let answer = out.clone();
         super::super::relay::serve(super::super::relay::WaitsForAnswers::new(&input, move || answer.lock().unwrap().contains(&b'\n')), w, door.socket().to_path_buf());
         let got: Value = serde_json::from_str(String::from_utf8(out.lock().unwrap().clone()).unwrap().trim()).unwrap();
-        assert_eq!(got["result"]["content"][0]["text"], "1. Fix the login (Claude Code, idle)", "{got}");
-        assert_eq!(page.tools(), [LET_IN, LIST]);
+        // The relay runs in this test's own process, so whether it may in depends on what started the test (item 142): under
+        // an app (a terminal app, an editor) it is served; on a CI runner, whose chain passes no app, it is refused before any
+        // card. Either way the answer comes back through the real socket.
+        if door.ancestry(std::process::id() as i32).is_ok() {
+            assert_eq!(got["result"]["content"][0]["text"], "1. Fix the login (Claude Code, idle)", "{got}");
+            assert_eq!(page.tools(), [LET_IN, LIST]);
+        } else {
+            assert_eq!(got["result"]["content"][0]["text"], OUTSIDE_ANY_APP, "{got}");
+            assert!(page.tools().is_empty(), "{:?}", page.tools());
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 }

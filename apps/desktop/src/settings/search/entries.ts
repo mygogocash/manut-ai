@@ -165,7 +165,7 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
     rows: () => [
       ...under(undefined, ["worktrees.where.title", "worktrees.where.hint"], ["worktrees.remote.title", "worktrees.remote.hint"], ["worktrees.prefix.title", "worktrees.prefix.hint"]),
       ...under("worktrees.cleanup", ["worktrees.deleted.title", "worktrees.deleted.hint"], ["worktrees.merged.title", "worktrees.merged.hint"]),
-      ...under("worktrees.project.title", ["worktrees.project.pick"], ["worktrees.sparse.title", "worktrees.sparse.hint"]),
+      ...under("worktrees.project.title", ["worktrees.project.pick"]),
     ],
   },
   source: {
