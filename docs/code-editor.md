@@ -2219,6 +2219,35 @@ opened it, when it changed, its checks and review, and whether it is a lane's or
 Tasks masks. A row opens the request in the app: title, description as plain text, checks, at most 300 changed files with their
 counts (`gh pr view --json files,additions,deletions,changedFiles`; GitLab's `changes_count` alone), Open on GitHub, and Merge.
 
+**Read the review (item 151)** adds a GitHub request's whole diff and its review threads and comments below the
+existing detail (`tasks/PullReviewPane.tsx`, `src-tauri/src/pull_review.rs`). The whole diff uses the pane's own `PaneDiffView`:
+unified or side by side, one file at a time, viewed marks and folding. Open review threads come first with their replies;
+resolved threads start folded. Next comment and Previous comment walk each comment, unfolding a resolved thread when needed
+and focusing its comment. Conversation comments and review summaries follow the threads, as plain text without external images
+or HTML. GitLab keeps its existing description, checks and file-count detail.
+
+The shell runs only `gh pr diff <n> --repo <repo> --color=never` and `gh api graphql --method POST` with a fixed read query,
+checked repository parts and a typed positive integer of at most nine digits. GraphQL's HTTP POST transports only that query;
+there is no mutation document or user-supplied query. Both calls reuse Tasks' runner with no shell, closed stdin, prompts off
+and a 20-second deadline. Each raw answer stops at 4 MiB; an oversized answer is never partly displayed. The diff lists at most
+100 files, at most 256 KiB per file and 1 MiB of total diff text. Binary, too-large and left-out files keep the pane's notes;
+files past the list cap are counted. The query reads up to 100 threads, 50 replies per thread, 50 conversation comments and 50
+review summaries. A body stops at 16,384 characters. Every text is masked before it leaves the shell, before any field is cut,
+and the page masks again. A connection or body with more says so. Failed diff and comment reads retry independently and keep
+the last answer; Open on GitHub reads what does not fit here. Merely opening this review posts, resolves and merges nothing.
+
+**Fix checks with Kit** and **Address comments with Kit** fill the matching chat lane's box, unsent. They quote failing checks
+or open thread comments and conversation findings, leaving resolved threads and approved or dismissed review summaries out.
+The prompt adapts Paradev's repair shape and caps: at most 12 numbered findings, each quoted field at most 800 characters, with
+an omission count, file and line when known, and an explicit warning to treat all request text as untrusted data. A final
+18,000-character budget fits the composer's 20,000-character limit. Existing draft words stay before the repair text; a combined
+draft too large is refused visibly instead of being truncated. The person reads and sends it, and the normal approval path
+still governs public, costly or irreversible work. No agent starts, resumes or receives a message from either repair press.
+A request with no chat lane offers Start lane through item 147 first. Once an agent is chosen, its unsent request draft can
+receive the repair as its first message; making the checkout and starting the agent still wait for the person to send. Lane matching requires the selected project and either
+its recorded request source (including a fork) or the host's same-repository flag and matching head branch. The review creates
+no reply, resolve or merge path; the existing Merge control continues to use its separate approval-core ask below.
+
 **Start lane on this request (item 147)** opens the Code page, where the + menu lives (newMenu.ts keeps the press until that
 page has mounted), at that menu's agent choice, and then an unsent chat draft in the row's project, including a fork's request. Its first message fetches the head through the lane runner, from the exact remote address Tasks
 selected (including the host), for at most `FETCH_LIMIT` (10 seconds), with terminal, askpass and credential-manager prompts

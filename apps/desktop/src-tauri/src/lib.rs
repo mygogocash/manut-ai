@@ -49,6 +49,7 @@ mod power;
 mod review;
 mod preview;
 mod pulls;
+mod pull_review;
 mod pulls_other;
 mod providers;
 mod remote_door;
@@ -985,6 +986,17 @@ async fn pulls_view(boards: State<'_, Arc<pulls::Boards>>, source: String, repo:
     let src = tasks::Source::parse(&source)?;
     let b = Arc::clone(&boards);
     tauri::async_runtime::spawn_blocking(move || b.detail(src, &repo, number)).await.map_err(|e| e.to_string())?
+}
+
+/// Item 151 reads a GitHub diff or review query only. The typed number never becomes CLI text unchecked.
+#[tauri::command]
+async fn pulls_diff(request: pull_review::Request) -> Result<pull_review::Diff, String> {
+    tauri::async_runtime::spawn_blocking(move || pull_review::diff(request)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pulls_comments(request: pull_review::Request) -> Result<pull_review::Comments, String> {
+    tauri::async_runtime::spawn_blocking(move || pull_review::comments(request)).await.map_err(|e| e.to_string())?
 }
 
 /// Pull requests: the merge methods `repo` allows (GitHub's answer; all three otherwise). Only reads.
@@ -2229,6 +2241,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         tasks_remote,
         pulls_board,
         pulls_view,
+        pulls_diff,
+        pulls_comments,
         pulls_methods,
         pulls_other_remote,
         pulls_other_board,
