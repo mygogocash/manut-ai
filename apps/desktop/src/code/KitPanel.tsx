@@ -19,6 +19,7 @@ import { BringBack } from "./BringBack";
 import { projectName, sessionsWithKeys, useKeysVersion } from "./kitAsks";
 import { showPull } from "../tasks/state";
 import { useRowMarks } from "../sidebar/rows";
+import { MachineRows } from "../machines/MachineRows";
 import { laneBase, LanesView, openLane, useLaneRows, useLaneSettle, type LaneRow, type LanesProps } from "./Lanes";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { usePlace } from "../palette/places";
@@ -92,7 +93,7 @@ export function KitPanelView(p: KitPanelProps) {
   return (
     <section className="kitp" aria-labelledby="kit-dial-title" data-testid="kit-panel">
       {/* the project's lanes come first, as the canvas's Code board draws them: the work, then how much Kit does alone */}
-      <LanesView rows={p.lanes ?? []} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} onPull={p.onOpenPull} onNew={p.onNewLane} newKey={p.newKey} {...p.laneBack} view={p.laneView} onView={p.onLaneView} removed={p.laneView === "board" ? p.kept : undefined} />
+      <LanesView rows={p.lanes ?? []} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} onPull={p.onOpenPull} onNew={p.onNewLane} newKey={p.newKey} {...p.laneBack} view={p.laneView} onView={p.onLaneView} removed={p.laneView === "board" ? p.kept : undefined} machines={<MachineRows variant="band" />} />
       {/* with no lane yet the page offers the next step where the lanes will be (item 167g), never in place of a lane */}
       {(p.lanes ?? []).length === 0 && p.next}
       {p.laneView !== "board" && p.kept}

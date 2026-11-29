@@ -25,10 +25,10 @@ const noop = () => {};
 
 describe("Settings' pages", () => {
   it("lists the everyday pages first and the developer pages under the hood, every id kept", () => {
-    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "voice", "remote"]);
+    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "voice", "remote", "machines"]);
     expect(HOOD_PAGES.map((p) => p.id)).toEqual(["terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     // Code joins the developer pages without changing the other pages' order or ids.
-    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "voice", "remote", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "voice", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     expect(inHood("terminal")).toBe(true);
     expect(inHood("code")).toBe(true);
     expect(inHood("general")).toBe(false);
@@ -69,7 +69,7 @@ describe("Settings' list", () => {
     const list = nav(renderToString(<Settings page="general" onClose={noop} />));
     const entries = [...list.matchAll(/<button[^>]*data-testid="(settings-nav-[a-z]+|settings-hood)"[^>]*>([^]*?)<\/button>/g)];
     const ids = entries.map((m) => m[1]);
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-voice", "settings-nav-remote", "settings-nav-bots", "settings-nav-people", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
+    expect(ids).toEqual(["settings-nav-general", "settings-nav-voice", "settings-nav-remote", "settings-nav-machines", "settings-nav-bots", "settings-nav-people", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
     for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
     // every page's icon is its own
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);

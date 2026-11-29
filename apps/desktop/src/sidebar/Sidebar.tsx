@@ -55,6 +55,7 @@ import { keyedProps, keyShown, useKeys } from "../app/keyHints";
 import { isMacHere, type KeyAction } from "../app/keys";
 import { MenuLanesView, useMenuLanes, type MenuLanesProps } from "./MenuLanes";
 import { openLane } from "../code/Lanes";
+import { MachineRows } from "../machines/MachineRows";
 
 const LABEL: Record<MenuRow, Key> = {
   new: "menu.new",
@@ -138,6 +139,7 @@ export function SideMenu({
   foot,
   budget = null,
   lanes,
+  machines,
 }: {
   /** the row marked current, or none (a thread, Settings) */
   current: MenuRow | null;
@@ -170,6 +172,9 @@ export function SideMenu({
   /** Every project's lanes (item 167a). While the Code row is current and a lane is listed they take the place of Recent and the
    *  Working group, which are Buddy's chats; anywhere else, or with no lane listed, Recent is drawn as before. */
   lanes?: MenuLanesProps;
+  /** The chats of the machines this desktop is connected to, each row marked with its machine (item 108e): a group under the
+   *  lanes or Recent, drawn only when there is one. */
+  machines?: ReactNode;
 }) {
   const showLanes = current === "code" && !!lanes && lanes.groups.length > 0;
   // Recent and the Working group are one list to select in, in the order they are drawn
@@ -238,6 +243,7 @@ export function SideMenu({
           </ul>
         </>
       )}
+      {machines}
       <div className="sb-foot">
         {foot}
         {/* Who uses the app, and their settings. The canvas names the owner and the shop here ("Fon, Baan Mali"): the
@@ -346,6 +352,7 @@ export function Sidebar() {
       hidden={side.hidden}
       onAccount={() => s.openSettings()}
       lanes={{ groups: lanes.groups, marks: lanes.marks, open: s.ui.view === "session" ? s.ui.session : null, onOpen: openLane }}
+      machines={<MachineRows variant="menu" />}
       foot={
         <>
           {/* A chip when the home folder's volume is low on space (src/lib/disk.ts), and nothing while it is fine. */}

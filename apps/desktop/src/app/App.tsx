@@ -40,6 +40,8 @@ import { ImportPast, useImportOffer } from "../importPast/ImportPast";
 import { RemoveConversation } from "../threads/RemoveConversation";
 import { McpCards } from "../threadsMcp/Cards";
 import { LaneScriptCards } from "../code/LaneScriptCards";
+import { MachineChatSheet } from "../machines/MachineChat";
+import { NewMachineThreadSheet } from "../machines/NewMachineThread";
 import { startMcp } from "../threadsMcp/start";
 import { useLookAttributes, useThemeAttribute } from "./theme";
 import { useThemeSheet } from "../theme/apply";
@@ -190,6 +192,9 @@ export function App() {
       {/* a program outside Manut AI asking to be let in, to read a chat or to send one a message, over whatever is showing (item 103) */}
       <McpCards />
       <LaneScriptCards />
+      {/* a machine's chat, and New thread on a machine, over whatever is showing (item 108e): nothing is drawn until one is opened */}
+      <MachineChatSheet />
+      <NewMachineThreadSheet />
     </div>
     </MentionContext.Provider>
   );

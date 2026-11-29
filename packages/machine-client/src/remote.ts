@@ -226,6 +226,9 @@ export class MacRemote {
 
   get hostId(): string | null { return this.#mac?.hostId ?? null; }
 
+  /// The passkey's credential id for this machine, which a client that shows its own sheet names the machine by.
+  get credentialId(): Uint8Array | null { return this.#mac?.credentialId ?? null; }
+
   may(name: string, request: Message = {}, own = false): boolean {
     return this.#view.phase === "paired" && this.#view.link === "live" && mayRequest(this.#view.machine, name, request, own);
   }

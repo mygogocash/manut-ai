@@ -40,6 +40,8 @@ startSnapshots();
 // "Reach this Mac from your phone" comes back on only for a person who turned it on after its consent sheet; for everyone
 // else this reads one saved choice and does nothing (src/remote/state.ts).
 void import("./remote/state").then((m) => m.resumeRemote());
+// the machines this desktop paired with (item 108e): the client is built, and dials, only when the keychain holds one
+void import("./machines/client").then((m) => m.resumeMachines());
 // pages that name their moves (rows arriving once, rows sliding to a new place) are looked after in one place
 startMotionDriver();
 // a hidden window holds its loops still (item 136)

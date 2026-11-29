@@ -331,6 +331,9 @@ export interface LanesProps {
   /** The line that opens the snoozed and archived lanes is open, and the link that opens or closes it. */
   away?: boolean;
   onAway?: () => void;
+  /** The rows of the machines this desktop is connected to, each marked with its machine (item 108e), under the list: not lanes of
+   *  this project, so they are not arranged, pinned or put away here. The Code page fills it. */
+  machines?: ReactNode;
   /** The jobs whose lanes are shown under their row, and the press that opens or closes one. */
   jobOpen?: readonly string[];
   onJob?: (job: string) => void;
@@ -644,7 +647,7 @@ function awayWord(mark: RowMark | undefined, now: number): string {
 }
 
 
-export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, backOpen = null, onBack, below, marks = {}, away = false, onAway, jobOpen = [], onJob, onJobView, view = "list", onView, removed }: LanesProps) {
+export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, view = "list", onView, removed }: LanesProps) {
   if (rows.length === 0 && !onNew) return null;
   // pinned on top, in the order pinned, then the rest, then the settled ones, small and quiet. Snoozed and archived lanes are put
   // away: a line under the list counts them and opens them. A lane that asks something is never put away (rows.ts `placeOf`).
@@ -735,6 +738,7 @@ export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, bac
           )}
         </div>
       )}
+      {view !== "board" && machines}
     </>
   );
 }

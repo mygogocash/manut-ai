@@ -1,0 +1,493 @@
+/* The desktop as a client of the person's machines (item 108e): Settings › Machines (the page's own parts; its buttons, inputs and
+   cards are Sharing and access's, settings/remote.css, under `.rm`), a machine's chat as a sheet over the main column, New
+   thread on a machine, and the rows marked by machine in the side menu and under the Lanes band. Colours and sizes are the
+   tokens' (src/theme/tokens.css). Only what arrives moves, and only by fading where it stands (docs/motion.md). */
+
+/* Settings › Machines */
+.mc .mc-wide {
+  width: min(100%, 380px);
+  text-align: left;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.mc .mc-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+}
+.mc .mc-pairing {
+  padding: 12px;
+}
+.mc .mc-none {
+  padding: 12px;
+}
+.mc .mc-row {
+  border-top: 1px solid var(--line);
+}
+.mc .mc-row:first-child {
+  border-top: 0;
+}
+.mc .mc-row > .rm-card {
+  margin: 0 12px 12px;
+}
+.mc .mc-note {
+  margin: 0;
+  padding: 0 12px 12px;
+}
+.mc .mc-digits {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 28px;
+  letter-spacing: 0.3em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A machine's chat, over the main column (to the right of the side menu, above everything in it) */
+.mcs {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--side-w);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+  --rise-by: 0px;
+  animation: var(--anim-arrive);
+}
+.mcs .btn,
+.mcn .btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--rad);
+  border: 1px solid var(--line);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.mcs .btn:hover:not(:disabled),
+.mcn .btn:hover:not(:disabled) {
+  background: var(--hov);
+}
+.mcs .btn.dark,
+.mcn .btn.dark {
+  border-color: var(--aui-primary);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+.mcs .btn.dark:hover:not(:disabled),
+.mcn .btn.dark:hover:not(:disabled) {
+  background: var(--aui-primary);
+  opacity: 0.88;
+}
+.mcs .btn.ghost,
+.mcn .btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--aui-muted);
+}
+.mcs .btn:disabled,
+.mcn .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.mcs .btn:focus-visible,
+.mcs .input:focus-visible,
+.mcn .btn:focus-visible,
+.mcn .input:focus-visible,
+.mcs-close:focus-visible {
+  outline: 2px solid var(--aui-border-strong);
+  outline-offset: 1px;
+}
+.mcs .input,
+.mcn .input {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--aui-border-strong);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: 14px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.mcs .input:disabled,
+.mcn .input:disabled {
+  color: var(--aui-muted);
+}
+.mcs .mcs-box,
+.mcn .mcs-box {
+  min-height: 72px;
+  padding: 8px 12px;
+  resize: vertical;
+  font: inherit;
+}
+.mcs .help,
+.mcn .help {
+  margin: 0;
+  font-size: 12px;
+  color: var(--aui-muted);
+}
+.mcs-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.mcs-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 0;
+  border-radius: var(--rad);
+  background: transparent;
+  color: var(--aui-muted);
+}
+.mcs-close:hover {
+  background: var(--hov);
+  color: var(--ink);
+}
+.mcs-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.mcs-title h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.mcs-on {
+  font-size: 12px;
+  color: var(--aui-muted);
+}
+.mcs-tag {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+}
+.mcs-tag.working {
+  color: var(--aui-muted);
+}
+.mcs-tag.needs_you {
+  border-color: var(--aui-border-strong);
+  font-weight: 600;
+}
+.mcs-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(100%, 760px);
+  margin: 0 auto;
+  padding: 20px;
+  box-sizing: border-box;
+}
+.mcs-body.greyed > :not(.mcs-note) {
+  opacity: 0.6;
+}
+.mcs-asks {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mcs-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  --rise-by: 0px;
+  animation: var(--anim-arrive);
+}
+.mcs-ask p {
+  margin: 0;
+}
+.mcs-big {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.mcs-from,
+.mcs-cwd {
+  font-size: 12px;
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}
+.mcs-cmd {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--rad);
+  background: var(--soft);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.mcs-plan {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mcs-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mcs-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mcs-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.mcs-q {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.mcs-pick {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.mcs-pick[aria-pressed="true"] {
+  border-color: var(--aui-primary);
+  font-weight: 600;
+}
+.mcs-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--rad);
+  background: var(--soft);
+  font-size: 13px;
+}
+.mcs-note.warn {
+  border: 1px solid var(--aui-border-strong);
+}
+.mcs-settled-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mcs-settled {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  overflow-wrap: anywhere;
+}
+.mcs-settled .mcs-cmd {
+  flex: 1 1 100%;
+}
+.mcs-msgs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mcs-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 2px;
+}
+.mcs-msg.mine {
+  padding: 10px 12px;
+  border-radius: var(--rad-lg, var(--rad));
+  background: var(--soft);
+}
+.mcs-msg p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mcs-who {
+  font-size: 12px;
+  color: var(--aui-muted);
+}
+.mcs-pic img {
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+}
+
+/* New thread on a machine */
+.mcn-back {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+.mcn {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(100%, 520px);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: 14px;
+  box-sizing: border-box;
+  --rise-by: 0px;
+  animation: var(--anim-arrive);
+}
+.mcn h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.mcn fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.mcn-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mcn-field label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.mcn-chip {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 13px;
+  align-self: flex-start;
+}
+
+/* Rows marked by machine: the side menu's own (.rec, .rec-why) take the menu's look; these are the machine's name after the
+   title, and the Lanes band's own list. */
+.sb .machine-li .rec {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sb .machine-li .mrow-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb .machine-li .mrow-machine {
+  flex: none;
+  margin-left: auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mrow-band {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0 4px;
+}
+.mrow-h {
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--aui-muted);
+}
+.mrow-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mrow-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+.mrow-open:hover {
+  background: var(--hov);
+}
+.mrow-open .mrow-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mrow-open .mrow-machine {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--aui-muted);
+}
