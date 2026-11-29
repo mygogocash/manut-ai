@@ -729,6 +729,11 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
 
 ## Needs the owner
 
+- Terminals that live through a quit and an update (item 153's design, `docs/terminal-daemon.md`, 29 Nov): ten open questions,
+  each with a recommendation in its "Open questions" section (quit behaviour, lanes mid-turn, a time limit for kept sessions,
+  previews, keep-awake, 108's update rule, a switch before signed builds, exact screen restore, platforms, the helper's name).
+  Only the scratch spike (153a) goes ahead before the owner's word.
+
 - The iOS app (item 111e, from the design pass in `docs/ios-design.md`, 29 Nov): keep the installed web app through the pilot
   (recommended), or make a store app now with Tauri 2's iOS target, the business's developer account, iOS 17 and up, and
   whether Android comes in the same step.
