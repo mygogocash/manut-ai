@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import type { ApprovalRecord } from "@manut/approval-core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { inferStack, stackVerdict, stackWords, fillRestack, checkedStackRequest, type StackSnapshot, type StackAsk, type StackDone, type StackHost } from "./pullStack";
 import { StackChip } from "./StackChip";
@@ -93,7 +94,25 @@ it("decline, withdrawal, changed words and a changed upper head authorize zero w
   for (const kind of ["no", "withdraw", "changed", "head"]) {
     resetReviewAsks(); const { g, host } = make(); const a = await host.pullStackAsk(request); await openReviewAsk(a);
     if (kind === "withdraw") { await withdrawStackAsk(host, a.id); expect(await answerStackAsk(host,a.id,true)).toMatchObject({ok:false}); }
-    else if (kind === "changed") { const p = structuredClone((await reviewAskRecord(a.id))!); (p.request.detail as StackAsk).layers[0].base="elsewhere"; await expect(host.pullStackSettle(p)).rejects.toThrow("approval_mismatch"); }
+    else if (kind === "changed") {
+      // a record the person has decided, taken before it reaches any shell, then changed one thing at a time: each is no approval
+      let decided: ApprovalRecord | null = null;
+      await answerStackAsk({ pullStackSettle: async (r) => { decided = r; return { outcome: "done", completed: [], stopped: null, error: "" }; }, pullStackWithdraw: async () => undefined }, a.id, true);
+      const changes: Array<(p: any) => void> = [
+        (p) => { p.request.detail.layers[0].base = "elsewhere"; },
+        (p) => { p.request.detail.repo = "other/repo"; },
+        (p) => { p.request.detail.layers.pop(); },
+        (p) => { p.decision.decidedBy = "an-agent"; },
+        (p) => { p.decision.role = "member"; },
+        (p) => { p.decision.seenRevision = 2; },
+        (p) => { p.request.kind = "spend"; },
+      ];
+      for (const change of changes) { const p = structuredClone(decided!); change(p); await expect(host.pullStackSettle(p)).rejects.toThrow("approval_mismatch"); }
+      expect(g.__manutTaskCalls.filter((c) => c.op === "pullStackWrite")).toHaveLength(0);
+      // none of those spent the ask: the record as decided still settles, once
+      await expect(host.pullStackSettle(decided!)).resolves.toMatchObject({ outcome: "done" });
+      expect(g.__manutTaskCalls.filter((c) => c.op === "pullStackWrite")).toHaveLength(1); continue;
+    }
     else { if (kind === "head") g.__manutTasks.stacks["o/r"].nodes[2].headRefOid="f".repeat(40); const r=await answerStackAsk(host,a.id,kind!=="no"); expect(r).toMatchObject({ok:true,done:{outcome:kind==="no"?"declined":"refused"}}); }
     expect(g.__manutTaskCalls.filter((c) => c.op === "pullStackWrite")).toHaveLength(0);
   }

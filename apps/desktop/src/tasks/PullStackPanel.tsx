@@ -36,10 +36,12 @@ export function PullStack({ host, repo, number, lane }: { host: StackHost; repo:
     if (live.current) { setAsk(null); setBusy(false); if (result.ok) setDone(result.done); else setError(stackWords(result.refused)); invalidateStack(host, repo); refresh((n) => n + 1); }
     lock.current = false;
   };
+  // A request that is no part of a stack, with nothing to report, draws nothing: an empty section would still add its padding.
+  if (!stack && !readError && !ask && !done && !error) return null;
   return <section className="prs-sec" data-testid="prs-stack">
     <StackChip stack={stack} />
     {readError && <p role="alert">{t("prs.stack.readFailed")} <button className="lk" type="button" onClick={() => { invalidateStack(host, repo); refresh((n) => n + 1); }}>{t("prs.retry")}</button></p>}
-    {stack && !ask && <div className="prs-acts">
+    {stack && !ask && <div className="prs-stack-acts">
       <button type="button" className="btn" data-testid="prs-restack" disabled={!lane || busy} title={lane ? t("prs.stack.unsent") : t("prs.stack.laneNeeded")} onClick={() => {
         if (!lane) return;
         if (fillRestack(lane.key, repo, stack)) getStore().actions.openSession(lane.id);
@@ -48,7 +50,7 @@ export function PullStack({ host, repo, number, lane }: { host: StackHost; repo:
       <label>{t("prs.stack.method")} <select aria-label={t("prs.stack.method")} disabled={busy} value={snapshot?.methods.includes(method) ? method : snapshot?.methods[0] ?? ""} onChange={(e) => setMethod(e.target.value)}>{snapshot?.methods.map((m) => <option value={m} key={m}>{t(m === "merge" ? "review.method.merge" : m === "rebase" ? "review.method.rebase" : "review.method.squash")}</option>)}</select></label>
       <button type="button" className="btn dark" data-testid="prs-stack-ask" disabled={busy || !snapshot?.methods.length || stack.layers.some((l) => l.isDraft)} onClick={() => void start()}>{t("prs.stack.merge")}</button>
     </div>}
-    {ask && <div data-testid="prs-stack-approval" role="group" aria-label={t("prs.stack.merge")}>
+    {ask && <div className="prs-stack-ask" data-testid="prs-stack-approval" role="group" aria-label={t("prs.stack.merge")}>
       <StackAskWords ask={ask} />
       <button className="btn dark" type="button" disabled={busy} data-testid="prs-stack-yes" onClick={() => void answer(true)}>{t("prs.stack.yes")}</button>
       <button className="btn" type="button" disabled={busy} data-testid="prs-stack-no" onClick={() => void answer(false)}>{t("prs.action.cancel")}</button>
