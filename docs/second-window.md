@@ -152,6 +152,38 @@ service starts in secondary. A terminal CLI's own prompt remains terminal input,
 `NeedsPage.tsx:terminalNeedRows` specifies. Do not infer approval from terminal text, manufacture a `y`,
 or automatically answer any prompt when a window opens, focuses or closes.
 
+### Shell transport implemented in 163c
+
+`src-tauri/src/windows.rs` holds the native registry and bounded mailbox. Only main is registered at
+startup. `register_secondary` and `revoke_secondary` are native seams for the later window factory;
+there is no page command to register a label or construct a window. Epoch/scope initially equal 1;
+later owner recovery, scope changes and lease-loss handling must advance/revoke registrations before
+a real second window is enabled.
+
+Commands inject the actual Tauri `Webview`. `windows_bootstrap` returns its role, target, lifecycle and
+generations. `windows_snapshot` and `windows_receipt` require the secondary's assigned identity;
+the sequence in this read argument is not a request to publish or advance a snapshot.
+`windows_enqueue` validates a 163b intent and stamps its sender and target from registration.
+Main alone uses `windows_publish`, `windows_drain`, `windows_complete` and `windows_forget`.
+`windows_focus` can show, unminimize and focus only the caller's own native window. Main retains its
+existing application commands; a registered secondary has only this closed bridge list. Bridge
+methods still check roles, so listing an owner command grants secondary no publishing authority.
+
+The mailbox starts at most one operation at a time. A queued operation's sequence and start deadline
+are rechecked when main drains it. Unknown completion retains the active reservation until main
+reconciles the outcome. Display revocation refuses queued work, preserves started work and prevents
+slot reuse until that work settles. Completed receipts remain until main explicitly releases them
+with `windows_forget`; full count or byte budgets refuse new reservations. Releasing a receipt never
+resets the generation's operation high-water mark, and an old or capacity-refused id cannot execute
+on retry. No emitted page event enters this registry or supplies authoritative data.
+
+All 23 limits and protocol version are compared directly with `src/windows/types.ts` in Rust tests.
+The later client must normalize masked Tauri command errors into protocol results and arrange receipt
+release. Rust is the transport ledger; the TypeScript `IntentLedger` remains a reference/test stand-in,
+not a second live queue. Existing owner domain checks and the sole approval settlement path remain
+required after draining. Native window creation, navigation/capability parity and real WebKit checks
+remain later items.
+
 ### Terminal display transfer needs proof first
 
 Main keeps the live PTY Channel, terminal identity, canonical parser/xterm state, history and activity
