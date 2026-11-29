@@ -320,11 +320,14 @@ impl ChatSessions {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_agent_fork_mine_in<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, mine: &crate::providers::Stored, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
-        // A fork always names Ask at launch, even if a caller supplies another mode. No process starts for an invalid fork.
+        // No process starts for an invalid fork: only Claude Code and Codex can copy a conversation, and only one they reported.
         if fork && (!matches!(agent_id, "claude" | "codex") || !resume.is_some_and(is_uuid)) {
             return Err("not a forkable conversation".into());
         }
-        let mode = start_mode(agent_id, mode)?;
+        // A copy always starts in the agent's Ask mode, whatever mode the source lane ran in and whatever the page names (item
+        // 157): a looser mode must never follow a conversation into a new folder. Asking `start_mode` for none gives the careful
+        // mode the same way a chat started without one gets it (item 89), so the fork has no path of its own to a looser mode.
+        let mode = start_mode(agent_id, if fork { None } else { mode })?;
         // an agent the person added on Settings › Agents and confirmed on its card: read and checked again now
         if agent(agent_id).is_none() {
             if let Some(c) = crate::custom_agents::lookup(agent_id) {

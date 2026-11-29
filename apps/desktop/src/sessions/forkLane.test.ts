@@ -29,7 +29,9 @@ async function setup(agent: AgentId = "claude") {
   const id = ss.draftChat(agent, "/w/project");
   await ss.start(id, "First approach");
   sinks.get(id)!({ event: "session.info", agent_session: UUID });
-  await ss.setMode(id, agent === "codex" ? "readOnly" : "acceptEdits");
+  // a mode that is not Ask, valid for the agent, so the copy's Ask is something the fork did, not what the source already had
+  await ss.setMode(id, agent === "codex" ? "auto" : "acceptEdits");
+  expect(ss.getState().list.find(r => r.id === id)!.mode).toBe(agent === "codex" ? "auto" : "acceptEdits");
   chatInput.mockClear();
   chatStart.mockClear();
   const row = (id: string) => ss.getState().list.find(r => r.id === id)!;
@@ -62,7 +64,9 @@ for (const agent of ["claude", "codex"] as AgentId[]) {
 
 test("no action and no snapshot without a conversation id, a chat lane, or a forkable agent", async () => {
   const t = await setup();
-  for (const patch of [{ agentSession: undefined }, { agentSession: " " }, { agent: "omp" }, { view: "terminal" }, { lane: undefined }]) {
+  // each way a lane can fail to qualify, one at a time on a lane that otherwise does: no id, a blank id, an agent with no fork, the
+  // Terminal view, no lane of its own, a draft that never started, and a copy that has not yet heard its own id from the agent
+  for (const patch of [{ agentSession: undefined }, { agentSession: " " }, { agent: "omp" }, { view: "terminal" }, { lane: undefined }, { status: "draft" }, { forkFrom: UUID }] as Partial<SessionRec>[]) {
     const r = t.row(t.id);
     const was = { ...r };
     Object.assign(r, patch);

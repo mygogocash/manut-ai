@@ -304,6 +304,10 @@ fn make_snapshot(home: &Path, lead: &str, job: Option<&str>, names: &[String]) -
     for d in [home.join(".manut"), lane::lanes_dir(home), record_parent.clone(), parent.clone()] {
         lane::own_dir(&d)?;
     }
+    // A helper lane's work goes back into its lead's branch, so that is its base. A copy of a lane (item 157) is a lane of its
+    // own: it keeps the source's own base, since Put up for review opens its pull request into a branch the remote has and the
+    // source's branch (never pushed unless it was put up) is not one, and main-moved reads the project's branch, not a sibling's.
+    let base = if job.is_some() { rec.branch.clone() } else { rec.base.clone() };
     for name in names.iter().filter(|n| !exists.contains(&n.to_lowercase())) {
         let words = &name[prefix_name.len()..];
         let Some((wt, rec_path)) = lane::claim(&parent, &record_parent, words, |folder, wt_s| Record {
@@ -313,7 +317,7 @@ fn make_snapshot(home: &Path, lead: &str, job: Option<&str>, names: &[String]) -
             project: rec.project.clone(),
             prefix: rec.prefix.clone(),
             branch: name.clone(),
-            base: rec.branch.clone(),
+            base: base.clone(),
             at: at.clone(),
             made: lane::now_secs(),
             helper: job.map(|job| HelperOf { job: job.to_string(), lead: rec.worktree.clone(), snapshot: snapshot_ref(job, folder) }),
@@ -349,7 +353,7 @@ fn make_snapshot(home: &Path, lead: &str, job: Option<&str>, names: &[String]) -
             let inner = wt.join(&rec.prefix);
             let dir = if rec.prefix.is_empty() || !inner.is_dir() { wt.clone() } else { inner };
             let brought = bring_settings(&git, &rec, &wt);
-            return Ok(Made { branch: name.clone(), base: rec.branch.clone(), dir: dir.to_string_lossy().into_owned(), worktree: wt_s, left: 0, from: String::new(), local: String::new(), config: brought.files, stayed: brought.stayed });
+            return Ok(Made { branch: name.clone(), base: base.clone(), dir: dir.to_string_lossy().into_owned(), worktree: wt_s, left: 0, from: String::new(), local: String::new(), config: brought.files, stayed: brought.stayed });
         }
         let err = match &ran {
             Ok(r) if r.code == Some(0) => "the helper lane's folder is not on its branch".to_string(),
@@ -507,6 +511,9 @@ pub(crate) mod tests {
         assert_eq!(sh(&wt, &["rev-parse", "HEAD^"]), original.commit);
         let (_, _, rec) = lane::own_lane(&home, &made.worktree).unwrap();
         assert!(rec.helper.is_none(), "an independent fork has no landing relationship");
+        // its base is the source's own (`main`), not the source's branch: a pull request into that branch could never be opened
+        assert_eq!((rec.base.as_str(), made.base.as_str()), ("main", "main"));
+        assert_eq!(lane::own_lane(&home, &s(&lwt)).unwrap().2.branch, "kit/promptpay-qr");
         fs::write(wt.join("a.txt"), "another approach\n").unwrap();
         same(&seen(&lwt), &original, "original after the fork writes");
         let next = fork(&home, &s(&lwt), &names(&["kit/another-way", "kit/another-way-2"])).unwrap();

@@ -1539,17 +1539,25 @@ another's files or the developer's folder.
   name, from the source folder as it is now, including staged, unstaged and new files (nothing git ignores). This reuses
   102f's isolated snapshot path (`lane_fork_worktree`, `lane_helper::fork`); the source's files, index, HEAD, branch, stash and
   lane record do not change. The new lane has no helper or landing relationship; its branch keeps its snapshot commit, and
-  its project agent settings come from the developer's folder as for a helper. Its chat shows the earlier discussion and an
-  empty box, leaving any unsent text in the source's box. Nothing is sent until the person writes a message.
+  its project agent settings come from the developer's folder as for a helper. Its base is the source's own base (`main` for
+  a lane made from `main`), not the source's branch, so Put up for review can open its pull request into a branch the remote
+  has and main-moved reads the project's branch; a helper lane's base stays its lead's branch, since its work goes back by
+  landing. Its chat shows the earlier discussion and an empty box, leaving any unsent text in the source's box. Nothing is
+  sent until the person writes a message.
   Claude Code continues a copy with `--resume <id> --fork-session`; Codex's chat runs `app-server`, whose `thread/fork`
-  accepts the source thread and the new working folder (checked against the installed 0.169.0 schema). The ordinary
-  `chat_start` path forces Ask, even if the source or caller picked another mode: Claude Code `--permission-mode default`,
-  Codex `approvalPolicy: untrusted` and `sandbox: workspace-write`, followed by that policy on every turn. A pending copy
-  keeps `forkFrom` across restarts until the agent supplies its new conversation id, so a retry cannot resume the source;
-  Terminal view waits for that new id. A refused Codex fork, or one returning the source id or no id, reports the error and
-  never resumes the source or starts a replacement conversation. Other agents, a terminal view, and a lane without an id
-  offer no copy. `sessions/forkLane.test.ts`, `ForkLaneAction.test.tsx`, the Rust `fork_lane` tests and
-  `e2e/fork-lane.spec.ts` cover the path with stand-ins.
+  accepts the source thread and the new working folder (checked against the installed 0.169.0 schema). `chat_start` with
+  `fork` set is the ordinary start path with one difference: it ignores any mode the caller names and starts in the agent's
+  careful mode (`start_mode(agent, None)`), so a looser mode never follows a conversation into a new folder: Claude Code
+  `--permission-mode default`, Codex `approvalPolicy: untrusted` and `sandbox: workspace-write`, followed by that policy on
+  every turn. The page names Ask too (`ASK_MODE`, again on each restart of a pending copy) and the browser stand-in keeps
+  the rule, but the shell does not rely on it. The shell refuses any agent but Claude Code and Codex, and any id the agent
+  did not report, before a process exists (`not a forkable conversation`). A pending copy keeps `forkFrom` across restarts
+  until the agent supplies its new conversation id, so a retry cannot resume the source; Terminal view waits for that new
+  id. A refused Codex fork, or one returning the source id or no id, reports the error and never resumes the source or
+  starts a replacement conversation. Other agents, a terminal view, a draft and a lane without an id offer no copy.
+  `sessions/forkLane.test.ts` (with a mutation check of each clause of the offer and of the Ask rule),
+  `sessions/forkHost.test.ts`, `ForkLaneAction.test.tsx`, the Rust `fork_lane` tests (argv, Codex's `thread/fork`, the
+  snapshot) and `e2e/fork-lane.spec.ts` cover the path with stand-ins; no real agent is started.
 - **Landing a helper lane's work** (item 102g, `src-tauri/src/lane_land.rs`; [several agents](several-agents.md), R8):
   `lane_land` with the helper lane's folder only. One landing at a time per lead folder (a helper lane's snapshot and a
   lane's removal wait for it too). The helper lane's change since its snapshot, committed or not, with build output cut and

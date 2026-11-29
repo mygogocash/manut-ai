@@ -97,7 +97,10 @@ export interface MockCall {
   cols?: number;
   rows?: number;
   resume?: string;
+  /** chat.start: the conversation was asked to be copied (`resume` names the source), and the permission mode it started in; a
+   *  copy always starts in Ask, as the shell's `start_agent_fork_mine_in` does (item 157) */
   fork?: boolean;
+  mode?: string;
   /** start: the id manut made for a new Claude Code conversation (`--session-id`) */
   sessionId?: string;
   account?: string;
@@ -970,9 +973,9 @@ export class MockHost implements SessionHost, BuddyHost {
     this.log({ op: "lane.takeBack", helper });
     return { files: ["src/a.ts"], filesTotal: 1 };
   }
-  /** As the shell does it (src-tauri/src/lane_helper.rs, item 102f): only for a lane folder the mock shell made that is not itself a
-   *  helper lane's, on the first `<lead>-help-<n>` no branch has, in a folder beside the lead's, its record naming the job and the
-   *  lead. The snapshot itself is the shell's: here the folder is only listed. */
+  /** As the shell does it (src-tauri/src/lane_helper.rs `fork`, item 157): a copy of a lane folder the mock shell made, on the first of
+   *  `names` no branch has, in a folder beside the source's, with no helper or landing relationship. The snapshot itself is the
+   *  shell's: here the folder is only listed, and the source's own record is left as it was. */
   async laneForkWorktree(source: string, names: string[]): Promise<LaneMade> {
     const lanes = (this.g.__manutLanes ??= []);
     const rec = lanes.find(l => l.worktree === source);
@@ -985,10 +988,15 @@ export class MockHost implements SessionHost, BuddyHost {
     const dir = rec.dir && rec.dir.startsWith(`${source}/`) ? `${worktree}${rec.dir.slice(source.length)}` : worktree;
     taken.push(branch);
     (this.g.__manutBranches ??= {})[dir] = branch;
-    lanes.unshift({ worktree, dir, branch, base: rec.branch, project: rec.project, made: Math.floor(Date.now() / 1000) });
+    // as the shell does it: the copy keeps the source's own base (what the source was made from), not the source's branch, which a
+    // pull request could never go into (src-tauri/src/lane_helper.rs `make_snapshot`)
+    lanes.unshift({ worktree, dir, branch, base: rec.base, project: rec.project, made: Math.floor(Date.now() / 1000) });
     this.log({ op: "lane.fork", cwd: source, branch, path: worktree });
-    return { branch, base: rec.branch, dir, worktree, left: 0, from: "", local: "", config: 0, stayed: 0 };
+    return { branch, base: rec.base, dir, worktree, left: 0, from: "", local: "", config: 0, stayed: 0 };
   }
+  /** As the shell does it (src-tauri/src/lane_helper.rs, item 102f): only for a lane folder the mock shell made that is not itself a
+   *  helper lane's, on the first `<lead>-help-<n>` no branch has, in a folder beside the lead's, its record naming the job and the
+   *  lead. The snapshot itself is the shell's: here the folder is only listed. */
   async laneHelperWorktree(lead: string, job: string): Promise<LaneMade> {
     if (job.length > 40 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(job)) throw new Error("bad_job");
     const lanes = (this.g.__manutLanes ??= []);
