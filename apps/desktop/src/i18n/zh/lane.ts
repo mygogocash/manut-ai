@@ -194,4 +194,5 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.pane.hide": "Hide lane pane",
   "lane.pane.resize": "Lane pane width",
   "lane.pane.resizeTip": "Drag to resize. Double-click or press {key} to reset.",
+  "lane.portSource": "Open the terminal or chat for port {port}",
 };

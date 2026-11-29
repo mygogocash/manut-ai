@@ -551,6 +551,14 @@ async fn running_list(shell: State<'_, Shell>) -> Result<Vec<running::Row>, Stri
     tauri::async_runtime::spawn_blocking(move || running::list(&roots)).await.map_err(|e| e.to_string())?
 }
 
+/// The page sends no pid, port or folder. Every listener comes from a shell-owned session tree.
+#[tauri::command]
+async fn lane_ports(shell: State<'_, Shell>) -> Result<Vec<running::PortRow>, String> {
+    let home = user_home()?;
+    let roots = running::roots_of(&shell.sessions, &shell.chats, &shell.previews);
+    tauri::async_runtime::spawn_blocking(move || running::lane_ports(&home, &roots)).await.map_err(|e| e.to_string())?
+}
+
 /// An on-demand reading only. The shell chooses its own session roots; the page cannot supply a pid to inspect.
 #[tauri::command]
 async fn running_resources(shell: State<'_, Shell>, meter: State<'_, Arc<std::sync::Mutex<running::ResourceMeter>>>, reset: bool) -> Result<running::ResourceSnapshot, String> {
@@ -2114,6 +2122,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         conversation_state,
         codex_conversation,
         running_list,
+        lane_ports,
         running_resources,
         running_stop,
         preview_read,

@@ -12,6 +12,7 @@
 // Put up for review and Merge are not here since item 167e: the lane's top bar holds its one button (LaneStep.tsx), as the canvas's Code
 // board draws it, and the pane starts with its chips, as the board's does.
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
+import { useLanePorts } from "../running/ports";
 import "./lanepane.css";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { keyedProps, keyShown, useKeys } from "../app/keyHints";
@@ -206,6 +207,8 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
         failed: read.failed,
       }
     : null;
+  // An open lane is visible even with the side menu folded; it shares the same on-demand feed.
+  useLanePorts(true);
   const record = usePreviewRecord(chatKey);
   const live = isLive(record.run);
   // The folder is read each time its Preview is looked at, so the command named is chosen from what the folder holds now.

@@ -275,7 +275,8 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   const root = shownProject(projects, picked);
   const project = useKitProject(root);
   const icon = useProjectIcon(getHost(), root);
-  const lanes = useLaneRows(root);
+  const [awayOpen, setAwayOpen] = useState(false);
+  const lanes = useLaneRows(root, awayOpen);
   // a lane whose pull request merged, or that has been quiet, settles by itself (item 94)
   useLaneSettle(lanes);
   // The command palette offers New lane while a project is open here, and presses this very link's function.
@@ -307,7 +308,6 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   const closeBack = useCallback(() => setBackFor(null), []);
   // what the person did to each lane (pinned, snoozed, done for now, archived), and whether the snoozed and archived ones are open
   const rowMarks = useRowMarks();
-  const [awayOpen, setAwayOpen] = useState(false);
   // the jobs (Ask several agents, item 102a) whose lanes are listed under their row
   const [jobsOpen, setJobsOpen] = useState<string[]>([]);
   // the time a turn has run moves while one does

@@ -323,7 +323,7 @@ export function Sidebar() {
   const go = (row: MenuRow) => s.openPage(rowPage(row));
   const current = currentRow(s.ui, s.selectedBot);
   // the lanes are read only while the code mode is open, where they are drawn
-  const lanes = useMenuLanes(current === "code");
+  const lanes = useMenuLanes(current === "code", !side.hidden);
   return (
     <>
     <RowsWatcher />

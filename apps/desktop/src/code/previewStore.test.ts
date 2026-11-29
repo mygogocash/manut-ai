@@ -1,11 +1,12 @@
 // Each lane's preview while the app runs (src/code/previewStore.ts), driven through a host the test stands in for and a clock it moves
 // by hand: the folder read before each Start, what the shell is asked to run and with what, the lines and the end it says, Stop, the
 // minute's wait for an address, a refusal, one preview per lane, and a lane whose session closes.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { portHints } from "../running/portHints";
 import type { Need } from "./preview";
 import type { PreviewEvent, PreviewHost } from "./previewHost";
 import type { PreviewProject } from "./previewRun";
-import { chatOfPreview, forgetPreview, openPreview, previewRecord, readPreview, resetPreviewRuns, setPreviewTestHooks, startPreview, stopPreview, type PreviewClock } from "./previewStore";
+import { applyPreviewPorts, previewDisplayRun, chatOfPreview, forgetPreview, openPreview, previewRecord, readPreview, resetPreviewRuns, setPreviewTestHooks, startPreview, stopPreview, type PreviewClock } from "./previewStore";
 
 const KEY = "agent:s1";
 const DIR = "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr";
@@ -126,6 +127,36 @@ describe("Start", () => {
     expect(run()).toMatchObject({ phase: "starting", id: 1, label: "pnpm run dev", since: 1_000 });
     expect(chatOfPreview(1)).toBe(KEY);
     expect(chatOfPreview(2)).toBeNull();
+  });
+
+  it("requests a new port read immediately when its own output prints Local", async () => {
+    await startPreview(KEY, DIR, []);
+    const hint = vi.fn();
+    const off = portHints.subscribe(hint);
+    try {
+      host.emit!({ event: "lines", lines: ["Compiling"] });
+      expect(hint).not.toHaveBeenCalled();
+      host.emit!({ event: "lines", lines: ["Local: http://localhost:3000/"] });
+      expect(hint).toHaveBeenCalledTimes(1);
+    } finally { off(); }
+  });
+
+  it("frames a silent preview only from its own shell id, kind and folder, and drops a vanished listener", async () => {
+    await startPreview(KEY, DIR, []);
+    const row = { kind: "preview" as const, session: 1, folder: DIR, ports: [3000], config: null, url: "http://localhost:3000/" };
+    for (const other of [{ ...row, kind: "pty" as const }, { ...row, session: 2 }, { ...row, folder: DIR + "-other" }]) {
+      applyPreviewPorts([other]);
+      expect(previewDisplayRun(previewRecord(KEY)).url).toBeNull();
+    }
+    applyPreviewPorts([row]);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "running", url: row.url });
+    await openPreview(KEY);
+    expect(host.calls.at(-1)).toEqual({ op: "open", url: row.url });
+    applyPreviewPorts([]);
+    expect(previewDisplayRun(previewRecord(KEY)).url).toBeNull();
+    applyPreviewPorts([row]);
+    await stopPreview(KEY);
+    expect(previewDisplayRun(previewRecord(KEY)).phase).toBe("stopping");
   });
 
   it("is Running at the address it prints, Open sends that address, and Stop ends it as Stopped", async () => {

@@ -263,6 +263,11 @@ came from are listed in `CREDITS.md`.
 Item 154 ports Paradev's `packages/macos-process-metrics/src/addon.cc` (at `e21ae8734c81033fd9bba2458f4d50fe6d60bc13`) into
 `src-tauri/src/running.rs`, for a process's memory and CPU on macOS, under the same MIT licence below.
 
+Item 155 lifts `packages/port-scanner/src/static-ports.ts` and the hint patterns and #3372 tests from
+`port-manager.ts` and `port-manager.test.ts`, at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, into
+`src/running/staticPorts.ts`, `portHints.ts` and `portHints.test.ts`, under the same MIT licence below. Manut AI adds bounded,
+masked label reads and uses its existing libproc and /proc readers instead of Paradev's lsof scanner.
+
 ### Paradev (paradevai/paradev)
 
 ```
