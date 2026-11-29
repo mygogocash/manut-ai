@@ -1,7 +1,7 @@
 // Settings view (main column while `ui.view === "settings"`), as the design canvas's Settings board draws it (item
 // 85h): a quiet list of its pages beside one reading column. The list leads with the everyday pages (General, Voice),
 // then the team (Bots: one page per bot, Profile, Model, Work) and the shop's People; the developer pages (Terminal,
-// Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows, Developer) live under one entry,
+// Code, Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows, Developer) live under one entry,
 // "Under the hood", which opens their list. Each App page is one entry in pages.ts, with the component that draws it
 // (item 128), so a new page adds nothing here. Providers (item 74) is the coding agents with their settings, the person's
 // own agents and the accounts, in every mode; the page ids of the two pages it replaced, `agents` and `accounts`, open

@@ -49,8 +49,9 @@ Kit build?" box wherever the page is empty. Each new card's heading receives key
 
 The record (`manut.code.visit`) and preferred project and agent (`manut.code.preferences`) stay in this Mac's local
 storage beside the shop's first-run state. A quit partway through resumes at that card; a completed or skipped visit
-never returns. Settings › Under the hood › Code keeps all three choices available without restarting the visit. Each
-card says "You can change this later in Settings". The Code page and side menu share the preferred project's fallback
+never returns. Settings › Under the hood › Code keeps all three choices available without restarting the visit. Its
+entry follows Terminal, uses the set's laptop icon, and is also reached by the command palette's Settings › Code row.
+Each card says "You can change this later in Settings". The Code page and side menu share the preferred project's fallback
 after a restart. A folder is added to the Code page's existing list, and New project
 opens its existing panel. Bring over Claude Code and Codex work opens item 101e's existing offer, with its own picks
 and confirmation; opening it does not bring anything over.

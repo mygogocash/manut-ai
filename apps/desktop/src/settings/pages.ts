@@ -46,7 +46,7 @@ export const PAGES: Page[] = [
   // the paired phones and Unpair (item 78b, RemotePage.tsx). An owner's page, not a developer's, so it is not under the hood.
   { id: "remote", label: "set.remote", icon: "smartphone", where: "everyday", view: RemotePage },
   { id: "terminal", label: "set.terminal", icon: "terminal", where: "hood", view: TerminalPage },
-  { id: "code", label: "codevisit.settings", icon: "code", where: "hood", view: CodeView },
+  { id: "code", label: "codevisit.settings", icon: "laptop", where: "hood", view: CodeView },
   // every coding agent: on or off, its program, home, arguments and variables; your own agents; the accounts (item 74)
   { id: "providers", label: "set.providers", icon: "cube", where: "hood", view: ProvidersView },
   // computer use: the two macOS permissions, read without asking, and what the agent may look at and do (ComputerPage.tsx)
