@@ -128,8 +128,16 @@ export function chordFromEvent(e: Press): Chord | null {
   return c;
 }
 
+/** Saved scripts always use Control, including on macOS. Bare digits and Command digits keep their meaning. */
+export function terminalScriptIndex(e: Press): number | null {
+  if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return null;
+  const digit = e.code ? /^Digit([1-9])$/.exec(e.code)?.[1] : (/^[1-9]$/.test(e.key) ? e.key : null);
+  return digit ? Number(digit) - 1 : null;
+}
+
 /** Why a chord cannot be set, or null: macOS or the window keep it, text editing does, or it opens a team member. */
-export function reservedFor(c: Chord, mac: boolean): "system" | "editing" | "members" | null {
+export function reservedFor(c: Chord, mac: boolean): "system" | "editing" | "members" | "scripts" | null {
+  if (c.ctrl && !c.meta && !c.alt && !c.shift && /^Digit[1-9]$/.test(c.code)) return "scripts";
   const mod = mac ? c.meta && !c.ctrl : c.ctrl && !c.meta;
   const only = mod && !c.alt;
   if (only && !c.shift && /^Digit[1-9]$/.test(c.code)) return "members";
@@ -264,7 +272,7 @@ export function currentKeys(mac: boolean = isMacHere()): Keys {
 
 /** Sets an action's keys, after the same checks Settings makes: refused (with why) when a chord is kept by the system or
  *  text editing, or another action has it. */
-export function setKeys(action: KeyAction, chords: readonly Chord[], mac: boolean = isMacHere()): { ok: true } | { ok: false; why: "system" | "editing" | "members" | "taken"; by?: KeyAction } {
+export function setKeys(action: KeyAction, chords: readonly Chord[], mac: boolean = isMacHere()): { ok: true } | { ok: false; why: "system" | "editing" | "members" | "scripts" | "taken"; by?: KeyAction } {
   const keys = currentKeys(mac);
   for (const c of chords) {
     const reserved = reservedFor(c, mac);

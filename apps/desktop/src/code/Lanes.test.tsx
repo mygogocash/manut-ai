@@ -238,7 +238,10 @@ describe("the Lanes band", () => {
   it("opens the lane's session from its row and from Answer Kit", () => {
     const onOpen = vi.fn();
     const rows = canvas();
-    const buttons = drawn(LanesView({ rows, now: 100_000, onOpen })).filter((e) => e.type === "button");
+    const buttons = drawn(LanesView({ rows, now: 100_000, onOpen })).filter((e) => {
+      const id = e.props["data-testid"];
+      return e.type === "button" && !(typeof id === "string" && id.startsWith("lane-view-"));
+    });
     // one row button and, for the lane that needs Kit's answer, the link
     expect(buttons).toHaveLength(4);
     for (const b of buttons) (b.props.onClick as () => void)();

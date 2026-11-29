@@ -57,4 +57,5 @@ export const key = {
   "key.navForward": "Go forward",
   "key.laneSwitcher": "Switch lanes",
   "key.quickOpen": "Quick open a lane file",
+  "key.reserved.scripts": "{keys} runs a terminal script.",
 };

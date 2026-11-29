@@ -67,6 +67,7 @@ import { list } from "./ko/list";
 import { live } from "./ko/live";
 import { lk } from "./ko/lk";
 import { look } from "./ko/look";
+import { machine } from "./ko/machine";
 import { make } from "./ko/make";
 import { mark } from "./ko/mark";
 import { mcp } from "./ko/mcp";
@@ -120,6 +121,7 @@ import { rt } from "./ko/rt";
 import { run } from "./ko/run";
 import { rw } from "./ko/rw";
 import { sched } from "./ko/sched";
+import { scripts } from "./ko/scripts";
 import { sessions } from "./ko/sessions";
 import { set } from "./ko/set";
 import { setfind } from "./ko/setfind";
@@ -236,6 +238,7 @@ export const ko: Record<Key, string> = {
   ...live,
   ...lk,
   ...look,
+  ...machine,
   ...make,
   ...mark,
   ...mcp,
@@ -289,6 +292,7 @@ export const ko: Record<Key, string> = {
   ...run,
   ...rw,
   ...sched,
+  ...scripts,
   ...sessions,
   ...set,
   ...setfind,

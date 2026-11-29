@@ -53,6 +53,8 @@ import "../jobs/ask.css";
 import { AgentMark } from "../sessions/AgentMark";
 import { arrange, sessionRowKey, settleDue, settleRows, untilWord, useRowMarks, type RowMark, type RowMarks, type RowPlace } from "../sidebar/rows";
 import { useInbox } from "../sidebar/inbox";
+import { boardColumns, boardNeighbor } from "./laneBoard";
+import type { LaneView } from "./laneView";
 
 /** A lane's row key for its marks. */
 export const laneKey = (row: Pick<LaneRow, "id" | "rowKey">): string => row.rowKey ?? sessionRowKey({ id: row.id });
@@ -304,6 +306,10 @@ export function useLaneSettle(rows: readonly LaneRow[]): void {
 export const openLane = (id: string): void => getStore().actions.openSession(id);
 
 export interface LanesProps {
+  view?: LaneView;
+  onView?: (view: LaneView) => void;
+  /** The kept folders use their existing controls in Removed; no session is started by showing them. */
+  removed?: ReactNode;
   rows: LaneRow[];
   /** The time now (ms), for the time a turn has run. */
   now: number;
@@ -466,7 +472,7 @@ export function branchTitle(b: LaneBranchTag): string {
   }
 }
 
-function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, mark }: { row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; place: RowPlace; mark: RowMark | undefined } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
+function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, mark, board = false }: { row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; place: RowPlace; mark: RowMark | undefined; board?: boolean } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
   // one mark a lane (laneMark.ts): the tag is the kit's, with the state's words and its tone, and only the working one moves
   const lm = laneMarkOf(row.status, row.notLooked);
   const line = row.status === "failed" ? row.error : row.line ? t(row.line.key, row.line.vars) : "";
@@ -483,7 +489,7 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
       {...(row.helper ? { "data-helper-of": row.helper.lead } : {})}
     >
       {/* dragged onto an open chat's box, the lane brings its context (item 97) */}
-      <button type="button" className="rowl" onClick={() => onOpen(row.id)} title={t("lane.open")} {...dragRef({ kind: "session", id: row.id })}>
+      <button type="button" className="rowl" data-lane-open={board ? row.id : undefined} onClick={() => onOpen(row.id)} title={t("lane.open")} {...(board ? {} : dragRef({ kind: "session", id: row.id }))}>
         {place === "pinned" && (
           <span className="lane-pin" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid="lane-pin">
             ◆
@@ -638,7 +644,7 @@ function awayWord(mark: RowMark | undefined, now: number): string {
 }
 
 
-export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, backOpen = null, onBack, below, marks = {}, away = false, onAway, jobOpen = [], onJob, onJobView }: LanesProps) {
+export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, backOpen = null, onBack, below, marks = {}, away = false, onAway, jobOpen = [], onJob, onJobView, view = "list", onView, removed }: LanesProps) {
   if (rows.length === 0 && !onNew) return null;
   // pinned on top, in the order pinned, then the rest, then the settled ones, small and quiet. Snoozed and archived lanes are put
   // away: a line under the list counts them and opens them. A lane that asks something is never put away (rows.ts `placeOf`).
@@ -658,7 +664,7 @@ export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, bac
   // a helper lane is drawn indented under its lead's row while that row is listed here (item 102h); one whose lead is not is a row
   const helpers = helperGroups(shown.map((x) => x.r));
   const isShown = (id: string) => !jobs.skip.has(id) && !helpers.under.has(id);
-  const one = (r: LaneRow, place: RowPlace) => <LaneItem key={r.id} row={r} now={now} onOpen={onOpen} onPull={onPull} backOpen={backOpen === r.id} onBack={onBack} below={below} place={place} mark={marks[laneKey(r)]} />;
+  const one = (r: LaneRow, place: RowPlace) => <LaneItem key={r.id} row={r} now={now} onOpen={onOpen} onPull={onPull} backOpen={backOpen === r.id} onBack={onBack} below={below} place={place} mark={marks[laneKey(r)]} board={view === "board"} />;
   const item = (r: LaneRow, place: RowPlace) => {
     const mine = helpers.of.get(r.id);
     if (!mine) return one(r, place);
@@ -671,10 +677,15 @@ export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, bac
       </div>
     );
   };
+  // Board shows each lane once, including put-away lanes, just as the switcher can find them.
+  const columns = view === "board" ? boardColumns(rows) : [];
   return (
     <>
       <div className="band" data-testid="lanes-band">
         <span>{t("lane.title")}</span>
+        <span className="lane-views" role="group" aria-label={t("lane.view")}>
+          {(["list", "board"] as const).map(v => <button type="button" key={v} className="lk" aria-pressed={view === v} onClick={() => onView?.(v)} data-testid={`lane-view-${v}`}>{t(`lane.view.${v}`)}</button>)}
+        </span>
         {onNew && (
           <span className="lk-w">
             {newKey && rows.length === 0 && <KeyCaps shown={newKey} />}
@@ -684,7 +695,24 @@ export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, bac
           </span>
         )}
       </div>
-      {rows.length > 0 && (
+      {view === "board" ? (
+        <div className="lane-board" data-testid="lane-board" role="group" aria-label={t("lane.view.board")} onKeyDown={e => {
+          const target = e.target as HTMLElement;
+          const id = target.dataset.laneOpen;
+          if (!id || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent.isComposing) return;
+          if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) onOpen(id); return; }
+          const next = boardNeighbor(columns, id, e.key);
+          if (next === null) return;
+          e.preventDefault();
+          e.stopPropagation();
+          Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("[data-lane-open]")).find(b => b.dataset.laneOpen === next)?.focus();
+        }}>
+          {columns.map(g => <section className="lane-column" key={g.column} aria-label={t(`lane.column.${g.column}`)} data-testid={`lane-column-${g.column}`}>
+            <h3>{t(`lane.column.${g.column}`)}</h3>
+            {g.column === "removed" ? removed ?? <p className="mut lane-board-empty">{t("lane.board.empty")}</p> : g.rows.length ? g.rows.map(r => one(r, shown.find(x => x.r.id === r.id)?.place ?? (marks[laneKey(r)]?.archived !== undefined ? "archived" : "snoozed"))) : <p className="mut lane-board-empty">{t("lane.board.empty")}</p>}
+          </section>)}
+        </div>
+      ) : rows.length > 0 && (
         <div className="lanes" data-testid="lanes">
           {shown.map(({ r, place }) => {
             const group = jobs.head.get(r.id);

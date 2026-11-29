@@ -316,7 +316,7 @@ async function readThread(request: Request, url: URL, env: ChatEnv, tenant: stri
 }
 
 /// The three removal steps: open the exact ask, settle the owner's yes/no, then consume its matching yes. The shop's
-/// object applies approval-core's transitions and commits consumption and deletion together (chat-removal.ts, chat-store.ts).
+/// object applies approval-core's transitions and commits consumption and deletion together (removal-approval.ts, chat-store.ts).
 async function removeThread(request: Request, url: URL, env: ChatEnv, caller: Owner): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (url.search !== "") return json({ error: "invalid_request" }, 400);

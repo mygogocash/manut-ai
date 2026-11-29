@@ -1,3 +1,4 @@
+import { useScripts, runScript } from "../terminal/scripts";
 import { useFiles } from "../code/fileStore";
 import { rankFiles } from "../code/fileRead";
 // The command palette (item 77a): the box ⌘K opens. A text field over a short list of where to go, what to do and what was
@@ -112,7 +113,7 @@ export function PaletteView(p: PaletteViewProps) {
                 {g.rows.map((r) => {
                   at += 1;
                   const i = at;
-                  const shown = r.keyAction ? keyShown(keys, r.keyAction, mac) : null;
+                  const shown = r.keyAction ? keyShown(keys, r.keyAction, mac) : r.fixedKey;
                   return (
                     <li
                       key={r.id}
@@ -186,6 +187,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
 
+  const scripts = useScripts();
   const groups = useMemo(() => {
     if (mode === "files") {
       const place = places.laneFiles;
@@ -197,6 +199,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
     const leadBot = s.bots.find((b) => b.name === lead);
     const ctx: PaletteCtx = {
       lang: s.ui.lang,
+      scripts: { rows: scripts, run: (id) => { void runScript(id); } },
       bots: listed.map((b) => ({ name: b.name, displayName: b.display_name })),
       // a new thread needs a member the runtime can reach that does not run on another computer, as the Team page's menu does
       buddy: leadBot && leadBot.status !== "offline" && !leadBot.host ? { name: leadBot.name, displayName: leadBot.display_name } : null,
@@ -233,7 +236,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       : [];
     return buildGroups(ctx, query, chats);
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files]);
+  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 

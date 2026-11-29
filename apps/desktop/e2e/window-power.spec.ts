@@ -81,7 +81,7 @@ test("System rows: defaults, persisted choices, the shell hears the window choic
   await expect(page.getByTestId("set-system")).toContainText(/Manut AI stays in the (menu bar|notification area)/);
   await expect(page.getByTestId("set-awake")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("set-system")).toContainText("Closing the lid still sleeps it.");
-  await expect.poll(() => page.evaluate(() => (window as any).__manutWindowPrefs?.[0])).toEqual({ hide: true, open: "Open Manut AI", quit: "Quit Manut AI" });
+  await expect.poll(() => page.evaluate(() => (window as any).__manutWindowPrefs?.[0])).toEqual({ hide: true, awake: true, open: "Open Manut AI", quit: "Quit Manut AI", machineLabel: "Manut AI is running as a machine" });
 
   await close.getByRole("radio", { name: "Quit", exact: true }).click();
   await page.getByTestId("set-awake").click();
@@ -98,7 +98,7 @@ test("System rows: defaults, persisted choices, the shell hears the window choic
 
   // the tray labels follow the language
   await page.getByTestId("language").getByRole("radio", { name: "한국어" }).click();
-  await expect.poll(() => page.evaluate(() => (window as any).__manutWindowPrefs.at(-1))).toEqual({ hide: false, open: "Manut AI 열기", quit: "Manut AI 종료" });
+  await expect.poll(() => page.evaluate(() => (window as any).__manutWindowPrefs.at(-1))).toMatchObject({ hide: false, open: "Manut AI 열기", quit: "Manut AI 종료" });
 });
 
 test("a bot turn holds the computer awake until it ends", async ({ page }) => {

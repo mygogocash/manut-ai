@@ -1,0 +1,28 @@
+import type { scripts as en } from "../en/scripts";
+
+export const scripts: Record<keyof typeof en, string> = {
+  "scripts.title": "Terminal scripts",
+  "scripts.manage": "Scripts…",
+  "scripts.edit": "Edit a saved script",
+  "scripts.add": "Add a script",
+  "scripts.name": "Name",
+  "scripts.commands": "Commands",
+  "scripts.commandHelp": "One command per line. Up to 20 in one tab, or 4 in split panes. These run as your own typing.",
+  "scripts.folder": "Folder",
+  "scripts.focused": "Focused terminal’s folder",
+  "scripts.mode": "Open as",
+  "scripts.sequence": "One new tab, one after another",
+  "scripts.split": "Split panes, one command each",
+  "scripts.remove": "Remove",
+  "scripts.cancel": "Cancel",
+  "scripts.save": "Save",
+  "scripts.run": "Run {name}",
+  "scripts.storage": "The scripts could not be saved on this Mac.",
+  "scripts.invalid": "Enter a name and 1 to 20 commands (up to 4 for split panes), no more than 2,000 characters each, without control characters.",
+  "scripts.limit": "This Mac already has 50 scripts. Remove one before adding another.",
+  "scripts.folderGone": "Choose a folder the app knows, or open a terminal in the folder first.",
+  "scripts.refused": "{agent} cannot run from this script: it cannot ask before acting, or its options are refused by Settings › Providers. Nothing ran.",
+  "scripts.failed": "The script could not run. Check its folder and commands and try again.",
+  "scripts.foldersFailed": "The saved lane folders could not be read. Try opening Scripts again.",
+  "scripts.shortcuts": "저장한 터미널 스크립트를 바의 순서대로 실행",
+};

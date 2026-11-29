@@ -231,7 +231,7 @@ describe("the six requests", () => {
     for (const name of STAYS_ON_MACHINE) {
       expect(await s.send(PHONE, { t: name, chat: "buddy", ask: "req-1" })).toMatchObject({ t: "refused", request: name, reason: "stays_on_mac" });
     }
-    for (const name of ["send", "start", "status", "diff", "files", "delete", "push", "__proto__", "constructor", "toString", "LIST"]) {
+    for (const name of ["diff", "files", "delete", "push", "__proto__", "constructor", "toString", "LIST"]) {
       expect(await s.send(PHONE, { t: name, chat: "buddy" })).toMatchObject({ t: "refused", reason: "unknown_request" });
     }
     // Not JSON, not an object, no number id, no name: malformed, naming nothing.
@@ -661,8 +661,8 @@ describe("levels (item 108b)", () => {
   /** The store actions that settle something on the Mac's behalf from a phone: an Allow or an answer. */
   const settled = (s: Awaited<ReturnType<typeof setup>>) => s.chats.done.filter((d) => d.action === "allowOnce" || d.action === "answer");
 
-  it("serves the seven requests it served before and no more, each of them a request of the table", async () => {
-    expect([...REQUESTS].sort()).toEqual(["allow", "catchup", "list", "notify", "open", "reply", "stop"]);
+  it("serves the original requests and Work, each a request of the table", async () => {
+    expect([...REQUESTS].sort()).toEqual(["allow", "catchup", "list", "notify", "open", "picture", "projects", "reply", "revoke", "send", "start", "status", "stop"]);
     for (const name of REQUESTS) expect(REQUEST_TABLE.has(name), name).toBe(true);
     // Every other name of the table is refused as before, at every level, until a later phase serves it.
     const s = await setup();
