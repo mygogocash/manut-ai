@@ -1970,6 +1970,8 @@ pub fn run() {
             tray::show_main(handle);
         }
         if let RunEvent::Exit = event {
+            // Real quits, including a window close set to quit, remove the proxy while its port is still held.
+            remote_door::shutdown();
             // this Mac's outpost stops, and its window closes
             outpost::shutdown(handle);
             if let Some(power) = handle.try_state::<power::Power>() {
