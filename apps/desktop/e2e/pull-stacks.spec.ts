@@ -29,7 +29,8 @@ test("row chip, whole bottom-first ask, Cancel, and a double Yes that settles on
   await page.getByTestId("prs-stack-ask").click();
   const ask=page.getByTestId("prs-stack-approval");
   for(const n of [1,2,3]) {
-    await expect(ask.locator("li").nth(n-1)).toContainText(`Request #${n}: b${n} into ${n===1?"main":`b${n-1}`} · squash`);
+    // the first request merges into main; each one above it lands on main once the one below has merged and GitHub has moved it
+    await expect(ask.locator("li").nth(n-1)).toContainText(n===1?"Request #1: b1 into main · squash":`Request #${n}: b${n} into main once #${n-1} has merged and GitHub has moved it off b${n-1} · squash`);
     await expect(ask.locator("li").nth(n-1)).toContainText(String(n).repeat(40));
   }
   expect(await writes(page)).toHaveLength(0);

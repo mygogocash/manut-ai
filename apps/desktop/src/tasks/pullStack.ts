@@ -28,13 +28,20 @@ export async function inferStack(snapshot: StackSnapshot, number: number): Promi
   return { source: "inferred", stackNumber: null, baseRefName: chain[0].baseRefName, layers: chain.map((n, i) => mapStackLayer(n, i + 1, n.number === number)), currentPosition: chain.indexOf(current) + 1, usesMergeQueue: chain.some((n) => n.isMergeQueueEnabled), restack: null };
 }
 export type StackVerdict = "green" | "failing" | "waiting" | "behind";
-/** A missing or pending result cannot advertise an all-green stack. */
+/** A missing or pending result cannot advertise an all-green stack. A conflict is not a failing check: it means the base has
+ *  moved on, so it reads as behind its base, which is also where a Restack helps. */
 export function stackVerdict(stack: PullRequestStack): StackVerdict {
   const open = stack.layers.filter((n) => n.state === "open");
-  if (open.some((n) => ["UNSTABLE", "DIRTY"].includes(n.mergeStateStatus ?? "") || n.mergeable === "conflicting")) return "failing";
-  if (open.some((n) => n.mergeStateStatus === "BEHIND") || stack.restack) return "behind";
+  if (open.some((n) => n.mergeStateStatus === "UNSTABLE")) return "failing";
+  if (open.some((n) => ["BEHIND", "DIRTY"].includes(n.mergeStateStatus ?? "") || n.mergeable === "conflicting") || stack.restack) return "behind";
   if (!open.length || open.some((n) => n.isDraft || !["CLEAN", "HAS_HOOKS"].includes(n.mergeStateStatus ?? "") || n.mergeable !== "mergeable" || ["changes_requested", "review_required"].includes(n.reviewDecision ?? ""))) return "waiting";
   return "green";
+}
+/** The shell refuses with short codes. A person reads these words; anything else is GitHub's own line, masked. */
+const CODES = ["changed", "not_moved", "stack_changed", "stack_incomplete", "stack_unread", "stack_too_large", "bad_stack", "bad_method", "queue_unread", "already_decided", "expired", "approval_mismatch", "not_found", "too_many_asks", "not_installed", "no_shell"] as const;
+export function stackWords(error: string): string {
+  const code = error.replace(/^Error: /, "");
+  return (CODES as readonly string[]).includes(code) ? t(`prs.stack.err.${code as (typeof CODES)[number]}`) : maskSecrets(error);
 }
 export function restackPrompt(repo: string, stack: PullRequestStack): string {
   const lines = [t("prs.stack.prompt", { repo: maskSecrets(repo) }), t("prs.stack.untrusted")];

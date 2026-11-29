@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { inferStack, stackVerdict, fillRestack, checkedStackRequest, type StackSnapshot, type StackAsk } from "./pullStack";
+import { inferStack, stackVerdict, stackWords, fillRestack, checkedStackRequest, type StackSnapshot, type StackAsk } from "./pullStack";
 import { StackChip } from "./StackChip";
 import { StackAskWords } from "./PullStackPanel";
 import { answerStackAsk, openReviewAsk, resetReviewAsks, reviewAskRecord, withdrawStackAsk } from "../code/reviewAsk";
@@ -25,6 +25,11 @@ it("one verdict covers every layer and missing status never reads all green", as
   expect(renderToStaticMarkup(<StackChip stack={s} />)).toContain("Stack 3 · All green");
   s.layers[0].mergeStateStatus = "UNSTABLE"; expect(stackVerdict(s)).toBe("failing");
   s.layers[0].mergeStateStatus = "BEHIND"; expect(stackVerdict(s)).toBe("behind");
+  // a conflict is the base moving on, not a failing check: it reads as behind its base, and a failing check still wins over it
+  s.layers[0].mergeStateStatus = "DIRTY"; expect(stackVerdict(s)).toBe("behind");
+  s.layers[0].mergeStateStatus = "CLEAN"; s.layers[1].mergeable = "conflicting"; expect(stackVerdict(s)).toBe("behind");
+  s.layers[2].mergeStateStatus = "UNSTABLE"; expect(stackVerdict(s)).toBe("failing");
+  s.layers[2].mergeStateStatus = "CLEAN"; s.layers[1].mergeable = "mergeable";
   s.layers[0].mergeStateStatus = "CLEAN"; s.layers[2].reviewDecision = "review_required"; expect(stackVerdict(s)).toBe("waiting");
   s.layers[2].reviewDecision = "approved"; s.layers[1].mergeStateStatus = null; expect(stackVerdict(s)).toBe("waiting");
 });
@@ -44,9 +49,17 @@ it("shows every approved target, method, head and queue instruction whole, with 
   const ask: StackAsk = { id: "a", repo: "o/r", layers: [{ number: 1, node: "PR_1", branch: "<untrusted>", base: "main", head: "a".repeat(40), method: "squash", queue: true }, { number: 2, node: "PR_2", branch: "b2", base: "b1", head: "b".repeat(40), method: "merge", queue: false }] };
   const html = renderToStaticMarkup(<StackAskWords ask={ask} />);
   expect(html).toContain("Request #1: &lt;untrusted&gt; into main · squash");
-  expect(html).toContain("Request #2: b2 into b1 · merge");
+  // a request above the first lands on the first one's base once the one below has merged, and the ask says so before the press
+  expect(html).toContain("Request #2: b2 into main once #1 has merged and GitHub has moved it off b1 · merge");
   expect(html).toContain("a".repeat(40)); expect(html).toContain("b".repeat(40));
   expect(html).toContain("merge queue"); expect(html).toContain("Earlier merges stay merged");
+  expect(html).toContain("only once GitHub has moved it onto main"); expect(html).toContain("never changes a base");
+});
+it("says a refusal in words, and shows GitHub's own line masked", () => {
+  expect(stackWords("Error: not_moved")).toContain("has not moved this request");
+  expect(stackWords("changed")).toContain("changed after you approved");
+  expect(stackWords("GraphQL: Pull Request is not mergeable")).toBe("GraphQL: Pull Request is not mergeable");
+  expect(stackWords("token ghp_abcdefghijklmnopqrstuvwxyz0123456789")).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
 });
 const make = () => {
   const g = { __manutTasks: { stacks: { "o/r": snapshot() } }, __manutTaskCalls: [] as MockTaskCall[] };

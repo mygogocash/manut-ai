@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { getStore } from "../state/store";
 import { openReviewAsk, answerStackAsk, withdrawStackAsk } from "../code/reviewAsk";
-import { fillRestack, invalidateStack, useStack, type StackAsk, type StackDone, type StackHost } from "./pullStack";
+import { fillRestack, invalidateStack, stackWords, useStack, type StackAsk, type StackDone, type StackHost } from "./pullStack";
 import { StackChip } from "./StackChip";
-import { maskSecrets } from "../lib/secrets";
 export function PullStack({ host, repo, number, lane }: { host: StackHost; repo: string; number: number; lane: { id: string; key: string } | null }) {
   const [revision, refresh] = useState(0);
   const { stack, snapshot, error: readError } = useStack(host, repo, number, revision);
@@ -26,7 +25,7 @@ export function PullStack({ host, repo, number, lane }: { host: StackHost; repo:
       await openReviewAsk(a); current.current = a.id;
       if (!live.current) { await withdrawStackAsk(host, a.id); return; }
       setAsk(a);
-    } catch (e) { if (live.current) setError(maskSecrets(String(e))); }
+    } catch (e) { if (live.current) setError(stackWords(String(e))); }
     finally { lock.current = false; if (live.current) setBusy(false); }
   };
   const answer = async (yes: boolean) => {
@@ -34,7 +33,7 @@ export function PullStack({ host, repo, number, lane }: { host: StackHost; repo:
     lock.current = true; setBusy(true);
     const result = await answerStackAsk(host, ask.id, yes);
     current.current = null;
-    if (live.current) { setAsk(null); setBusy(false); if (result.ok) setDone(result.done); else setError(result.refused); invalidateStack(host, repo); refresh((n) => n + 1); }
+    if (live.current) { setAsk(null); setBusy(false); if (result.ok) setDone(result.done); else setError(stackWords(result.refused)); invalidateStack(host, repo); refresh((n) => n + 1); }
     lock.current = false;
   };
   return <section className="prs-sec" data-testid="prs-stack">
@@ -58,20 +57,22 @@ export function PullStack({ host, repo, number, lane }: { host: StackHost; repo:
     {done && <div role="status" data-testid="prs-stack-done">
       <p>{t(`prs.stack.result.${done.outcome}`)}</p>
       {done.completed.length > 0 && <p>{t("prs.stack.completed", { numbers: done.completed.map((n) => `#${n}`).join(", ") })}</p>}
-      {done.stopped !== null && <p>{t("prs.stack.stopped", { n: done.stopped, error: done.error || t("prs.stack.queueWait") })}</p>}
+      {done.stopped !== null && <p>{t("prs.stack.stopped", { n: done.stopped, error: done.error ? stackWords(done.error) : t("prs.stack.queueWait") })}</p>}
     </div>}
   </section>;
 }
 
 /** Show the entire immutable plan as escaped plain text before the deciding press. */
 export function StackAskWords({ ask }: { ask: StackAsk }) {
+  // Every request above the first lands on the first one's base, once GitHub has moved it there (pull_stacks.rs), so the ask says so.
+  const trunk = ask.layers[0]?.base ?? "";
   return <>
       <p>{t("prs.stack.ask", { repo: ask.repo })}</p>
-      <ol>{ask.layers.map((l) => <li key={l.number}>
-        <p>{t("prs.stack.layer", { n: l.number, head: l.branch, base: l.base, method: l.method })}</p>
+      <ol>{ask.layers.map((l, i) => <li key={l.number}>
+        <p>{i === 0 ? t("prs.stack.layer", { n: l.number, head: l.branch, base: l.base, method: l.method }) : t("prs.stack.layerAbove", { n: l.number, head: l.branch, trunk, below: ask.layers[i - 1].number, base: l.base, method: l.method })}</p>
         <pre>{t("prs.stack.head", { head: l.head })}</pre>
         {l.queue && <p>{t("prs.stack.queue")}</p>}
       </li>)}</ol>
-      <p>{t("prs.stack.stop")}</p>
+      <p>{t("prs.stack.stop", { trunk })}</p>
   </>;
 }
