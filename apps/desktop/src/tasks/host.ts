@@ -6,6 +6,7 @@
 // The "나" (Me) scope and the GitHub accounts (src-tauri/src/gh_me.rs) come through the same host: the page sends
 // only an account id (`<login>@<host>`), a section word and a page number; a non-active account's token never
 // reaches the page (the shell reads it for one `gh` call and drops it).
+import { checkedStackRequest, exactStackApproval, type StackAsk, type StackDone, type StackRequest, type StackSnapshot } from "./pullStack";
 import type { ApprovalRecord } from "@manut/approval-core";
 import { exactPullApproval, hasWords, type PullActionAsk, type PullActionRequest, type PullActionDone } from "./pullReply";
 import { maskSecrets } from "../lib/secrets";
@@ -59,6 +60,10 @@ export interface TaskHost {
   pullActionAsk?(request: PullActionRequest): Promise<PullActionAsk>;
   pullActionSettle?(approval: ApprovalRecord): Promise<PullActionDone>;
   pullActionWithdraw?(id: string): Promise<void>;
+  pullStackRead?(repo: string): Promise<StackSnapshot>;
+  pullStackAsk?(request: StackRequest): Promise<StackAsk>;
+  pullStackSettle?(approval: ApprovalRecord): Promise<StackDone>;
+  pullStackWithdraw?(id: string): Promise<void>;
   /** The merge methods `repo` allows. Only reads. */
   methods?(source: CliSource, repo: string): Promise<MergeMethods>;
   /** The Azure DevOps, Gitea or Forgejo repository the project at `cwd` is in (item 100b), read by the shell from the folder, when
@@ -129,6 +134,18 @@ export class TauriTaskHost implements TaskHost {
     const { invoke } = await this.core();
     await invoke("pull_action_withdraw", { id });
   }
+  async pullStackRead(repo: string): Promise<StackSnapshot> {
+    const { invoke } = await this.core(); return invoke("pull_stack_read", { repo });
+  }
+  async pullStackAsk(request: StackRequest): Promise<StackAsk> {
+    const { invoke } = await this.core(); return invoke("pull_stack_ask", { request });
+  }
+  async pullStackSettle(approval: ApprovalRecord): Promise<StackDone> {
+    const { invoke } = await this.core(); return invoke("pull_stack_settle", { approval });
+  }
+  async pullStackWithdraw(id: string): Promise<void> {
+    const { invoke } = await this.core(); await invoke("pull_stack_withdraw", { id });
+  }
   async methods(source: CliSource, repo: string) {
     const { invoke } = await this.core();
     return invoke<MergeMethods>("pulls_methods", { source, repo });
@@ -167,6 +184,7 @@ export interface MockTasks {
   };
   /** Pull requests: `<source>:<repo>` -> every open request the list reads */
   boards?: Record<string, PullRow[]>;
+  stacks?: Record<string, StackSnapshot>;
   /** `<source>:<repo>:<number>` -> the request's detail beside its row (else none) */
   pullDetails?: Record<string, Partial<Omit<PullDetail, "pull">>>;
   /** `<source>:<repo>` -> the merge methods it allows (else all three, not read) */
@@ -189,6 +207,11 @@ export type MockTaskCall =
   | { op: "board"; source: CliSource; repo: string }
   | { op: "pullView"; source: CliSource; repo: string; number: number }
   | { op: "pullDiff" | "pullComments"; repo: string; number: number }
+  | { op: "pullStackRead"; repo: string }
+  | { op: "pullStackAsk"; request: StackRequest }
+  | { op: "pullStackSettle"; approval: ApprovalRecord }
+  | { op: "pullStackWrite"; ask: StackAsk }
+  | { op: "pullStackWithdraw"; id: string }
   | { op: "pullActionAsk"; request: PullActionRequest }
   | { op: "pullActionSettle"; approval: ApprovalRecord }
   | { op: "pullActionWrite"; ask: PullActionAsk }
@@ -202,6 +225,7 @@ type G = { __manutTasks?: MockTasks; __manutTaskCalls?: MockTaskCall[] };
 export class MockTaskHost implements TaskHost {
   readonly kind = "mock" as const;
   constructor(private g: G = globalThis as G) {}
+  private stackAsks = new Map<string, { ask: StackAsk; decided: boolean }>();
   private actionAsks = new Map<string, { ask: PullActionAsk; decided: boolean }>();
   private log(c: MockTaskCall) {
     (this.g.__manutTaskCalls ??= []).push(c);
@@ -324,6 +348,40 @@ export class MockTaskHost implements TaskHost {
     if (entry) entry.decided = true;
     this.log({ op: "pullActionWithdraw", id });
   }
+  async pullStackRead(repo: string): Promise<StackSnapshot> {
+    this.log({ op: "pullStackRead", repo });
+    return structuredClone(this.data.stacks?.[repo] ?? { nodes: [], defaultBranch: "main", methods: [] });
+  }
+  async pullStackAsk(request: StackRequest): Promise<StackAsk> {
+    if (!checkedStackRequest(request)) throw new Error("bad_stack");
+    this.log({ op: "pullStackAsk", request });
+    const snapshot = await this.pullStackRead(request.repo);
+    if (!snapshot.methods.includes(request.method)) throw new Error("bad_method");
+    const layers = request.numbers.map((number) => {
+      const n = snapshot.nodes.find((n) => n.number === number);
+      if (!n || n.isCrossRepository || n.state !== "OPEN") throw new Error("changed");
+      return { number, node: `PR_${number}`, head: n.headRefOid, branch: n.headRefName, base: n.baseRefName, method: request.method, queue: n.isMergeQueueEnabled === true };
+    });
+    const ask: StackAsk = { id: `stack-${this.stackAsks.size + 1}-${Date.now()}`, repo: request.repo, layers };
+    this.stackAsks.set(ask.id, { ask: structuredClone(ask), decided: false }); return ask;
+  }
+  async pullStackSettle(approval: ApprovalRecord): Promise<StackDone> {
+    const entry = this.stackAsks.get(approval.request.id);
+    if (!entry || entry.decided) throw new Error("already_decided");
+    if (!exactStackApproval(approval, entry.ask)) throw new Error("approval_mismatch");
+    entry.decided = true; this.log({ op: "pullStackSettle", approval });
+    if (approval.status !== "decided" || approval.decision.optionId === "no") return { outcome: "declined", completed: [], stopped: null, error: "" };
+    const snapshot = await this.pullStackRead(entry.ask.repo);
+    const changed = entry.ask.layers.find((l) => { const n = snapshot.nodes.find((n) => n.number === l.number); return !n || n.headRefOid !== l.head || n.baseRefName !== l.base; });
+    if (changed) return { outcome: "refused", completed: [], stopped: changed.number, error: "changed" };
+    this.log({ op: "pullStackWrite", ask: entry.ask });
+    const queue = entry.ask.layers.findIndex((l) => l.queue);
+    return { outcome: queue < 0 ? "done" : "queued", completed: entry.ask.layers.slice(0, queue < 0 ? undefined : queue + 1).map((l) => l.number), stopped: queue < 0 ? null : entry.ask.layers[queue].number, error: "" };
+  }
+  async pullStackWithdraw(id: string): Promise<void> {
+    const entry = this.stackAsks.get(id); if (entry) entry.decided = true;
+    this.log({ op: "pullStackWithdraw", id });
+  }
   async methods(source: CliSource, repo: string): Promise<MergeMethods> {
     this.log({ op: "methods", source, repo });
     return this.data.methods?.[`${source}:${repo}`] ?? { merge: true, squash: true, rebase: true, read: false };
@@ -423,6 +481,24 @@ export class MaskingTaskHost implements TaskHost {
   async pullActionWithdraw(id: string): Promise<void> {
     if (!this.inner.pullActionWithdraw) throw new Error("no_shell");
     await this.inner.pullActionWithdraw(id);
+  }
+  async pullStackRead(repo: string): Promise<StackSnapshot> {
+    if (!this.inner.pullStackRead) throw new Error("no_shell");
+    const s = await this.inner.pullStackRead(repo).catch((e) => Promise.reject(masked(e)));
+    return { ...s, nodes: s.nodes.map((n) => ({ ...n, title: maskSecrets(n.title), url: maskSecrets(n.url) })) };
+  }
+  async pullStackAsk(request: StackRequest): Promise<StackAsk> {
+    if (!this.inner.pullStackAsk) throw new Error("no_shell");
+    return this.inner.pullStackAsk(request).catch((e) => Promise.reject(masked(e)));
+  }
+  async pullStackSettle(approval: ApprovalRecord): Promise<StackDone> {
+    if (!this.inner.pullStackSettle) throw new Error("no_shell");
+    const d = await this.inner.pullStackSettle(approval).catch((e) => Promise.reject(masked(e)));
+    return { ...d, error: maskSecrets(d.error) };
+  }
+  async pullStackWithdraw(id: string): Promise<void> {
+    if (!this.inner.pullStackWithdraw) throw new Error("no_shell");
+    await this.inner.pullStackWithdraw(id);
   }
   methods(source: CliSource, repo: string): Promise<MergeMethods> {
     if (!this.inner.methods) return Promise.resolve({ merge: true, squash: true, rebase: true, read: false });
