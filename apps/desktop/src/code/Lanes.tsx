@@ -18,6 +18,7 @@
 // box) is the way to take a turn back, and a lane is started from the Code page's + menu, Chat with Kit (item 66, docs/code-editor.md), which New lane opens. A lane that
 // was rewound says Reverted, and offers Bring it back while the shell still keeps the files from before the rewind (until the
 // next turn starts): its panel (BringBack.tsx) opens under the row, filled in by `below`.
+import { RequestStackChip } from "../tasks/StackChip";
 import { ForkLaneAction } from "../sessions/ForkLaneAction";
 import { LanePorts, lanePorts } from "../running/LanePorts";
 import { useLanePorts } from "../running/ports";
@@ -523,6 +524,7 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
           <button type="button" className="lk" title={t("lane.prTip")} onClick={() => row.pull && onPull?.(row.pull, row.id)} data-testid="lane-pr" data-state={row.pull.state}>
             {t("lane.pr", { n: row.pull.number, state: t(row.pull.state === "draft" ? "tasks.st.draft" : "tasks.st.open") })}
           </button>
+          {row.pull.source === "github" && <RequestStackChip repo={row.pull.repo} number={row.pull.number} />}
         </p>
       )}
       {place === "settled" && settledWhy(mark) && (

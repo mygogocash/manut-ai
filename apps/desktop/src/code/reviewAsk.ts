@@ -8,6 +8,7 @@
 // The request's kind is `public_post`: a pull request and a merge are seen by everyone who can see the repository, and
 // approval-core lets only the owner decide that kind. On this Mac the person is the owner of their own repositories' asks.
 import { InMemoryApprovalStore, type ApprovalOption } from "@manut/approval-core";
+import type { StackAsk, StackDone, StackHost } from "../tasks/pullStack";
 import type { PullActionAsk, PullActionDone, PullActionHost } from "../tasks/pullReply";
 import type { SessionHost } from "../sessions/host";
 import type { RepoAsk, ReviewAsk, ReviewDone } from "./source";
@@ -30,7 +31,7 @@ export function resetReviewAsks(): void {
 
 /** Opens the shell's ask as an approval-core request, its detail the ask as the shell wrote it. Throws when approval-core refuses
  *  it (an id already used, which the shell never sends). */
-export async function openReviewAsk(ask: ReviewAsk | RepoAsk | PullActionAsk): Promise<void> {
+export async function openReviewAsk(ask: ReviewAsk | RepoAsk | PullActionAsk | StackAsk): Promise<void> {
   const opened = await store.open({ id: ask.id, kind: "public_post", options: REVIEW_OPTIONS, detail: ask });
   if (!opened.ok) throw new Error(opened.refused);
 }
@@ -76,4 +77,18 @@ export async function answerPullActionAsk(host: PullActionHost, id: string, yes:
 export async function withdrawPullActionAsk(host: PullActionHost, id: string): Promise<void> {
   await store.withdraw(id);
   await host.pullActionWithdraw?.(id);
+}
+
+/** A stack is one public-post decision, checked and claimed once by the shell's immutable ledger. */
+export async function answerStackAsk(host: StackHost, id: string, yes: boolean): Promise<{ ok: true; done: StackDone } | { ok: false; refused: string }> {
+  const decided = await store.decide({ requestId: id, optionId: yes ? "yes" : "no", seenRevision: 1, decidedBy: DECIDED_BY, role: "owner" }, { running: {} });
+  if (!decided.ok) return { ok: false, refused: decided.refused };
+  const record = await store.get(id);
+  if (!host.pullStackSettle || !record) return { ok: false, refused: "no_shell" };
+  try { return { ok: true, done: await host.pullStackSettle(record) }; }
+  catch (e) { return { ok: false, refused: e instanceof Error ? e.message : String(e) }; }
+}
+export async function withdrawStackAsk(host: StackHost, id: string): Promise<void> {
+  await store.withdraw(id);
+  await host.pullStackWithdraw?.(id);
 }

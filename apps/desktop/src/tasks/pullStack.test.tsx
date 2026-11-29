@@ -1,0 +1,83 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { inferStack, stackVerdict, fillRestack, checkedStackRequest, type StackSnapshot, type StackAsk } from "./pullStack";
+import { StackChip } from "./StackChip";
+import { StackAskWords } from "./PullStackPanel";
+import { answerStackAsk, openReviewAsk, resetReviewAsks, reviewAskRecord, withdrawStackAsk } from "../code/reviewAsk";
+import { MockTaskHost, TauriTaskHost, type MockTaskCall } from "./host";
+import { getDraft, setDraft } from "../app/drafts";
+import type { StackPullRequestNode } from "./stack/pull-request-stack";
+const node = (n: number, over: Partial<StackPullRequestNode> = {}): StackPullRequestNode => ({ number: n, title: `Request ${n}`, url: "", state: "OPEN", isDraft: false, isCrossRepository: false, headRefName: `b${n}`, headRefOid: `${n}`.repeat(40), baseRefName: n === 1 ? "main" : `b${n-1}`, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED", updatedAt: "2026-11-29", isMergeQueueEnabled: false, mergeQueueEntry: null, ...over });
+const snapshot = (nodes = [node(1), node(2), node(3)]): StackSnapshot => ({ nodes, defaultBranch: "main", methods: ["merge", "squash"] });
+const request = { repo: "o/r", numbers: [1,2,3], method: "squash" };
+beforeEach(resetReviewAsks);
+it("uses Paradev's whole bottom-first chain above and below the selected request; forks cannot join", async () => {
+  const s = snapshot([node(9, { isCrossRepository: true, baseRefName: "b1" }), node(3), node(1), node(2)]);
+  const stack = (await inferStack(s, 2))!;
+  expect(stack.layers.map((n) => n.number)).toEqual([1,2,3]);
+  expect(stack.currentPosition).toBe(2);
+  expect(await inferStack(snapshot([node(1)]), 1)).toBeNull();
+  expect(await inferStack(s, 9)).toBeNull();
+});
+it("one verdict covers every layer and missing status never reads all green", async () => {
+  const s = (await inferStack(snapshot(), 2))!;
+  expect(stackVerdict(s)).toBe("green");
+  expect(renderToStaticMarkup(<StackChip stack={s} />)).toContain("Stack 3 · All green");
+  s.layers[0].mergeStateStatus = "UNSTABLE"; expect(stackVerdict(s)).toBe("failing");
+  s.layers[0].mergeStateStatus = "BEHIND"; expect(stackVerdict(s)).toBe("behind");
+  s.layers[0].mergeStateStatus = "CLEAN"; s.layers[2].reviewDecision = "review_required"; expect(stackVerdict(s)).toBe("waiting");
+  s.layers[2].reviewDecision = "approved"; s.layers[1].mergeStateStatus = null; expect(stackVerdict(s)).toBe("waiting");
+});
+it("Restack only appends a masked unsent draft naming every request and base; a full draft stays intact", async () => {
+  const s = (await inferStack(snapshot(), 2))!;
+  setDraft("stack-box", "My existing words");
+  expect(fillRestack("stack-box", "o/r", s)).toBe(true);
+  const draft = getDraft("stack-box");
+  expect(draft).toContain("My existing words\n\nRestack");
+  for (let n=1;n<=3;n++) expect(draft).toContain(`Request #${n}: head "b${n}", base "${n===1?"main":`b${n-1}`}"`);
+  expect(draft).toContain("Ask me before any rebase or push.");
+  setDraft("stack-full", "x".repeat(20_000));
+  expect(fillRestack("stack-full", "o/r", s)).toBe(false);
+  expect(getDraft("stack-full")).toBe("x".repeat(20_000));
+});
+it("shows every approved target, method, head and queue instruction whole, with escaped branch words", () => {
+  const ask: StackAsk = { id: "a", repo: "o/r", layers: [{ number: 1, node: "PR_1", branch: "<untrusted>", base: "main", head: "a".repeat(40), method: "squash", queue: true }, { number: 2, node: "PR_2", branch: "b2", base: "b1", head: "b".repeat(40), method: "merge", queue: false }] };
+  const html = renderToStaticMarkup(<StackAskWords ask={ask} />);
+  expect(html).toContain("Request #1: &lt;untrusted&gt; into main · squash");
+  expect(html).toContain("Request #2: b2 into b1 · merge");
+  expect(html).toContain("a".repeat(40)); expect(html).toContain("b".repeat(40));
+  expect(html).toContain("merge queue"); expect(html).toContain("Earlier merges stay merged");
+});
+const make = () => {
+  const g = { __manutTasks: { stacks: { "o/r": snapshot() } }, __manutTaskCalls: [] as MockTaskCall[] };
+  return { g, host: new MockTaskHost(g) };
+};
+it("opens one exact approval-core public ask; concurrent presses and shell replay merge once", async () => {
+  const { g, host } = make(); const a = await host.pullStackAsk(request); await openReviewAsk(a);
+  expect((await reviewAskRecord(a.id))?.status).toBe("pending");
+  expect(g.__manutTaskCalls.some((c) => c.op === "pullStackWrite")).toBe(false);
+  const results = await Promise.all([answerStackAsk(host,a.id,true),answerStackAsk(host,a.id,true)]);
+  expect(results.filter((r) => r.ok)).toHaveLength(1);
+  expect(g.__manutTaskCalls.filter((c) => c.op === "pullStackWrite")).toHaveLength(1);
+  await expect(host.pullStackSettle((await reviewAskRecord(a.id))!)).rejects.toThrow("already_decided");
+});
+it("decline, withdrawal, changed words and a changed upper head authorize zero writes", async () => {
+  for (const kind of ["no", "withdraw", "changed", "head"]) {
+    resetReviewAsks(); const { g, host } = make(); const a = await host.pullStackAsk(request); await openReviewAsk(a);
+    if (kind === "withdraw") { await withdrawStackAsk(host, a.id); expect(await answerStackAsk(host,a.id,true)).toMatchObject({ok:false}); }
+    else if (kind === "changed") { const p = structuredClone((await reviewAskRecord(a.id))!); (p.request.detail as StackAsk).layers[0].base="elsewhere"; await expect(host.pullStackSettle(p)).rejects.toThrow("approval_mismatch"); }
+    else { if (kind === "head") g.__manutTasks.stacks["o/r"].nodes[2].headRefOid="f".repeat(40); const r=await answerStackAsk(host,a.id,kind!=="no"); expect(r).toMatchObject({ok:true,done:{outcome:kind==="no"?"declined":"refused"}}); }
+    expect(g.__manutTaskCalls.filter((c) => c.op === "pullStackWrite")).toHaveLength(0);
+  }
+});
+it("rejects noninteger, oversized, repeated request numbers and uncontrolled methods", () => {
+  for (const numbers of [[0,2],[1,1_000_000_000],[1,1],[1,1.5],[1],Array.from({length:26},(_,i)=>i+1)]) expect(checkedStackRequest({...request,numbers})).toBe(false);
+  expect(checkedStackRequest({...request,method:"--admin"})).toBe(false);
+});
+it("Tauri sends only typed ask input, the settled record and an ID, with no generic write endpoint", async () => {
+  const invoke = vi.fn(async () => null);
+  vi.doMock("@tauri-apps/api/core", () => ({invoke}));
+  const host=new TauriTaskHost(); await host.pullStackRead("o/r"); await host.pullStackAsk(request); await host.pullStackWithdraw("a");
+  expect(invoke.mock.calls).toEqual([["pull_stack_read",{repo:"o/r"}],["pull_stack_ask",{request}],["pull_stack_withdraw",{id:"a"}]]);
+  vi.doUnmock("@tauri-apps/api/core");
+});
