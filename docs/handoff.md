@@ -429,6 +429,10 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    and 173 already in, every fix of the seventh security read is now on pilot/week-1: the point the lead named for the owner
    to merge it into main. Waiting for train 5: 141c, 167c, 155 and 175 (whose restored test found tenantDelete never pruned
    company task lists itself). Building on Codex: 164, 149, 167j and 142.
+   Train 5 failed (155's spec, a preview safety spec 155 changed, three API tests on the wipe report's shape); 155 went back,
+   and TRAIN 5b merged at 07:54: 175, 141c and 167c. The canvas boards for the merged 167 rows were updated (a Sonnet helper,
+   backed up first). The second ChatGPT account (work) ran out of Codex credits mid-run on 147 and 145 (both saved as WIP
+   commits; finishing on the first account); adding credits is the owner's call. Waiting for train 6: 167j, 142, 164, 149, 155.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
