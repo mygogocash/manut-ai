@@ -103,7 +103,7 @@ export class MacSession implements MacLink {
       waiting.resolve(message);
       return;
     }
-    if (message.t === "event") this.onEvent?.(message);
+    if (message.t === "event" || message.t === "status") this.onEvent?.(message);
     else if (message.t === "road") {
       const road = readRoad(message);
       if (road !== undefined) this.onRoad?.(road);

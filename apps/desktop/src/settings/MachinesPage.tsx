@@ -13,6 +13,7 @@ import "../machines/machines.css";
 import { type Key, t } from "../i18n";
 import { type MachineSummary, type Level, machineSummaries } from "../machines/view";
 import { clientEnv, machinesClient, useMachines } from "../machines/client";
+import { MachineTelemetry, MachineManagement, UpdateAll } from "../machines/Management";
 import { OperationFeedback } from "../machines/MachineChat";
 import { Row } from "./DevRow";
 
@@ -93,6 +94,7 @@ export interface MachinesViewProps {
   onRevoke(id: string, device: string): void;
   /** What a Forget or a Revoke said when it did not go through, by machine id. */
   readonly notes?: Readonly<Record<string, string>>;
+  readonly client?: Machines;
 }
 
 function CodeForm({ onCode, onCancel, help }: { onCode(text: string): void; onCancel(): void; help: string }) {
@@ -187,7 +189,7 @@ function PairingCard({ view, onCode, onAgain, onCancel, onMakeKey }: { view: Pai
   );
 }
 
-function MachineRow({ machine, note, onForget, onRevoke }: { machine: MachineSummary; note?: string } & Pick<MachinesViewProps, "onForget" | "onRevoke">) {
+function MachineRow({ machine, note, onForget, onRevoke, client }: { machine: MachineSummary; note?: string; client?: Machines } & Pick<MachinesViewProps, "onForget" | "onRevoke">) {
   const [asking, setAsking] = useState<"forget" | "revoke" | null>(null);
   const [device, setDevice] = useState("");
   const id = useId();
@@ -207,6 +209,8 @@ function MachineRow({ machine, note, onForget, onRevoke }: { machine: MachineSum
           </button>
         </span>
       </Row>
+      {machine.info && <MachineTelemetry info={machine.info} lastSeen={machine.lastSeen ?? null} live={machine.state === "live"} />}
+      {client && client.entries.find((e) => e.id === machine.id) && <MachineManagement id={machine.id} machines={client} remote={client.entries.find((e) => e.id === machine.id)!.remote} />}
       {asking === "forget" && (
         <div className="rm-card" role="group" aria-label={t("machines.forgetTitle", { machine: name })} data-testid="machine-forget-card">
           <p>{t("machines.forgetTitle", { machine: name })}</p>
@@ -276,11 +280,12 @@ export function MachinesView(props: MachinesViewProps) {
       )}
       {ok && (
         <>
+          {props.client && machines.length > 0 && <UpdateAll machines={props.client} />}
           <div className="st-gh">{t("machines.paired")}</div>
           <div className="st-grp">
             {machines.length === 0 && !pairing && <div className="st-note mc-none">{t("machines.none")}</div>}
             {machines.map((m) => (
-              <MachineRow key={m.id} machine={m} {...(props.notes?.[m.id] ? { note: props.notes[m.id] } : {})} onForget={props.onForget} onRevoke={props.onRevoke} />
+              <MachineRow key={m.id} machine={m} {...(props.notes?.[m.id] ? { note: props.notes[m.id] } : {})} onForget={props.onForget} onRevoke={props.onRevoke} client={props.client} />
             ))}
             {pairing ? (
               <div className="mc-pairing">
@@ -344,6 +349,7 @@ export function MachinesPage() {
       machines={machineSummaries(machines)}
       pairing={view}
       notes={notes}
+      client={machines ?? undefined}
       onPair={() => {
         if (!machines) return;
         setOpen(true);

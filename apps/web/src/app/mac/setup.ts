@@ -4,7 +4,7 @@
 /// host and the relay lives beside it: the Mac names the same host for both (apps/desktop/src/remote/host.ts,
 /// `relyingParty`). A page served from anywhere else says "not available yet", as the tab does while the relay is off.
 import type { ApiMode } from "../../api";
-import { browserConnect, healthOf, liveBackend, type MacBackend, phoneName } from "@manut/machine-client";
+import { browserConnect, healthOf, liveBackend, preferenceStore, type MacBackend, phoneName } from "@manut/machine-client";
 import { browserPush } from "./notify";
 import { browserPasskeys } from "./passkeys";
 import { PRACTICE_MAC_OFF, practiceBackend, type PracticeBackend } from "./practice";
@@ -59,5 +59,5 @@ export function macSetup(mode: ApiMode, label: string, apiOrigin: string | undef
     name: phoneName(navigator.userAgent),
     label,
   });
-  return { backend, practice: null };
+  return { backend: { ...backend, preferences: preferenceStore(localStorage) }, practice: null };
 }

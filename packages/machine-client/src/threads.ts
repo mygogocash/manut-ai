@@ -28,7 +28,7 @@ export function threadOffer(machines: Machines, choice: ProjectChoice | undefine
     if (!project) continue;
     const s = v.machine.status;
     const identity = choice.project.identity ?? { remote: `local:${e.id}`, first: project.id };
-    eligible.push({ project, candidate: { id: e.id, name: s.name, online: true, grant: v.machine.grant, preference: "normal", atOnce: s.atOnce,
+    eligible.push({ project, candidate: { id: e.id, name: s.name, online: true, grant: v.machine.grant, preference: target === "freest" ? machines.preference(e.id) : "normal", atOnce: s.atOnce,
       working: s.working, waiting: s.waiting, disk: s.disk.level, freeDisk: s.disk.free, projects: [identity], agents: s.agents } });
   }
   const identity = choice.project.identity ?? (eligible[0] ? { remote: `local:${eligible[0].candidate.id}`, first: choice.project.id } : null);

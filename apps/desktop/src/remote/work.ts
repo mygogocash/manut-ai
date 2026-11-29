@@ -8,7 +8,15 @@ export interface MachineStatus {
   working: number;
   waiting: number;
   disk: { level: "ok" | "low" | "critical"; free: number };
-  agents: { id: string; name: string; ready: boolean }[];
+  agents: { id: string; name: string; ready: boolean; installed?: boolean; enabled?: boolean; signedIn?: boolean }[];
+  version?: string;
+  update?: { newest: string | null; state: "idle" | "waiting" | "installing" | "failed"; reason: string | null };
+  asks?: number;
+  keepAwake?: boolean;
+  tailscale?: "off" | "starting" | "on" | "failed";
+  roads?: { relay: boolean; tailnet: boolean };
+  lanes?: { id: string; title: string }[];
+  pairing?: { phase: string; link?: string; expiresAt?: number };
 }
 export interface ProjectIdentity { remote: string; first: string }
 export interface MachineProject { id: string; name: string; identity: ProjectIdentity | null }

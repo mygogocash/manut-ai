@@ -366,16 +366,23 @@ export class RemoteVault {
    *  phone's next request already meets it, and it stays narrower here even if the keychain refused; a wider one is held
    *  only once the keychain took the newest intent. Per-phone writes run in order so an older write cannot finish after
    *  the newest one; a completion superseded while it waited grants nothing (item 171). */
-  async setLevel(id: string, grant: Grant): Promise<void> {
+  async setLevel(id: string, grant: Grant, may: () => string | null = () => null): Promise<void> {
     const held = this.#devices.get(id);
     if (!held) throw new Error("not_found");
     if (!isGrant(grant)) throw new Error("invalid");
+    if (may()) throw new Error("level");
+    const previous = held.phone.grant;
     const version = ++held.levelVersion;
     held.phone = { ...held.phone, grant: within(grant, held.phone.grant) ? grant : held.phone.grant, pendingGrant: grant };
     // A refused write must not block the next intent. Skip queued intents already replaced or unpaired.
     const setting = held.levelWrite.catch(() => undefined).then(async () => {
       if (this.#devices.get(id) !== held || held.levelVersion !== version) return;
+      if (may()) throw new Error("level");
       await this.#keyring.setLevel(id, grant);
+      if (may()) {
+        await this.#keyring.setLevel(id, previous);
+        throw new Error("level");
+      }
       if (this.#devices.get(id) === held && held.levelVersion === version) held.phone = { ...held.phone, grant };
     });
     held.levelWrite = setting;
@@ -405,7 +412,7 @@ export class RemoteVault {
   }
 
   /** Keeps a newly paired phone. `k` is zeroed here, whatever happens. */
-  async add(params: { id: string; name: string; pairedAt: number; k: Uint8Array; tokenHash: string; passkey: StoredPasskey }): Promise<void> {
+  async add(params: { id: string; name: string; pairedAt: number; k: Uint8Array; tokenHash: string; passkey: StoredPasskey; grant?: Grant }): Promise<void> {
     const record: DeviceRecord = {
       id: params.id,
       name: cleanName(params.name),
@@ -416,6 +423,7 @@ export class RemoteVault {
       credentialId: toBase64Url(params.passkey.credentialId),
       publicKey: toBase64Url(params.passkey.publicKey),
       signCount: params.passkey.signCount,
+      ...(params.grant ? { level: params.grant.level, terminal: params.grant.terminal, manage: params.grant.manage } : {}),
     };
     try {
       await this.#keyring.addDevice(record);

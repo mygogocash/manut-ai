@@ -15,6 +15,7 @@ import {
   type OpenChat,
   type QuestionAsk,
 } from "@manut/machine-client";
+import { MachineTelemetry, MachineManagement, UpdateAll } from "./Management";
 import { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./MachineWork";
 import "./machines.css";
 import { BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon } from "../../ui/marks";
@@ -127,6 +128,7 @@ export function MacTab({ s, backend, practice = null, opened = null, scanner, no
       {canStart && <button type="button" className="btn dark" style={TAP} onClick={() => setNewThread(true)}>{m.newThread}</button>}
       {entries.some((e) => e.remote.may("revoke", {}, true)) && <button type="button" className="btn" style={TAP} onClick={() => setRevokeAll(!revokeAll)}>{m.revokeEverywhere}</button>}
     </div>}
+    {entries.length > 0 && <UpdateAll m={m} machines={machines} />}
     {revokeAll && <section className="box" style={CARD}><p style={{ margin: 0 }}>{m.revokeEverywhereBody}</p><div><button type="button" className="btn" style={TAP} onClick={() => {
       // One revoke of this browser's own record to each machine that is reachable now, which needs no passkey (108c). A
       // machine that closes the session as it removes this browser answers nothing, so the words say who was asked.
@@ -148,6 +150,8 @@ export function MacTab({ s, backend, practice = null, opened = null, scanner, no
               <span className="hint" style={{ margin: 0 }}>{paired?.link === "live" ? m.online : paired?.link === "connecting" && paired.down === null ? m.rowConnecting : seen ? m.lastSeen(whenText(s, new Date(seen).toISOString(), now())) : m.notSeen}</span>
               {paired && !paired.cleared && (status || paired.chats) && <span className="hint" style={{ margin: 0 }}>{m.machineLoad(status?.working ?? paired.chats?.filter((c) => c.state === "working").length ?? 0, status?.waiting ?? 0, paired.chats?.filter((c) => c.state === "needs_you").length ?? 0)}</span>}
             </button>
+            {paired?.machine && <MachineTelemetry m={m} info={paired.machine} lastSeen={paired.confirmedAt} live={paired.link === "live"} />}
+            <MachineManagement m={m} remote={e.remote} machines={machines} id={e.id} />
             {(machines.selected !== e.id || newThread) && paired && <MachineActions m={m} remote={e.remote} forget={<Forget m={m} remote={e.remote} forgetting={paired.forgetting} />} />}
           </li>;
         })}
