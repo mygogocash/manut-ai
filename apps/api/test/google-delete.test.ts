@@ -110,7 +110,7 @@ describe("the operator's deletion of a shop that never went live", () => {
 
     const deleted = await askToDelete(googleEnv, shop);
     expect(deleted.status).toBe(200);
-    expect(deleted.body).toEqual({ tasksWiped: 0, connectionsWiped: 1, schedulesWiped: 0, occurrencesWiped: 0,
+    expect(deleted.body).toEqual({ tasksWiped: 0, companyIndexPruned: [], companyIndexFailed: [], connectionsWiped: 1, schedulesWiped: 0, occurrencesWiped: 0,
       sessionsWiped: expect.any(Number), googleRevoked: 1, googleNotRevoked: 0, deletedAt: expect.any(String) });
 
     // Google was told, once, with the shop's own token in the body; the fake revokes only a token it handed out, so a token
@@ -157,7 +157,7 @@ describe("the operator's deletion of a shop that never went live", () => {
     const { tenant } = (await created.json()) as { tenant: string };
     const calls = world.google.calls.length;
     const deleted = await askToDelete(googleEnv, { tenant, connectionId: "", name: "Baan Dao" });
-    expect(deleted).toEqual({ status: 200, body: { tasksWiped: 0, connectionsWiped: 0, schedulesWiped: 0,
+    expect(deleted).toEqual({ status: 200, body: { tasksWiped: 0, companyIndexPruned: [], companyIndexFailed: [], connectionsWiped: 0, schedulesWiped: 0,
       occurrencesWiped: 0, sessionsWiped: expect.any(Number), deletedAt: expect.any(String) } });
     expect(world.google.calls.length).toBe(calls);
   });
@@ -334,7 +334,7 @@ describe("tenantDelete with its own Google", () => {
     const reached: string[] = [];
     const answer = await tenantDelete(stubbed(reached, []), "person-tenant");
     expect(answer.status).toBe(200);
-    expect(await answer.json()).toEqual({ tasksWiped: 0, connectionsWiped: 1, schedulesWiped: 0, occurrencesWiped: 0,
+    expect(await answer.json()).toEqual({ tasksWiped: 0, companyIndexPruned: [], companyIndexFailed: [], connectionsWiped: 1, schedulesWiped: 0, occurrencesWiped: 0,
       sessionsWiped: 0, deletedAt: "2026-11-24T00:00:00.000Z" });
     expect(reached.filter((step) => step.startsWith("CRED"))).toEqual(["CRED GET /connections", "CRED POST /tenant-wipe"]);
   });
