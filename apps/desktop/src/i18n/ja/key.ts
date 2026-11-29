@@ -57,4 +57,5 @@ export const key: Record<keyof typeof en, string> = {
   "key.shellReturn": "終了したシェルを再起動（エージェントは起動しない）",
   "key.navBack": "戻る",
   "key.navForward": "進む",
+  "key.quickOpen": "レーンのファイルをすばやく開く",
 };

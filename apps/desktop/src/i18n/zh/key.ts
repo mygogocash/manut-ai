@@ -57,4 +57,5 @@ export const key: Record<keyof typeof en, string> = {
   "key.shellReturn": "重新启动已结束的 shell（绝不启动智能体）",
   "key.navBack": "后退",
   "key.navForward": "前进",
+  "key.quickOpen": "快速打开分支文件",
 };

@@ -1,3 +1,5 @@
+import { useFiles } from "../code/fileStore";
+import { rankFiles } from "../code/fileRead";
 // The command palette (item 77a): the box ⌘K opens. A text field over a short list of where to go, what to do and what was
 // said before, in the look of the app's other popovers. `PaletteView` draws a given list so tests can draw any state;
 // `Palette` keeps the typing and the cursor and acts. Picking a row closes the palette, gives the focus back to where it
@@ -13,7 +15,7 @@ import { peopleOffered } from "../pages/PeoplePane";
 import { historyDays } from "../pages/HistoryPage";
 import { useJobList } from "../pages/RecentWork";
 import { openNewSessionMenu } from "../sessions/newMenu";
-import { closePalette, usePaletteOpen } from "./state";
+import { closePalette, usePaletteOpen, usePaletteMode } from "./state";
 import { useLeaving } from "../ui/leave";
 import { getWorkflows, useWorkflows } from "../workflows/runner";
 import { standingOf } from "../workflows/allow";
@@ -38,6 +40,8 @@ const optionId = (i: number) => `palette-opt-${i}`;
 
 export interface PaletteViewProps {
   query: string;
+  mode?: "commands" | "files";
+  status?: string;
   onQuery: (q: string) => void;
   groups: Group[];
   cursor: number;
@@ -61,7 +65,7 @@ export function PaletteView(p: PaletteViewProps) {
   // the person's keys, drawn again when they change one while the palette is open
   const keys = useKeys();
   const mac = isMacHere();
-  const searchKey = keyShown(keys, "search", mac);
+  const searchKey = keyShown(keys, p.mode === "files" ? "quick-open" : "search", mac);
   const total = flat(p.groups).length;
   // where the pointer was at its last move over the list (none yet: the first move only notes it)
   const pointer = useRef<{ x: number; y: number } | null>(null);
@@ -72,7 +76,7 @@ export function PaletteView(p: PaletteViewProps) {
       data-testid="palette-backdrop"
       {...(p.leaving ? { "data-leaving": "", inert: true, "aria-hidden": true } : {})}
     >
-      <div className="pal" role="dialog" aria-modal="true" aria-label={t("pal.title")} onKeyDown={p.onKeyDown} data-testid="palette">
+      <div className="pal" role="dialog" aria-modal="true" aria-label={t(p.mode === "files" ? "files.quickOpen" : "pal.title")} onKeyDown={p.onKeyDown} data-testid="palette">
         {/* The canvas's Search board: the magnifier, the field, and Esc to say how it closes. */}
         <div className="pal-s">
         <Icon name="search" />
@@ -84,8 +88,8 @@ export function PaletteView(p: PaletteViewProps) {
           aria-expanded="true"
           aria-controls={LIST_ID}
           aria-activedescendant={total ? optionId(p.cursor) : undefined}
-          aria-label={t("pal.title")}
-          placeholder={t("pal.ph")}
+          aria-label={t(p.mode === "files" ? "files.quickOpen" : "pal.title")}
+          placeholder={t(p.mode === "files" ? "files.openPh" : "pal.ph")}
           value={p.query}
           onChange={(e) => p.onQuery(e.target.value)}
           autoComplete="off"
@@ -96,7 +100,8 @@ export function PaletteView(p: PaletteViewProps) {
           Esc
         </span>
         </div>
-        <ul className="pal-list" id={LIST_ID} role="listbox" aria-label={t("pal.title")} data-testid="palette-list">
+        {p.status && <p className="pal-none" role="status" data-testid="palette-status">{p.status}</p>}
+        <ul className="pal-list" id={LIST_ID} role="listbox" aria-label={t(p.mode === "files" ? "files.quickOpen" : "pal.title")} data-testid="palette-list">
           {p.groups.map((g) => (
             <li key={g.key} role="presentation" className="pal-g" data-testid={`palette-group-${g.key}`}>
               {g.heading && <div className="pal-h">{t(g.heading as Key)}</div>}
@@ -164,9 +169,10 @@ export function PaletteView(p: PaletteViewProps) {
   );
 }
 
-function OpenPalette({ leaving }: { leaving: boolean }) {
+function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "files" }) {
   const s = useStore();
   const places = usePlaces();
+  const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
   const editor = useEditorChoice(getHost());
   const { jobs } = useJobList();
   const wf = useWorkflows();
@@ -177,6 +183,11 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
   useEffect(() => input.current?.focus(), []);
 
   const groups = useMemo(() => {
+    if (mode === "files") {
+      const place = places.laneFiles;
+      const paths = rankFiles(files.files?.paths ?? [], query, files.recent).slice(0, 100);
+      return [{ key: "files" as const, heading: "lane.pane.files" as const, icon: "code" as const, rows: paths.map((path) => ({ id: `file:${path}`, label: path, run: () => place?.open(path) })) }];
+    }
     const listed = selectSidebarBots(s);
     const lead = homeBot(s.bots, listed.map((b) => b.name));
     const leadBot = s.bots.find((b) => b.name === lead);
@@ -216,7 +227,7 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
       : [];
     return buildGroups(ctx, query, chats);
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, query, wf, wfOn]);
+  }, [s, places, editor, jobs, query, wf, wfOn, mode, files]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 
@@ -233,6 +244,8 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
 
   return (
     <PaletteView
+      mode={mode}
+      status={mode === "files" ? !places.laneFiles ? t("files.noLane") : files.failed ? t("files.unavailable") : files.reading ? t("files.loading") : files.files?.cut ? t("files.listCut") : undefined : undefined}
       query={query}
       onQuery={(q) => {
         setQuery(q);
@@ -269,5 +282,6 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
  *  stands, faster than it came (ui/leave.ts); opened again meanwhile, it starts afresh. */
 export function Palette() {
   const { drawn, leaving, opened } = useLeaving(usePaletteOpen());
-  return drawn ? <OpenPalette key={opened} leaving={leaving} /> : null;
+  const mode = usePaletteMode();
+  return drawn ? <OpenPalette key={`${opened}:${mode}`} leaving={leaving} mode={mode} /> : null;
 }

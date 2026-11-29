@@ -133,6 +133,7 @@ for (const width of [1280, 900]) {
     }
     await page.getByTestId("settings-nav-general").click();
     await expect(page.getByTestId("theme-seg")).toContainText("深色");
+    await expect(page.getByTestId("settings-page-general").getByText("快速打开分支文件", { exact: true })).toBeVisible();
     await expect(page.getByTestId("settings-nav-general")).toHaveText("通用");
   });
 }

@@ -7,7 +7,7 @@ import { doRows, goRows, type PaletteCtx, type Row } from "./registry";
 import type { IconName } from "../ui/icons";
 
 export interface Group {
-  key: "go" | "do" | "chats" | "history";
+  key: "go" | "do" | "chats" | "history" | "files";
   /** the heading's words; none for the lone History row */
   heading?: Key;
   rows: Row[];

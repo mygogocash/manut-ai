@@ -55,4 +55,5 @@ export const key = {
   "key.shellReturn": "Start an ended shell again (never an agent)",
   "key.navBack": "Go back",
   "key.navForward": "Go forward",
+  "key.quickOpen": "Quick open a lane file",
 };

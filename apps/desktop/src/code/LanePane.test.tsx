@@ -119,12 +119,12 @@ describe("which chats are a lane's", () => {
   });
 });
 
-describe("the pane's three chips", () => {
-  it("are Diff, Preview and Tests, in the group the canvas names What to look at", () => {
+describe("the pane's four chips", () => {
+  it("are Diff, Preview, Tests and Files, in the group the canvas names What to look at", () => {
     const out = html(props());
     expect(out).toContain('aria-label="What to look at"');
-    const chips = ["diff", "preview", "tests"].map((v) => byId(props(), `lane-chip-${v}`)[0]);
-    expect(chips.map((c) => (c.props.children as string))).toEqual(["Diff", "Preview", "Tests"]);
+    const chips = ["diff", "preview", "tests", "files"].map((v) => byId(props(), `lane-chip-${v}`)[0]);
+    expect(chips.map((c) => (c.props.children as string))).toEqual(["Diff", "Preview", "Tests", "Files"]);
     expect(out.indexOf("Diff")).toBeLessThan(out.indexOf("Preview"));
     expect(out.indexOf("Preview")).toBeLessThan(out.indexOf("Tests"));
   });
@@ -146,14 +146,15 @@ describe("the pane's three chips", () => {
   });
 
   it("press the one that is shown, Diff when nothing was picked", () => {
-    const pressed = (view: LanePaneProps["view"]) => ["diff", "preview", "tests"].filter((v) => byId(props({ view }), `lane-chip-${v}`)[0].props["aria-pressed"] === true);
+    const pressed = (view: LanePaneProps["view"]) => ["diff", "preview", "tests", "files"].filter((v) => byId(props({ view }), `lane-chip-${v}`)[0].props["aria-pressed"] === true);
     expect(pressed("diff")).toEqual(["diff"]);
     expect(pressed("preview")).toEqual(["preview"]);
     expect(pressed("tests")).toEqual(["tests"]);
+    expect(pressed("files")).toEqual(["files"]);
   });
 
   it("pick their view when pressed, and are buttons that submit nothing", () => {
-    for (const v of ["diff", "preview", "tests"] as const) {
+    for (const v of ["diff", "preview", "tests", "files"] as const) {
       const p = props();
       const chip = byId(p, `lane-chip-${v}`)[0];
       expect(chip.type).toBe("button");
@@ -469,7 +470,7 @@ describe("Preview", () => {
 
   it("has Start as its only button that runs anything: the rest are the chips and Add", () => {
     const buttons = drawn(LanePaneView(preview({ needs: [SHOP, STRIPE] }))).filter((e) => e.type === "button");
-    expect(buttons.map((b) => b.props["data-testid"])).toEqual(["lane-chip-diff", "lane-chip-preview", "lane-chip-tests", "lane-preview-start", "kit-sample-add", "kit-sample-add"]);
+    expect(buttons.map((b) => b.props["data-testid"])).toEqual(["lane-chip-diff", "lane-chip-preview", "lane-chip-tests", "lane-chip-files", "lane-preview-start", "kit-sample-add", "kit-sample-add"]);
     expect(ids(preview())).toContain("lane-preview");
   });
 

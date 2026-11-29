@@ -27,6 +27,7 @@ mod lane;
 mod lane_clean;
 mod lane_config;
 mod lane_diff;
+mod lane_files;
 mod lane_helper;
 mod lane_land;
 mod lane_remote;
@@ -1350,6 +1351,30 @@ async fn lane_review(worktree: String) -> Result<lane_diff::LaneReview, String> 
     tauri::async_runtime::spawn_blocking(move || lane_diff::review(&home, &worktree)).await.map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn lane_files(worktree: String) -> Result<lane_files::Files, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::list(&home, &worktree)).await.map_err(|_| "unread")?
+}
+
+#[tauri::command]
+async fn lane_file(worktree: String, path: String) -> Result<lane_files::FileView, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::read(&home, &worktree, &path)).await.map_err(|_| "unread")?
+}
+
+#[tauri::command]
+async fn lane_find_files(worktree: String, query: String) -> Result<lane_files::Search, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::search(&home, &worktree, &query)).await.map_err(|_| "unread")?
+}
+
+#[tauri::command]
+async fn lane_file_editor(worktree: String, path: String, editor: String, row: Option<u32>) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::open_editor(&home, &worktree, &path, &editor, row)).await.map_err(|_| "unread")?
+}
+
 /// How many commits the lane's branch is ahead of and behind its remote, for the line on its row (lane_remote.rs, item 146). Only
 /// reads what git holds, fetches nothing, and answers a short code for a folder the app did not make.
 #[tauri::command]
@@ -2092,6 +2117,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         review_withdraw,
         session_main_moved,
         lane_diff,
+        lane_files,
+        lane_file,
+        lane_find_files,
+        lane_file_editor,
         lane_review,
         lane_remote,
         chat_close_all,

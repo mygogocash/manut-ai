@@ -160,6 +160,13 @@ word and styled-text links were left out. Its link parser is VS Code's (`termina
 MIT, Copyright (c) 2015 - present Microsoft Corporation, which stays in those files' headers); the licences are in
 `apps/desktop/THIRD_PARTY_NOTICES.md`. Later items name what they lift here too; the study lists the candidates, among them
 VS Code's fuzzy scorer as Paradev ported it, which keeps Microsoft's MIT notice beside Paradev's.
+Item 149 lifts `packages/workspace-fs/src/fuzzy-scorer.ts` whole from Paradev at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` as `apps/desktop/src/code/fuzzy-scorer.ts`, with both notices at its top.
+MIT, Copyright (c) 2025-2026 Superset Inc.; the scorer is MIT, Copyright (c) Microsoft Corporation.
+Its fuzzy and non-fuzzy scoring cases are ported from VS Code's `src/vs/base/test/common/fuzzyScorer.test.ts` to vitest;
+additional tests cover query normalization, file ranking and recent opens. Both full MIT notices are reproduced in
+`apps/desktop/THIRD_PARTY_NOTICES.md`. Paradev has no separate `fuzzy-scorer.test.ts` at that commit.
+
 Item 146 (review in the pane beside a lane) took one more thing from it, a form: its line that names where a comment on selected
 lines is, `<path>:L<start>-L<end>` with a few words for deleted lines and for a range across deletions and additions
 (`formatAgentPromptWithFileContext`, `apps/desktop/src/renderer/hooks/host-service/useSendToTerminalAgent/useSendToTerminalAgent.ts`),
