@@ -43,7 +43,7 @@
 
 import { OWNER_SESSION } from "./people";
 import { shopSessionWorks } from "./people-store";
-import { decideRemoval, openRemoval, removalKey, removalPermission } from "./chat-removal";
+import { chatRemoval } from "./removal-approval";
 import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
@@ -231,7 +231,7 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
         const current = readThreads(storage.kv, tenant).find(one => one.id === thread);
         if (!current) return { status: 404, body: { error: "thread_not_found" } };
         if (current.title !== body.title) return { status: 409, body: { error: "thread_changed" } };
-        return openRemoval(storage.kv, body.owner as string, { action: "chat.thread.remove", tenant,
+        return chatRemoval.open(storage.kv, body.owner as string, { tenant,
           shopName: body.shopName as string, threadId: thread, title: current.title }, Date.now());
       });
       break;
@@ -239,7 +239,7 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
     case "/chat/removal/decision": {
       if (typeof body.approval !== "string" || typeof body.owner !== "string" || typeof body.approve !== "boolean" ||
           !Number.isSafeInteger(body.seenRevision)) return json({ error: "invalid_request" }, 400);
-      answer = removalAction(() => decideRemoval(storage.kv, tenant, body.owner as string,
+      answer = removalAction(() => chatRemoval.decide(storage.kv, tenant, body.owner as string,
         body.approval as string, body.seenRevision as number, body.approve as boolean, Date.now()));
       break;
     }
@@ -341,13 +341,13 @@ function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exch
 /// holds at most MAX_THREAD_MESSAGES keys, so one transaction takes it whole.
 function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, approval: string, actor: AuditActor | undefined): { status: number; body: unknown } {
   const now = Date.now();
-  const permission = removalPermission(kv, tenant, owner, id, approval, now);
+  const permission = chatRemoval.permission(kv, tenant, owner, id, approval, now);
   if (!permission.ok) return permission.answer;
   const threads = readThreads(kv, tenant);
   if (!threads.some((one) => one.id === id)) return { status: 404, body: { error: "thread_not_found" } };
   const title = threads.find(one => one.id === id)!.title;
-  if ((permission.stored.record.request.detail as { title: string }).title !== title) return { status: 409, body: { error: "thread_changed" } };
-  kv.put(removalKey(tenant, approval), { ...permission.stored, consumedAt: now });
+  if (permission.detail.title !== title) return { status: 409, body: { error: "thread_changed" } };
+  kv.put(chatRemoval.key(tenant, approval), chatRemoval.consumed(permission.stored, now));
   const doomed = [...kv.list({ prefix: keys.thread(tenant, id) })].map(([key]) => key);
   for (const key of doomed) kv.delete(key);
   const rest = threads.filter((one) => one.id !== id);

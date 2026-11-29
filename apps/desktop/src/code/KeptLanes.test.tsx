@@ -40,6 +40,25 @@ const press = (p: KeptLanesProps, id: string) => (byId(p, id)[0].props.onClick a
 afterEach(() => setLang("en"));
 
 describe("Kit's folders kept", () => {
+  it("fits Removed on the Board, with a quiet empty line and the same removal ask", () => {
+    expect(html(props({ board: true, rows: [] }))).toContain("No lanes here.");
+    const p = props({ board: true });
+    expect(html(p)).not.toContain("Kit&#x27;s folders kept");
+    expect(html(p)).toContain("kit/promptpay-qr");
+    press(p, "kept-remove");
+    expect(p.onRemove).toHaveBeenCalledWith(kept());
+    expect(p.onConfirm).not.toHaveBeenCalled();
+    expect(p.onMake).not.toHaveBeenCalled();
+  });
+
+  it("keeps Removed's empty line beside a cleanup notice or warning", () => {
+    const notice = html(props({ board: true, rows: [], notice: "One clean folder removed." }));
+    expect(notice).toContain("One clean folder removed.");
+    expect(notice).toContain("No lanes here.");
+    const warning = html(props({ board: true, rows: [], cannot: "config" }));
+    expect(warning).toContain('data-testid="kept-cannot"');
+    expect(warning).toContain("No lanes here.");
+  });
   it("draws nothing while no folder is kept", () => {
     expect(KeptLanesView(props({ rows: [] }))).toBeNull();
   });
