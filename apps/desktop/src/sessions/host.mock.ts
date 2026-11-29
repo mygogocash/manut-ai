@@ -63,6 +63,10 @@ export interface MockCall {
     | "lane.land"
     | "lane.takeBack"
     | "lane.remove"
+    | "lane.file.save"
+    | "lane.file.create"
+    | "lane.file.rename"
+    | "lane.file.remove"
     | "lane.root"
     | "lane.release"
     | "lane.clean"
@@ -112,6 +116,8 @@ export interface MockCall {
   name?: string;
   size?: number;
   path?: string;
+  /** lane.file.rename: the relative destination, never file contents. */
+  to?: string;
   keep?: string[];
   /** lane.helper: the lead lane's folder a helper lane was made from, and its job (item 102f) */
   lead?: string;
@@ -1261,7 +1267,54 @@ export class MockHost implements SessionHost, BuddyHost {
   async laneFiles(worktree: string) { return readFiles(this.stagedFolder(worktree)?.files); }
   async laneFile(worktree: string, path: string) {
     if (!relativeFile(path)) throw new Error("path_refused");
-    return readFile(this.stagedFolder(worktree)?.contents?.[path]);
+    const raw = this.stagedFolder(worktree)?.contents?.[path];
+    const file = readFile(raw);
+    if (!file.cut && (file.kind === "text" || file.kind === "markdown") && (raw as { content?: unknown })?.content === file.content && new TextEncoder().encode(file.content).length <= 256 * 1024) {
+      file.hash = await mockFileHash(file.content);
+    }
+    return file;
+  }
+  async laneFileSave(worktree: string, path: string, content: string, hash: string) {
+    if (new TextEncoder().encode(content).length > 256 * 1024) throw new Error("too_large");
+    const file = await this.laneFile(worktree, path);
+    const current = file.hash ?? await mockFileHash(file.content);
+    if (current !== hash) return { status: "conflict" as const, hash: current };
+    if (!file.hash) throw new Error("not_editable");
+    const next = await mockFileHash(content);
+    this.stagedFolder(worktree)!.contents![path] = { ...file, content, hash: next };
+    this.log({ op: "lane.file.save", cwd: worktree, path, size: new TextEncoder().encode(content).length });
+    return { status: "saved" as const, hash: next };
+  }
+  async laneFileCreate(worktree: string, path: string) {
+    if (!relativeFile(path)) throw new Error("path_refused");
+    const staged = this.stagedFolder(worktree);
+    if (!staged) throw new Error("not_a_lane");
+    if (staged.contents?.[path]) throw new Error("already_exists");
+    staged.contents ??= {};
+    staged.contents[path] = { path, kind: /\.(md|markdown)$/i.test(path) ? "markdown" : "text", content: "", cut: false, tracked: false };
+    const files = readFiles(staged.files);
+    staged.files = { paths: [...(files?.paths ?? []), path].sort(), cut: files?.cut ?? false };
+    this.log({ op: "lane.file.create", cwd: worktree, path });
+  }
+  async laneFileRename(worktree: string, path: string, to: string) {
+    if (!relativeFile(to)) throw new Error("path_refused");
+    const file = await this.laneFile(worktree, path);
+    const staged = this.stagedFolder(worktree)!;
+    if (staged.contents?.[to]) throw new Error("already_exists");
+    staged.contents![to] = { ...file, path: to, tracked: false, kind: file.kind === "text" || file.kind === "markdown" ? /\.(md|markdown)$/i.test(to) ? "markdown" : "text" : file.kind };
+    delete staged.contents![path];
+    const files = readFiles(staged.files);
+    staged.files = { paths: [...(files?.paths ?? []).filter((p) => p !== path), to].sort(), cut: files?.cut ?? false };
+    this.log({ op: "lane.file.rename", cwd: worktree, path, to });
+  }
+  async laneFileRemove(worktree: string, path: string, untracked: boolean) {
+    const file = await this.laneFile(worktree, path);
+    if (!file.tracked && !untracked) throw new Error("untracked");
+    const staged = this.stagedFolder(worktree)!;
+    delete staged.contents![path];
+    const files = readFiles(staged.files);
+    staged.files = { paths: (files?.paths ?? []).filter((p) => p !== path), cut: files?.cut ?? false };
+    this.log({ op: "lane.file.remove", cwd: worktree, path });
   }
   async laneFindFiles(worktree: string, query: string) { return readSearch(this.stagedFolder(worktree)?.search?.[query] ?? { hits: [], cut: false }); }
   async laneFileEditor(worktree: string, path: string, editor: string, row?: number) {
@@ -2319,3 +2372,9 @@ const MOCK_IMPORT: Partial<Record<ImportApp, ImportProfile[]>> = {
   ],
 };
 
+
+// The browser's stand-in uses the same SHA-256 contract, without logging file contents or keeping them in storage.
+async function mockFileHash(text: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}

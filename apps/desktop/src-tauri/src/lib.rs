@@ -1425,6 +1425,30 @@ async fn lane_file(worktree: String, path: String) -> Result<lane_files::FileVie
 }
 
 #[tauri::command]
+async fn lane_file_save(worktree: String, path: String, content: String, hash: String) -> Result<lane_files::write::Saved, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::save(&home, &worktree, &path, &content, &hash)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
+async fn lane_file_create(worktree: String, path: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::create(&home, &worktree, &path)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
+async fn lane_file_rename(worktree: String, path: String, to: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::rename(&home, &worktree, &path, &to)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
+async fn lane_file_remove(worktree: String, path: String, untracked: bool) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::write::remove(&home, &worktree, &path, untracked)).await.map_err(|_| "unwritten")?
+}
+
+#[tauri::command]
 async fn lane_find_files(worktree: String, query: String) -> Result<lane_files::Search, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || lane_files::search(&home, &worktree, &query)).await.map_err(|_| "unread")?
@@ -2189,6 +2213,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_diff,
         lane_files,
         lane_file,
+        lane_file_save,
+        lane_file_create,
+        lane_file_rename,
+        lane_file_remove,
         lane_find_files,
         lane_file_editor,
         lane_review,

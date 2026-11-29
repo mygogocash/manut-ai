@@ -4,3 +4,7 @@ packages:
 allowBuilds:
   esbuild: true
   workerd: true
+minimumReleaseAgeExclude:
+  - "@codemirror/lang-markdown@6.5.3"
+patchedDependencies:
+  mdast-util-gfm-autolink-literal@2.1.2: patches/mdast-util-gfm-autolink-literal@2.1.2.patch

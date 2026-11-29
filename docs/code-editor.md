@@ -3212,3 +3212,87 @@ the folders never offered, and that nothing under the home changes); `offer.test
 `broughtOver.test.ts` and `historyLanes.test.tsx` hold the rules, the dialog and History's rows; `e2e/import-past.spec.ts`
 walks the offer, the confirmation, the result in History and on the Code page, a second run and Not now on the mock host,
 with pictures in light and dark (`MANUT_SHOTS`).
+
+## Edit files inside a lane (item 165)
+
+Files keeps item 149's preview until **Edit** is pressed. CodeMirror 6 then edits one file with line numbers,
+syntax highlighting for JS/TS (including JSX/TSX), JSON, HTML, CSS, Markdown, Python and Rust, undo/redo and
+Command+S / Ctrl+S. Other extensions edit as plain text. Only complete, unmasked UTF-8 text up to **256 KiB** is
+editable. A cut, binary or masked file stays a preview and can be opened in the person's external editor. File
+contents and drafts live in memory only, separately by lane and path. Switching files or panes keeps an open draft;
+closing a dirty editor asks before discarding it. Quitting the app does not persist drafts. There is no auto save.
+
+**Save** calls `lane_file_save` with the lane folder, a relative path, the draft and the SHA-256 hash of the opened
+bytes. The shell reuses `lane_files.rs`'s ownership, config and path checks: the lane is one this app made, both the
+named file and its resolved target are inside that lane, and neither is git metadata or ignored. The ignore check
+uses `check-ignore --no-index` so even a tracked file that became ignored cannot be written. No page-supplied absolute
+file path is accepted. The cap counts UTF-8 bytes, not JavaScript characters.
+
+The shell compares the current bytes to the opened hash. A mismatch writes nothing and returns only a conflict hash.
+The banner has three explicit answers:
+
+- **Keep editing** keeps the draft and the originally opened hash. A later Save checks that version again.
+- **Load from disk** replaces the draft with a fresh bounded, masked read and its hash. A failed read preserves the draft.
+- **Overwrite** saves the draft against the version the banner checked. If disk changed again, the banner remains and
+  asks again. No unconditional force flag and no automatic merge exist.
+
+On Unix the write opens each canonical parent with `openat` and `O_NOFOLLOW`, creates a random temporary file in the
+same folder with `O_EXCL` and mode 0600, writes and syncs the whole draft, rechecks the path and hash, then atomically
+renames it into place. Ordinary read/write/execute permissions are retained; setuid/setgid bits are not copied.
+Failed/abandoned attempts remove their temporary entry. This app serializes its own mutations. Another process's final
+write and this rename cannot be a single filesystem transaction: a process writing in the short interval after the
+last hash check can still race. There is no claim of cross-process locking. Non-Unix writes fail closed until an
+equivalent handle-based implementation is available.
+
+**New file** asks for a relative filename (its parent must exist) and creates an empty file. **Rename** changes the
+basename in its current folder. **Move** asks for a full lane-relative destination. Existing destinations are never
+replaced, including if created after the question opened. **Delete** names the file and asks first; if git does not
+track it, the question says it cannot be brought back. A file becoming untracked during the question requires the
+warning to be acknowledged again. Only files are removed, never folders. Rename and Delete refuse a final symbolic
+link rather than silently acting on its target. These are the person's own local things (decision 175): they do not
+make an approval-core request, stage changes, commit, run a shell command, publish or touch the developer's checkout.
+
+While the lane's agent has a turn in progress, the editor says it may be changing files. Saving remains available and
+keeps the same hash check. All new `files.*` words are English first in the four area dictionaries.
+
+`lane_file_write.rs` tests path refusals as a table, tracked-but-ignored files, changed hashes (including a second
+Overwrite conflict), byte caps, masked/partial/binary refusal, inode replacement with an old descriptor still seeing
+the original bytes, preserved permissions, temporary cleanup, exclusive destinations, rename/move/delete and swapped
+links/parents. `scripts/check-file-editor-mutations.py` deliberately bypasses both hash guards as one contract, then
+the write-only ignore guard, and requires each mutated regression to fail before restoring and rerunning the source.
+Desktop tests walk Save and each banner answer, Delete/Cancel, failure recovery and the saved-preview cache.
+`e2e/file-editor.spec.ts` covers the real CodeMirror surface and local operations against the stand-in shell; helpers
+do not run it, CI does after the lead commits.
+
+`bundleCompatibility.test.ts` builds the desktop in memory and scans **every emitted JavaScript chunk**, including
+lazy editor chunks, for `(?<=` and `(?<!`. Either fails the test. CodeMirror's exact package versions are in the
+lockfile and credited in `CREDITS.md`. The first scan also found existing application regexes and Markdown's
+`mdast-util-gfm-autolink-literal` 2.1.2: the former use equivalent non-lookbehind expressions and the latter has a
+pnpm patch moving the same prefix tests into matcher callbacks. Markdown and security-boundary regressions remain
+covered. This syntax check does not replace a release smoke test on an actual macOS 11 machine.
+
+To repeat the desktop checks from the repository root (two workers avoid this Mac's known parallel i18n scan timeout):
+
+```sh
+UPDATE_I18N_SNAPSHOT=1 pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run --maxWorkers=2 \
+  src/code/fileEdit.test.ts src/code/FileEditor.test.tsx src/code/CodeMirrorFile.test.ts \
+  src/code/LaneFiles.test.tsx src/code/LanePane.test.tsx src/code/fileRead.test.ts \
+  src/code/fileStore.test.ts src/code/fuzzy-scorer.test.ts src/code/command.test.ts \
+  src/code/command.hostile.test.ts src/code/bundleCompatibility.test.ts \
+  src/sessions/laneFilesHost.test.ts src/sessions/laneFileWrites.test.ts \
+  src/runtime/skillBundle.test.ts src/chat/parts/markdownCompatibility.test.tsx \
+  src/lib/notify.test.ts src/lib/notify.ask.test.ts src/lib/notify.outside.test.ts \
+  src/lib/notify.device.test.ts src/i18n/i18n.test.ts src/i18n/areas.test.ts \
+  src/i18n/literals.test.ts src/i18n/oneModule.test.ts
+pnpm --config.verify-deps-before-run=false typecheck
+python3 apps/desktop/scripts/check-file-editor-mutations.py
+```
+
+From `apps/desktop/src-tauri`, run the affected shell tests, using the same target directory as the mutation checker:
+
+```sh
+CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" CARGO_BUILD_JOBS=2 cargo test --locked --lib lane_files:: -- --test-threads=1
+```
+
+The helper's broader Rust gate is `cargo test --locked -- --test-threads=2` with those same environment variables.
+The Playwright spec is left for CI after the lead commits; no local browser or app window is needed for the commands above.

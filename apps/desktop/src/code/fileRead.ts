@@ -5,12 +5,17 @@ import { compareItemsByFuzzyScore, prepareQuery, scoreItemFuzzy, type FuzzyScore
 export interface LaneFiles { paths: string[]; cut: boolean }
 export interface FileHit { path: string; row: number; text: string }
 export interface FileSearch { hits: FileHit[]; cut: boolean }
-export interface FileView { path: string; kind: "text" | "markdown" | "image" | "binary"; content: string; cut: boolean }
+export interface FileView { path: string; kind: "text" | "markdown" | "image" | "binary"; content: string; cut: boolean; hash?: string; tracked?: boolean }
+export interface FileSaved { status: "saved" | "conflict"; hash: string }
 export interface FilesHost {
   laneFiles?(worktree: string): Promise<LaneFiles | null>;
   laneFile?(worktree: string, path: string): Promise<FileView>;
   laneFindFiles?(worktree: string, query: string): Promise<FileSearch>;
   laneFileEditor?(worktree: string, path: string, editor: string, row?: number): Promise<void>;
+  laneFileSave?(worktree: string, path: string, content: string, hash: string): Promise<FileSaved>;
+  laneFileCreate?(worktree: string, path: string): Promise<void>;
+  laneFileRename?(worktree: string, path: string, to: string): Promise<void>;
+  laneFileRemove?(worktree: string, path: string, untracked: boolean): Promise<void>;
 }
 export const relativeFile = (path: string): boolean => !!path && path.length <= 4096 && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && !path.startsWith("~") && path.split("/").every((s) => !!s && s !== "." && s !== ".." && s.toLowerCase() !== ".git") && maskSecrets(path) === path;
 const object = (v: unknown): Record<string, unknown> => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -24,7 +29,17 @@ export function readFile(raw: unknown): FileView {
   if (typeof o.path !== "string" || !relativeFile(o.path) || !["text", "markdown", "image", "binary"].includes(String(o.kind)) || typeof o.content !== "string" || typeof o.cut !== "boolean") throw new Error("unread");
   const kind = o.kind as FileView["kind"];
   if (kind === "image" && (!/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(o.content) || o.content.length > 2_800_000)) throw new Error("unread");
-  return { path: o.path, kind, content: kind === "binary" ? "" : kind === "image" ? o.content : maskSecrets(o.content).slice(0, 256 * 1024), cut: o.cut || (kind !== "image" && o.content.length > 256 * 1024) };
+  const content = kind === "binary" ? "" : kind === "image" ? o.content : maskSecrets(o.content).slice(0, 256 * 1024);
+  const cut = o.cut || (kind !== "image" && o.content.length > 256 * 1024);
+  return { path: o.path, kind, content, cut,
+    ...(typeof o.tracked === "boolean" ? { tracked: o.tracked } : {}),
+    ...(!cut && (kind === "text" || kind === "markdown") && content === o.content && typeof o.hash === "string" && /^[a-f0-9]{64}$/.test(o.hash) ? { hash: o.hash } : {}),
+  };
+}
+export function readSaved(raw: unknown): FileSaved {
+  const o = object(raw);
+  if ((o.status !== "saved" && o.status !== "conflict") || typeof o.hash !== "string" || !/^[a-f0-9]{64}$/.test(o.hash)) throw new Error("unwritten");
+  return { status: o.status, hash: o.hash };
 }
 export function readSearch(raw: unknown): FileSearch {
   const o = object(raw);

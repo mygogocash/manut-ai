@@ -237,3 +237,18 @@ reach the Mac's own speech recognition and the microphone for voice in the chat 
 `docs/voice.md`); and `tauri-plugin-global-shortcut` 2.4.1 with `global-hotkey` 0.8.0 (Tauri's own, Apache-2.0 OR MIT),
 on the Mac only, which registers the snapshot key a person turns on in Settings › Computer
 (`apps/desktop/src-tauri/src/computer/snap.rs`, `docs/computer-use.md`, item 104).
+
+Item 165 uses [CodeMirror 6](https://codemirror.net/) (MIT, Copyright (C) 2018-2021 by Marijn Haverbeke and others)
+for the lane's built-in editor. Versions read individually with `npm view <name> version` and pinned exactly:
+`@codemirror/state` 6.7.6, `@codemirror/view` 6.44.2, `@codemirror/commands` 6.11.2,
+`@codemirror/language` 6.13.1, `@codemirror/lang-javascript` 6.2.5, `@codemirror/lang-json` 6.0.2,
+`@codemirror/lang-html` 6.4.12, `@codemirror/lang-css` 6.3.1, `@codemirror/lang-markdown` 6.5.3,
+`@codemirror/lang-python` 6.2.1 and `@codemirror/lang-rust` 6.0.2. State, commands, view, highlighting and the named
+language parsers are imported separately; no all-in-one editor, worker or theme package is added. The editor adapter
+reuses item 149's Files modules. No upstream application editor file was copied.
+
+The whole-bundle macOS 11 compatibility test also found lookbehind in the existing
+[`mdast-util-gfm-autolink-literal`](https://github.com/syntax-tree/mdast-util-gfm-autolink-literal) 2.1.2 (MIT,
+Copyright (c) Titus Wormer). `patches/mdast-util-gfm-autolink-literal@2.1.2.patch` keeps its preceding-text rules in
+callbacks rather than lookbehind expressions. The full notices for these libraries are in the desktop's
+`THIRD_PARTY_NOTICES.md`.
