@@ -26,6 +26,7 @@ import { createPortHintReader, portHints } from "../running/portHints";
 import type { PortRow } from "../running/portTypes";
 import { pathKey } from "../sessions/folders";
 import { changes } from "../lib/changes";
+import { observeLaneScripts, requestLaneScripts } from "./laneScripts";
 
 export interface PreviewRecord {
   /** The lane's own folder it reads and runs in. */
@@ -99,6 +100,7 @@ export async function readPreview(key: string, dir: string): Promise<PreviewProj
   try {
     const project = await host().read(dir);
     if (records.get(key)?.dir !== dir) return null;
+    if (project.laneScripts) observeLaneScripts(project.laneScripts.worktree ?? dir, project.laneScripts);
     patch(key, { reading: false, project, plan: planOf(project), readWhy: null });
     return project;
   } catch (e) {
@@ -113,9 +115,15 @@ export async function readPreview(key: string, dir: string): Promise<PreviewProj
  *  Kit's changes read, and the secrets the folder's `.env.example` names, each on its sample (`previewSecrets`). */
 export async function startPreview(key: string, dir: string, needs: readonly Need[]): Promise<void> {
   if (isLive(runOf(key))) return;
+  const shown = records.get(key)?.plan;
   const project = await readPreview(key, dir);
   const plan = records.get(key)?.plan;
-  if (!project || !plan || "none" in plan || project.packageJson === null || isLive(runOf(key))) return;
+  if (!project || !plan || "none" in plan || (!plan.scriptHash && project.packageJson === null) || isLive(runOf(key))) return;
+  if (plan.scriptHash && plan.scriptWorktree) {
+    if (shown && (!("scriptHash" in shown) || shown.scriptHash !== plan.scriptHash)) return;
+    if (!host().startScripts || !(await requestLaneScripts(plan.scriptWorktree, "run", plan.scriptHash))) return;
+    if (records.get(key)?.project !== project || isLive(runOf(key))) return;
+  }
   const token = ++tokens;
   const since = clock.now();
   const wait = host().startWait;
@@ -137,7 +145,7 @@ export async function startPreview(key: string, dir: string, needs: readonly Nee
     if (ev.event === "lines") readHint(ev.lines.join("\n") + "\n");
   };
   try {
-    const id = await host().start(dir, plan.argv, project.packageJson, env, onEvent);
+    const id = plan.scriptHash ? await host().startScripts!(dir, plan.scriptHash, env, onEvent) : await host().start(dir, plan.argv, project.packageJson!, env, onEvent);
     if (!current(key, token)) {
       // its session closed, or the lane was forgotten, while the shell started it: it stops at once, so nothing runs unseen
       void host().stop(id).catch(() => undefined);

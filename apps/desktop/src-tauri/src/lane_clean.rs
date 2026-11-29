@@ -197,6 +197,7 @@ pub(crate) fn sweep(home: &Path, git: &Git, cwd: &Path, repo: &Path, mine: Vec<l
         match lane::release(home, &rec.worktree, false) {
             Ok(r) if r.removed => out.removed.push(rec.branch.clone()),
             Ok(r) => keep(&mut out, r.kept.as_deref().unwrap_or("unread")),
+            Err(e) if e == "lane_scripts_needed" || e == "lane_scripts_running" => keep(&mut out, "scripts"),
             Err(_) => keep(&mut out, "unread"),
         }
     }
@@ -422,6 +423,27 @@ mod tests {
         let out = merged(&home, &d, &[], &Tasks::default()).unwrap();
         assert_eq!((out.cannot.as_deref(), out.removed.len()), (Some("no_remote"), 0));
         assert!(Path::new(&made.worktree).join(".git").exists());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_merged_lane_with_an_unanswered_teardown_is_kept_for_its_card_and_goes_once_it_was_answered() {
+        let Some((home, d)) = repo("clean-scripts") else { return };
+        with_origin(&home, &d);
+        let (made, tip) = lane(&home, &d, "t", true);
+        // the project's own file, read from the developer's folder: the clean-up never runs it, and never removes past its question
+        fs::create_dir_all(d.join(".manut")).unwrap();
+        fs::write(d.join(".manut/lane.json"), r#"{"teardown":["true"]}"#).unwrap();
+        let out = run(&home, &d, Source::Github, &|_| Some(said(&tip)));
+        assert_eq!(out.kept.iter().find(|k| k.branch == "kit/t").map(|k| k.why.as_str()), Some("scripts"), "{out:?}");
+        assert!(out.removed.is_empty(), "{out:?}");
+        assert!(Path::new(&made.worktree).exists());
+        // the person's answer (Skip here) is the receipt the next removal spends
+        let digest = crate::lane_scripts::read(&home, &made.worktree).unwrap().teardown.unwrap().hash;
+        crate::lane_scripts::skip(&home, &made.worktree, &digest).unwrap();
+        let out = run(&home, &d, Source::Github, &|_| Some(said(&tip)));
+        assert_eq!(out.removed, vec!["kit/t".to_string()], "{out:?}");
+        assert!(!Path::new(&made.worktree).exists());
         let _ = fs::remove_dir_all(home);
     }
 

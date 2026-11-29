@@ -12,6 +12,7 @@ import { listText, t, type Key } from "../i18n";
 import { previewDisplayRun, type PreviewRecord } from "./previewStore";
 import { FRAME_SANDBOX, framePlan, type FrameHere, type NoFrame } from "./previewFrame";
 import { isLive, lastLines, NONE_WORDS, whyWords } from "./previewRun";
+import { maskSecrets, revealHidden } from "../lib/secrets";
 
 export interface LanePreviewProps {
   /** The lane's own folder, or null when the session works in the developer's own folder (no Start there). */
@@ -64,7 +65,7 @@ function PageFrame({ src, reloads }: { src: string; reloads: number }) {
 const Command = ({ label, script }: { label: string; script?: { name: string; text: string } }) => (
   <>
     <div className="mut mono lp-cmd" data-testid="lane-preview-command">
-      $ {label}
+      $ {revealHidden(maskSecrets(label))}
     </div>
     {script && (
       <p className="mut" data-testid="lane-preview-script">

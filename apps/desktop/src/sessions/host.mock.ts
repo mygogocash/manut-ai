@@ -1179,6 +1179,8 @@ export class MockHost implements SessionHost, BuddyHost {
     const unpushed = this.g.__manutLaneUnpushed?.[worktree] ?? 0;
     if (changed > 0) return { removed: false, kept: "changes", changed, unpushed: null };
     if (unpushed > 0) return { removed: false, kept: "unpushed", changed: 0, unpushed };
+    const { requestLaneScripts } = await import("../code/laneScripts");
+    await requestLaneScripts(worktree, "teardown");
     this.g.__manutLanes = (this.g.__manutLanes ?? []).filter((l) => l !== lane);
     this.log({ op: "lane.release", path: worktree });
     return { removed: true, kept: null, changed: null, unpushed: null };
@@ -1213,6 +1215,8 @@ export class MockHost implements SessionHost, BuddyHost {
     const changed = this.g.__manutLaneChanged?.[worktree] ?? 0;
     const ahead = ask.branch ? (this.g.__manutLaneAhead?.[worktree] ?? 0) : null;
     if ((changed > 0 && changed !== ask.changed) || (ask.branch && ahead !== ask.ahead && ahead !== 0)) return { removed: false, deleted: false, changed, ahead, error: null };
+    const { requestLaneScripts } = await import("../code/laneScripts");
+    await requestLaneScripts(worktree, "teardown");
     this.g.__manutLanes = lanes.filter((l) => l !== lane);
     if (this.g.__manutBranches) delete this.g.__manutBranches[worktree];
     if (ask.branch) this.g.__manutMockTaken = (this.g.__manutMockTaken ?? []).filter((b) => b !== lane.branch);

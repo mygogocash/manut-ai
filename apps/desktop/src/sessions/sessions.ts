@@ -51,6 +51,7 @@ import { forgetLane, keptLanesChanged, noteLaneEvent } from "../code/laneStore";
 import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { forgetPreview } from "../code/previewStore";
+import { requestLaneScripts, withdrawLaneSetup } from "../code/laneScripts";
 import { continuesItself, type SavedSession } from "../app/resume";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { ASK_MODE, modesOf, steersOf } from "./controls";
@@ -413,7 +414,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         said.push(tr("lane.note.install"));
         store().dispatch({ type: "system.note", bot: key, text: said.join(" "), now: Date.now() });
       }
-      return true;
+      await requestLaneScripts(made.worktree, "setup");
+      return !!rec(id);
     } catch (e) {
       /* no folder of its own. A folder the person chose that cannot be used now is said: the lane then works in the session's
          folder, not where they asked, and nothing is made anywhere else. */
@@ -1431,6 +1433,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       return { ok: false, why: tr("helpers.run.why.folder", { why: errText(e) }) };
     }
     const lane = { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree };
+    await requestLaneScripts(made.worktree, "setup");
     if (!rec(p.lead)) {
       // the lead was closed while the folder was made: nothing is in it yet, so it goes as a close takes it
       void letLaneGo(lane, lead.cwd);
@@ -2330,6 +2333,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  kept row says what it was. */
   const close = (id: string) => {
     const r = rec(id) ?? heldRecs.get(id);
+    if (r?.lane?.worktree) withdrawLaneSetup(r.lane.worktree);
     heldRecs.delete(id);
     picked.delete(id);
     histOf.get(id)?.stop();
