@@ -1473,20 +1473,27 @@ was read for compatibility; its automatic execution and overrides are deliberate
   allowing a replacement replaces the previous digest. JSON whitespace and changes to another list do not change the
   list allowed. Kit's dial never answers this card. Not now runs nothing and starts the lane as before. Matching allowed
   setup runs without another question. A failure stops the sequence and is shown; the lane still starts. Setup has a
-  ten-minute limit so an unattended install cannot hold the lane indefinitely.
+  ten-minute limit so an unattended install cannot hold the lane indefinitely. A workflow's lane that the clock starts
+  (item 114) asks the same card and waits for it, as a run waits at any ask (item 77b): nothing runs for it without Allow
+  or that exact list allowed before.
 - **Its terminal.** Setup and teardown run through the existing PTY session manager, in the lane's working folder, using
   `/bin/sh` without login or interactive startup files. Commands are passed as positional arguments to a fixed sequential
   wrapper; no command text is interpolated into the wrapper. The next command runs only after the previous exits zero.
   The card keeps the result and the terminal's last 64 KiB of output, masked, after completion. Closing a waiting setup
   card with Not now, or closing its lane, starts no command. An executing list holds the same lane lock as removal and
-  landing, so its folder cannot disappear while it runs.
+  landing, so its folder cannot disappear while it runs. A removal asks before it takes any lock, and while a list runs
+  it answers at once that the folder cannot go yet (`lane_scripts_running`) rather than waiting behind the lock, which
+  would hold the one lock every new lane needs: a deleted chat's folder stays among the kept ones, and a merged-lane
+  clean-up keeps it with the reason `scripts`.
 - **Teardown.** Every removal path passes the shell's guard, including a deleted chat and merged-lane clean-up. After
   the existing checks for lost files pass, an unanswered teardown keeps the folder while its card is shown. Allow runs
   the exact list; an existing allowance does the same without another question. Skip and remove the folder runs no
   teardown. Completion or Skip gives that lane one removal receipt for the current digest; a changed list needs another
   answer. The whole teardown has two minutes, including terminal shutdown. A nonzero exit, inability to start or timeout
   is shown and removal continues through its existing checks. Commands cannot remove extra files by widening that
-  removal approval. Results stay visible after the lane closes.
+  removal approval. Results stay visible after the lane closes. The merged-lane clean-up (Settings › Worktrees) keeps a
+  folder whose teardown nobody has answered, with the reason `scripts`, and the page then asks the card for each such lane
+  in turn; a lane whose commands still run, or whose answer did not settle, stays kept for them.
 - **Run.** A nonempty `run` replaces the preview command. Preview shows the whole masked list before its existing Start.
   Start uses the same exact-list card and allowance, independently of setup and teardown. A list changed since it was
   shown is shown again without starting it. The preview uses its existing process group, sample-secret environment,

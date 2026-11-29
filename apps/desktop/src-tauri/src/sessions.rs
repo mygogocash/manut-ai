@@ -1106,8 +1106,9 @@ impl Sessions {
         Arc::new(Sessions { marks: (high, low), ..Sessions::default() })
     }
 
-    /// Start `argv` in a new pseudo-terminal in `cwd`. Crate-internal: the app reaches it only through
-    /// [`Sessions::start_agent`], so argv always comes from the allow-list (tests use it directly).
+    /// Start `argv` in a new pseudo-terminal in `cwd`. Crate-internal: the app reaches it through [`Sessions::start_agent`]
+    /// (argv from the allow-list), [`Sessions::start_shell`] (the person's own shell) and `lane_scripts::execute`, whose argv
+    /// is a fixed `/bin/sh` wrapper around commands the person allowed by their exact text (item 145). Tests use it directly.
     pub(crate) fn spawn<F>(
         &self,
         argv: Vec<OsString>,

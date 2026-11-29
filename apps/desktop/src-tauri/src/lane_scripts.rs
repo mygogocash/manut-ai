@@ -413,7 +413,8 @@ pub fn execute(
     let _turn = lock.lock().unwrap_or_else(|e| e.into_inner());
     let list = checked(home, worktree, kind, digest, true)?;
     let (project, dir, rec) = context(home, worktree)?;
-    let key = format!("{worktree}:{kind}");
+    // The record's own name for the folder, so `busy` and the removal receipt agree with `lane::remove` however the page named it.
+    let key = format!("{}:{kind}", rec.worktree);
     if !RUNNING.lock().unwrap().insert(key.clone()) {
         return Err("running".into());
     }
@@ -431,7 +432,7 @@ pub fn execute(
     );
     RUNNING.lock().unwrap().remove(&key);
     if kind == "teardown" {
-        DONE.lock().unwrap().insert(worktree.into(), digest.into());
+        DONE.lock().unwrap().insert(rec.worktree, digest.into());
     }
     result
 }
@@ -498,22 +499,26 @@ fn execute_with(
 }
 
 pub fn skip(home: &Path, worktree: &str, digest: &str) -> Result<(), String> {
-    let list = selected(read(home, worktree)?, "teardown")?;
+    let view = read(home, worktree)?;
+    let key = view.worktree.clone().unwrap_or_else(|| worktree.into());
+    let list = selected(view, "teardown")?;
     if list.hash != digest {
         return Err("changed".into());
     }
-    DONE.lock().unwrap().insert(worktree.into(), digest.into());
+    DONE.lock().unwrap().insert(key, digest.into());
     Ok(())
+}
+
+/// Whether a setup or a teardown of this lane runs now. `lane::remove` asks before it takes any lock: the running list holds the
+/// lane's lock for as long as ten minutes, and a removal waiting behind it would hold `WRITING`, which every new lane needs.
+pub(crate) fn busy(worktree: &str) -> bool {
+    let running = RUNNING.lock().unwrap();
+    ["setup", "teardown"].iter().any(|kind| running.contains(&format!("{worktree}:{kind}")))
 }
 
 /// Every removal, automatic clean-up included, passes here. A receipt is one use and bound to the current list.
 pub(crate) fn before_remove(home: &Path, worktree: &str) -> Result<(), String> {
-    if RUNNING
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|k| k == &format!("{worktree}:setup") || k == &format!("{worktree}:teardown"))
-    {
+    if busy(worktree) {
         return Err("lane_scripts_running".into());
     }
     let view = read(home, worktree)?;
@@ -928,6 +933,48 @@ mod tests {
                 .unwrap()
                 .removed
         );
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_removal_never_waits_behind_a_running_list_and_goes_on_once_it_has_ended() {
+        let latch = tmp("script-latch").join("latch");
+        let (home, _, made) = fixture(
+            "script-busy",
+            &json!({"setup": [format!("while [ ! -e '{}' ]; do sleep 0.05; done", latch.display())]}).to_string(),
+        );
+        let list = read(&home, &made.worktree).unwrap().setup.unwrap();
+        allow(&home, &made.worktree, "setup", &list.hash).unwrap();
+        let runner = {
+            let (home, worktree, hash) = (home.clone(), made.worktree.clone(), list.hash.clone());
+            std::thread::spawn(move || execute(&home, &worktree, "setup", &hash, Sessions::new(), |_| {}))
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !busy(&made.worktree) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(busy(&made.worktree));
+        // answered at once, not when the list ends: the removal took no lock to wait on (the list is still waiting for its latch)
+        let began = std::time::Instant::now();
+        assert_eq!(
+            lane::remove(&home, &made.worktree, &Default::default()).err().as_deref(),
+            Some("lane_scripts_running")
+        );
+        assert_eq!(
+            lane::release(&home, &made.worktree, false).err().as_deref(),
+            Some("lane_scripts_running")
+        );
+        assert!(began.elapsed() < Duration::from_secs(2));
+        assert!(Path::new(&made.worktree).exists());
+        fs::write(&latch, "").unwrap();
+        assert_eq!(runner.join().unwrap().unwrap().code, Some(0));
+        assert!(!busy(&made.worktree));
+        assert!(
+            lane::remove(&home, &made.worktree, &Default::default())
+                .unwrap()
+                .removed
+        );
+        fs::remove_dir_all(latch.parent().unwrap()).unwrap();
         fs::remove_dir_all(home).unwrap();
     }
 

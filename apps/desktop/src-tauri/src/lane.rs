@@ -1481,6 +1481,12 @@ pub fn projects(home: &Path) -> Vec<String> {
 pub fn remove(home: &Path, worktree: &str, ask: &RemoveAsk) -> Result<Removed, String> {
     let (wt, rec_path, rec) = own_lane(home, worktree)?;
     let parent = wt.parent().ok_or("not_a_lane")?.to_path_buf();
+    // A setup or teardown of this lane is running in its folder (item 145). It holds the lead lock below for up to ten minutes,
+    // and a removal that waited for it would hold `WRITING` meanwhile, which every new lane needs: the folder stays, and the
+    // clean-up or the person tries again once it has ended.
+    if crate::lane_scripts::busy(worktree) {
+        return Err("lane_scripts_running".into());
+    }
     let git = Git::new(home)?;
     let _turn = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     // never while a helper lane's work lands in this folder, or this helper lane's work lands in its lead (item 102g): a folder
@@ -1644,7 +1650,7 @@ pub fn release(home: &Path, worktree: &str, pushed: bool) -> Result<Released, St
         Ok(r) if r.removed => Ok(Released { removed: true, ..Released::default() }),
         Ok(r) => Ok(Released { removed: false, kept: Some("changed".into()), changed: r.changed, ..Released::default() }),
         Err(e) if e == "not_a_lane" => Err(e),
-        Err(e) if e == "lane_scripts_needed" => Err(e),
+        Err(e) if e == "lane_scripts_needed" || e == "lane_scripts_running" => Err(e),
         // git's own refusal (an untracked file it will not take, a locked worktree): the folder stays
         Err(_) => Ok(Released { removed: false, kept: Some("changes".into()), ..Released::default() }),
     }

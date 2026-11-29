@@ -220,7 +220,7 @@ export const lane = {
   "lane.scripts.failed": "Commands stopped with exit code {code}.",
   "lane.scripts.error": "No command could start, or the list changed: {reason}. Look at the current list and try again.",
   "lane.scripts.close": "Close",
-  "lane.kept.why.scripts": "Its teardown commands need your answer before this folder goes.",
+  "lane.kept.why.scripts": "Its teardown commands need your answer, or its commands are still running, before this folder goes.",
   "lane.from.title": "From a branch",
   "lane.from.startOn": "Start on",
   "lane.from.draft": "The lane starts on {branch} with your first message.",

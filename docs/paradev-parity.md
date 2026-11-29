@@ -42,7 +42,8 @@ No row below adds a way round it. Six differences follow, and the plan keeps the
 - **A project's own files run nothing by themselves.** Paradev runs a repository's `.paradev/config.json` setup commands
   when a workspace is made, and its examples copy the developer's `.env` in. In Manut AI a lane starts with the committed
   tree only and nothing installed, and its agent installs through the dial (`docs/code-editor.md`, "What a project's own
-  files cannot do"). Row 145 brings setup commands in through an ask.
+  files cannot do"). Item 145 brings setup, teardown and run commands in through an ask: a card shows each list whole, and
+  nothing from a project's files runs without Allow or that exact list allowed before.
 - **What leaves the Mac is masked, and the phone's channel is end to end.** Paradev's "Continue with another agent" sends
   the last 36,000 characters of a terminal with nothing redacted (`apps/docs/content/docs/agent-sessions.mdx`). Its relay
   is a Cloudflare tunnel that carries the host's own requests and can read them, letting in whoever the account's sign-in
@@ -88,9 +89,9 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | Ahead and behind counts on a row | has (item 146): a lane row with a branch of its own says, under its line, how far it is ahead of and behind its remote branch (its upstream, else the same name on `origin`), counted from what git already holds in the lane's folder, so nothing is fetched and behind is as of the last fetch or push; at most 999+ each way; a branch no remote has says how many commits are not pushed (`apps/desktop/src/code/LaneSync.tsx`, `src-tauri/src/lane_remote.rs`) | |
 | A pull request's state on a row | has (items 76 and 100) | |
 | Select several to delete or group | part: several rows at once to pin, snooze, settle or archive (item 94); a lane's folder goes one at a time, with its counts | |
-| Setup and teardown commands from the repository, with a person's own overrides | no: a project's own files run nothing by themselves, so a lane starts with nothing installed | 145 |
-| A Run button: the project's own dev server command, restartable, in its own pane | part: the lane's preview runs `dev`, `start`, `preview` or `serve` from `package.json` (`@manut/preview-command`), with Start and Stop; a project cannot name its own command | 145 |
-| Each workspace's paths and name as variables in its terminals | no | 145 |
+| Setup and teardown commands from the repository, with a person's own overrides | part (item 145): the project's `.manut/lane.json`, else `.paradev/config.json`, else `.superset/config.json` names `setup`, `teardown` and `run` lists, each shown whole on a card, and a list runs only on Allow or when that exact list was allowed before for the project (`apps/desktop/src-tauri/src/lane_scripts.rs`); a person's own overrides, `config.local.json` and an implicit `setup.sh` are never read | not planned |
+| A Run button: the project's own dev server command, restartable, in its own pane | has (item 145): a project's `run` list is the lane preview's command, shown whole before Start and started only on Allow or an exact earlier allowance; with no list the preview runs `dev`, `start`, `preview` or `serve` from `package.json` (`@manut/preview-command`); Start and Stop as before | |
+| Each workspace's paths and name as variables in its terminals | has (item 145): every setup, teardown and run command gets `MANUT_ROOT_PATH`, `MANUT_LANE_NAME` and `MANUT_LANE_PATH`, and the `PARADEV_` and `SUPERSET_` names for the same values; the app copies no `.env` by itself | |
 | Sparse checkout for a large repository | no: a lane checks out the whole committed tree | 164 |
 | A session started in a monorepo's subfolder | has: it works in the same subfolder of its worktree | |
 | Bring existing worktrees in | part: a worktree can be added as a folder, a terminal works in it, and a chat there starts a lane of its own from it; it is never adopted as a lane, since only folders the app made are ever removed | not planned |

@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TauriHost } from "../sessions/host";
 import { LaneScriptCardsView } from "./LaneScriptCards";
 import { answerScriptCard, MockScriptHost, requestLaneScripts, resetScriptCards, scriptCards, setScriptHost, withLaneTeardown, withdrawLaneSetup, type ScriptList, type ScriptMockGlobals } from "./laneScripts";
 
@@ -102,5 +103,46 @@ describe("teardown before removal", () => {
     expect(await removing).toBe(true); expect(scriptCards()[0].result).toEqual(result);
     expect(view()).toContain(result.timed_out ? "two minutes" : "exit code 3");
     expect(view()).toContain("safe log");
+  });
+});
+
+/** The shell as the page sees it: the clean-up keeps a merged lane for its teardown, and each removal of it is answered by `release`. */
+class Shell extends TauriHost {
+  sent: string[] = [];
+  releases = 0;
+  constructor(private release: (n: number) => unknown) { super(); }
+  protected override async core() {
+    const invoke = async (cmd: string) => {
+      this.sent.push(cmd);
+      if (cmd === "lane_clean_merged") return { removed: [], kept: [{ branch: "kit/a", why: "scripts" }, { branch: "kit/open", why: "open" }], cannot: null };
+      if (cmd === "lane_list") return [{ worktree: LANE, dir: LANE, branch: "kit/a", base: "main", made: 0, exists: true, changed: 0, ahead: 0, unpushed: 0 }];
+      if (cmd === "lane_release") return this.release(++this.releases);
+      throw new Error(`unexpected ${cmd}`);
+    };
+    return { invoke, Channel: class {} } as unknown as Awaited<ReturnType<TauriHost["core"]>>;
+  }
+}
+const waiting = () => vi.waitFor(() => expect(scriptCards().at(-1)?.phase).toBe("waiting"));
+
+describe("a merged lane the clean-up kept for its teardown", () => {
+  it("asks the card, then takes the folder once it is answered, and runs no command on a Skip", async () => {
+    globals.__manutMockLaneScripts![ROOT].teardown = list("teardown");
+    // the shell's own order: the first removal finds the teardown unanswered, the second goes once it was
+    const shell = new Shell((n) => { if (n === 1) throw new Error("lane_scripts_needed"); return { removed: true, kept: null, changed: null, unpushed: null }; });
+    const cleaning = shell.laneCleanMerged(ROOT, []);
+    await waiting();
+    expect(scriptCards().at(-1)).toMatchObject({ kind: "teardown", phase: "waiting" });
+    expect(shell.releases).toBe(1);
+    answerScriptCard(scriptCards().at(-1)!.id, false);
+    expect(await cleaning).toEqual({ removed: ["kit/a"], kept: [{ branch: "kit/open", why: "open" }], cannot: null });
+    expect(shell.releases).toBe(2);
+    expect(starts()).toHaveLength(0);
+  });
+
+  it("keeps a lane whose commands still run, for them, and does not stop the clean-up", async () => {
+    const shell = new Shell(() => { throw new Error("lane_scripts_running"); });
+    expect(await shell.laneCleanMerged(ROOT, [])).toEqual({ removed: [], kept: [{ branch: "kit/a", why: "scripts" }, { branch: "kit/open", why: "open" }], cannot: null });
+    expect(shell.releases).toBe(1);
+    expect(starts()).toHaveLength(0);
   });
 });
