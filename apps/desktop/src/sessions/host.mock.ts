@@ -119,6 +119,7 @@ export interface MockCall {
    *  lane.clean: the folders a session still held */
   root?: string;
   remote?: boolean;
+  sparse?: string[];
   held?: string[];
   /** main.moved: the paths whose two diffs were asked for */
   show?: string[];
@@ -174,6 +175,7 @@ const FLOOD_MESSAGE = `${"build output ".repeat(5).slice(0, 62)}\r\n`.repeat(102
 export interface LaneStart {
   root: string;
   remote: boolean;
+  sparse?: string[];
   /** Item 114: the lane is made with nobody there (a workflow by the clock). The shell then reads the repository's own config
    *  first, as the automatic pull does, and answers `config:<setting>` instead of making anything when it names a program or
    *  another address. A lane the person starts themselves never sets it. */
@@ -250,6 +252,7 @@ export type MockGlobals = MockTurnGlobals & {
   __manutLaneUnpushed?: Record<string, number>;
   /** e2e: the remote branch (`origin/main`) a folder's base starts a lane from when asked to; a folder left out has no remote */
   __manutRemoteFrom?: Record<string, string>;
+  __manutSparseError?: Record<string, string>;
   /** e2e: what the shell says of git, gh and glab for Settings › Source control (its `source_tools` answer) */
   __manutSourceTools?: unknown;
   /** e2e: what a pull of each project's default branch answers, by folder (the shell's `source_pull` answer) */
@@ -944,11 +947,11 @@ export class MockHost implements SessionHost, BuddyHost {
     taken.push(branch);
     folders[worktree] = branch;
     lanes.unshift({ worktree, dir: worktree, branch, base, project: cwd, made: Math.floor(Date.now() / 1000) });
-    this.log({ op: "lane.worktree", cwd, branch, base, path: worktree, ...(start ? { root: start.root, remote: start.remote } : {}) });
+    this.log({ op: "lane.worktree", cwd, branch, base, path: worktree, ...(start ? { root: start.root, remote: start.remote, ...(start.sparse?.length ? { sparse: [...start.sparse] } : {}) } : {}) });
     // e2e: `__manutRemoteFrom` names the remote branch a folder's base has; without one a lane asked to start from the remote
     // says the folder has no remote
     const remoteFrom = start?.remote ? (this.g.__manutRemoteFrom?.[cwd] ?? "") : "";
-    return { branch, base, dir: worktree, worktree, left: this.g.__manutLeft?.[cwd] ?? 0, from: remoteFrom, local: start?.remote && !remoteFrom ? "no_remote" : "", config: this.g.__manutConfig?.[cwd] ?? 0, stayed: this.g.__manutStayed?.[cwd] ?? 0 };
+    return { ...(start?.sparse?.length && this.g.__manutSparseError?.[cwd] ? { sparse_error: this.g.__manutSparseError[cwd] } : {}), branch, base, dir: worktree, worktree, left: this.g.__manutLeft?.[cwd] ?? 0, from: remoteFrom, local: start?.remote && !remoteFrom ? "no_remote" : "", config: this.g.__manutConfig?.[cwd] ?? 0, stayed: this.g.__manutStayed?.[cwd] ?? 0 };
   }
   /** As the shell lands a helper lane's work (src-tauri/src/lane_land.rs): e2e sets `__manutMockLanded[helper]` to the answer, else
    *  it landed one file; `__manutMockLandRefused` rejects the next landing with that code. */

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { WORKTREE_DEFAULTS } from "../lib/worktrees";
 import { projectChoices, ProjectWorktreesView } from "./ProjectWorktrees";
 
-const base = { projects: [] as string[], project: null, own: {}, all: { ...WORKTREE_DEFAULTS, prefix: "team/" }, prefixText: "", onProject: () => {}, onFlag: () => {}, onPrefixText: () => {}, onPrefixSave: () => {}, onPrefixClear: () => {} };
+const base = { projects: [] as string[], project: null, own: {}, all: { ...WORKTREE_DEFAULTS, prefix: "team/" }, prefixText: "", onProject: () => {}, onFlag: () => {}, onPrefixText: () => {}, onPrefixSave: () => {}, onPrefixClear: () => {}, onSparse: () => {} };
 const draw = (over: Partial<Parameters<typeof ProjectWorktreesView>[0]>) => renderToString(createElement(ProjectWorktreesView, { ...base, ...over }));
 
 describe("worktrees for one project", () => {
