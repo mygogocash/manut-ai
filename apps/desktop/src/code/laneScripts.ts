@@ -89,7 +89,9 @@ const update = (id: number, patch: Partial<ScriptCard>) => {
   listeners.emit();
 };
 export const scriptCards = () => cards;
-export const useScriptCards = () => useSyncExternalStore(listeners.subscribe, scriptCards, scriptCards);
+/** Told at every change of the cards, so a test sees a card that was drawn and gone again within one answer. */
+export const subscribeScriptCards = listeners.subscribe;
+export const useScriptCards = () => useSyncExternalStore(subscribeScriptCards, scriptCards, scriptCards);
 const drop = (id: number) => { cards = cards.filter((c) => c.id !== id); listeners.emit(); };
 export function dismissScriptCard(id: number) {
   if (pending.has(id) || cards.find((c) => c.id === id)?.phase === "running") return;

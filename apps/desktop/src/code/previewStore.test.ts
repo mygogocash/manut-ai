@@ -7,7 +7,7 @@ import type { Need } from "./preview";
 import type { PreviewEvent, PreviewHost } from "./previewHost";
 import { TAIL, type PreviewProject } from "./previewRun";
 import { applyPreviewPorts, previewDisplayRun, chatOfPreview, forgetPreview, openPreview, previewRecord, readPreview, resetPreviewRuns, setPreviewTestHooks, startPreview, stopPreview, type PreviewClock } from "./previewStore";
-import { answerScriptCard, getScriptHost, MockScriptHost, resetScriptCards, scriptCards, setScriptHost, type ScriptMockGlobals } from "./laneScripts";
+import { answerScriptCard, getScriptHost, MockScriptHost, resetScriptCards, scriptCards, setScriptHost, subscribeScriptCards, type ScriptMockGlobals } from "./laneScripts";
 
 const KEY = "agent:s1";
 const DIR = "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr";
@@ -149,7 +149,12 @@ describe("a project's Run list uses the preview's Start and its exact-list card"
     custom();
     await getScriptHost().allow(DIR, "run", "run-one");
     await readPreview(KEY, DIR);
+    // not even drawn and taken away again: every change of the cards is looked at
+    let drawn = 0;
+    const off = subscribeScriptCards(() => { drawn = Math.max(drawn, scriptCards().length); });
     await startPreview(KEY, DIR, []);
+    off();
+    expect(drawn).toBe(0);
     expect(scriptCards()).toHaveLength(0);
     expect(host.ops().filter((op) => op === "scripts")).toHaveLength(1);
   });

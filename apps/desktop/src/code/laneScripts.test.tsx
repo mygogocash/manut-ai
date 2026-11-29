@@ -67,6 +67,19 @@ describe("the exact-list card before any shell start", () => {
     answerScriptCard(scriptCards()[0].id, false); await run; expect(starts()).toHaveLength(0); expect(scriptCards()).toHaveLength(0);
   });
 
+  it("a lane closed between Allow and the shell keeping it starts nothing, and its card goes", async () => {
+    const run = requestLaneScripts(LANE, "setup"); await settle();
+    // the allowance is slow to keep, as a busy disk makes it
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const allow = host.allow.bind(host);
+    host.allow = async (...args) => { await gate; await allow(...args); };
+    answerScriptCard(scriptCards()[0].id, true); await settle();
+    withdrawLaneSetup(LANE);
+    release(); await run;
+    expect(starts()).toHaveLength(0); expect(scriptCards()).toHaveLength(0);
+  });
+
   it("a lane closed while the shell was still being asked is never asked about", async () => {
     const run = requestLaneScripts(LANE, "setup");
     withdrawLaneSetup(LANE);
