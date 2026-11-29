@@ -533,7 +533,8 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   remote branches git already knows (`for-each-ref` through the shell's runner; opening the list never fetches). Choosing one
   then an agent opens a fresh chat draft that names the starting point. The first message makes its folder and starts the
   agent in its Ask mode (`default` for Claude Code, `ask` for Codex). Its draft stays a chat and says where its lane starts.
-  The menu's own step shows the choice in the case it was written (the label above it is in capitals). A lane that takes the
+  The menu's own step shows the choice in the case it was written (the label above it is in capitals), and is brought into view
+  when it opens, since the menu hangs from the Terminals header, which a window of ordinary height leaves below the fold. A lane that takes the
   chosen branch itself says that what Kit commits there goes on that branch, and measures the files that stayed behind
   against it; one made from a branch another folder holds says it was made from it. Nothing in the selected branch runs on
   selection or checkout, and the setup item 145 adds asks first. An explicit start that fails keeps a failed session with

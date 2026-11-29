@@ -306,7 +306,27 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
   // once placed (a hidden menu cannot take focus)
   const placed = fit !== null;
   useEffect(() => {
-    if (source && placed) box.current?.querySelector<HTMLButtonElement>('[data-testid^="session-chat-"][role="menuitem"]')?.focus({ preventScroll: true });
+    const menu = box.current;
+    if (!source || !placed || !menu) return;
+    menu.querySelector<HTMLButtonElement>('[data-testid^="session-chat-"][role="menuitem"]')?.focus({ preventScroll: true });
+    // The menu hangs from the Terminals header, which a window of ordinary height leaves below the fold, and this step is short:
+    // it is brought into view whole, so a press in Tasks or on Make again shows where the choice of agent is. A page that has only
+    // just opened is still filling in below the menu, which moves it out of view after it was placed, so the menu is watched and
+    // brought back each time, for five seconds at most and until the person scrolls, after which the scrolling is theirs.
+    const watch = new IntersectionObserver((seen) => {
+      if (seen.some((e) => e.intersectionRatio < 1)) menu.scrollIntoView({ block: "nearest" });
+    }, { threshold: [0, 1] });
+    watch.observe(menu);
+    const leave = () => {
+      watch.disconnect();
+      clearTimeout(stop);
+      removeEventListener("wheel", leave);
+      removeEventListener("touchmove", leave);
+    };
+    const stop = setTimeout(leave, 5000);
+    addEventListener("wheel", leave, { passive: true });
+    addEventListener("touchmove", leave, { passive: true });
+    return leave;
   }, [source, placed]);
   const list = useRef<HTMLDivElement>(null);
   const more = useMoreBelow(list, placed, unfold);

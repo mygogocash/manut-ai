@@ -40,6 +40,9 @@ test.beforeEach(async ({ page }) => {
 async function pickAgent(page: Page, source: string, agent: "claude" | "codex") {
   const menu = page.getByTestId("session-menu");
   await expect(menu.getByTestId("lane-source")).toHaveText(source);
+  // The + menu hangs from the Terminals header, below the fold of this 820px window: the step is brought into view, so a press
+  // in Tasks or on Make again does not seem to do nothing.
+  await expect(menu.getByTestId(`session-chat-${agent}`)).toBeInViewport();
   await menu.getByTestId(`session-chat-${agent}`).click();
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
   await expect(page.getByTestId("draft-source")).toHaveText(`The lane starts on ${source} with your first message.`);
