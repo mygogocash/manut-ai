@@ -436,6 +436,12 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    Then the first ChatGPT account ran out too; the owner chose to finish the half-built items on one Claude Sonnet helper at a
    time (147, then 145, then 157), new items waiting for credits. TRAIN 6b merged at 08:41: 142, 164, 149 and 155, after
    the lead fixed CI's findings on the train (167j left out, since fixed); 167j waits for train 7.
+   Then merged alone, each green on its own push holding pilot/week-1: 147 (lanes from a branch or a pull request) and 145
+   (a project's setup, teardown and run commands, asked first), both finished by Sonnet helpers from Codex's half-built
+   work; 167j (the Code page's first visit); 157 (fork a lane), whose Sonnet helper also made the shell force Ask on every
+   fork. The iOS design pass is in docs/ios-design.md (the owner chooses in 111e). The Claude limit stopped work again
+   from about 10:30 to 11:30. Both ChatGPT accounts are still out of credits; new building waits for them (the owner's
+   choice), and the lead keeps to reviews, merges and design.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
