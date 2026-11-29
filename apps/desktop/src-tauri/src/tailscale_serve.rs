@@ -156,20 +156,21 @@ pub fn cli() -> Option<PathBuf> {
     locate(std::env::var_os("PATH").as_deref(), &known, crate::sessions::is_program_file)
 }
 
-pub fn serve_on(port: u16) -> Result<(), String> {
-    serve_on_with(cli().as_deref(), port, LIMIT)
-}
-
 pub fn serve_off(port: u16) -> Result<(), String> {
     serve_off_with(cli().as_deref(), port, LIMIT)
 }
 
+/// Quit has a two-second total budget in remote_door.rs. Leave room for all three CLI calls and stopping the listener.
+pub fn serve_off_on_exit(port: u16) -> Result<(), String> {
+    serve_off_with(cli().as_deref(), port, Duration::from_millis(500))
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
-    fn ours(port: u16) -> Value {
+    pub(crate) fn ours(port: u16) -> Value {
         json!({"TCP": {port.to_string(): {"HTTPS": true}}, "Web": {format!("mac.tail1234.ts.net:{port}"): {"Handlers": {"/": {"Proxy": format!("http://127.0.0.1:{port}")}}}}})
     }
 
@@ -222,7 +223,7 @@ mod tests {
     /// A stand-in `tailscale` that keeps a serve setting in `now.json`: `status` prints it, the `--bg` command writes
     /// `on.json` there, `off` writes `off.json`, and every call is logged one line each.
     #[cfg(unix)]
-    fn stub(tag: &str, now: &Value, on: &Value, off: &Value) -> PathBuf {
+    pub(crate) fn stub(tag: &str, now: &Value, on: &Value, off: &Value) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("manut-serve-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -247,11 +248,11 @@ esac
     }
 
     #[cfg(unix)]
-    fn calls(d: &Path) -> Vec<String> {
+    pub(crate) fn calls(d: &Path) -> Vec<String> {
         std::fs::read_to_string(d.join("calls.log")).unwrap_or_default().lines().map(str::to_string).collect()
     }
 
-    const STATUS: &str = "[serve][status][--json]";
+    pub(crate) const STATUS: &str = "[serve][status][--json]";
 
     #[cfg(unix)]
     #[test]

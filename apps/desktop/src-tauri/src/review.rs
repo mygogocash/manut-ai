@@ -228,11 +228,11 @@ pub fn clean_body(b: &str) -> Result<String, String> {
 /// `+`, no flag that forces, deletes, mirrors or sends tags, and no submodule pushed. `push.followTags` is turned off for this one
 /// call, since a setting of the person's would otherwise send tags too.
 pub fn push_argv(remote: &str, branch: &str) -> Result<Vec<String>, String> {
-    if !safe_rev(remote) || !lane::valid_name(branch) {
+    if !safe_rev(remote) || !crate::lane_source::branch_name(branch) {
         return Err("bad_name".into());
     }
     let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
-    Ok(["-c", "push.followTags=false", "push", "--recurse-submodules=no", remote, &refspec].iter().map(|s| s.to_string()).collect())
+    Ok(["-c", "push.followTags=false", "push", "--recurse-submodules=no", "--", remote, &refspec].iter().map(|s| s.to_string()).collect())
 }
 
 /// The argv (after `gh` or `glab`) that opens the pull / merge request of `branch` into `base` with `title` and `body`, exactly.
@@ -240,7 +240,7 @@ pub fn push_argv(remote: &str, branch: &str) -> Result<Vec<String>, String> {
 /// CLI pushes and forks nothing; glab is told not to push and not to remove the branch when it merges.
 pub fn create_argv(source: Source, repo: &str, branch: &str, base: &str, title: &str, body: &str) -> Result<Vec<String>, String> {
     let repo = tasks::check_repo(source, repo)?;
-    if !lane::valid_name(branch) || !safe_rev(base) {
+    if !crate::lane_source::branch_name(branch) || !crate::lane_source::branch_name(base) {
         return Err("bad_name".into());
     }
     let s = |x: &str| x.to_string();
@@ -507,7 +507,7 @@ pub fn read_pull(source: Source, out: &str) -> Result<Pull, String> {
             }
         }
     };
-    if p.number == 0 || !commit_id(&p.head) || !lane::valid_name(&p.head_branch) || !safe_rev(&p.base) {
+    if p.number == 0 || !commit_id(&p.head) || !crate::lane_source::branch_name(&p.head_branch) || !crate::lane_source::branch_name(&p.base) {
         return Err("unread".into());
     }
     if p.owner.chars().any(|c| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
@@ -688,7 +688,7 @@ impl Ledger {
         let remote = remote_name(&git, &wt);
         let on_remote = remote.as_ref().map(|r| format!("refs/remotes/{r}/{}", rec.base)).filter(|r| git.line(&wt, &["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")]).is_some());
         let from = on_remote.unwrap_or_else(|| rec.at.clone());
-        if !safe_rev(&rec.base) || !lane::valid_name(&rec.branch) {
+        if !crate::lane_source::branch_name(&rec.base) || !crate::lane_source::branch_name(&rec.branch) {
             return Err("bad_name".into());
         }
         let range = format!("{from}..refs/heads/{}", rec.branch);
@@ -705,7 +705,7 @@ impl Ledger {
         let (branch, base) = (l.rec.branch.clone(), l.rec.base.clone());
         // the base must be a branch the remote has: a lane made from a detached commit has none to go into
         let remote_base = format!("refs/remotes/{}/{base}", l.remote);
-        if !safe_rev(&base) || l.git.line(&l.wt, &["rev-parse", "--verify", "--quiet", &format!("{remote_base}^{{commit}}")]).is_none() {
+        if !crate::lane_source::branch_name(&base) || l.git.line(&l.wt, &["rev-parse", "--verify", "--quiet", &format!("{remote_base}^{{commit}}")]).is_none() {
             return Err("base_not_on_remote".into());
         }
         let head = l.git.line(&l.wt, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}^{{commit}}")]).filter(|h| commit_id(h)).ok_or("unread")?;
@@ -1180,12 +1180,12 @@ pub(crate) mod tests {
     #[test]
     fn a_push_never_forces_and_a_rejected_push_opens_nothing() {
         let a = push_argv("origin", "kit/qr").unwrap();
-        assert_eq!(a, vec!["-c", "push.followTags=false", "push", "--recurse-submodules=no", "origin", "refs/heads/kit/qr:refs/heads/kit/qr"]);
+        assert_eq!(a, vec!["-c", "push.followTags=false", "push", "--recurse-submodules=no", "--", "origin", "refs/heads/kit/qr:refs/heads/kit/qr"]);
         for w in ["--force", "-f", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "-d", "--tags", "--all", "--prune", "--follow-tags", "--no-verify"] {
             assert!(!a.iter().any(|x| x == w || x.starts_with(&format!("{w}="))), "{w}");
         }
         assert!(!a.iter().any(|x| x.starts_with('+') || x.starts_with(':')));
-        assert!(push_argv("--upload-pack=x", "kit/qr").is_err() && push_argv("origin", "main").is_err() && push_argv("origin", "+kit/qr").is_err());
+        assert!(push_argv("--upload-pack=x", "kit/qr").is_err() && push_argv("origin", "-main").is_err() && push_argv("origin", "a..b").is_err());
 
         // the remote's branch moved on its own: a push that would have to force is refused by git, and nothing is opened
         let Some((home, _, bare, made)) = lane_with_work("review-reject") else { return };
@@ -1252,7 +1252,7 @@ pub(crate) mod tests {
     fn glab_is_asked_to_push_nothing_and_remove_no_branch() {
         let a = create_argv(Source::Gitlab, "g/sub/p", "kit/qr", "main", "Add QR", "-x").unwrap();
         assert_eq!(a, vec!["mr", "create", "--repo", "g/sub/p", "--source-branch", "kit/qr", "--target-branch", "main", "--title=Add QR", "--description=-x", "--yes", "--push=false", "--remove-source-branch=false"]);
-        assert!(create_argv(Source::Github, "o/r", "main", "main", "x", "").is_err());
+        assert!(create_argv(Source::Github, "o/r", "-option", "main", "x", "").is_err());
         assert!(create_argv(Source::Github, "o/--web", "kit/x", "main", "x", "").is_err());
         assert_eq!(read_created("https://github.com/o/r/pull/7\n"), ("https://github.com/o/r/pull/7".into(), 7));
         assert_eq!(read_created("!4 Add QR (kit/qr)\n https://gitlab.com/g/p/-/merge_requests/4\n"), ("https://gitlab.com/g/p/-/merge_requests/4".into(), 4));

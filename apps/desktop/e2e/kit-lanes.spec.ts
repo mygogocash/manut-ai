@@ -80,7 +80,7 @@ test("the + menu's Chat with Kit starts a lane: a New session chat in the chip's
   const dir = `${LANES}/add-promptpay-qr-checkout`;
   await expect(page.getByTestId("session-branch")).toContainText("kit/add-promptpay-qr-checkout");
   await expect(page.getByTestId("lane-pane")).toBeVisible();
-  await expect(page.getByRole("group", { name: "What to look at" }).getByRole("button")).toHaveText(["Diff", "Preview", "Tests"]);
+  await expect(page.getByRole("group", { name: "What to look at" }).getByRole("button")).toHaveText(["Diff", "Preview", "Tests", "Files"]);
   expect((await calls(page)).filter((c) => c.op === "chat.start").map((c) => c.cwd)).toEqual([dir]);
   // no terminal was started for it
   expect((await calls(page)).some((c) => c.op === "start")).toBe(false);

@@ -154,7 +154,7 @@ export interface MemoryCalls {
   memoryRemember(text: string): Promise<{ fact: MemoryFact }>;
   memoryConfirm(fact: string): Promise<{ fact: MemoryFact }>;
   memoryCorrect(fact: string, text: string): Promise<{ fact: MemoryFact }>;
-  memoryForget(fact: string): Promise<{ fact: string }>;
+  memoryForget(fact: string, approval?: string): Promise<{ fact: string }>;
 }
 
 /** The store's actions as the page calls them: each change names the shop (`memory.*` in src/runtime/memory.ts). */
@@ -162,7 +162,7 @@ export interface MemoryActions {
   memoryRemember(shop: string | null, text: string): Promise<{ fact: MemoryFact }>;
   memoryConfirm(shop: string | null, fact: string): Promise<{ fact: MemoryFact }>;
   memoryCorrect(shop: string | null, fact: string, text: string): Promise<{ fact: MemoryFact }>;
-  memoryForget(shop: string | null, fact: string): Promise<{ fact: string }>;
+  memoryForget(shop: string | null, fact: string, approval?: string): Promise<{ fact: string }>;
 }
 
 /** The actions for `shop`, the one the list on the page was read for. A change never goes to the shop the switcher shows by the
@@ -172,7 +172,7 @@ export function memoryCallsFor(actions: MemoryActions, shop: string | null): Mem
     memoryRemember: (text) => actions.memoryRemember(shop, text),
     memoryConfirm: (fact) => actions.memoryConfirm(shop, fact),
     memoryCorrect: (fact, text) => actions.memoryCorrect(shop, fact, text),
-    memoryForget: (fact) => actions.memoryForget(shop, fact),
+    memoryForget: (fact, approval) => actions.memoryForget(shop, fact, approval),
   };
 }
 
@@ -181,7 +181,7 @@ export type MemoryDo =
   | { what: "remember"; text: string }
   | { what: "confirm"; fact: string }
   | { what: "correct"; fact: string; text: string }
-  | { what: "forget"; fact: string };
+  | { what: "forget"; fact: string; approval?: string };
 
 /** The refusals that mean the list the owner is looking at may be out of date: the page reads it again, so what they see is how
  *  things stand. A change whose outcome the page cannot tell (the API did not answer, or answered in a way this build cannot
@@ -209,7 +209,7 @@ export async function memoryDo(calls: MemoryCalls, facts: readonly MemoryFact[],
       case "correct":
         return withFact(facts, (await calls.memoryCorrect(todo.fact, todo.text)).fact);
       case "forget":
-        return withoutFact(facts, (await calls.memoryForget(todo.fact)).fact);
+        return withoutFact(facts, (await calls.memoryForget(todo.fact, todo.approval)).fact);
     }
   }, todo.what !== "remember");
   if (done.ok) return { facts: done.value, action: { type: "done", what: todo.what }, reread: false };

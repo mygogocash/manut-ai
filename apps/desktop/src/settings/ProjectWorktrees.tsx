@@ -1,6 +1,6 @@
 // Settings › Worktrees › For one project (item 99, "settings for one project"): pick a project, then for each of start from the
 // remote, the branch prefix and both clean-ups, either follow all projects' choice (said with its value) or set the project's
-// own. Where lanes are made stays one choice for all projects. Kept on this Mac (lib/worktrees.ts `setProjectWorktrees`).
+// own. Sparse folders are chosen only here for new lanes. Where lanes are made stays one choice for all projects. Kept on this Mac (lib/worktrees.ts `setProjectWorktrees`).
 //
 // `ProjectWorktreesView` draws from props alone, so a test draws each state; `ProjectWorktrees` reads the projects and acts.
 import { useState } from "react";
@@ -11,6 +11,7 @@ import { kitProjects } from "../code/project";
 import { pathKey } from "../sessions/folders";
 import { useSessions } from "../sessions/sessions";
 import { Row } from "./DevRow";
+import { SparseFolders } from "./SparseFolders";
 
 type Flag = "remote" | "cleanDeleted" | "cleanMerged";
 const FLAGS: readonly { field: Flag; title: Key }[] = [
@@ -31,6 +32,7 @@ export interface ProjectWorktreesViewProps {
   onPrefixText: (text: string) => void;
   onPrefixSave: () => void;
   onPrefixClear: () => void;
+  onSparse: (folders: string[]) => void;
 }
 
 const onOff = (v: boolean) => t(v ? "worktrees.project.on" : "worktrees.project.off");
@@ -106,6 +108,7 @@ export function ProjectWorktreesView(p: ProjectWorktreesViewProps) {
             </span>
           </Row>
         )}
+        {p.project && <SparseFolders key={p.project} folders={p.own.sparse ?? []} onSave={p.onSparse} />}
       </div>
     </>
   );
@@ -146,6 +149,7 @@ export function ProjectWorktrees() {
         if (project) setProjectWorktrees(project, { prefix: null });
         setPrefixText(null);
       }}
+      onSparse={(sparse) => project && setProjectWorktrees(project, { sparse: sparse.length ? sparse : null })}
     />
   );
 }

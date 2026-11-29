@@ -59,7 +59,7 @@ pub struct Cleaned {
 /// ones gh is asked for; glab prints what its API gives.
 pub fn merged_argv(source: Source, repo: &str, branch: &str) -> Result<Vec<String>, String> {
     let repo = tasks::check_repo(source, repo)?;
-    if !lane::valid_name(branch) {
+    if !crate::lane_source::branch_name(branch) {
         return Err("bad_name".into());
     }
     let s = |x: &str| x.to_string();
@@ -432,9 +432,9 @@ mod tests {
         assert_eq!(gh.join(" "), "pr list --repo mygogocash/web-app --head kit/promptpay-qr --state merged --json headRefOid,mergedAt,isCrossRepository --limit 10");
         let gl = merged_argv(Source::Gitlab, "group/sub/web-app", "kit/x").unwrap();
         assert_eq!(gl.join(" "), "mr list --repo group/sub/web-app --source-branch kit/x --merged --output json --per-page 10");
-        // a name that is not a branch Kit makes, or a repository that is not one, reaches no argv
+        // An invalid branch or repository reaches no argv, including option-like names.
         assert!(merged_argv(Source::Github, "o/r", "--help").is_err());
-        assert!(merged_argv(Source::Github, "o/r", "main").is_err());
+        assert!(merged_argv(Source::Github, "o/r", "a..b").is_err());
         assert!(merged_argv(Source::Github, "-o/r", "kit/x").is_err());
     }
 

@@ -6,7 +6,9 @@
 // read-only too. A chat agent's composer takes files as the bot chat's does (paste, the + menu, a drop on the chat),
 // in a draft too; a file dropped or pasted on a terminal is saved and its path typed at the prompt. A TERMINALS session
 // can split with up to three others on any side (SplitView: ⌘D / ⌘⇧D in its terminal, or a TERMINALS row dragged onto it).
+import { pickLaneFile } from "../code/fileStore";
 import { useLimitOffer, WaitingRow } from "../chat/box/LaterRows";
+import { sourceName } from "../code/laneBranch";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getStore, asksIn, useStore, type Chat, type OutFile } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
@@ -548,7 +550,7 @@ function SessionApproval({ rec }: { rec: SessionRec }) {
 function DraftPane({ rec }: { rec: SessionRec }) {
   const ss = useSessions();
   const accounts = useAccounts();
-  const way = draftOpen(rec.agent, ss.agents, ss.opens);
+  const way = rec.laneSource ? "chat" : draftOpen(rec.agent, ss.agents, ss.opens);
   const mode = sessionMode(ss.agents, { agent: rec.agent, open: way });
   const terminal = mode === "terminal";
   // until the look-up answers, the agent counts as there (a flash of "not found" would be wrong more often)
@@ -585,6 +587,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
               : t(terminal ? "sessions.firstStart" : "sessions.firstSend", { agent: label, folder })}
         </div>
         {/* a chat draft is a lane once its first message goes: what opens there, each with its key (item 167g) */}
+        {rec.laneSource && <p className="day" data-testid="draft-source">{tr("lane.from.draft", { branch: sourceName(rec.laneSource) })}</p>}
         {mode === "chat" && ready && <LaneOpens />}
       </div>
       <OwnApprovals agent={rec.agent} />
@@ -604,7 +607,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
         tools={
           <>
             <AgentFixed agent={rec.agent} />
-            <OpenPick rec={rec} way={way} />
+            {!rec.laneSource && <OpenPick rec={rec} way={way} />}
           </>
         }
         action={
@@ -844,6 +847,9 @@ export function SessionView() {
   const editable = rec?.cwd ? shown : null;
   const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable) } : null), [editable]);
   usePlace("editorSession", editorAction);
+  const filesDir = rec?.view !== "terminal" ? rec?.lane?.dir : null;
+  const filesPlace = useMemo(() => filesDir && shown ? { dir: filesDir, chatKey: getSessions().chatKey(shown)!, open: (path: string) => pickLaneFile(getSessions().chatKey(shown)!, filesDir, path) } : null, [filesDir, shown]);
+  usePlace("laneFiles", filesPlace);
   if (!rec) {
     return (
       <div className="chat-empty" data-testid="session-gone">

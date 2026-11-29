@@ -194,6 +194,14 @@ body.side-resizing * {
   color: var(--muted);
   padding: 6px;
 }
+/* the branch or request a lane will start on (item 147), in the case it was written (the label above it is in capitals), and
+   wrapping, since the menu is narrow and this is where the person reads what they chose */
+.ss-from {
+  font-size: 12.5px;
+  color: var(--ink);
+  padding: 0 6px 6px;
+  overflow-wrap: anywhere;
+}
 /* the + menu's two ways, Chat with Kit and In a terminal, each under its own heading: the second keeps a little air
    above it, so its heading reads as the start of a part and not as one more row */
 .ss-scroll > .ss-way-h:not(:first-child) {

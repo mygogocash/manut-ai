@@ -57,4 +57,6 @@ export const key: Record<keyof typeof en, string> = {
   "key.shellReturn": "종료된 셸 다시 시작(에이전트는 시작하지 않음)",
   "key.navBack": "뒤로 가기",
   "key.navForward": "앞으로 가기",
+  "key.laneSwitcher": "레인 전환",
+  "key.quickOpen": "레인 파일 빠르게 열기",
 };

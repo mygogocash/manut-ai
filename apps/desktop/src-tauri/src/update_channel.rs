@@ -9,6 +9,8 @@
 //! the build's tauri.conf.json. Since item 141 the two channels have different keys: the nightly signs with a key of its
 //! own and writes its public half, and Nightly's feed as the endpoint, into each nightly build's config, so a stable
 //! build refuses a nightly's files, and a nightly build trusts and reads only the nightly's (docs/releasing.md).
+//! Item 141c also refuses the Nightly channel in a stable build before it reaches the updater or makes a request.
+//! The existing version's prerelease marker, set by the nightly workflow, is the shell's authority, not page storage.
 //!
 //! Stable keeps using the plugin's own `check` command with tauri.conf.json's endpoint, so nothing changes for people who
 //! never open the setting. Only Nightly comes here. The update this makes goes into the same resource table the plugin's
@@ -35,6 +37,14 @@ pub fn feed_url(channel: &str) -> Option<&'static str> {
     }
 }
 
+/// A saved choice or a direct page call cannot make a stable build ask a feed whose key it does not trust.
+fn feed_for_build(channel: &str, prerelease: &str) -> Result<&'static str, String> {
+    if channel == "nightly" && prerelease.split('.').next() != Some("nightly") {
+        return Err("Nightly updates require a nightly build".into());
+    }
+    feed_url(channel).ok_or_else(|| format!("Unknown update channel: {channel}"))
+}
+
 /// What the page's `Update` class is built from: the plugin's own `check` returns exactly these fields.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,12 +59,12 @@ pub struct Metadata {
 
 /// Looks for an update on `channel`'s feed. None means this is the newest build on that channel.
 #[tauri::command]
-pub async fn check_update_channel(webview: Webview, channel: String, timeout: Option<u64>) -> Result<Option<Metadata>, String> {
+pub async fn check_update_channel<R: tauri::Runtime>(webview: Webview<R>, channel: String, timeout: Option<u64>) -> Result<Option<Metadata>, String> {
     // The App Store edition has no updater plugin registered (lib.rs), and asking its state would panic.
     if crate::app_store::APP_STORE {
         return Err("This edition is updated by the Mac App Store".into());
     }
-    let feed = feed_url(&channel).ok_or_else(|| format!("Unknown update channel: {channel}"))?;
+    let feed = feed_for_build(&channel, webview.app_handle().package_info().version.pre.as_str())?;
     let url = tauri::Url::parse(feed).map_err(|e| e.to_string())?;
     let mut builder = webview.updater_builder().endpoints(vec![url]).map_err(|e| e.to_string())?;
     if let Some(ms) = timeout {
@@ -78,6 +88,28 @@ pub async fn check_update_channel(webview: Webview, channel: String, timeout: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stable_build_refuses_nightly_before_accessing_the_updater() {
+        let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "updates", Default::default()).build().unwrap();
+        // No updater plugin is registered, so reaching it would panic instead of making a network request.
+        let result = tauri::async_runtime::block_on(check_update_channel(window.as_ref().clone(), "nightly".into(), Some(1)));
+        assert_eq!(result.err().as_deref(), Some("Nightly updates require a nightly build"));
+    }
+
+    #[test]
+    fn only_the_nightly_prerelease_marker_allows_the_nightly_feed() {
+        for prerelease in ["", "beta.1", "nightlyish.1", "beta.nightly.1"] {
+            assert_eq!(feed_for_build("nightly", prerelease).err().as_deref(), Some("Nightly updates require a nightly build"));
+            assert_eq!(feed_for_build("stable", prerelease), Ok(STABLE_FEED));
+        }
+        for prerelease in ["nightly", "nightly.20261129"] {
+            assert_eq!(feed_for_build("nightly", prerelease), Ok(NIGHTLY_FEED));
+            assert_eq!(feed_for_build("stable", prerelease), Ok(STABLE_FEED));
+        }
+        assert!(feed_for_build("https://example.com/x.json", "nightly.20261129").is_err());
+    }
 
     #[test]
     fn each_channel_reads_its_own_https_feed_and_an_unknown_one_reads_none() {

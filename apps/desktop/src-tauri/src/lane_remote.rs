@@ -16,7 +16,8 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::lane::{safe_rev, Git};
+use crate::lane::Git;
+use crate::lane_source::branch_name;
 use crate::lane_diff::opened;
 
 /// Counting stops after this many commits on either side: a count over `CAP` is sent as `CAP` + 1 and the page shows `999+`.
@@ -56,10 +57,10 @@ fn count(git: &Git, wt: &Path, revs: &[&str], cap: usize) -> Option<u32> {
 /// The remote branch the lane's branch is compared with and the revision that names it: its upstream when it has one, else the
 /// branch of the same name on `origin` when that exists. The shown name is checked as a revision before anything runs with it.
 fn upstream_of(git: &Git, wt: &Path) -> Option<(String, String)> {
-    if let Some(name) = git.line(wt, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).filter(|n| safe_rev(n)) {
+    if let Some(name) = git.line(wt, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).filter(|n| branch_name(n)) {
         return Some((name, "@{upstream}".to_string()));
     }
-    let branch = git.line(wt, &["symbolic-ref", "--short", "-q", "HEAD"]).filter(|b| safe_rev(b))?;
+    let branch = git.line(wt, &["symbolic-ref", "--short", "-q", "HEAD"]).filter(|b| branch_name(b))?;
     let full = format!("refs/remotes/origin/{branch}");
     git.line(wt, &["rev-parse", "--verify", "--quiet", &full]).filter(|id| !id.is_empty())?;
     Some((format!("origin/{branch}"), full))

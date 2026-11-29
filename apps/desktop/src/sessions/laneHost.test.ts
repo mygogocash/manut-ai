@@ -34,6 +34,19 @@ describe("TauriHost: a lane's folder", () => {
     await expect(new Host(() => ({ branch: "kit/qr", base: "main" })).laneWorktree("/w", ["kit/qr"])).rejects.toThrow("no_folder");
   });
 
+  it("lists a project's branches by asking the shell, and sends a chosen branch or request with the lane's start as data", async () => {
+    const rows = [{ branch: "main", remote: "" }, { branch: "feature/x", remote: "origin" }];
+    const l = new Host(() => rows);
+    expect(await l.laneBranches("/Users/fon/web-app")).toEqual(rows);
+    expect(l.sent).toEqual([{ cmd: "lane_branches", args: { cwd: "/Users/fon/web-app" } }]);
+    // a listed request goes as its host, repository and integer, a branch as its name and remote: the shell reads no more
+    for (const source of [{ kind: "pull", source: "github", repo: "shop/site", number: 12 }, { kind: "branch", branch: "feature/x", remote: "origin" }] as const) {
+      const r = new Host(() => ({ branch: "manut/pr-12", base: "manut/pr-12", dir, worktree: dir, left: 0 }));
+      await r.laneWorktree("/w", ["kit/qr"], { root: "", remote: false, source });
+      expect(r.sent[0]).toEqual({ cmd: "lane_worktree", args: { cwd: "/w", names: ["kit/qr"], start: { root: "", remote: false, source } } });
+    }
+  });
+
   it("says how many of the project's own agent settings came along and how many stayed", async () => {
     const h = new Host(() => ({ branch: "kit/qr", base: "main", dir, worktree: dir, left: 0, config: 4, stayed: 1 }));
     expect(await h.laneWorktree("/w", ["kit/qr"])).toMatchObject({ config: 4, stayed: 1 });
@@ -88,6 +101,23 @@ describe("MockHost: a lane's folder, as the shell makes it", () => {
     await expect(h.laneWorktree("/home/you/plain", ["kit/x"])).rejects.toThrow("not_a_repository");
   });
 
+  it("starts a lane on a chosen branch or request, or on a new branch from it while a folder holds it (item 147)", async () => {
+    const { h, g } = host({ __manutMockTaken: ["feature"] });
+    const on = (source: NonNullable<Parameters<MockHost["laneWorktree"]>[2]>["source"]) => h.laneWorktree(DEV, ["kit/qr", "kit/qr-2", "kit/qr-3"], { root: "", remote: false, source });
+    // a branch no folder holds is the lane's own, made from the developer's branch as every lane is
+    expect(await on({ kind: "branch", branch: "feature" })).toMatchObject({ branch: "feature", base: "main", local: "" });
+    // the same branch again: the first lane's folder holds it, so the lane gets the usual new branch, made from it, and says so
+    expect(await on({ kind: "branch", branch: "feature" })).toMatchObject({ branch: "kit/qr", base: "feature", local: "branch_taken" });
+    // the developer's own folder holds main
+    expect(await on({ kind: "branch", branch: "main", remote: "" })).toMatchObject({ branch: "kit/qr-2", base: "main", local: "branch_taken" });
+    // a listed request is a branch of its own, named by host and number
+    expect(await on({ kind: "pull", source: "github", repo: "shop/site", number: 12 })).toMatchObject({ branch: "manut/pr-12", base: "main" });
+    expect(await on({ kind: "pull", source: "gitlab", repo: "shop/site", number: 9 })).toMatchObject({ branch: "manut/mr-9", base: "main" });
+    expect(await h.branch(DEV)).toBe("main");
+    expect(g.__manutSessionCalls.filter((c) => c.op === "lane.worktree").map((c) => c.source)).toHaveLength(5);
+    await expect(h.laneWorktree("/home/you/plain", ["kit/x"], { root: "", remote: false, source: { kind: "branch", branch: "feature" } })).rejects.toThrow("not_a_repository");
+  });
+
   it("lists a repository's lanes from the developer's folder or a lane's, and keeps one with changes until the yes", async () => {
     const { h, g } = host();
     const a = await h.laneWorktree(DEV, ["kit/qr"]);
@@ -118,7 +148,7 @@ describe("Settings › Worktrees through the hosts", () => {
         ? "/Users/fon/lanes"
         : cmd === "lane_release"
           ? { removed: false, kept: "unpushed", changed: 0, unpushed: 2 }
-          : { removed: ["kit/a", "main", 3], kept: [{ branch: "kit/b", why: "open" }, { branch: "main", why: "open" }, { branch: "kit/c" }], cannot: null },
+          : { removed: ["kit/a", "-option", 3], kept: [{ branch: "kit/b", why: "open" }, { branch: "-option", why: "open" }, { branch: "kit/c" }], cannot: null },
     );
     expect(await h.laneRootCheck("/Users/fon/lanes")).toBe("/Users/fon/lanes");
     expect(await h.laneRelease("/w/x")).toEqual({ removed: false, kept: "unpushed", changed: 0, unpushed: 2 });

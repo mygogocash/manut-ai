@@ -149,7 +149,9 @@ export interface Actions {
   memoryRemember(shop: string | null, text: string): Promise<{ fact: MemoryFact }>;
   memoryConfirm(shop: string | null, fact: string): Promise<{ fact: MemoryFact }>;
   memoryCorrect(shop: string | null, fact: string, text: string): Promise<{ fact: MemoryFact }>;
-  memoryForget(shop: string | null, fact: string): Promise<{ fact: string }>;
+  memoryRemoval(shop: string | null, fact: string, text: string): Promise<OpMap["memory.removal"]["result"]>;
+  memoryRemovalDecision(shop: string | null, approval: OpMap["memory.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
+  memoryForget(shop: string | null, fact: string, approval?: string): Promise<{ fact: string }>;
   routineList(): Promise<{ shop: string | null; routines: RoutineRow[] }>;
   routineCreate(shop: string | null, params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
@@ -161,6 +163,8 @@ export interface Actions {
   artifactsPublish(ask: string): Promise<OpMap["artifacts.publish"]["result"]>;
   /** A bundle of skills (item 84), by the id of the ask the person settled with a yes after looking at every file. */
   artifactsPublishSkills(ask: string): Promise<OpMap["artifacts.publishSkills"]["result"]>;
+  artifactsRemoval(plan: OpMap["artifacts.removal"]["params"]["plan"]): Promise<OpMap["artifacts.removal"]["result"]>;
+  artifactsRemovalDecision(approval: OpMap["artifacts.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
   artifactsRemove(ask: string): Promise<OpMap["artifacts.remove"]["result"]>;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
@@ -1186,7 +1190,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     memoryRemember: (shop, text) => bridge.request("memory.remember", { shop, text }),
     memoryConfirm: (shop, fact) => bridge.request("memory.confirm", { shop, fact }),
     memoryCorrect: (shop, fact, text) => bridge.request("memory.correct", { shop, fact, text }),
-    memoryForget: (shop, fact) => bridge.request("memory.forget", { shop, fact }),
+    memoryRemoval: (shop, fact, text) => bridge.request("memory.removal", { shop, fact, text }),
+    memoryRemovalDecision: (shop, approval, approve) => bridge.request("memory.removalDecision", { shop, approval, approve }),
+    memoryForget: (shop, fact, approval) => bridge.request("memory.forget", { shop, fact, approval }),
     routineList: () => bridge.request("routine.list", {}),
     routineCreate: (shop, params) => bridge.request("routine.create", { shop, ...params }),
     routinePause: (shop, routine) => bridge.request("routine.pause", { shop, routine }),
@@ -1195,6 +1201,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     artifactsList: () => bridge.request("artifacts.list", {}),
     artifactsPublish: (ask) => bridge.request("artifacts.publish", { ask }),
     artifactsPublishSkills: (ask) => bridge.request("artifacts.publishSkills", { ask }),
+    artifactsRemoval: (plan) => bridge.request("artifacts.removal", { plan }),
+    artifactsRemovalDecision: (approval, approve) => bridge.request("artifacts.removalDecision", { approval, approve }),
     artifactsRemove: (ask) => bridge.request("artifacts.remove", { ask }),
     tasksLinear: (bot) => (bridge.request as unknown as (op: string, p: unknown) => Promise<{ configured: boolean; server: string }>)("tasks.linear", { bot }),
     async startTaskThread(bot, title, text) {

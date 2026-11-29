@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
 
-export type PaneView = "diff" | "preview" | "tests";
+export type PaneView = "diff" | "preview" | "tests" | "files";
 export interface PaneState {
   readonly width: number | null;
   readonly hidden: boolean;
@@ -20,7 +20,7 @@ export function parsePane(raw: string | null): PaneState {
   } catch {
     // A damaged preference restores the default layout.
   }
-  const views = Object.fromEntries(Object.entries(o.views && typeof o.views === "object" && !Array.isArray(o.views) ? o.views : {}).filter(([, v]) => v === "diff" || v === "preview" || v === "tests")) as Record<string, PaneView>;
+  const views = Object.fromEntries(Object.entries(o.views && typeof o.views === "object" && !Array.isArray(o.views) ? o.views : {}).filter(([, v]) => v === "diff" || v === "preview" || v === "tests" || v === "files")) as Record<string, PaneView>;
   return { width: typeof o.width === "number" && Number.isFinite(o.width) ? clampPaneWidth(o.width) : null, hidden: o.hidden === true, views };
 }
 let state: PaneState | null = null;

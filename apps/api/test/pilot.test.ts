@@ -899,7 +899,7 @@ describe("deleting a live shop needs its owner's confirmation", () => {
     const deleted = await admin("POST", "/v1/admin/pilot/deletions", { tenant: shop.tenant, confirmName: "Sabai Tea" });
     expect(deleted.status).toBe(200);
     expect(deleted.body).toEqual({ tasksWiped: 0, connectionsWiped: 0, schedulesWiped: 0, occurrencesWiped: 0,
-      sessionsWiped: 0, deletedAt: expect.any(String) });
+      sessionsWiped: 0, deletedAt: expect.any(String), companyIndexPruned: [], companyIndexFailed: [] });
     expect((await deletionRecord(shop.tenant)).confirmation).toBeNull();
   });
 
@@ -1379,7 +1379,7 @@ describe("a deletion that stops part way", () => {
     const again = await tenantDelete(bindings, shop.tenant);
     expect(again.status).toBe(200);
     expect(await again.json()).toEqual({ tasksWiped: 0, connectionsWiped: 0, schedulesWiped: 0, occurrencesWiped: 0,
-      sessionsWiped: 0, deletedAt: expect.any(String) });
+      sessionsWiped: 0, deletedAt: expect.any(String), companyIndexPruned: [], companyIndexFailed: [] });
   });
 
   it("answers as before for a shop whose deletion finished, or that never was one", async () => {

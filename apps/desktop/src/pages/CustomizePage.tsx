@@ -1,3 +1,4 @@
+import { RemovalIntent } from "../runtime/removalIntent";
 // Customize: two tabs in the top bar, as the canvas has them: Memory and routines, and Connections (the shop's vault and
 // outposts for its owner, ConnectionsPane.tsx, around this Mac as one of the shop's outposts, OutpostPane.tsx).
 //
@@ -672,6 +673,56 @@ export function CustomizePage() {
     if (again.kind === "ready" && viewingRef.current === at && changes.current === made) setRows(again);
   };
 
+  const forgetIntent = useRef<RemovalIntent | null>(null);
+  useEffect(() => () => {
+    void forgetIntent.current?.cancel().catch(() => undefined);
+    forgetIntent.current = null;
+  }, [viewing]);
+
+  const memoryQuestion = (action: MemoryAction) => {
+    if (memoryUi.busy) return;
+    if (action.type === "forget" && facts.kind === "ready") {
+      const { shop, items } = facts.value;
+      const fact = items.find(one => one.id === action.fact);
+      if (!fact) return;
+      void forgetIntent.current?.cancel().catch(() => undefined);
+      forgetIntent.current = new RemovalIntent({
+        open: () => s.memoryRemoval(shop, fact.id, fact.text),
+        decide: (approval, approve) => s.memoryRemovalDecision(shop, approval, approve).then(() => undefined),
+      });
+    } else if (action.type === "cancel" && forgetIntent.current) {
+      const intent = forgetIntent.current;
+      memoryDispatch({ type: "begin" });
+      void intent.cancel().then(() => {
+        if (forgetIntent.current !== intent) return;
+        forgetIntent.current = null;
+        memoryDispatch({ type: "done", what: "forget" });
+      }, e => {
+        if (forgetIntent.current !== intent) return;
+        memoryDispatch({ type: "failed", message: e?.message || t("rt.change.refused") });
+      });
+      return;
+    } else if (action.type === "correct" && forgetIntent.current) {
+      void forgetIntent.current.cancel().catch(() => undefined);
+      forgetIntent.current = null;
+    }
+    memoryDispatch(action);
+  };
+
+  const forget = async (fact: string) => {
+    if (memoryUi.ask?.kind !== "forget" || memoryUi.ask.fact !== fact || !forgetIntent.current || memoryUi.busy) return;
+    const intent = forgetIntent.current;
+    memoryDispatch({ type: "begin" });
+    try {
+      const approval = await intent.approve();
+      if (forgetIntent.current !== intent) return;
+      await remember({ what: "forget", fact, approval: approval.id });
+    } catch (e) {
+      if (forgetIntent.current !== intent) return;
+      memoryDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
+    }
+  };
+
   const remember = async (todo: MemoryDo) => {
     if (facts.kind !== "ready") return;
     const { shop, items } = facts.value;
@@ -684,6 +735,7 @@ export function CustomizePage() {
     if (viewingRef.current !== at) return;
     setFacts({ kind: "ready", value: { shop, items: step.facts } });
     memoryDispatch(step.action);
+    if (todo.what === "forget" && step.action.type === "done") forgetIntent.current = null;
     if (step.reread) void rereadFacts(at);
   };
   const routine = async (todo: RoutineDo) => {
@@ -703,14 +755,14 @@ export function CustomizePage() {
     state: itemsOf(facts),
     ui: memoryUi,
     nowMs: Date.now(),
-    dispatch: memoryDispatch,
+    dispatch: memoryQuestion,
     onRemember: () => void remember({ what: "remember", text: memoryUi.add }),
     onConfirm: (fact) => void remember({ what: "confirm", fact }),
     onCorrect: (fact) => {
       const ask = memoryUi.ask;
       if (ask?.kind === "correct" && ask.fact === fact) void remember({ what: "correct", fact, text: ask.draft });
     },
-    onForget: (fact) => void remember({ what: "forget", fact }),
+    onForget: (fact) => void forget(fact),
     onRetry: () => {
       const at = viewingRef.current;
       setFacts(LOADING);

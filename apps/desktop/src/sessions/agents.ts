@@ -2,7 +2,7 @@ import { pickTitle, type TitleSource } from "./titles";
 import { isAppStore } from "../appStore";
 import { t } from "../i18n";
 import { harness, harnessByName } from "../harness/registry";
-import type { LaneBranch } from "../code/laneBranch";
+import type { LaneBranch, LaneSource } from "../code/laneBranch";
 import type { ReachEntry } from "../jobs/reachList";
 
 // The agent programs a session can run, and the pure helpers the sidebar and the session views share.
@@ -343,6 +343,8 @@ export function sessionMode(agents: AgentInfo[] | null | undefined, rec: Pick<Se
 export type SessionStatus = "draft" | "starting" | "running" | "exited" | "failed";
 
 export interface SessionRec {
+  /** The explicit starting point stays on this draft until its own worktree is made. */
+  laneSource?: LaneSource;
   id: string;
   /** The session's link id (`manut://terminal/<linkId>`, termLink.ts): drawn when it is made, kept across restarts. */
   linkId?: string;
