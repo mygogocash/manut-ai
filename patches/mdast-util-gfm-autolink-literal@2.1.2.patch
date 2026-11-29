@@ -1,0 +1,55 @@
+diff --git a/lib/index.js b/lib/index.js
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -150,16 +150,16 @@
+     tree,
+     [
+       [
+-        /(?<![\da-z])(https?:\/\/|www(?=\.))([\w-]*\.[\w\-.]*)([^\t\n\r ]*)/gi,
++        /(https?:\/\/|www(?=\.))([\w-]*\.[\w\-.]*)([^\t\n\r ]*)/gi,
+         findUrl
+       ],
+       [
+-        /(?<![\w+\-.@])xmpp:([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)(\/(?:[\w\-/]|\.(?=[\dA-Za-z]))*)?/g,
++        /xmpp:([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)(\/(?:[\w\-/]|\.(?=[\dA-Za-z]))*)?/g,
+         findXmpp
+       ],
+-      [/(?<![\w+\-.@])mailto:([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)/g, findMailto],
++      [/mailto:([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)/g, findMailto],
+       [
+-        /(?<![\w+\-.]|(?:^|[^\d@A-Za-z])(?:mailto|xmpp):)([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)/g,
++        /([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)/g,
+         findEmail
+       ]
+     ],
+@@ -234,8 +234,9 @@
+  * @returns {Link | false}
+  *   Link, or `false` if not an email.
+  */
+-function findEmail(_, atext, label) {
+-  if (/[\d\-_]$/.test(label)) {
++function findEmail(_, atext, label, match) {
++  // Keep the previous-character rule in code for WebKit versions without RegExp lookbehind.
++  if (/[\w+\-.]/.test(match.input.charAt(match.index - 1)) || /(?:^|[^\d@A-Za-z])(?:mailto|xmpp):(?![\s\S])/.test(match.input.slice(0, match.index)) || /[\d\-_]$/.test(label)) {
+     return false
+   }
+ 
+@@ -261,8 +262,8 @@
+  * @returns {Link | false}
+  *   Link, or `false` if not an email.
+  */
+-function findMailto(_, atext, label) {
+-  if (/[\d\-_]$/.test(label)) {
++function findMailto(_, atext, label, match) {
++  if (/[\w+\-.@]/.test(match.input.charAt(match.index - 1)) || /[\d\-_]$/.test(label)) {
+     return false
+   }
+ 
+@@ -296,6 +297,7 @@
+  */
+ function findXmpp(matchValue, atext, label, resource, match) {
+   if (
++    /[\w+\-.@]/.test(match.input.charAt(match.index - 1)) ||
+     /[\d\-_]$/.test(label) ||
+     (resource &&
+       (!/[A-Za-z]$/.test(resource) ||

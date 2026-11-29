@@ -247,6 +247,21 @@ unsent-draft checks. `ReviewTabContent.tsx` and `CommentsSection.tsx` at that re
 behaviour, implemented anew in `PullReviewPane.tsx`. MIT, Copyright (c) 2025-2026 Superset Inc.; the Paradev licence notice
 in `apps/desktop/THIRD_PARTY_NOTICES.md` applies to this adaptation too.
 
+Item 165 uses [CodeMirror 6](https://codemirror.net/) (MIT, Copyright (C) 2018-2021 by Marijn Haverbeke and others)
+for the lane's built-in editor. Versions read individually with `npm view <name> version` and pinned exactly:
+`@codemirror/state` 6.7.6, `@codemirror/view` 6.44.2, `@codemirror/commands` 6.11.2,
+`@codemirror/language` 6.13.1, `@codemirror/lang-javascript` 6.2.5, `@codemirror/lang-json` 6.0.2,
+`@codemirror/lang-html` 6.4.12, `@codemirror/lang-css` 6.3.1, `@codemirror/lang-markdown` 6.5.3,
+`@codemirror/lang-python` 6.2.1 and `@codemirror/lang-rust` 6.0.2. State, commands, view, highlighting and the named
+language parsers are imported separately; no all-in-one editor, worker or theme package is added. The editor adapter
+reuses item 149's Files modules. No upstream application editor file was copied.
+
+The whole-bundle macOS 11 compatibility test also found lookbehind in the existing
+[`mdast-util-gfm-autolink-literal`](https://github.com/syntax-tree/mdast-util-gfm-autolink-literal) 2.1.2 (MIT,
+Copyright (c) Titus Wormer). `patches/mdast-util-gfm-autolink-literal@2.1.2.patch` keeps its preceding-text rules in
+callbacks rather than lookbehind expressions. The full notices for these libraries are in the desktop's
+`THIRD_PARTY_NOTICES.md`.
+
 Item 159 (stacked pull requests) lifts Paradev's `packages/shared/src/pull-request-stack/pull-request-stack.ts` and
 `pull-request-stack.test.ts` at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, read through `gh api`, whole into
 `apps/desktop/src/tasks/stack/pull-request-stack.ts` and `pull-request-stack.test.ts`. The implementation is Paradev's byte for
