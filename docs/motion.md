@@ -40,8 +40,8 @@ the Hover fade.
 | Press | 0.2 s, 97% while held (the round send button 94%, as the kit's) | motion.css's Press list | Every button: primary, quiet, icon, send, a close × | Rows, chips, tabs, links: they answer with Hover only |
 | Switch | 0.25 s on the curve; the track's fill fades in 0.2 s | `var(--tr-switch-thumb)`, `var(--tr-switch-track)`; `var(--tr-switch)` for a chevron turning | A switch's thumb; a disclosure chevron (as the kit's accordion) | |
 | Hover | 0.15 s, plain ease, in only | Global `:hover` rule; `var(--tr-hover)`, `var(--tr-control)` | A fill, an edge or a text colour fading in under the pointer | A leaving fade: the fill goes at once when the pointer leaves |
-| Shimmer | 2.4 s loop | `var(--anim-shimmer)`, `.mo-shimmer` | The working line | Anything not being worked on now |
-| Pulse | 1.6 s loop | `var(--anim-pulse)`, `.mo-pulse` | The working dot (a run, a session starting, the microphone on, the typing dots in turn) | A dot that waits for the person (Needs you): it stays still |
+| Shimmer | 2.4 s loop | `var(--anim-shimmer)`, `.mo-shimmer` | The working line, and the status capsule's word | Anything not being worked on now |
+| Pulse | 1.6 s loop | `var(--anim-pulse)`, `.mo-pulse` | The working dot (a run, a session starting, the microphone on, the typing dots in turn, the status capsule's dots in turn) | A dot that waits for the person (Needs you): it stays still |
 | Roll | 12 s loop, five words | `var(--anim-roll)`, `.mo-roll` | The working words. One step of it (a line up, the old line leaving quicker) is the activity ticker | |
 | Loading | 1.6 s loop | `var(--anim-loading)`, `.mo-loading` | A page, a picture or a list while it loads | |
 | Spin | 0.8 s loop | `var(--anim-spin)`, `.mo-spin` | A busy spinner: the kit's `.spin`, the one loop the board does not draw | Anything that is done or waiting |
@@ -123,6 +123,30 @@ mark pulses. `e2e/lane-mark.spec.ts` lists the animations that loop on the page 
 `e2e/motion-shots.spec.ts` shows the moves as a person sees them: a button's Hover and Press, the switch, the + menu,
 the model popover and the palette, held still at the start, the middle and the end of each move, in light and dark,
 and with reduced motion, where the first frame is already the last. `MOTION_SHOTS=<dir>` keeps the frames as PNGs.
+
+## The status capsule (item 168)
+
+What an agent at work is doing right now: a 3 by 5 grid of round dots that light in a pattern of their own for each state, and one word
+with a light passing over it (the canvas's Components: status capsule board, `KitCapsule`; built in `src/ui/capsule.css`,
+`StatusCapsule.tsx` and `capsule.ts`). It adds no move. The lit dots run **Pulse** (1.6 s), each a twelfth of the loop after the one
+before it, so a light travels along the shape: a bloom from the middle (Thinking), three lines of text (Reading), a stroke drawn up and to
+the right (Editing), a prompt and then its cursor (Running), a light round a ring (Searching). A dot with no rule is off and stays dim.
+Each dot's start is a negative `animation-delay` written with `--move-pulse`, so nothing waits and no delay is over the loop. The word
+runs **Shimmer** (2.4 s). The one loop the capsule has of its own is therefore the Pulse's 1.6 s, the loop for work in progress.
+
+- **Where it shows**: the typing bubble (in place of the three dots), the activity line (the grid in the spinner's place, the line's own
+  words, which already shimmer, being the capsule's word), and an open lane's header (the grid in the working dot's place, beside
+  Working with its light). The menu's, the palette's and the switcher's rows keep the pulsing dot: a row has no room for the grid.
+- **What it says** is read from what the activity line already says of the turn (`capsuleOf`, `src/ui/capsule.ts`); a step that is none of
+  the five (asking a subagent, using a skill, a retry) keeps the spinner or the dot.
+- **Never for Needs you or a failure**: a turn that waits on a card keeps the still amber dot and amber words (item 167b), a step that
+  failed, a turn that ended and a lost connection have no capsule, and a lane's mark keeps a state only for Working.
+- **Reduced motion**: motion.css ends every move at once, which leaves the lit dots at full strength and the off dots dim, so the capsule
+  stands on one lit frame and each state is still its own shape; the word is plain grey, as every shimmer is. The stylesheet has no
+  reduced-motion rule of its own. A screen reader hears the typing bubble's capsule as one status region: the member and the word on
+  its first showing, then each new word alone, never a frame (the dots and the light change nothing in the page).
+- `capsule.test.ts` holds the shapes of `capsule.ts`, of `capsule.css` and of the kit's `app.css` (the canvas's) to one table;
+  `e2e/status-capsule.spec.ts` looks at the page (`STATUS_CAPSULE_SHOTS=<dir>` keeps pictures of every state in light and dark).
 
 ## Adding or changing a move
 
