@@ -58,4 +58,5 @@ export const key: Record<keyof typeof en, string> = {
   "key.navBack": "后退",
   "key.navForward": "前进",
   "key.laneSwitcher": "切换泳道",
+  "key.quickOpen": "快速打开分支文件",
 };

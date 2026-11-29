@@ -1,4 +1,5 @@
 // The mock session host for the browser and e2e: echoes terminal typing and answers chats with the same events as the shell. Split out of host.ts (item 125c); host.ts re-exports it.
+import { readFiles, readFile, readSearch, relativeFile } from "../code/fileRead";
 import { AGENTS, acpRow, agentDef, asksFirst, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
 import { mockPtyOut, nextMockPty } from "./fg";
 import mockAcpAgents from "./mockAcpAgents.json";
@@ -200,6 +201,9 @@ export interface StagedFolder {
   diff?: unknown;
   review?: unknown;
   remote?: unknown;
+  files?: unknown;
+  contents?: Record<string, unknown>;
+  search?: Record<string, unknown>;
 }
 
 export type MockGlobals = MockTurnGlobals & {
@@ -1208,6 +1212,16 @@ export class MockHost implements SessionHost, BuddyHost {
   async laneDiff(worktree: string) {
     const staged = this.stagedFolder(worktree);
     return staged?.diff ? readLaneFolder(staged.diff) : null;
+  }
+  async laneFiles(worktree: string) { return readFiles(this.stagedFolder(worktree)?.files); }
+  async laneFile(worktree: string, path: string) {
+    if (!relativeFile(path)) throw new Error("path_refused");
+    return readFile(this.stagedFolder(worktree)?.contents?.[path]);
+  }
+  async laneFindFiles(worktree: string, query: string) { return readSearch(this.stagedFolder(worktree)?.search?.[query] ?? { hits: [], cut: false }); }
+  async laneFileEditor(worktree: string, path: string, editor: string, row?: number) {
+    if (!relativeFile(path)) throw new Error("path_refused");
+    await this.openInEditor(worktree, editor, { path, row });
   }
   async laneReview(worktree: string) {
     const staged = this.stagedFolder(worktree);

@@ -133,6 +133,7 @@ for (const width of [1280, 900]) {
     }
     await page.getByTestId("settings-nav-general").click();
     await expect(page.getByTestId("theme-seg")).toContainText("深色");
+    await expect(page.getByTestId("settings-page-general").getByText("快速打开分支文件", { exact: true })).toBeVisible();
     await expect(page.getByTestId("settings-nav-general")).toHaveText("通用");
     await expect(page.getByTestId("set-system")).toContainText("在最新的 nightly-<date> 发布中下载每日构建版");
     await expect(page.getByTestId("update-channel-seg").getByRole("radio")).toHaveCount(1);

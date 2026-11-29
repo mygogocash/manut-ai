@@ -183,10 +183,19 @@ describe("the keys the palette teaches", () => {
     // the first of the three, Return, leads; the palette's own key is last
     expect(foot.indexOf("Return")).toBeLessThan(foot.indexOf("Esc"));
     expect(foot.indexOf("Esc")).toBeLessThan(foot.indexOf("opens this menu"));
-    setKeys("search", [{ meta: true, ctrl: false, alt: false, shift: false, code: "KeyP" }], true);
-    expect(draw()).toMatch(/data-testid="palette-foot-key">.*<kbd class="kcap">P<\/kbd>.*opens this menu/);
+    setKeys("search", [{ meta: true, ctrl: false, alt: false, shift: false, code: "KeyO" }], true);
+    expect(draw()).toMatch(/data-testid="palette-foot-key">.*<kbd class="kcap">O<\/kbd>.*opens this menu/);
     mac(false);
     forgetKeys();
     expect(draw()).toContain('<kbd class="kcap">Enter</kbd>');
   });
+});
+
+it("Quick open is the palette's accessible file list, with its own key and a cut notice", () => {
+  const html = draw({ mode: "files", status: "The file list was cut short.", groups: [{ key: "files", heading: "lane.pane.files", icon: "code", rows: [row("file:a", "src/a.ts")] }] });
+  expect(html).toContain('aria-label="Quick open"');
+  expect(html).toContain('data-testid="palette-group-files"');
+  expect(html).toContain('data-row="file:a"');
+  expect(html).toContain('role="status"');
+  expect(html).not.toContain('data-row="go:');
 });

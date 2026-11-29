@@ -1218,7 +1218,7 @@ for it, which its changelog says); this Mac has 3.9, so that line was not run.
 
 ### The pane beside a lane
 
-The canvas's Code board puts a pane beside an open lane: "What to look at", with the chips Diff, Preview and Tests. The desktop
+The canvas's Code board puts a pane beside an open lane: "What to look at", with the chips Diff, Preview, Tests and Files (item 149). The desktop
 draws it beside the chat of every lane (`isLaneChat`: a coding session that runs as a chat in the app; not the terminal view of
 the same session, and not a Hermes folder chat), initially opened on Diff, then on that lane's last chosen chip (item 167f).
 It looks at what the session did and changes nothing; the one
@@ -1267,6 +1267,41 @@ thing it starts is the lane's preview, when the person presses Start.
     commit where the lane and the base branch parted stands in, so only the lane's own work shows.
   - **Renames.** Git pairs a deleted and an added file among the tracked ones (its default 50% similarity); a new file git has
     not tracked yet shows as new next to the deleted old one until it is added.
+- **Files (item 149).** The fourth chip lists the lane's tracked and new files from its own shell runner's
+  `git ls-files --cached --others --exclude-standard -z`. Ignored files, metadata under `.git`, missing files and links
+  outside are absent. A link inside the lane is shown only when its resolved target is listed too, so an ignored file
+  cannot be exposed through a listed link. The list is at most 20,000 input paths, 16 MiB of git output and 15 seconds
+  including the checks, and says when cut. A session started in a subfolder reads that subfolder. The page draws 200 paths
+  at a time with Show more; Quick open searches the full bounded list. Refresh reads again, as does a lane change event
+  while the Files chip is shown. The file reader is above the list and is focused and scrolled into view after a successful pick.
+  - **Quick open.** Command+P (Ctrl+P elsewhere), settable as `quick-open` in Settings > General > Keyboard and shown on the
+    key sheet, opens a file list inside the existing palette. It is offered only for the open lane, including while its pane
+    is hidden; Return opens the selected file and reveals Files, Esc returns focus. With no query the last successful opens
+    lead, kept as at most 100 relative names per lane on this computer (`manut.lane.files.recent`); contents never go into
+    storage. Typed queries rank with VS Code's scorer, lifted whole as Paradev ported it with both MIT notices (CREDITS.md).
+    The palette draws its first 100 results; typing narrows all listed paths. Older user-assigned chords take precedence
+    over the new default. A terminal off macOS keeps Ctrl+P for its program.
+  - **Find in files.** A fixed-string query is given to the same Git runner, never a shell string: `git grep --no-ext-grep
+    --no-textconv --no-recurse-submodules --no-color --no-heading --no-break --no-column --no-full-name --untracked --exclude-standard -I -F -z -n -H --threads=1 -e <query> --
+    <checked paths>`. `-e` consumes a query beginning with `-`; `--` ends options and revisions before literal pathspecs
+    (`GIT_LITERAL_PATHSPECS=1`). In git's syntax `-e -- <query>` would search for `--`, so that is not the argument order.
+    NUL-separated filenames and line numbers keep colons and line breaks in names unambiguous. Checked paths are batched
+    below the OS argument limit. At most 500 matches and 1 MiB of snippets, from the same 20,000 paths and 15-second budget;
+    any cut is said. The shell checks each matching file's whole source, at most 2 MiB: snippets become `••••` when that
+    context needs masking or cannot be read whole, including multiline private keys and split provider tokens.
+  - **Read only.** A selected file is never written. Text is masked in the shell before it is capped at 256 KiB, with a cut
+    notice; Markdown uses the app's Markdown renderer. PNG, JPEG, GIF and WebP are drawn from bounded data URLs, at most
+    2 MiB, sniffed by signature; an image whose metadata needs masking is withheld as binary. SVG and HTML are text, not
+    executable previews. Other binary files show their name and the reason without their bytes. A cut UTF-8 character is
+    omitted rather than turning a large text file into a binary one. The page masks again.
+  - **Paths and the editor.** Every page path is relative, with no `..`, absolute path, `.git` component, drive prefix or
+    backslash. The shell checks both the named path and its canonical target inside the lane and its Git list. On Unix the
+    canonical path is then opened one component at a time without following links, starting at the filesystem root, so a
+    link swapped into the lane root or any ancestor after validation is refused. On other systems the ordinary file open
+    is followed by another real-path check; concurrent reparse-point replacement has not been validated there. Open in
+    an editor resolves the person's existing saved choice through `openFileInEditor`, adds these lane checks in
+    `lane_file_editor`, then calls item 148's `folder_open::open_in_editor` and its fixed launchers and path check. No new
+    editor command or launcher is added. No file or folder mutation is offered here.
 - **Review (item 146).** The same Diff, read as a review (`code/PaneDiff.tsx`, `code/paneReview.ts`, `code/diffPrefs.ts`, drawn by
   the same `DiffView`; no new dependency: Paradev draws its diffs with `@pierre/diffs`, which is not used). A bar of three switches
   heads it:
