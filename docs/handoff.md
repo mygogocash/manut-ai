@@ -472,7 +472,7 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    At about 22:05 the owner said "move from codex to here": building moved to Claude (Sonnet) helpers from the lead's
    session, at most three (`docs/decisions/2026-11-29-execution-off-claude.md`). 108f merged at 22:55 (CI 46279401135, then
    a docs-only re-merge). Building: 163d (finishing) and 108i (moving a project).
-   163d merged at 23:20 (CI 46281372396). Every Playwright spec whose stubbed shell answers `invoke` must now answer
+   163d merged at 23:12 (CI 46281372396). Every Playwright spec whose stubbed shell answers `invoke` must now answer
    `windows_bootstrap` too, or the page does not start. Building: 108i. Next: 163e (an ask's one window and single-flight
    settlement), when a helper slot frees.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
