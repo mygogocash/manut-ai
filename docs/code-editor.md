@@ -41,6 +41,42 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 
 ## StatesCodeDev: for developers
 
+### The first visit to Code (item 167j)
+
+The first visit asks three things on the Code page, one card at a time: a project (Add a folder or item 100b's New
+project), the preferred agent, and how much Kit does alone. Next and Skip move to the next card; Skip all ends the
+visit. Finishing or skipping the last card ends it too. The visit then gives way to item 167g's existing "What should
+Kit build?" box wherever the page is empty. Each new card's heading receives keyboard focus. There is no setup modal.
+
+The record (`manut.code.visit`) and preferred project and agent (`manut.code.preferences`) stay in this Mac's local
+storage beside the shop's first-run state. A quit partway through resumes at that card; a completed or skipped visit
+never returns. Settings › Under the hood › Code keeps all three choices available without restarting the visit. Its
+entry follows Terminal, uses the set's laptop icon, and is also reached by the command palette's Settings › Code row.
+Each card says "You can change this later in Settings". The Code page and side menu share the preferred project's fallback
+after a restart. A folder is added to the Code page's existing list, and New project
+opens its existing panel. Bring over Claude Code and Codex work opens item 101e's existing offer, with its own picks
+and confirmation; opening it does not bring anything over.
+
+The agent list and each status line reuse Settings › Providers' discovery and wording, including an agent that is
+off, missing or signed out. Reading sign-in checks the active account, including Grok's, before any provider fallback;
+it does not run Providers' version checks or account auto-switch. Choosing an agent records a preference only. It
+never signs in, switches accounts, starts an agent, sends a message or writes an agent's settings. The empty Code
+page uses that preference only while its Chat with Kit menu offers that agent. pi and OmO (`NO_ASKS`) are excluded
+both when listing providers and when accepting a choice, including a stale choice.
+
+The dial is the existing project setting (`manut.kit.projects`), with Asks every time chosen for a project with no
+saved level, and "Going live always asks, at every level" under it. Rendering, Next and Skip do not change a level;
+only a person's press can make it looser. An existing explicit project level is preserved. If no project is available
+after skipping the project card, the dial shows Asks every time with disabled levels and explains that adding a
+project enables them; no broader default is invented. The existing approval path still asks before going live at
+every level, even with a kept project rule.
+
+`code/FirstVisit.test.tsx` covers order, resuming, Skip and Skip all, returning to the build box, Settings, provider
+states and preference-only writes with every stand-in host and bridge call recorded. It holds the safe default and
+tests going-live decisions at all four levels. Temporarily changing `DEFAULT_KIT_LEVEL` to `edits_alone` made its
+default assertion fail; it was restored and the tests rerun. `e2e/code-first-visit.spec.ts` covers Skip all across a
+reload and skipping through the cards. Browser execution and visual verification are left to CI and the lead.
+
 ### What Kit may do
 
 | State | Desktop | Where |

@@ -1,0 +1,96 @@
+// The Code visit and its preferences stay on this Mac, beside the shop's first-run state. No choice here has a session,
+// bridge or provider-write capability. Kit's level remains the existing project's preference, not an agent permission mode.
+import { useSyncExternalStore } from "react";
+import type { AccountGroup } from "../lib/protocol";
+import { changes } from "../lib/changes";
+import { writeStored } from "../state/prefs";
+import { asksFirst, type AgentId } from "../sessions/agents";
+import type { SessionHost } from "../sessions/host";
+import type { AccountHost } from "../settings/accounts/native";
+import { isCpa } from "../settings/accounts/rules";
+import { signinAgent, type ProviderView, type SignIn } from "../settings/providers/model";
+import { setLevel, updateKitProjects } from "./project";
+import type { KitLevel } from "@manut/member-grants";
+
+export const CODE_VISIT_KEY = "manut.code.visit";
+export const CODE_PREFS_KEY = "manut.code.preferences";
+export const VISIT_STEPS = ["project", "agent", "dial"] as const;
+export type VisitStep = (typeof VISIT_STEPS)[number];
+export type VisitStage = VisitStep | "done";
+export interface CodePreferences { project: string | null; agent: AgentId | null }
+type Snapshot = CodePreferences & { stage: VisitStage };
+const listeners = changes();
+let cache: Snapshot | null = null;
+
+export function nextVisitStep(stage: VisitStage, all = false): VisitStage {
+  return all || stage === "done" ? "done" : (VISIT_STEPS[VISIT_STEPS.indexOf(stage) + 1] ?? "done");
+}
+
+function read(key: string): string | null {
+  try { return typeof localStorage === "undefined" ? null : localStorage.getItem(key); } catch { return null; }
+}
+
+export function codePreferences(): Snapshot {
+  if (cache) return cache;
+  let prefs: Partial<CodePreferences> = {};
+  try { prefs = JSON.parse(read(CODE_PREFS_KEY) ?? "{}") ?? {}; } catch { /* An unreadable preference chooses nothing. */ }
+  const stage = read(CODE_VISIT_KEY);
+  cache = {
+    stage: stage === "done" || VISIT_STEPS.includes(stage as VisitStep) ? stage as VisitStage : "project",
+    project: typeof prefs.project === "string" && prefs.project.startsWith("/") ? prefs.project : null,
+    agent: typeof prefs.agent === "string" && asksFirst(prefs.agent as AgentId) ? prefs.agent as AgentId : null,
+  };
+  return cache;
+}
+
+function put(patch: Partial<Snapshot>): void {
+  const next = { ...codePreferences(), ...patch };
+  cache = next;
+  if (patch.stage !== undefined) writeStored(CODE_VISIT_KEY, next.stage);
+  if (patch.project !== undefined || patch.agent !== undefined) writeStored(CODE_PREFS_KEY, JSON.stringify({ project: next.project, agent: next.agent }));
+  listeners.emit();
+}
+
+/** Next and Skip have the same order. Only Skip all ends the remaining cards. */
+export const advanceCodeVisit = (all = false): void => put({ stage: nextVisitStep(codePreferences().stage, all) });
+export const chooseCodeProject = (project: string): void => put({ project });
+
+/** Check again at the press, so a stale or fabricated NO_ASKS row cannot become the preferred agent. */
+export function chooseCodeAgent(id: string, offered: readonly ProviderView[]): void {
+  if (visitAgents(offered).some((v) => v.id === id)) put({ agent: id as AgentId });
+}
+
+export function chooseCodeLevel(root: string, level: KitLevel): void {
+  if (root) updateKitProjects((p) => setLevel(p, root, level));
+}
+
+export const visitAgents = (views: readonly ProviderView[]): ProviderView[] => views.filter((v) => asksFirst(v.id as AgentId));
+
+export interface VisitProviders { views: ProviderView[]; signins: Record<string, SignIn> }
+
+/** Read the same active-account sign-in as Providers, without its version runs, auto-switch, login or writes. A status read
+ *  that fails is unknown, never signed in by inference. The caller can retry a failed provider list in place. */
+export async function readVisitProviders(
+  host: Pick<SessionHost, "providers" | "providerSignin">,
+  accounts: Pick<AccountHost, "list" | "status">,
+  listAccounts: () => Promise<AccountGroup[]>,
+): Promise<VisitProviders> {
+  const views = visitAgents(await host.providers?.() ?? []);
+  const signins: Record<string, SignIn> = {};
+  const groups = await (accounts.list ? accounts.list() : listAccounts()).catch(() => []);
+  for (const v of views) {
+    if (!v.found || !v.signin) continue;
+    const group = groups.find((g) => g.cli === v.id);
+    const account = group?.accounts.find((a) => a.id === (group.active ?? "default"));
+    const active = group && account && !isCpa(account) && ["claude", "codex", "grok"].includes(group.cli)
+      ? await accounts.status(group.cli, group.active ?? "default").catch(() => null) : null;
+    const signin = active ?? (signinAgent(v.id) ? await host.providerSignin?.(v.id).catch(() => null) : null);
+    if (signin) signins[v.id] = signin;
+  }
+  return { views, signins };
+}
+
+export const subscribeCodePreferences = listeners.subscribe;
+export const useCodePreferences = (): Snapshot => useSyncExternalStore(subscribeCodePreferences, codePreferences, codePreferences);
+/** Tests model a quit by discarding only the in-memory copy. */
+export const resetCodeVisit = (): void => { cache = null; };

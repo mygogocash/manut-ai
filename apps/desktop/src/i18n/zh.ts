@@ -23,6 +23,7 @@ import { carry } from "./zh/carry";
 import { chat } from "./zh/chat";
 import { cmp } from "./zh/cmp";
 import { cn } from "./zh/cn";
+import { codevisit } from "./zh/codevisit";
 import { computer } from "./zh/computer";
 import { conn } from "./zh/conn";
 import { cont } from "./zh/cont";
@@ -191,6 +192,7 @@ export const zh: Record<Key, string> = {
   ...chat,
   ...cmp,
   ...cn,
+  ...codevisit,
   ...computer,
   ...conn,
   ...cont,

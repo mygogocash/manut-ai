@@ -24,12 +24,15 @@ import { can } from "../runtime";
 import { Usage } from "../sidebar/Usage";
 import { OutsideUse } from "../usage/OutsideUse";
 import { useSessions } from "../sessions/sessions";
+import { CodePreferences } from "../code/FirstVisit";
+import { useCodePreferences } from "../code/codeVisitState";
 
 /** A press on the section itself, not on a row, a control or a menu: what opens the section's own menu. */
 const sessionBackground = (target: EventTarget) =>
   target instanceof Element && !target.closest(".ss-row, .tg-h, button, input, textarea, select, a, [contenteditable], [role=menu], [role=menuitem]");
 
 export function CodePage() {
+  const firstVisit = useCodePreferences().stage !== "done";
   const [menu, setMenu] = useState<{ x: number; y: number; focus: HTMLElement } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const { list, home } = useSessions();
@@ -55,7 +58,7 @@ export function CodePage() {
       page="code"
       title={t("menu.code")}
       acts={
-        offerNew ? (
+        offerNew && !firstVisit ? (
           <button type="button" className="btn" aria-expanded={making} onClick={() => setMaking((v) => !v)} title={t("proj.newTip")} data-testid="np-open">
             {t("proj.new")}
           </button>
@@ -64,7 +67,7 @@ export function CodePage() {
     >
       <div className="col">
         {offerNew && <NewProject host={host} home={home} open={making} onClose={() => setMaking(false)} onMade={listFolder} />}
-        {SESSIONS_ENTRY && <KitPanel onJobView={setSeveral} />}
+        {SESSIONS_ENTRY && (firstVisit ? <CodePreferences visit /> : <KitPanel onJobView={setSeveral} />)}
         {SESSIONS_ENTRY && (
           // It keeps the sidebar section's test id, so what found TERMINALS there finds it here.
           <section
