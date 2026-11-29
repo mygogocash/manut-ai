@@ -500,7 +500,7 @@ export const en: AppStrings = {
     chooseProject: "Choose a project",
     revokeEverywhere: "Revoke this browser everywhere",
     revokeEverywhereBody: "Remove this browser from every connected machine? A machine that is offline still lists it until you revoke it there.",
-    revokeEverywhereConfirm: "Revoke on every connected machine",
+    revokeEverywhereConfirm: "Revoke everywhere",
     revokeEverywhereAsked: (asked, missed) =>
       `Asked ${asked === 1 ? "1 machine" : `${asked} machines`} to remove this browser.${missed > 0 ? ` ${missed === 1 ? "1 machine was" : `${missed} machines were`} not connected and still ${missed === 1 ? "lists" : "list"} it.` : ""}`,
     online: "Online",

@@ -562,6 +562,28 @@ export const STATES: PageState[] = [
   },
   {
     page: "app",
+    name: "your machines: Revoke a device and Forget asked",
+    path: "/app/?demo=machines#mac",
+    reach: async (page) => {
+      const list = page.getByRole("complementary", { name: "Paired machines" });
+      await list.getByRole("button", { name: "Revoke a device" }).first().click();
+      await list.getByRole("button", { name: "Forget this machine" }).first().click();
+    },
+    shows: "Device id (leave empty for this browser)",
+    buttons: ["Revoke on this machine", "Forget", "Keep it"],
+  },
+  {
+    page: "app",
+    name: "your machines: Revoke this browser everywhere asked",
+    path: "/app/?demo=machines#mac",
+    reach: async (page) => {
+      await page.getByRole("button", { name: "Revoke this browser everywhere", exact: true }).click();
+    },
+    shows: /Remove this browser from every connected machine/,
+    buttons: ["Revoke everywhere"],
+  },
+  {
+    page: "app",
     name: "your Mac: a chat with an approval and a question",
     path: "/app/#mac",
     reach: macChat,

@@ -183,7 +183,7 @@ shows what a real environment shows today. Practice keeps its sign-in in the pag
 
 Your machines in practice pairs with a pretend Mac (`src/app/mac/practice.ts`): any pasted text pairs, the four digits are
 4821 and "Type them for me" stands for typing them at the Mac, the passkey is pretend (the browser is never asked), and
-its three chats answer Allow once, No, an answer and Stop. The phone going offline greys the view.
+its three chats answer Allow once, No, an answer and Stop, and the third has a tiny picture to show. The phone going offline greys the view.
 `/app/?demo=mac-off#mac` shows the tab as it is wherever the relay is off, and `/app/?demo=machines#mac` shows two pretend
 machines already paired with Work, so New thread, its chip, the message box, a picture, Forget and Revoke can all be tried
 with nothing sent anywhere.

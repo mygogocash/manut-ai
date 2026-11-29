@@ -88,7 +88,8 @@ function sampleChats(now: number): ChatView[] {
       step: null,
       messages: [
         { id: "s1", role: "user", text: "Fix the opening hours on the website.", ts: ago(190) },
-        { id: "s2", role: "assistant", text: "Done. The website now says 9:00 to 18:00, every day but Monday.", ts: ago(185) },
+        // A picture an agent took of the page: one tiny image, so Show picture can be tried with nothing sent anywhere.
+        { id: "s2", role: "assistant", text: "Done. The website now says 9:00 to 18:00, every day but Monday.", ts: ago(185), pictures: [{ index: 0, name: "website.png" }] },
       ],
       asks: [],
     },

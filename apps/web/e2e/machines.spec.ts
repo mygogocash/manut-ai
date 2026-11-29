@@ -51,3 +51,19 @@ test("on a phone the machine list and the opened machine share one column", asyn
   expect(main!.y).toBeGreaterThanOrEqual(side!.y + side!.height);
   expect(main!.x).toBeLessThan(side!.x + side!.width);
 });
+
+// A picture is bytes the page assembles from the machine's chunks and shows from memory; only a real engine can say they
+// decode as an image, and that nothing was written to the page's storage for it.
+test("a picture of a chat shows from memory when asked, and is let go when the chat is left", async ({ page }) => {
+  await page.goto("/app/?demo=machines#mac");
+  await page.getByRole("complementary", { name: "Paired machines" }).getByRole("button", { name: /Practice Mac mini/ }).click();
+  await page.getByRole("button", { name: /Tidy the shop's website/ }).click();
+  await page.getByRole("button", { name: "Show picture: website.png", exact: true }).click();
+  const image = page.getByRole("img", { name: "website.png", exact: true });
+  await expect(image).toBeVisible();
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  expect(await image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+  await page.getByRole("button", { name: "All chats", exact: true }).click();
+  await expect(page.getByRole("img", { name: "website.png" })).toHaveCount(0);
+});

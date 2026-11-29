@@ -380,8 +380,8 @@ that a request did not already reach).
   `machinesUi.test.tsx` and `MacTab.test.tsx` (the list's states, each action only at its level, Revoke everywhere, switching
   machines); `packages/remote-channel/test/levels.test.ts` and `machinePick.test.ts`; `apps/desktop/src/remote/work.test.ts`
   (`status`'s grant, requests and binding); `apps/api/test/pages.test.ts` (the policy). The phone specs `e2e/machines.spec.ts`,
-  `e2e/mac-vault.spec.ts` and the two states in `e2e/states.ts` run in CI and in a real engine, which also check the
-  layout and the vault's keys.
+  `e2e/mac-vault.spec.ts` and the four states in `e2e/states.ts` run in CI and in a real engine, which also check the
+  layout, the vault's keys and that a picture decodes as an image.
 - **Not checked, and the owner's.** A real browser against a real machine over the dev relay or a tailnet, with Touch ID or
   Face ID answering a Work request's passkey, and a start whose new chat opens on the machine; every test here uses
   stand-ins and the practice machines (`/app/?demo=machines#mac`). Preferences, the connections list and Terminal, the

@@ -65,7 +65,7 @@ it("switching hosts discards a picture, message draft and open confirmation even
 
 // Two machines whose every request a test sees, whose links a test can drop, and which a test can leave unreachable. Each
 // has its own device id, as two pairings do, so a request that names a device names the right one.
-async function stage(grant: Grant, hosts: string[] = ["one", "two"], sameProject = true) {
+async function stage(grant: Grant, hosts: string[] = ["one", "two"], sameProject = true, hung: string[] = []) {
   const vault = memoryVault(), clock = new ManualClock(), passkeys = new StandInPasskeys();
   const devices = new Map<string, string>(), sent: { host: string; message: Message }[] = [], links = new Map<string, MacLink>(), unreachable = new Set<string>();
   // What each machine says it is doing, which a test changes, and a start a test can hold in flight.
@@ -78,6 +78,7 @@ async function stage(grant: Grant, hosts: string[] = ["one", "two"], sameProject
   }
   const requests = ["status", "list", "open", "projects", "start", "send", "picture", "revoke", "allow", "reply", "stop"];
   const backend: MacBackend = { vault, passkeys, timers: clock, now: () => clock.now, relay: async () => "on", pair: async () => ({ ok: false, why: "bad_link" }), connect: async (mac) => {
+    if (hung.includes(mac.hostId)) await new Promise(() => {});
     if (unreachable.has(mac.hostId)) return { ok: false, end: { why: "lost" } };
     const link: MacLink = { onEvent: null, onEnd: null, close: () => {}, request: async (request) => {
       sent.push({ host: mac.hostId, message: request });
@@ -231,4 +232,13 @@ it("tells two projects with no identity apart by their machine, and one shared p
   fireEvent.click(screen.getByRole("button", { name: m.newThread }));
   await screen.findByRole("option", { name: m.projectOn("Shop", "Machine one") });
   expect(within(screen.getByLabelText(m.project)).getAllByRole("option").map((o) => o.textContent)).toEqual([m.chooseProject, m.projectOn("Shop", "Machine one"), m.projectOn("Shop", "Machine two")]);
+});
+
+it("says Connecting for a machine that has not answered yet, and counts nothing until it has", async () => {
+  const f = await stage(GRANT("work"), ["one", "two"], true, ["one"]);
+  await waitFor(() => expect(f.row("two").textContent).toContain(m.online));
+  expect(f.row("one").textContent).toContain(m.rowConnecting);
+  expect(f.row("one").textContent).not.toContain(m.online);
+  expect(f.row("one").textContent).not.toMatch(/\d+ working/);
+  expect(f.row("two").textContent).toMatch(/\d+ working/);
 });

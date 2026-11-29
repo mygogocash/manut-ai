@@ -133,7 +133,7 @@ export function MacTab({ s, backend, practice = null, opened = null, scanner, no
             <button type="button" className="rowl machine-row" style={{ width: "100%", textAlign: "left" }} aria-pressed={machines.selected === e.id} onClick={() => { setNewThread(false); machines.select(e.id); }}>
               <strong>{status?.name ?? m.machineNumber(i + 1)}</strong>
               <span className="hint" style={{ margin: 0 }}>{paired?.link === "live" ? m.online : paired?.link === "connecting" && paired.down === null ? m.rowConnecting : seen ? m.lastSeen(whenText(s, new Date(seen).toISOString(), now())) : m.notSeen}</span>
-              {paired && !paired.cleared && <span className="hint" style={{ margin: 0 }}>{m.machineLoad(status?.working ?? paired.chats?.filter((c) => c.state === "working").length ?? 0, status?.waiting ?? 0, paired.chats?.filter((c) => c.state === "needs_you").length ?? 0)}</span>}
+              {paired && !paired.cleared && (status || paired.chats) && <span className="hint" style={{ margin: 0 }}>{m.machineLoad(status?.working ?? paired.chats?.filter((c) => c.state === "working").length ?? 0, status?.waiting ?? 0, paired.chats?.filter((c) => c.state === "needs_you").length ?? 0)}</span>}
             </button>
             {(machines.selected !== e.id || newThread) && paired && <MachineActions m={m} remote={e.remote} forget={<Forget m={m} remote={e.remote} forgetting={paired.forgetting} />} />}
           </li>;

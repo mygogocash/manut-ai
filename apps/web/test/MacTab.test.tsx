@@ -235,6 +235,24 @@ describe("Your machines with Work", () => {
     expect(await screen.findByText("Read the result")).toBeTruthy();
     expect(localStorage.length + sessionStorage.length).toBe(0);
   });
+  it("shows a chat's picture from memory when asked, a raster only, and lets its address go when the chat is left", async () => {
+    const created: Blob[] = [], revoked: string[] = [];
+    // jsdom has neither, so stand-ins are laid on the real URL and taken off again when the test ends.
+    const had = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    Object.assign(URL, { createObjectURL: (blob: Blob) => { created.push(blob); return `blob:stand-in-${created.length}`; }, revokeObjectURL: (url: string) => { revoked.push(url); } });
+    const practice = practiceBackend({ paired: true, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Tidy the shop's website/ }));
+    expect(screen.queryByRole("img", { name: "website.png" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: m.showPicture("website.png") }));
+    expect((await screen.findByRole("img", { name: "website.png" })).getAttribute("src")).toBe("blob:stand-in-1");
+    expect(created).toHaveLength(1);
+    expect(created[0]!.type).toBe("image/png"); expect(created[0]!.size).toBe(68);
+    expect(localStorage.length + sessionStorage.length).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: m.allChats }));
+    await waitFor(() => expect(revoked).toEqual(["blob:stand-in-1"]));
+    Object.assign(URL, { createObjectURL: had.create, revokeObjectURL: had.revoke });
+  });
   it("Watch keeps No and Stop, shows whole asks, and hides Allow and question answers", async () => {
     const practice = practiceBackend({ paired: true, grant: { level: "watch", terminal: false, manage: false }, timers: quick });
     render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
