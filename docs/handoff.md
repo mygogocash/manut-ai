@@ -470,7 +470,7 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    part way, saved as WIP commits, and are being finished by two Sonnet helpers, as the owner chose for this case on
    29 Nov; new items wait for credits.
    At about 22:05 the owner said "move from codex to here": building moved to Claude (Sonnet) helpers from the lead's
-   session, at most three (`docs/decisions/2026-11-29-execution-off-claude.md`). 108f merged at 23:15 (CI 46279401135, then
+   session, at most three (`docs/decisions/2026-11-29-execution-off-claude.md`). 108f merged at 22:55 (CI 46279401135, then
    a docs-only re-merge). Building: 163d (finishing) and 108i (moving a project).
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
