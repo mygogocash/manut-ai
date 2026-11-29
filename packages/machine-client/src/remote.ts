@@ -22,6 +22,7 @@
 ///   "Your Mac needs you". At every session the phone tells the Mac its address as it is now, or none, so a Mac that
 ///   missed a change, or a browser that renewed its subscription, catches up. Turned off, or Forget this Mac, ends the
 ///   subscription.
+import { MachineTerminal, terminalBytes } from "./terminal";
 import { answerOption, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
@@ -195,7 +196,13 @@ export function noteFor(reason: unknown): AskNote {
   }
 }
 
+/// A terminal's name is the UUID the machine made for it, never a number the shell uses.
+const TERMINAL_ID = /^[a-f0-9-]{36}$/i;
+
 export class MacRemote {
+  readonly #terminals = new Map<string, MachineTerminal>();
+  #openingTerminal = false;
+  readonly #earlyTerminals = new Map<string, MachineTerminal>();
   readonly #backend: MacBackend;
   readonly #listeners = new Set<(view: MacView) => void>();
   #view: MacView = { phase: "checking" };
@@ -447,6 +454,7 @@ export class MacRemote {
   /// relay refuses it from then on) says so, and dials only once a minute: the relay also forgets a Mac it has not seen
   /// for 30 days, and that Mac registers its phones again when it comes back.
   #down(why: DownWhy): void {
+    this.#clearTerminals();
     if (this.#view.phase !== "paired") return;
     this.#operationGeneration += 1;
     this.#pendingOperation?.(); this.#pendingOperation = null;
@@ -608,9 +616,21 @@ export class MacRemote {
 
   #onEvent(message: Message): void {
     this.#confirmed();
+    if (message.t === "term_output" || message.t === "term_closed") {
+      const id = message.terminal;
+      if (typeof id !== "string" || !TERMINAL_ID.test(id)) return;
+      // Output can come before the answer that names the terminal, so up to four unknown ones are held until it does.
+      const term = this.#terminals.get(id) ?? (this.#openingTerminal && this.#earlyTerminals.size < 4 ? this.#earlyTerminal(id) : null);
+      if (!term) return;
+      if (message.t === "term_closed") { term.ended(); this.#terminals.delete(id); return; }
+      const bytes = terminalBytes(message.data);
+      if (bytes) term.receive(bytes);
+      return;
+    }
     if (message.t === "status") {
       const machine = readMachine(message);
       if (machine && !mayRequest(machine, "projects")) this.#projectsRead = false;
+      if (machine && !mayRequest(machine, "term_input")) this.#clearTerminals();
       if (machine) this.#paired((v) => ({ ...v, machine, projects: mayRequest(machine, "projects") ? v.projects : [] }));
       return;
     }
@@ -790,6 +810,40 @@ export class MacRemote {
 
   async refreshProjects(): Promise<void> { this.#projectsRead = false; await this.#readMachine(); }
 
+  #earlyTerminal(id: string): MachineTerminal {
+    let term = this.#earlyTerminals.get(id);
+    if (!term) { term = this.#makeTerminal(id); this.#earlyTerminals.set(id, term); }
+    return term;
+  }
+  #makeTerminal(id: string): MachineTerminal {
+    const link = this.#link;
+    return new MachineTerminal(id, async (name, fields) => {
+      if (!link || link !== this.#link || !this.may(name)) return false;
+      return (await this.#ask({ t: name, terminal: id, ...fields }))?.t === "done";
+    });
+  }
+  #clearTerminals(): void {
+    for (const t of [...this.#terminals.values(), ...this.#earlyTerminals.values()]) t.ended();
+    this.#terminals.clear(); this.#earlyTerminals.clear();
+  }
+  async openTerminal(project: string | null, cols = 80, rows = 24): Promise<MachineTerminal | null> {
+    if (this.#openingTerminal || project !== null && (this.#view.phase !== "paired" || !this.#view.projects.some((p) => p.id === project))) return null;
+    this.#openingTerminal = true;
+    const link = this.#link;
+    try {
+      const answer = await this.#operate("term_open", { project, cols, rows });
+      if (this.#link !== link || answer?.t !== "done" || typeof answer.terminal !== "string" || !TERMINAL_ID.test(answer.terminal)) return null;
+      const term = this.#earlyTerminals.get(answer.terminal) ?? this.#makeTerminal(answer.terminal);
+      this.#earlyTerminals.delete(answer.terminal);
+      if (term.closed) return null;
+      this.#terminals.set(term.id, term); return term;
+    } finally {
+      this.#openingTerminal = false;
+      for (const term of this.#earlyTerminals.values()) term.ended();
+      this.#earlyTerminals.clear();
+    }
+  }
+
   async startThread(payload: WorkStart): Promise<Message | null> {
     return this.#operate("start", { ...startPayload(payload) });
   }
@@ -867,7 +921,7 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "revoke", "update", "pair_code", "pair_allow", "set_level"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "term_open", "revoke", "update", "pair_code", "pair_allow", "set_level"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }));
       } catch (error) {
@@ -934,6 +988,7 @@ export class MacRemote {
   }
 
   #stopAll(): void {
+    this.#clearTerminals();
     this.#operationGeneration += 1;
     this.#pendingOperation?.(); this.#pendingOperation = null;
     this.#generation += 1;

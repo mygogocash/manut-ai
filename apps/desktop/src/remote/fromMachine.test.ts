@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fromMachine, machineActivity, raster, MAX_PICTURE_BYTES, PICTURE_CHUNK_BYTES, type MachineDeps } from "./fromMachine";
+import { fromMachine, knownMachineProjects, machineActivity, raster, terminalFolder, MAX_PICTURE_BYTES, PICTURE_CHUNK_BYTES, type MachineDeps } from "./fromMachine";
 import { fromStore } from "./fromStore";
 import { Projector } from "./project";
 import type { AgentInfo } from "../sessions/agents";
@@ -66,6 +66,21 @@ it("lists opaque project ids and their shell-read identity, and starts only a li
   s.signedIn.mockResolvedValue(false);
   expect(await s.work.start(p, may)).toEqual({ ok: false, why: "agent_unavailable" });
   expect(s.openLane).toHaveBeenCalledTimes(1);
+});
+
+it("a terminal may start only in home or in the folder of a project the machine listed, found by its opaque id", async () => {
+  const s = setup();
+  const folder = terminalFolder(knownMachineProjects(s.d));
+  const id = (await s.work.projects())[0]!.id;
+  expect(await folder(null)).toBeNull();
+  expect(await folder(id)).toBe("/private/till");
+  // A folder named by its path, a parent of it, a relative one, home spelled out or a near miss of the id are all unknown.
+  for (const word of ["/private/till", "/private", "../till", "~", "till", id.slice(1), id + "A", id.toLowerCase() === id ? id.toUpperCase() : id.toLowerCase(), "", " " + id, "__proto__", "constructor"]) {
+    expect(await folder(word), word).toBeUndefined();
+  }
+  // What the machine lists is what a terminal may use: a folder that left the list is no longer one.
+  s.state.list.length = 0;
+  expect(await folder(id)).toBeUndefined(); expect(await folder(null)).toBeNull();
 });
 
 it("checks authority after asynchronous project and agent preparation and before openLane or route", async () => {

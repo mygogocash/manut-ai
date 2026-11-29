@@ -28,3 +28,5 @@ export * from "./threads";
 export * from "./vault";
 export * from "./wire";
 export * from "./work";
+
+export * from "./terminal";

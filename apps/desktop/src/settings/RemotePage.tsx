@@ -77,6 +77,8 @@ export interface RemoteViewProps {
   /** Sets what a paired phone may do from afar (item 108b). */
   onLevel?(id: string, level: Level): void;
   onManage?(id: string, on: boolean): void;
+  onTerminal?(id: string, on: boolean): void;
+  onCloseTerminal?(id: string): void;
   /** Tailscale on this Mac (item 78f-2b), read when the page opens; null until read, or where there is no shell. */
   readonly tailscaleHere?: TailscaleState | null;
   readonly tailscaleConsenting?: boolean;
@@ -329,7 +331,9 @@ export function RemoteView(props: RemoteViewProps) {
                     onChange={(level) => props.onLevel?.(phone.id, level as Level)}
                     testId="remote-level"
                   />
-                  {grant.level === "work" && <Toggle on={grant.manage} label={t("machines.manage.permission", { name: phone.name })} onChange={(on) => props.onManage?.(phone.id, on)} testId="remote-manage" />}
+                  {/* Each permission is named beside its switch: Terminal gives a shell on this Mac, so it must not be a bare switch. */}
+                  {grant.level === "work" && <span className="rm-perm"><span className="help">{t("machines.terminal.short")}</span><Toggle on={grant.terminal} label={t("machines.terminal.permission", { name: phone.name })} onChange={(on) => props.onTerminal?.(phone.id, on)} testId="remote-terminal" /></span>}
+                  {grant.level === "work" && <span className="rm-perm"><span className="help">{t("machines.manage.short")}</span><Toggle on={grant.manage} label={t("machines.manage.permission", { name: phone.name })} onChange={(on) => props.onManage?.(phone.id, on)} testId="remote-manage" /></span>}
                   <button type="button" className="btn" onClick={() => props.onUnpair(phone.id)} data-testid="remote-unpair">
                     {t("rm.unpair")}
                   </button>
@@ -339,9 +343,21 @@ export function RemoteView(props: RemoteViewProps) {
           })
         )}
       </div>
+      {!!snapshot.terminals?.length && <>
+        <div className="st-gh">{t("machines.terminal.local")}</div>
+        <div className="st-grp">{snapshot.terminals.map((term) => <Row key={term.terminal}
+          title={t("machines.terminal.device", { name: snapshot.phones.find((p) => p.id === term.device)?.name ?? term.device })}>
+          <button type="button" className="btn" onClick={() => props.onCloseTerminal?.(term.terminal)} data-testid="remote-terminal-close">{t("machines.terminal.close")}</button>
+        </Row>)}</div>
+      </>}
       {snapshot.phones.length > 0 && (
         <div className="st-note" data-testid="remote-levels-note">
           {t("rm.levels")}
+        </div>
+      )}
+      {snapshot.phones.some((phone) => (phone.pendingGrant ?? phone.grant).level === "work") && (
+        <div className="st-note" data-testid="remote-terminal-note">
+          {t("machines.terminal.note")}
         </div>
       )}
     </div>
@@ -409,6 +425,8 @@ export function RemotePage() {
       onCode={(code) => void remoteMac().typeCode(code)}
       onUnpair={(id) => void remoteMac().unpair(id)}
       onLevel={(id, level) => void remoteMac().setLevel(id, level).catch(() => undefined)}
+      onTerminal={(id, on) => void remoteMac().setTerminal(id, on).catch(() => undefined)}
+      onCloseTerminal={(id) => void remoteMac().closeTerminal(id).catch(() => undefined)}
       onManage={(id, on) => void remoteMac().setManage(id, on).catch(() => undefined)}
       tailscaleHere={here}
       tailscaleConsenting={tsConsenting}

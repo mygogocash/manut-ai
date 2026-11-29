@@ -64,6 +64,8 @@ import { type Grant, type Rule, STAYS_ON_MACHINE, covers, ruleFor, isGrant, mayG
 import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatEvents, chatRow } from "./project";
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 import type { MachineManagement, ManageDevices } from "./manage";
+import { TERMINAL_PART } from "@manut/machine-client";
+import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
 import type { Timers } from "./link";
 
 /** The original phone requests and 108c's Work requests. Later phases add handlers for the other table entries. */
@@ -116,12 +118,13 @@ export interface ServeDeps {
    *  Without it `notify` is not offered. */
   notify?(deviceId: string, endpoint: string | null): Refusal | null;
   readonly work?: MachineWork;
+  readonly terminals?: MachineTerminals;
   /** The host's existing Unpair path closes every road and forgets authority before awaiting the keychain. */
   revoke?(deviceId: string): Promise<void>;
   readonly manage?: MachineManagement;
   readonly devices?: ManageDevices;
   readonly timers?: Timers;
-  pushSession?(device: string, session: string, message: Record<string, unknown>): void;
+  pushSession?(device: string, session: string, message: Record<string, unknown>): void | Promise<void>;
 }
 
 type Message = Record<string, unknown>;
@@ -179,7 +182,7 @@ export class Server {
   }
 
   get requests(): readonly string[] {
-    return [...REQUESTS, ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
+    return [...REQUESTS, ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
@@ -204,7 +207,7 @@ export class Server {
     if (rule === null) return refuse("unknown_request");
     const allowed = this.#covered(deviceId, rule);
     if (allowed !== null) return refuse(allowed);
-    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
+    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -226,15 +229,22 @@ export class Server {
 
   async #work(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
     const fields: Record<string, string[]> = {
+      term_open: ["project", "cols", "rows", "passkey"], term_input: ["terminal", "data"], term_resize: ["terminal", "cols", "rows"], term_close: ["terminal"],
       status: [], projects: [], start: ["project", "agent", "model", "effort", "title", "message", "passkey"],
       send: ["chat", "message", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
       update: ["now", "turns", "passkey"], report: [], pair_code: ["passkey"], pair_allow: ["digits", "grant", "passkey"], set_level: ["device", "grant", "passkey"],
     };
     if (Object.keys(request).some((key) => !["t", "id", ...(fields[name] ?? [])].includes(key))) return refuse("malformed");
     const work = this.#deps.work;
-    if ((!["revoke", ...MANAGE_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
-    let payload: WorkStart | PictureRequest | { chat: string; message: string } | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
-    if (name === "start") {
+    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
+    let payload: TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
+    if (name === "term_open") {
+      if (!(request.project === null || text(request.project, 128)) || !terminalSize(request.cols, request.rows)) return refuse("malformed");
+      payload = { project: request.project as string | null, cols: request.cols as number, rows: request.rows as number };
+    } else if ((TERMINAL_REQUESTS as readonly string[]).includes(name)) {
+      if (!text(request.terminal, 64) || name === "term_input" && (typeof request.data !== "string" || !request.data.length || new TextEncoder().encode(request.data).length > TERMINAL_PART)
+        || name === "term_resize" && !terminalSize(request.cols, request.rows)) return refuse("malformed");
+    } else if (name === "start") {
       const project = text(request.project), agent = text(request.agent, 128), title = text(request.title, 120), message = text(request.message, 32_000);
       if (!project || !agent || !title?.trim() || !message?.trim() || ["model", "effort"].some((key) => request[key] !== undefined && text(request[key], 256) === null)) return refuse("malformed");
       payload = { project, agent, title, message, ...(request.model === undefined ? {} : { model: request.model as string }), ...(request.effort === undefined ? {} : { effort: request.effort as string }) };
@@ -283,6 +293,19 @@ export class Server {
     const perform = async (): Promise<Message[]> => {
       const denied = may();
       if (denied) return refuse(denied);
+      if ((TERMINAL_REQUESTS as readonly string[]).includes(name)) {
+        const terms = this.#deps.terminals;
+        if (!terms || !this.#deps.pushSession) return refuse("not_offered");
+        if (name === "term_open") {
+          const terminal = await terms.open(device, sessionId, payload as TerminalOpen, may, (message) => this.#deps.pushSession!(device, sessionId, message));
+          return [{ t: "done", id, terminal }];
+        }
+        const terminal = request.terminal as string;
+        const ok = name === "term_input" ? await terms.input(device, sessionId, terminal, request.data as string)
+          : name === "term_resize" ? await terms.resize(device, sessionId, terminal, request.cols as number, request.rows as number)
+          : await terms.closeOwned(device, sessionId, terminal);
+        return ok ? [{ t: "done", id }] : refuse("no_terminal");
+      }
       if (name === "update") {
         const p = payload as { now: boolean; turns: string[] };
         const why = await this.#deps.manage!.update(p.now, p.turns, may, expectedVersion!);
@@ -356,6 +379,7 @@ export class Server {
   /** A channel's Work authorization never survives its close, even when this device has another road open. */
   endSession(device: string, session: string): void {
     const key = JSON.stringify([device, session]);
+    this.#deps.terminals?.endSession(device, session);
     this.#workSessions.delete(key);
     const watch = this.#statusWatches.get(key);
     if (watch?.timer !== null && watch?.timer !== undefined) this.#deps.timers?.clear(watch.timer);
@@ -378,6 +402,7 @@ export class Server {
 
   /** Coalesce changed rows per channel, preserving its own binding and omitting the pairing code from other grants. */
   publishStatus(): void {
+    this.#deps.terminals?.enforce();
     if (this.#closed || !this.#deps.work || !this.#deps.pushSession) return;
     for (const [key, watch] of this.#statusWatches) {
       if (watch.reading || watch.timer !== null) continue;
@@ -666,6 +691,7 @@ export class Server {
    *  revisions stay (only asks gone from the store let go of what they showed), so a phone that comes back cannot answer
    *  an ask that changed while it was away at the revision it saw before. */
   left(deviceId: string): void {
+    this.#deps.terminals?.endSession(deviceId);
     for (const watch of this.#statusWatches.values()) if (watch.device === deviceId) this.endSession(deviceId, watch.session);
     for (const [key, session] of this.#workSessions) if (session.device === deviceId) this.#workSessions.delete(key);
     for (const [chat, watched] of this.#watched) {
@@ -681,6 +707,7 @@ export class Server {
   /** Everything ends: the switch went off. */
   clear(): void {
     this.#closed = true;
+    this.#deps.terminals?.clear();
     this.#watched.clear();
     this.#journal.clear();
     this.#decisionChains.clear();

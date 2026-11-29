@@ -1,10 +1,12 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
+import { decisionChallenge, fromBase64Url } from "@manut/remote-channel";
 import { RemoteMac } from "../../desktop/src/remote/host";
 import { memoryKeyring } from "../../desktop/src/remote/keys";
 import type { RelaySocket } from "../../desktop/src/remote/link";
 import { FakeChats, PLAIN } from "../../desktop/src/remote/testkit/chats";
 import { type PhoneSocket, TestPhone } from "../../desktop/src/remote/testkit/phone";
+import { MachineTerminals } from "../../desktop/src/remote/terminals";
 
 /// The Mac's side of reaching it from a phone (item 78b, apps/desktop/src/remote/), run against the REAL relay object in
 /// workerd: the Mac is the desktop's own RemoteMac, with a keyring in memory and chats a test controls, and the phone is
@@ -87,7 +89,7 @@ const toB64Url = (bytes: Uint8Array) => {
 };
 
 /// A Mac on the real relay, switched on and through its hello.
-async function macOnRelay(carried: Carried[] = []) {
+async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals) {
   const keyring = memoryKeyring();
   const chats = new FakeChats();
   const remote = new RemoteMac({
@@ -97,6 +99,7 @@ async function macOnRelay(carried: Carried[] = []) {
     probe: async () => "on",
     chats,
     actions: chats.actions,
+    ...(terminals ? { terminals } : {}),
     now: () => Date.now(),
   });
   await remote.turnOn();
@@ -178,6 +181,69 @@ describe("the Mac and a phone through the real relay", () => {
         for (const text of [toHex(key), toB64Url(key)]) expect(contains(bytes, new TextEncoder().encode(text))).toBe(false);
       }
       expect(contains(bytes, new TextEncoder().encode(hostKey.d))).toBe(false);
+    }
+  });
+
+  it("a terminal opened from a phone sends what is typed and printed only sealed, and ends with the session (item 108f)", async () => {
+    const carried: Carried[] = [];
+    let print: (data: Uint8Array | string) => void = () => {};
+    const shell = {
+      start: vi.fn(async (_cwd: string | null, _cols: number, _rows: number, out: (data: Uint8Array | string) => void) => { print = out; return { id: 5 }; }),
+      write: vi.fn(async () => {}), resize: vi.fn(async () => {}), close: vi.fn(async () => {}), ack: vi.fn(),
+    };
+    const terminals = new MachineTerminals(shell, async (project) => (project === null ? null : undefined),
+      { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) });
+    const { remote } = await macOnRelay(carried, terminals);
+    const phone = new TestPhone({ name: "Somchai's iPhone", connect: (host) => socketTo(`/relay/v1/hosts/${host}/phone`, "phone", carried) });
+    expect(await remote.startPairing()).toBe(true);
+    const view = remote.snapshot().pairing;
+    if (view.phase !== "showing") throw new Error("no code");
+    expect(await phone.pair(view.link, (code) => remote.typeCode(code), { rp: RP })).toBe("paired");
+    const id = phone.deviceId!;
+    const session = await phone.connect();
+    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+
+    // Paired as Answer, so a terminal is refused; Work alone is refused too; Work and Terminal, given at the Mac, opens one
+    // after a passkey for exactly that opening.
+    const open = { t: "term_open", project: null, cols: 80, rows: 24 };
+    expect(await session.request(open)).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setLevel(id, "work");
+    expect(await session.request(open)).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setTerminal(id, true);
+    const challenge = await session.request(open);
+    expect(challenge.t).toBe("challenge");
+    const bytes = await decisionChallenge(fromBase64Url(String(challenge.nonce)), { deviceId: id, requestId: String(challenge.binding), revision: 1, optionId: String(challenge.option) });
+    const proof = await phone.authenticator.get(RP, bytes);
+    const opened = await session.request({ ...open, passkey: { challengeId: challenge.nonce, credentialId: toB64Url(proof.credentialId), clientDataJSON: toB64Url(proof.clientDataJSON),
+      authenticatorData: toB64Url(proof.authenticatorData), signature: toB64Url(proof.signature) } });
+    expect(opened.t).toBe("done");
+    const terminal = String(opened.terminal);
+    expect(shell.start).toHaveBeenCalledTimes(1);
+    expect(shell.start.mock.calls[0]?.slice(0, 3)).toEqual([null, 80, 24]);
+
+    // Typing goes in, printing comes out, across the real relay.
+    expect(await session.request({ t: "term_input", terminal, data: "private-input-marker\r" })).toMatchObject({ t: "done" });
+    expect(shell.write).toHaveBeenCalledWith(5, "private-input-marker\r");
+    print("private-output-marker\r\n");
+    const [printed] = await session.pushed(1);
+    expect(printed).toMatchObject({ t: "term_output", terminal });
+    expect(new TextDecoder().decode(fromBase64Url(String(printed!.data)))).toBe("private-output-marker\r\n");
+    expect(remote.snapshot().terminals).toEqual([{ terminal, device: id }]);
+
+    // The session going away takes the terminal with it.
+    session.close();
+    await vi.waitFor(() => expect(shell.close).toHaveBeenCalledWith(5), { timeout: 5_000 });
+    expect(remote.snapshot().terminals).toEqual([]);
+    remote.turnOff();
+
+    // What crossed the relay held neither marker, as it was typed, as the shell printed it, or as base64url or hex of it.
+    expect(carried.length).toBeGreaterThan(20);
+    for (const { data } of carried) {
+      const frame = typeof data === "string" ? new TextEncoder().encode(data) : data;
+      for (const marker of ["private-input-marker", "private-output-marker"]) {
+        const raw = new TextEncoder().encode(marker);
+        for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
+      }
     }
   });
 
