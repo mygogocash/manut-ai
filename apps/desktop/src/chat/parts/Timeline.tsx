@@ -17,6 +17,7 @@ export interface SessionQueue {
 import { quoteFor } from "./answers";
 import { SystemDetail } from "./SystemDetail";
 import { ErrorBoundary } from "../../ui/ErrorBoundary";
+import { capsuleOf } from "../../ui/capsule";
 import { LiveFace, TypingRow, answeringOnSend, awaitingFirstToken } from "./Typing";
 import { liveFaceRow, turnWaits } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
@@ -271,7 +272,7 @@ export function Timeline({
   const aboveLine = !!liveId && items.some((i) => i.kind === "activity" && i.id === liveId);
   const typingRow = typing ? (
     <div className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
-      <TypingRow bot={bot.name} name={bot.display_name} face={face} />
+      <TypingRow bot={bot.name} name={bot.display_name} face={face} capsule={capsuleOf(chat?.turn) ?? "thinking"} />
     </div>
   ) : null;
 

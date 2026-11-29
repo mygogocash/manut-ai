@@ -5,7 +5,7 @@ import { useLanded } from "../parts/arrival";
 import { useState, type KeyboardEvent } from "react";
 import type { SlotProps } from "../../features";
 import { getStore, liveLabel, subagentEnded, THINKING, WORKING, type Step } from "../../state/store";
-import { ChevronRight, Spinner } from "../../ui";
+import { CapsuleGlyph, ChevronRight, Spinner, capsuleOf } from "../../ui";
 import { elapsed } from "../../app/time";
 import { useClock } from "../../app/clock";
 import { t, t as tr, tx, type Key } from "../../i18n";
@@ -225,6 +225,9 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
   // what the details show: a delegate_task that handed out dag parts is one row per part
   const n = t.steps.reduce((k, st) => k + (st.name === "delegate_task" && st.dag?.length ? st.dag.length : 1), 0);
   const state = live ? "live" : t.outcome === "interrupted" || t.outcome === "ended" || t.outcome === "error" ? t.outcome : "done";
+  // what the capsule says of a turn that is working; a turn that waits on a card takes the amber dot below before it, and one that failed or
+  // ended has none (capsuleOf)
+  const capsule = live ? capsuleOf(t) : null;
   const canOpen = n > 0;
   // the done mark settles only when the turn ended while the person watched, never on a line opened from history
   const landed = useLanded(state === "done");
@@ -255,6 +258,10 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
           // a turn that waits on a card is not being worked on: a still amber dot, not the spinner, and the line does not shimmer
           waiting ? (
             <span className="act-wait" aria-hidden data-testid="activity-wait" />
+          ) : capsule ? (
+            // the status capsule's grid takes the spinner's place (item 168), lit for the step the line names; the line's own words
+            // are the capsule's word, shimmering beside it. A step that is not one of its five states keeps the spinner.
+            <CapsuleGlyph state={capsule} testId="activity-capsule" />
           ) : (
             <Spinner size={11} label={tr("ui.working")} />
           )

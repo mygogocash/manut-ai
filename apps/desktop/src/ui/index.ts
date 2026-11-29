@@ -5,6 +5,8 @@ export { Pill } from "./Pill";
 export { KeyCaps } from "./KeyCaps";
 export { Modes, type ModesProps } from "./Modes";
 export { Spinner } from "./Spinner";
+export { CapsuleGlyph, StatusCapsule } from "./StatusCapsule";
+export { capsuleOf, capsuleWord, CAPSULE_STATES, type CapsuleState } from "./capsule";
 export { LiveRing, Ticker, TypingDots } from "./Live";
 export { Popover } from "./Popover";
 export * from "./icons";

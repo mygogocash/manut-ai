@@ -16,7 +16,7 @@ import { Timeline } from "../chat/parts/Timeline";
 import { Composer } from "../chat/parts/Composer";
 import { CheckIcon } from "../chat/model/CheckIcon";
 import "../chat/model/model.css";
-import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon } from "../ui";
+import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon, capsuleOf } from "../ui";
 import { composing } from "../lib/ime";
 import { modesOf, queueOff, steersOf, usageText } from "./controls";
 import { ModelMenu } from "../chat/box/ModelMenu";
@@ -916,7 +916,7 @@ export function SessionView() {
   // showed once a turn is over it is the tag after the branch (LaneHeadTags), beside the plain word Ready: one mark, never both. Only
   // a lane whose agent runs: a session that ended, or waits for Resume, says how in its own words, as it did. The person has the lane
   // open, so it is never "not looked at" here.
-  const laneMark = lane && rec.status === "running" && !rec.paused ? laneMarkOf(laneStatus(laneFactsOf(rec, laneOf(chatKey), turn, needs ? 1 : 0))) : null;
+  const laneMark = lane && rec.status === "running" && !rec.paused ? laneMarkOf(laneStatus(laneFactsOf(rec, laneOf(chatKey), turn, needs ? 1 : 0)), false, capsuleOf(c?.turn)) : null;
   const termMark = mode === "terminal" ? terminalMark(rec, ss.unseen[rec.id]) : null;
   const status = rec.paused
     ? t("resume.pausedShort")
@@ -964,7 +964,8 @@ export function SessionView() {
             >
               {laneMark && headDot(laneMark) && <LaneDot mark={laneMark} testId="session-lane-mark" />}
               {termMark && <TerminalStateMark mark={termMark} />}
-              {status}
+              {/* with the status capsule's grid beside it (item 168) the word has the light passing over it: a working lane is the one case */}
+              {laneMark?.capsule ? <span className="mo-shimmer">{status}</span> : status}
             </span>
             {bg > 0 && (
               <>

@@ -16,6 +16,7 @@
 // (sessions/sessions.ts `flag` and `seen`, which already never flag the session on screen), so this file only reads it.
 import { dayTime } from "../app/time";
 import { t, type Key } from "../i18n";
+import type { CapsuleState } from "../ui/capsule";
 import { laneStatus, laneTag, type LaneFacts, type LaneStatus } from "./lane";
 
 /** The kit's status tones: ok, err, run, warn, and the plain one. */
@@ -31,16 +32,27 @@ export interface LaneMark {
   pulses: boolean;
   /** The turn ended while the lane's chat was off screen, and the person has not opened it since. */
   notLooked: boolean;
+  /** The step a working lane is on, when it is one of the status capsule's five states (item 168, ui/capsule.ts): the open lane's header
+   *  draws that step's grid where the working dot pulsed. Only a lane that is working has one, so Needs you and a failure never do. */
+  capsule?: CapsuleState;
 }
 
 /** The states a finished turn that was not looked at still shows: the ones a lane reads by its rewind or its tests. */
 const LOOKED_AT_SHOWS: ReadonlySet<LaneStatus> = new Set<LaneStatus>(["reverted", "checked", "tests_failed", "unconfirmed", "not_run"]);
 
 /** The one mark of a lane in `status`. `unseen`: the sessions store says its last turn ended while the person was not looking and they
- *  have not opened it since. */
-export function laneMarkOf(status: LaneStatus, unseen = false): LaneMark {
+ *  have not opened it since. `capsule`: the state of the lane's running turn (ui/capsule.ts `capsuleOf`), kept only for a lane that is
+ *  working. */
+export function laneMarkOf(status: LaneStatus, unseen = false, capsule?: CapsuleState | null): LaneMark {
   const tag = laneTag(status);
-  return { status, tone: tag.tone, words: tag.key, pulses: status === "working", notLooked: unseen && LOOKED_AT_SHOWS.has(status) };
+  return {
+    status,
+    tone: tag.tone,
+    words: tag.key,
+    pulses: status === "working",
+    notLooked: unseen && LOOKED_AT_SHOWS.has(status),
+    ...(status === "working" && capsule ? { capsule } : {}),
+  };
 }
 
 /** The same from the facts a lane's state is read from, in `laneStatus`'s order of priority. */

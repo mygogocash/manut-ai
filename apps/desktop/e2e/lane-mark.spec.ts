@@ -117,13 +117,15 @@ test("the open lane's header says the lane's one mark once: the dot for Working 
   expect(await page.getByTestId("session-status").evaluate((e) => getComputedStyle(e, "::before").content)).toBe("none");
   await expect(menuRow(page, a).getByTestId("menu-lane-mark")).toHaveAttribute("data-tone", "plain");
 
-  // work in progress is the one mark that pulses, here and in the menu; the tag gives way to the dot
+  // work in progress is the one mark that pulses, here and in the menu; the tag gives way to the dot, which in the header is the status
+  // capsule's grid once the step is one of its five (item 168): the grid's own dots pulse in turn, and the menu's row keeps the dot
   await send(page, a, "/kit slow");
   await expect(status(page)).toHaveText("Working");
   await expect(tag(page)).toHaveCount(0);
   await expect(dot).toHaveCount(1);
   await expect(dot).toHaveAttribute("data-tone", "run");
-  expect(await animation(dot)).toBe("pulse");
+  await expect(dot).toHaveAttribute("data-capsule", /^(writing|running)$/);
+  expect(await dot.locator(".capsule-g i").evaluateAll((els) => els.map((e) => getComputedStyle(e).animationName))).toContain("pulse");
   expect(await animation(menuRow(page, a).getByTestId("menu-lane-mark"))).toBe("pulse");
   // the header's own old dot is not drawn besides: one mark
   expect(await page.getByTestId("session-status").evaluate((e) => getComputedStyle(e, "::before").content)).toBe("none");
@@ -164,7 +166,9 @@ test("while a turn waits on its card no working ring turns anywhere, and the fac
   // while it works the one live face of the run (beside the typing dots) wears the working ring, and the line spins and shimmers
   await expect(page.locator(".ui-ring")).toHaveCount(1);
   const live = page.locator('[data-testid="activity"][data-state="live"]');
-  await expect(live.locator(".ui-spin")).toHaveCount(1);
+  // (the status capsule's grid is where the spinner was while the step is one of its five: item 168)
+  await expect(live.locator(".ui-spin")).toHaveCount(0);
+  await expect(live.getByTestId("activity-capsule")).toHaveCount(1);
   await expect(live.locator(".mo-shimmer")).toHaveCount(1);
   expect(await loops(page)).toContain("ui-ring-turn");
   await expect(tag(page)).toHaveText("Checked", { timeout: 20_000 });
@@ -178,6 +182,8 @@ test("while a turn waits on its card no working ring turns anywhere, and the fac
   await expect(page.getByTestId("typing-ring")).toHaveCount(0);
   await expect(page.locator(".ui-ring")).toHaveCount(0);
   await expect(live.locator(".ui-spin")).toHaveCount(0);
+  await expect(live.getByTestId("activity-capsule")).toHaveCount(0);
+  await expect(page.locator(".capsule-g, .capsule")).toHaveCount(0);
   await expect(live.locator(".mo-shimmer")).toHaveCount(0);
   await expect(page.getByTestId("activity-wait")).toBeVisible();
   // the face wears the kit's waiting look: the amber frame, breathing, and the question badge

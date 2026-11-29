@@ -234,7 +234,9 @@ menu, the palette's rows and the header; not looked at is the sessions store's o
 the states from Reverted down and never over an ask, a turn that runs or a failure; the header says the mark once, as the dot beside
 Working or Needs you, or as the tag after the branch (167e) with the plain word Ready beside it; no ring turns, the activity line's spinner and shimmer stop and the face wears the Needs you look
 (an amber frame that breathes and the question badge) while a card waits; the palette lists no lane until 167c, and its rows already
-carry the mark.
+carry the mark. Item 168 (`docs/decisions/168-status-capsule.md`) gives work in progress a face of its own: the status capsule, a 3 by 5
+grid of dots lit for the step (Thinking, Reading, Editing, Running, Searching) beside one word with a light over it, in the typing bubble, the
+activity line and the open lane's header, and never for Needs you or a failure.
 
 ### Review
 
@@ -393,6 +395,7 @@ BrandLayout, with their Dark twins), backed up first; Main is unchanged, as the 
 | Search in Settings | 167i | Settings, StatesSystem |
 | A developer's first visit to the Code page | 167j | StatesCodeDev |
 | Back and forward | 167k | KitNavigation |
+| A status capsule for an agent at work | 168 | KitCapsule (new), KitStatus, BrandMotion, Chat, StatesAsk, StatesCode |
 
 ## Lifts and dependencies
 
