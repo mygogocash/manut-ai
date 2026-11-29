@@ -549,7 +549,7 @@ function SessionApproval({ rec }: { rec: SessionRec }) {
 function DraftPane({ rec }: { rec: SessionRec }) {
   const ss = useSessions();
   const accounts = useAccounts();
-  const way = draftOpen(rec.agent, ss.agents, ss.opens);
+  const way = rec.laneSource ? "chat" : draftOpen(rec.agent, ss.agents, ss.opens);
   const mode = sessionMode(ss.agents, { agent: rec.agent, open: way });
   const terminal = mode === "terminal";
   // until the look-up answers, the agent counts as there (a flash of "not found" would be wrong more often)
@@ -606,7 +606,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
         tools={
           <>
             <AgentFixed agent={rec.agent} />
-            <OpenPick rec={rec} way={way} />
+            {!rec.laneSource && <OpenPick rec={rec} way={way} />}
           </>
         }
         action={

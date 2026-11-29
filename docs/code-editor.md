@@ -529,6 +529,15 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   then the draft's own first message (`start`), so the lane's chat opens in front with its branch, folder and pane. `draftChat` names
   the agent's Ask mode on its draft (Claude Code `default`, Codex `ask`), for the menu and the box alike; an agent with no modes here
   starts in the careful one the shell picks, as before.
+- **From a branch (item 147).** New lane opens the same + menu, whose From a branch lists the project's local branches and
+  remote branches git already knows (`for-each-ref` through the shell's runner; opening the list never fetches). Choosing one
+  then an agent opens a fresh chat draft that names the starting point. The first message makes its folder and starts the
+  agent in its Ask mode (`default` for Claude Code, `ask` for Codex). Its draft stays a chat. Nothing in the selected branch
+  runs on selection or checkout; setup still asks first. An explicit start that fails keeps a failed session with the reason
+  and starts no agent in the developer's folder.
+- **Make again (item 147).** Each of Kit's kept folders offers Make again, even when its folder is gone: the same agent
+  choice and fresh draft, starting from its kept branch. It brings committed work only; files not committed in the old folder
+  stay there. A branch still checked out in the old folder gets a newly named lane branch, as From a branch does.
 - **What opens in the lane (item 167g).** A chat draft, a lane once its first message goes, lists under its note what opens there,
   each with the person's key in 167d's caps and a press that does what the key does: Open a terminal, Open Details, Open the command
   palette and Show every shortcut (`code/LaneOpens.tsx`).
@@ -1499,6 +1508,17 @@ its agent there, and everything that reads a lane reads it there: Kit's dial, th
 main-moved note and what keeps running (`workDir` in `code/laneBranch.ts`). Several lanes work at once, none touching
 another's files or the developer's folder.
 
+- **An existing branch (item 147).** From a branch and Make again check out the selected local branch itself: commits made
+  in the lane land on that branch. A branch already checked out in the developer's folder or any other worktree gets a new
+  branch named with the lane's usual prefix and first-message words, made from the selected tip; the lane says which branch
+  it uses and why. A remote branch gets a same-named local branch tracking it. An existing local branch is never reset or
+  repointed: if it differs from the selected remote or tracks another ref, the start refuses with `branch_exists`. A busy
+  local branch can instead be copied from the selected remote tip. Branch names are checked with git's
+  `check-ref-format --branch`, with leading `-` and revision shorthand refused. New records use version 2 to accept these
+  branch names; version 1 records keep their old validation. Counts and removal use qualified branch refs so a name such as
+  `@` cannot hide commits by resolving as HEAD. With `unattended`, item 114's config checks and item 118's empty worktree,
+  second config read and guarded checkout apply to every starting point. A rollback that undoes a failed checkout preserves
+  a branch that existed before it.
 - **Where the folders live.** `~/.manut/lanes/<project>/<words>`, or `<chosen folder>/<project>/<words>` when the person chose
   a folder in Settings › Worktrees (last bullet of this list): never inside the developer's folder or its `.git`. `<project>` is the repository folder's name as one plain word, `<words>` the branch's words after
   `kit/` (`kit/promptpay-qr` works in `~/.manut/lanes/web-app/promptpay-qr`), with `-2`, `-3` … when that name is on disk
@@ -1943,6 +1963,16 @@ opened it, when it changed, its checks and review, and whether it is a lane's or
 ...,reviewDecision,mergeable,baseRefName` and `glab mr list --output json` (`detailed_merge_status`, `has_conflicts`), masked as
 Tasks masks. A row opens the request in the app: title, description as plain text, checks, at most 300 changed files with their
 counts (`gh pr view --json files,additions,deletions,changedFiles`; GitLab's `changes_count` alone), Open on GitHub, and Merge.
+
+**Start lane on this request (item 147)** opens the same + menu's agent choice and an unsent chat draft in the row's project,
+including a fork's request. Its first message fetches the head through the lane runner, from the exact remote address Tasks
+selected (including the host), for at most `FETCH_LIMIT` (10 seconds), with terminal, askpass and credential-manager prompts
+disabled. GitHub fetches `refs/pull/<n>/head:refs/heads/manut/pr-<n>`; GitLab fetches
+`refs/merge-requests/<n>/head:refs/heads/manut/mr-<n>`. The number comes from the list as a positive JSON integer of at most
+nine digits, never head text or a URL. The fetch writes no other ref, FETCH_HEAD, tag or submodule and runs no maintenance.
+It never forces: an existing request branch that git cannot fast-forward, or that another worktree has checked out, stops
+the start and says why. From a branch can make another lane from that branch's already-fetched commits. The resulting lane
+uses the same `make_with` rules and Ask-mode draft as a branch start; nothing is pushed, merged or installed by this action.
 
 **Merge from the list is the lane's ask.** A lane's request goes to `review_ask_merge` with the lane's folder, as the lane's own
 Merge does. Any other goes to `review_ask_merge_pull` (`review.rs` `ask_merge_pull`) with the project's folder: the folder's

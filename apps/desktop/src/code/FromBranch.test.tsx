@@ -35,3 +35,12 @@ test("the branch list shows loading, empty and failed reads with retry", () => {
   expect(p.onRetry).toHaveBeenCalledOnce();
   expect(p.onPick).not.toHaveBeenCalled();
 });
+
+test("a local branch named like a remote branch keeps its own choice", () => {
+  const p = props({ rows: [{ branch: "origin/feature", remote: "" }, { branch: "feature", remote: "origin" }] });
+  const buttons = elements(FromBranchView(p)).filter((e) => e.props["data-testid"] === "lane-branch");
+  expect(new Set(buttons.map((b) => b.key)).size).toBe(2);
+  for (const button of buttons) (button.props.onClick as () => void)();
+  expect(p.onPick).toHaveBeenNthCalledWith(1, { kind: "branch", branch: "origin/feature", remote: "" });
+  expect(p.onPick).toHaveBeenNthCalledWith(2, { kind: "branch", branch: "feature", remote: "origin" });
+});

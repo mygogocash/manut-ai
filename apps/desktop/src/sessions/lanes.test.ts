@@ -50,7 +50,10 @@ async function setup(over: { branch?: string; left?: number; laneWorktree?: Sess
   const base = {
     kind: "mock",
     reset: async () => {},
-    agents: async () => [{ id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" }],
+    agents: async () => [
+      { id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" },
+      { id: "codex", label: "Codex", mode: "chat", path: "/bin/codex" },
+    ],
     home: async () => "/w",
     pickFolder: async () => null,
     branch: async (cwd: string) => {
@@ -413,20 +416,22 @@ test("a deleted chat's folder goes through the shell's clean-up when it is on, a
 });
 
 
-test.each([
+const EXPLICIT_SOURCES = [
   { kind: "branch", branch: "feature/Existing", remote: "" },
   { kind: "branch", branch: "feature/Remote", remote: "origin" },
   { kind: "pull", source: "github", repo: "shop/site", number: 12 },
   { kind: "pull", source: "gitlab", repo: "shop/site", number: 9 },
   { kind: "branch", branch: "kit/kept" },
-] as const)("an explicit starting point uses the existing draft path in Ask mode: %j", async (source) => {
+] as const;
+test.each(EXPLICIT_SOURCES.flatMap((source) => (["claude", "codex"] as const).map((agent) => ({ source, agent }))))("an explicit starting point uses the existing draft path in Ask mode: %j", async ({ source, agent }) => {
   const x = await setup();
-  const id = x.ss.draftChat("claude", DEV, true, source);
-  expect(x.row(id)).toMatchObject({ status: "draft", mode: "default", laneSource: source });
+  const mode = agent === "codex" ? "ask" : "default";
+  const id = x.ss.draftChat(agent, DEV, true, source);
+  expect(x.row(id)).toMatchObject({ status: "draft", mode, laneSource: source });
   expect(x.s.calls).toEqual([]);
   await x.ss.start(id, "Read this branch");
   expect(x.s.made[0].start).toEqual({ root: "", remote: false, source });
-  expect(x.s.modes).toEqual(["default"]);
+  expect(x.s.modes).toEqual([mode]);
   expect(x.s.started).toEqual([x.row(id)!.lane!.dir]);
 });
 

@@ -747,13 +747,17 @@ impl Git {
         if !crate::lane_source::branch_name(&rec.branch) {
             return None;
         }
-        let froms: &[&str] = if rec.helper.is_some() { &[rec.at.as_str()] } else { &[rec.base.as_str(), rec.at.as_str()] };
-        for &from in froms {
-            if !crate::lane_source::branch_name(from) {
-                continue;
-            }
-            let range = format!("{from}..{}", rec.branch);
-            if let Some(n) = self.line(at, &["rev-list", "--count", &range]).and_then(|l| l.parse().ok()) {
+        let mut froms = Vec::new();
+        if rec.helper.is_none() && crate::lane_source::branch_name(&rec.base) {
+            froms.push(format!("refs/heads/{}", rec.base));
+        }
+        if rec.at.len() >= 40 && rec.at.bytes().all(|b| b.is_ascii_hexdigit()) {
+            froms.push(rec.at.clone());
+        }
+        for from in froms {
+            // A valid branch such as @ must name its branch, never git's revision shorthand or a same-named tag.
+            let range = format!("{from}..refs/heads/{}", rec.branch);
+            if let Some(n) = self.line(at, &["rev-list", "--count", &range, "--"]).and_then(|l| l.parse().ok()) {
                 return Some(n);
             }
         }

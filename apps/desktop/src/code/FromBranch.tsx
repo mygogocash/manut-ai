@@ -18,7 +18,7 @@ export function FromBranchView({ rows, error, onPick, onRetry }: FromBranchProps
       : rows.length === 0 ? <p className="ss-empty">{t("lane.from.empty")}</p>
       : rows.map((r) => {
         const source: LaneSource = { kind: "branch", ...r };
-        return <button type="button" role="menuitem" className="ss-item" key={`${r.remote}/${r.branch}`} onClick={() => onPick(source)} data-testid="lane-branch" data-branch={sourceName(source)}>
+        return <button type="button" role="menuitem" className="ss-item" key={JSON.stringify([r.remote, r.branch])} onClick={() => onPick(source)} data-testid="lane-branch" data-branch={sourceName(source)}>
           <span className="ss-n mono">{sourceName(source)}</span><span className="ss-missing">{t(r.remote ? "lane.from.remote" : "lane.from.local")}</span>
         </button>;
       })}

@@ -79,11 +79,13 @@ fn remote_names(git: &Git, cwd: &Path) -> Result<Vec<String>, String> {
 
 /// The remote must name the request's repository, as Tasks does, rather than whichever branch happens to track origin.
 fn pull_remote(git: &Git, cwd: &Path, source: &str, repo: &str) -> Result<String, String> {
-    let listed = tasks::folder_remote(cwd).ok_or("no_remote")?;
+    let selected_url = tasks::folder_remote_url(cwd).ok_or("no_remote")?;
+    let listed = tasks::parse_remote(&selected_url).ok_or("no_remote")?;
     if listed.source != source || !listed.repo.eq_ignore_ascii_case(repo) { return Err("wrong_remote".into()); }
     for remote in remote_names(git, cwd)? {
         if let Some(url) = git.line(cwd, &["config", "--get", &format!("remote.{remote}.url")]) {
-            if tasks::parse_remote(&url).is_some_and(|r| r.source == source && r.repo.eq_ignore_ascii_case(repo)) { return Ok(remote); }
+            // Tasks chooses origin, else the first configured URL. A matching slug on another host is another request.
+            if url == selected_url { return Ok(remote); }
         }
     }
     Err("no_remote".into())
@@ -162,6 +164,9 @@ mod tests {
         assert!(!d.join("lane.txt").exists());
         assert!(lane::remove(&home, &made.worktree, &lane::RemoveAsk::default()).unwrap().removed);
         assert!(!sh(&d, &["rev-parse", "feature/Existing"]).is_empty());
+        let again = lane::make_with(&home, &d, &names(&["kit/again"]), &branch("feature/Existing")).unwrap();
+        assert_eq!(again.branch, "feature/Existing");
+        assert_eq!(fs::read_to_string(Path::new(&again.worktree).join("lane.txt")).unwrap(), "lane\n");
         fs::remove_dir_all(home).unwrap();
     }
 
@@ -192,6 +197,81 @@ mod tests {
         let made = lane::make_with(&home, &d, &names(&["kit/remote"]), &start).unwrap();
         assert_eq!(made.branch, "feature");
         assert_eq!(sh(Path::new(&made.worktree), &["rev-parse", "--abbrev-ref", "@{upstream}"]), "origin/feature");
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn item147_existing_branch_names_still_support_review_and_cleanup() {
+        for name in ["main", "feature/Existing", "feature/日本語", "+feature"] {
+            let push = crate::review::push_argv("origin", name).unwrap();
+            assert_eq!(push.last().unwrap(), &format!("refs/heads/{name}:refs/heads/{name}"));
+            for source in [tasks::Source::Github, tasks::Source::Gitlab] {
+                assert!(crate::review::create_argv(source, "o/r", name, "main", "Review", "").is_ok());
+                assert!(crate::lane_clean::merged_argv(source, "o/r", name).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn item147_a_unicode_branch_keeps_its_remote_counts() {
+        let (home, d) = repo("147-unicode").unwrap();
+        with_origin(&home, &d);
+        sh(&d, &["push", "-q", "origin", "main:feature/日本語"]);
+        let start = Start { source: Some(Source::Branch { branch: "feature/日本語".into(), remote: "origin".into() }), unattended: true, ..Start::default() };
+        let made = lane::make_with(&home, &d, &names(&["kit/unicode"]), &start).unwrap();
+        let counts = crate::lane_remote::read(&home, &made.dir).unwrap();
+        assert_eq!(counts.upstream.as_deref(), Some("origin/feature/日本語"));
+        assert_eq!((counts.ahead, counts.behind), (0, 0));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn item147_a_tag_with_the_same_name_never_detaches_the_selected_branch() {
+        let (home, d) = repo("147-tag").unwrap();
+        sh(&d, &["branch", "feature"]);
+        sh(&d, &["tag", "feature"]);
+        let made = lane::make_with(&home, &d, &names(&["kit/feature"]), &branch("feature")).unwrap();
+        assert_eq!(sh(Path::new(&made.worktree), &["symbolic-ref", "HEAD"]), "refs/heads/feature");
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn item147_remote_conflicts_preserve_local_work_and_busy_branches_copy_the_selected_tip() {
+        let (home, d) = repo("147-remote-conflict").unwrap();
+        with_origin(&home, &d);
+        sh(&d, &["push", "-q", "origin", "main:feature"]);
+        let remote_at = sh(&d, &["rev-parse", "refs/remotes/origin/feature"]);
+        sh(&d, &["checkout", "-q", "-b", "feature"]);
+        commit_in(&d, "local.txt", "unpublished\n");
+        let local_at = sh(&d, &["rev-parse", "HEAD"]);
+        sh(&d, &["checkout", "-q", "main"]);
+        let start = Start { source: Some(Source::Branch { branch: "feature".into(), remote: "origin".into() }), unattended: true, ..Start::default() };
+        assert_eq!(lane::make_with(&home, &d, &names(&["kit/conflict"]), &start).unwrap_err(), "branch_exists");
+        sh(&d, &["worktree", "add", home.join("other").to_str().unwrap(), "feature"]);
+        let made = lane::make_with(&home, &d, &names(&["kit/remote-copy"]), &start).unwrap();
+        assert_eq!(made.branch, "kit/remote-copy");
+        assert_eq!(made.local, "branch_taken");
+        assert_eq!(sh(Path::new(&made.worktree), &["rev-parse", "HEAD"]), remote_at);
+        assert_eq!(sh(&d, &["rev-parse", "refs/heads/feature"]), local_at);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn item147_review_drafts_and_asks_accept_an_existing_branch_with_a_unicode_base() {
+        let (home, d) = repo("147-review").unwrap();
+        crate::review::tests::github_origin(&home, &d);
+        sh(&d, &["checkout", "-q", "-b", "base/日本語"]);
+        sh(&d, &["push", "-q", "origin", "base/日本語"]);
+        sh(&d, &["branch", "feature/Existing"]);
+        let made = lane::make_with(&home, &d, &names(&["kit/review"]), &branch("feature/Existing")).unwrap();
+        commit_in(Path::new(&made.worktree), "review.txt", "review this\n");
+        let ledger = crate::review::tests::ledger(&home);
+        assert_eq!(ledger.draft(&home, &made.worktree).unwrap().count, 1);
+        let ask = ledger.ask_open(&home, &made.worktree, "Review", "").unwrap();
+        assert_eq!(ask.branch, "feature/Existing");
+        assert_eq!(ask.base, "base/日本語");
+        assert!(crate::review::tests::writes(&home, "gh").is_empty());
         fs::remove_dir_all(home).unwrap();
     }
 
@@ -244,6 +324,29 @@ mod tests {
         assert_eq!(pull_remote(&git, &d, "gitlab", "team/site").unwrap(), "review");
         assert_eq!(pull_remote(&git, &d, "github", "team/site").unwrap_err(), "wrong_remote");
         assert_eq!(pull_remote(&git, &d, "gitlab", "other/site").unwrap_err(), "wrong_remote");
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn item147_the_request_remote_keeps_tasks_host_when_slugs_match() {
+        let (home, d) = repo("147-remote-host").unwrap();
+        sh(&d, &["remote", "add", "origin", "https://gitlab.com/team/site.git"]);
+        sh(&d, &["remote", "add", "long-backup", "https://gitlab.internal/team/site.git"]);
+        let git = Git::automatic(&home).unwrap();
+        assert_eq!(pull_remote(&git, &d, "gitlab", "team/site").unwrap(), "origin");
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn item147_a_revision_shaped_branch_never_hides_commits_before_removal() {
+        let (home, d) = repo("147-at-branch").unwrap();
+        sh(&d, &["branch", "@"]);
+        let made = lane::make_with(&home, &d, &names(&["kit/at-branch"]), &branch("@")).unwrap();
+        commit_in(Path::new(&made.worktree), "own.txt", "keep this commit\n");
+        let removed = lane::remove(&home, &made.worktree, &lane::RemoveAsk { branch: true, ahead: Some(0), ..lane::RemoveAsk::default() }).unwrap();
+        assert!(!removed.removed);
+        assert_eq!(removed.ahead, Some(1));
+        assert_eq!(sh(&d, &["rev-parse", "refs/heads/@"]), sh(Path::new(&made.worktree), &["rev-parse", "HEAD"]));
         fs::remove_dir_all(home).unwrap();
     }
 
@@ -301,8 +404,10 @@ mod tests {
             assert_eq!(fs::read_to_string(d.join("no-prompt")).unwrap(), "0\ntrue\ntrue\nnever\n");
         }
         fs::remove_file(d.join("argv")).unwrap();
-        assert!(fetch_pull(&git, &d, "upstream", "github", 0).is_err());
-        assert!(!d.join("argv").exists());
+        for bad in [0, 1_000_000_000, u32::MAX] {
+            assert!(fetch_pull(&git, &d, "upstream", "github", bad).is_err());
+            assert!(!d.join("argv").exists());
+        }
         git.exe = stand_in(&home, "case \"$*\" in *'config --get'*) exit 1;; esac\nsleep 30");
         let now = std::time::Instant::now();
         assert!(fetch_pull(&git, &d, "upstream", "github", 12).is_err());

@@ -248,11 +248,11 @@ export interface LaneCleaned {
 /** The shell's answer to `lane_clean_merged`, with anything that is not a name and a reason left out. */
 export function readCleaned(raw: unknown): LaneCleaned {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const removed = Array.isArray(r.removed) ? r.removed.filter((b): b is string => typeof b === "string" && isLaneBranch(b)) : [];
+  const removed = Array.isArray(r.removed) ? r.removed.filter((b): b is string => typeof b === "string" && isBranch(b)) : [];
   const kept = Array.isArray(r.kept)
     ? r.kept.flatMap((k) => {
         const o = k && typeof k === "object" ? (k as Record<string, unknown>) : {};
-        return isLaneBranch(str(o.branch)) && str(o.why) ? [{ branch: str(o.branch), why: str(o.why) }] : [];
+        return isBranch(str(o.branch)) && str(o.why) ? [{ branch: str(o.branch), why: str(o.why) }] : [];
       })
     : [];
   const out: LaneCleaned = { removed, kept, cannot: typeof r.cannot === "string" && r.cannot ? r.cannot : null };

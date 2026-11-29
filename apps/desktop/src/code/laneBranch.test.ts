@@ -147,6 +147,11 @@ describe("the branch prefix (Settings › Worktrees)", () => {
 });
 
 describe("the shell's answers to a clean-up", () => {
+  it("keeps cleanup results for branches chosen outside Kit's generated naming convention", () => {
+    expect(readCleaned({ removed: ["feature/Existing"], kept: [{ branch: "feature/日本語", why: "unpushed" }] })).toEqual({
+      removed: ["feature/Existing"], kept: [{ branch: "feature/日本語", why: "unpushed" }], cannot: null,
+    });
+  });
   it("takes nothing as removed unless the shell said so", () => {
     expect(readReleased({ removed: true, kept: null, changed: null, unpushed: null })).toEqual({ removed: true, kept: null, changed: null, unpushed: null });
     expect(readReleased({ removed: "yes", kept: "unpushed", changed: 0, unpushed: 2 })).toEqual({ removed: false, kept: "unpushed", changed: 0, unpushed: 2 });
@@ -154,7 +159,7 @@ describe("the shell's answers to a clean-up", () => {
     // the files git ignores a folder was kept for: strings only
     expect(readReleased({ removed: false, kept: "ignored", changed: 0, unpushed: null, ignored: [".env.local", 3, "", "dev.db"] })).toEqual({ removed: false, kept: "ignored", changed: 0, unpushed: null, ignored: [".env.local", "dev.db"] });
     expect(readReleased({ removed: true, kept: null, changed: null, unpushed: null, ignored: [] })).not.toHaveProperty("ignored");
-    expect(readCleaned({ removed: ["kit/a", "main", 3], kept: [{ branch: "kit/b", why: "changes" }, { branch: "kit/c" }, null], cannot: "not_signed_in" })).toEqual({ removed: ["kit/a"], kept: [{ branch: "kit/b", why: "changes" }], cannot: "not_signed_in" });
+    expect(readCleaned({ removed: ["kit/a", "-option", 3], kept: [{ branch: "kit/b", why: "changes" }, { branch: "kit/c" }, null], cannot: "not_signed_in" })).toEqual({ removed: ["kit/a"], kept: [{ branch: "kit/b", why: "changes" }], cannot: "not_signed_in" });
     expect(readCleaned("x")).toEqual({ removed: [], kept: [], cannot: null });
     expect(readCleaned({ removed: [], kept: [], cannot: "config", setting: "filter.lfs.smudge" })).toEqual({ removed: [], kept: [], cannot: "config", setting: "filter.lfs.smudge" });
   });
