@@ -16,7 +16,7 @@ tunnel service. Its answer to both is in "Roads".
 
 108c's machine side was built on 29 Nov 2026: the Work requests, their passkey, and the pure freest-machine pick. See
 "What 108c built" in part 11. 108d, the browser page, was built the same day: see "What 108d built" in part 4. The desktop
-client's screens remain 108e.
+client was completed in 108e: see "What 108e built" in part 12.
 
 ## The promise this design keeps
 
@@ -628,6 +628,36 @@ Its answers need a key with the person's touch. Whether the desktop's web view o
 does not, the desktop keeps a key in the keychain that needs Touch ID or the login password for each use, made and used
 through the shell, and the machine checks that key's signature over the same challenge. 108e decides which, and the
 decision says why.
+
+#### What 108e built (29 Nov 2026)
+
+- `packages/machine-client` holds the common vault contract, pairing, roads, sessions, decisions, level checks and
+  machine pick. The web app keeps its browser adapters; the desktop uses `apps/desktop/src/machines/`. The API's
+  remote-phone test type check resolves this package through the same source alias as its runtime test config.
+- The desktop is a separate device on every machine. Its `machines` keychain item is read through `machine_keys.rs`:
+  raw K is imported immediately as a non-exportable key, never kept in page storage or a raw-key cache. The device's
+  private signing key never leaves the shell. The eight commands have the same handler, window and frame boundary as
+  `remote_keys`. Nothing new listens on this desktop.
+- Web-view passkeys were not checked. The shell therefore makes a software passkey behind macOS LocalAuthentication,
+  using Touch ID or the login password for each signing request. The existing machine verifier accepts its registration
+  and signature; the Rust fixture is checked by TypeScript too. Native tests find `LAContext` without opening a sheet.
+- Settings, Machines shows paired, connecting, unreachable and revoked machines, Pair, Forget and Revoke. Forget
+  attempts self-revoke when connected and deletes the local record even offline. Revoke keeps that record; another
+  device requires the passkey and offers Confirm if its sheet was closed. Self-revoke says Asked, never confirmed.
+- New thread names Freest or the chosen machine before enabling Start, retains that receipt during authentication,
+  and refuses a changed pick. A machine with an empty name still has a visible label. Remote chat rows appear in the
+  sessions list and both Lanes views, including without a local project. Chat actions follow Watch, Answer and Work;
+  an Answer grant narrowed during authentication stops its proof before it is sent.
+- The window forwards visibility and connectivity to the client, including new pairings. Hidden polling stops and
+  resumes on return. Both desktop content policies add exactly `wss://*.ts.net:47100` because sockets open in the page.
+  All `machines` words have the same keys in four dictionaries, with English text pending translation.
+
+Tests cover shell invocation with storage stand-ins, keychain rereads, levels, authentication retries, visible picks,
+page states, rows and Forget versus Revoke. Mutations that write K to localStorage, retain K across vault calls, and
+remove Allow once's level guard each fail the intended assertions; all were restored. This checkout has no
+`src/i18n/snapshot.test.ts` or snapshot directory; its current dictionary gates are `areas`, `i18n`, `literals` and
+`oneModule`. Playwright, the real keychain, a live machine and the actual authentication sheet remain for CI or the
+owner; no real pairing or prompt was attempted here.
 
 ## The rules
 

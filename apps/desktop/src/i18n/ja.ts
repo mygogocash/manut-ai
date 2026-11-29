@@ -68,6 +68,7 @@ import { live } from "./ja/live";
 import { lk } from "./ja/lk";
 import { look } from "./ja/look";
 import { machine } from "./ja/machine";
+import { machines } from "./ja/machines";
 import { make } from "./ja/make";
 import { mark } from "./ja/mark";
 import { mcp } from "./ja/mcp";
@@ -239,6 +240,7 @@ export const ja: Record<Key, string> = {
   ...lk,
   ...look,
   ...machine,
+  ...machines,
   ...make,
   ...mark,
   ...mcp,

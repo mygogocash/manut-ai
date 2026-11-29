@@ -8,7 +8,8 @@ import { defineConfig } from "vitest/config";
 /// which the practice-mode fake runs so that it answers the owner's people as the API does, `@manut/routine-rules`, whose
 /// `describeTrigger` and `nextRun` it runs so that a routine's words and next run are the API's, and `@manut/approval-core`,
 /// whose `mayDecide` the People page reads, so the page cannot say what the one rule does not, and `@manut/remote-channel`,
-/// the channel the Your Mac tab speaks to the person's Mac (src/app/mac/). The aliases keep
+/// the channel the Your Mac tab speaks to the person's Mac (src/app/mac/), and `@manut/machine-client`, the client of the
+/// person's machines the tab is built on, shared with the desktop app. The aliases keep
 /// working after the install, because they point at the same files the links would.
 function workspace(path: string): string {
   return decodeURIComponent(new URL(path, import.meta.url).pathname);
@@ -38,6 +39,8 @@ export default defineConfig({
     alias: {
       "@manut/approval-core": workspace("../../packages/approval-core/src/index.ts"),
       "@manut/format": workspace("../../packages/format/src/index.ts"),
+      // The client of the person's machines, shared with the desktop app (src/app/mac/, packages/machine-client).
+      "@manut/machine-client": workspace("../../packages/machine-client/src/index.ts"),
       "@manut/people-rules": workspace("../../packages/people-rules/src/index.ts"),
       "@manut/promptpay": workspace("../../packages/promptpay/src/index.ts"),
       // The channel to the person's Mac (src/app/mac/, docs/remote-access.md), shared with the desktop's side.

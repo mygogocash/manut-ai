@@ -1,17 +1,17 @@
-// "Tell me when my Mac needs me" (item 78d, src/app/mac/remote.ts and notify.ts): the switch subscribes with the API's
+// "Tell me when my Mac needs me" (item 78d, packages/machine-client/src/remote.ts and notify.ts): the switch subscribes with the API's
 // push key, and the push address goes to the Mac inside the session (`notify`), never anywhere else; an address the
 // relay would not send to, or one the Mac refuses, is ended at once; turned off, or Forget this Mac, ends the
 // subscription; and at every session the Mac hears the address as it is now. The desktop's real Mac and the real relay
 // take the same request in apps/api/test/remote-phone.test.ts.
 import { importSharedSecret } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
-import { healthOf } from "../src/app/mac/live";
-import type { PhonePush, SubscribeResult } from "../src/app/mac/notify";
-import type { PairResult } from "../src/app/mac/pair";
-import { MacRemote, type MacBackend, type MacView } from "../src/app/mac/remote";
-import type { MacLink, Message, SessionEnd } from "../src/app/mac/session";
-import { memoryVault, type PairedMac } from "../src/app/mac/vault";
-import { ManualClock, StandInPasskeys, settle } from "./macKit";
+import { healthOf } from "../src/live";
+import type { PhonePush, SubscribeResult } from "../src/notify";
+import type { PairResult } from "../src/pair";
+import { MacRemote, type MacBackend, type MacView } from "../src/remote";
+import type { MacLink, Message, SessionEnd } from "../src/session";
+import { memoryVault, type PairedMac } from "../src/vault";
+import { ManualClock, StandInPasskeys, settle } from "./kit";
 
 const KEY = "B".padEnd(87, "k");
 const APPLE = "https://web.push.apple.com/QGuQyavXutnMH8iVgwGGgVwKbd5Wfa1DXQWCeQGAkdaBJgJ1wUtklzp9KgAoWwPb";

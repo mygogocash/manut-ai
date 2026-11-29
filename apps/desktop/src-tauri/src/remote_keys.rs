@@ -127,12 +127,12 @@ impl Default for Doc {
     }
 }
 
-fn is_b64url(value: &str, min: usize, max: usize) -> bool {
+pub fn is_b64url(value: &str, min: usize, max: usize) -> bool {
     (min..=max).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// A device id as the relay takes it: upper case, 8-4-4-4-12.
-fn is_device_id(value: &str) -> bool {
+pub fn is_device_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
         && bytes.iter().enumerate().all(|(i, b)| match i {
@@ -153,7 +153,7 @@ fn is_name(value: &str) -> bool {
         && !value.chars().any(|c| c.is_whitespace() && c != ' ')
 }
 
-fn is_hex64(value: &str) -> bool {
+pub fn is_hex64(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -608,8 +608,8 @@ pub mod relay_key {
         Ok(unsafe { SecKey::wrap_under_create_rule(key) })
     }
 
-    /// `message` signed with `host`, as the raw `r || s` the relay verifies.
-    pub fn sign(host: &HostKey, message: &[u8]) -> Result<[u8; 64], &'static str> {
+    /// `message` signed with `host`, as the DER `Ecdsa-Sig-Value` Security gives (what a WebAuthn answer carries).
+    pub fn sign_der(host: &HostKey, message: &[u8]) -> Result<Vec<u8>, &'static str> {
         let mut bytes = Zeroizing::new(Vec::with_capacity(97));
         bytes.push(0x04);
         for part in [&host.x, &host.y, &host.d] {
@@ -617,8 +617,12 @@ pub mod relay_key {
             bytes.extend_from_slice(&part);
         }
         let key = import(&bytes, true)?;
-        let der = key.create_signature(Algorithm::ECDSASignatureMessageX962SHA256, message).map_err(|_| "keychain")?;
-        der_to_raw(&der).ok_or("keychain")
+        key.create_signature(Algorithm::ECDSASignatureMessageX962SHA256, message).map_err(|_| "keychain")
+    }
+
+    /// `message` signed with `host`, as the raw `r || s` the relay verifies.
+    pub fn sign(host: &HostKey, message: &[u8]) -> Result<[u8; 64], &'static str> {
+        der_to_raw(&sign_der(host, message)?).ok_or("keychain")
     }
 
     /// Whether `raw` is `x`, `y`'s signature over `message`, for tests.

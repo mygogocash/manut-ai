@@ -1,12 +1,12 @@
-// One session with the paired Mac (src/app/mac/session.ts) and the relay socket under it (relay.ts): the phone's own
+// One session with the paired Mac (packages/machine-client/src/session.ts) and the relay socket under it (relay.ts): the phone's own
 // door, the handshake proved with K, requests answered by their id, events apart, and every way a session ends, each of
 // which closes the channel so the next session is a new handshake (packages/remote-channel/README.md).
 import { importSharedSecret, newPairingGrant, toBase64Url } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
-import { endOf, relayUrl } from "../src/app/mac/relay";
-import { openSession } from "../src/app/mac/session";
-import type { PairedMac } from "../src/app/mac/vault";
-import { ManualClock, ORIGIN, Sockets, macSession, readJson, sayJson, settle } from "./macKit";
+import { endOf, relayUrl } from "../src/relay";
+import { openSession } from "../src/session";
+import type { PairedMac } from "../src/vault";
+import { ManualClock, ORIGIN, Sockets, macSession, readJson, sayJson, settle } from "./kit";
 
 async function pairedMac(): Promise<{ mac: PairedMac; secrets: Map<string, CryptoKey> }> {
   const grant = newPairingGrant();

@@ -47,6 +47,10 @@ import { pickTitle } from "./titles";
 import { useTitleModel } from "../lib/titleModel";
 import { wantsTitle } from "./titleWords";
 import { onOpenNewSessionMenu, useShells, type NewMenuStart } from "./newMenu";
+import { openNewMachineThread } from "../machines/chat";
+import { useMachines } from "../machines/client";
+import { chipTarget, MachineChip } from "../machines/MachineChip";
+import { threadMachines } from "../machines/view";
 import { AskSeveralPanel } from "../jobs/AskSeveralPanel";
 import { offersAskSeveral } from "../jobs/ask";
 import { useAgentChoices } from "../jobs/choices";
@@ -301,6 +305,10 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
   // the folder it starts in: the chip at the top (the last folder used, else home)
   const [folder, setFolder] = useState<string | null>(start?.folder ?? null);
   const [source, setSource] = useState<LaneSource | undefined>(start?.source);
+  // Where a Chat with Kit goes: this Mac (what the menu has always done), the freest machine, or one machine (item 108e). Shown only
+  // while a machine is connected and this desktop holds Work there; a machine that goes away puts the chip back on this Mac.
+  const [machineTarget, setMachineTarget] = useState("this");
+  const machineTargets = threadMachines(useMachines());
   const [branches, setBranches] = useState(false);
   const [folders, setFolders] = useState(false);
   // measured again whenever its rows change (the folded agents, the folder list)
@@ -359,6 +367,10 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
   /** Chat with Kit ▸ an agent: its New session chat in the chip's folder, where the person says what Kit should do. */
   const pickChat = (id: AgentId) => {
     close("pick");
+    // On a machine, the thread is New thread there (item 108e), where the pick is named again before Start; a lane from a branch
+    // is always this Mac's, since a branch is a folder here.
+    const target = chipTarget(machineTarget, machineTargets);
+    if (!source && target !== "this") return openNewMachineThread({ agent: id, target, folder: at || null });
     if (source) getSessions().draftChat(id, at || undefined, true, source);
     else getSessions().draftChat(id, at || undefined);
   };
@@ -564,6 +576,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
             </button>
           </div>
         )}
+        <MachineChip targets={machineTargets} value={machineTarget} onChange={setMachineTarget} />
         <div className="ss-sep" />
         <div ref={list} className={`ss-scroll${more ? " more" : ""}`} style={fit ? { maxHeight: fit.max } : undefined} data-testid="session-menu-list">
         {ready && !!at && <button type="button" role="menuitem" className="ss-item" aria-expanded={branches} onClick={() => setBranches((v) => !v)} data-testid="lane-from-branch">{t("lane.from.title")}</button>}

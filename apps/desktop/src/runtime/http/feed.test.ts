@@ -366,8 +366,8 @@ describe("where a feed can be opened", () => {
     const conf = JSON.parse(confText) as { app: { security: { csp: Record<string, string>; devCsp: Record<string, string> } } };
     for (const csp of [conf.app.security.csp, conf.app.security.devCsp]) {
       const wss = csp["connect-src"]!.split(" ").filter((s) => s.startsWith("wss:"));
-      expect(wss).toEqual(["wss://manut.xyz", "wss://*.manut.xyz"]);
-      // Nothing else the page may reach outside this app: no other secure socket, no https.
+      expect(wss).toEqual(["wss://manut.xyz", "wss://*.manut.xyz", "wss://*.ts.net:47100"]);
+      // Machine clients also dial the tailnet door at its fixed TLS port; HTTP still goes through the shell.
       expect(csp["connect-src"]!.split(" ").filter((s) => s.startsWith("https:"))).toEqual([]);
     }
     const allowed = (url: string) => {

@@ -1,11 +1,11 @@
 import { importSharedSecret, type Grant } from "@manut/remote-channel";
 import { expect, it } from "vitest";
-import { Machines } from "../src/app/mac/machines";
-import { projectChoices, startShown, threadOffer } from "../src/app/mac/threads";
-import type { MacBackend } from "../src/app/mac/remote";
-import type { Message } from "../src/app/mac/session";
-import { memoryVault } from "../src/app/mac/vault";
-import { ManualClock, StandInPasskeys, settle } from "./macKit";
+import { Machines } from "../src/machines";
+import { projectChoices, startShown, threadOffer } from "../src/threads";
+import type { MacBackend } from "../src/remote";
+import type { Message } from "../src/session";
+import { memoryVault } from "../src/vault";
+import { ManualClock, StandInPasskeys, settle } from "./kit";
 const WORK: Grant = { level: "work", terminal: false, manage: false };
 async function setup() {
   const vault = memoryVault(), clock = new ManualClock(), sent: { host: string; message: Message }[] = [];

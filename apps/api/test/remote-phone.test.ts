@@ -7,12 +7,17 @@ import type { RelaySocket } from "../../desktop/src/remote/link";
 import { PHONE_COMMAND_CHARS, type SourceApproval } from "../../desktop/src/remote/project";
 import { FakeChats, PLAIN } from "../../desktop/src/remote/testkit/chats";
 import { TestAuthenticator } from "../../desktop/src/remote/testkit/phone";
-import { liveBackend } from "../../web/src/app/mac/live";
-import type { PairStep } from "../../web/src/app/mac/pair";
+import {
+  liveBackend,
+  type MacBackend,
+  type MacLink,
+  MacRemote,
+  type MacView,
+  type Message,
+  type PairStep,
+  type PhoneSocket,
+} from "@manut/machine-client";
 import { PasskeyCancelled, type Passkeys } from "../../web/src/app/mac/passkeys";
-import type { PhoneSocket } from "../../web/src/app/mac/relay";
-import { type MacBackend, MacRemote, type MacView } from "../../web/src/app/mac/remote";
-import type { MacLink, Message } from "../../web/src/app/mac/session";
 import { memoryVault } from "../../web/src/app/mac/vault";
 
 /// The phone's side of reaching the Mac (item 78c, apps/web/src/app/mac/), run against the REAL relay object in workerd

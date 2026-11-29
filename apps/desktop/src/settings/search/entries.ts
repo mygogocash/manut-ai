@@ -121,6 +121,12 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
     words: ["rm.intro"],
     rows: () => [{ title: "rm.switch" }, ...under("rm.phones", ["rm.pair", "rm.pairHint"])],
   },
+  // the machines this desktop paired with (item 108e): its rows are the person's own machines, so only the page's words are searched
+  machines: {
+    label: "set.machines",
+    words: ["machines.intro", "machines.paired", "machines.pair", "machines.pairHint"],
+    rows: () => [],
+  },
   terminal: {
     label: "set.terminal",
     words: ["term.theme"],

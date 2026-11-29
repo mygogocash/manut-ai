@@ -689,3 +689,10 @@ it("shows quiet listener chips outside the lane-opening button", () => {
   const chip = byId([r], "lane-port")[0];
   expect(chip.type).toBe("button");
 });
+
+
+it.each(["list", "board"] as const)("keeps other machines visible in %s view even without local lanes", (view) => {
+  const out = renderToString(createElement(LanesView, { rows: [], now: 100_000, onOpen: vi.fn(), view, machines: createElement("span", { "data-testid": "remote-lane" }, "Shop Mac") }));
+  expect(out).toContain('data-testid="remote-lane"');
+  expect(renderToString(createElement(LanesView, { rows: canvas(), now: 100_000, onOpen: vi.fn(), view, machines: createElement("span", { "data-testid": "remote-lane" }) }))).toContain('data-testid="remote-lane"');
+});

@@ -69,6 +69,7 @@ import { live } from "./en/live";
 import { lk } from "./en/lk";
 import { look } from "./en/look";
 import { machine } from "./en/machine";
+import { machines } from "./en/machines";
 import { make } from "./en/make";
 import { mark } from "./en/mark";
 import { mcp } from "./en/mcp";
@@ -240,6 +241,7 @@ export const en = {
   ...lk,
   ...look,
   ...machine,
+  ...machines,
   ...make,
   ...mark,
   ...mcp,

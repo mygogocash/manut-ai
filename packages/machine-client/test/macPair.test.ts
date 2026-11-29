@@ -1,4 +1,4 @@
-// Pairing, the phone's side (src/app/mac/pair.ts): each of the phone's duties from packages/remote-channel/README.md,
+// Pairing, the phone's side (packages/machine-client/src/pair.ts): each of the phone's duties from packages/remote-channel/README.md,
 // "What the callers must do", and each way a pairing ends, against a relay socket whose Mac the test plays step by step
 // from the package's own Mac side. The desktop's real Mac pairs with this code through the real relay in
 // apps/api/test/remote-phone.test.ts.
@@ -14,10 +14,10 @@ import {
   verifyPasskeyRegistration,
 } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
-import { type PairDeps, type PairStep, pairWithMac, phoneName, readCode } from "../src/app/mac/pair";
-import { PasskeyCancelled } from "../src/app/mac/passkeys";
-import { memoryVault } from "../src/app/mac/vault";
-import { ORIGIN, RP, type ScriptedSocket, Sockets, StandInPasskeys, pairingCode, readJson, sayJson, settle } from "./macKit";
+import { type PairDeps, type PairStep, pairWithMac, phoneName, readCode } from "../src/pair";
+import { PasskeyCancelled } from "../src/passkeys";
+import { memoryVault } from "../src/vault";
+import { ORIGIN, RP, type ScriptedSocket, Sockets, StandInPasskeys, pairingCode, readJson, sayJson, settle } from "./kit";
 
 const NOW = 1_800_000_000_000;
 
@@ -111,6 +111,41 @@ describe("pairing a phone", () => {
     expect(await vault.load()).toEqual(done.mac);
     expect(steps.map((s) => s.step)).toEqual(["connecting", "digits", "passkey", "finishing"]);
     expect(socket.closed).not.toBeNull();
+  });
+
+  it("hands a vault that keeps K outside the page K's bytes once, at save and after the Mac said paired, and zeroes them after", async () => {
+    const memory = memoryVault();
+    const saved: { bytes: number[]; live: Uint8Array | undefined; mac: unknown }[] = [];
+    const vault = { ...memory, save: async (mac: Parameters<typeof memory.save>[0], secret?: Uint8Array) => {
+      saved.push({ bytes: secret ? [...secret] : [], live: secret, mac });
+      await memory.save(mac);
+    } };
+    const { sockets, deps } = setup({ vault });
+    const { link, offer } = pairingCode();
+    const mac = macPairing(offer, NOW);
+    const { steps, result } = start(deps, link);
+    const socket = await sockets.next();
+    await throughDigits(socket, mac);
+    await until(() => digitsOf(steps) !== null);
+    const channel = mac.allow(digitsOf(steps)!, NOW);
+    const grant = newPairingGrant();
+    const secret = [...grant.secret];
+    for (const frame of await channel.seal(encodePairingGrant(grant))) socket.deliver(frame);
+    await sayJson(socket, channel, { t: "passkey", challenge: toBase64Url(crypto.getRandomValues(new Uint8Array(32))), rp: { id: RP.id }, user: grant.deviceId });
+    await until(() => passkeyStep(steps) !== null);
+    passkeyStep(steps)!.make();
+    await readJson(socket, channel);
+    // Not before the Mac says so.
+    await settle();
+    expect(saved).toEqual([]);
+    await sayJson(socket, channel, { t: "paired" });
+    const done = await result;
+    expect(done.ok).toBe(true);
+    // Handed over once, as the bytes the Mac's grant carried, and the pairing's own copy is zero afterwards.
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.bytes).toEqual(secret);
+    expect(secret.some((b) => b !== 0)).toBe(true);
+    expect([...saved[0]!.live!]).toEqual(new Array(32).fill(0));
   });
 
   it("is one try: a code started once is refused before anything is dialled, after a failure, after a reload and in a second tab", async () => {
