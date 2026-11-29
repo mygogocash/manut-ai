@@ -185,7 +185,7 @@ fn running(b: &Board) -> bool {
 /// The argv that reads request `number` of `repo` with its files and counts.
 pub fn detail_argv(source: Source, repo: &str, number: u64) -> Result<Vec<String>, String> {
     let repo = check_repo(source, repo)?;
-    if number == 0 || number > 100_000_000 {
+    if number == 0 || number > 999_999_999 {
         return Err(format!("not an item number: {number}"));
     }
     Ok(match source {
@@ -475,6 +475,8 @@ pub(crate) mod tests {
         assert!(board_argv(Source::Github, "--exec/x").is_err() && board_argv(Source::Github, "a/b/c").is_err());
         assert_eq!(detail_argv(Source::Github, "shop/site", 7).unwrap()[..5], ["pr", "view", "7", "--repo", "shop/site"]);
         assert!(detail_argv(Source::Github, "shop/site", 0).is_err());
+        assert!(detail_argv(Source::Github, "shop/site", 999_999_999).is_ok());
+        assert!(detail_argv(Source::Github, "shop/site", 1_000_000_000).is_err());
         assert_eq!(methods_argv("shop/site").unwrap(), ["repo", "view", "shop/site", "--json", GH_METHODS]);
         // every word of every argv is a read
         for a in [board_argv(Source::Github, "o/r").unwrap(), board_argv(Source::Gitlab, "o/r").unwrap(), detail_argv(Source::Github, "o/r", 1).unwrap(), detail_argv(Source::Gitlab, "o/r", 1).unwrap(), methods_argv("o/r").unwrap()] {
