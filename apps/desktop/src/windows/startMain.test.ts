@@ -1,7 +1,9 @@
 // Main's start-up, which moved out of `src/main.tsx` into `windows/main.tsx` (item 163d), is the one it was: the same steps in the same
 // order, each once, however often it is asked. The reset that stops what an earlier load of the page left running is the step that
 // matters most, since a second window that ran it would stop work the first one owns.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => [] as string[]);
 const note = (name: string) => () => void calls.push(name);
@@ -92,11 +94,57 @@ describe("the owner window's start-up", () => {
 });
 
 describe("the page's entry", () => {
-  it("asks the bootstrap once and imports nothing of the application itself", async () => {
-    const bootstrapDesktop = vi.fn(async () => {});
+  const added: { type?: string; src?: string }[] = [];
+  const bootstrapDesktop = vi.fn(async () => {});
+  /** `src/main.tsx` loaded afresh on a page that is, or is not, in a shell, in a dev build or a built one, and with or without a
+   *  document. */
+  async function enter(o: { shell: boolean; dev?: boolean; document?: boolean }) {
+    vi.resetModules();
+    vi.stubEnv("DEV", o.dev ?? true);
+    if (o.document === false) delete page.document;
+    else page.document = { documentElement: { dataset }, head: { append: (el: { type?: string; src?: string }) => added.push(el) }, createElement: () => ({}) };
+    vi.doMock("../lib/tauri", () => ({ inTauri: () => o.shell }));
     vi.doMock("./bootstrap", () => ({ bootstrapDesktop }));
     await import("../main");
+  }
+  beforeEach(() => {
+    added.length = 0;
+    bootstrapDesktop.mockClear();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("asks the bootstrap once in a shell, adds nothing to the page and imports nothing of the application", async () => {
+    await enter({ shell: true });
     expect(bootstrapDesktop).toHaveBeenCalledTimes(1);
+    expect(added).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  it("starts a page with no shell, in a dev server, as a script of the page, which holds the load event until main has started", async () => {
+    await enter({ shell: false });
+    expect(added).toEqual([{ type: "module", src: "/src/windows/browserStart.ts" }]);
+    expect(bootstrapDesktop).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it("leaves that out of a built page, and out of a page with no document, which ask the bootstrap as any other", async () => {
+    await enter({ shell: false, dev: false });
+    expect(added).toEqual([]);
+    expect(bootstrapDesktop).toHaveBeenCalledTimes(1);
+    bootstrapDesktop.mockClear();
+    await enter({ shell: false, document: false });
+    expect(bootstrapDesktop).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a file that is there, and that file starts main once and nothing else", async () => {
+    expect(readFileSync(join(__dirname, "../main.tsx"), "utf8")).toContain('"/src/windows/browserStart.ts"');
+    expect(existsSync(join(__dirname, "browserStart.ts"))).toBe(true);
+    vi.resetModules();
+    await import("./browserStart");
+    await settle();
+    expect(calls.filter((c) => c === "reset")).toHaveLength(1);
+    expect(calls.filter((c) => c === "render")).toHaveLength(1);
   });
 });

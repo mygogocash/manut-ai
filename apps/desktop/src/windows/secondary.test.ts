@@ -156,8 +156,8 @@ describe("what a window's entry can reach", () => {
     });
   });
 
-  it("is, for the page's entry, the bootstrap alone", () => {
-    expect(edges(join(SRC, "main.tsx"))).toEqual({ static: ["./windows/bootstrap"], dynamic: [] });
+  it("is, for the page's entry, the bootstrap and the question whether there is a shell", () => {
+    expect(edges(join(SRC, "main.tsx"))).toEqual({ static: ["./lib/tauri", "./windows/bootstrap"], dynamic: [] });
   });
 
   it("loads the owner's start-up and the secondary's entry only by a dynamic import, after the answer", () => {

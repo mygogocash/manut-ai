@@ -193,7 +193,9 @@ store, the sessions, a runtime or a service has been evaluated. A page the shell
 starts nothing: a failed or refused call, an unknown role, a label that is not the role, a window that is not `ready`, main
 with a target, a secondary without one. It leaves a blank window and one console line that carries none of the rejection's
 text; it never falls back to main. A page with no shell (the web build, Practice, the browser stand-in the tests drive) is
-main. A hash or query string is never read. A shell stand-in in a test must therefore answer `windows_bootstrap`; the ten
+main, and in a dev build it is started by a script element of the page (`windows/browserStart.ts`, added by `src/main.tsx`), not by
+`import()`, because the browser specs reach `window.__manutSessions` as soon as the load event fires and only a script element holds
+that event until main's start-up has run; a built page and a page with a shell always ask first. A hash or query string is never read. A shell stand-in in a test must therefore answer `windows_bootstrap`; the ten
 Playwright stubs of the shell do, with main's registration.
 
 A secondary's graph is `secondary.ts`, `viewClient.ts`, `bridge.ts`, `protocol.ts` and `types.ts`, and `secondary.test.ts` fails
