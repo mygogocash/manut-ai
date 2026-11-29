@@ -1,0 +1,19 @@
+{
+  "assertion": {
+    "authenticatorData": "Z47shnBRBEoVcDJIvel4dkjNEmS7nR06ha8r7AnP3nEFAAAAAA",
+    "challenge": "Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc",
+    "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiTnpjM056YzNOemMzTnpjM056YzNOemMzTnpjM056YzNOemMzTnpjM056YyIsIm9yaWdpbiI6Imh0dHBzOi8vZGV2Lm1hbnV0Lnh5eiIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+    "credentialId": "P4_6cPfh30ofcW0IKVT9hbgIXHhZCxFfCXmfg_Vhz80",
+    "signature": "MEQCIBdtfBIZMVHuRRZ2Tzvf8l__DbZyd_xu_SWbX1u4KHkyAiAvtqgQsmxtP_qYuQynJ1HkvEI0x-K1ObEwtF7JxRBIKA"
+  },
+  "registration": {
+    "authenticatorData": "Z47shnBRBEoVcDJIvel4dkjNEmS7nR06ha8r7AnP3nFFAAAAAAAAAAAAAAAAAAAAAAAAAAAAID-P-nD34d9KH3FtCClU_YW4CFx4WQsRXwl5n4P1Yc_NpQECAyYgASFYIIm-CGAdiNOUeXkhj6BkGGGuX4pAUDx7jfxVtprwwFqbIlggWwwTFjoML5S42ZLKXTw3B9rhDJgQakFJ53yDPYXnlnE",
+    "challenge": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI",
+    "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSSIsIm9yaWdpbiI6Imh0dHBzOi8vZGV2Lm1hbnV0Lnh5eiIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+    "credentialId": "P4_6cPfh30ofcW0IKVT9hbgIXHhZCxFfCXmfg_Vhz80"
+  },
+  "rp": {
+    "id": "dev.manut.xyz",
+    "origin": "https://dev.manut.xyz"
+  }
+}
