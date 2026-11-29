@@ -389,6 +389,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (plan.kind === "none") return false;
       // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first
       const start = { ...startOf(ws), ...(r.laneSource ? { source: r.laneSource } : {}), ...(unattended.has(id) ? { unattended: true } : {}) };
+      if (machineStarts.get(id)?.()) return false;
       const made = await host.laneWorktree(r.cwd, plan.names, start);
       if (!rec(id)) {
         // closed while its folder was made: the folder goes as a close takes it (nothing is in it yet)
@@ -832,9 +833,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // and so no turn kept before it can be rewound: their snapshots go
     turns.forget(id);
     try {
+      const machineDenied = machineStarts.get(id)?.();
+      if (machineDenied) throw new Error(tr("rm.work.notStarted"));
       // a lane's agent works in the lane's own folder, and starts in the mode the person picked (a restart, a Restart, a
       // workflow's Ask): named at the start (item 89), so it holds from the first turn; none, and the shell picks the careful one
-      const mode = r.forkFrom ? ASK_MODE[r.agent] : r.mode && modesOf(r.agent).includes(r.mode) ? r.mode : undefined;
+      const mode = machineStarts.has(id) ? undefined : r.forkFrom ? ASK_MODE[r.agent] : r.mode && modesOf(r.agent).includes(r.mode) ? r.mode : undefined;
       proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...(r.forkFrom ? [true] : []));
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
@@ -1379,8 +1382,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * workflow's lane is, and it changes neither how they last opened the agent nor their last folder. The card's press is the only
    * caller. A folder that is not a repository makes no lane, and no agent starts in it (rule R1): the answer then says why.
    */
-  const startOpenedLane = async (p: OpenLane): Promise<{ ok: true; id: string } | { ok: false; why: string }> => {
+  const machineStarts = new Map<string, () => string | null>();
+  const startOpenedLane = async (p: OpenLane, machineMay?: () => string | null): Promise<{ ok: true; id: string } | { ok: false; why: string }> => {
     if (state.agents === null) await loadAgents();
+    const denied = machineMay?.();
+    if (denied) return { ok: false, why: denied };
     const agent = p.agent as AgentId;
     // pi and OmO cannot ask before a tool runs, so no card opens a lane on them, whoever asked (item 139): nothing is made
     if (!asksFirst(agent)) return { ok: false, why: tr("ss.noAskPath", { agent: agentLabel(agent, state.agents) }) };
@@ -1402,6 +1408,22 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       ...(p.effort ? { effort: p.effort } : {}),
     };
     set({ list: [r, ...state.list] });
+    if (machineMay) {
+      // Remote work shares 102h's reservations with helpers and issue lanes. Authority is checked when its turn comes too.
+      machineStarts.set(id, machineMay);
+      runs.enqueueTask(id, async () => {
+        try {
+          const why = machineMay();
+          if (why) { patchRec(id, { status: "failed", error: tr("rm.work.notStarted") }); return false; }
+          const started = await start(id, p.first, undefined, [], taskStart);
+          return started && rec(id)?.status === "running";
+        } catch {
+          patchRec(id, { status: "failed", error: tr("rm.work.notStarted") });
+          return false;
+        } finally { machineStarts.delete(id); laneless.delete(id); }
+      });
+      return { ok: true, id };
+    }
     const started = await start(id, p.first).catch(() => false);
     if (laneless.delete(id)) return { ok: false, why: tr("reach.noLane") };
     if (!started) return { ok: false, why: tr("reach.notStarted") };
@@ -2589,6 +2611,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }),
     taskLaneWaiting: (id: string) => runs.taskQueued(id) && rec(id)?.status === "draft",
     taskLaneCounts: (n: number) => runs.taskCounts(n),
+    /** Suggestions count ordinary working lanes too; unstarted personal drafts take no room. */
+    machineLoad: () => {
+      const load = runs.load();
+      return { working: load.working + state.list.filter((r) => !r.job && !r.helperOf && !runs.taskQueued(r.id) && (r.status === "starting" || !!chatOf(keys.get(r.id) ?? "")?.turn)).length, waiting: load.waiting };
+    },
     startWorkflowLane,
     startJob,
     /** Hear every chat's events after the session handled them (a workflow's run); the returned function stops it. */
@@ -2648,7 +2675,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     route: (id: string, text: string): Promise<boolean> => route(id, text),
     /** Starts an ordinary lane at the person's Start lane on a card that showed its title, agent and brief whole (item 102k's, item
      *  103d's): in its agent's Ask mode, beside the person's drafts, not opened in front of them, the brief its first message. */
-    openLane: (p: OpenLane): Promise<{ ok: true; id: string } | { ok: false; why: string }> => startOpenedLane(p),
+    openLane: (p: OpenLane, machineMay?: () => string | null): Promise<{ ok: true; id: string } | { ok: false; why: string }> => startOpenedLane(p, machineMay),
     /** The person's yes (`yes`) or no on reach card `askId` of session `id`: checked again, settled once in approval-core, and only
      *  then read, sent or opened (item 102k). */
     answerReach: (id: string, askId: string, yes: boolean) => reach.answer(id, askId, yes),
