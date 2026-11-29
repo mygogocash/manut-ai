@@ -28,7 +28,7 @@ pub struct Request {
     pub number: u32,
 }
 
-fn request_number(number: u32) -> Result<(), String> {
+pub(crate) fn request_number(number: u32) -> Result<(), String> {
     if !(1..=999_999_999).contains(&number) { return Err("bad_request".into()); }
     Ok(())
 }

@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
-import { checksWord, methodsOf, PullDetailView, PullsListView, reviewWord, rowKey, type PullsListViewProps } from "./PullsView";
+import { checksWord, retainedPull, methodsOf, PullDetailView, PullsListView, reviewWord, rowKey, type PullsListViewProps } from "./PullsView";
 import type { BoardRow } from "./board";
 import type { PullDetail, PullRow } from "./types";
 
@@ -180,4 +180,13 @@ it("offers Start lane on a request, including a fork, and refuses an invalid lis
   }
   const html = renderToString(<PullDetailView row={row(pull(0))} detail={null} error={null} onStartLane={noop} onClose={noop} onOpenUrl={noop} />);
   expect(html).toMatch(/disabled=""[^>]*data-testid="prs-start-lane"/);
+});
+
+
+it("keeps a selected request after close removes its open row, so its separate Reopen ask remains reachable", () => {
+  const selected: BoardRow = { source: "github", repo: "shop/site", folder: "/code/site", pull: pull(12) };
+  expect(retainedPull([], selected)).toBe(selected);
+  expect(retainedPull([], null)).toBeUndefined();
+  const updated = { ...selected, pull: { ...selected.pull, title: "Updated title" } };
+  expect(retainedPull([updated], selected)).toBe(updated);
 });

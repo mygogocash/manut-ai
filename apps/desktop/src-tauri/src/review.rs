@@ -1,6 +1,6 @@
-//! A lane put up for review, and its pull request merged (item 75): the app's only writes to GitHub or GitLab, each behind one
+//! A lane put up for review, and its pull request merged (item 75): writes to GitHub or GitLab, each behind one
 //! ask that settles once. Tasks (tasks.rs) stays the read-only reader it always was; nothing here is reachable from it, and
-//! nothing in it is reachable from the page except through an ask.
+//! nothing in it is reachable from the page except through an ask. Item 158 adds exact-record asks in pull_replies.rs.
 //!
 //! How a write is tied to the ask:
 //!
@@ -188,7 +188,7 @@ impl Default for Ledger {
 }
 
 /// A fresh id: 128 random bits from the system, else a counter with the time (an id only has to be new in this run).
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     let mut b = [0u8; 16];
     let random = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).is_ok();

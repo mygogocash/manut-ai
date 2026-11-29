@@ -2213,8 +2213,34 @@ draft too large is refused visibly instead of being truncated. The person reads 
 still governs public, costly or irreversible work. No agent starts, resumes or receives a message from either repair press.
 A request with no chat lane offers Start lane through item 147 first. Once an agent is chosen, its unsent request draft can
 receive the repair as its first message; making the checkout and starting the agent still wait for the person to send. Lane matching requires the selected project and either
-its recorded request source (including a fork) or the host's same-repository flag and matching head branch. The review creates
+its recorded request source (including a fork) or the host's same-repository flag and matching head branch. These repair controls create
 no reply, resolve or merge path; the existing Merge control continues to use its separate approval-core ask below.
+
+**Reply and change request state (item 158)** adds Reply to thread, Resolve thread, Reopen thread, Comment on lines,
+Close request and Reopen request to the GitHub review. Text-free controls open their ask immediately. Reply and line
+comments first offer a draft, then Review this action opens the ask. A line comment chooses a file in the shown diff,
+before/after side and inclusive first and last line. The ask names the action, repository, request number, thread and
+its first comment ID, or the file/side/range and head commit, plus the whole exact message. A state change explicitly
+says no message will be sent. Accepted messages are masked before they are stored and sent, without trimming or
+truncation; empty messages, control characters and messages past 16,384 bytes are refused.
+
+The ask uses item 75's approval-core store and its owner-only `public_post` yes/no choices. Only its settled record
+reaches `pull_action_settle`. `pull_replies::Ledger` checks that record against its entire immutable ask before claiming
+it under a lock. The shell derives fixed `gh api` argv from that stored ask alone, never from new settlement text.
+Reply, resolve and unresolve use fixed GraphQL documents and separate raw fields; line comments use REST raw message,
+path and pinned commit fields with typed line fields. Close and reopen PATCH only the chosen state. Calls pin
+`github.com`, use Tasks' closed stdin and disabled prompts, and have a 20-second deadline and 4 MiB answer cap.
+Numbers reuse item 151's typed positive nine-digit check; bounded node IDs are checked for shape and read back to
+verify the thread belongs to this repository/request and still has the original first comment. State is read before
+the ask and again before writing. A line comment also refuses a changed head commit.
+
+Cancel sends no write. Closing the pane withdraws a pending ask. A second press, concurrent decision or retry cannot
+claim the plan again, and a changed word, action, target or revision matches no approval. Successful writes consume
+the approval only after a valid success answer; declines, refusals and uncertain answers consume no successful write
+and authorize no retry. Permission, closed-request and gone-thread errors use the app's words. For a timeout or
+unreadable answer, inspect GitHub before making a fresh ask. The selected detail stays when Close removes its open
+list row, so Reopen remains available until it is dismissed. The list still shows open requests only. GitHub ultimately
+decides a host-side change racing the final preflight read. Kit's repair buttons remain draft-only and unsent.
 
 **Start lane on this request (item 147)** opens the Code page, where the + menu lives (newMenu.ts keeps the press until that
 page has mounted), at that menu's agent choice, and then an unsent chat draft in the row's project, including a fork's request. Its first message fetches the head through the lane runner, from the exact remote address Tasks

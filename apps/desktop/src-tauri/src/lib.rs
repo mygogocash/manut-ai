@@ -50,6 +50,7 @@ mod review;
 mod preview;
 mod pulls;
 mod pull_review;
+mod pull_replies;
 mod pulls_other;
 mod providers;
 mod remote_door;
@@ -992,6 +993,24 @@ async fn pulls_view(boards: State<'_, Arc<pulls::Boards>>, source: String, repo:
 #[tauri::command]
 async fn pulls_diff(request: pull_review::Request) -> Result<pull_review::Diff, String> {
     tauri::async_runtime::spawn_blocking(move || pull_review::diff(request)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pull_action_ask(asks: State<'_, Arc<pull_replies::Ledger>>, request: pull_replies::Request) -> Result<pull_replies::Ask, String> {
+    let l = Arc::clone(&asks);
+    tauri::async_runtime::spawn_blocking(move || l.ask(request)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pull_action_settle(asks: State<'_, Arc<pull_replies::Ledger>>, approval: serde_json::Value) -> Result<pull_replies::Done, String> {
+    let l = Arc::clone(&asks);
+    tauri::async_runtime::spawn_blocking(move || l.settle(approval)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pull_action_withdraw(asks: State<'_, Arc<pull_replies::Ledger>>, id: String) -> Result<(), String> {
+    asks.withdraw(&id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1988,6 +2007,7 @@ pub fn run() {
             app.manage(Arc::new(gh_me::Me::default()));
             // the asks that push a lane and open or merge its pull request, each settled once (review.rs)
             app.manage(Arc::new(review::Ledger::default()));
+            app.manage(Arc::new(pull_replies::Ledger::default()));
             app.manage(Arc::new(pulls::Boards::default()));
             // pull requests on Azure DevOps, Gitea and Forgejo, read only (pulls_other.rs)
             app.manage(Arc::new(pulls_other::Others::default()));
@@ -2243,6 +2263,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         pulls_view,
         pulls_diff,
         pulls_comments,
+        pull_action_ask,
+        pull_action_settle,
+        pull_action_withdraw,
         pulls_methods,
         pulls_other_remote,
         pulls_other_board,

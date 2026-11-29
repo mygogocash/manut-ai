@@ -343,6 +343,11 @@ function PullDetailPane({ host, merge, row, worktree, lane, chat, onClose, onMer
   );
 }
 
+/** A request stays readable after it drops out of the open-only list, until the person dismisses it. */
+export function retainedPull(rows: readonly BoardRow[], selected: BoardRow | null): BoardRow | undefined {
+  return selected ? rows.find((r) => rowKey(r) === rowKey(selected)) ?? selected : undefined;
+}
+
 export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost }) {
   const ss = useSessions();
   const prefs = useFolderPrefs();
@@ -356,7 +361,7 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
   const watch = useMemo(() => new BoardWatch(host, () => typeof document === "undefined" || document.visibilityState !== "hidden"), [host]);
   const state = useSyncExternalStore(watch.subscribe, watch.get, watch.get);
   const tk = useTasks();
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setSel] = useState<BoardRow | null>(null);
 
   useEffect(() => {
     void watch.setProjects(projectsKey ? projectsKey.split("\n") : []);
@@ -375,7 +380,7 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
   useEffect(() => {
     if (!tk.pick || state.at === null) return;
     const hit = rowOf(state.rows, tk.pick.source, tk.pick.repo, tk.pick.number);
-    if (hit) setSel(rowKey(hit));
+    if (hit) setSel(hit);
     clearPick();
   }, [tk.pick, state.rows, state.at]);
 
@@ -402,17 +407,19 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
     const key = rec && reviewBoxKey(rec, (id) => getSessions().chatKey(id));
     return rec && key ? { id: rec.id, key } : null;
   };
-  const open = sel ? state.rows.find((r) => rowKey(r) === sel) : undefined;
+  // Keep the request being read when closing removes its row from the next open-only list.
+  // Its shell ask still reads state again, so this retained detail can safely offer Reopen.
+  const open = retainedPull(state.rows, sel);
   return (
     <div className={`prs${open ? " has-detail" : ""}`} data-testid="prs">
       <div className="prs-main" role="region" aria-label={t("prs.list")} data-testid="prs-list" aria-busy={state.loading}>
         <PullsListView
           state={state}
           noProjects={projects.length === 0}
-          selected={open ? sel : null}
+          selected={open ? rowKey(open) : null}
           isLane={(r) => laneOf(r) !== null || repairLane(r) !== null}
           chatOf={(r) => chatOf(r)?.title ?? null}
-          onOpen={(r) => setSel(rowKey(r))}
+          onOpen={setSel}
           onOpenUrl={(url) => void openExternal(url).catch(() => undefined)}
           onRetry={() => void watch.read()}
         />
