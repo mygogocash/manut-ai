@@ -234,6 +234,27 @@ mod tests {
     }
 
     #[test]
+    fn item147_a_chosen_branch_takes_the_projects_sparse_folders_too() {
+        let (home, d) = repo("147-sparse").unwrap();
+        fs::create_dir_all(d.join("packages/shared")).unwrap();
+        commit_in(&d, "packages/shared/lib.txt", "shared\n");
+        // with a person there and with nobody there: the folder is added empty and the cone is set before the first checkout
+        for (unattended, name) in [(false, "feature-a"), (true, "feature-b")] {
+            sh(&d, &["branch", name]);
+            let start = Start { sparse: names(&["apps/web"]), unattended, source: Some(Source::Branch { branch: name.into(), remote: String::new() }), ..Start::default() };
+            let made = lane::make_with(&home, &d, &names(&["kit/sparse"]), &start).unwrap();
+            assert_eq!(made.branch, name);
+            assert!(made.sparse_error.is_empty(), "{made:?}");
+            let wt = Path::new(&made.worktree);
+            assert!(wt.join("apps/web/b.txt").exists() && wt.join("a.txt").exists());
+            assert!(!wt.join("packages/shared/lib.txt").exists());
+            assert_eq!(sh(wt, &["sparse-checkout", "list"]), "apps/web");
+            assert_eq!(sh(wt, &["symbolic-ref", "HEAD"]), format!("refs/heads/{name}"));
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn item147_a_tag_with_the_same_name_never_detaches_the_selected_branch() {
         let (home, d) = repo("147-tag").unwrap();
         sh(&d, &["branch", "feature"]);
