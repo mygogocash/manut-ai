@@ -42,12 +42,15 @@ describe("the sheet lists every key", () => {
     expect(row("nav-forward")).toMatchObject({ label: "Go forward", keys: ["⌘]"] });
     expect(GROUP_OF["nav-back"]).toBe("go");
     expect(GROUP_OF["nav-forward"]).toBe("go");
+    expect(row("lane-switcher")).toMatchObject({ label: "Switch lanes", keys: ["⌥⌘L"] });
+    expect(GROUP_OF["lane-switcher"]).toBe("go");
   });
 
   it("is drawn for the keyboard: Ctrl+K and Ctrl+Shift+S off a Mac", () => {
     const rows = rowsOf(sheetGroups(defaultKeys(false), false));
     expect(rows.find((r) => r.action === "search")!.keys).toEqual(["Ctrl+K"]);
     expect(rows.find((r) => r.action === "sidebar")!.keys).toEqual(["Ctrl+Shift+S"]);
+    expect(rows.find((r) => r.action === "lane-switcher")).toMatchObject({ label: "Switch lanes", keys: [] });
   });
 
   it("lists the key the person set, not the default, and None for an action they gave no key", () => {
