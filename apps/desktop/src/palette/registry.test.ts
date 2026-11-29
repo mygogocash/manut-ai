@@ -290,3 +290,13 @@ describe("the list for what is typed", () => {
 });
 
 vi.mock("../sessions/newMenu", () => ({ openNewSessionMenu: () => {} }));
+
+it("offers each saved script in bar order, with its Control key and the bar's own run", () => {
+  const run = vi.fn();
+  const rows = Array.from({ length: 10 }, (_, i) => ({ id: `script-${i}`, name: `Command ${i}`, commands: ["pwd"], folder: { kind: "focused" as const }, mode: "sequence" as const }));
+  const offered = doRows(ctx({ scripts: { rows, run } })).filter((r) => r.id.startsWith("do:terminal-script:"));
+  expect(offered.map((r) => r.label)).toEqual(rows.map((s) => `Run ${s.name}`));
+  expect(offered.slice(0, 9).map((r) => r.fixedKey?.aria)).toEqual(Array.from({ length: 9 }, (_, i) => `Control+${i + 1}`));
+  expect(offered[9].fixedKey).toBeNull();
+  offered[2].run(); expect(run).toHaveBeenCalledWith("script-2");
+});

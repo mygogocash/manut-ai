@@ -120,6 +120,7 @@ import { rt } from "./ja/rt";
 import { run } from "./ja/run";
 import { rw } from "./ja/rw";
 import { sched } from "./ja/sched";
+import { scripts } from "./ja/scripts";
 import { sessions } from "./ja/sessions";
 import { set } from "./ja/set";
 import { setfind } from "./ja/setfind";
@@ -289,6 +290,7 @@ export const ja: Record<Key, string> = {
   ...run,
   ...rw,
   ...sched,
+  ...scripts,
   ...sessions,
   ...set,
   ...setfind,

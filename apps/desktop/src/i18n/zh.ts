@@ -120,6 +120,7 @@ import { rt } from "./zh/rt";
 import { run } from "./zh/run";
 import { rw } from "./zh/rw";
 import { sched } from "./zh/sched";
+import { scripts } from "./zh/scripts";
 import { sessions } from "./zh/sessions";
 import { set } from "./zh/set";
 import { setfind } from "./zh/setfind";
@@ -289,6 +290,7 @@ export const zh: Record<Key, string> = {
   ...run,
   ...rw,
   ...sched,
+  ...scripts,
   ...sessions,
   ...set,
   ...setfind,

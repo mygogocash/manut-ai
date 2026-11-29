@@ -3,6 +3,7 @@
 // then the same `session_*` commands every PTY session uses. In a plain browser (dev, e2e against the mock bridge)
 // a mock shell echoes typing and answers a few commands, and records every call in `window.__manutShellCalls`.
 
+import type { ScriptLaunch, ScriptMode } from "./scriptTypes";
 import { mockPtyOut, nextMockPty } from "../sessions/fg";
 import { setThisHost } from "../sessions/term/engine-marks";
 import { inTauri } from "../lib/tauri";
@@ -50,8 +51,9 @@ export function learnThisHost(): Promise<void> {
 export interface ShellHost {
   readonly kind: "tauri" | "mock";
   /** Start a shell in `cwd` (null: home): `shell`, an id from `shells()`, else the login shell. Only a folder, a size
-   *  and that id go to the shell: never a program. */
-  start(cwd: string | null, cols: number, rows: number, onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void, shell?: string): Promise<ShellStarted>;
+   *  and that id go to the shell, with the full one-shot script when requested. The shell checks it before starting. */
+  start(cwd: string | null, cols: number, rows: number, onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void, shell?: string, script?: ScriptLaunch): Promise<ShellStarted>;
+  checkScript(commands: string[], mode: ScriptMode): Promise<void>;
   /** gh's own sign-in for one more GitHub account (`gh auth login`, `--hostname <host>` when set) in a pseudo-terminal
    *  in the home folder: Settings › Accounts › GitHub. Only the host and a size go to the shell. */
   startGhLogin(host: string | null, cols: number, rows: number, onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<ShellStarted>;
@@ -70,14 +72,18 @@ export interface ShellHost {
 class TauriShellHost implements ShellHost {
   readonly kind = "tauri" as const;
   private core = () => import("@tauri-apps/api/core");
-  async start(cwd: string | null, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, shell?: string) {
+  async start(cwd: string | null, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, shell?: string, script?: ScriptLaunch) {
     const { invoke, Channel } = await this.core();
     const data = new Channel<ArrayBuffer>();
     data.onmessage = (b) => onData(new Uint8Array(b));
     const exit = new Channel<number | null>();
     exit.onmessage = (c) => onExit(c);
     await learnThisHost();
-    return invoke<ShellStarted>("shell_start", { cwd, shellId: shell || null, cols, rows, onData: data, onExit: exit });
+    return invoke<ShellStarted>("shell_start", { cwd, shellId: shell || null, script: script ?? null, cols, rows, onData: data, onExit: exit });
+  }
+  async checkScript(commands: string[], mode: ScriptMode) {
+    const { invoke } = await this.core();
+    await invoke("terminal_script_check", { commands, mode });
   }
   async startGhLogin(host: string | null, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void) {
     const { invoke, Channel } = await this.core();
@@ -138,6 +144,8 @@ type MockGlobals = {
   __manutShellCalls?: MockShellCall[];
   __manutShellHome?: string;
   __manutShellFolders?: string[];
+  /** A recording stand-in for the Rust checker, supplied by tests that need a refusal. */
+  __manutScriptRefusal?: string;
   __manutShellDie?: { error?: string; code?: number };
   /** e2e: the shells this mock computer has (default: zsh, bash, fish) */
   __manutMockShells?: ShellInfo[];
@@ -182,6 +190,10 @@ export class MockShellHost implements ShellHost {
   async shells() {
     return (this.g.__manutMockShells ?? MOCK_SHELLS).map((s) => ({ ...s }));
   }
+  async checkScript(_commands: string[], _mode: ScriptMode) {
+    // The browser does not copy the shell's agent parser. Tests supply the shell's public refusal label.
+    if (this.g.__manutScriptRefusal) throw new Error(`terminal_script_agent:${this.g.__manutScriptRefusal}`);
+  }
   /** As gh's sign-in: one question; Enter answers it and the program ends (exit 0). */
   async startGhLogin(host: string | null, _cols: number, _rows: number, onData: (d: string) => void, onExit: (c: number | null) => void) {
     const id = nextMockPty();
@@ -191,7 +203,11 @@ export class MockShellHost implements ShellHost {
     setTimeout(() => onData(`\x1b[2m(mock) gh auth login${host ? ` --hostname ${host}` : ""}\x1b[0m\r\n? Where do you use GitHub? `), 20);
     return { id, cwd: home };
   }
-  async start(cwd: string | null, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, shell?: string) {
+  async start(cwd: string | null, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, shell?: string, script?: ScriptLaunch) {
+    if (script) {
+      await this.checkScript(script.commands, script.mode);
+      if (!cwd || (this.g.__manutShellFolders && !this.g.__manutShellFolders.includes(cwd))) throw new Error("terminal_script_folder");
+    }
     await learnThisHost();
     // as the shell does: the id is looked up in this computer's list again; one that is not there starts the default
     const list = await this.shells();
@@ -218,6 +234,10 @@ export class MockShellHost implements ShellHost {
       return { id, cwd: at };
     }
     setTimeout(() => onData(`\x1b[2m(mock) ${name}login shell in ${at}\x1b[0m\r\n${this.prompt(at)}`), 20);
+    if (script) {
+      const commands = script.mode === "sequence" ? script.commands : [script.commands[script.index]];
+      await this.write(id, `${commands.join("\r")}\r`);
+    }
     return { id, cwd: at, ...(missing ? { missing } : {}) };
   }
   ack() {}
