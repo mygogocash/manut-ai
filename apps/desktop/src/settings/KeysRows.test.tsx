@@ -6,11 +6,30 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { defaultKeys, type Keys } from "../app/keys";
 import { KeysRowsView, refusalWords } from "./KeysRows";
+import { setLang } from "../i18n";
 
 const base = { defaults: defaultKeys(true), mac: true, recording: null, refused: null, onChange: () => {}, onReset: () => {}, onResetAll: () => {} };
 const draw = (over: Partial<Parameters<typeof KeysRowsView>[0]> & { keys?: Keys }) => renderToString(createElement(KeysRowsView, { ...base, keys: defaultKeys(true), ...over }));
 
 describe("the keyboard rows", () => {
+  it("shows None and Change for the switcher's empty default off macOS, without offering Reset", () => {
+    setLang("en");
+    const html = draw({ mac: false, keys: defaultKeys(false), defaults: defaultKeys(false) });
+    const row = html.split('data-testid="keys-lane-switcher"')[1].split("</span>")[0];
+    expect(row).toContain('data-testid="keys-now">None</kbd>');
+    expect(row).toContain('data-testid="keys-change"');
+    expect(row).not.toContain("keys-reset");
+  });
+  it("lists the settable lane switcher and writes its name in every General language", () => {
+    for (const [lang, words] of [["en", "Switch lanes"], ["ja", "レーンを切り替える"], ["ko", "레인 전환"], ["zh", "切换泳道"]] as const) {
+      setLang(lang);
+      const html = draw({});
+      expect(html).toContain('data-testid="keys-lane-switcher"');
+      expect(html).toContain(words);
+      expect(html).toContain("⌥⌘L");
+    }
+    setLang("en");
+  });
   it("show each action's keys with Change, and no Reset while every one is as it came", () => {
     const html = draw({});
     expect(html).toContain("Command palette: go anywhere, do anything");

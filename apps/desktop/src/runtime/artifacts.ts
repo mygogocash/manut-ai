@@ -1,3 +1,4 @@
+import type { RemovalApproval } from "./removalIntent";
 // What the Artifacts page asks of a runtime about the shop's artifact links (item 83; docs/pilot-api.md, "Artifact links"): the
 // links the owner made, a page published as a link anyone with it can open, and a link removed. Like the memory, routine and People
 // ops, the shapes live here beside the runtime, and `OpMap` in lib/protocol.ts extends them, so a runtime that does not answer one
@@ -76,6 +77,8 @@ export interface ArtifactOps {
   /** Publishes the bundle of skills ask `ask` showed (item 84), once it was settled with a yes after every file was looked at.
    *  Refused `skills_off` while Settings › Artifacts › Allow sharing skills by link is off, and `not_settled` for any other ask. */
   "artifacts.publishSkills": { params: { ask: string }; result: { link: ArtifactLink } };
+  "artifacts.removal": { params: { plan: RemovePlan }; result: RemovalApproval };
+  "artifacts.removalDecision": { params: { approval: RemovalApproval; approve: boolean }; result: Record<string, never> };
   /** Removes the link ask `ask` named, once that ask was settled with a yes. */
   "artifacts.remove": { params: { ask: string }; result: { id: string } };
 }

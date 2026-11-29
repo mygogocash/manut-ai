@@ -80,9 +80,21 @@ describe("deleting one's own data", () => {
     expect(woken).toBe(0);
   });
 
-  it("lets one address delete strangers' own data 10 times a minute, and no more", async () => {
-    // Each deletion ends every session of its person, so each try needs a sign-in of its own. An email sign-in is refused
-    // on this route altogether (index.ts, `REFUSED_PERSON`), so the strangers sign in with Apple, which keeps it for now.
+  it("answers 410 without reading a session or touching tenant data", async () => {
+    const { limiter } = fakeLimiter(() => true);
+    let touched = 0;
+    const refusedNamespace = { idFromName: () => { touched++; throw new Error("retired_route_touched_storage"); } };
+    const target = { ...bindings, TENANT_DELETE_LIMITER: limiter, AUTH: refusedNamespace, TENANT: refusedNamespace } as unknown as Env;
+    for (const suffix of ["", "?tenant=pilot:another-shop"]) {
+      const response = await send(new Request(`${API}/v1/tenant/data${suffix}`, { method: "DELETE", headers: { "cf-connecting-ip": address() } }), target);
+      expect(response.status).toBe(410);
+      expect(await response.json()).toEqual({ error: "tenant_delete_retired", deletion: "/v1/admin/pilot/deletions" });
+    }
+    expect(touched).toBe(0);
+  });
+
+  it("limits the retired deletion route without deleting a stranger's data", async () => {
+    // Retirement does not read or end a session, and the existing ingress budget still bounds repeated requests.
     const fill = async () => {
       const ip = address();
       const strangers: SignedIn[] = [];
@@ -94,7 +106,7 @@ describe("deleting one's own data", () => {
     // The real limiter counts in 60-second windows, so a run that crosses into a new one is repeated once.
     let run = await fill();
     if (run.statuses[10] !== 429) run = await fill();
-    expect(run.statuses.slice(0, 10)).toEqual(Array(10).fill(200));
+    expect(run.statuses.slice(0, 10)).toEqual(Array(10).fill(410));
     expect(run.statuses[10]).toBe(429);
     // The refused stranger's session was not even read, let alone wiped: it still works elsewhere.
     expect((await asSession(run.last.headers, "GET", "/v1/shops")).status).toBe(200);

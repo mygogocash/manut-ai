@@ -1,3 +1,4 @@
+import { tenantDelete } from "../src/tenant-data";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { sessionIndexKey, sessionIndexPrefix, SWEEP_BATCH, SWEEP_EVERY_SECONDS } from "../src/session-index";
@@ -197,7 +198,7 @@ describe("a tenant's wipe", () => {
     expect(await present(after, [...older.keys, sessionIndexKey("apple:old", older.refreshHash)])).toEqual([]);
   });
 
-  it("ends every session of a person who deletes their data, through the Worker, and no one else's", async () => {
+  it("ends every session through the trusted wipe primitive, and no one else's", async () => {
     const sub = `wipe-${crypto.randomUUID()}`;
     const first = await signInAs(sub);
     const second = await signInAs(sub);
@@ -212,9 +213,9 @@ describe("a tenant's wipe", () => {
       (await state.storage.list({ prefix: sessionIndexPrefix(first.tenant) })).size);
     expect(await rows()).toBe(2);
 
-    const wiped = await asSession<{ sessionsWiped?: number }>(first.headers, "DELETE", "/v1/tenant/data");
+    const wiped = await tenantDelete(bindings, first.tenant);
     expect(wiped.status).toBe(200);
-    expect(wiped.body.sessionsWiped).toBe(2);
+    expect((await wiped.json() as { sessionsWiped: number }).sessionsWiped).toBe(2);
     expect(await rows()).toBe(0);
     expect((await asSession({ authorization: `Bearer ${moved.accessToken}` }, "GET", "/v1/shops")).status).toBe(401);
     expect((await asSession(other.headers, "GET", "/v1/shops")).status).toBe(200);

@@ -348,6 +348,9 @@ type DeletedShop = {
   schedulesWiped: number;
   occurrencesWiped: number;
   sessionsWiped: number;
+  // Surviving companies whose task indexes were pruned, or could not be pruned, after the data wipe succeeded.
+  companyIndexPruned: string[];
+  companyIndexFailed: string[];
   // Only for a shop that had a Google connection: how many were ended at Google before the vault forgot their tokens, and
   // how many could not be. The shop's data is deleted either way; the second is for the owner to end in their Google
   // account ("Google Sheets for Ton's books", below). The deletion's record keeps both with the other counts.
@@ -730,12 +733,32 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | `POST /v1/memory/remember` | `{ text }` | `Fact` |
 | `POST /v1/memory/confirm` | `{ id }` | `Fact` |
 | `POST /v1/memory/correct` | `{ id, text }` | `Fact` |
-| `POST /v1/memory/forget` | `{ id }` | `{ id }` |
+| `POST /v1/memory/removal` | `{ id, text }` | `{ request }`, an approval-core `command` naming the fact |
+| `POST /v1/memory/removal/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, the owner's answer settled once |
+| `POST /v1/memory/forget` | `{ id, approval }` | `{ id }`, consuming that exact settled yes with Forget |
+
+**Forget approval (item 175).** Opening names the fact's id and the exact words displayed in `text`; a mismatch with the
+kept fact answers 409 `fact_changed`. The server binds the request to the requesting owner and the session's shop:
+`detail: { action: "memory.forget", tenant, shopName, factId, text }` (`shopName` is masked). It offers `remove` (approve)
+and `keep` (decline), at revision 1, expiring ten minutes after opening. Opening never settles yes. Only the owner's
+Forget press sends `approve: true`; Cancel sends false. `/forget` requires the resulting approval id: `{ id }` alone
+answers 400 `invalid_request`. It checks the owner, request kind/action/shop/id, decision identity and revision, yes,
+expiry at consumption and single use, then writes the consumed marker, forgets the fact and records the audit entry in
+one TenantObject transaction. A linked owner's session is checked again inside each of the three transactions, so an
+unlink or transfer cannot race the change. A correction since opening answers `fact_changed` at consumption too.
+
+Unknown approvals answer 404 `approval_not_found`; a different owner 403 `approval_owner_mismatch`; a wrong action,
+shop or fact 409 `approval_mismatch`; pending 409 `approval_required`; no 409 `approval_declined`; used 409
+`approval_consumed`; expired 410 `approval_expired`. Another shop's approval is not found in this shop. Core refusals
+such as a stale revision or a second decision answer 409. Nothing is deleted for any refusal. Approval decisions and
+single-use markers remain until the shop wipe, but successful Forget scrubs the words from every ask for that fact in
+the same transaction, including abandoned asks. The unchanged operator relay, `POST /v1/admin/memory/forget` with
+`{ tenant, id }`, also scrubs those words. Giving that operator path its own core gate is the next safety step.
 
 - **Who.** An owner session of the account linked to the shop is its owner, and so is the shop's own session (the lifted
   auth's, whose tenant is the shop). A person's own sign-in, whose tenant is no shop, answers 404 `not_found` on all
-  five (24 Nov 2026), after its query and body are checked, and nothing is kept for it: what the team knows is a shop's.
-  A helper's session answers 403 `owner_only` on all five: what the team knows can hold the owner's costs and
+  routes, after its query and body are checked, and nothing is kept for it: what the team knows is a shop's.
+  A helper's session answers 403 `owner_only` on every step: what the team knows can hold the owner's costs and
   suppliers, and a helper's work is the conversations.
 - **Exact.** A body is exactly the fields above: any other field, a `tenant`, a `shop` or a `role` above all, answers 400
   `invalid_request`, and so does a query that names `shop`, `tenant` or `role`. Each path takes one method (405
@@ -1960,8 +1983,6 @@ security review of 24 Nov 2026 asked that nothing else take it (`docs/decisions.
     shop's connections are the operator's (LINE) or the owner's (Google); these would store a Linear token for anyone
     and read Linear through this API with it.
   - `GET` and `PUT /v1/consent/cloud`: consent to cloud work is a shop's, given from its owner's session or link.
-  - `DELETE /v1/tenant/data`: a shop is deleted on its owner's yes through the deletion link; this would also run the
-    tenant wipe, which reads every session.
   - `POST /v1/schedules`, and `GET` and `DELETE /v1/schedules/{id}`: a schedule that fires mints cloud tasks; the team's
     routines are its shop's (below).
   - `POST /v1/tasks` and everything under `/v1/tasks/{id}` (the task, its commands, attempts, actions, decisions, dispatch
@@ -2009,7 +2030,7 @@ Every sign-in's session, Apple's and email's alike, lives in the one global auth
   one row under its tenant, `tenant-session:<tenant>:<refresh hash>` with the access record's hash and the wipe
   generation it was minted at. The row is written and deleted in the same transaction as the chain's own records: minted
   with them, moved on by each refresh, and gone when the chain is signed out, ends at a check, is wiped or is swept. A
-  tenant's wipe (`DELETE /v1/tenant/data`, a shop's deletion) lists only its own rows and ends every chain older than the
+  tenant's wipe (a shop's or account's deletion) lists only its own rows and ends every chain older than the
   wipe, with both of its records; a sign-in just after the wipe stays. It reads no one else's session.
 - **Ended sessions are swept.** The auth object's alarm, which already deletes used Apple tokens and old email code
   records, also sweeps sessions: each run reads at most 256 session records from where the last run stopped and deletes
@@ -2025,12 +2046,11 @@ Every sign-in's session, Apple's and email's alike, lives in the one global auth
   rows and every maker's made shops 128 rows at a time, and a make looks for itself on the journal of makes the same way.
   A person's own deletion reads neither index: a person's tenant (`apple:` or `email:`) never names a shop, which the
   Worker always makes as `pilot:<uuid>`.
-- **A person's own deletion is limited per address.** `DELETE /v1/tenant/data` counts every try against
+- **Deletion is limited per address.** Account deletion and the retired `DELETE /v1/tenant/data` count every try against
   `TENANT_DELETE_LIMITER`, 10 a minute per source address (an IPv4 address or an IPv6 /64, as every ingress limit
-  counts), in the ingress gate before the session is read: 429
+  counts), in the ingress gate before any session read: 429
   `rate_limited` with `retry-after: 60`, or 503 `rate_limit_unavailable` without the binding. Per address, not per person:
-  the deletion ends every session of the person, so each try needs a sign-in of its own, and only an address is shared by
-  tries from many accounts.
+  account deletion ends every session of the person, and only an address is shared by tries from many accounts.
 
 ### Opening a shop session
 
@@ -2646,8 +2666,11 @@ keeps three reads there ("What a person's own sign-in reaches", below), and the 
   A part it cannot read answers 500 `export_incomplete` naming it, as the operator's does; an object it cannot reach at
   all, 503 `export_unavailable`. It is not written to the audit log, as no export is. The desktop read it as its task list
   every minute until 24 Nov 2026; it reads the task list, the schedules and the attention items instead (below).
-- **Deletion is the owner's link, or their own account's deletion.** `DELETE /v1/tenant/data` answers a shop session 401,
-  as before. To delete a live shop's data, the operator asks and the owner says yes on the confirmation link ("Export and
+- **Deletion is the owner's link, or their own account's deletion.** The legacy `DELETE /v1/tenant/data` is retired
+  (item 175). After the existing ingress limit, every caller receives 410
+  `{ error: "tenant_delete_retired", deletion: "/v1/admin/pilot/deletions" }`, without reading a session or touching
+  any shop, including a shop named in the query. No product caller exists in `apps/` or `packages/`. To delete a live
+  shop's data, the operator asks and the owner says yes on the confirmation link ("Export and
   deletion", above), or the owner deletes their own account from the app, signed in, which deletes the shops it owns
   through the same record and wipe ("Deleting your own account", below).
 - **Who and in what order.** Who is asking comes first (401 `unauthorized`, `unlinked` or `removed`; 503
@@ -2860,8 +2883,8 @@ on 26 Nov 2026). The app's page is Settings › General › Delete account (`doc
   the actor. The shop keeps everything else, including the name the owner gave them and what they did, which are the
   owner's records.
 - **Then their own sign-in.** Their index of shops, the shops they made, their waiting link code, every make of theirs still
-  on the journal, and their own tenant's data with every session on every device, as `DELETE /v1/tenant/data` runs it
-  (`tenantDelete`). The sessions go last of all.
+  on the journal, and their own tenant's data with every session on every device through the internal `tenantDelete`
+  wipe. The sessions go last of all.
 - **The record** (AuthObject, `account-deletion:<SHA-256 of the subject>`): the account by that hash, never its Apple id;
   `kind` (`apple` or `email`); `requestedAt`; `owned` (`{ shop, name, account }`) and `helping` (`{ shop, name, helper }`);
   `makes`, the shops they began to make and never finished, less any that was not theirs when its turn came (taken off in
@@ -3203,9 +3226,8 @@ from a stranger without the public suffix list, so that is the owner's choice of
 shop's own session. A helper session answers 403 `owner_only`; a person's own sign-in, which is no shop, 404 `not_found`. The
 order is who is asking (401 or 503), the role, the method (405), the query (400 if it names `shop`, `tenant` or `role`) and the
 body, then for a publish the switch and the origin, and only then the shop's record. Every POST body is
-`application/json` (415 otherwise, at the front door). The desktop sends a publish or a removal only after its own ask settled
-it through approval-core (`docs/runtime-adapter.md`, "Artifacts: pages shared by a link"); this API is not a way round that
-ask.
+`application/json` (415 otherwise, at the front door). Publishing keeps its desktop approval-core ask. Removal now opens,
+settles and consumes a server approval too (item 175); calling the API directly cannot bypass it.
 
 - `GET /v1/artifacts` answers `{ publishing, artifacts }` with `cache-control: no-store`. `publishing` is `"on"`,
   `"feature_disabled"` or `"artifact_origin_not_configured"`, so the desktop can say why it cannot publish before it sends
@@ -3218,10 +3240,18 @@ ask.
   `{ error: "feature_disabled", feature: "artifactLinks" }` while the switch is off, 503 `artifact_origin_not_configured`
   while no usable origin is set, and 409 `{ error: "too_many", max: 50 }` once the shop holds 50 links. Answers
   `{ artifact }` as listed, with `cache-control: no-store`. Nothing is stored for any refusal.
-- `POST /v1/artifacts/remove` with exactly `{ id }` removes the link at once: its record, its text and its way in, in one
-  write, so the link answers 404 from then on. 404 `not_found` for an id the shop does not hold. Open while the switch is off,
-  so an owner can always take a link down. (The plan said `DELETE /v1/artifacts?id=`; the owner's other changes are all POSTs
-  with a JSON body, and the desktop's shop link sends only GET and POST, so removal is one too.)
+- `POST /v1/artifacts/removal` with exactly `{ id, title }` opens a ten-minute approval-core `command`, answering
+  `{ request }`. Its `detail` is `{ action: "artifact.remove", tenant, shopName, artifactId, title }`, bound to the
+  requesting owner and the session's shop (`shopName` masked). The title must match the kept link, else 409
+  `artifact_changed`. Options are `remove` (approve) and `keep` (decline). Opening never settles yes.
+- `POST /v1/artifacts/removal/decision` with exactly `{ approval, seenRevision, approve }` settles the owner's press
+  once and answers `{ decision }`. Cancel sends false; only Remove sends true.
+- `POST /v1/artifacts/remove` with exactly `{ id, approval }` consumes the settled, unexpired, unconsumed owner yes
+  that names this link and shop, with deletion of its record, text, public lookup and the audit entry in one transaction.
+  Answers `{ id }`; the link answers 404 from then on. `{ id }` alone answers 400 `invalid_request`. A linked owner's
+  live session is rechecked in each removal transaction. A missing link answers 404 `not_found`; changed title 409
+  `artifact_changed`. Approval refusals are the same as Forget above. The request and consumed marker stay until the
+  shop wipe. All three steps remain open with the publishing switches off and apply equally to skill links.
 
 Each publish and removal writes an audit entry, `artifact.published` or `artifact.removed`, naming the link by its id
 (`artifactId`, an `art-…` id), never its title, its text or the link. The id is not the link's secret.
@@ -3498,8 +3528,8 @@ deleted. Each kept exchange writes `chat.message_sent` naming the thread and the
 each removal `chat.thread_deleted` naming the thread, never a word of either. Nothing about a message is logged.
 
 **Export and deletion.** The tenant export carries `chat: { threads }`, each thread with every message, oldest first
-(`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval and the hour's count: a person's
-`DELETE /v1/tenant/data`, the owner's yes on the deletion link, the operator's deletion of a shop that never went live, and the
+(`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval and the hour's count:
+the owner's yes on the deletion link, the operator's deletion of a shop that never went live, and the
 owner's deletion of their own account, all of which run the same wipe (`tenantDelete`).
 
 **The desktop.** The Connected runtime's `chat.send`, `thread.create`, `thread.list` and `thread.open` use these routes with the owner

@@ -32,6 +32,9 @@ import { enterName, keyShown, useKeys } from "../app/keyHints";
 import { isMacHere } from "../app/keys";
 import { toggleSide } from "../sidebar/sideState";
 import { openKeySheet } from "../keysheet/state";
+import { laneRowsFrom, openLane, useLaneStores } from "../code/Lanes";
+import { openLaneSwitcher } from "../code/switcherState";
+import { currentRow } from "../sidebar/menu";
 
 const LIST_ID = "palette-list";
 const optionId = (i: number) => `palette-opt-${i}`;
@@ -166,6 +169,7 @@ export function PaletteView(p: PaletteViewProps) {
 
 function OpenPalette({ leaving }: { leaving: boolean }) {
   const s = useStore();
+  const laneStores = useLaneStores();
   const places = usePlaces();
   const editor = useEditorChoice(getHost());
   const { jobs } = useJobList();
@@ -188,6 +192,7 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
       people: peopleOffered(),
       places,
       editor,
+      lanes: { codeMode: currentRow(s.ui, s.selectedBot) === "code", current: s.ui.view === "session" ? s.ui.session : null, rows: laneRowsFrom(laneStores, () => true), open: openLane },
       openPage: (page) => s.openPage(page),
       openHistory: (q) => s.openPage("history", { find: true, query: q }),
       openSettings: (page) => s.openSettings(page),
@@ -200,6 +205,7 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
       },
       // the key sheet opens over the page and asks nothing; the side menu's switch is its Hide button's and ⇧⌘S's
       openKeySheet: () => openKeySheet(),
+      openLaneSwitcher: () => { openLaneSwitcher(); },
       toggleSide: () => toggleSide(),
       // what Settings › Workflows offers Run now for: none while Workflows is off, a file that is no workflow, one the person has
       // not allowed as it is now (item 91), or a run going
@@ -210,13 +216,13 @@ function OpenPalette({ leaving }: { leaving: boolean }) {
         void getWorkflows().runNow(file);
       },
     };
-    // what History's own search finds for the same words: the same rows, so nothing is lost
+    // Read History's candidates, including previews, before the shared scorer matches and limits them.
     const chats: Row[] = query.trim()
-      ? historyDays(s, query, Date.now(), jobs).flatMap((d) => d.rows).map((r) => ({ id: `chat:${r.key}`, label: r.title, hint: r.who, run: r.open }))
+      ? historyDays(s, "", Date.now(), jobs).flatMap((d) => d.rows).map((r) => ({ id: `chat:${r.key}`, label: r.title, hint: r.who, keywords: [r.who, r.preview ?? ""], run: r.open }))
       : [];
     return buildGroups(ctx, query, chats);
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, query, wf, wfOn]);
+  }, [s, places, editor, jobs, query, wf, wfOn, laneStores]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 

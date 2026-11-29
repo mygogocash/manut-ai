@@ -1,3 +1,5 @@
+import { bindings } from "./people-fixtures";
+import { tenantDelete } from "../src/tenant-data";
 import { adminFetch } from "./authenticated-fixtures";
 import { sourceWorker as SELF } from "./source-worker";
 
@@ -433,10 +435,7 @@ describe("tenant wipe clears company-console state", () => {
     const alice = await sessionFor("alice-wipe", "dev-1");
     const id = freshCompany();
     expect((await createCompany(alice, "Wipe Co", id)).status).toBe(200);
-    const wipe = await SELF.fetch("https://test/v1/tenant/data", {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${alice.token}` },
-    });
+    const wipe = await tenantDelete(bindings, "apple:alice-wipe");
     expect(wipe.status).toBe(200);
     const entitlement = await op("GET", "/v1/admin/entitlements?tenant=apple:alice-wipe");
     expect(await entitlement.json()).toEqual({ canCreateCompany: false });

@@ -8,7 +8,7 @@ import type { Env } from "../src/index";
 import { startAttempt, workerPort, type JobFlags, type WorkerPort } from "../src/job-flow";
 import { stepOrder, type BrowserStepView, type NewBrowserStep } from "../src/sign-in-vault";
 import type { AttemptJSON, TaskEventJSON } from "../src/task-object";
-import { tenantCall } from "../src/tenant-data";
+import { tenantCall, tenantDelete } from "../src/tenant-data";
 
 // The step channel (docs/browser-control.md): how a worker's browser step reaches an outpost, and how what the
 // outpost did comes back into the attempt's events. The outpost's side is a stub: no browser and no site. The global
@@ -726,8 +726,7 @@ describe("browser steps", () => {
     const mac = await outpost(s.tenant);
     await queued(await attempt(s, "nam"), { kind: "read", outpostId: mac.id });
     expect(await stepRecords(s.tenant)).toHaveLength(1);
-    const deleted = await sourceWorker.fetch(`${API}/v1/tenant/data`, { method: "DELETE",
-      headers: await tenantSession(s.tenant) });
+    const deleted = await tenantDelete(bindings, s.tenant);
     expect(deleted.status).toBe(200);
     expect(await stepRecords(s.tenant)).toEqual([]);
   });

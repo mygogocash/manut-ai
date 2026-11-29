@@ -82,6 +82,7 @@ export const set = {
   "set.workflows": "Workflows",
   "set.updatesChannel": "Channel",
   "set.updatesChannelNote": "Stable is the release we publish. Nightly is a new build of the work in progress, made each night it changed, and it may break. Kept on this Mac.",
+  "set.updatesStableNote": "Get the nightly build from the newest nightly-<date> release at github.com/mygogocash/manut-ai/releases.",
   "set.channelStable": "Stable",
   "set.channelNightly": "Nightly",
 };

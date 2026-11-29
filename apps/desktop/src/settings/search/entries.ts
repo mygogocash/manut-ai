@@ -14,6 +14,7 @@ import type { Key } from "../../i18n";
 import { ACTION_WORDS, fixedKeys, membersKey } from "../../app/keyList";
 import { isMacHere, KEY_ACTIONS } from "../../app/keys";
 import { isAppStore } from "../../appStore";
+import { isNightlyBuild } from "../../sidebar/updateChannel";
 
 /** One row of a page, by the dictionary keys of its words. */
 export interface Entry {
@@ -102,7 +103,7 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
         ["suggest.agents", "titles.agentsHint"],
       ),
       ...under("set.system", ["win.close", mac() ? "win.closeHint" : "win.closeHintOther"], ["awake.title", "awake.hint"]),
-      isAppStore() ? { group: "set.system", title: "set.updates", hint: "set.updatesHint" } : { group: "set.system", title: "set.updates", hint: "set.updatesChannelNote" },
+      isAppStore() ? { group: "set.system", title: "set.updates", hint: "set.updatesHint" } : { group: "set.system", title: "set.updates", hint: isNightlyBuild() ? "set.updatesChannelNote" : "set.updatesStableNote" },
       ...keyboardRows(),
       ...under("set.runtime", ["set.connection"]),
     ],
