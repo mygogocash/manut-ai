@@ -7,7 +7,7 @@ import type { Need } from "./preview";
 import type { PreviewEvent, PreviewHost } from "./previewHost";
 import { TAIL, type PreviewProject } from "./previewRun";
 import { applyPreviewPorts, previewDisplayRun, chatOfPreview, forgetPreview, openPreview, previewRecord, readPreview, resetPreviewRuns, setPreviewTestHooks, startPreview, stopPreview, type PreviewClock } from "./previewStore";
-import { answerScriptCard, MockScriptHost, resetScriptCards, scriptCards, setScriptHost, type ScriptMockGlobals } from "./laneScripts";
+import { answerScriptCard, getScriptHost, MockScriptHost, resetScriptCards, scriptCards, setScriptHost, type ScriptMockGlobals } from "./laneScripts";
 
 const KEY = "agent:s1";
 const DIR = "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr";
@@ -126,10 +126,22 @@ describe("a project's Run list uses the preview's Start and its exact-list card"
     expect(host.ops()).not.toContain("scripts");
     answerScriptCard(scriptCards()[0].id, false); await start;
     expect(host.ops()).not.toContain("scripts");
+    // an answered Run card goes: the preview says what runs and how it ends
+    expect(scriptCards()).toHaveLength(0);
     const allow = startPreview(KEY, DIR, []); await settle();
     answerScriptCard(scriptCards()[scriptCards().length - 1].id, true); await allow;
     expect(host.ops().filter((op) => op === "scripts")).toHaveLength(1);
     expect(host.ops()).not.toContain("start");
+    expect(scriptCards()).toHaveLength(0);
+  });
+
+  it("a list already allowed starts at once with no card of its own, since the preview showed its commands whole", async () => {
+    custom();
+    await getScriptHost().allow(DIR, "run", "run-one");
+    await readPreview(KEY, DIR);
+    await startPreview(KEY, DIR, []);
+    expect(scriptCards()).toHaveLength(0);
+    expect(host.ops().filter((op) => op === "scripts")).toHaveLength(1);
   });
 
   it("a Run list changed since it was displayed is displayed again and starts nothing", async () => {

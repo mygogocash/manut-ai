@@ -36,6 +36,8 @@ describe("the exact-list card before any shell start", () => {
   it("Not now runs nothing; Allow settles once, and only the same allowed list runs again", async () => {
     const no = requestLaneScripts(LANE, "setup"); await settle();
     answerScriptCard(scriptCards()[0].id, false); await no; expect(starts()).toHaveLength(0);
+    // nothing ran, so there is nothing to report: the card goes and the lane carries on as before
+    expect(scriptCards()).toHaveLength(0);
     const yes = requestLaneScripts(LANE, "setup"); await settle();
     const id = scriptCards().at(-1)!.id;
     answerScriptCard(id, true); answerScriptCard(id, true); await yes;
@@ -64,13 +66,28 @@ describe("the exact-list card before any shell start", () => {
 
   it("a closed lane withdraws its waiting setup and starts nothing", async () => {
     const run = requestLaneScripts(LANE, "setup"); await settle();
-    withdrawLaneSetup(LANE); await run; expect(starts()).toHaveLength(0); expect(scriptCards()[0].phase).toBe("skipped");
+    withdrawLaneSetup(LANE); await run; expect(starts()).toHaveLength(0); expect(scriptCards()).toHaveLength(0);
   });
 
   it("an unreadable whole file is said once on the lane and no list starts", async () => {
     globals.__manutMockLaneScripts![ROOT].unreadable = true;
     await requestLaneScripts(LANE, "setup"); await requestLaneScripts(LANE, "teardown");
     expect(scriptCards()).toHaveLength(1); expect(view()).toContain("whole file is refused"); expect(starts()).toHaveLength(0);
+  });
+
+  it("a new lane at a path a closed lane used asks again: being closed and being said belong to the lane, not to the path", async () => {
+    const first = requestLaneScripts(LANE, "setup"); await settle();
+    withdrawLaneSetup(LANE); await first;
+    expect(starts()).toHaveLength(0);
+    const second = requestLaneScripts(LANE, "setup"); await settle();
+    expect(scriptCards().at(-1)?.phase).toBe("waiting");
+    answerScriptCard(scriptCards().at(-1)!.id, true); await second;
+    expect(starts()).toHaveLength(1);
+    // an unreadable file is said once for each lane, and a lane's teardown does not say it a second time
+    globals.__manutMockLaneScripts![ROOT].unreadable = true;
+    await requestLaneScripts(LANE, "setup"); await requestLaneScripts(LANE, "teardown"); await requestLaneScripts(LANE, "setup");
+    expect(scriptCards().filter((c) => c.phase === "unreadable")).toHaveLength(2);
+    expect(starts()).toHaveLength(1);
   });
 
   it("the stand-in shell itself refuses a start without an exact allowance", async () => {
@@ -83,6 +100,18 @@ describe("the exact-list card before any shell start", () => {
   });
 });
 
+describe("the layer over the page", () => {
+  it("draws nothing with no card, and a waiting card's two answers as buttons", async () => {
+    expect(view()).toBe("");
+    const run = requestLaneScripts(LANE, "setup"); await settle();
+    const html = view();
+    expect(html).toContain('data-testid="lane-script-cards"');
+    expect(html).toMatch(/<button[^>]*class="st-btn"[^>]*data-testid="lane-script-no"/);
+    expect(html).toMatch(/<button[^>]*class="st-btn dark"[^>]*data-testid="lane-script-allow"/);
+    answerScriptCard(scriptCards()[0].id, false); await run;
+  });
+});
+
 describe("teardown before removal", () => {
   it("Skip removes without running a command, only after the card was answered", async () => {
     globals.__manutMockLaneScripts![ROOT].teardown = list("teardown");
@@ -91,7 +120,7 @@ describe("teardown before removal", () => {
     const removing = withLaneTeardown(LANE, async () => { if (!skipped) throw new Error("lane_scripts_needed"); removed = true; return "removed"; });
     await settle(); expect(removed).toBe(false); expect(view()).toContain("Skip and remove"); expect(starts()).toHaveLength(0);
     answerScriptCard(scriptCards()[0].id, false); expect(await removing).toBe("removed");
-    expect(removed).toBe(true); expect(starts()).toHaveLength(0);
+    expect(removed).toBe(true); expect(starts()).toHaveLength(0); expect(scriptCards()).toHaveLength(0);
   });
 
   it.each([{ code: 3, timed_out: false }, { code: null, timed_out: true }])("shows the result %j and continues removal", async (result) => {

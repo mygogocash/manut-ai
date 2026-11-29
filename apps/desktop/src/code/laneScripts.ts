@@ -74,7 +74,7 @@ export const setScriptHost = (h: ScriptHost | null) => { host = h; };
 
 export interface ScriptCard {
   id: number; worktree: string; kind: ScriptKind; source: string | null; list: ScriptList | null;
-  phase: "waiting" | "running" | "done" | "skipped" | "unreadable" | "failed";
+  phase: "waiting" | "running" | "done" | "unreadable" | "failed";
   output: string; result?: ScriptResult; error?: string;
 }
 let cards: ScriptCard[] = [];
@@ -90,9 +90,10 @@ const update = (id: number, patch: Partial<ScriptCard>) => {
 };
 export const scriptCards = () => cards;
 export const useScriptCards = () => useSyncExternalStore(listeners.subscribe, scriptCards, scriptCards);
+const drop = (id: number) => { cards = cards.filter((c) => c.id !== id); listeners.emit(); };
 export function dismissScriptCard(id: number) {
   if (pending.has(id) || cards.find((c) => c.id === id)?.phase === "running") return;
-  cards = cards.filter((c) => c.id !== id); listeners.emit();
+  drop(id);
 }
 
 /** Settle once. A double click and an answer after the card was withdrawn do nothing. */
@@ -127,6 +128,8 @@ async function request(worktree: string, kind: ScriptKind, expected?: string): P
   if (view.unreadable) { showUnread(worktree, view); return null; }
   const list = view[kind];
   if (!list || (expected !== undefined && expected !== list.hash)) return null;
+  // Run's commands were shown whole in the preview before Start, so a list already allowed starts with no card of its own.
+  if (kind === "run" && list.allowed && !list.refused) return list.hash;
   const id = ++nextId;
   cards = [...cards, { id, worktree, kind, source: view.source, list, phase: "waiting", output: "" }];
   // Register before drawing: a card that can be pressed already has its one answer waiting.
@@ -136,14 +139,15 @@ async function request(worktree: string, kind: ScriptKind, expected?: string): P
   if (!yes) {
     try { if (kind === "teardown") await h.skip(worktree, list.hash); }
     catch (e) { update(id, { phase: "failed", error: word(e) }); return null; }
-    update(id, { phase: "skipped" });
+    // Not now and Skip leave nothing to report: no command ran, so the card goes and the lane carries on as before.
+    drop(id);
     return null;
   }
   if (list.refused) return null;
   try {
     if (!list.allowed) await h.allow(worktree, kind, list.hash);
-    if (kind === "setup" && withdrawnSetup.has(worktree)) { update(id, { phase: "skipped" }); return null; }
-    if (kind === "run") { update(id, { phase: "done" }); return list.hash; }
+    if (kind === "setup" && withdrawnSetup.has(worktree)) { drop(id); return null; }
+    if (kind === "run") { drop(id); return list.hash; }
     update(id, { phase: "running" });
     let output = "";
     const result = await h.execute(worktree, kind, list.hash, (text) => {
@@ -163,6 +167,9 @@ export function requestLaneScripts(worktree: string, kind: ScriptKind, expected?
   const key = `${worktree}:${kind}`;
   const was = active.get(key);
   if (was) return was;
+  // A setup request is a new lane's. A closed lane that had this folder name, and an unreadable file said for it, must not
+  // silence the new one: the marks belong to the lane, not to the path.
+  if (kind === "setup") { withdrawnSetup.delete(worktree); unreadSaid.delete(worktree); }
   const run = request(worktree, kind, expected).catch((e) => {
     const id = ++nextId;
     cards = [...cards, { id, worktree, kind, source: null, list: null, phase: "failed", output: "", error: word(e) }];

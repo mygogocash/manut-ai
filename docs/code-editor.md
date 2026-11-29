@@ -1471,7 +1471,7 @@ was read for compatibility; its automatic execution and overrides are deliberate
   kind of list on this Mac, in `~/.manut/lane-script-allow.json`, written atomically for this account only. The shell
   rereads the source both at Allow and before starting; a changed list runs nothing. Like item 91's workflow allowance,
   allowing a replacement replaces the previous digest. JSON whitespace and changes to another list do not change the
-  list allowed. Kit's dial never answers this card. Not now runs nothing and starts the lane as before. Matching allowed
+  list allowed. Kit's dial never answers this card. Not now runs nothing, takes its card away and starts the lane as before. Matching allowed
   setup runs without another question. A failure stops the sequence and is shown; the lane still starts. Setup has a
   ten-minute limit so an unattended install cannot hold the lane indefinitely. A workflow's lane that the clock starts
   (item 114) asks the same card and waits for it, as a run waits at any ask (item 77b): nothing runs for it without Allow
@@ -1479,8 +1479,10 @@ was read for compatibility; its automatic execution and overrides are deliberate
 - **Its terminal.** Setup and teardown run through the existing PTY session manager, in the lane's working folder, using
   `/bin/sh` without login or interactive startup files. Commands are passed as positional arguments to a fixed sequential
   wrapper; no command text is interpolated into the wrapper. The next command runs only after the previous exits zero.
-  The card keeps the result and the terminal's last 64 KiB of output, masked, after completion. Closing a waiting setup
-  card with Not now, or closing its lane, starts no command. An executing list holds the same lane lock as removal and
+  The card keeps the result and the terminal's last 64 KiB of output, masked, after completion; the Terminal panel's own tabs
+  start only the person's login shell, so they do not show it. Closing a waiting setup
+  card with Not now, or closing its lane, starts no command; a new lane that gets the folder name of a closed one asks
+  again, since what was withdrawn and what was said about an unreadable file belong to the lane, not to the path. An executing list holds the same lane lock as removal and
   landing, so its folder cannot disappear while it runs. A removal asks before it takes any lock, and while a list runs
   it answers at once that the folder cannot go yet (`lane_scripts_running`) rather than waiting behind the lock, which
   would hold the one lock every new lane needs: a deleted chat's folder stays among the kept ones, and a merged-lane
@@ -1491,12 +1493,14 @@ was read for compatibility; its automatic execution and overrides are deliberate
   teardown. Completion or Skip gives that lane one removal receipt for the current digest; a changed list needs another
   answer. The whole teardown has two minutes, including terminal shutdown. A nonzero exit, inability to start or timeout
   is shown and removal continues through its existing checks. Commands cannot remove extra files by widening that
-  removal approval. Results stay visible after the lane closes. The merged-lane clean-up (Settings › Worktrees) keeps a
+  removal approval. Skip takes its card away; a result (finished, failed or timed out) stays visible, after the lane closes too,
+  until the person closes it. The merged-lane clean-up (Settings › Worktrees) keeps a
   folder whose teardown nobody has answered, with the reason `scripts`, and the page then asks the card for each such lane
   in turn; a lane whose commands still run, or whose answer did not settle, stays kept for them.
 - **Run.** A nonempty `run` replaces the preview command. Preview shows the whole masked list before its existing Start.
   Start uses the same exact-list card and allowance, independently of setup and teardown. A list changed since it was
-  shown is shown again without starting it. The preview uses its existing process group, sample-secret environment,
+  shown is shown again without starting it. A list already allowed starts with no card of its own, since the preview showed
+  its commands whole, and an answered Run card goes away: the preview says what runs and how it ends. The preview uses its existing process group, sample-secret environment,
   output, local-address detection and Stop. An absent or empty Run list keeps the `package.json` preview; an unreadable
   configuration starts neither path.
 - **Variables.** Every list gets `MANUT_ROOT_PATH` (the recorded developer project folder), `MANUT_LANE_NAME` (the lane's
@@ -1508,7 +1512,8 @@ was read for compatibility; its automatic execution and overrides are deliberate
   Providers' `check_args`, independently for each option so a prompt cannot hide a later refused flag. A refused list
   says which agent and offers no Allow. This conservatively rejects options Providers does not accept; it does not
   interpret programs a script might launch, shell aliases or computed command names. Those scripts are the exact code
-  the person chose to allow, not a claim that arbitrary shell code has been proved safe.
+  the person chose to allow, not a claim that arbitrary shell code has been proved safe. What an allowed command itself runs,
+  such as a package's own script in the lane's folder, is not pinned by the list's text.
 
 The cards live over the current page (`code/LaneScriptCards.tsx`) so an unanswered setup, or teardown after closing a
 chat, stays reachable. The shell owns the authoritative hash and agent checks; the browser host records every stand-in
@@ -2429,6 +2434,12 @@ held by the source list (neither can run a program or allow a tool on its own).
 
 Grok ran only as its own terminal until item 101b, where its own prompts apply. As a chat it reads a project's own files as
 in the row below; `docs/decisions/101b-grok-muse-chat.md` has the calls.
+
+**The one path where a project's files name commands, and it asks (item 145).** `.manut/lane.json`, `.paradev/config.json` and
+`.superset/config.json` name setup, teardown and run lists. No agent reads them: the shell reads them from the developer's own
+folder, never from a lane's, so an agent working in a lane cannot change what is asked. Each list is shown whole on a card and
+runs only on Allow or when that exact list was allowed before for the project
+([Project commands for a lane](#project-commands-for-a-lane-item-145)).
 
 ### A project's own instructions, as text
 
