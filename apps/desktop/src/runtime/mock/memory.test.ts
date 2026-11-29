@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { BridgeError } from "../../lib/protocol";
 import type { MemoryFact } from "../memory";
+import { RemovalIntent } from "../removalIntent";
 import { MockHost, MockRuntime } from "./index";
 import { MEMORY_SEED } from "./seed";
 import { OWN_SHOP } from "./shops";
@@ -17,6 +18,13 @@ async function open(now: () => number = () => T0) {
   await rt.connect();
   const facts = async () => (await rt.request("memory.list", {})).facts;
   return { rt, host, facts };
+}
+
+async function forget(rt: MockRuntime, params: { shop: string; fact: string }) {
+  const text = (await rt.request("memory.list", {})).facts.find(f => f.id === params.fact)?.text ?? "";
+  const approval = await rt.request("memory.removal", { ...params, text });
+  await rt.request("memory.removalDecision", { shop: params.shop, approval, approve: true });
+  return rt.request("memory.forget", { ...params, approval: approval.id });
 }
 
 const refusal = (p: Promise<unknown>) => p.then(() => null, (e: BridgeError) => e);
@@ -88,7 +96,7 @@ describe("Remember: the owner's own fact", () => {
   it("never reuses an id, even after a Forget", async () => {
     const { rt } = await open();
     const a = (await rt.request("memory.remember", { shop: OWN_SHOP, text: "One" })).fact;
-    await rt.request("memory.forget", { shop: OWN_SHOP, fact: a.id });
+    await forget(rt, { shop: OWN_SHOP, fact: a.id });
     const b = (await rt.request("memory.remember", { shop: OWN_SHOP, text: "Two" })).fact;
     expect(b.id).not.toBe(a.id);
   });
@@ -135,7 +143,7 @@ describe("Remember: the owner's own fact", () => {
     expect(err).toMatchObject({ code: "full" });
     expect(await facts()).toHaveLength(200);
     // Forgetting one makes room again.
-    await rt.request("memory.forget", { shop: OWN_SHOP, fact: (await facts())[0].id });
+    await forget(rt, { shop: OWN_SHOP, fact: (await facts())[0].id });
     await rt.request("memory.remember", { shop: OWN_SHOP, text: "One too many" });
     expect(await facts()).toHaveLength(200);
   });
@@ -208,10 +216,25 @@ describe("Correct: the owner's new words for a fact", () => {
 });
 
 describe("Forget: nothing of the fact stays", () => {
+  it("Cancel can close an expired Practice request and forgets nothing", async () => {
+    let now = T0;
+    const { rt, facts } = await open(() => now);
+    const fact = (await facts())[0];
+    const approval = await rt.request("memory.removal", { shop: OWN_SHOP, fact: fact.id, text: fact.text });
+    now += 601;
+    const intent = new RemovalIntent({
+      open: async () => approval,
+      decide: (approval, approve) => rt.request("memory.removalDecision", { shop: OWN_SHOP, approval, approve }).then(() => undefined),
+    });
+    await expect(intent.cancel()).resolves.toBeUndefined();
+    await expect(intent.approve()).rejects.toThrow();
+    expect(await facts()).toHaveLength(5);
+  });
+
   it("removes the fact and answers with only its id", async () => {
     const { rt, facts } = await open();
     const target = (await facts())[1];
-    const answer = await rt.request("memory.forget", { shop: OWN_SHOP, fact: target.id });
+    const answer = await forget(rt, { shop: OWN_SHOP, fact: target.id });
     expect(answer).toEqual({ fact: target.id });
     expect(JSON.stringify(answer)).not.toContain("warmly");
     expect((await facts()).map((f) => f.id)).not.toContain(target.id);
@@ -221,7 +244,7 @@ describe("Forget: nothing of the fact stays", () => {
   it("leaves no word of it in any later answer, whatever is asked next", async () => {
     const { rt, facts } = await open();
     const target = (await facts())[3];
-    await rt.request("memory.forget", { shop: OWN_SHOP, fact: target.id });
+    await forget(rt, { shop: OWN_SHOP, fact: target.id });
     await rt.request("memory.remember", { shop: OWN_SHOP, text: "We ship on weekdays" });
     const waiting = (await facts()).find((f) => f.status === "waiting") as MemoryFact;
     await rt.request("memory.confirm", { shop: OWN_SHOP, fact: waiting.id });
@@ -235,14 +258,14 @@ describe("Forget: nothing of the fact stays", () => {
   it("forgets a waiting fact as readily as a confirmed one", async () => {
     const { rt, facts } = await open();
     const waiting = (await facts()).find((f) => f.status === "waiting") as MemoryFact;
-    await rt.request("memory.forget", { shop: OWN_SHOP, fact: waiting.id });
+    await forget(rt, { shop: OWN_SHOP, fact: waiting.id });
     expect((await facts()).some((f) => f.status === "waiting")).toBe(false);
   });
 
   it("lets the owner say it again later, and that lifts the Forget", async () => {
     const { rt, facts } = await open();
     const target = (await facts())[2];
-    await rt.request("memory.forget", { shop: OWN_SHOP, fact: target.id });
+    await forget(rt, { shop: OWN_SHOP, fact: target.id });
     const { fact } = await rt.request("memory.remember", { shop: OWN_SHOP, text: target.text });
     expect(fact).toMatchObject({ text: target.text, status: "confirmed", source: { kind: "owner" } });
     expect(fact.id).not.toBe(target.id);
@@ -251,7 +274,7 @@ describe("Forget: nothing of the fact stays", () => {
   it("refuses a fact it does not have, a fact already forgotten, and a request that names none", async () => {
     const { rt, facts } = await open();
     const target = (await facts())[0];
-    await rt.request("memory.forget", { shop: OWN_SHOP, fact: target.id });
+    await forget(rt, { shop: OWN_SHOP, fact: target.id });
     expect(await refusal(rt.request("memory.forget", { shop: OWN_SHOP, fact: target.id }))).toMatchObject({ code: "not_found" });
     expect(await refusal(rt.request("memory.forget", { shop: OWN_SHOP, fact: "f999" }))).toMatchObject({ code: "not_found" });
     expect(await refusal(rt.request("memory.forget", { shop: OWN_SHOP } as { shop: string; fact: string }))).toMatchObject({ code: "bad_request" });
@@ -268,7 +291,7 @@ describe("the memory of a runtime that starts again", () => {
     const rt = new MockRuntime(host);
     await rt.connect();
     await rt.request("memory.remember", { shop: OWN_SHOP, text: "We ship on weekdays" });
-    await rt.request("memory.forget", { shop: OWN_SHOP, fact: "f1" });
+    await forget(rt, { shop: OWN_SHOP, fact: "f1" });
     host.reset();
     const { facts } = await rt.request("memory.list", {});
     expect(facts.map((f) => f.text)).toEqual(MEMORY_SEED.map((s) => s.text));

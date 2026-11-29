@@ -1,3 +1,4 @@
+import { RemovalIntent } from "../runtime/removalIntent";
 // Artifacts (item 83): the shop's pages shared by a link anyone with it can open. "Share a file as a link" takes an HTML or Markdown
 // file from this Mac; the person's links are listed newest first, each with Open, Copy link and Remove.
 //
@@ -17,7 +18,7 @@ import { t } from "../i18n";
 import { artifactSettings, useArtifactSettings } from "../lib/artifactLinks";
 import { openExternal } from "../lib/openExternal";
 import { runtimeKind, startedRuntime } from "../runtime";
-import { answerArtifactAsk, askToRemove, askToShare, withdrawArtifactAsk } from "../runtime/artifactAsks";
+import { answerArtifactAsk, askToShare, withdrawArtifactAsk } from "../runtime/artifactAsks";
 import type { ArtifactLink, RemovePlan, SharePlan } from "../runtime/artifacts";
 import { useSignIn } from "../runtime/link";
 import { askToShareSkills, reviewOf } from "../runtime/artifactAsks";
@@ -353,6 +354,7 @@ export function ArtifactsPage() {
   const [, setReviewed] = useState(0);
   const file = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const removalIntent = useRef<RemovalIntent | null>(null);
   const askRef = useRef<ArtifactAsk | null>(null);
   askRef.current = ask;
 
@@ -375,7 +377,10 @@ export function ArtifactsPage() {
     // Another shop, or the switch or sign-in gone: an ask about what was shown before is taken back, so it can settle nothing.
     const open = askRef.current;
     if (open) {
-      void withdrawArtifactAsk(open.id);
+      if (open.kind === "remove") {
+        void removalIntent.current?.cancel().catch(() => undefined);
+        removalIntent.current = null;
+      } else void withdrawArtifactAsk(open.id);
       setAsk(null);
       setBusy(false);
     }
@@ -392,7 +397,9 @@ export function ArtifactsPage() {
 
   // An ask left open when the page goes away is taken back, so no later answer settles it.
   useEffect(() => () => {
-    if (askRef.current) void withdrawArtifactAsk(askRef.current.id);
+    if (askRef.current?.kind === "remove") void removalIntent.current?.cancel().catch(() => undefined);
+    else if (askRef.current) void withdrawArtifactAsk(askRef.current.id);
+    removalIntent.current = null;
     if (timer.current) clearTimeout(timer.current);
   }, []);
 
@@ -462,6 +469,31 @@ export function ArtifactsPage() {
     if (!ask || busy) return;
     setBusy(true);
     setError(null);
+    if (ask.kind === "remove") {
+      const intent = removalIntent.current;
+      try {
+        if (!intent) throw new Error(t("art.err.askRefused"));
+        if (yes) {
+          const done = await intent.perform(() => removalIntent.current === intent,
+            approval => getStore().actions.artifactsRemove(approval.id));
+          if (!done) return;
+          setNotice(t("art.removed"));
+        } else {
+          await intent.cancel();
+          if (removalIntent.current !== intent) return;
+        }
+        removalIntent.current = null;
+        setAsk(null);
+        setBusy(false);
+        if (yes) await load();
+        return;
+      } catch (e) {
+        if (removalIntent.current !== intent) return;
+        setError((e as Error).message || t("rt.change.refused"));
+      }
+      setBusy(false);
+      return;
+    }
     const settled = await answerArtifactAsk(ask.id, yes);
     if (!settled.ok && settled.refused === "not_reviewed") {
       // The ask stays open: every file still has to be looked at first.
@@ -487,9 +519,6 @@ export function ArtifactsPage() {
       } else if (ask.kind === "skills") {
         await getStore().actions.artifactsPublishSkills(ask.id);
         setNotice(t("skl.published"));
-      } else {
-        await getStore().actions.artifactsRemove(ask.id);
-        setNotice(t("art.removed"));
       }
     } catch (e) {
       setError((e as Error).message || t("rt.change.refused"));
@@ -543,7 +572,12 @@ export function ArtifactsPage() {
           setError(null);
           setNotice(null);
           const plan: RemovePlan = { shop, id: link.id, title: link.title, url: link.url };
-          void askToRemove(plan).then((id) => setAsk({ kind: "remove", id, plan }));
+          const actions = getStore().actions;
+          removalIntent.current = new RemovalIntent({
+            open: () => actions.artifactsRemoval(plan),
+            decide: (approval, approve) => actions.artifactsRemovalDecision(approval, approve).then(() => undefined),
+          });
+          setAsk({ kind: "remove", id: "", plan });
         }}
         onSettings={() => getStore().actions.openSettings("artifacts")}
         picking={picking}

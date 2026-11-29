@@ -1,3 +1,5 @@
+import { bindings } from "./people-fixtures";
+import { tenantDelete } from "../src/tenant-data";
 import { sourceWorker as SELF } from "./source-worker";
 
 import { describe, expect, it } from "vitest";
@@ -247,7 +249,7 @@ describe("consent and tenant data", () => {
     const exported = await call(access, "GET", "/v1/tenant/export");
     expect(exported.status).toBe(200);
     expect(((await exported.json()) as { tasks?: { task?: { id?: string } }[] }).tasks?.map((entry) => entry.task?.id)).toEqual([id]);
-    expect((await call(access, "DELETE", "/v1/tenant/data")).status).toBe(200);
+    expect((await call(access, "DELETE", "/v1/tenant/data")).status).toBe(410);
   });
 
   it("refuses operator task commands without a tenant session", async () => {
@@ -331,10 +333,7 @@ describe("consent and tenant data", () => {
       ).status,
     ).toBe(200);
 
-    const deleted = await SELF.fetch("https://test/v1/tenant/data", {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${access}` },
-    });
+    const deleted = await tenantDelete(bindings, "apple:consent-sub-3");
     expect(deleted.status).toBe(200);
     const receipt = (await deleted.json()) as {
       tasksWiped?: number;
@@ -409,10 +408,7 @@ describe("consent and tenant data", () => {
     expect(proposed.status).toBe(200);
     const action = (await proposed.json()) as { id: string };
 
-    const deleted = await SELF.fetch("https://test/v1/tenant/data", {
-      method: "DELETE",
-      headers: auth,
-    });
+    const deleted = await tenantDelete(bindings, "apple:consent-sub-5");
     expect(deleted.status).toBe(200);
 
     // A fresh verified tenant reader models sign-in after deletion; the
@@ -426,11 +422,8 @@ describe("consent and tenant data", () => {
 
   it("answers a wiped tenant with its tombstone", async () => {    const access = await sessionFor("consent-sub-4", "consent-device-4");
     expect((await setConsent(access, true)).status).toBe(200);
-    // The current session performs the wipe; a new sign-in inspects its tombstone.
-    const wiped = await SELF.fetch("https://test/v1/tenant/data?tenant=apple:consent-sub-4", {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${access}` },
-    });
+    // The trusted primitive performs the wipe; a new sign-in inspects its tombstone.
+    const wiped = await tenantDelete(bindings, "apple:consent-sub-4");
     expect(wiped.status).toBe(200);
     expect((await call(access, "GET", "/v1/tenant/export")).status).toBe(401);
     const reader = { authorization: `Bearer ${await sessionFor("consent-sub-4", "fresh-reader-4")}` };

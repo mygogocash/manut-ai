@@ -41,7 +41,7 @@ function visit(url: string): Promise<Response> {
 
 function storedKeys(shop: Shop): Promise<string[]> {
   return runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
-    [...(await state.storage.list()).keys()].filter((key) => key.startsWith("artifact")));
+    [...(await state.storage.list()).keys()].filter((key) => /^(artifact:|artifact-text:|artifact-link:)/.test(key)));
 }
 
 async function ownedShop(): Promise<{ shop: Shop; owner: { authorization: string } }> {
@@ -197,7 +197,13 @@ describe("a bundle's public read", () => {
     // The owner can still list and remove the link.
     const list = await asOwner(owner, "GET", "/v1/artifacts");
     expect((list.body.artifacts as { id: string }[]).map((link) => link.id)).toContain(artifact.id);
-    expect((await asOwner(owner, "POST", "/v1/artifacts/remove", { id: artifact.id })).status).toBe(200);
+    const opened = await asOwner(owner, "POST", "/v1/artifacts/removal", { id: artifact.id, title: "Shop skills" });
+    expect(opened.status).toBe(200);
+    const ask = opened.body.request as { id: string; revision: number };
+    expect((await asOwner(owner, "POST", "/v1/artifacts/removal/decision", {
+      approval: ask.id, seenRevision: ask.revision, approve: true,
+    })).status).toBe(200);
+    expect((await asOwner(owner, "POST", "/v1/artifacts/remove", { id: artifact.id, approval: ask.id })).status).toBe(200);
   });
 
   it("answers a removed bundle as one that never was, and exports it with its manifest and without its link", async () => {
@@ -206,7 +212,13 @@ describe("a bundle's public read", () => {
     expect(exported.artifacts).toEqual([{ id: artifact.id, title: "Shop skills", kind: "skills", bytes: artifact.bytes,
       createdAt: expect.any(Number), text: JSON.stringify({ skills: SKILLS }) }]);
     expect(JSON.stringify(exported)).not.toContain(artifact.url.split("/a/")[1]!.split(".")[1]);
-    expect((await asOwner(owner, "POST", "/v1/artifacts/remove", { id: artifact.id })).status).toBe(200);
+    const opened = await asOwner(owner, "POST", "/v1/artifacts/removal", { id: artifact.id, title: "Shop skills" });
+    expect(opened.status).toBe(200);
+    const ask = opened.body.request as { id: string; revision: number };
+    expect((await asOwner(owner, "POST", "/v1/artifacts/removal/decision", {
+      approval: ask.id, seenRevision: ask.revision, approve: true,
+    })).status).toBe(200);
+    expect((await asOwner(owner, "POST", "/v1/artifacts/remove", { id: artifact.id, approval: ask.id })).status).toBe(200);
     for (const url of [artifact.url, `${artifact.url}.json`]) {
       const gone = await visit(url);
       expect(gone.status).toBe(404);

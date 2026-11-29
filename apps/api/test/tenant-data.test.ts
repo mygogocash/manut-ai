@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { tenantDelete, tenantExport, tenantPrune, type TenantDataEnv } from "../src/tenant-data";
 
-// Export and deletion fan out across five kinds of object. The real objects
+// Export and deletion fan out across six kinds of object. The real objects
 // almost never fail, so the round trip in consent.test.ts cannot show what
 // happens when one does; this stub answers every call from a table and lets
 // a test make any single call fail.
@@ -53,6 +53,7 @@ function defaults(): Record<string, () => Response> {
     "SCHEDULES GET /schedules": () => Response.json({ schedules: [{ id: "sched-1" }] }),
     "SCHEDULES POST /tenant-wipe": () => Response.json({ schedulesWiped: 1, occurrencesWiped: 3 }),
     "AUTH POST /tenant-wipe": () => Response.json({ sessionsWiped: 1 }),
+    "AUTH GET /memberships": () => Response.json({ memberships: [] }),
     "AUTH DELETE /pilot-shops": () => Response.json({ removed: true }),
   };
 }
@@ -84,6 +85,7 @@ function stubEnv(overrides: Record<string, () => Response> = {}) {
     CRED: namespace("CRED"),
     SCHEDULES: namespace("SCHEDULES"),
     TENANT: namespace("TENANT"),
+    COMPANY: namespace("COMPANY"),
   } as unknown as TenantDataEnv;
   const reached = (ns: string, method: string, path: string) =>
     calls.some((call) => call.ns === ns && call.method === method && call.path === path);
@@ -104,6 +106,8 @@ describe("tenant deletion fan-out", () => {
       occurrencesWiped: 3,
       sessionsWiped: 1,
       deletedAt: "2026-09-24T00:00:00.000Z",
+      companyIndexPruned: [],
+      companyIndexFailed: [],
     });
     // Data first, sessions next, then the index and tombstone, and last of all the shop's row in the operator's list.
     expect(calls.filter((call) => call.method !== "GET").map((call) => `${call.ns} ${call.path}`)).toEqual([
@@ -125,6 +129,21 @@ describe("tenant deletion fan-out", () => {
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: "wipe_incomplete", tasksWiped: 2, failed: ["index"] });
     expect(reached("AUTH", "DELETE", "/pilot-shops")).toBe(false);
+  });
+
+  it("reports a company index it could not prune after a successful wipe", async () => {
+    const { env } = stubEnv({
+      "AUTH GET /memberships": () => Response.json({ memberships: [{ companyId: "company-a" }, { companyId: "company-b" }] }),
+      "COMPANY:c:company-a POST /tasks-prune": () => Response.json({ pruned: 2 }),
+      "COMPANY:c:company-b POST /tasks-prune": fail,
+    });
+    const response = await tenantDelete(env, TENANT);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      tasksWiped: 2,
+      companyIndexPruned: ["company-a"],
+      companyIndexFailed: ["company-b"],
+    });
   });
 
   it("names the registry when only taking the shop off the list fails, after the tombstone", async () => {
@@ -310,6 +329,8 @@ describe("deletion fan-out ownership headers", () => {
       occurrencesWiped: 3,
       sessionsWiped: 1,
       deletedAt: "2026-09-24T00:00:00.000Z",
+      companyIndexPruned: [],
+      companyIndexFailed: [],
     });
     // A planted foreign id must not wedge the caller's own deletion: the
     // fan-out continues through sessions, and the index still goes last.
@@ -352,6 +373,7 @@ function realEnv(): TenantDataEnv {
     CRED: bindings.CRED!,
     SCHEDULES: bindings.SCHEDULES!,
     TENANT: bindings.TENANT!,
+    COMPANY: bindings.COMPANY!,
   } as unknown as TenantDataEnv;
 }
 

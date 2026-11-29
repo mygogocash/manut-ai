@@ -7,7 +7,7 @@
 // until this runtime answers it. Features the runtime does not have (see `RuntimeCapabilities`) still answer: a read
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
 import { buddyPrompt } from "@manut/agent-prompts";
-import { InMemoryApprovalStore } from "@manut/approval-core";
+import { InMemoryApprovalStore, openTransition, decideTransition, type ApprovalRecord } from "@manut/approval-core";
 import { createRoutine, describeTrigger, nextRun, type Routine } from "@manut/routine-rules";
 import {
   MAX_FACTS,
@@ -212,6 +212,8 @@ export class MockHost {
   private paused: { since: number; stopped: string[] } | null = null;
   /** What the team knows about the shop, in `@manut/shop-memory`'s own state: the package decides every change to it. */
   private memory: MemoryState = emptyState();
+  private removalAsks = new Map<string, ApprovalRecord>();
+  private consumedRemovals = new Set<string>();
   /** The team's routines, in the order they were made. */
   private routines: StoredRoutine[] = [];
   /** Practice's sample shops (shops.ts): the one every page shows, and their requests still waiting, by request id. */
@@ -256,6 +258,8 @@ export class MockHost {
   reset(): void {
     this.mind?.closeAll();
     this.agentAsks = new InMemoryApprovalStore();
+    this.removalAsks.clear();
+    this.consumedRemovals.clear();
     for (const t of Object.values(this.turns)) t.timers.forEach(clearTimeout);
     for (const h of this.late) clearTimeout(h);
     this.late.clear();
@@ -1289,12 +1293,51 @@ export class MockHost {
     "memory.remember": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => ({ fact: this.applyMemory(rememberFact(this.memory, p.text, this.nowMs())) })),
     "memory.confirm": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => ({ fact: this.applyMemory(confirmFact(this.memory, this.needText(p.fact, "fact"), this.nowMs())) })),
     "memory.correct": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => ({ fact: this.applyMemory(correctFact(this.memory, this.needText(p.fact, "fact"), p.text, this.nowMs())) })),
+    "memory.removal": p => this.atTeam(p.shop, MEMORY_WORDS, async () => {
+      const fact = this.memory.facts.find(one => one.id === p.fact);
+      if (!fact) throw new OpError("not_found", MEMORY_REFUSAL.not_found);
+      if (fact.text !== p.text) throw new OpError("fact_changed", t("rt.change.refused"));
+      const id = this.nextId("memory-removal");
+      const { result, next } = openTransition(undefined, { id, kind: "command", expiresAt: this.nowMs() + 600_000,
+        detail: { action: "memory.forget", tenant: p.shop, factId: fact.id, text: fact.text },
+        options: [{ id: "remove", label: "Forget", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+      }, this.nowMs());
+      if (!result.ok || !next) throw new OpError("approval_required", t("rt.change.refused"));
+      this.removalAsks.set(id, next);
+      return { id, revision: result.request.revision };
+    }),
+    "memory.removalDecision": p => this.atTeam(p.shop, MEMORY_WORDS, async () => {
+      const record = this.removalAsks.get(p.approval.id);
+      if ((record?.request.detail as { tenant?: string })?.tenant !== p.shop) throw new OpError("approval_mismatch", t("rt.change.refused"));
+      const { result, next } = decideTransition(record, { requestId: p.approval.id, seenRevision: p.approval.revision,
+        optionId: p.approve ? "remove" : "keep", role: "owner", decidedBy: "practice-owner" }, { running: {}, now: this.nowMs() });
+      if (!result.ok) throw new OpError(result.refused === "expired" ? "approval_expired" : result.refused, t("rt.change.refused"));
+      if (next) this.removalAsks.set(p.approval.id, next);
+      return {};
+    }),
     "memory.forget": (p) =>
-      this.atTeam(p.shop, MEMORY_WORDS, () => {
+      this.atTeam(p.shop, MEMORY_WORDS, async () => {
         const id = this.needText(p.fact, "fact");
+        const current = this.memory.facts.find(one => one.id === id);
+        if (!current) throw new OpError("not_found", MEMORY_REFUSAL.not_found);
+        const approval = typeof p.approval === "string" ? this.removalAsks.get(p.approval) : undefined;
+        const detail = approval?.request.detail as { tenant?: string; factId?: string; text?: string } | undefined;
+        if (!approval || approval.status !== "decided" || approval.decision.optionId !== "remove" ||
+            detail?.tenant !== p.shop || detail.factId !== id || detail.text !== current.text ||
+            !approval.request.expiresAt || approval.request.expiresAt <= this.nowMs() || this.consumedRemovals.has(p.approval!)) {
+          throw new OpError("approval_required", t("rt.change.refused"));
+        }
         const forgotten = forgetFact(this.memory, id);
         if (!forgotten.ok) throw new OpError(forgotten.reason, MEMORY_REFUSAL[forgotten.reason]);
+        this.consumedRemovals.add(p.approval!);
         this.memory = forgotten.state;
+        for (const [approvalId, record] of this.removalAsks) {
+          const detail = record.request.detail as { factId?: string; text?: string };
+          if (detail.factId === id) {
+            const { text: _text, ...rest } = detail;
+            this.removalAsks.set(approvalId, { ...record, request: { ...record.request, detail: rest } });
+          }
+        }
         return { fact: id };
       }),
 
@@ -1372,6 +1415,8 @@ export class MockHost {
     "artifacts.list": () => this.practiceLinks(),
     "artifacts.publish": () => this.practiceLinks(),
     "artifacts.publishSkills": () => this.practiceLinks(),
+    "artifacts.removal": () => this.practiceLinks(),
+    "artifacts.removalDecision": () => this.practiceLinks(),
     "artifacts.remove": () => this.practiceLinks(),
 
     // ---- Settings › People: the sample owner, helper and invite, which only the person's own shop has. The list is the shop

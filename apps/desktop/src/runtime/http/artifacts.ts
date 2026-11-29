@@ -4,14 +4,13 @@
 // Rules this module keeps:
 // - While Settings › Artifacts › Allow publishing public artifact links is off, nothing here is sent, a read included: every op is
 //   refused `switched_off` first.
-// - A publish or a removal takes only an ask's id. What it sends is that ask's own detail, which approval-core settled with a yes, so
-//   it is exactly what the person was shown, and the ask is used once whatever the answer: a publish that got no answer is never
-//   sent again from here (the API may have it; the page's next read of the list says).
+// - Publishing consumes its local core ask once. Removing opens and settles the server's exact command instead; a local
+//   publishing or removal ask grants no server permission. Its consume sends that same request id and exact link id.
 // - The list is of the shop the switcher shows, read with its own session; a change goes to the shop its ask names, with that
 //   shop's session. Only the owner reads or changes links: a shop the person helps at is refused `owner_only` with nothing sent,
 //   and a person in no shop `no_shop`.
 // - What the API would refuse is refused here first by the same rules (src/runtime/artifacts.ts), and a publish is sent as exactly
-//   `{ title, kind, text }`, a removal as `{ id }`: never a shop, a tenant or a role.
+//   `{ title, kind, text }`. A removal opens `{ id, title }`, settles the owner's answer, then consumes `{ id, approval }`.
 // - What the API answers is read field by field. A link this build cannot read whole makes the list unreadable, rather than leave
 //   it out. Nothing the person published is kept here: the page holds the list, and no text, title or link reaches the saved read
 //   of the shop, an event or a log.
@@ -36,6 +35,7 @@ import { OpError } from "../mock/host";
 import { MAX_SKILL_FILES, MAX_SKILLS, skillsBody, skillsPlanRefusal, type BundleRefusal } from "../skillBundle";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
+import { RemovalRequests } from "./removal";
 import { isObj } from "../../lib/guards";
 
 export const ARTIFACTS_PATH = "/v1/artifacts";
@@ -146,6 +146,7 @@ type Handlers = { [K in keyof ArtifactOps]: (p: ArtifactOps[K]["params"]) => Pro
 /** The artifact ops over `link`. `allowed` is the Settings switch, `skills` its second switch (tests give their own). */
 export function artifactHandlers(link: OwnerLink, allowed: () => boolean = () => artifactSettings().publish,
   skills: () => boolean = () => artifactSettings().skills): Handlers {
+  const removals = new RemovalRequests();
   const ok = (answer: ShopAnswer, shop: string, changing: boolean): unknown => {
     if (answer.kind === "ok") return answer.json;
     if (answer.kind === "left") throw link.departed(shop, answer.departure);
@@ -218,14 +219,35 @@ export function artifactHandlers(link: OwnerLink, allowed: () => boolean = () =>
       return { link: made };
     },
 
+    "artifacts.removal": async (p) => {
+      open();
+      const shop = target(p.plan.shop);
+      const json = ok(await link.write(shop, `${ARTIFACTS_PATH}/removal`, { id: p.plan.id, title: p.plan.title }), shop, true);
+      const approval = removals.opened(json, shop, p.plan.id, { action: "artifact.remove", artifactId: p.plan.id, title: p.plan.title });
+      if (!approval) throw new OpError("unavailable", t("rt.change.unreadable"));
+      return approval;
+    },
+    "artifacts.removalDecision": async (p) => {
+      open();
+      const held = removals.get(p.approval.id);
+      if (!held || held.request.revision !== p.approval.revision) throw refusal("not_settled");
+      const shop = target(held.shop);
+      const json = ok(await link.write(shop, `${ARTIFACTS_PATH}/removal/decision`, {
+        approval: p.approval.id, seenRevision: p.approval.revision, approve: p.approve,
+      }), shop, true);
+      if (!removals.decided(p.approval.id, json, p.approve)) throw new OpError("unavailable", t("rt.change.unreadable"));
+      return {};
+    },
     "artifacts.remove": async (p) => {
       open();
-      const plan = await takeSettled(p.ask, "remove");
-      if (!plan) throw refusal("not_settled");
-      const shop = target(plan.shop);
-      const json = ok(await link.write(shop, ARTIFACTS_REMOVE_PATH, { id: plan.id }), shop, true);
-      if (!isObj(json) || json.id !== plan.id) throw new OpError("unavailable", t("rt.change.unreadable"));
-      return { id: plan.id };
+      const held = removals.get(p.ask);
+      if (!held?.approved) throw refusal("not_settled");
+      if (held.request.expiresAt! <= Date.now()) throw refusal("approval_expired");
+      const shop = target(held.shop);
+      const json = ok(await link.write(shop, ARTIFACTS_REMOVE_PATH, { id: held.target, approval: p.ask }), shop, true);
+      if (!isObj(json) || json.id !== held.target) throw new OpError("unavailable", t("rt.change.unreadable"));
+      held.approved = false;
+      return { id: held.target };
     },
   };
 }

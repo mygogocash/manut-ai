@@ -155,7 +155,8 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `routine.list` | the shop's team routines, then its other schedules as routines, for the shop the switcher shows, with the shop they were read for (`shop`). A shop the person only helps at is refused `owner_only` (Customize › Memory and routines, below) |
 | `routine.create`, `routine.remove`, `routine.pause`, `routine.resume`, `team.pause`, `team.resume`, and `automations.pause` and `.resume` of a team routine | for a shop the person owns, through apps/api's routines routes with that shop's session (A shop the person owns, and Customize › Memory and routines, below). Every `routine.*` change names the shop its list was read for |
 | `memory.list` | what the team knows, `GET /v1/memory`, for the shop the switcher shows, read live when the page asks and kept nowhere (Customize › Memory and routines, below) |
-| `memory.remember`, `memory.confirm`, `memory.correct`, `memory.forget` | the owner's say over a fact, to `POST /v1/memory/remember`, `/confirm`, `/correct` or `/forget`, with the shop its list was read for |
+| `memory.remember`, `memory.confirm`, `memory.correct` | the owner's say over a fact, to `POST /v1/memory/remember`, `/confirm` or `/correct`, with the shop its list was read for |
+| `memory.removal`, `memory.removalDecision`, `memory.forget` | open an exact server request, settle the owner's press once, then consume its yes with Forget |
 | `connections.list` | the shop's site sign-ins and outposts, `GET /v1/vault/sign-ins` and `GET /v1/vault/outposts`, for Customize › Connections (below) |
 | `connections.add`, `connections.password`, `connections.members`, `connections.rename`, `connections.remove` | the owner's change, to `POST /v1/vault/sign-ins`, `/v1/vault/sign-ins/password`, `/v1/vault/sign-ins/members`, `/v1/vault/outposts/rename` or `/remove` (below) |
 | `people.list` | who can use Manut AI for the shop the switcher shows, `GET /v1/people`, for Settings › People (below) |
@@ -889,7 +890,8 @@ owner's vault and outposts"; the design is `docs/browser-control.md`, "The owner
 What the team knows, and making and removing its routines, for their owner (`src/runtime/http/memory.ts` for the facts, `host.ts` for
 the routines, beside pause and resume; the routes are `docs/pilot-api.md`, "Memory" and "Routines"; the page is
 `src/pages/CustomizePage.tsx`, its rules `memory.ts` and `routines.ts` there). The ops are in `src/runtime/memory.ts` and
-`src/runtime/routines.ts`: `memory.list`, `memory.remember`, `memory.confirm`, `memory.correct`, `memory.forget`, `routine.list`,
+`src/runtime/routines.ts`: `memory.list`, `memory.remember`, `memory.confirm`, `memory.correct`, `memory.removal`,
+`memory.removalDecision`, `memory.forget`, `routine.list`,
 `routine.create`, `routine.pause`, `routine.resume` and `routine.remove` (new: the page, the store and Practice had no way to
 remove a routine).
 
@@ -908,7 +910,9 @@ remove a routine).
 - **While offline.** With only a kept read shown, nothing is sent: every change is refused `offline`, and so is `memory.list`,
   since the kept read holds none of what the team knows. `routine.list` still lists the kept read's routines.
 - **What a fact's change sends.** Exactly what each route reads and nothing more: `{ text }` to `POST /v1/memory/remember`, `{ id }` to
-  `/confirm`, `{ id, text }` to `/correct`, `{ id }` to `/forget`, with the words trimmed. Never a `shop`, `tenant` or `role`, which
+  `/confirm`, `{ id, text }` to `/correct`, with new words trimmed. Forget opens `/removal` with `{ id, text }`, naming the
+  exact words displayed, then its press sends `{ approval, seenRevision, approve }` to `/removal/decision`. Only a settled
+  yes permits `{ id, approval }` to `/forget`. Cancel settles no and deletes nothing. Never a `shop`, `tenant` or `role`, which
   the API refuses. What the API would refuse is refused here first, by rules said once beside the protocol (`src/runtime/memory.ts`):
   words that cannot be a fact (empty, only spaces, over 280 characters, Thai counted as letters) are `invalid_text`, said by
   asking `@manut/shop-memory` itself (its `remember` on an empty memory), and an id that is not 1 to 64 characters is a fact that is
@@ -1028,15 +1032,20 @@ change (`src/runtime/artifactAsks.ts`).
 - **The ask.** Share a file as a link reads an HTML or Markdown file on this Mac (nothing is sent) and opens an approval-core
   request of kind `public_post`, offering yes this once or no, whose detail is the whole plan: the shop, the title (the file's
   name), the kind, the size and the text. The page shows the title, the kind, the size and that anyone with the link can open it
-  without signing in until it is removed. Remove opens a request of kind `command` naming the link, and says the link stops at
-  once and cannot be undone. Each settles once (`answerArtifactAsk`), waits at most 15 minutes, and is taken back if the page
-  closes first.
-- **No way round it.** `artifacts.publish` and `artifacts.remove` take only an ask's id. The runtime takes that ask's own plan
+  without signing in until it is removed. Publishing settles once (`answerArtifactAsk`), waits at most 15 minutes, and is
+  taken back if the page closes first. Remove opens a server request of kind `command` naming the shop, owner, link id and
+  displayed title (item 175), and says the link stops at once and cannot be undone. It expires after ten minutes, including
+  consumption of a settled yes. Only the destructive press settles yes; Cancel settles no. `RemovalIntent` handles an early
+  Cancel and keeps the same request after an uncertain consume.
+- **No way round it.** `artifacts.publish` takes only an ask's id. The runtime takes that ask's own plan
   from approval-core (`takeSettled`) only when it was settled with a yes, only for its own kind of change, and only once; an
   ask that waits, was answered no, was withdrawn or expired, or was used already publishes nothing (`not_settled`). So what is
-  published is exactly what the person saw, and there is no other op that publishes or removes a link. An agent that asks to
+  published is exactly what the person saw. `artifacts.removal` and `artifacts.removalDecision` separately open and decide
+  the server request. `artifacts.remove` takes only that request's id after its explicit yes. Both runtime and server check
+  the binding, and the server consumes it transactionally with deletion, so the API itself cannot bypass the ask. An agent that asks to
   share a file must be shown this same ask; no agent path exists yet.
-- **What a change sends.** `{ title, kind, text }` to `POST /v1/artifacts`, or `{ id }` to `POST /v1/artifacts/remove`, with
+- **What a change sends.** `{ title, kind, text }` to `POST /v1/artifacts`; removal sends `{ id, title }` to `/removal`,
+  `{ approval, seenRevision, approve }` to `/removal/decision`, then `{ id, approval }` to `/remove`, with
   the shop's own owner session. A page the API would refuse (no title, not HTML or Markdown, empty, over 128 KiB, or a body over
   the shell's 256 KiB) is refused here first. A change that got no answer is never sent again: its ask is used, and the page
   reads the list again.
