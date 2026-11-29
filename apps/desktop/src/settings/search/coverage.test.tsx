@@ -46,6 +46,8 @@ const NOT_IN_NODE: Record<string, string> = {
 /** Lines whose row a page draws only with a state this draw does not have (a system, an edition, a read that has finished, a switch
  *  that is on): the page says when in its code, and the Playwright spec for search draws them in the app. */
 const WITH_STATE: Record<string, string[]> = {
+  // Sparse folders belong to the picked project, so no row is drawn before a project exists.
+  worktrees: ["Folders for new lanes"],
   voice: ["Language you speak", "Where speech becomes text", "Voice for answers", "Microphone", "Speech recognition"],
   terminal: ["Default shell"],
   computer: ["Computer use", "Accessibility", "Screen capture", "Snapshot key", "Keys", "Picture of the window"],

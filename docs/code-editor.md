@@ -1532,6 +1532,21 @@ another's files or the developer's folder.
     `lane_release`'s checks pass: nothing changed or new, nothing ignored that may be the developer's, git not busy there, and
     no session still works in it. The branch
     stays. Each folder it leaves is listed with why (not merged, not in the default branch yet, changes of its own, ...).
+  - *For one project: Folders for new lanes* (item 164). Add or remove folders relative to the repository, kept on this Mac
+    with that project's other Worktrees choices. An empty list means the whole checkout. New lanes use git's cone mode:
+    selected folders and their descendants, plus files at the repository's top and along the selected folders' parents.
+    Existing lanes stay as they are. Settings and the shell refuse absolute paths (including drive and network paths), a
+    `..` segment, a leading `-`, control characters, more than 50 folders or a folder over 200 UTF-8 bytes, with a reason in
+    Settings. The shell validates before running git. Through the same `Git` runner as every lane operation, the new
+    worktree is added with `--no-checkout`, then `git sparse-checkout set --cone -- <folders>` runs there before
+    `reset --hard --no-recurse-submodules --quiet` writes its files. An unattended lane's config is read again before either
+    command, as items 114 and 118 require. If sparse setup fails or git is too old, sparse mode is disabled and all files
+    are checked out. The lane's row keeps one note, "Whole checkout: git refused the chosen folders", with git's message
+    masked and bounded by the shell's existing error reader. If even undoing partial sparse state or checking out fails,
+    the usual lane-creation failure takes the new folder back rather than offering an incomplete checkout. Lane removal
+    is unchanged. `SparseFolders.test.tsx`, `worktrees.test.ts`, `lanes.test.ts`, `Lanes.test.tsx` and `lane.rs` test the
+    boundaries, per-project storage, runner arguments and environment, real cone checkout and whole-checkout recovery;
+    `e2e/sparse-lanes.spec.ts` covers the Settings flow and the row.
 - **While the session is listed** the folder stays, through the agent's end, a Restart and a restart of the app: a lane's
   branch and folder are saved with its session, so Resume and Restart start its agent in its own folder again, never in the
   developer's. A lane whose folder is gone does not start, with the shell's words.

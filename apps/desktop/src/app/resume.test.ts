@@ -122,6 +122,8 @@ describe("resume snapshot", () => {
     // a folder that is not absolute, or one without the other, is no folder: never a guess at where to work
     expect(back({ ...lane, dir: "relative/x" })).toEqual({ name: "kit/promptpay-qr", base: "main" });
     expect(back({ ...lane, worktree: undefined })).toEqual({ name: "kit/promptpay-qr", base: "main" });
+    expect(back({ ...lane, sparseError: "git refused ••••" })).toEqual({ ...lane, sparseError: "git refused ••••" });
+    expect(back({ ...lane, sparseError: 42 })).toEqual(lane);
     // a branch Kit does not make, or no base, is no lane
     expect(back({ ...lane, name: "main" })).toBeUndefined();
     expect(back({ ...lane, base: "" })).toBeUndefined();

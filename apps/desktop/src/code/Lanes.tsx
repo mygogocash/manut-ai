@@ -70,6 +70,7 @@ export interface LaneRow {
   folder?: string;
   /** The lane's worktree, the folder the app made for it (lane.rs): what Put up for review names to the shell (Review.tsx). */
   worktree?: string;
+  sparseError?: string;
   title: string;
   /** The agent's name, as the session's row names it. */
   agent: string;
@@ -162,6 +163,7 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     dir: own?.dir ?? null,
     folder: workDir(rec),
     ...(own?.worktree ? { worktree: own.worktree } : {}),
+    ...(own?.sparseError ? { sparseError: maskSecrets(own.sparseError) } : {}),
     title: pickTitle(rec, folderName(rec.cwd)).title,
     agent: i.agent,
     agentId: rec.agent,
@@ -501,6 +503,7 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
           )}
         </span>
       </button>
+      {row.sparseError && <p className="mut lline" data-testid="lane-sparse-fallback">{t("lane.sparseFallback", { error: row.sparseError })}</p>}
       {row.helper && (
         <p className="mut lline lane-helper-of" data-testid="lane-helper-of">
           {t("helpers.run.laneOf", { n: row.helper.n, lead: row.helper.leadTitle })}
