@@ -87,6 +87,64 @@ describe("issues share the helper scheduler", () => {
     expect(t.ss.taskLaneCounts(2)).toEqual({ now: 1, waiting: 1 });
   });
 
+  it("keeps 102h's lead order across rounds, with issues admitted by the same pump", async () => {
+    const t = await setup();
+    const first = await t.lead(ask([{ title: "First", brief: "One" }, { title: "Second", brief: "Two" }]));
+    const helpers = t.helperIds();
+    const issue = startTaskLane(t.ss, "codex", DEV, { item: { number: 9, title: "Receipt", url: "" }, body: "" }, DEFAULT_ISSUE_TEMPLATE);
+    const later = await t.lead(ask([{ title: "Later lead", brief: "Three" }]));
+    await t.turn(first.id, ask([{ title: "First lead's next round", brief: "Four" }]));
+    const card = t.chat(first.id)!.items.filter((i): i is HelpersAskItem => i.kind === "helpersAsk").at(-1)!;
+    expect(await t.ss.answerHelpers(first.id, card.id, true)).toEqual({ ok: true });
+    await settle();
+    expect(t.ss.helperRuns(card.id)[0].state).toBe("waiting");
+    expect(t.ss.taskLaneWaiting(issue)).toBe(true);
+    expect(t.ss.taskLaneCounts(1)).toEqual({ now: 0, waiting: 1 });
+
+    await t.turn(helpers[0], "First helper's report.");
+    expect(t.ss.helperRuns(card.id)[0].state).toBe("running");
+    expect(t.ss.helperRuns(later.round)[0].state).toBe("waiting");
+    expect(t.ss.taskLaneWaiting(issue)).toBe(true);
+    expect(t.backs[0]).toMatchObject({ round: first.round, index: 0, report: { ended: "done", words: "First helper's report." } });
+
+    await t.turn(helpers[1], "Second helper's report.");
+    expect(t.starts.some((s) => s.session === issue)).toBe(true);
+    expect(t.ss.helperRuns(later.round)[0].state).toBe("waiting");
+    await t.turn(t.ss.helperRuns(card.id)[0].session!, "Next round's report.");
+    expect(t.ss.helperRuns(later.round)[0].state).toBe("running");
+    expect(t.ss.taskLaneCounts(1)).toEqual({ now: 0, waiting: 1 });
+  });
+
+  it.each(["close", "exit"] as const)("an issue's %s returns its reserved place to the next waiting lane", async (end) => {
+    const t = await setup();
+    const ids = [1, 2, 3].map((number) => startTaskLane(t.ss, "codex", DEV, { item: { number, title: "Receipt", url: "" }, body: "" }, DEFAULT_ISSUE_TEMPLATE));
+    await settle();
+    expect(t.starts).toHaveLength(2);
+    if (end === "close") t.ss.close(ids[0]);
+    else t.emit(ids[0], { event: "exit", code: 1 });
+    await settle();
+    expect(t.starts).toHaveLength(3);
+    expect(t.starts.at(-1)?.session).toBe(ids[2]);
+    expect(t.ss.taskLaneCounts(1)).toEqual({ now: 0, waiting: 1 });
+  });
+
+  it.each(["turn.end", "exit", "close"] as const)("issues wait for working Ask several lanes and start after their %s", async (end) => {
+    const t = await setup();
+    const job = await t.ss.startJob({ cwd: DEV, text: "Check the receipt", picks: [{ agent: "claude", model: "", effort: "" }, { agent: "codex", model: "", effort: "" }] });
+    expect(job.ok).toBe(true);
+    for (const id of job.ids) t.emit(id, { event: "turn.start" });
+    const issue = startTaskLane(t.ss, "claude", DEV, { item: { number: 5, title: "Receipt", url: "" }, body: "" }, DEFAULT_ISSUE_TEMPLATE);
+    await settle();
+    expect(t.ss.taskLaneWaiting(issue)).toBe(true);
+    expect(t.starts).toHaveLength(2);
+    if (end === "close") t.ss.close(job.ids[0]);
+    else t.emit(job.ids[0], { event: end, outcome: "done", code: 0 });
+    await settle();
+    expect(t.starts).toHaveLength(3);
+    expect(t.starts.at(-1)?.session).toBe(issue);
+    expect(t.ss.taskLaneCounts(1)).toEqual({ now: 0, waiting: 1 });
+  });
+
   it.each([[null, 2], [16 * GB, 3], [32 * GB, 4]] as const)("uses the shared memory read %s for the issue queue's cap of %s", async (memory, cap) => {
     const t = await setup({ memory });
     await t.ss.readHelpersAtOnce();

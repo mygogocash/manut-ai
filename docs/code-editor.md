@@ -1851,10 +1851,12 @@ draft, then a branch and folder through the existing lane maker, with the masked
 message and its agent's Ask mode named at launch. A folder that cannot become a lane starts no agent. This action
 writes nothing to GitHub or GitLab and answers no ask.
 
-The admission order and serial maker live in `jobs/helperRuns.ts`, shared with helper rounds. Issue lanes reserve places
-under the same memory cap (2 through 8 GiB, 3 through 16 GiB, 4 above; unreadable memory means 2), alongside outstanding
+Issue entries join 102h's existing admission list and serial maker in `jobs/helperRuns.ts`. Helpers wait only in 102d's
+rounds and keep their first-approved lead order, including later rounds of that lead. Issue lanes reserve places under
+the same memory cap (2 through 8 GiB, 3 through 16 GiB, 4 above; unreadable memory means 2), alongside outstanding
 helpers and working Ask several lanes. An issue's first turn ending, its agent exiting, a refused start or closing its
-chat returns its place. A waiting draft says **Waiting for a place**; it cannot be repurposed or manually sent to ahead
+chat returns its place; Ask several freeing capacity also wakes waiting issues. Other sessions' events do not change
+when helper rounds are pumped. A waiting draft says **Waiting for a place**; it cannot be repurposed or manually sent to ahead
 of the queue. Closing it cancels its start. An ordinary issue lane keeps its own chat's lifecycle, without the helper
 budget or automatic landing and reports. Like the existing scheduler, the queue is not resumed after an app restart.
 
