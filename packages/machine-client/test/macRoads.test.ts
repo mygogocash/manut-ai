@@ -4,10 +4,10 @@
 // turned away by both, the relay's reason.
 import { importSharedSecret, newPairingGrant, toBase64Url } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
-import { TAILNET_PORT, tailnetUrl } from "../src/app/mac/relay";
-import { TAILNET_HEAD_START_MS, dialRoads, readRoad } from "../src/app/mac/session";
-import type { PairedMac } from "../src/app/mac/vault";
-import { ManualClock, ORIGIN, Sockets, settle } from "./macKit";
+import { TAILNET_PORT, tailnetUrl } from "../src/relay";
+import { TAILNET_HEAD_START_MS, dialRoads, readRoad } from "../src/session";
+import type { PairedMac } from "../src/vault";
+import { ManualClock, ORIGIN, Sockets, settle } from "./kit";
 
 const NAME = "mac.tail1234.ts.net";
 

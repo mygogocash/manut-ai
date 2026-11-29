@@ -6,13 +6,20 @@
 /// the pairing lives in memory and goes with a reload.
 import { DEFAULT_GRANT, answerOption, toBase64Url, importSharedSecret, type Grant } from "@manut/remote-channel";
 import type { PhonePush } from "./notify";
-import type { PairStep } from "./pair";
+import {
+  type AskView,
+  type ChatEvent,
+  type ChatView,
+  type MacBackend,
+  type MacLink,
+  type Message,
+  type PairStep,
+  type SessionEnd,
+  systemTimers,
+  type Timers,
+} from "@manut/machine-client";
 import type { Passkeys } from "./passkeys";
-import { type Timers, systemTimers } from "./relay";
-import type { MacBackend } from "./remote";
-import type { MacLink, Message, SessionEnd } from "./session";
 import { memoryVault, type PairedMac } from "./vault";
-import type { AskView, ChatEvent, ChatView } from "./wire";
 
 export const PRACTICE_DIGITS = "4821";
 /// `/app/?demo=mac-off` shows the tab as it is for a phone paired before, with the relay off and no door over the person's

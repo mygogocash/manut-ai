@@ -3,8 +3,7 @@ import { DecisionChallenges, fromBase64Url, verifyPasskeyRegistration, toBase64U
 import { expect, it, vi } from "vitest";
 import { Server } from "../../desktop/src/remote/serve";
 import { FakeChats } from "../../desktop/src/remote/testkit/chats";
-import { MacRemote, CLEAR_MS, LIST_MS, type MacBackend } from "../src/app/mac/remote";
-import type { MacLink, Message } from "../src/app/mac/session";
+import { CLEAR_MS, LIST_MS, type MacBackend, type MacLink, MacRemote, type Message } from "@manut/machine-client";
 import { indexedDbVault } from "../src/app/mac/vault";
 import { ManualClock, StandInPasskeys, RP, settle, importSharedSecret } from "./macKit";
 import { recordingIndexedDb } from "./recordingVault";

@@ -1,9 +1,7 @@
 import { useEffect, useId, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { OWNER_CARD as CARD, OWNER_TAP as TAP } from "../../ui/owner";
 import type { MacStrings } from "../strings";
-import type { Machines } from "./machines";
-import { MacRemote, type Operation } from "./remote";
-import { projectChoices, startShown, threadOffer } from "./threads";
+import { type Machines, MacRemote, type Operation, projectChoices, startShown, threadOffer } from "@manut/machine-client";
 
 const H2: CSSProperties = { margin: 0, fontSize: 17, fontWeight: 600 };
 // A text box is a few lines tall, so it needs the room above and below that a one-line input gets from its height.

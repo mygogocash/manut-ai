@@ -1,16 +1,16 @@
-// The Your Mac tab's state (src/app/mac/remote.ts) against a Mac a test answers by hand: what each of the four
+// The Your Mac tab's state (packages/machine-client/src/remote.ts) against a Mac a test answers by hand: what each of the four
 // answers sends and needs, the challenge checked against the screen before any prompt, catch-up by the journal's
 // cursors, the greyed view and its 15 minutes, and Forget this Mac. The desktop's real Mac answers this same code through
 // the real relay in apps/api/test/remote-phone.test.ts.
 import { answerOption, decisionChallenge, fromBase64Url, importSharedSecret, toBase64Url } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
-import type { PairResult } from "../src/app/mac/pair";
-import { PasskeyCancelled } from "../src/app/mac/passkeys";
-import { CLEAR_MS, MacRemote, type MacBackend, type MacView, noteFor } from "../src/app/mac/remote";
-import type { MacLink, Message, SessionEnd } from "../src/app/mac/session";
-import { memoryVault, type PairedMac } from "../src/app/mac/vault";
-import type { ChatView } from "../src/app/mac/wire";
-import { ManualClock, StandInPasskeys, settle } from "./macKit";
+import type { PairResult } from "../src/pair";
+import { PasskeyCancelled } from "../src/passkeys";
+import { CLEAR_MS, MacRemote, type MacBackend, type MacView, noteFor } from "../src/remote";
+import type { MacLink, Message, SessionEnd } from "../src/session";
+import { memoryVault, type PairedMac } from "../src/vault";
+import type { ChatView } from "../src/wire";
+import { ManualClock, StandInPasskeys, settle } from "./kit";
 
 const DEVICE = "0B6A2C1E-4D5F-4A6B-8C7D-9E0F1A2B3C4D";
 

@@ -1,4 +1,4 @@
-// Pairing, the phone's side (src/app/mac/pair.ts): each of the phone's duties from packages/remote-channel/README.md,
+// Pairing, the phone's side (packages/machine-client/src/pair.ts): each of the phone's duties from packages/remote-channel/README.md,
 // "What the callers must do", and each way a pairing ends, against a relay socket whose Mac the test plays step by step
 // from the package's own Mac side. The desktop's real Mac pairs with this code through the real relay in
 // apps/api/test/remote-phone.test.ts.
@@ -14,10 +14,10 @@ import {
   verifyPasskeyRegistration,
 } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
-import { type PairDeps, type PairStep, pairWithMac, phoneName, readCode } from "../src/app/mac/pair";
-import { PasskeyCancelled } from "../src/app/mac/passkeys";
-import { memoryVault } from "../src/app/mac/vault";
-import { ORIGIN, RP, type ScriptedSocket, Sockets, StandInPasskeys, pairingCode, readJson, sayJson, settle } from "./macKit";
+import { type PairDeps, type PairStep, pairWithMac, phoneName, readCode } from "../src/pair";
+import { PasskeyCancelled } from "../src/passkeys";
+import { memoryVault } from "../src/vault";
+import { ORIGIN, RP, type ScriptedSocket, Sockets, StandInPasskeys, pairingCode, readJson, sayJson, settle } from "./kit";
 
 const NOW = 1_800_000_000_000;
 

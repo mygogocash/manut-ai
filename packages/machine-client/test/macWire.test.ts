@@ -1,7 +1,7 @@
-// How the phone reads an approval from the Mac (src/app/mac/wire.ts `readAsk`), item 117: the command whole with its line
+// How the phone reads an approval from the Mac (packages/machine-client/src/wire.ts `readAsk`), item 117: the command whole with its line
 // breaks, and a command the Mac marked too long for a phone never offers Allow once here, whatever the offers say.
 import { describe, expect, it } from "vitest";
-import { readAsk } from "../src/app/mac/wire";
+import { readAsk } from "../src/wire";
 
 const approval = (over: Record<string, unknown> = {}) => ({ kind: "approval", id: "r", revision: 1, open: true, ts: 1, title: "Run this command?", command: "pnpm test\ngit push origin main", offers: ["once", "deny"], ...over });
 
