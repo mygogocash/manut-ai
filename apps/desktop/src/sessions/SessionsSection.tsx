@@ -16,6 +16,8 @@
 // folder) and line 2 the folder and the agent. Double-click the name, or right-click › Rename, to name it. A TERMINALS
 // row dragged onto the open terminal splits it there (splitDrag.ts).
 import { ProjectIcon } from "../code/ProjectIcon";
+import { FromBranch } from "../code/FromBranch";
+import { sourceName, type LaneSource } from "../code/laneBranch";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { getStore, useStore } from "../state/store";
 import { CloseIcon, KeyCaps, PlusIcon, Popover } from "../ui";
@@ -232,8 +234,12 @@ function useMenuFit(box: RefObject<HTMLDivElement | null>, ready: boolean, shape
       setFit({ side: f.side, max: Math.max(0, Math.floor(f.max - chrome)) });
     };
     measure();
+    // The branch listing arrives after the menu is placed, so its rows need the same bounds as the agent rows.
+    const changes = new MutationObserver(measure);
+    if (box.current) changes.observe(box.current, { childList: true, subtree: true });
     addEventListener("resize", measure);
     return () => {
+      changes.disconnect();
       removeEventListener("resize", measure);
       // the next thing shown in this box (an agent's past conversations) keeps the plain band
       pop?.style.removeProperty("--ss-air");
@@ -292,11 +298,16 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
   const [past, setPast] = useState<PastAgent | null>(null);
   // the folder it starts in: the chip at the top (the last folder used, else home)
   const [folder, setFolder] = useState<string | null>(start?.folder ?? null);
+  const [source, setSource] = useState<LaneSource | undefined>(start?.source);
+  const [branches, setBranches] = useState(false);
   const [folders, setFolders] = useState(false);
   // measured again whenever its rows change (the folded agents, the folder list)
-  const fit = useMenuFit(box, ready && !past, `${unfold ? "open" : "folded"}:${folders ? "folders" : ""}:${asking ? "ask" : ""}`);
+  const fit = useMenuFit(box, ready && !past, `${unfold ? "open" : "folded"}:${folders ? "folders" : ""}:${asking ? "ask" : ""}:${branches}:${!!source}`);
   // once placed (a hidden menu cannot take focus)
   const placed = fit !== null;
+  useEffect(() => {
+    if (source && placed) box.current?.querySelector<HTMLButtonElement>('[data-testid^="session-chat-"][role="menuitem"]')?.focus({ preventScroll: true });
+  }, [source, placed]);
   const list = useRef<HTMLDivElement>(null);
   const more = useMoreBelow(list, placed, unfold);
   const first = parts ? menuFocus(parts.shown, ss.recent) : null;
@@ -326,7 +337,8 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
   /** Chat with Kit ▸ an agent: its New session chat in the chip's folder, where the person says what Kit should do. */
   const pickChat = (id: AgentId) => {
     close("pick");
-    getSessions().draftChat(id, at || undefined);
+    if (source) getSessions().draftChat(id, at || undefined, true, source);
+    else getSessions().draftChat(id, at || undefined);
   };
   /** Shell ▸: a Shell row that runs shell `shell` (an id from the shell's own list). */
   const pickShell = (shell: string) => {
@@ -418,6 +430,23 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
       </button>
     );
   };
+  if (source)
+    return <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={MENU_W} label={t("lane.from.title")} className={`ss-pop${!fit ? " ss-pop-measuring" : ""}`}>
+      <div ref={box} role="menu" aria-label={t("lane.from.title")} data-testid="session-menu" onKeyDown={(e) => {
+        const items = [...(box.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+        const i = items.indexOf(document.activeElement as HTMLButtonElement);
+        const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : null;
+        if (to === null || !items.length) return;
+        e.preventDefault();
+        items[(to + items.length) % items.length]?.focus({ preventScroll: true });
+      }}>
+        <p className="ss-h" data-testid="lane-source">{t("lane.from.chosen", { branch: sourceName(source) })}</p>
+        <div className="ss-scroll" style={fit ? { maxHeight: fit.max } : undefined}>
+          <button type="button" role="menuitem" className="ss-item" onClick={() => { setSource(undefined); setBranches(false); }}>{t("lane.from.back")}</button>
+          {ready && <ChatWay agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id) }))} onPick={pickChat} />}
+        </div>
+      </div>
+    </Popover>;
   if (asking)
     return (
       <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={ASK_W} label={t("several.title")} className={`ss-pop${!fit ? " ss-pop-measuring" : ""}`}>
@@ -514,6 +543,8 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
         )}
         <div className="ss-sep" />
         <div ref={list} className={`ss-scroll${more ? " more" : ""}`} style={fit ? { maxHeight: fit.max } : undefined} data-testid="session-menu-list">
+        {ready && !!at && <button type="button" role="menuitem" className="ss-item" aria-expanded={branches} onClick={() => setBranches((v) => !v)} data-testid="lane-from-branch">{t("lane.from.title")}</button>}
+        {branches && <FromBranch cwd={at} onPick={(s) => { setSource(s); setBranches(false); }} />}
         {ready && (
           <ChatWay
             agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id) }))}

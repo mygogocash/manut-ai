@@ -7,6 +7,7 @@
 // in a draft too; a file dropped or pasted on a terminal is saved and its path typed at the prompt. A TERMINALS session
 // can split with up to three others on any side (SplitView: ⌘D / ⌘⇧D in its terminal, or a TERMINALS row dragged onto it).
 import { useLimitOffer, WaitingRow } from "../chat/box/LaterRows";
+import { sourceName } from "../code/laneBranch";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getStore, asksIn, useStore, type Chat, type OutFile } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
@@ -585,6 +586,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
               : t(terminal ? "sessions.firstStart" : "sessions.firstSend", { agent: label, folder })}
         </div>
         {/* a chat draft is a lane once its first message goes: what opens there, each with its key (item 167g) */}
+        {rec.laneSource && <p className="day" data-testid="draft-source">{tr("lane.from.chosen", { branch: sourceName(rec.laneSource) })}</p>}
         {mode === "chat" && ready && <LaneOpens />}
       </div>
       <OwnApprovals agent={rec.agent} />

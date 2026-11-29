@@ -100,12 +100,12 @@ describe("the shell's answers about a lane's folder", () => {
     expect(readMade({ ...ok, left: undefined })).toEqual({ ...ok, left: 0 });
     // a shell older than item 72 says nothing of the agent settings that came along
     expect(readMade({ ...ok, config: undefined, stayed: -1 })).toEqual({ ...ok, config: 0, stayed: 0 });
-    for (const bad of [null, "x", { ...ok, branch: "main" }, { ...ok, dir: "relative" }, { ...ok, worktree: "" }, { ...ok, base: "" }]) expect(readMade(bad), JSON.stringify(bad)).toBeNull();
+    for (const bad of [null, "x", { ...ok, branch: "-option" }, { ...ok, dir: "relative" }, { ...ok, worktree: "" }, { ...ok, base: "" }]) expect(readMade(bad), JSON.stringify(bad)).toBeNull();
   });
 
   it("lists the kept folders it can read, and counts it cannot as unknown", () => {
     const k = { worktree: "/h/.manut/lanes/a/qr", dir: "/h/.manut/lanes/a/qr", branch: "kit/qr", base: "main", made: 5, exists: true, changed: 2, ahead: 0, unpushed: 1 };
-    expect(readKept([k, { ...k, branch: "main" }, null, { ...k, worktree: "" }, { ...k, changed: -1, ahead: "2", unpushed: -1, exists: "yes" }])).toEqual([k, { ...k, changed: null, ahead: null, unpushed: null, exists: false }]);
+    expect(readKept([k, { ...k, branch: "-option" }, null, { ...k, worktree: "" }, { ...k, changed: -1, ahead: "2", unpushed: -1, exists: "yes" }])).toEqual([k, { ...k, changed: null, ahead: null, unpushed: null, exists: false }]);
     expect(readKept({})).toEqual([]);
     // the files git ignores in it that may be the developer's, named when there are any
     expect(readKept([{ ...k, ignored: [".env.local", null, "data/"] }])[0].ignored).toEqual([".env.local", "data/"]);
@@ -158,4 +158,12 @@ describe("the shell's answers to a clean-up", () => {
     expect(readCleaned("x")).toEqual({ removed: [], kept: [], cannot: null });
     expect(readCleaned({ removed: [], kept: [], cannot: "config", setting: "filter.lfs.smudge" })).toEqual({ removed: [], kept: [], cannot: "config", setting: "filter.lfs.smudge" });
   });
+});
+
+
+it("reads an existing branch and a request branch as lanes, including a kept lane", () => {
+  for (const branch of ["feature/Existing", "日本語", "manut/pr-12", "main"]) {
+    expect(readMade({ branch, base: "main", dir: "/lanes/one", worktree: "/lanes/one" })?.branch).toBe(branch);
+    expect(readKept([{ branch, worktree: "/lanes/one" }])[0]?.branch).toBe(branch);
+  }
 });

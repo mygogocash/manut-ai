@@ -2,7 +2,7 @@
 // read at most once while its cache is fresh (never one call per lane, never on a timer), and a failed read shows nothing.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskHost } from "./host";
-import { dropPull, mergedFor, notePulls, PULLS_MAX_AGE, pullFor, readPulls, remoteOf, resetPulls, shouldRead } from "./pulls";
+import { pullLaneSource, dropPull, mergedFor, notePulls, PULLS_MAX_AGE, pullFor, readPulls, remoteOf, resetPulls, shouldRead } from "./pulls";
 import { clearOpen, getTasks, resetTasks, showPull } from "./state";
 import type { TaskItem } from "./types";
 
@@ -181,4 +181,12 @@ describe("a merged pull request, as the host said it (item 94)", () => {
     expect(mergedFor("gitlab", "g/p", "kit/x")).toBe(false);
     expect(mergedFor("gitlab", "g/p", "kit/y")).toBe(false);
   });
+});
+
+
+it("a lane starts from a listed request's integer and repository, never head text", () => {
+  expect(pullLaneSource("github", "shop/site", 12)).toEqual({ kind: "pull", source: "github", repo: "shop/site", number: 12 });
+  expect(pullLaneSource("gitlab", "team/shop/site", 999999999)).toEqual({ kind: "pull", source: "gitlab", repo: "team/shop/site", number: 999999999 });
+  for (const n of ["12a", "12", -1, 0, 1000000000, 1.5, NaN]) expect(pullLaneSource("github", "shop/site", n as number)).toBeNull();
+  expect(pullLaneSource("github", "-option/site", 12)).toBeNull();
 });

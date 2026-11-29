@@ -23,7 +23,7 @@ const kept = (over: Partial<KeptLane> = {}): KeptLane => ({
 const opened = (over: Partial<KeptOpen> = {}): KeptOpen => ({ worktree: kept().worktree, changed: 3, ahead: 2, branch: false, busy: false, why: null, ...over });
 
 function props(over: Partial<KeptLanesProps> = {}): KeptLanesProps {
-  return { rows: [kept()], home: HOME, open: null, notice: null, onShow: vi.fn(), onRemove: vi.fn(), onBranch: vi.fn(), onConfirm: vi.fn(), onCancel: vi.fn(), ...over };
+  return { rows: [kept()], home: HOME, open: null, notice: null, onShow: vi.fn(), onMake: vi.fn(), onRemove: vi.fn(), onBranch: vi.fn(), onConfirm: vi.fn(), onCancel: vi.fn(), ...over };
 }
 
 function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
@@ -184,3 +184,14 @@ describe("what a clean-up left, said where the kept folders are listed", () => {
   });
 });
 
+
+
+it("Make again chooses the kept branch whether its folder still exists or is gone", () => {
+  for (const exists of [true, false]) {
+    const k = kept({ exists });
+    const p = props({ rows: [k] });
+    press(p, "kept-make");
+    expect(p.onMake).toHaveBeenCalledWith(k);
+    expect(html(p)).toContain("Make again");
+  }
+});

@@ -44,7 +44,7 @@ import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFil
 import { settleApproval } from "../chat/cards/respond";
 import { afterBranchRead, beforeBranchRead, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
-import { planLaneBranch, workDir, type LaneBranch } from "../code/laneBranch";
+import { planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
 import { openFolderInEditor } from "../code/editor";
 import { startOf, worktreeSettings } from "../lib/worktrees";
 import { forgetLane, keptLanesChanged, noteLaneEvent } from "../code/laneStore";
@@ -387,7 +387,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       const plan = planLaneBranch({ title: r.title || r.promptTitle || "", current, prefix: ws.prefix });
       if (plan.kind === "none") return false;
       // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first
-      const made = await host.laneWorktree(r.cwd, plan.names, unattended.has(id) ? { ...startOf(ws), unattended: true } : startOf(ws));
+      const start = { ...startOf(ws), ...(r.laneSource ? { source: r.laneSource } : {}), ...(unattended.has(id) ? { unattended: true } : {}) };
+      const made = await host.laneWorktree(r.cwd, plan.names, start);
       if (!rec(id)) {
         // closed while its folder was made: the folder goes as a close takes it (nothing is in it yet)
         void letLaneGo({ name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree }, r.cwd);
@@ -402,7 +403,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (made.config > 0) said.push(made.config === 1 ? tr("lane.note.configOne") : tr("lane.note.configMany", { n: made.config }));
         if (made.stayed > 0) said.push(made.stayed === 1 ? tr("lane.note.stayedOne") : tr("lane.note.stayedMany", { n: made.stayed }));
         // where it started, said whenever the person asked for the remote: from it, or why from the local branch
-        if (made.from) said.push(tr("lane.note.fromRemote", { remote: made.from }));
+        if (made.local === "branch_taken") said.push(tr("lane.from.copied", { base: made.base, branch: made.branch }));
+        else if (made.from) said.push(tr("lane.note.fromRemote", { remote: made.from }));
         else if (ws.remote && made.local) said.push(tr(`lane.note.local.${made.local}` as Key, { base: made.base }));
         said.push(tr("lane.note.install"));
         store().dispatch({ type: "system.note", bot: key, text: said.join(" "), now: Date.now() });
@@ -412,6 +414,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       /* no folder of its own. A folder the person chose that cannot be used now is said: the lane then works in the session's
          folder, not where they asked, and nothing is made anywhere else. */
       const code = e instanceof Error ? e.message : String(e);
+      if (r.laneSource) patchRec(id, { error: tr("lane.from.failed", { error: code }) });
       // the repository's own config names a program or another address, and nobody is there (item 114): the run says which
       if (unattended.has(id) && code.startsWith("config:")) laneConfig.set(id, code.slice("config:".length));
       const key = keys.get(id);
@@ -1232,7 +1235,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * branch is named from it. An open draft is reused, as `draft` does. The draft carries the agent's Ask mode, so the lane's agent
    * starts in it whatever mode the person used last (item 167g); the empty Code page's box starts its lanes through here too.
    */
-  const draftChat = (agent: AgentId, cwd?: string, fresh = false): string => {
+  const draftChat = (agent: AgentId, cwd?: string, fresh = false, source?: LaneSource): string => {
     const id = draft(agent, fresh);
     if (cwd) setDraft(id, { cwd });
     // kept for the agent on this computer, as the draft's own Chat or Terminal choice is (an agent with no chat keeps none)
@@ -1240,7 +1243,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // named on its command line when it starts (item 89), as every other lane's Ask mode is; an agent with no modes here starts in
     // the careful one the shell picks
     const ask = ASK_MODE[agent];
-    if (rec(id)?.status === "draft") patchRec(id, { mode: ask && modesOf(agent).includes(ask) ? ask : undefined });
+    if (rec(id)?.status === "draft") patchRec(id, { mode: ask && modesOf(agent).includes(ask) ? ask : undefined, laneSource: source });
     return id;
   };
 
@@ -1686,7 +1689,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (p.agent && !asksFirst(p.agent)) p = { cwd: p.cwd };
     const patch: Partial<SessionRec> = {};
     if (p.agent) patch.agent = p.agent;
-    if (p.cwd) patch.cwd = p.cwd;
+    if (p.cwd) { patch.cwd = p.cwd; if (p.cwd !== r.cwd) patch.laneSource = undefined; }
     picked.set(id, { ...picked.get(id), ...(p.agent ? { agent: true } : {}), ...(p.cwd ? { cwd: true } : {}) });
     patchRec(id, patch);
   };
@@ -1727,6 +1730,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const taskStart = Symbol("taskStart");
   /** A workflow's lane with no branch and folder of its own: it never starts its agent, and goes (`close`, nothing is in it). */
   const refuseLaneless = (id: string): false => {
+    if (rec(id)?.laneSource) {
+      patchRec(id, { status: "failed", error: rec(id)?.error ?? tr("lane.from.failed", { error: "no_folder" }) });
+      return false;
+    }
     laneless.add(id);
     close(id);
     return false;
@@ -1744,7 +1751,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // a workflow's lane and a job's lane (Ask several, item 102a) are chats whatever way the person last opened the agent, and run
     // only in a lane of their own: a folder that is not a repository gets no agent (rule R1 of docs/several-agents.md)
     const own = !!(r.workflow || r.job || r.openedBy || r.helperOf || runs.taskQueued(id));
-    const open = own ? "chat" : draftOpen(r.agent, state.agents, state.opens);
+    const open = own || r.laneSource ? "chat" : draftOpen(r.agent, state.agents, state.opens);
     const mode = sessionMode(state.agents, { agent: r.agent, open });
     // such a lane runs only in a lane of its own, which only a chat has
     if (own && mode !== "chat") return refuseLaneless(id);
@@ -1801,7 +1808,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       registerRoute(id);
       openChat(id);
       if (!text && !withFiles) {
-        if (!r.lane && !(await startLane(id)) && own) return refuseLaneless(id);
+        if (!r.lane && !(await startLane(id)) && (own || r.laneSource)) return refuseLaneless(id);
         await startAgentChat(id);
         await setWanted(id);
         return true;
@@ -1813,7 +1820,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (!withFiles) st.dispatch({ type: "local.user", bot: key, id: lid, text, now: Date.now() });
       // the lane's own branch is there before the agent has a chance to change a file; a workflow's agent starts only in one. A
       // chat made by Continue with already has the lane it shares (item 97): no second folder or branch is made
-      if (!r.lane && !(await startLane(id)) && own) return refuseLaneless(id);
+      if (!r.lane && !(await startLane(id)) && (own || r.laneSource)) return refuseLaneless(id);
       await startAgentChat(id);
       await setWanted(id);
       try {

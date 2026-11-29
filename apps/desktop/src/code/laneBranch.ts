@@ -31,6 +31,12 @@ export function isLaneBranch(name: string): boolean {
   return i > 0 && name.length <= 64 && validPrefix(name.slice(0, i + 1)) && WORD.test(name.slice(i + 1));
 }
 
+/** A branch returned by git, including an existing branch outside Kit's naming convention. */
+export function isBranch(name: string): boolean {
+  return !!name && !name.startsWith("-") && name !== "HEAD" && !name.endsWith(".") && !name.includes("..") && !name.includes("@{")
+    && !/[\x00-\x20\x7f~^:?*\[\\]/.test(name) && name.split("/").every((p) => !!p && !p.startsWith(".") && !p.endsWith(".lock"));
+}
+
 /** What a lane knows of its branch: the one it works on, the branch it was made from, and its own working folder: `dir`, where
  *  its agent works (the worktree, or the folder inside it that matches the session's), and `worktree`, the worktree itself,
  *  which names the lane to the shell when it goes. None of the two: the lane works in the session's own folder. */
@@ -40,6 +46,11 @@ export interface LaneBranch {
   dir?: string;
   worktree?: string;
 }
+
+/** A picker choice, or a request number from Tasks' list. No command or refspec comes from the page. */
+export type LaneSource = { kind: "branch"; branch: string; remote?: string } | { kind: "pull"; source: "github" | "gitlab"; repo: string; number: number };
+export interface ProjectBranch { branch: string; remote: string }
+export const sourceName = (s: LaneSource): string => s.kind === "branch" ? (s.remote ? `${s.remote}/${s.branch}` : s.branch) : `${s.repo} #${s.number}`;
 
 /** What a landing did (src-tauri/src/lane_land.rs `Landed`, item 102g): `landed` (conflicts included), `nothing`, or `kept` with
  *  `why` and the patch's path; the files, the conflicts, build output cut, and the files an added line of which holds a key. */
@@ -181,7 +192,7 @@ export function readMade(raw: unknown): LaneMade | null {
   const r = raw as Record<string, unknown>;
   const made = { branch: str(r.branch), base: str(r.base), dir: str(r.dir), worktree: str(r.worktree), left: count(r.left) ?? 0, from: str(r.from), local: str(r.local), config: count(r.config) ?? 0, stayed: count(r.stayed) ?? 0 };
   const abs = (p: string) => p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p);
-  return isLaneBranch(made.branch) && made.base && abs(made.dir) && abs(made.worktree) ? made : null;
+  return isBranch(made.branch) && made.base && abs(made.dir) && abs(made.worktree) ? made : null;
 }
 
 /** The shell's list (`lane_list`), with every entry that is not one left out. */
@@ -194,7 +205,7 @@ export function readKept(raw: unknown): KeptLane[] {
     const ignored = paths(r.ignored);
     if (ignored.length > 0) k.ignored = ignored;
     if (r.submodules === true) k.submodules = true;
-    return k.worktree && isLaneBranch(k.branch) ? [k] : [];
+    return k.worktree && isBranch(k.branch) ? [k] : [];
   });
 }
 

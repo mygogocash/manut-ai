@@ -30,6 +30,7 @@ mod lane_diff;
 mod lane_helper;
 mod lane_land;
 mod lane_remote;
+mod lane_source;
 mod lock;
 mod machine;
 mod omp_asks;
@@ -1024,6 +1025,13 @@ async fn lane_worktree(cwd: String, names: Vec<String>, start: Option<lane::Star
     let home = user_home()?;
     let start = start.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || lane::make_with(&home, std::path::Path::new(&cwd), &names, &start)).await.map_err(|e| e.to_string())?
+}
+
+/// Local and remote branches already known to this project. This reads refs and never fetches.
+#[tauri::command]
+async fn lane_branches(cwd: String) -> Result<Vec<lane_source::Branch>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_source::branches(&home, std::path::Path::new(&cwd))).await.map_err(|e| e.to_string())?
 }
 
 /// A helper lane's own working folder (item 102f, lane_helper.rs; docs/several-agents.md R8): a snapshot of the lead lane's
@@ -2060,6 +2068,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         term_share_take,
         session_branch,
         lane_worktree,
+        lane_branches,
         lane_helper_worktree,
         lane_land,
         lane_take_back,

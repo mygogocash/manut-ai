@@ -39,4 +39,5 @@ export const prs: Record<keyof typeof en, string> = {
   "prs.openChat": "채팅 '{title}' 열기",
   "prs.forkNoName": "이 풀 리퀘스트는 다른 저장소에서 왔습니다. {host}에서 병합하세요.",
   "prs.otherTip": "리뷰와 병합은 {host}에서 합니다. 앱은 목록에만 보여 줍니다.",
+  "prs.startLane": "Start lane on this request",
 };

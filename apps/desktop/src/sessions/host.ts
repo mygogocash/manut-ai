@@ -14,7 +14,7 @@ import { type LaneFolder, type LaneReview } from "../code/laneFolder";
 import { type LaneRemote } from "../code/laneRemote";
 import type { SavedKeys } from "../code/secrets";
 import { type GitView } from "../code/moved";
-import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved } from "../code/laneBranch";
+import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type ProjectBranch } from "../code/laneBranch";
 import { type AgentConfig } from "../settings/mcp/agentConfig";
 import { type InstallAsk, type InstallDone, type LinkRead, type ReadSkill } from "../runtime/skillBundle";
 import { type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
@@ -175,6 +175,7 @@ export interface SessionHost extends HistoryHost {
    *  (`not_a_repository`, `no_commit`, `not_committed`, `busy`, `taken`, `git_missing`) or git's own words. Absent in a shell
    *  older than lanes' folders: the session then works in its own folder, with no lane of its own. */
   laneWorktree?(cwd: string, names: string[], start?: LaneStart): Promise<LaneMade>;
+  laneBranches?(cwd: string): Promise<ProjectBranch[]>;
   /** Settings › Worktrees: check the folder chosen for lanes' folders and make it; resolves with its real path, rejects with a
    *  code (`bad_root`, `root_too_broad`, `root_in_checkout`, `root_unwritable`). */
   laneRootCheck?(root: string): Promise<string>;
