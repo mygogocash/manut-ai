@@ -66,9 +66,14 @@ describe("what moves", () => {
   it("is the same in every stylesheet that draws a lane's mark: one animation, on the working dot, and none on Needs you or a failure", () => {
     const rules = (file: string) => [...readFileSync(join(__dirname, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
     const dot = rules("laneDot.css");
-    const animated = dot.filter((r) => /animation/.test(r.body));
+    // (a working lane whose step is known draws the status capsule's grid instead, which pulses itself: its rule turns the dot's pulse off)
+    const animated = dot.filter((r) => {
+      const m = /animation:\s*([^;]+)/.exec(r.body);
+      return !!m && m[1].trim() !== "none";
+    });
     expect(animated.map((r) => r.selector)).toEqual([".lane-dot.run"]);
     expect(animated[0].body).toContain("var(--anim-pulse)");
+    expect(dot.find((r) => r.selector === ".lane-dot.capsule-mark")?.body).toMatch(/animation:\s*none/);
     // the header's own dot is off for a lane: it pulsed whenever the session ran, Needs you included
     const head = rules("../sessions/sessions.css").find((r) => r.selector === ".ss-head-st.lane::before");
     expect(head?.body).toMatch(/content:\s*none/);

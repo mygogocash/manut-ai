@@ -61,17 +61,34 @@ describe("the activity line of a turn", () => {
     return s.chats["agent:s1"].items.find((i): i is ActivityItem => i.kind === "activity")!;
   };
 
-  it("spins and shimmers while the turn works", () => {
+  it("shows the status capsule's grid for the step and shimmers while the turn works (item 168): the grid is where the spinner was", () => {
     const html = renderToString(<Activity bot="agent:s1" item={turn(false)} live waiting={false} />);
-    expect(html).toContain("ui-spin");
+    expect(html).toContain('data-testid="activity-capsule"');
+    expect(html).toContain('data-s="running"');
+    expect(html).not.toContain("ui-spin");
     expect(html).toContain("act-tick mo-shimmer");
     expect(html).not.toContain("act-wait");
     expect(html).not.toContain("data-waiting");
   });
 
+  it("keeps the spinner for a step that is none of the capsule's five: asking a subagent", () => {
+    let s: AppState = initialState();
+    [
+      { event: "turn.start", bot: "agent:s1" },
+      { event: "tool.start", bot: "agent:s1", tool_id: "t1", name: "delegate_task", detail: "Count lines of b.txt" },
+    ].forEach((ev, i) => (s = reduce(s, { type: "event", ev: ev as BridgeEvent, now: T0 + i * 100 } as Action)));
+    const item = s.chats["agent:s1"].items.find((i): i is ActivityItem => i.kind === "activity")!;
+    const html = renderToString(<Activity bot="agent:s1" item={item} live waiting={false} />);
+    expect(html).toContain("ui-spin");
+    expect(html).not.toContain("capsule-g");
+    expect(html).toContain("act-tick mo-shimmer");
+  });
+
   it("has no spinner and no shimmer while the turn waits on its card: a still amber dot, and the words Needs you", () => {
     const html = renderToString(<Activity bot="agent:s1" item={turn(true)} live waiting />);
     expect(html).not.toContain("ui-spin");
+    // and no capsule either: a wait is no work in progress, so the grid does not stand where the amber dot does (item 168)
+    expect(html).not.toContain("capsule-g");
     expect(html).not.toContain("mo-shimmer");
     expect(html).toContain('data-testid="activity-wait"');
     expect(html).toContain('data-waiting="true"');

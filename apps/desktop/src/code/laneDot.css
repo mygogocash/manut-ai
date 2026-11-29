@@ -24,3 +24,13 @@
 .lane-dot.err {
   background: var(--aui-red);
 }
+/* A working lane whose step is known wears the status capsule's grid in the dot's place (LaneDot.tsx, item 168): the grid is the mark and
+   pulses itself, so the dot's own fill, size and pulse are off. */
+.lane-dot.capsule-mark {
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: none;
+  animation: none;
+  line-height: 0;
+}

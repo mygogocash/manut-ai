@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Chat } from "../../state/store";
 import { answerSoFar, askOpen } from "../../state/store";
-import { Avatar, LiveRing, TypingDots, WaitingFace } from "../../ui";
+import { Avatar, LiveRing, StatusCapsule, WaitingFace, type CapsuleState } from "../../ui";
 import { BUDDY } from "../../ui/face";
 import { chatTarget } from "../../state/store";
 import { t } from "../../i18n";
@@ -49,14 +49,18 @@ export function LiveFace({ bot, face, testId = "face-ring", waiting = false }: {
   );
 }
 
-/** The bot's face with the live ring and a typing bubble beside it, until the answer starts; the live activity
- *  line, when there is one, sits under it. Face 28px + 10px gap: the same column as the face beside bot bubbles. */
-export function TypingRow({ bot, name, face }: { bot: string; name: string; face?: ReactNode }) {
+/** The bot's face with the live ring and the status capsule beside it, until the answer starts (item 168: the capsule is what the three
+ *  typing dots were, and says what the bot is doing: Thinking until a step says otherwise); the live activity line, when there is one,
+ *  sits under it. Face 28px + 10px gap: the same column as the face beside bot bubbles.
+ *
+ *  The capsule is the row's one status region, so a screen reader hears "Kami is writing. Thinking…" once and then each new word
+ *  alone (the row used to carry the `aria-label` of the dots, which would have said the same twice). */
+export function TypingRow({ bot, name, face, capsule = "thinking" }: { bot: string; name: string; face?: ReactNode; capsule?: CapsuleState }) {
   return (
-    <div className="msg a typing" data-testid="typing" role="status" aria-label={t("ty.writing", { name })}>
+    <div className="msg a typing" data-testid="typing">
       <LiveFace bot={bot} face={face} testId="typing-ring" />
       <div className="b" data-testid="typing-bubble">
-        <TypingDots size={6} />
+        <StatusCapsule state={capsule} lead={t("ty.writing", { name })} testId="typing-capsule" />
       </div>
     </div>
   );
