@@ -3125,6 +3125,65 @@ is never put into a shell string, and nothing is run in it.
   developer's own. When no editor is installed the action is not offered; a failure is said in the app's own words under the
   chat, under the lane, or at the top of the Code page.
 
+## Saved terminal scripts (item 160)
+
+The bottom terminal panel has a Scripts… button and a bar above its tabs. Scripts… opens a small sheet to add a
+script, pick a saved one to edit, or remove it. A script has a name, commands with one command per line, a folder
+picked from known projects, lanes and saved script folders, or the focused terminal's folder, and two ways to open:
+
+- **One new tab, one after another:** type the commands in their written order into one new login shell.
+- **Split panes, one command each:** one new tab with one login shell for each command, using the panel's existing
+  four-pane limit. Each pane starts in the same chosen folder.
+
+The list stays in app-local storage on this Mac (`manut.terminal.scripts`), as keyboard settings do. New scripts go
+at the end, editing keeps their positions and removing closes the gap. Up to 50 scripts are kept, with up to 20
+commands in one tab, or four for split panes, and 2,000 characters per command. No path can be typed into the folder
+picker. A fixed chosen folder remains known through its saved script after its last terminal closes; the focused
+option uses the selected panel pane's starting folder at Run. A terminal's OSC 7 path remains a title, as for the
+panel's own splits. A missing folder refuses the script instead of starting it in home.
+
+Control+1 through Control+9 run the first nine scripts in bar order, including from inside a terminal. Their buttons
+show those keys with item 167d's key caps, tooltips and `aria-keyshortcuts`, and each script is a palette action with
+the same key and the same Run function. Scripts after the ninth have buttons and palette actions without keys.
+Command+1 through Command+9 still open team members. Off macOS a saved script takes its Control digit before the
+older team-member fallback. Composition, repeated keys, key recording and open modal surfaces do not launch scripts.
+
+**The person's typing.** These commands go to the existing terminal PTY writer as if typed, separated by Return.
+They do not pass through Kit's dial or create an approval card. They differ from item 145's lists read from a
+project, which still ask first. The shell stays usable afterward; a script is not an unattended workflow. A command
+that reads terminal input can consume following typing, just as when the person types several lines themselves.
+The saved commands are never replayed by restoring a tab after restart or by pressing Return to retry an ended shell.
+
+**The agent rule.** Save invokes `terminal_script_check` in Rust. Run checks again before making a layout, and each
+actual `shell_start` takes the full list, launch mode and command index through `terminal_scripts::start_with`.
+Before the shell starts any process or writes any command, the entire list passes the single
+`lane_scripts::agent_refusal` from item 145, now `pub(crate)`. pi and OmO are refused, and every visible known agent
+option Providers refuses is refused here too. The public reason names only the agent, never arguments or command
+text; nothing in the script runs. This inherits item 145's conservative check of visible launches, not an interpreter
+of arbitrary aliases, scripts or computed executable names.
+
+Rust tests use a recording process factory at the same boundary `shell_start` calls: a safe first command followed
+by a refused one creates no process in either mode. Removing the run-time whole-list check must fail that assertion,
+independently of Save's tests. Desktop tests cover refused saves with why, persistence, order, key caps, folder choices,
+launch layouts, one-shot retry, the Tauri payload and palette actions. `e2e/terminal-scripts.spec.ts` covers these user
+flows in the terminal specs' mock style; the helper leaves it to CI and does not run Playwright.
+
+The focused checks, from the repository root:
+
+```sh
+UPDATE_I18N_SNAPSHOT=1 pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run --maxWorkers=2 src/terminal/scripts.test.ts src/terminal/ScriptBar.test.tsx src/terminal/scriptHost.test.ts src/terminal/scriptKeys.test.ts src/terminal/scriptTauri.test.ts src/terminal/state.test.ts src/terminal/terms.test.ts src/app/keys.test.ts src/app/keyList.test.ts src/app/shortcuts.test.ts src/palette/registry.test.ts src/palette/Palette.test.tsx src/keysheet/KeySheet.test.tsx src/settings/KeysRows.test.tsx src/i18n/areas.test.ts src/i18n/i18n.test.ts src/i18n/literals.test.ts src/i18n/oneModule.test.ts
+pnpm --config.verify-deps-before-run=false typecheck
+pnpm --config.verify-deps-before-run=false --filter @manut/desktop build
+```
+
+From `apps/desktop/src-tauri`, run
+`CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" CARGO_BUILD_JOBS=2 cargo test --locked scripts::tests --lib` (the new module and item 145's shared check).
+For the mutation check, temporarily remove only `check(&launch.commands, launch.mode)?;` from `start_with` and run
+that same Cargo command with the filter
+`terminal_scripts::tests::terminal_script_refused_run_never_starts_any_process`. It must fail with
+`a refused script created a process`; restore the check and rerun the module tests. The recording factory does not
+execute the command text, even while the check is deliberately absent.
+
 ## Terminal fixes from Paradev (item 148)
 
 Three fixes lifted from Paradev's terminal (`docs/paradev-parity.md`, "Terminals"; the files are in `CREDITS.md`), each with its

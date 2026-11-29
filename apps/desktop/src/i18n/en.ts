@@ -121,6 +121,7 @@ import { rt } from "./en/rt";
 import { run } from "./en/run";
 import { rw } from "./en/rw";
 import { sched } from "./en/sched";
+import { scripts } from "./en/scripts";
 import { sessions } from "./en/sessions";
 import { set } from "./en/set";
 import { setfind } from "./en/setfind";
@@ -290,6 +291,7 @@ export const en = {
   ...run,
   ...rw,
   ...sched,
+  ...scripts,
   ...sessions,
   ...set,
   ...setfind,
