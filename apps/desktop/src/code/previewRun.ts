@@ -123,6 +123,8 @@ export interface PreviewRun {
   label: string;
   /** Its address, once it printed one. */
   url: string | null;
+  /** A printed address, including one the app refused, prevents listener fallback even after its line leaves the tail. */
+  printedAddress: boolean;
   /** Its exit code, once it ended by itself (null: a signal ended it). */
   code: number | null;
   /** Why it could not start: the shell's word. */
@@ -133,7 +135,7 @@ export interface PreviewRun {
   since: number;
 }
 
-export const NOT_STARTED: PreviewRun = Object.freeze({ phase: "idle", id: null, label: "", url: null, code: null, why: null, lines: [], since: 0 }) as PreviewRun;
+export const NOT_STARTED: PreviewRun = Object.freeze({ phase: "idle", id: null, label: "", url: null, printedAddress: false, code: null, why: null, lines: [], since: 0 }) as PreviewRun;
 
 /** Whether something of it runs, or may: Start is not offered then. */
 export const isLive = (run: PreviewRun): boolean => run.phase === "starting" || run.phase === "running" || run.phase === "quiet" || run.phase === "stopping";
@@ -151,9 +153,11 @@ export const refusedRun = (run: PreviewRun, why: string): PreviewRun => ({ ...ru
  *  address of this computer among them (`findDevUrl`) is where it runs. Nothing is taken after it ended. */
 export function linesRun(run: PreviewRun, lines: readonly string[]): PreviewRun {
   if (!isLive(run) || lines.length === 0) return run;
-  const kept = [...run.lines, ...lines.map(withoutEscapes)].slice(-TAIL);
+  const plain = lines.map(withoutEscapes);
+  const kept = [...run.lines, ...plain].slice(-TAIL);
+  const printedAddress = run.printedAddress || plain.some(line => /\b[a-z][a-z0-9+.-]*:\/\/\S+/i.test(line));
   const found = run.url === null && (run.phase === "starting" || run.phase === "quiet") ? findDevUrl(lines) : null;
-  return found ? { ...run, lines: kept, url: found.url, phase: "running" } : { ...run, lines: kept };
+  return found ? { ...run, lines: kept, printedAddress, url: found.url, phase: "running" } : { ...run, lines: kept, printedAddress };
 }
 
 /** Stop was pressed. */

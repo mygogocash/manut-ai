@@ -1468,7 +1468,9 @@ lane's own folder, says where it runs, and Open hands that address to the person
   of secret it is through `previewEnv` too, so a shop ID is all zeros whatever its line wrote. Its other variables (`PORT`) are
   left to the project. Nothing else of the app's environment reaches it. The view names the secrets that run on samples; no
   value is ever on the page.
-- **Its states.** Starting, until it prints an address of this computer (`@manut/dev-url`) or for a minute. Running at that
+- **Its states.** Starting, until it prints an address of this computer (`@manut/dev-url`), its own listening port is discovered
+  while it has printed no address at all (item 155), or for a minute. A printed address the app refuses blocks listener fallback
+  for that run, even after its line leaves the output tail. Running at that
   address, with Open and Stop. After a minute with no address: that it runs but has printed no address the app can open, with
   its last lines and Stop (an address printed later still counts). Stopping, then Stopped. Ended by itself, with its exit code
   and its last six lines, each through the app's masker. Could not start, with why in words: not a lane's folder, a command or a
@@ -1507,7 +1509,7 @@ whose buttons are then Reload, Open in browser and Stop (`LanePreview.tsx`, `Pag
 line says what does not open in it. The frame goes the moment the run is no longer Running: Stop pressed, stopped, ended, its
 session closed.
 
-- **Which address.** Only the one its own lane's preview printed and runs at, as `@manut/dev-url` read it, and only when it passes
+- **Which address.** Only the one its own lane's preview printed and runs at, as `@manut/dev-url` read it, or a loopback address the shell derived from that preview's own listener when it printed none (item 155), and only when it passes
   the rule Open keeps in the shell (`loopbackUrl` on the page, `loopback_url` in preview.rs, one table for both:
   `code/__fixtures__/loopback.json`). Then only on `localhost`, the one host the CSP names; never the app page's own origin (in a
   debug build the dev server is the app's page to Tauri, so a frame there would be the app, with its origin); and never on Windows.
@@ -2547,6 +2549,45 @@ and `running_stop` in `lib.rs`; `Sessions::roots` and `ChatSessions::roots` give
 for a browser: `window.__manutMockRunning` seeds it and `window.__manutRunningCalls` records each stop),
 `RunningPanel.tsx`, `resources.ts` (the metric host, polling, decoder and words) and `running.css`. `e2e/running.spec.ts` walks it
 in a browser, with Kit's panel and its project picker; its metric stand-in is `window.__manutMockResources`.
+
+### The lane's ports (item 155)
+
+The Lanes band and the side menu's lane rows show quiet chips for the TCP listeners in each lane's own session trees.
+A chip names the port, with its optional project label, and selects the terminal or chat that started it. A preview's chip
+selects its lane. This opens a place only: it starts no process, sends no message and settles no ask. A source the page no
+longer knows is disabled. A port from another lane or a terminal outside the lane is never placed on that row.
+
+`lane_ports` takes no page argument. The shell chooses `roots_of`, keeps only real lane folders using Preview's existing
+`lane_folder` check, and walks each bounded session tree. It retains the root's original spawn-time identity, captures
+each descendant's program and start time, checks identities before and after reading `ports(pid)`, and refuses a root
+replaced during the walk. The readers remain libproc on macOS and /proc on Linux; no external scanner is run. Failed reads
+remove stale claims. There is one shared page feed for the band and menu, at What keeps running's 3-second cadence, only
+while a lane list or an open lane is shown and the window is visible. Closing the last reader clears the snapshot; nothing is saved.
+
+For a preview that printed no address, the shell derives `http://localhost:<port>/` from the lowest observed port of that
+preview's own tree. Its kind, shell session id and lane folder must match the current run before the pane uses it. The
+preview must still run, and its listener must remain in the latest reading. A chat or terminal with the same numeric id,
+another lane's preview, and a port mentioned only in output supply no frame address. A printed address still takes
+precedence. The sandbox, CSP, localhost-only host, own-origin refusal, Windows refusal and IPC rules above are unchanged.
+Discovery cannot infer HTTPS or distinguish two servers in the same preview tree, so the printed address is preferred.
+
+Labels use Paradev's MIT `ports.json` form in the lane's folder:
+
+```json
+{ "ports": [{ "port": 3000, "label": "Web" }] }
+```
+
+Only a regular file, never a file link, of at most 64 KiB is read, at most 256 entries. The shell sends only the port and
+masked label fields, drops unknown fields, refuses labels with invisible controls, and shortens labels after masking to 120 characters; the page validates
+Paradev's integer-port, non-empty-label and duplicate-port rules too and strips terminal escapes and invisible controls.
+A missing, invalid, unreadable or oversized file gives no labels. A label never adds a listener, a command or an address.
+A line such as `Local: http://...` in a lane's terminal or preview requests a new read immediately, with split banners
+joined in a small per-stream tail. Hints arriving during a read coalesce into one follow-up. They never supply ownership.
+
+Tests: `running.rs` records every pid whose ports were read, refuses reused identities, checks real TCP listeners and
+cross-lane frame refusal; `running/{ports,portHints,staticPorts,LanePorts,portSources}.test.*`, the lane/menu and preview
+tests cover the feed, labels, selection and existing frame rules. `e2e/lane-ports.spec.ts` covers both row locations and the
+silent preview with the sandbox intact; it is written for CI and was not run by this helper.
 
 ## Rewind to before a turn
 

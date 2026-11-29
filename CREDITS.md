@@ -221,6 +221,14 @@ Superset Inc.; the full MIT notice is in `apps/desktop/THIRD_PARTY_NOTICES.md`. 
 existing owned-session walk, with start-time checks and two-read CPU. The temporary upstream clone was inspected only;
 no upstream addon, package or script was installed or run.
 
+Item 155 (lane ports) lifts Paradev's `packages/port-scanner/src/static-ports.ts` into
+`apps/desktop/src/running/staticPorts.ts`, and the hint patterns and focused #3372 test cases from
+`packages/port-scanner/src/port-manager.ts` and `port-manager.test.ts` into `portHints.ts` and `portHints.test.ts`, all at
+[`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`](https://github.com/paradevai/paradev/tree/3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c/packages/port-scanner/src).
+MIT, Copyright (c) 2025-2026 Superset Inc.; the notice below covers these files too. The parser keeps Paradev's
+`{ "ports": [{ "port": 3000, "label": "Web" }] }` form and adds bounds, masking and validation tests. No dedicated parser
+test file was present upstream. GitHub's read-only contents API supplied the source; no upstream script was run or dependency added.
+
 Libraries added for one feature are named here too: `qrcode` 1.5.4 (MIT, soldair/node-qrcode), already the web app's,
 pinned in the desktop for the pairing code's QR image (`apps/desktop/src/remote/QrCode.tsx`, lifted from
 `apps/web/src/ops/QrCode.tsx`); only its `create` is used, which returns the modules and reaches no network; `objc2-speech`, `objc2-avf-audio` and `objc2-av-foundation`

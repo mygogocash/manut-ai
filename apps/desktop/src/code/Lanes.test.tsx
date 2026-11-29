@@ -677,3 +677,12 @@ describe("the Lanes band draws one mark a lane, and a lane not looked at as the 
     }
   });
 });
+
+it("shows quiet listener chips outside the lane-opening button", () => {
+  const r = { ...canvas()[0], ports: [{ port: 3000, label: "Web", target: "s1" }] };
+  expect(html([r])).toContain('data-testid="lane-port"');
+  expect(html([r])).toContain('data-port="3000"');
+  expect(html([r])).toContain("Web");
+  const chip = byId([r], "lane-port")[0];
+  expect(chip.type).toBe("button");
+});

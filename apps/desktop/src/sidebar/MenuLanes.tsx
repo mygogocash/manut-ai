@@ -13,6 +13,9 @@
 //
 // A row only opens its lane (Lanes.tsx `openLane`, as its row in the band does): it answers no ask, sends nothing and touches no
 // approval, and a lane that asks opens with its card in view.
+import { LanePorts, lanePorts } from "../running/LanePorts";
+import { useLanePorts } from "../running/ports";
+import { portSource } from "../running/portSources";
 import { Fragment } from "react";
 import { dragRef } from "../chat/box/threadContext";
 import { getCodeProject, useCodeProject } from "../code/codeProject";
@@ -81,6 +84,7 @@ function LaneMenuRow({ lane, open, onOpen, marks, now }: { lane: LaneGroup["lane
           </span>
         )}
       </button>
+      <LanePorts ports={row.ports} />
       <LaneMore row={row} mark={mark} className="rec-more" />
     </li>
   );
@@ -109,11 +113,13 @@ export function MenuLanesView({ groups, open, onOpen, marks, now = Date.now() }:
 
 /** The menu's lane groups from the stores, followed while the menu is drawn. `on`: the code mode is open; outside it nothing is
  *  read, as nothing is drawn. */
-export function useMenuLanes(on: boolean): { groups: LaneGroup[]; marks: RowMarks } {
+export function useMenuLanes(on: boolean, shown = true): { groups: LaneGroup[]; marks: RowMarks } {
   const stores = useLaneStores();
   const marks = useRowMarks();
   const picked = useCodeProject();
-  return { groups: on ? menuLanesFrom(stores, marks, picked, Date.now()) : [], marks };
+  const groups = on ? menuLanesFrom(stores, marks, picked, Date.now()) : [];
+  const ports = useLanePorts(shown && groups.length > 0);
+  return { groups: groups.map(g => ({ ...g, lanes: g.lanes.map(l => ({ ...l, row: { ...l.row, ports: lanePorts(ports, l.row.dir, portSource) } })) })), marks };
 }
 
 /** The same groups as they are now, for the previous and next lane keys (app/shortcuts.ts). */

@@ -325,6 +325,18 @@ describe("Preview", () => {
     expect(byId(failed, "lane-preview-open-failed")[0].props.children).toBe("The browser could not be opened.");
   });
 
+  it("keeps the same sandbox and loopback rule for a discovered silent preview", () => {
+    const silent = (detectedUrl: string | null) => preview({ preview: previewOf({ record: record({
+      run: run({ phase: "quiet", id: 3, url: null }), detectedUrl,
+    }) }) });
+    const p = silent("http://localhost:3000/");
+    expect(byId(p, "lane-preview-frame")[0].props).toMatchObject({
+      src: "http://localhost:3000/", sandbox: "allow-scripts allow-same-origin allow-forms", referrerPolicy: "no-referrer",
+    });
+    expect(byId(silent(null), "lane-preview-frame")).toHaveLength(0);
+    expect(byId(silent("https://another.example/"), "lane-preview-frame")).toHaveLength(0);
+  });
+
   it("makes the frame again at the same address on each Reload, and puts it under the preview's box, before the samples", () => {
     const at = (reloads: number) => {
       const p = preview({ preview: previewOf({ reloads, record: record({ run: run({ phase: "running", id: 3, url: "http://localhost:5173/" }) }) }) });
