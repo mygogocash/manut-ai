@@ -28,6 +28,38 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 | Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change, and (item 146) a review: unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections; from the chat's own events where the shell cannot read. Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; none of the run's output, which the lane never kept. Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/PaneDiff.tsx`, `code/paneReview.ts`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
 | The owner sees only the note; a developer gets the diff, the preview and the tests | Lacks: the Code page is the developer's view only | |
 
+## The Lanes Board (item 162)
+
+The Lanes band has List and Board, remembered on this Mac as `manut.lanes.view`. List starts as before. Board
+shows columns in the switcher’s order of what needs the person: Needs you, Not looked at, Working, Checked or
+Tests failed, In review, Merged, Removed. Empty columns say “No lanes here.” quietly. The columns scroll
+horizontally within the band when they do not fit.
+
+The first three columns and the latest-movement order come from `code/switcherCycle.ts` (`bucketLanes`, item
+167c). The remaining lanes split by the request the app has read: merged first, then open or draft in In review,
+then the other resting lanes in Checked or Tests failed. A resting lane without a confirmed test result keeps
+its actual mark, including Failed, Reverted, Not confirmed or Not run yet; the column never marks it Checked.
+An ask, an unseen result or a running turn takes precedence over a request’s state. Every session lane is shown
+once, including snoozed and archived lanes; job and helper lanes each stand in their own column, with a helper’s
+lead still named. List keeps its grouping and put-away line.
+
+Each card reuses the list’s row: its one `laneMarkOf` mark, title, branch, ports and quiet state line. Opening it
+calls the same `openLane` as Answer Kit and the switcher: only the selected session changes. A lane asking a
+question or permission opens with its card in view, unanswered. Arrows move focus between cards, skipping
+empty columns horizontally and keeping the nearest row; Enter opens. Nested controls keep their own keys.
+Cards cannot be dragged between columns, and no column has a write path for a lane’s state.
+
+Removed holds the existing kept-folder rows from `code/KeptLanes.tsx`. These have no session to open; Show
+folder, Start a lane from here and Remove keep their existing behavior, including the exact removal ask.
+Switching views neither starts a lane nor removes a folder.
+
+`code/laneBoard.test.tsx` checks every state and request bucket, priority, recency, empty columns, row contents,
+keys and opening with a stand-in store: both click and Enter permit only `ui.session`, retaining chats and
+both open asks by identity with no bridge call. A temporary automatic question answer makes both safety tests
+fail. `code/laneView.test.ts` checks persistence and unavailable storage. `e2e/lane-board.spec.ts` covers the
+view choice across reloads and opening an asking lane by mouse and keyboard; it is written for CI and was not
+run by this helper.
+
 ## StatesCode: lanes, test output and artifacts
 
 | State | Desktop | Where |

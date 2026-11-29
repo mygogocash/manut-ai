@@ -43,6 +43,20 @@ const html = (p: KitPanelProps) => renderToString(createElement(KitPanelView, p)
 
 afterEach(() => setLang("en"));
 
+it("places the existing kept folders inside Removed only in Board view, and passes the view switch through", () => {
+  const onLaneView = vi.fn();
+  const kept = createElement("div", { "data-testid": "kept-stand-in" }, "kit/old");
+  const p = props({ laneView: "board", onLaneView, onNewLane: vi.fn(), kept });
+  const out = html(p);
+  expect(out.match(/data-testid="kept-stand-in"/g)).toHaveLength(1);
+  expect(out.indexOf('data-testid="lane-column-removed"')).toBeLessThan(out.indexOf('data-testid="kept-stand-in"'));
+  (byId(p, "lane-view-list")[0].props.onClick as () => void)();
+  expect(onLaneView).toHaveBeenCalledWith("list");
+  const list = html({ ...p, laneView: "list" });
+  expect(list).not.toContain('data-testid="lane-board"');
+  expect(list.match(/data-testid="kept-stand-in"/g)).toHaveLength(1);
+});
+
 describe("how much Kit does alone", () => {
   it("draws the canvas's four stops with one pressed, its line, and that going live always asks", () => {
     const out = html(props());
