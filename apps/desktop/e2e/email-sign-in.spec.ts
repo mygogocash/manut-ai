@@ -238,6 +238,7 @@ test.describe("connected to an API that has signing in by email off", () => {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
         transformCallback: () => ++n,
         invoke: async (cmd: string, args: { url: string; body: string | null }) => {
+          if (cmd === "windows_bootstrap") return { label: "main", role: "main", target: null, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 };
           if (cmd === "api_request") {
             const path = new URL(args.url).pathname;
             w.__sent.push({ path, body: args.body ? JSON.parse(args.body) : null });

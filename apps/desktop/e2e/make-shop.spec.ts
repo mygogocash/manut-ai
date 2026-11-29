@@ -109,6 +109,7 @@ test.describe("connected to an API that has not opened sign-ups", () => {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
         transformCallback: () => ++n,
         invoke: async (cmd: string, args: { url: string; method: string; body: string | null; key?: string; text?: string }) => {
+          if (cmd === "windows_bootstrap") return { label: "main", role: "main", target: null, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 };
           if (cmd === "api_session_read") {
             return JSON.stringify({ v: 1, origin, tenant: "apple:dao", deviceId: "device-1", accessToken: "access-1",
               refreshToken: "refresh-1", accessExpiresAt: now + 3_600_000, signedInAt: now - 60_000 });

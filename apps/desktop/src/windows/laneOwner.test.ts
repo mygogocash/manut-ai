@@ -1,0 +1,463 @@
+// Main's side of one lane in a second window (item 163d): it publishes the lane, and carries out what the second window asks of
+// that lane through the paths the main window already uses. Run against the shell stand-in, with the real view client on the other
+// end, so a hint, a poll, a refusal and a lost command are the shell's own answers.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Delivery, WindowBridge } from "./bridge";
+import { bindLaneOwner, KEEP_RECEIPTS, POLL_MS, PUBLISH_MS, type LaneAccess } from "./laneOwner";
+import type { LanePresentation } from "./laneProjection";
+import { type Action, type Intent, type Receipt } from "./protocol";
+import type { ChatItem } from "../state/types";
+import { assignedTo, FakeShell, lane } from "./testkit";
+import { createViewClient } from "./viewClient";
+
+let n = 0;
+const say = (text: string, kind: "user" | "assistant" = "assistant"): ChatItem => ({ kind, id: `row-${++n}`, ts: n, text });
+
+type Call = { op: "draft" | "send" | "interrupt"; laneId: string; text?: string };
+/** The lane's side as the main window has it: what is read, what changes announce, and every effect with the lane it was for. */
+function setup(over: { sendResult?: () => Promise<boolean>; interruptResult?: boolean } = {}) {
+  const lanes: Record<string, LanePresentation> = {
+    "lane-1": { title: "Fix the totals", draft: "", shop: "shop-a", items: [say("hello", "user")] },
+    // the lane in view in the main window, which no action of the second window may reach
+    "lane-2": { title: "Other lane", draft: "", shop: "shop-a", items: [say("elsewhere", "user")] },
+  };
+  const calls: Call[] = [];
+  const wakers = new Set<() => void>();
+  let scope = "mock|shop-a";
+  const access: LaneAccess = {
+    scope: () => scope,
+    read: ({ laneId }) => lanes[laneId] ?? null,
+    subscribe: (wake) => {
+      wakers.add(wake);
+      return () => wakers.delete(wake);
+    },
+    draft: ({ laneId }, text) => void calls.push({ op: "draft", laneId, text }),
+    send: async ({ laneId }, text) => {
+      calls.push({ op: "send", laneId, text });
+      return over.sendResult ? over.sendResult() : true;
+    },
+    interrupt: async ({ laneId }) => {
+      calls.push({ op: "interrupt", laneId });
+      return over.interruptResult ?? true;
+    },
+  };
+  return {
+    lanes,
+    calls,
+    access,
+    watchers: wakers,
+    emit: () => wakers.forEach((w) => w()),
+    setScope: (s: string) => (scope = s),
+    /** The reducer replaces a lane's rows, never edits them. */
+    change: (id: string, patch: Partial<LanePresentation>) => (lanes[id] = { ...lanes[id], ...patch }),
+  };
+}
+
+let shell: FakeShell;
+beforeEach(() => {
+  vi.useFakeTimers();
+  (globalThis as { window?: unknown }).window = { addEventListener: () => {}, removeEventListener: () => {} };
+  shell = new FakeShell(assignedTo(lane("lane-1")));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  delete (globalThis as { window?: unknown }).window;
+});
+
+const flush = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+async function ownerFor(access: LaneAccess, bridge: WindowBridge = shell.bridgeFor("main")) {
+  const binding = await bindLaneOwner(shell.assigned, bridge, access);
+  await flush();
+  return binding;
+}
+async function viewOf() {
+  const client = createViewClient(shell.assigned, shell.bridgeFor("secondary"));
+  await client.connect();
+  await flush();
+  return client;
+}
+let op = 0;
+const intentFor = (client: ReturnType<typeof createViewClient>, action: Action): Intent => ({ kind: "intent", operationId: ++op, startDeadline: Date.now() + 5000, seen: client.getSnapshot().snapshot!.identity, action }) as Intent;
+async function ask(client: ReturnType<typeof createViewClient>, action: Action) {
+  const intent = intentFor(client, action);
+  const queued = await client.send(intent);
+  expect(queued.ok, JSON.stringify(queued)).toBe(true);
+  await flush();
+  return intent.operationId;
+}
+const finalOf = (id: number): Pick<Receipt, "state" | "reason"> | undefined => {
+  const r = shell.receiptOf(id);
+  return r && { state: r.state, reason: r.reason } as Pick<Receipt, "state" | "reason">;
+};
+const texts = (s: { view: { kind: string; items?: { kind: string; text?: string }[] } } | null) => (s?.view.items ?? []).map((i) => i.text);
+
+beforeEach(() => {
+  op = 0;
+});
+
+describe("publishing a lane", () => {
+  it("binds only a lane, and makes no window and no publish until it is bound", async () => {
+    const t = setup();
+    await expect(bindLaneOwner(assignedTo({ kind: "session-terminal", sessionId: "s" }), shell.bridgeFor("main"), t.access)).rejects.toThrow("lane_required");
+    expect(shell.published).toEqual([]);
+    expect(t.watchers.size).toBe(0);
+  });
+
+  it("publishes the lane as soon as it is bound, hints its secondary, and the view reads it", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    expect(shell.published).toHaveLength(1);
+    expect(shell.published[0].identity).toMatchObject({ sequence: 1, target: lane("lane-1") });
+    expect(shell.hints).toContain("secondary");
+    const client = await viewOf();
+    expect(client.getSnapshot()).toMatchObject({ ready: true });
+    expect(texts(client.getSnapshot().snapshot as never)).toEqual(["hello"]);
+    expect(client.getSnapshot().snapshot?.view).toMatchObject({ title: "Fix the totals" });
+  });
+
+  it("publishes only this lane: another lane's words and draft are nowhere in what the shell holds", async () => {
+    const t = setup();
+    t.change("lane-2", { draft: "private draft of the other lane", items: [say("the other lane's secret plan")] });
+    await ownerFor(t.access);
+    t.emit();
+    await flush(PUBLISH_MS);
+    const wire = JSON.stringify(shell.published);
+    expect(wire).not.toContain("secret plan");
+    expect(wire).not.toContain("private draft");
+    expect(wire).not.toContain("Other lane");
+  });
+
+  it("publishes a change after a short while, one publish for a burst of changes, and none for a change that shows nothing new", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    for (let i = 0; i < 20; i++) {
+      t.change("lane-1", { items: [...t.lanes["lane-1"].items, say(`row ${i}`)] });
+      t.emit();
+    }
+    await flush(PUBLISH_MS - 1);
+    expect(shell.published).toHaveLength(1);
+    await flush(1);
+    expect(shell.published).toHaveLength(2);
+    expect(shell.published[1].identity.sequence).toBe(2);
+    expect((shell.published[1].view as unknown as { items: unknown[] }).items).toHaveLength(21);
+    // the same rows in a new array, or a new lane object, publish nothing
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items] });
+    t.emit();
+    await flush(PUBLISH_MS);
+    t.change("lane-1", {});
+    t.emit();
+    await flush(PUBLISH_MS);
+    expect(shell.published).toHaveLength(2);
+  });
+
+  it("publishes a change nobody announced on the timer, and the view catches up even when no hint is ever heard", async () => {
+    shell.dropHints = true;
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, say("quiet change")] });
+    await flush(POLL_MS);
+    expect(shell.published).toHaveLength(2);
+    await flush(POLL_MS);
+    expect(texts(client.getSnapshot().snapshot as never)).toEqual(["hello", "quiet change"]);
+  });
+
+  it("reads a lane's words once, however often it is woken with the rows it already has", async () => {
+    const t = setup();
+    let reads = 0;
+    const counted = { kind: "assistant", id: "counted", ts: 1, get text() { reads++; return "counted words"; } } as ChatItem;
+    t.change("lane-1", { items: [counted] });
+    await ownerFor(t.access);
+    expect(reads).toBe(1);
+    for (let i = 0; i < 5; i++) {
+      t.emit();
+      await flush(POLL_MS);
+    }
+    // a new object with the same row in a new array is not read again either: the row is kept by what it is
+    t.change("lane-1", { items: [counted] });
+    t.emit();
+    await flush(POLL_MS);
+    expect(reads).toBe(1);
+  });
+
+  it("stops publishing, and answering, when the runtime or shop it was bound under changes", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    t.setScope("mock|shop-b");
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, say("under the other shop")] });
+    await flush(POLL_MS);
+    expect(shell.published).toHaveLength(1);
+    await client.send(intentFor(client, { kind: "send", text: "should not go" }));
+    await flush(POLL_MS * 3);
+    expect(t.calls).toEqual([]);
+  });
+
+  it("goes quiet when the lane is gone, rather than publishing another one", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    delete t.lanes["lane-1"];
+    await flush(POLL_MS);
+    expect(shell.published).toHaveLength(1);
+  });
+
+  it("publishes by the timer alone when its hint listener could not be installed", async () => {
+    const t = setup();
+    const main = shell.bridgeFor("main");
+    await ownerFor(t.access, { ...main, listen: async () => Promise.reject(new Error("no event permission")) });
+    expect(shell.published).toHaveLength(1);
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, say("by the timer")] });
+    await flush(POLL_MS);
+    expect(shell.published).toHaveLength(2);
+  });
+
+  it("retries a publish the shell did not take, and a refused projection never reaches it", async () => {
+    const t = setup();
+    shell.failNext.set("publish", 2);
+    await ownerFor(t.access);
+    expect(shell.published).toHaveLength(0);
+    await flush(POLL_MS);
+    await flush(POLL_MS);
+    expect(shell.published).toHaveLength(1);
+    // an ask over the cap is refused by the projection: nothing is published and nothing is cut
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, { kind: "approval", id: "big", ts: 1, request_id: "r", title: "t", command: "x".repeat(40_000), choices: ["once"] }] });
+    t.emit();
+    await flush(POLL_MS * 2);
+    expect(shell.published).toHaveLength(1);
+  });
+
+  it("is quiet once stopped: no publish, no drain, no listener and no timer left", async () => {
+    const t = setup();
+    const drain = vi.spyOn(shell.bridgeFor("main"), "drain");
+    const binding = await ownerFor(t.access);
+    binding.stop();
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, say("after stop")] });
+    t.emit();
+    await flush(POLL_MS * 3);
+    expect(shell.published).toHaveLength(1);
+    expect(t.watchers.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(drain).not.toHaveBeenCalled();
+    await binding.resync();
+  });
+});
+
+describe("carrying out what the second window asks of the lane", () => {
+  it("sends once, through the lane's own send, with the lane named, and answers accepted", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    const id = await ask(client, { kind: "send", text: "ship it" });
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "ship it" }]);
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    // a stale replay of the same id is answered from the shell's record and never runs again
+    await client.send(intentFor(client, { kind: "send", text: "ship it" }));
+    await flush(POLL_MS * 2);
+    expect(t.calls.filter((c) => c.op === "send")).toHaveLength(2);
+  });
+
+  it("writes a draft and interrupts, each on the lane it names, and refuses to stop what is not running", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    expect(finalOf(await ask(client, { kind: "draft", text: "half a thought" }))).toEqual({ state: "accepted", reason: "completed" });
+    expect(finalOf(await ask(client, { kind: "interrupt" }))).toEqual({ state: "accepted", reason: "completed" });
+    expect(t.calls).toEqual([
+      { op: "draft", laneId: "lane-1", text: "half a thought" },
+      { op: "interrupt", laneId: "lane-1" },
+    ]);
+    const none = setup({ interruptResult: false });
+    const other = new FakeShell(assignedTo(lane("lane-1")));
+    shell = other;
+    await ownerFor(none.access);
+    const view = await viewOf();
+    expect(finalOf(await ask(view, { kind: "interrupt" }))).toEqual({ state: "refused", reason: "not_available" });
+  });
+
+  it("never reaches another lane, whichever is in view in the main window", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    for (const action of [{ kind: "send", text: "a" }, { kind: "draft", text: "b" }, { kind: "interrupt" }] as Action[]) await ask(client, action);
+    expect(t.calls).toHaveLength(3);
+    expect(t.calls.every((c) => c.laneId === "lane-1")).toBe(true);
+  });
+
+  it.each([
+    ["an answer to an approval", { kind: "approval-response", itemId: "i", requestId: "r", renderReceipt: "t", presentationVersion: 1, choiceId: "yes" }],
+    ["an answer to a question", { kind: "clarification-response", itemId: "i", requestId: "r", renderReceipt: "t", presentationVersion: 1, choiceId: "a", text: "b" }],
+    ["a pane read", { kind: "pane-read", pane: "diff", resourceId: "x", offset: 0 }],
+    ["a file edit", { kind: "file-edit", bufferId: "b", bufferVersion: 1, offset: 0, totalBytes: 1, text: "x" }],
+    ["a file save", { kind: "file-save", bufferId: "b", bufferVersion: 1, conflict: "overwrite" }],
+    ["a file reload", { kind: "file-reload", bufferId: "b", bufferVersion: 1 }],
+    ["a preview reload", { kind: "preview-reload", resourceId: "p" }],
+    ["a focus", { kind: "focus" }],
+    ["a return", { kind: "return" }],
+  ] as [string, Action][])("refuses %s with no effect, since no path for it exists yet", async (_name, action) => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    expect(finalOf(await ask(client, action))).toEqual({ state: "refused", reason: "not_available" });
+    expect(t.calls).toEqual([]);
+  });
+
+  it("refuses with no effect what the shell should never hand it: another sender, another lane, another body, another operation", async () => {
+    const hostile: Record<string, (d: Delivery) => Delivery> = {
+      "another sender": (d) => ({ ...d, sender: "main" as never }),
+      "another lane": (d) => ({ ...d, target: lane("lane-2") }),
+      "an intent with a field it does not know": (d) => ({ ...d, intent: { ...d.intent, by: "owner" } as never }),
+      "a receipt for another operation": (d) => ({ ...d, receipt: { ...d.receipt, operationId: d.receipt.operationId + 50 } }),
+      "a receipt that is not a started one": (d) => ({ ...d, receipt: { ...d.receipt, state: "accepted", reason: "completed" } as Receipt }),
+    };
+    for (const [name, tamper] of Object.entries(hostile)) {
+      shell = new FakeShell(assignedTo(lane("lane-1")));
+      const t = setup();
+      const inner = shell.bridgeFor("main");
+      await ownerFor(t.access, { ...inner, drain: async () => { const r = await inner.drain(); return r.ok && r.value ? { ok: true, value: tamper(r.value) } : r; } });
+      const client = await viewOf();
+      const id = await ask(client, { kind: "send", text: `from ${name}` });
+      expect(t.calls, name).toEqual([]);
+      expect(finalOf(id), name).toMatchObject({ state: "refused" });
+    }
+  });
+
+  it("refuses an intent whose start deadline passed while it waited, and one that was queued under another scope", async () => {
+    let t = setup();
+    let inner = shell.bridgeFor("main");
+    await ownerFor(t.access, { ...inner, drain: async () => { const r = await inner.drain(); vi.setSystemTime(Date.now() + 60_000); return r; } });
+    let client = await viewOf();
+    let id = await ask(client, { kind: "send", text: "too late" });
+    expect(t.calls).toEqual([]);
+    expect(finalOf(id)).toEqual({ state: "refused", reason: "expired" });
+
+    shell = new FakeShell(assignedTo(lane("lane-1")));
+    t = setup();
+    inner = shell.bridgeFor("main");
+    await ownerFor(t.access, { ...inner, drain: async () => { const r = await inner.drain(); t.setScope("mock|shop-b"); return r; } });
+    client = await viewOf();
+    id = await ask(client, { kind: "send", text: "wrong shop now" });
+    expect(t.calls).toEqual([]);
+    expect(finalOf(id)).toEqual({ state: "refused", reason: "stale_scope" });
+  });
+
+  it("judges a request against what main last published, which is what the person saw, not against changes not yet published", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    // the lane moves on in main, and the request that was made on the view the person had is taken before the new words go out
+    shell.dropHints = true;
+    const intent = intentFor(client, { kind: "send", text: "on the view I saw" });
+    await client.send(intent);
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, say("newer")] });
+    await flush(POLL_MS);
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "on the view I saw" }]);
+    expect(finalOf(intent.operationId)).toEqual({ state: "accepted", reason: "completed" });
+    // and the newer words went out after it
+    expect(shell.published.at(-1)?.identity.sequence).toBe(2);
+  });
+
+  it("refuses with no effect a request for a view the person could not have yet", async () => {
+    const t = setup();
+    const inner = shell.bridgeFor("main");
+    await ownerFor(t.access, { ...inner, drain: async () => { const r = await inner.drain(); return r.ok && r.value ? { ok: true, value: { ...r.value, intent: { ...r.value.intent, seen: { ...r.value.intent.seen, sequence: r.value.intent.seen.sequence + 1 } } as Intent } } : r; } });
+    const client = await viewOf();
+    const id = await ask(client, { kind: "send", text: "from the future" });
+    expect(t.calls).toEqual([]);
+    expect(finalOf(id)).toEqual({ state: "refused", reason: "sequence_gap" });
+  });
+
+  it("refuses with no effect a request on a view older than the one main holds", async () => {
+    const t = setup();
+    const inner = shell.bridgeFor("main");
+    await ownerFor(t.access, { ...inner, drain: async () => { const r = await inner.drain(); return r.ok && r.value ? { ok: true, value: { ...r.value, intent: { ...r.value.intent, seen: { ...r.value.intent.seen, sequence: r.value.intent.seen.sequence - 1 } } as Intent } } : r; } });
+    // two snapshots are out, so a request on the first is on an older view
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, say("second view")] });
+    await flush(POLL_MS);
+    expect(shell.published).toHaveLength(2);
+    const client = await viewOf();
+    const id = await ask(client, { kind: "send", text: "from the past" });
+    expect(t.calls).toEqual([]);
+    expect(finalOf(id)).toEqual({ state: "refused", reason: "stale_sequence" });
+  });
+
+  it("tells the shell a refusal when reading the lane throws before the effect, so its one active slot is not held for good", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    const read = t.access.read;
+    let failNextRead = true;
+    t.access.read = (target) => {
+      if (failNextRead) {
+        failNextRead = false;
+        throw new Error("the lane could not be read");
+      }
+      return read(target);
+    };
+    const first = await ask(client, { kind: "send", text: "never read" });
+    expect(t.calls).toEqual([]);
+    expect(finalOf(first)).toEqual({ state: "refused", reason: "not_available" });
+    // and the next request is taken: the slot was released
+    const second = await ask(client, { kind: "send", text: "after it" });
+    expect(finalOf(second)).toEqual({ state: "accepted", reason: "completed" });
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "after it" }]);
+  });
+
+  it("holds an outcome it cannot know, tells the shell once, runs nothing again, and starts nothing else", async () => {
+    for (const how of ["false", "throws"]) {
+      shell = new FakeShell(assignedTo(lane("lane-1")));
+      const t = setup({ sendResult: async () => { if (how === "throws") throw new Error("ipc died mid-send"); return false; } });
+      const inner = shell.bridgeFor("main");
+      const complete = vi.fn(inner.complete);
+      await ownerFor(t.access, { ...inner, complete });
+      const client = await viewOf();
+      const first = await ask(client, { kind: "send", text: "maybe sent" });
+      expect(finalOf(first), how).toEqual({ state: "unknown", reason: "outcome_unknown" });
+      // minutes of passes later: still one send, one telling, and a second request waits behind it
+      const second = await ask(client, { kind: "send", text: "behind it" });
+      await flush(POLL_MS * 30);
+      expect(t.calls, how).toEqual([{ op: "send", laneId: "lane-1", text: "maybe sent" }]);
+      expect(complete, how).toHaveBeenCalledTimes(1);
+      expect(finalOf(second), how).toBeUndefined();
+    }
+  });
+
+  it("treats a draft that throws as unknown too, since it may have been written", async () => {
+    const t = setup();
+    t.access.draft = () => { throw new Error("storage full"); };
+    await ownerFor(t.access);
+    const client = await viewOf();
+    expect(finalOf(await ask(client, { kind: "draft", text: "x" }))).toEqual({ state: "unknown", reason: "outcome_unknown" });
+  });
+
+  it("tells the shell again when its answer was lost, as a receipt only and never as another effect", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    shell.failNext.set("complete", 2);
+    const id = await ask(client, { kind: "send", text: "once" });
+    expect(finalOf(id)).toBeUndefined();
+    await flush(POLL_MS * 3);
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "once" }]);
+  });
+
+  it("keeps a few finished receipts for the view and releases the older ones to the shell, retrying a release that failed", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    shell.failNext.set("forget", 1);
+    for (let i = 0; i < KEEP_RECEIPTS + 2; i++) await ask(client, { kind: "draft", text: `d${i}` });
+    await flush(POLL_MS);
+    expect(shell.forgotten).toEqual([1, 2]);
+    expect(t.calls).toHaveLength(KEEP_RECEIPTS + 2);
+  });
+
+  it("carries on with the next request after a finished one", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    await ask(client, { kind: "send", text: "one" });
+    await ask(client, { kind: "send", text: "two" });
+    expect(t.calls.map((c) => c.text)).toEqual(["one", "two"]);
+  });
+});
