@@ -33,6 +33,7 @@ import { worktreeSettings } from "../lib/worktrees";
 import { MenuIcon } from "../sidebar/menuIcons";
 import { setLevel, updateKitProjects, useKitProject } from "./project";
 import { projectName } from "./kitAsks";
+import { useCodePreferences } from "./codeVisitState";
 
 /** The box's own key: its unsent text is kept as any chat's is (app/drafts.ts), so it outlasts a visit to another page. */
 export const NEXT_BOX = "agent:next-step";
@@ -326,7 +327,8 @@ export function NextStep({ root }: { root: string }) {
   const folder = chosen ?? (root || draftFolder(ss.recent, ss.home));
   const [picked, setPicked] = useState<AgentId | null>(null);
   const offered = nextAgents(ss.agents, ss.recent);
-  const agent = nextAgent(offered, picked, ss.recent, ss.agents);
+  const preferred = useCodePreferences();
+  const agent = nextAgent(offered, picked ?? preferred.agent, ss.recent, ss.agents);
   const project = useKitProject(folder);
   const branch = useBranch(folder);
   // the box is made again when a suggestion fills it, since it reads its draft as it mounts

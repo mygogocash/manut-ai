@@ -144,6 +144,11 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
       ...under("term.history", ["term.keepHistory", "term.keepHistoryHint"], ["term.undoClose", "term.undoCloseHint"]),
     ],
   },
+  code: {
+    label: "codevisit.settings",
+    words: ["codevisit.project", "codevisit.projectHint", "codevisit.agent", "codevisit.agentHint", "kit.dial", "codevisit.dialHint", "kit.live"],
+    rows: () => [],
+  },
   providers: {
     label: "set.providers",
     // the agents, the person's own agents and the accounts are lists, not rows: they are found by what the page says of them
