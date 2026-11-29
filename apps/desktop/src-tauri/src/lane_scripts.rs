@@ -569,8 +569,9 @@ mod tests {
     fn every_file_and_command_bound_from_a_table() {
         let list = |n| json!({"setup": vec!["true"; n]}).to_string().into_bytes();
         let command = |n| json!({"run": ["界".repeat(n)]}).to_string().into_bytes();
+        // The literal 64 KiB, not FILE_MAX: a bound that moved with the constant would test nothing.
         let mut exact = b"{}".to_vec();
-        exact.resize(FILE_MAX as usize, b' ');
+        exact.resize(64 * 1024, b' ');
         let mut over = exact.clone();
         over.push(b' ');
         let cases = [
@@ -639,7 +640,7 @@ mod tests {
             put(&project, name, &json!({"setup": [name]}).to_string());
             assert_eq!(config(&project).1.unwrap().setup, vec![name]);
         }
-        for bytes in [b"{".to_vec(), vec![b' '; FILE_MAX as usize + 1], vec![0xff]] {
+        for bytes in [b"{".to_vec(), vec![b' '; 64 * 1024 + 1], vec![0xff]] {
             fs::write(project.join(".manut/lane.json"), bytes).unwrap();
             let (source, c) = config(&project);
             assert_eq!(source.as_deref(), Some(".manut/lane.json"));
@@ -741,6 +742,9 @@ mod tests {
             "cursor-agent --force",
             "agy --dangerouslySkipPermissions",
             "clau\\de --dangerously-skip-permissions",
+            // a short option Providers refuses is refused too, not only the long ones
+            "gemini -y",
+            "cursor-agent -f",
         ] {
             put(
                 &project,
@@ -759,8 +763,10 @@ mod tests {
             "claude --model=opus",
             "echo pi",
             "printf claude --dangerously-skip-permissions",
+            // an option of the next command is that command's, not the agent's
+            "claude --model=opus && git push --force",
         ] {
-            assert!(agent_refusal(command).is_none());
+            assert!(agent_refusal(command).is_none(), "{command}");
         }
         fs::remove_dir_all(home).unwrap();
     }

@@ -61,7 +61,18 @@ describe("the exact-list card before any shell start", () => {
     globals.__manutMockLaneScripts![ROOT].setup = { ...list(), refused: "pi" };
     const run = requestLaneScripts(LANE, "setup"); await settle();
     expect(view()).toContain("pi would start without its asks"); expect(view()).not.toContain('data-testid="lane-script-allow"');
-    answerScriptCard(scriptCards()[0].id, false); await run; expect(starts()).toHaveLength(0);
+    // a yes that reached it anyway (no button is drawn, but the answer is a plain call) settles nothing: the card still waits
+    answerScriptCard(scriptCards()[0].id, true); await settle();
+    expect(scriptCards()[0].phase).toBe("waiting"); expect(starts()).toHaveLength(0);
+    answerScriptCard(scriptCards()[0].id, false); await run; expect(starts()).toHaveLength(0); expect(scriptCards()).toHaveLength(0);
+  });
+
+  it("a lane closed while the shell was still being asked is never asked about", async () => {
+    const run = requestLaneScripts(LANE, "setup");
+    withdrawLaneSetup(LANE);
+    await settle();
+    expect(scriptCards()).toHaveLength(0);
+    expect(await run).toBeNull(); expect(starts()).toHaveLength(0);
   });
 
   it("a closed lane withdraws its waiting setup and starts nothing", async () => {
@@ -88,6 +99,13 @@ describe("the exact-list card before any shell start", () => {
     await requestLaneScripts(LANE, "setup"); await requestLaneScripts(LANE, "teardown"); await requestLaneScripts(LANE, "setup");
     expect(scriptCards().filter((c) => c.phase === "unreadable")).toHaveLength(2);
     expect(starts()).toHaveLength(1);
+  });
+
+  it("the stand-in shell refuses an agent's list at Allow and at Start, as the shell does", async () => {
+    globals.__manutMockLaneScripts![ROOT].setup = { ...list("pi"), refused: "pi" };
+    await expect(host.allow(LANE, "setup", "pi")).rejects.toThrow("agent:pi");
+    await expect(host.execute(LANE, "setup", "pi", () => {})).rejects.toThrow("agent:pi");
+    expect(starts()).toHaveLength(0);
   });
 
   it("the stand-in shell itself refuses a start without an exact allowance", async () => {

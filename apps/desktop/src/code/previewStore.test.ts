@@ -135,6 +135,16 @@ describe("a project's Run list uses the preview's Start and its exact-list card"
     expect(scriptCards()).toHaveLength(0);
   });
 
+  it("an unreadable lane-commands file starts neither the Run list nor the package's own script", async () => {
+    const laneScripts = { source: ".manut/lane.json", worktree: DIR, unreadable: true, setup: null, teardown: null, run: null };
+    host.project = { packageJson: PACKAGE, files: [], envExample: null, laneScripts };
+    host.startScripts = async () => { throw new Error("nothing may start"); };
+    await readPreview(KEY, DIR);
+    expect(previewRecord(KEY).plan).toEqual({ none: "lane_scripts" });
+    await startPreview(KEY, DIR, []);
+    expect(host.ops()).not.toContain("start"); expect(host.ops()).not.toContain("scripts");
+  });
+
   it("a list already allowed starts at once with no card of its own, since the preview showed its commands whole", async () => {
     custom();
     await getScriptHost().allow(DIR, "run", "run-one");
