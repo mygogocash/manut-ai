@@ -343,6 +343,8 @@ export function sessionMode(agents: AgentInfo[] | null | undefined, rec: Pick<Se
 export type SessionStatus = "draft" | "starting" | "running" | "exited" | "failed";
 
 export interface SessionRec {
+  /** A terminal run's hook observation, in memory only. A new process starts without it. */
+  terminalState?: import("./terminalState").TerminalState;
   /** The explicit starting point stays on this draft until its own worktree is made. */
   laneSource?: LaneSource;
   id: string;

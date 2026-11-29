@@ -321,6 +321,8 @@ export type MockGlobals = MockTurnGlobals & {
   __manutImportLooks?: number;
   /** e2e: the conversation each mock pty's Codex holds open (pty id -> UUID), as a real Codex once its rollout exists */
   __manutMockCodexOwn?: Record<number, string>;
+  /** A stand-in lifecycle record for each mock PTY. No real agent or settings file is used. */
+  __manutMockTerminalState?: Record<number, import("./terminalState").TerminalState>;
   /** e2e: the Dock / taskbar count manut last set */
   __manutBadge?: number;
   /** e2e: the mock's copy of manut's custom-agents file (`agents` of `~/.manut/custom-agents.json`, as written) */
@@ -1379,6 +1381,9 @@ export class MockHost implements SessionHost, BuddyHost {
     const s = this.live.get(id);
     if (!s || s.agent !== "codex") return null;
     return this.g.__manutMockCodexOwn?.[id] ?? null;
+  }
+  async terminalState(id: number) {
+    return this.live.get(id)?.agent === "claude" ? this.g.__manutMockTerminalState?.[id] ?? null : null;
   }
   async badge(count: number) {
     this.g.__manutBadge = count;

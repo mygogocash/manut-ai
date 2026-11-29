@@ -332,6 +332,8 @@ export interface SessionHost extends HistoryHost {
   /** The conversation the Codex in the foreground of terminal session `id` (its pty) holds open: the UUID of the
    *  rollout that process keeps open in its Codex home, or null while it holds none (rule 11; only the id comes back). */
   codexConversation?(id: number): Promise<string | null>;
+  /** Only state and time for this PTY's terminal run, never the hook's input. */
+  terminalState?(id: number): Promise<import("./terminalState").TerminalState | null>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
   badge(count: number): Promise<void>;
   /** Keep the computer awake while agents work (src/lib/power.ts): a busy or idle edge. `now`: the setting went off,
