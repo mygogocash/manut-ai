@@ -82,6 +82,7 @@ export const set: Record<keyof typeof en, string> = {
   "set.workflows": "ワークフロー",
   "set.updatesChannel": "チャンネル",
   "set.updatesChannelNote": "安定版は私たちが公開している正式版です。ナイトリーは、変更があった夜ごとに作られる開発中のビルドで、不具合が出ることがあります。この Mac にだけ保存されます。",
+  "set.updatesStableNote": "ナイトリービルドは github.com/mygogocash/manut-ai/releases の最新の nightly-<date> リリースからダウンロードできます。",
   "set.channelStable": "安定版",
   "set.channelNightly": "ナイトリー",
 };
