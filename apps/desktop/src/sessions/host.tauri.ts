@@ -257,6 +257,10 @@ export class TauriHost implements SessionHost, BuddyHost {
     if (!made) throw new Error("no_folder");
     return made;
   }
+  async laneBranches(cwd: string) {
+    const { invoke } = await this.core();
+    return invoke<import("../code/laneBranch").ProjectBranch[]>("lane_branches", { cwd });
+  }
   async laneHelperWorktree(lead: string, job: string) {
     const { invoke } = await this.core();
     const made = readMade(await invoke<unknown>("lane_helper_worktree", { lead, job }));

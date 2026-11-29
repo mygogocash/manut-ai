@@ -15,7 +15,7 @@ import type { DiskLevel, DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
 import { type GitView } from "../code/moved";
 import { MOCK_MOVED, MOCK_MOVED_ROOT } from "../code/mockMoved";
-import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved } from "../code/laneBranch";
+import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type LaneSource, type ProjectBranch } from "../code/laneBranch";
 import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
 import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
@@ -120,6 +120,7 @@ export interface MockCall {
    *  lane.clean: the folders a session still held */
   root?: string;
   remote?: boolean;
+  source?: LaneSource;
   sparse?: string[];
   held?: string[];
   /** main.moved: the paths whose two diffs were asked for */
@@ -174,6 +175,7 @@ const FLOOD_MESSAGE = `${"build output ".repeat(5).slice(0, 62)}\r\n`.repeat(102
 
 /** What Settings › Worktrees asks of a new lane: where its folder is made ("" is the default) and whether it starts from the remote. */
 export interface LaneStart {
+  source?: LaneSource;
   root: string;
   remote: boolean;
   sparse?: string[];
@@ -232,6 +234,7 @@ export type MockGlobals = MockTurnGlobals & {
   __manutMockImport?: Partial<Record<ImportApp, ImportProfile[]>>;
   /** e2e: the branch of each folder (none = not a repository) */
   __manutBranches?: Record<string, string>;
+  __manutProjectBranches?: Record<string, ProjectBranch[]>;
   /** e2e: the names of branches that exist already, so a lane's branch of that name is made with a number after it */
   __manutMockTaken?: string[];
   /** e2e: the lanes' working folders the mock shell made (its records), as `lane_list` lists them */
@@ -937,10 +940,16 @@ export class MockHost implements SessionHost, BuddyHost {
    *  `__manutMockTaken` the names that exist already, and `__manutLanes` the folders made, as the shell's records. */
   async laneWorktree(cwd: string, names: string[], start?: LaneStart): Promise<LaneMade> {
     const folders = (this.g.__manutBranches ??= { "/home/you/code/manut": "feat/session-controls" });
-    const base = folders[cwd];
-    if (!base) throw new Error("not_a_repository");
+    const source = start?.source;
+    const selected = source?.kind === "branch" ? source.branch : source?.kind === "pull" ? `manut/${source.source === "github" ? "pr" : "mr"}-${source.number}` : undefined;
+    const current = folders[cwd];
+    if (!current) throw new Error("not_a_repository");
     const taken = (this.g.__manutMockTaken ??= []);
-    const branch = names.find((n) => !taken.includes(n));
+    // As lane_source.rs does (item 147): a chosen branch no folder holds is the lane's own branch, and the lane is made from the
+    // developer's, as ever; one a folder holds gets a branch of the usual name, made from it.
+    const busy = !!selected && Object.values(folders).includes(selected);
+    const base = busy ? selected : current;
+    const branch = selected && !busy ? selected : names.find((n) => !taken.includes(n));
     if (!branch) throw new Error("taken");
     const lanes = (this.g.__manutLanes ??= []);
     const project = (cwd.split("/").filter(Boolean).pop() ?? "project").replace(/[^A-Za-z0-9._-]+/g, "-");
@@ -951,11 +960,14 @@ export class MockHost implements SessionHost, BuddyHost {
     taken.push(branch);
     folders[worktree] = branch;
     lanes.unshift({ worktree, dir: worktree, branch, base, project: cwd, made: Math.floor(Date.now() / 1000) });
-    this.log({ op: "lane.worktree", cwd, branch, base, path: worktree, ...(start ? { root: start.root, remote: start.remote, ...(start.sparse?.length ? { sparse: [...start.sparse] } : {}) } : {}) });
+    this.log({ op: "lane.worktree", cwd, branch, base, path: worktree, ...(start ? { root: start.root, remote: start.remote, source, ...(start.sparse?.length ? { sparse: [...start.sparse] } : {}) } : {}) });
     // e2e: `__manutRemoteFrom` names the remote branch a folder's base has; without one a lane asked to start from the remote
     // says the folder has no remote
     const remoteFrom = start?.remote ? (this.g.__manutRemoteFrom?.[cwd] ?? "") : "";
-    return { ...(start?.sparse?.length && this.g.__manutSparseError?.[cwd] ? { sparse_error: this.g.__manutSparseError[cwd] } : {}), branch, base, dir: worktree, worktree, left: this.g.__manutLeft?.[cwd] ?? 0, from: remoteFrom, local: start?.remote && !remoteFrom ? "no_remote" : "", config: this.g.__manutConfig?.[cwd] ?? 0, stayed: this.g.__manutStayed?.[cwd] ?? 0 };
+    return { ...(start?.sparse?.length && this.g.__manutSparseError?.[cwd] ? { sparse_error: this.g.__manutSparseError[cwd] } : {}), branch, base, dir: worktree, worktree, left: this.g.__manutLeft?.[cwd] ?? 0, from: remoteFrom, local: busy ? "branch_taken" : start?.remote && !remoteFrom ? "no_remote" : "", config: this.g.__manutConfig?.[cwd] ?? 0, stayed: this.g.__manutStayed?.[cwd] ?? 0 };
+  }
+  async laneBranches(cwd: string): Promise<ProjectBranch[]> {
+    return this.g.__manutProjectBranches?.[cwd] ?? [...new Set([this.g.__manutBranches?.[cwd], ...(this.g.__manutMockTaken ?? [])].filter((b): b is string => !!b))].map((branch) => ({ branch, remote: "" }));
   }
   /** As the shell lands a helper lane's work (src-tauri/src/lane_land.rs): e2e sets `__manutMockLanded[helper]` to the answer, else
    *  it landed one file; `__manutMockLandRefused` rejects the next landing with that code. */

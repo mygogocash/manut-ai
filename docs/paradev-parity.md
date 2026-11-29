@@ -78,8 +78,8 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | --- | --- | --- |
 | A worktree and a branch for each task, several at once | has (lanes under `~/.manut/lanes`, `apps/desktop/src-tauri/src/lane.rs`) | |
 | Where worktrees go, and the branch prefix | has (Settings › Worktrees, item 73) | |
-| A new workspace from a new branch, an existing branch or a pull request | part: a lane starts from the developer's branch, or from the remote's latest of it (Start from the remote); never from another branch or a request | 147 |
-| Restore a deleted workspace on its branch | no: a removed lane's branch stays, but nothing makes a lane from it again | 147 |
+| A new workspace from a new branch, an existing branch or a pull request | has (item 147): a lane starts from the developer's branch, from the remote's latest of it (Start from the remote), from any local or remote branch the project already holds (New lane › From a branch: the lane checks the branch out itself, or gets a new branch made from it while another folder holds it) or from a listed request's head (Start lane on this request in Tasks › Pull requests, fetched as `manut/pr-<n>` or `manut/mr-<n>`); each opens an unsent chat draft in the agent's Ask mode (`apps/desktop/src-tauri/src/lane_source.rs`, `lane.rs` `make_with`) | |
+| Restore a deleted workspace on its branch | has (item 147): a removed lane's branch stays and is listed in From a branch, and Make again on a kept folder's row starts a lane on its branch (a new branch made from it while the old folder still holds it) | |
 | The branch and title named from the prompt by a model, the branch renamed while unpushed | part: the branch is named from the first message's words with no model and is never renamed; a chat's title by Claude Code (item 96, off by default) | not planned |
 | Reuse an earlier prompt from a history | part: Up and Down recall a chat's earlier prompts, and Drafts keep five (item 95); no history across chats | |
 | A session with no project, in a scratch folder with git | part: New project makes a folder in the home folder with git (item 100b); a coding chat always has a folder | |
@@ -155,7 +155,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | Review threads and comments: read, reply, resolve | no | 151, 158 |
 | Fix checks with an agent, Address comments with an agent | no | 151 |
 | Comment on a request's lines straight to an agent, making a workspace when it has none | no | 151, 147 |
-| Start a workspace from a request | no | 147 |
+| Start a workspace from a request | has (item 147): Start lane on this request, in the request's detail in Tasks › Pull requests, for GitHub and GitLab and for a fork's request too | |
 | Merge with a method | has (item 75: one ask with its method and exact message) | |
 | Stacked requests, Merge stack and Restack | no | 159 |
 | A merge queue | no | 159 |

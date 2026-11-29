@@ -150,6 +150,9 @@ pub struct Start {
     /// repository's, as item 86 decided.
     #[serde(default)]
     pub unattended: bool,
+    /// An explicit branch or listed request takes precedence over Start from the remote.
+    #[serde(default)]
+    pub source: Option<crate::lane_source::Source>,
 }
 
 /// The app's record of one worktree it made, `<lanes>/<project>/<words>.json`, beside the folder it names.
@@ -763,16 +766,20 @@ impl Git {
     /// commit alone (item 102f): that commit holds its lead's uncommitted work, which is never on the lead's branch, so a
     /// helper lane nobody committed in reads as no commits of its own.
     pub(crate) fn ahead(&self, at: &Path, rec: &Record) -> Option<u32> {
-        if !valid_name(&rec.branch) {
+        if !crate::lane_source::branch_name(&rec.branch) {
             return None;
         }
-        let froms: &[&str] = if rec.helper.is_some() { &[rec.at.as_str()] } else { &[rec.base.as_str(), rec.at.as_str()] };
-        for &from in froms {
-            if !safe_rev(from) {
-                continue;
-            }
-            let range = format!("{from}..{}", rec.branch);
-            if let Some(n) = self.line(at, &["rev-list", "--count", &range]).and_then(|l| l.parse().ok()) {
+        let mut froms = Vec::new();
+        if rec.helper.is_none() && crate::lane_source::branch_name(&rec.base) {
+            froms.push(format!("refs/heads/{}", rec.base));
+        }
+        if rec.at.len() >= 40 && rec.at.bytes().all(|b| b.is_ascii_hexdigit()) {
+            froms.push(rec.at.clone());
+        }
+        for from in froms {
+            // A valid branch such as @ must name its branch, never git's revision shorthand or a same-named tag.
+            let range = format!("{from}..refs/heads/{}", rec.branch);
+            if let Some(n) = self.line(at, &["rev-list", "--count", &range, "--"]).and_then(|l| l.parse().ok()) {
                 return Some(n);
             }
         }
@@ -831,7 +838,7 @@ impl Git {
     /// How many commits on `branch` are on no remote branch (the ones a clean-up keeps a folder for), or None when git could
     /// not say. With no remote at all that is every commit of the branch.
     pub(crate) fn unpushed(&self, at: &Path, branch: &str) -> Option<u32> {
-        if !valid_name(branch) {
+        if !crate::lane_source::branch_name(branch) {
             return None;
         }
         let r = format!("refs/heads/{branch}");
@@ -966,7 +973,7 @@ fn read_record(path: &Path) -> Option<Record> {
     fs::File::open(path).ok()?.take(RECORD_BYTES).read_to_string(&mut text).ok()?;
     let r: Record = serde_json::from_str(&text).ok()?;
     let own = path.with_extension("");
-    (r.v == 1 && valid_name(&r.branch) && worktree_ok(Path::new(&r.worktree), &own) && Path::new(&r.repo).is_absolute()).then_some(r)
+    (((r.v == 1 && valid_name(&r.branch)) || (r.v == 2 && crate::lane_source::branch_name(&r.branch))) && worktree_ok(Path::new(&r.worktree), &own) && Path::new(&r.repo).is_absolute()).then_some(r)
 }
 
 /// Every record of a folder the app made, with its path: `<lanes>/<project>/<words>.json`, two names below the lanes'
@@ -1077,7 +1084,7 @@ fn real_of(p: &Path) -> PathBuf {
 
 /// The most time a fetch of the base branch may take before the lane starts from the local branch instead. A lane is made while
 /// the person waits for their first message to be answered, so the wait is short, and the chat itself is open the whole time.
-const FETCH_LIMIT: Duration = Duration::from_secs(10);
+pub(crate) const FETCH_LIMIT: Duration = Duration::from_secs(10);
 
 /// The environment of a command that reaches the network, so none can wait for a person who is not there: git asks no password
 /// on a terminal or through a helper program, the credential manager shows no window, and ssh asks no passphrase (unless the
@@ -1215,7 +1222,7 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         return Err("not_committed".into());
     }
     let repo = git.common_dir(cwd).ok_or("not_a_repository")?;
-    let base = git_branch::branch(cwd);
+    let mut base = git_branch::branch(cwd);
     if base.is_empty() {
         return Err("not_a_repository".into());
     }
@@ -1224,7 +1231,11 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
     let place = if start.root.is_empty() { lanes.clone() } else { check_lanes_root(home, &start.root)? };
     // the commit the lane starts from: the remote's latest of the base branch when that was asked for and it works (the fetch
     // takes no lock, so it is done before the turn below and never holds up another lane being made or removed)
-    let (at, from, local) = if start.remote {
+    let chosen = start.source.as_ref().map(|s| crate::lane_source::resolve(&git, cwd, s)).transpose()?;
+    let (at, from, mut local) = if let Some(chosen) = &chosen {
+        base = chosen.branch.clone();
+        (chosen.at.clone(), String::new(), String::new())
+    } else if start.remote {
         match remote_start(&git, cwd, &base, &prefix, &at) {
             Ok((remote_at, name)) => (remote_at, name, String::new()),
             Err(why) => (at, String::new(), why),
@@ -1232,19 +1243,38 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
     } else {
         (at, String::new(), String::new())
     };
+    if !prefix.is_empty() && git.line(cwd, &["cat-file", "-t", &format!("{at}:{prefix}")]).as_deref() != Some("tree") {
+        return Err("not_committed".into());
+    }
 
     let _turn = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let reuse = if let Some(chosen) = &chosen {
+        let busy = crate::lane_source::checked_out(&git, cwd, &chosen.branch)?;
+        if busy {
+            local = "branch_taken".into();
+        }
+        !busy
+    } else {
+        false
+    };
+    if reuse {
+        // Review and removal count against the developer's branch, never the reused branch against itself.
+        base = git_branch::branch(cwd);
+    }
     let exists = git.taken(cwd, prefix_name)?;
     let record_parent = lanes.join(project_word(&top));
     let parent = place.join(project_word(&top));
     for d in [home.join(".manut"), lanes.clone(), record_parent.clone(), place.clone(), parent.clone()] {
         own_dir(&d)?;
     }
-    for name in names.iter().filter(|n| !exists.contains(&n.to_lowercase())) {
-        let words = &name[prefix_name.len()..];
+    let selected = chosen.as_ref().map(|c| vec![c.branch.clone()]).unwrap_or_default();
+    let candidates = if reuse { &selected } else { names };
+    for name in candidates.iter().filter(|n| reuse || !exists.contains(&n.to_lowercase())) {
+        // Folder names remain the app's plain words even when the selected branch contains slashes or Unicode.
+        let words = if reuse { &names[0][prefix_name.len()..] } else { &name[prefix_name.len()..] };
         // the first folder name nothing has on disk, its record written first ([`claim`])
         let Some((wt, rec_path)) = claim(&parent, &record_parent, words, |_, wt_s| Record {
-            v: 1,
+            v: if chosen.is_some() { 2 } else { 1 },
             worktree: wt_s,
             repo: repo.to_string_lossy().into_owned(),
             project: cwd.to_string_lossy().into_owned(),
@@ -1260,7 +1290,13 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         let wt_s = wt.to_string_lossy().into_owned();
         // Sparse folders are set before the first checkout. With nobody there the folder starts empty too (item 118),
         // so its config can be read from inside it before git writes a file through a filter.
-        let mut add = vec!["worktree", "add", "--no-track", "-b", name, &wt_s, &at];
+        let tracking = chosen.as_ref().and_then(|c| c.tracking.as_deref());
+        let new_branch = !reuse || tracking.is_some();
+        let mut add = if reuse && tracking.is_none() {
+            vec!["worktree", "add", "--", &wt_s, name]
+        } else {
+            vec!["worktree", "add", if reuse { "--track" } else { "--no-track" }, "-b", name, "--", &wt_s, if reuse { tracking.unwrap() } else { &at }]
+        };
         if start.unattended || !start.sparse.is_empty() {
             add.insert(2, "--no-checkout");
         }
@@ -1280,7 +1316,7 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
             if start.unattended || !start.sparse.is_empty() {
                 if let Err(e) = check_out_lane(&git, &wt, start).map(|error| sparse_error = error) {
                     // the folder, its branch and its record were made a moment ago and hold nothing of anyone's
-                    if undo_make(&git, cwd, &wt, name, &at) {
+                    if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before) {
                         let _ = fs::remove_file(&rec_path);
                     }
                     return Err(e);
@@ -1302,13 +1338,13 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         // appeared in the way is not git's to have made, but git had made the branch by then: that one goes again, while it is
         // still at the commit this try used and was not there before. Whatever else has that name is someone else's
         if err.contains("already exists") {
-            if !branch_before {
+            if new_branch && !branch_before {
                 take_back_branch(&git, cwd, name, &at);
             }
             let _ = fs::remove_file(&rec_path);
             continue;
         }
-        if undo_make(&git, cwd, &wt, name, &at) {
+        if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before) {
             let _ = fs::remove_file(&rec_path);
         }
         return Err(err);
@@ -1359,7 +1395,7 @@ fn check_out_lane(git: &Git, wt: &Path, start: &Start) -> Result<String, String>
 /// Takes back a lane's folder that git could not finish making: the folder, when git made one, and the branch, while it is
 /// still where it was made and on no folder. Both are the app's own, made a moment ago with nothing of anyone's in them.
 /// True when nothing of it is left, so its record can go too.
-fn undo_make(git: &Git, cwd: &Path, wt: &Path, name: &str, at: &str) -> bool {
+fn undo_make(git: &Git, cwd: &Path, wt: &Path, name: &str, at: &str, created: bool) -> bool {
     let wt_s = wt.to_string_lossy().into_owned();
     if fs::symlink_metadata(wt).is_ok() {
         let listed = git.common_dir(cwd).and_then(|r| git.worktrees(&r)).is_some_and(|l| l.contains(&real(wt)));
@@ -1374,7 +1410,9 @@ fn undo_make(git: &Git, cwd: &Path, wt: &Path, name: &str, at: &str) -> bool {
             return false;
         }
     }
-    take_back_branch(git, cwd, name, at);
+    if created {
+        take_back_branch(git, cwd, name, at);
+    }
     true
 }
 
@@ -1384,7 +1422,7 @@ fn undo_make(git: &Git, cwd: &Path, wt: &Path, name: &str, at: &str) -> bool {
 pub(crate) fn take_back_branch(git: &Git, cwd: &Path, name: &str, at: &str) {
     let ref_name = format!("refs/heads/{name}");
     if git.line(cwd, &["rev-parse", "--verify", "--quiet", &ref_name]).as_deref() == Some(at) {
-        let _ = git.run(cwd, &["branch", "-D", name]);
+        let _ = git.run(cwd, &["branch", "-D", "--", name]);
     }
 }
 
@@ -1482,7 +1520,7 @@ pub fn remove(home: &Path, worktree: &str, ask: &RemoveAsk) -> Result<Removed, S
     }
     let mut out = Removed { removed: true, ..Removed::default() };
     if ask.branch {
-        match git.run(&repo, &["branch", "-D", &rec.branch]) {
+        match git.run(&repo, &["branch", "-D", "--", &rec.branch]) {
             Ok(r) if r.code == Some(0) => out.deleted = true,
             Ok(r) => out.error = Some(tasks::error_line(&r.err)),
             Err(e) => out.error = Some(e),

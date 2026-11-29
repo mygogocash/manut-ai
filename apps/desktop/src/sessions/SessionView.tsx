@@ -8,6 +8,7 @@
 // can split with up to three others on any side (SplitView: ⌘D / ⌘⇧D in its terminal, or a TERMINALS row dragged onto it).
 import { pickLaneFile } from "../code/fileStore";
 import { useLimitOffer, WaitingRow } from "../chat/box/LaterRows";
+import { sourceName } from "../code/laneBranch";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getStore, asksIn, useStore, type Chat, type OutFile } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
@@ -549,7 +550,7 @@ function SessionApproval({ rec }: { rec: SessionRec }) {
 function DraftPane({ rec }: { rec: SessionRec }) {
   const ss = useSessions();
   const accounts = useAccounts();
-  const way = draftOpen(rec.agent, ss.agents, ss.opens);
+  const way = rec.laneSource ? "chat" : draftOpen(rec.agent, ss.agents, ss.opens);
   const mode = sessionMode(ss.agents, { agent: rec.agent, open: way });
   const terminal = mode === "terminal";
   // until the look-up answers, the agent counts as there (a flash of "not found" would be wrong more often)
@@ -586,6 +587,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
               : t(terminal ? "sessions.firstStart" : "sessions.firstSend", { agent: label, folder })}
         </div>
         {/* a chat draft is a lane once its first message goes: what opens there, each with its key (item 167g) */}
+        {rec.laneSource && <p className="day" data-testid="draft-source">{tr("lane.from.draft", { branch: sourceName(rec.laneSource) })}</p>}
         {mode === "chat" && ready && <LaneOpens />}
       </div>
       <OwnApprovals agent={rec.agent} />
@@ -605,7 +607,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
         tools={
           <>
             <AgentFixed agent={rec.agent} />
-            <OpenPick rec={rec} way={way} />
+            {!rec.laneSource && <OpenPick rec={rec} way={way} />}
           </>
         }
         action={

@@ -39,4 +39,5 @@ export const prs: Record<keyof typeof en, string> = {
   "prs.openChat": "打开聊天「{title}」",
   "prs.forkNoName": "这个拉取请求来自另一个仓库。请在 {host} 上合并。",
   "prs.otherTip": "审查和合并在 {host} 上进行：应用只列出它。",
+  "prs.startLane": "Start lane on this request",
 };
