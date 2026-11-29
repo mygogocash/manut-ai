@@ -59,7 +59,7 @@ export class MockScriptHost implements ScriptHost {
     this.allowed.set(this.key(worktree, kind), hash);
     (this.g.__manutScriptCalls ??= []).push({ op: "allow", worktree, kind, hash });
   }
-  async execute(worktree: string, kind: ScriptKind, hash: string, onData: (text: string) => void) {
+  async execute(worktree: string, kind: ScriptKind, hash: string, onData: (text: string) => void): Promise<ScriptResult> {
     if (!(await this.checked(worktree, kind, hash)).allowed) throw new Error("not_allowed");
     (this.g.__manutScriptCalls ??= []).push({ op: "start", worktree, kind, hash });
     onData("Finished.\n");

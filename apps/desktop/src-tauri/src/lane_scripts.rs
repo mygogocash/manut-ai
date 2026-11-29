@@ -525,6 +525,22 @@ pub(crate) fn before_remove(home: &Path, worktree: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What Run starts and with what environment: only the list the person allowed, read again now, so the page's own text of it
+/// is never what runs.
+pub(crate) fn preview(
+    home: &Path,
+    dir: &Path,
+    digest: &str,
+) -> Result<(Vec<OsString>, Vec<(String, String)>), String> {
+    let (_, rec) = lane::records(home)
+        .into_iter()
+        .find(|(_, r)| Path::new(&r.worktree).join(&r.prefix) == dir)
+        .ok_or("not_a_lane")?;
+    let list = checked(home, &rec.worktree, "run", digest, true)?;
+    let (project, cwd, _) = context(home, &rec.worktree)?;
+    Ok((argv(&list.commands), variables(&project, &cwd, &rec.branch)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -932,7 +948,7 @@ mod tests {
         );
         assert!(!Path::new(&made.dir).join("preview-start").exists());
         allow(&home, &made.worktree, "run", &digest).unwrap();
-        let id = previews
+        previews
             .start_scripts(&home, Path::new(&made.dir), &digest, &[], |_| {})
             .unwrap();
         let until = std::time::Instant::now() + Duration::from_secs(3);
@@ -945,22 +961,8 @@ mod tests {
             fs::read_to_string(Path::new(&made.dir).join("preview-start")).unwrap(),
             made.dir
         );
-        previews.stop(id);
-        previews.stop_all();
+        // `close_all` waits until the group has ended or been killed, so no `sleep` outlives the test.
+        previews.close_all();
         fs::remove_dir_all(home).unwrap();
     }
-}
-
-pub(crate) fn preview(
-    home: &Path,
-    dir: &Path,
-    digest: &str,
-) -> Result<(Vec<OsString>, Vec<(String, String)>), String> {
-    let (_, rec) = lane::records(home)
-        .into_iter()
-        .find(|(_, r)| Path::new(&r.worktree).join(&r.prefix) == dir)
-        .ok_or("not_a_lane")?;
-    let list = checked(home, &rec.worktree, "run", digest, true)?;
-    let (project, cwd, _) = context(home, &rec.worktree)?;
-    Ok((argv(&list.commands), variables(&project, &cwd, &rec.branch)))
 }
