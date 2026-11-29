@@ -99,7 +99,8 @@ test("new, rename, move and an untracked file's Delete question", async ({ page 
   await expect(page.getByTestId("lane-files-list")).not.toContainText("new.txt");
   await page.getByTestId("lane-file-new").click();
   await page.getByTestId("lane-file-target").fill("notes.txt"); await ask.getByTestId("lane-file-confirm").click();
-  await expect(page.getByTestId("lane-file-text")).toBeVisible();
+  // a new file is empty, so its text block has no height: present, not "visible"
+  await expect(page.getByTestId("lane-file-text")).toBeAttached();
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   await page.getByTestId("lane-file-target").fill("renamed.txt"); await ask.getByTestId("lane-file-confirm").click();
   await expect(page.getByTestId("lane-files-list")).toContainText("renamed.txt");

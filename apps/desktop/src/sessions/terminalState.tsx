@@ -21,7 +21,8 @@ export interface TerminalMark {
 export function terminalMark(rec: Pick<SessionRec, "status" | "terminalState">, unseen?: Unseen): TerminalMark | null {
   if (!rec.terminalState || (rec.status !== "running" && rec.status !== "starting")) return null;
   const { state } = rec.terminalState;
-  if (state === "done") return { status: "done", tone: "", words: "ss.at.done", pulses: false, notLooked: unseen === "end" };
+  // "Done", a status word as Working and Needs you are, not ss.at.done, which reads inside a sentence
+  if (state === "done") return { status: "done", tone: "", words: "ss.done", pulses: false, notLooked: unseen === "end" };
   return { ...laneMarkOf(state), status: state };
 }
 
