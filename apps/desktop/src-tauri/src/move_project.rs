@@ -915,9 +915,13 @@ fn inside(real_path: &Path, home: &Path) -> bool {
 }
 
 /// Where the project may be made: a folder that does not exist yet, one level below a folder that does, inside the real home
-/// folder, in no repository and not in the app's own folder. Err is a short code: `bad_path`, `outside_home`, `link`,
+/// folder (written as an absolute path, or from `~/`), in no repository and not in the app's own folder. Err is a short code: `bad_path`, `outside_home`, `link`,
 /// `not_a_folder`, `exists`, `no_parent`, `in_repository`.
 pub fn check_folder(home: &Path, folder: &str) -> Result<PathBuf, String> {
+    // The client cannot know this machine's home folder, so it writes the folder from `~/`, and this machine reads that as its own
+    // user's. Only `~/` and a name after it: `~`, `~name` and a `~` anywhere else are no home, and `..` is refused below.
+    let expanded = folder.strip_prefix("~/").map(|rest| home.join(rest).to_string_lossy().into_owned());
+    let folder = expanded.as_deref().unwrap_or(folder);
     let (path, existed) = match crate::new_project::check(home, folder) {
         // Anything already there, empty or not, a folder or a file, is a folder this move would replace into.
         Err(e) if e == "not_empty" || e == "not_a_folder" => return Err("exists".into()),
@@ -1600,6 +1604,11 @@ mod tests {
             assert_eq!(check_folder(&h, folder.to_str().unwrap()).err().as_deref(), Some(want), "{}", folder.display());
         }
         assert!(!other.join("shop").exists() && !h.join("a").exists() && !h.join("outside").exists());
+        // written from `~/`, a folder is read as under this user's home, and nothing else starts with a tilde
+        assert_eq!(check_folder(&h, "~/work/fresh"), Ok(h.join("work/fresh")));
+        for (bad, why) in [("~", "bad_path"), ("~/", "outside_home"), ("~bob/x", "bad_path"), ("~/../x", "bad_path"), ("~/work/empty", "exists"), ("~/nowhere/x", "no_parent"), ("work/~/x", "bad_path")] {
+            assert_eq!(check_folder(&h, bad).err().as_deref(), Some(why), "{bad}");
+        }
         assert_eq!(tree_of(&h.join("work")), work_before, "what was there is there, and nothing was added");
         assert_eq!(fs::read_to_string(h.join("work/full/mine.txt")).unwrap(), "mine");
         // the same staging still moves to a folder that is new

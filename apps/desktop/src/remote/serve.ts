@@ -75,11 +75,11 @@ export type RequestName = (typeof REQUESTS)[number];
 export const MANAGE_REQUESTS = ["update", "report", "pair_code", "pair_allow", "set_level"] as const;
 /** The fields each step of a move may carry, besides `t` and `id`. A name or step outside this table, and a field outside its step's
  *  set, refuses the request whole. The passkey's words are `[name, payload]` over the first fields of `open`, in this order. */
-const MOVE_FIELDS: Record<string, Record<string, readonly string[]>> = {
-  move_list: { "": ["project", "branches"] },
-  move_out: { open: ["step", "project", "branches", "digest", "passkey"], read: ["step", "move", "part", "index", "offset"], end: ["step", "move"] },
-  move_in: { open: ["step", "digest", "folder", "passkey"], plan: ["step", "move", "plan", "bundle"], write: ["step", "move", "part", "index", "offset", "data"], finish: ["step", "move"], end: ["step", "move"] },
-};
+const MOVE_FIELDS: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> = new Map([
+  ["move_list", new Map([["", ["project", "branches"]]])],
+  ["move_out", new Map([["open", ["step", "project", "branches", "digest", "passkey"]], ["read", ["step", "move", "part", "index", "offset"]], ["end", ["step", "move"]]])],
+  ["move_in", new Map([["open", ["step", "digest", "folder", "passkey"]], ["plan", ["step", "move", "plan", "bundle"]], ["write", ["step", "move", "part", "index", "offset", "data"]], ["finish", ["step", "move"]], ["end", ["step", "move"]]])],
+]);
 
 /** Why a request was refused. `stays_on_mac` and `unknown_request` name a request the phone may never make; `level`
  *  one its level does not cover; the rest say why this one was not done; and every `DecisionChallenges.verify` refusal
@@ -400,7 +400,8 @@ export class Server {
     const moves = this.#deps.moves;
     if (!moves) return refuse("not_offered");
     const step = name === "move_list" ? "" : request.step;
-    const fields = typeof step === "string" ? MOVE_FIELDS[name]?.[step] : undefined;
+    // Maps, not objects: a step is a word the client chose, and `constructor` or `__proto__` must be no step at all.
+    const fields = typeof step === "string" ? MOVE_FIELDS.get(name)?.get(step) : undefined;
     if (!fields || Object.keys(request).some((key) => key !== "t" && key !== "id" && !fields.includes(key))) return refuse("malformed");
     // Every field the step names is there and has its shape, but the passkey (read by the one that checks it) and `move_list`'s
     // optional branches. What a field means is judged by moves.ts and the shell; this only says what it is.

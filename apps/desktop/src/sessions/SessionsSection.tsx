@@ -47,7 +47,9 @@ import { pickTitle } from "./titles";
 import { useTitleModel } from "../lib/titleModel";
 import { wantsTitle } from "./titleWords";
 import { onOpenNewSessionMenu, useShells, type NewMenuStart } from "./newMenu";
-import { openNewMachineThread } from "../machines/chat";
+import { openMoveProject, openNewMachineThread } from "../machines/chat";
+import { moveTargets } from "../machines/moveRun";
+import { localMoves } from "../remote/localMoves";
 import { useMachines } from "../machines/client";
 import { chipTarget, MachineChip } from "../machines/MachineChip";
 import { threadMachines } from "../machines/view";
@@ -1224,11 +1226,15 @@ function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: nu
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [onDismiss]);
+  // Move to another machine (item 108i): only where this Mac can read its own project and a paired machine gives it Work.
+  const machines = useMachines();
+  const canMove = !!localMoves() && moveTargets(machines).length > 0;
   const items: [string, string, () => void, IconName][] = [
     ["term-folder-new", t("term.here"), () => void getSessions().startTerminal(SHELL, cwd), "square-plus"],
     ["term-folder-others", t("term.collapseOthers"), () => setFolderPrefs(collapseOthers(getFolderPrefs(), all, cwd)), "chevrons-down-up"],
     ["term-folder-reveal", revealWord(), () => void getHost().reveal(cwd).catch(() => undefined), "folder"],
     ["term-folder-add", t("term.newFolder"), () => void addTermFolder(), "folder-plus"],
+    ...(canMove ? ([["term-folder-move", t("move.menu"), () => openMoveProject({ folder: cwd }), "laptop"]] as [string, string, () => void, IconName][]) : []),
     ...(added ? ([["term-folder-remove", t("term.folderRemove"), () => (setFolderGone(cwd, false), setFolderPrefs(removeFolder(getFolderPrefs(), cwd))), "minus"]] as [string, string, () => void, IconName][]) : []),
   ];
   return (

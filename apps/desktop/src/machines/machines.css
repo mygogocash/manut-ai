@@ -493,3 +493,22 @@
 }
 
 .mc-terminal-screen { height: 340px; min-width: 0; margin-block: 12px; overflow: hidden; }
+
+/* Move to another machine (item 108i): the list the sheet shows before anything moves. It reuses the New thread sheet's frame. */
+.mcn legend {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.mv-branch {
+  display: block;
+  font-size: 13px;
+}
+.mv-list,
+.mcn .mcs-note ul,
+.mcn .help ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

@@ -77,6 +77,7 @@ import { memory } from "./zh/memory";
 import { mention } from "./zh/mention";
 import { menu } from "./zh/menu";
 import { mode } from "./zh/mode";
+import { move } from "./zh/move";
 import { mp } from "./zh/mp";
 import { nav } from "./zh/nav";
 import { needs } from "./zh/needs";
@@ -249,6 +250,7 @@ export const zh: Record<Key, string> = {
   ...mention,
   ...menu,
   ...mode,
+  ...move,
   ...mp,
   ...nav,
   ...needs,
