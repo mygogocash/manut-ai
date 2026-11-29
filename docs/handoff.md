@@ -472,6 +472,9 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    At about 22:05 the owner said "move from codex to here": building moved to Claude (Sonnet) helpers from the lead's
    session, at most three (`docs/decisions/2026-11-29-execution-off-claude.md`). 108f merged at 22:55 (CI 46279401135, then
    a docs-only re-merge). Building: 163d (finishing) and 108i (moving a project).
+   163d merged at 23:20 (CI 46281372396). Every Playwright spec whose stubbed shell answers `invoke` must now answer
+   `windows_bootstrap` too, or the page does not start. Building: 108i. Next: 163e (an ask's one window and single-flight
+   settlement), when a helper slot frees.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
