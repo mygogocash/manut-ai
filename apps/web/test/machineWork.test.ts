@@ -1,0 +1,204 @@
+// The browser drives the real machine handlers with in-process channels and a stand-in WebAuthn authenticator.
+import { DecisionChallenges, fromBase64Url, verifyPasskeyRegistration, toBase64Url, type Grant } from "@manut/remote-channel";
+import { expect, it, vi } from "vitest";
+import { Server } from "../../desktop/src/remote/serve";
+import { FakeChats } from "../../desktop/src/remote/testkit/chats";
+import { MacRemote, CLEAR_MS, LIST_MS, type MacBackend } from "../src/app/mac/remote";
+import type { MacLink, Message } from "../src/app/mac/session";
+import { indexedDbVault } from "../src/app/mac/vault";
+import { ManualClock, StandInPasskeys, RP, settle, importSharedSecret } from "./macKit";
+import { recordingIndexedDb } from "./recordingVault";
+import { PasskeyCancelled } from "../src/app/mac/passkeys";
+
+const DEVICE = "0B6A2C1E-4D5F-4A6B-8C7D-9E0F1A2B3C4D";
+const OTHER = "E621E1F8-C36C-495A-93FC-0C247A3E6E5F";
+const START = { project: "p", agent: "claude", title: "Check", message: "private-first-message", model: "model", effort: "high" };
+const WORK: Grant = { level: "work", terminal: false, manage: false };
+async function setup(initial: Grant = WORK, first: (m: Message) => Message = (m) => m) {
+  const clock = new ManualClock(), passkeys = new StandInPasskeys(), storage = recordingIndexedDb(), vault = indexedDbVault(storage.factory);
+  const challenge = new Uint8Array(32).fill(3);
+  const made = await passkeys.create({ rpId: RP.id, challenge, userId: DEVICE });
+  const registration = await verifyPasskeyRegistration({ credentialId: fromBase64Url(toBase64Url(made.credentialId)), clientDataJSON: fromBase64Url(toBase64Url(made.clientDataJSON)), authenticatorData: fromBase64Url(toBase64Url(made.authenticatorData)) }, { challenge, rp: RP });
+  if (!registration.ok) throw new Error(registration.refused);
+  let grant = initial, paired = true, session = 0;
+  const sent: Message[] = [], writes = storage.writes, links: MacLink[] = [];
+  const mac = { hostId: "M".repeat(43), deviceId: DEVICE, doorToken: new Uint8Array(32), k: await importSharedSecret(new Uint8Array(32)), credentialId: passkeys.credentialId, rpId: RP.id, pairedAt: clock.now };
+  await vault.save(mac); writes.length = 0;
+  const chats = new FakeChats();
+  chats.chats.push({ ...chats.chats[1]!, key: "agent:one" });
+  const work = { status: vi.fn(async () => ({ name: "Mini", memory: null, atOnce: 2, working: 1, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [{ id: "claude", name: "Claude Code", ready: true }] })),
+    projects: vi.fn(async () => [{ id: "p", name: "Shop", identity: null }]), start: vi.fn(async (_request: unknown, _may: unknown) => ({ ok: true as const, chat: "agent:one" })), send: vi.fn(async () => null),
+    picture: vi.fn(async (p: { offset: number }) => ({ mime: "image/png", data: toBase64Url(new Uint8Array(Math.min(32768, 40000 - p.offset)).fill(1)), total: 40000, offset: p.offset })) };
+  const revoke = vi.fn(async (id: string) => { if (id === DEVICE) paired = false; });
+  const server = new Server({ chats, actions: chats.actions, phones: { has: () => paired, grant: () => grant, passkey: () => registration.passkey, seen: async () => {} }, work, revoke,
+    now: () => clock.now, rp: RP, challenges: new DecisionChallenges(), push: () => {} });
+  let mutate: (m: Message) => Message = first;
+  const backend: MacBackend = { vault, passkeys, timers: clock, now: () => clock.now, relay: async () => "on", pair: async () => ({ ok: false, why: "bad_link" }),
+    connect: async () => {
+      const id = String(++session); let seq = 0;
+      const link: MacLink = { onEvent: null, onEnd: null, request: async (m) => { sent.push(m); const result = (await server.handle(DEVICE, new TextEncoder().encode(JSON.stringify({ ...m, id: ++seq })), id))[0] ?? null; return result ? mutate(result) : null; }, close: () => { server.endSession(DEVICE, id); } };
+      links.push(link); return { ok: true, link };
+    } };
+  const remote = new MacRemote(backend);
+  await remote.start(); await settle();
+  return { remote, work, revoke, server, passkeys, clock, sent, writes, vault, links, backend, grant: (g: Grant) => { grant = g; }, mutate: (m: typeof mutate) => { mutate = m; } };
+}
+it("binds the browser's first Work request to its exact fields, verifies its passkey on the real server, and renews grace only for Work", async () => {
+  const s = await setup();
+  expect((await s.remote.startThread(START))?.t).toBe("done");
+  expect(s.work.start).toHaveBeenCalledOnce(); expect(s.passkeys.signed).toHaveLength(1);
+  expect(s.work.start.mock.calls[0]?.[0]).toEqual(START);
+  expect((await s.remote.startThread(START))?.t).toBe("done");
+  expect(s.passkeys.signed).toHaveLength(1);
+  s.clock.advance(CLEAR_MS); await settle();
+  expect((await s.remote.startThread(START))?.t).toBe("done");
+  expect(s.passkeys.signed).toHaveLength(2);
+  s.remote.setOnline(false); s.remote.setOnline(true); await settle();
+  expect((await s.remote.startThread(START))?.t).toBe("done");
+  expect(s.passkeys.signed).toHaveLength(3);
+  expect(s.writes).toEqual([]);
+  s.remote.dispose();
+});
+it.each(["watch", "answer", "work"] as const)("offers and sends only the actions permitted by %s", async (level) => {
+  const s = await setup({ ...WORK, level });
+  expect(s.remote.may("allow")).toBe(level !== "watch");
+  expect(s.remote.may("reply", { no: true })).toBe(true);
+  expect(s.remote.may("picture")).toBe(true);
+  expect(s.remote.may("start")).toBe(level === "work");
+  expect(s.remote.may("term_open")).toBe(false); expect(s.remote.may("update")).toBe(false);
+  await s.remote.startThread(START);
+  expect(s.work.start).toHaveBeenCalledTimes(level === "work" ? 1 : 0);
+  if (level !== "work") expect(s.sent.some((r) => r.t === "projects" || r.t === "start")).toBe(false);
+  s.remote.dispose();
+});
+it.each(["binding", "option", "revision", "nonce", "expiresAt"])("refuses a mismatched Work challenge %s before prompting", async (field) => {
+  const s = await setup();
+  s.mutate((m) => m.t === "challenge" ? { ...m, [field]: field === "revision" || field === "expiresAt" ? 0 : "wrong" } : m);
+  await s.remote.startThread(START);
+  expect(s.passkeys.signed).toHaveLength(0); expect(s.work.start).not.toHaveBeenCalled();
+  s.remote.dispose();
+});
+it("retries a cancelled passkey only from Confirm, and cannot send its proof after disconnect", async () => {
+  const s = await setup();
+  s.passkeys.refuse.push(new PasskeyCancelled());
+  const pending = s.remote.startThread(START);
+  await settle();
+  if (s.remote.view.phase !== "paired") throw new Error("not paired");
+  const confirm = s.remote.view.operation.confirm;
+  expect(confirm).toBeTypeOf("function");
+  s.remote.setOnline(false); confirm?.(); await pending; await settle();
+  expect(s.work.start).not.toHaveBeenCalled();
+  expect(s.sent.filter((m) => m.passkey)).toHaveLength(0);
+  s.remote.dispose();
+});
+it("revokes another device with its passkey at Watch; self-revoke and Forget need none, and Forget deletes only this host", async () => {
+  const s = await setup({ ...WORK, level: "watch" });
+  expect((await s.remote.revoke(OTHER))?.t).toBe("done");
+  expect(s.passkeys.signed).toHaveLength(1); expect(s.revoke).toHaveBeenCalledWith(OTHER);
+  const mac = await s.vault.load();
+  await s.vault.save({ ...mac!, hostId: "other-host" });
+  await s.remote.forget();
+  expect(s.revoke).toHaveBeenCalledWith(DEVICE);
+  expect(s.passkeys.signed).toHaveLength(1);
+  expect((await s.vault.list()).map((m) => m.hostId)).toEqual(["other-host"]);
+  s.remote.dispose();
+});
+it("loads a bounded raster in chunks without persisting it, and refuses SVG or inconsistent chunks", async () => {
+  const s = await setup();
+  await s.remote.openChat("buddy");
+  const image = await s.remote.picture("message", 0);
+  expect(image?.size).toBe(40000); expect(image?.type).toBe("image/png");
+  expect(s.work.picture.mock.calls.map(([p]) => p.offset)).toEqual([0, 32768]);
+  expect(s.writes).toEqual([]);
+  s.mutate((m) => m.t === "picture" ? { ...m, picture: { ...(m.picture as Message), mime: "image/svg+xml" } } : m);
+  expect(await s.remote.picture("message", 0)).toBeNull();
+  s.remote.dispose();
+});
+
+it("keeps a pending Work operation on its proved channel when the machine announces a road", async () => {
+  const s = await setup();
+  const get = s.passkeys.get.bind(s.passkeys);
+  let release: (() => void) | null = null;
+  s.passkeys.get = async (request) => { await new Promise<void>((resolve) => { release = resolve; }); return get(request); };
+  const pending = s.remote.startThread(START);
+  await settle();
+  s.links[0]?.onRoad?.({ name: "mini.tail123.ts.net", port: 47100 });
+  (release as (() => void) | null)?.();
+  expect((await pending)?.t).toBe("done");
+  expect(s.work.start).toHaveBeenCalledOnce();
+  expect(s.remote.view).toMatchObject({ operation: { busy: false, note: "done" } });
+  s.remote.dispose();
+});
+it("Confirm completes the original Work request, and sending is restricted to a coding chat", async () => {
+  const s = await setup();
+  s.passkeys.refuse.push(new PasskeyCancelled());
+  const pending = s.remote.startThread(START); await settle();
+  if (s.remote.view.phase !== "paired") throw new Error("not paired");
+  s.remote.view.operation.confirm?.();
+  expect((await pending)?.t).toBe("done");
+  await s.remote.openChat("buddy");
+  expect(await s.remote.sendMessage("private-send-marker")).toBeNull();
+  await s.remote.openChat("agent:one");
+  expect((await s.remote.sendMessage("private-send-marker"))?.t).toBe("done");
+  expect(s.work.send).toHaveBeenCalledOnce();
+  expect(s.writes).toEqual([]);
+  s.remote.setOnline(false); s.clock.advance(CLEAR_MS); await settle();
+  expect(s.remote.view).toMatchObject({ cleared: true, chats: null, open: null, machine: null, projects: [] });
+  s.remote.dispose();
+  expect(s.remote.view).toEqual({ phase: "unpaired", failed: null });
+});
+
+it("a narrowed grant cancels the pending proof and releases Work for a later widening", async () => {
+  const s = await setup();
+  const get = s.passkeys.get.bind(s.passkeys);
+  let release: (() => void) | null = null;
+  s.passkeys.get = async (request) => { await new Promise<void>((resolve) => { release = resolve; }); return get(request); };
+  const pending = s.remote.startThread(START); await settle();
+  s.grant({ ...WORK, level: "watch" }); await s.remote.refreshProjects();
+  (release as (() => void) | null)?.();
+  expect(await pending).toBeNull();
+  expect(s.work.start).not.toHaveBeenCalled();
+  expect(s.remote.view).toMatchObject({ operation: { busy: false, confirm: null } });
+  s.grant(WORK); await s.remote.refreshProjects(); s.passkeys.get = get;
+  expect((await s.remote.startThread(START))?.t).toBe("done");
+  s.remote.dispose();
+});
+
+// A page newer than its machine must not send what the machine cannot read (part 9): `status` lists the requests it serves.
+it("offers only the requests the machine says it serves, and only a phone's own seven when it answers no status", async () => {
+  const s = await setup();
+  expect(s.remote.may("start")).toBe(true); expect(s.remote.may("picture")).toBe(true);
+  s.mutate((m) => m.t === "status" ? { ...m, requests: (m.requests as string[]).filter((r) => r !== "start" && r !== "picture") } : m);
+  await s.remote.refreshProjects();
+  expect(s.remote.may("start")).toBe(false); expect(s.remote.may("picture")).toBe(false);
+  expect(s.remote.may("send")).toBe(true); expect(s.remote.may("allow")).toBe(true);
+  await s.remote.startThread(START);
+  expect(s.sent.some((r) => r.t === "start")).toBe(false); expect(s.work.start).not.toHaveBeenCalled();
+  s.remote.dispose();
+  // A machine from before Work refuses `status` by name. It is shown nothing of Work, and Answer is assumed for what a phone always did.
+  const old = await setup(WORK, (m) => m.t === "status" ? { t: "refused", reason: "unknown_request" } : m);
+  expect(old.remote.view).toMatchObject({ machine: null });
+  for (const name of ["start", "send", "projects", "picture", "revoke", "status"]) expect(old.remote.may(name), name).toBe(false);
+  for (const name of ["list", "open", "catchup", "allow", "stop", "notify"]) expect(old.remote.may(name), name).toBe(true);
+  expect(old.remote.may("reply", { no: true })).toBe(true); expect(old.remote.may("reply")).toBe(true);
+  await old.remote.startThread(START);
+  expect(old.sent.some((r) => r.t === "start" || r.t === "projects")).toBe(false);
+  old.remote.dispose();
+});
+
+// Narrowing is the person's quickest way to take power back (Settings on the machine), and it must show on a chat that is
+// already open, not only on the list: the grant is read with the list every few seconds whatever is on screen.
+it("reads the grant again while a chat is open, so a narrowing takes the buttons away within one poll", async () => {
+  const s = await setup();
+  await s.remote.openChat("agent:one");
+  expect(s.remote.may("send")).toBe(true); expect(s.remote.may("allow")).toBe(true);
+  // A first poll with the chat open, then the narrowing, then the next poll: the reading goes on while the chat is on screen.
+  s.clock.advance(LIST_MS); await settle();
+  expect(s.remote.may("send")).toBe(true);
+  s.grant({ ...WORK, level: "watch" });
+  s.clock.advance(LIST_MS); await settle();
+  expect(s.remote.view).toMatchObject({ open: { view: { chat: "agent:one" } } });
+  expect(s.remote.may("send")).toBe(false); expect(s.remote.may("allow")).toBe(false);
+  expect(s.remote.may("reply", { no: true })).toBe(true); expect(s.remote.may("stop")).toBe(true);
+  s.remote.dispose();
+});

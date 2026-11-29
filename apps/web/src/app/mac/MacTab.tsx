@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { Machines } from "./machines";
+import { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./MachineWork";
+import "./machines.css";
 import { BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon } from "../../ui/marks";
 import { Loading, Notice, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../../ui/owner";
 import type { AppStrings, MacStrings } from "../strings";
@@ -69,95 +72,100 @@ const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
 
 /// One `MacRemote` for as long as the tab is shown: made and started when it mounts, and its session closed and what
 /// it showed forgotten when the person leaves the tab.
-function useMacRemote(backend: MacBackend): { remote: MacRemote | null; view: MacView } {
-  const [remote, setRemote] = useState<MacRemote | null>(null);
-  const [view, setView] = useState<MacView>({ phase: "checking" });
+function useMachines(backend: MacBackend): Machines | null {
+  const [machines, setMachines] = useState<Machines | null>(null);
+  const [, redraw] = useState(0);
   useEffect(() => {
-    const made = new MacRemote(backend);
-    setRemote(made);
-    const off = made.subscribe(setView);
+    const made = new Machines(backend);
+    setMachines(made);
+    const off = made.subscribe(() => redraw((n) => n + 1));
     void made.start();
     const visible = () => made.setVisible(document.visibilityState !== "hidden");
-    const online = () => made.setOnline(true);
-    const offline = () => made.setOnline(false);
+    const online = () => made.setOnline(true), offline = () => made.setOnline(false);
     document.addEventListener("visibilitychange", visible);
-    window.addEventListener("online", online);
-    window.addEventListener("offline", offline);
-    return () => {
-      document.removeEventListener("visibilitychange", visible);
-      window.removeEventListener("online", online);
-      window.removeEventListener("offline", offline);
-      off();
-      made.dispose();
-    };
+    window.addEventListener("online", online); window.addEventListener("offline", offline);
+    return () => { off(); made.dispose(); document.removeEventListener("visibilitychange", visible); window.removeEventListener("online", online); window.removeEventListener("offline", offline); };
   }, [backend]);
-  return { remote, view };
+  return machines;
 }
-
-export function MacTab({
-  s,
-  backend,
-  practice = null,
-  opened = null,
-  scanner: givenScanner,
-  now = Date.now,
-}: {
-  s: AppStrings;
-  backend: MacBackend;
-  practice?: PracticeBackend | null;
-  /// The pairing link the page was opened with, if any.
-  opened?: OpenedLink | null;
-  scanner?: Scanner;
-  now?: () => number;
+export function MacTab({ s, backend, practice = null, opened = null, scanner, now = Date.now }: {
+  s: AppStrings; backend: MacBackend; practice?: PracticeBackend | null; opened?: OpenedLink | null; scanner?: Scanner; now?: () => number;
+}) {
+  const machines = useMachines(backend), m = s.mac;
+  const [newThread, setNewThread] = useState(false), [revokeAll, setRevokeAll] = useState(false), [revokeAsked, setRevokeAsked] = useState<{ asked: number; missed: number } | null>(null);
+  // A pairing link the page was opened with, while machines are already paired, starts that pairing beside them: the code
+  // form then shows it. With no machine paired the tab already opens on the code form.
+  const ready = machines?.ready === true, taken = useRef<OpenedLink | null>(null);
+  useEffect(() => {
+    if (!machines || !ready || !opened || taken.current === opened) return;
+    taken.current = opened;
+    if (machines.entries.length > 0) { setNewThread(false); machines.pairAnother(); }
+  }, [machines, ready, opened]);
+  if (!machines?.ready) return <Loading label={m.checking} />;
+  const remote = machines.current;
+  const view = remote?.view;
+  const entries = machines.entries;
+  const canStart = entries.some((e) => e.remote.may("start"));
+  return <>
+    <h1 style={H1}>{m.title}</h1>
+    {machines.failed && <p role="alert">{m.loadFailed}</p>}
+    {entries.length > 0 && <div className="chips">
+      <button type="button" className="btn" style={TAP} onClick={() => { setNewThread(false); machines.pairAnother(); }}>{m.pairMachine}</button>
+      {canStart && <button type="button" className="btn dark" style={TAP} onClick={() => setNewThread(true)}>{m.newThread}</button>}
+      {entries.some((e) => e.remote.may("revoke", {}, true)) && <button type="button" className="btn" style={TAP} onClick={() => setRevokeAll(!revokeAll)}>{m.revokeEverywhere}</button>}
+    </div>}
+    {revokeAll && <section className="box" style={CARD}><p style={{ margin: 0 }}>{m.revokeEverywhereBody}</p><div><button type="button" className="btn" style={TAP} onClick={() => {
+      // One revoke of this browser's own record to each machine that is reachable now, which needs no passkey (108c). A
+      // machine that closes the session as it removes this browser answers nothing, so the words say who was asked.
+      const asked = entries.filter((e) => e.remote.deviceId && e.remote.may("revoke", {}, true));
+      setRevokeAll(false);
+      setRevokeAsked({ asked: asked.length, missed: entries.length - asked.length });
+      for (const e of asked) void e.remote.revoke(e.remote.deviceId!);
+    }}>{m.revokeEverywhereConfirm}</button></div></section>}
+    {revokeAsked && <p role="status" style={{ margin: 0 }}>{m.revokeEverywhereAsked(revokeAsked.asked, revokeAsked.missed)}</p>}
+    <div className={entries.length ? "machines-layout" : ""}>
+      {entries.length > 0 && <aside aria-label={m.machineList} className="machines-list"><ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+        {entries.map((e, i) => {
+          const v = e.remote.view, paired = v.phase === "paired" ? v : null;
+          const status = paired?.machine?.status;
+          const seen = paired?.confirmedAt;
+          return <li className="box" key={e.id} style={{ padding: 8 }}>
+            <button type="button" className="rowl machine-row" style={{ width: "100%", textAlign: "left" }} aria-pressed={machines.selected === e.id} onClick={() => { setNewThread(false); machines.select(e.id); }}>
+              <strong>{status?.name ?? m.machineNumber(i + 1)}</strong>
+              <span className="hint" style={{ margin: 0 }}>{paired?.link === "live" ? m.online : paired?.link === "connecting" && paired.down === null ? m.rowConnecting : seen ? m.lastSeen(whenText(s, new Date(seen).toISOString(), now())) : m.notSeen}</span>
+              {paired && !paired.cleared && (status || paired.chats) && <span className="hint" style={{ margin: 0 }}>{m.machineLoad(status?.working ?? paired.chats?.filter((c) => c.state === "working").length ?? 0, status?.waiting ?? 0, paired.chats?.filter((c) => c.state === "needs_you").length ?? 0)}</span>}
+            </button>
+            {(machines.selected !== e.id || newThread) && paired && <MachineActions m={m} remote={e.remote} forget={<Forget m={m} remote={e.remote} forgetting={paired.forgetting} />} />}
+          </li>;
+        })}
+      </ul></aside>}
+      <div className="machine-content">
+        {newThread ? <NewThread m={m} machines={machines} close={() => setNewThread(false)} />
+          : remote && view ? <SingleMachine key={machines.selected ?? "pairing"} s={s} remote={remote} view={view} practice={practice} opened={opened} {...(scanner ? { scanner } : {})} now={now} />
+          : entries.length > 0 ? <p className="hint" style={{ margin: 0 }}>{m.chooseMachine}</p> : null}
+      </div>
+    </div>
+    {entries.length > 0 && !newThread && !(view?.phase === "paired" && view.open) && <Notify m={m} notify={machines.notify} remote={machines} />}
+  </>;
+}
+function SingleMachine({ s, remote, view, practice, opened, scanner, now }: {
+  s: AppStrings; remote: MacRemote; view: MacView; practice: PracticeBackend | null; opened: OpenedLink | null; scanner?: Scanner; now: () => number;
 }) {
   const m = s.mac;
-  const { remote, view } = useMacRemote(backend);
-  if (!remote || view.phase === "checking") return <Loading label={m.checking} />;
+  if (view.phase === "checking") return <Loading label={m.checking} />;
   switch (view.phase) {
-    case "unavailable":
-      return (
-        <>
-          <h1 style={H1}>{m.title}</h1>
-          <Notice icon={<CloudOffIcon />} title={m.unavailableTitle} body={m.unavailableBody} />
-        </>
-      );
-    case "unpaired":
-      return (
-        <>
-          <h1 style={H1}>{m.title}</h1>
-          {practice && (
-            <div className="banner info" role="note">
-              <span className="grow">{m.practice}</span>
-            </div>
-          )}
-          {view.failed ? (
-            <section className="box" style={CARD} aria-labelledby="mac-failed-title">
-              <h2 id="mac-failed-title" style={H2}>
-                {m.failedTitle}
-              </h2>
-              <div className="banner err" role="alert">
-                <span className="grow">{m.failed[view.failed]}</span>
-              </div>
-              <div>
-                <button type="button" className="btn" style={TAP} onClick={() => remote.again()}>
-                  {m.startAgain}
-                </button>
-              </div>
-            </section>
-          ) : (
-            <CodeForm m={m} remote={remote} opened={opened} {...(givenScanner ? { scanner: givenScanner } : {})} />
-          )}
-        </>
-      );
-    case "pairing":
-      return (
-        <>
-          <h1 style={H1}>{m.title}</h1>
-          <PairingCard m={m} step={view.step} practice={practice} />
-        </>
-      );
-    case "paired":
-      return <Paired s={s} view={view} remote={remote} now={now} />;
+    case "unavailable": return <><Notice icon={<CloudOffIcon />} title={m.unavailableTitle} body={m.unavailableBody} /><div className="chips"><Forget m={m} remote={remote} forgetting={false} /></div></>;
+    case "unpaired": return <>
+      {practice && <p className="banner info" role="note">{m.practice}</p>}
+      {view.failed ? <section className="box" style={CARD}><h2>{m.failedTitle}</h2><p role="alert">{m.failed[view.failed]}</p><button type="button" className="btn" style={TAP} onClick={() => remote.again()}>{m.startAgain}</button></section>
+        : <CodeForm m={m} remote={remote} opened={opened} {...(scanner ? { scanner } : {})} />}
+    </>;
+    case "pairing": return <PairingCard m={m} step={view.step} practice={practice} />;
+    case "paired": return <>
+      <Paired s={s} view={view} remote={remote} now={now} />
+      <OperationNote m={m} operation={view.operation} />
+      <MachineActions m={m} remote={remote} forget={<Forget m={m} remote={remote} forgetting={view.forgetting} />} />
+    </>;
   }
 }
 
@@ -406,9 +414,7 @@ function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView
   if (view.forgotten) {
     return (
       <>
-        <h1 style={H1}>{m.title}</h1>
         <Notice icon={<BrokenLinkIcon />} title={m.forgottenTitle} body={m.forgottenBody} />
-        <Forget m={m} remote={remote} forgetting={view.forgetting} open />
       </>
     );
   }
@@ -427,7 +433,6 @@ function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView
   }
   return (
     <>
-      <h1 style={H1}>{m.title}</h1>
       {status}
       {view.cleared ? (
         <Notice icon={<CloudOffIcon />} title={m.clearedTitle} body={m.clearedBody} />
@@ -442,8 +447,6 @@ function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView
           ))}
         </div>
       )}
-      <Notify m={m} notify={view.notify} remote={remote} />
-      <Forget m={m} remote={remote} forgetting={view.forgetting} />
     </>
   );
 }
@@ -451,7 +454,7 @@ function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView
 /// "Tell me when my Mac needs me" (item 78d): a switch, what it does in one breath (the words of the notification, that
 /// nothing more is in it, and that the relay keeps this phone's push address), and why it did not turn on. Where only the
 /// app on the Home Screen can be told (Safari's own tab on an iPhone), one line says so instead.
-function Notify({ m, notify, remote }: { m: MacStrings; notify: NotifyView; remote: MacRemote }) {
+function Notify({ m, notify, remote }: { m: MacStrings; notify: NotifyView; remote: { notifyOn(): Promise<void>; notifyOff(): Promise<void> } }) {
   if (notify.offered === "no") return null;
   if (notify.offered === "install") {
     return (
@@ -564,7 +567,7 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
           {m.messagesTitle}
         </h2>
         {view.messages.map((message) => (
-          <Message key={message.id} m={m} message={message} when={when} />
+          <div key={message.id}><Message m={m} message={message} when={when} />{message.pictures?.map((p) => <Picture key={p.index} m={m} remote={remote} message={message.id} index={p.index} name={p.name} />)}</div>
         ))}
         {hasLink && (
           <p className="hint" style={{ margin: 0 }}>
@@ -572,7 +575,8 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
           </p>
         )}
       </section>
-      {view.state !== "done" && live && (
+      {view.chat.startsWith("agent:") && <SendMessage key={view.chat} m={m} remote={remote} />}
+      {view.state !== "done" && live && remote.may("stop") && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {open.stopNote && <NoteBanner m={m} note={open.stopNote} />}
           <div>
@@ -632,8 +636,8 @@ function AskFrom({ m, from }: { m: MacStrings; from: string | undefined }) {
 function ApprovalCard({ m, ask, state, live, remote }: { m: MacStrings; ask: ApprovalAsk; state: AskState | null; live: boolean; remote: MacRemote }) {
   const titleId = `mac-ask-${ask.id}`;
   const busy = state?.busy ?? null;
-  const offersOnce = ask.offers.includes("once");
-  const offersNo = ask.offers.includes("deny");
+  const offersOnce = ask.offers.includes("once") && remote.may("allow");
+  const offersNo = ask.offers.includes("deny") && remote.may("reply", { no: true });
   const answerable = live && !ask.needsUpdate && (offersOnce || offersNo);
   const settled = state?.note === "allowed" || state?.note === "declined";
   return (
@@ -783,7 +787,8 @@ function Choices({
 }
 
 /// A question, or an interview of several, answered by choosing or typing. Nothing goes until Send is pressed.
-function QuestionCard({ m, ask, state, live, remote }: { m: MacStrings; ask: QuestionAsk; state: AskState | null; live: boolean; remote: MacRemote }) {
+function QuestionCard({ m, ask, state, live: connected, remote }: { m: MacStrings; ask: QuestionAsk; state: AskState | null; live: boolean; remote: MacRemote }) {
+  const live = connected && remote.may("reply");
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [unready, setUnready] = useState(false);
   const titleId = `mac-ask-${ask.id}`;
@@ -879,21 +884,22 @@ function SettledAsk({ m, ask, note }: { m: MacStrings; ask: AskView; note: AskNo
 }
 
 /// Forget this Mac, said twice: what it removes, and that the Mac keeps listing this phone until it is unpaired there.
-function Forget({ m, remote, forgetting, open = false }: { m: MacStrings; remote: MacRemote; forgetting: boolean; open?: boolean }) {
+function Forget({ m, remote, forgetting }: { m: MacStrings; remote: MacRemote; forgetting: boolean }) {
   const [asking, setAsking] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Each machine in the list can have its panel open at once, so each names its own heading.
+  const titleId = useId();
   if (!asking) {
     return (
-      <div style={{ marginTop: open ? 0 : 8 }}>
-        <button type="button" className={open ? "btn dark" : "btn"} style={TAP} onClick={() => setAsking(true)}>
-          {m.forget}
-        </button>
-      </div>
+      <button type="button" className="btn" style={TAP} onClick={() => setAsking(true)}>
+        {m.forget}
+      </button>
     );
   }
+  // In a wrapping row of buttons its panel takes the whole row; alone, the width is the page's.
   return (
-    <section className="box" style={CARD} aria-labelledby="mac-forget-title">
-      <h2 id="mac-forget-title" style={H2}>
+    <section className="box" style={{ ...CARD, flex: "1 1 100%" }} aria-labelledby={titleId}>
+      <h2 id={titleId} style={H2}>
         {m.forgetTitle}
       </h2>
       <p style={{ margin: 0 }}>{m.forgetBody}</p>

@@ -62,7 +62,7 @@ describe("opening the app", () => {
     expect(screen.getByText(s.offBody)).toBeTruthy();
     expect(screen.queryByLabelText("Email")).toBeNull();
     const nav = screen.getByRole("navigation");
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Today", "Your Mac"]);
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Today", "Your machines"]);
   });
 
   it("asks a signed-out person to sign in, after asking twice in case another tab was refreshing the sign-in", async () => {
