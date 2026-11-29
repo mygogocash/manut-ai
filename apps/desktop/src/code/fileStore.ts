@@ -65,6 +65,12 @@ export function pickLaneFile(chatKey: string, dir: string, path: string): void {
   setPaneView(chatKey, "files");
   void showFile(dir, path);
 }
+export function forgetFile(dir: string): void {
+  put(dir, { token: filesState(dir).token + 1, selected: null, file: null, opening: false, fileFailed: false });
+}
+export function publishFile(dir: string, file: FileView): void {
+  if (filesState(dir).selected === file.path) put(dir, { file });
+}
 export function useFiles(dir: string | null, mark: string, on: boolean): FilesState {
   const state = useSyncExternalStore((f) => listeners.subscribe(f), () => filesState(dir), () => filesState(dir));
   useEffect(() => { if (dir && on) void loadFiles(dir); }, [dir, mark, on]);

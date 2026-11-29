@@ -27,3 +27,8 @@ describe("lane file answers and Quick open", () => {
     expect(readSearch({ hits: [{ path: "src/a.ts", row: 4, text: key }, { path: "../a", row: 1, text: "outside" }], cut: true }).hits).toEqual([{ path: "src/a.ts", row: 4, text: expect.not.stringContaining(key) }]);
   });
 });
+it("allows editing only a complete, unmasked text view with a valid shell hash", () => {
+  const file = { path: "a.txt", kind: "text", content: "plain", cut: false, tracked: true, hash: "a".repeat(64) };
+  expect(readFile(file).hash).toBe(file.hash);
+  for (const over of [{ cut: true }, { hash: "invalid" }, { kind: "binary" }, { content: "sk-FAKE0000000000000000TEST" }]) expect(readFile({ ...file, ...over }).hash).toBeUndefined();
+});

@@ -2,7 +2,7 @@
 // in a pseudo-terminal (src-tauri/src/sessions.rs) or in its structured chat mode on pipes
 // (src-tauri/src/agent_chat.rs). In a plain browser (dev, e2e against the mock bridge) there is no shell,
 // so a mock host echoes terminal typing and a mock agent answers chats with the same events.
-import type { LaneFiles, FileView, FileSearch } from "../code/fileRead";
+import type { LaneFiles, FileView, FileSearch, FileSaved } from "../code/fileRead";
 import type { HistoryHost } from "./term/history";
 import { type AgentId, type AgentInfo } from "./agents";
 import { type TurnFilesHost } from "./turnFiles";
@@ -286,6 +286,10 @@ export interface SessionHost extends HistoryHost {
   laneFile?(worktree: string, path: string): Promise<FileView>;
   laneFindFiles?(worktree: string, query: string): Promise<FileSearch>;
   laneFileEditor?(worktree: string, path: string, editor: string, row?: number): Promise<void>;
+  laneFileSave?(worktree: string, path: string, content: string, hash: string): Promise<FileSaved>;
+  laneFileCreate?(worktree: string, path: string): Promise<void>;
+  laneFileRename?(worktree: string, path: string, to: string): Promise<void>;
+  laneFileRemove?(worktree: string, path: string, untracked: boolean): Promise<void>;
   /** How many commits the lane's branch is ahead of and behind its remote (item 146, src-tauri/src/lane_remote.rs), counted from what
    *  git already holds in the lane's folder: nothing is fetched. null when this host cannot read a folder; rejects for a folder the app
    *  did not make. Absent on a shell older than the item. */

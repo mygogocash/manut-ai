@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { maskSecrets } from "@manut/mask-secrets";
 import { t } from "../i18n";
 import { Markdown } from "../chat/parts/Markdown";
@@ -7,8 +7,11 @@ import { keyedProps, keyShown, useKeys } from "../app/keyHints";
 import { isMacHere } from "../app/keys";
 import { openQuickOpen } from "../palette/state";
 import { openFileInEditor, useEditorChoice } from "./editor";
-import { showFile, loadFiles, useFiles, type FilesState } from "./fileStore";
+import { showFile, loadFiles, forgetFile, useFiles, type FilesState } from "./fileStore";
 import { readFile, type FileSearch } from "./fileRead";
+import { FileEditor } from "./FileEditor";
+import { FileActions } from "./fileEdit";
+import { FileActionDialog } from "./FileActions";
 
 export function ReadOnlyFile({ file }: { file: NonNullable<FilesState["file"]> }) {
   const safe = readFile(file);
@@ -29,15 +32,17 @@ interface FilesViewProps {
   search: FileSearch | null; searching: boolean; searchFailed: boolean;
   onPick(path: string): void; onReload(): void; onQuickOpen(): void;
   editor: string | null; onEditor(): void; editorError: string | null;
+  onNew?: () => void; renderFile?(file: NonNullable<FilesState["file"]>): ReactNode;
 }
 export function LaneFilesView(p: FilesViewProps) {
   const keys = useKeys();
   const reader = useRef<HTMLDivElement>(null);
+  const selectedPath = p.state.file?.path;
   useEffect(() => {
-    if (!p.state.file) return;
+    if (!selectedPath) return;
     reader.current?.scrollIntoView({ block: "start" });
     reader.current?.focus({ preventScroll: true });
-  }, [p.state.file]);
+  }, [selectedPath]);
   const paths = p.state.files?.paths ?? [];
   // Only a small visible slice is drawn; the shell and Quick open retain the full bounded list.
   const [limit, setLimit] = useState(200);
@@ -45,6 +50,7 @@ export function LaneFilesView(p: FilesViewProps) {
     <div className="lf-bar">
       <button type="button" className="st-btn" {...keyedProps(t("files.quickOpen"), keyShown(keys, "quick-open", isMacHere()))} onClick={p.onQuickOpen} data-testid="lane-files-quick">{t("files.quickOpen")}</button>
       <button type="button" className="st-btn" onClick={p.onReload} disabled={p.state.reading}>{t("files.refresh")}</button>
+      {p.onNew && <button type="button" className="st-btn" onClick={p.onNew} data-testid="lane-file-new">{t("files.new")}</button>}
     </div>
     <form className="lf-bar" onSubmit={(e) => { e.preventDefault(); p.onSearch(); }}>
       <input className="st-input" aria-label={t("files.find")} placeholder={t("files.findPh")} value={p.query} onChange={(e) => p.onQuery(e.target.value)} maxLength={4096} data-testid="lane-files-query" />
@@ -58,7 +64,7 @@ export function LaneFilesView(p: FilesViewProps) {
     {p.state.file && <div ref={reader} tabIndex={-1}>
       {p.editor && <button type="button" className="st-btn" onClick={p.onEditor} data-testid="lane-file-editor">{t("editor.open", { editor: p.editor })}</button>}
       {p.editorError && <p role="alert">{p.editorError}</p>}
-      <ReadOnlyFile file={p.state.file} />
+      {p.renderFile ? p.renderFile(p.state.file) : <ReadOnlyFile file={p.state.file} />}
     </div>}
     {p.search ? <>
       {p.search.cut && <p role="status">{t("files.searchCut")}</p>}
@@ -77,7 +83,7 @@ export function LaneFilesView(p: FilesViewProps) {
   </div>;
 }
 
-export function LaneFiles({ dir, mark }: { dir: string | null; mark: string }) {
+export function LaneFiles({ dir, mark, running = false }: { dir: string | null; mark: string; running?: boolean }) {
   const state = useFiles(dir, mark, true);
   const host = getHost();
   const editor = useEditorChoice(host);
@@ -87,6 +93,12 @@ export function LaneFiles({ dir, mark }: { dir: string | null; mark: string }) {
   const [searchFailed, setSearchFailed] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
   const request = useRef(0);
+  const actions = useMemo(() => new FileActions(dir ?? "", host, async (path) => {
+    if (!dir) return;
+    setSearch(null);
+    await loadFiles(dir);
+    if (path) await showFile(dir, path); else forgetFile(dir);
+  }), [dir, host]);
   useEffect(() => () => { request.current++; }, [dir]);
   const editorHost = useMemo(() => ({
     editors: host.editors?.bind(host),
@@ -96,7 +108,9 @@ export function LaneFiles({ dir, mark }: { dir: string | null; mark: string }) {
     },
   }), [host, dir]);
   if (!dir) return <p className="mut">{t("files.unavailable")}</p>;
-  return <LaneFilesView state={state} query={query} search={search} searching={searching} searchFailed={searchFailed}
+  return <><FileActionDialog flow={actions} /><LaneFilesView state={state} query={query} search={search} searching={searching} searchFailed={searchFailed}
+    onNew={host.laneFileCreate ? () => actions.ask("new") : undefined}
+    renderFile={(file) => <FileEditor key={`${dir}:${file.path}`} dir={dir} file={file} host={host} running={running} actions={actions} />}
     onQuery={(q) => { request.current++; setQuery(q); setSearch(null); setSearching(false); setSearchFailed(false); }}
     onSearch={() => {
       if (!host.laneFindFiles || !query.length) { setSearchFailed(true); return; }
@@ -106,5 +120,5 @@ export function LaneFiles({ dir, mark }: { dir: string | null; mark: string }) {
     }}
     onPick={(path) => { setEditorError(null); void showFile(dir, path); }} onReload={() => void loadFiles(dir)} onQuickOpen={() => openQuickOpen()}
     editor={host.laneFileEditor ? editor?.label ?? null : null} editorError={editorError}
-    onEditor={() => { if (state.file) void openFileInEditor(editorHost, dir, { path: state.file.path }).catch((e: unknown) => setEditorError(e instanceof Error ? e.message : t("files.readFailed"))); }} />;
+    onEditor={() => { if (state.file) void openFileInEditor(editorHost, dir, { path: state.file.path }).catch((e: unknown) => setEditorError(e instanceof Error ? e.message : t("files.readFailed"))); }} /></>;
 }

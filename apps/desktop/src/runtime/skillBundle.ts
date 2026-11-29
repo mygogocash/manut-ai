@@ -53,7 +53,7 @@ export function skillPathRefusal(path: unknown): "bad_path" | "dot_file" | null 
   return null;
 }
 
-const BINARY = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const BINARY = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /** Why `skills` cannot be a bundle, as the API says it, or null. */
 export function skillsRefusal(skills: unknown): BundleRefusal | null {

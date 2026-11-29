@@ -125,8 +125,9 @@ describe("no hard-coded UI English", () => {
     ]);
   });
 
+  // This parses every component. The known five-second timeout recurs while the shared Mac is building Rust too.
   it("leaves none in src/**/*.tsx", () => {
     const hits = files(SRC).flatMap((f) => hardCoded(relative(SRC, f), readFileSync(f, "utf8")));
     expect(hits).toEqual([]);
-  });
+  }, 30_000);
 });
