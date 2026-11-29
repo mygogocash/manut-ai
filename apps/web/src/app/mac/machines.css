@@ -1,0 +1,4 @@
+.machines-layout,.machine-content{display:flex;flex-direction:column;gap:12px;min-width:0}
+.machine-row{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-height:44px}
+.machine-row[aria-pressed=true]{background:var(--soft)}
+@media(min-width:800px){.machines-layout{display:grid;grid-template-columns:260px minmax(0,1fr);align-items:start;gap:24px}.machines-list{position:sticky;top:16px;max-height:80dvh;overflow:auto}}

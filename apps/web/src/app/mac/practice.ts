@@ -4,14 +4,14 @@
 /// once, No, an answer and Stop as the real Mac's serve.ts does, with events numbered as its journal numbers them. The
 /// phone goes "offline" with the browser, so the greyed view can be seen. Nothing leaves the page and nothing is kept:
 /// the pairing lives in memory and goes with a reload.
-import { importSharedSecret } from "@manut/remote-channel";
+import { DEFAULT_GRANT, answerOption, toBase64Url, importSharedSecret, type Grant } from "@manut/remote-channel";
 import type { PhonePush } from "./notify";
 import type { PairStep } from "./pair";
 import type { Passkeys } from "./passkeys";
 import { type Timers, systemTimers } from "./relay";
 import type { MacBackend } from "./remote";
 import type { MacLink, Message, SessionEnd } from "./session";
-import { memoryVault } from "./vault";
+import { memoryVault, type PairedMac } from "./vault";
 import type { AskView, ChatEvent, ChatView } from "./wire";
 
 export const PRACTICE_DIGITS = "4821";
@@ -20,10 +20,10 @@ export const PRACTICE_DIGITS = "4821";
 export const PRACTICE_MAC_OFF = "demo=mac-off";
 
 /// The pretend Mac as the phone keeps it once paired, with no door over the person's tailnet.
-async function practiceMac() {
+async function practiceMac(index = 0) {
   return {
-    hostId: "P".repeat(43),
-    deviceId: "0B6A2C1E-4D5F-4A6B-8C7D-9E0F1A2B3C4D",
+    hostId: String.fromCharCode(80 + index).repeat(43),
+    deviceId: crypto.randomUUID().toUpperCase(),
     doorToken: new Uint8Array(32),
     k: await importSharedSecret(crypto.getRandomValues(new Uint8Array(32))),
     credentialId: new Uint8Array(16).fill(1),
@@ -108,7 +108,11 @@ class PracticeLink implements MacLink {
   #closed = false;
   readonly #offline = () => this.#end({ why: "lost" });
 
-  constructor(chats: ChatView[], timers: Timers) {
+  readonly #mac: PairedMac;
+  readonly #grant: () => Grant;
+  #workAt: number | null = null;
+  constructor(chats: ChatView[], timers: Timers, mac: PairedMac, grant: () => Grant) {
+    this.#mac = mac; this.#grant = grant;
     this.#chats = chats;
     this.#timers = timers;
     if (typeof window !== "undefined") window.addEventListener("offline", this.#offline);
@@ -162,6 +166,27 @@ class PracticeLink implements MacLink {
     const chat = typeof message.chat === "string" ? this.#chats.find((c) => c.chat === message.chat) : undefined;
     const refuse = (reason: string) => ({ t: "refused", request: message.t, reason });
     switch (message.t) {
+      case "status": return { t: "status", status: { name: this.#mac.hostId.startsWith("P") ? "Practice Mac" : "Practice Mac mini", memory: null, atOnce: 2, working: this.#chats.filter((c) => c.state === "working").length, waiting: 0, disk: { level: "ok", free: 100_000_000_000 }, agents: [{ id: "claude", name: "Claude Code", ready: true }] }, grant: this.#grant(), requests: ["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"], binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]) };
+      case "projects": return { t: "projects", projects: [{ id: "shop", name: "Shop website", identity: { remote: "github.com/practice/shop", first: "first" } }] };
+      case "start":
+      case "send":
+      case "revoke": {
+        if (message.t !== "revoke" && this.#grant().level !== "work") return refuse("level");
+        const { t, passkey: _proof, id: _id, ...payload } = message;
+        const needs = t === "revoke" ? message.device !== this.#mac.deviceId : this.#workAt === null || Date.now() - this.#workAt >= 15 * 60_000;
+        if (needs && message.passkey === undefined) return { t: "challenge", binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]), revision: 1, option: await answerOption(JSON.stringify([t, payload])), nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))), expiresAt: Date.now() + 60_000 };
+        if (t === "revoke") { if (message.device === this.#mac.deviceId) this.#timers.set(() => this.#end({ why: "revoked" }), 0); return { t: "done" }; }
+        this.#workAt = Date.now();
+        if (t === "start") {
+          const id = `agent:practice-${this.#chats.length}`;
+          this.#chats.push({ chat: id, title: String(message.title), state: "working", step: "Reading your message", messages: [{ id: "first", role: "user", text: String(message.message), ts: Math.floor(Date.now() / 1000) }], asks: [] });
+          return { t: "done", chat: id };
+        }
+        if (!chat) return refuse("no_chat");
+        this.#change(chat.chat, (v) => { const m = { id: `m-${v.messages.length}`, role: "user" as const, text: String(message.message), ts: Math.floor(Date.now() / 1000) }; return { view: { ...v, messages: [...v.messages, m] }, events: [{ k: "message", message: m }] }; });
+        return { t: "done" };
+      }
+      case "picture": return { t: "picture", picture: { mime: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8_x8AAwMCAO-5l9sAAAAASUVORK5CYII", offset: 0, total: 68 } };
       case "list":
         return { t: "chats", chats: this.#chats.map((c) => ({ chat: c.chat, title: c.title, state: c.state, updatedAt: Math.max(...c.messages.map((x) => x.ts), ...c.asks.map((x) => x.ts)) })) };
       case "open":
@@ -233,14 +258,18 @@ const PRACTICE_PUSH_KEY = "B".padEnd(87, "A");
 export interface PracticeBackend extends MacBackend {
   /// Stands for the person typing the four digits at the Mac.
   typeDigits(): void;
+  setGrant(grant: Grant): void;
 }
 
 /// `paired` starts with the pretend Mac already kept, as a phone paired before keeps it, with no door over the tailnet.
-export function practiceBackend(options: { relay?: "on" | "off"; paired?: boolean; timers?: Timers } = {}): PracticeBackend {
+export function practiceBackend(options: { relay?: "on" | "off"; paired?: boolean; machines?: number; grant?: Grant; timers?: Timers } = {}): PracticeBackend {
   const timers = options.timers ?? systemTimers;
   const vault = memoryVault();
-  const ready = options.paired ? practiceMac().then((mac) => vault.save(mac)) : Promise.resolve();
-  const chats = sampleChats(Date.now());
+  let count = 0;
+  let grant = options.grant ?? DEFAULT_GRANT;
+  const chats = new Map<string, ChatView[]>();
+  const add = async () => { const mac = await practiceMac(count++); chats.set(mac.hostId, sampleChats(Date.now())); await vault.save(mac); return mac; };
+  const ready = options.paired ? Promise.all(Array.from({ length: options.machines ?? 1 }, () => add())) : Promise.resolve();
   let typed: (() => void) | null = null;
   const wait = (ms: number) => new Promise<void>((resolve) => timers.set(resolve, ms));
   return {
@@ -255,6 +284,7 @@ export function practiceBackend(options: { relay?: "on" | "off"; paired?: boolea
     now: () => Date.now(),
     timers,
     typeDigits: () => typed?.(),
+    setGrant: (next) => { grant = next; },
     pair: async (text, onStep: (step: PairStep) => void) => {
       if (text.trim() === "") return { ok: false, why: "bad_link" };
       onStep({ step: "connecting" });
@@ -265,14 +295,13 @@ export function practiceBackend(options: { relay?: "on" | "off"; paired?: boolea
       await new Promise<void>((resolve) => onStep({ step: "passkey", make: resolve, cancelled: false }));
       onStep({ step: "finishing" });
       await wait(300);
-      const mac = await practiceMac();
-      await vault.save(mac);
+      const mac = await add();
       return { ok: true, mac };
     },
-    connect: async () => {
+    connect: async (mac) => {
       await wait(300);
       if (typeof navigator !== "undefined" && navigator.onLine === false) return { ok: false, end: { why: "lost" } };
-      return { ok: true, link: new PracticeLink(chats, timers) };
+      return { ok: true, link: new PracticeLink(chats.get(mac.hostId) ?? [], timers, mac, () => grant) };
     },
   };
 }

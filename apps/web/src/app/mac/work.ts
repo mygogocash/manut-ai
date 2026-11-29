@@ -1,0 +1,61 @@
+// The Work wire boundary. It reads only known fields and binds passkeys to the exact request shown on this channel.
+import { DEFAULT_GRANT, covers, isGrant, ruleFor, type Grant } from "@manut/remote-channel";
+import type { Message } from "./session";
+
+export interface MachineStatus {
+  name: string;
+  atOnce: number;
+  working: number;
+  waiting: number;
+  disk: { level: "ok" | "low" | "critical"; free: number };
+  agents: { id: string; name: string; ready: boolean }[];
+}
+export interface MachineInfo {
+  status: MachineStatus;
+  grant: Grant;
+  requests: string[];
+  binding: string;
+}
+export interface MachineProject { id: string; name: string; identity: { remote: string; first: string } | null }
+export interface WorkStart { project: string; agent: string; title: string; message: string; model?: string; effort?: string }
+const object = (v: unknown): Record<string, unknown> | null => v !== null && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
+const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+export function readMachine(message: Message): MachineInfo | null {
+  const s = object(message.status), disk = object(s?.disk);
+  if (message.t !== "status" || !s || typeof s.name !== "string" || !count(s.atOnce) || s.atOnce < 1 || !count(s.working) || !count(s.waiting)
+    || !disk || !["ok", "low", "critical"].includes(String(disk.level)) || !count(disk.free) || !Array.isArray(s.agents)
+    || !isGrant(message.grant) || !Array.isArray(message.requests) || !message.requests.every((r) => typeof r === "string") || typeof message.binding !== "string") return null;
+  const agents: MachineStatus["agents"] = [];
+  for (const raw of s.agents) {
+    const a = object(raw);
+    if (!a || typeof a.id !== "string" || typeof a.name !== "string" || typeof a.ready !== "boolean") return null;
+    agents.push({ id: a.id, name: a.name, ready: a.ready });
+  }
+  return { status: { name: s.name, atOnce: s.atOnce, working: s.working, waiting: s.waiting, disk: { level: disk.level as MachineStatus["disk"]["level"], free: disk.free }, agents },
+    grant: { level: message.grant.level, terminal: message.grant.terminal, manage: message.grant.manage }, requests: [...message.requests], binding: message.binding };
+}
+
+export function readProjects(value: unknown): MachineProject[] | null {
+  if (!Array.isArray(value) || value.length > 200) return null;
+  const projects: MachineProject[] = [];
+  for (const raw of value) {
+    const p = object(raw), identity = object(p?.identity);
+    if (!p || typeof p.id !== "string" || typeof p.name !== "string" || (p.identity !== null && (!identity || typeof identity.remote !== "string" || typeof identity.first !== "string"))) return null;
+    projects.push({ id: p.id, name: p.name, identity: identity ? { remote: identity.remote as string, first: identity.first as string } : null });
+  }
+  return projects;
+}
+
+// A machine from before status existed retains exactly the original phone actions. Work always needs metadata.
+const LEGACY = ["list", "open", "catchup", "allow", "reply", "stop", "notify"];
+export function mayRequest(info: MachineInfo | null, name: string, request: Message = {}, own = false): boolean {
+  const rule = ruleFor(name, request, own);
+  return !!rule && (info ? info.requests.includes(name) && covers(info.grant, rule) : LEGACY.includes(name) && covers(DEFAULT_GRANT, rule));
+}
+
+// Match serve.ts's explicit payload construction and property order, never a spread of caller-controlled fields.
+export function startPayload(p: WorkStart): WorkStart {
+  return { project: p.project, agent: p.agent, title: p.title, message: p.message,
+    ...(p.model === undefined ? {} : { model: p.model }), ...(p.effort === undefined ? {} : { effort: p.effort }) };
+}

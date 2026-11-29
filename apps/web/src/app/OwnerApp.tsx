@@ -313,7 +313,7 @@ export function OwnerApp() {
       <div
         className="col"
         style={{
-          maxWidth: 560,
+          maxWidth: tab === "mac" ? 1180 : 560,
           padding: "max(16px, env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom))",
           gap: 14,
           // As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge.

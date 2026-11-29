@@ -108,7 +108,7 @@ describe("pairing a phone", () => {
     expect(done.mac).toMatchObject({ hostId: offer.hostId, deviceId, rpId: RP.id, pairedAt: NOW });
     expect(done.mac.k.extractable).toBe(false);
     expect(done.mac.credentialId).toEqual(passkeys.credentialId);
-    expect(await vault.load()).toBe(done.mac);
+    expect(await vault.load()).toEqual(done.mac);
     expect(steps.map((s) => s.step)).toEqual(["connecting", "digits", "passkey", "finishing"]);
     expect(socket.closed).not.toBeNull();
   });
