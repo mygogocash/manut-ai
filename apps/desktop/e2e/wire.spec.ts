@@ -146,10 +146,11 @@ const CODEX_SCREEN =
   "\x1b[35mcodex\x1b[0m\r\nI'll wrap the handler in a retry helper.\r\n\x1b[2m• Edited\x1b[0m src/payments/webhook.ts (+18 -4)\r\n\x1b[2m• Ran\x1b[0m pnpm test payments \x1b[32m✓ 24 passed\x1b[0m\r\n\r\n▌ ";
 const GROK_SCREEN = CLEAR + "\x1b[1mGrok\x1b[0m \x1b[2m· api-server\x1b[0m\r\n\r\n> Summarise the 5xx spikes in logs/api.log since Monday\r\n\r\nReading logs/api.log…\r\n";
 const SHELL_SCREEN = (dir: string) => `${CLEAR}\x1b[32myou@laptop\x1b[0m \x1b[34m${dir}\x1b[0m % git status -sb\r\n## main...origin/main\r\n M src/routes/orders.ts\r\n\x1b[32myou@laptop\x1b[0m \x1b[34m${dir}\x1b[0m % `;
-const PI_SCREEN = CLEAR + "\x1b[1mπ pi\x1b[0m  \x1b[2mapi-server\x1b[0m\r\n\r\n> Draft the release notes for 2.4\r\nWrote docs/RELEASE-2.4.md\r\n";
+const OPENCODE_SCREEN = CLEAR + "\x1b[1mopencode\x1b[0m  \x1b[2mapi-server\x1b[0m\r\n\r\n> Draft the release notes for 2.4\r\nWrote docs/RELEASE-2.4.md\r\n";
 
 /** web-app: a Shell where the person typed `claude` (Claude Code's mark from the session-fg event, output flowing),
- *  Codex (running); api-server: a plain Shell, an exited pi. `grok: true` adds a Shell running Grok. */
+ *  Codex (running); api-server: a plain Shell, an exited OpenCode terminal (pi before item 170, which the app starts nowhere
+ *  now). `grok: true` adds a Shell running Grok. */
 async function seed(page: Page, o: { grok?: boolean } = {}) {
   const shell = await newTerm(page, "shell", API);
   await out(page, shell, SHELL_SCREEN("api-server"));
@@ -159,14 +160,14 @@ async function seed(page: Page, o: { grok?: boolean } = {}) {
     await out(page, shellGrok, GROK_SCREEN);
     await fg(page, shellGrok, "grok");
   }
-  // pi in web-app too (it ended): the exited one shows under the running two
-  const pi = await newTerm(page, "pi", WEB);
-  await out(page, pi, PI_SCREEN);
+  // OpenCode in web-app too (it ended): the exited one shows under the running two
+  const pi = await newTerm(page, "opencode", WEB);
+  await out(page, pi, OPENCODE_SCREEN);
   const codex = await newTerm(page, "codex", WEB);
   await out(page, codex, CODEX_SCREEN);
   const claude = await newTerm(page, "shell", WEB);
   await fg(page, claude, "claude");
-  // pi ends (exit 0): its row goes on as the login shell
+  // OpenCode ends (exit 0): its row goes on as the login shell
   await openCode(page);
   await page.getByTestId(`session-${pi}`).locator(".ss-open").click();
   await page.locator(".xterm-helper-textarea").last().focus();

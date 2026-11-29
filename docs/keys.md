@@ -4,6 +4,24 @@ Settings > General > Keyboard changes the app's shortcuts on this Mac. The key s
 Control+/ elsewhere, and lists settable and fixed keys. Each action's tooltip reads the current binding from
 `apps/desktop/src/app/keys.ts` through `keyHints.ts`, so removing a key removes its hint too (item 167d).
 
+## The lane switcher (167c)
+
+Option+Command+L on macOS opens the lane switcher on the next lane. Other systems have **no default key** (an empty
+list). Keep the modifiers held when opening with a key:
+press L again to move, Shift+L to go back, then release a required modifier to open the selected lane. Esc cancels;
+arrows move too, Return or a click opens, and losing window focus cancels. The list is Needs you, not opened yet,
+Working, then Recent, newest first within each group. Opening only navigates, leaving every ask unanswered.
+
+Settings > General > Keyboard can assign, change or remove `lane-switcher`; the key sheet lists it under Go to. Both
+show **None** when it has no key. The palette's **Switch lanes** command opens it without a held modifier: arrows move,
+Enter or a click opens, and Esc cancels. Releasing a palette key does not open a lane.
+
+The first release is Mac only (the owner, 25 Nov); a safe Windows and Linux chord waits for their pass. Win+L locks
+Windows, Ctrl+Alt conflicts with AltGr and desktop locks, and a required Shift interferes with Shift-for-back. Tab is
+not an accepted chord key in `keys.ts`. Fields, terminals, dialogs, menus and code editors keep their keys. The switcher
+does nothing with no lanes.
+If the chosen chord already requires Shift, it cycles forward as written; use Up to go back.
+
 ## The lane pane and terminal panel (167f)
 
 | Action | macOS default | Other systems | Where it acts |

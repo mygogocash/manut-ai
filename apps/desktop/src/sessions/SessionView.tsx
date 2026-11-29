@@ -6,7 +6,9 @@
 // read-only too. A chat agent's composer takes files as the bot chat's does (paste, the + menu, a drop on the chat),
 // in a draft too; a file dropped or pasted on a terminal is saved and its path typed at the prompt. A TERMINALS session
 // can split with up to three others on any side (SplitView: ⌘D / ⌘⇧D in its terminal, or a TERMINALS row dragged onto it).
+import { pickLaneFile } from "../code/fileStore";
 import { useLimitOffer, WaitingRow } from "../chat/box/LaterRows";
+import { sourceName } from "../code/laneBranch";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getStore, asksIn, useStore, type Chat, type OutFile } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
@@ -28,7 +30,7 @@ import type { Bot } from "../lib/protocol";
 import { AgentMark } from "./AgentMark";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { SessionFace } from "./SessionFace";
-import { agentDef, agentLabel, continues, GONE, isCustom, isGone, isShell, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec } from "./agents";
+import { agentDef, agentLabel, asksFirst, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec, isShell } from "./agents";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
 import { windowWatched } from "../lib/notify";
@@ -548,7 +550,7 @@ function SessionApproval({ rec }: { rec: SessionRec }) {
 function DraftPane({ rec }: { rec: SessionRec }) {
   const ss = useSessions();
   const accounts = useAccounts();
-  const way = draftOpen(rec.agent, ss.agents, ss.opens);
+  const way = rec.laneSource ? "chat" : draftOpen(rec.agent, ss.agents, ss.opens);
   const mode = sessionMode(ss.agents, { agent: rec.agent, open: way });
   const terminal = mode === "terminal";
   // until the look-up answers, the agent counts as there (a flash of "not found" would be wrong more often)
@@ -585,6 +587,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
               : t(terminal ? "sessions.firstStart" : "sessions.firstSend", { agent: label, folder })}
         </div>
         {/* a chat draft is a lane once its first message goes: what opens there, each with its key (item 167g) */}
+        {rec.laneSource && <p className="day" data-testid="draft-source">{tr("lane.from.draft", { branch: sourceName(rec.laneSource) })}</p>}
         {mode === "chat" && ready && <LaneOpens />}
       </div>
       <OwnApprovals agent={rec.agent} />
@@ -604,7 +607,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
         tools={
           <>
             <AgentFixed agent={rec.agent} />
-            <OpenPick rec={rec} way={way} />
+            {!rec.laneSource && <OpenPick rec={rec} way={way} />}
           </>
         }
         action={
@@ -631,7 +634,9 @@ function againTip(rec: SessionRec): string {
 }
 
 /** An ended session (chat or terminal): one quiet line, and Restart, which starts its agent again in the same folder
- *  and account (and, when its CLI could not continue its conversation, a new conversation instead). A session of an agent manut no longer offers (Kilo Code) says only that, with no Restart. */
+ *  and account (and, when its CLI could not continue its conversation, a new conversation instead). A session of an agent
+ *  manut no longer offers (Kilo Code) says only that, with no Restart, and so does one of pi or OmO, which cannot ask before a
+ *  tool runs and so are started nowhere (item 170). */
 function Ended({ rec }: { rec: SessionRec }) {
   // read before any early return: a hook is called on every render, in the same order
   const live = useSessions().live[rec.id];
@@ -640,6 +645,14 @@ function Ended({ rec }: { rec: SessionRec }) {
       <div className="ss-ended" role="status" data-testid="session-ended">
         <span className="ss-ended-t" data-testid="session-gone">
           {tr("ss.gone", { agent: GONE[rec.agent] })}
+        </span>
+      </div>
+    );
+  if (!asksFirst(rec.agent))
+    return (
+      <div className="ss-ended" role="status" data-testid="session-ended">
+        <span className="ss-ended-t" data-testid="session-no-asks">
+          {tr("ss.noAskPath", { agent: agentDef(rec.agent).label })}
         </span>
       </div>
     );
@@ -681,6 +694,8 @@ function Ended({ rec }: { rec: SessionRec }) {
 /** A session that was running when manut restarted and does not continue by itself: one line and Resume, which
  *  starts it again in the same folder (and account). */
 function Paused({ rec }: { rec: SessionRec }) {
+  // pi and OmO never come back paused (item 170); one that somehow is says why it does not start, with no Resume
+  if (!asksFirst(rec.agent)) return <Ended rec={rec} />;
   // why it did not come back by itself (an oh-my-hermes chat the bridge would not attach again), when known
   const why = rec.error ? rec.error.trim().split("\n").pop() : "";
   return (
@@ -832,6 +847,9 @@ export function SessionView() {
   const editable = rec?.cwd ? shown : null;
   const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable) } : null), [editable]);
   usePlace("editorSession", editorAction);
+  const filesDir = rec?.view !== "terminal" ? rec?.lane?.dir : null;
+  const filesPlace = useMemo(() => filesDir && shown ? { dir: filesDir, chatKey: getSessions().chatKey(shown)!, open: (path: string) => pickLaneFile(getSessions().chatKey(shown)!, filesDir, path) } : null, [filesDir, shown]);
+  usePlace("laneFiles", filesPlace);
   if (!rec) {
     return (
       <div className="chat-empty" data-testid="session-gone">
@@ -850,7 +868,7 @@ export function SessionView() {
             {t("sessions.new")}
           </span>
         </header>
-        <DraftPane key={rec.id} rec={rec} />
+        {getSessions().taskLaneWaiting(rec.id) ? <div className="chat-empty" role="status" data-testid="task-lane-waiting">{t("helpers.run.st.waiting")}</div> : <DraftPane key={rec.id} rec={rec} />}
       </>
     );
   }

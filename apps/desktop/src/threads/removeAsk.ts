@@ -1,13 +1,7 @@
-// The question before a conversation with Buddy is removed (item 102l-6): which conversation it is about, and what each press does.
-// On the connected runtime a removal deletes the conversation and every message in it, for good, so no row removes anything by itself:
-// its menu's Remove only asks (`ask`), and nothing is sent until the person presses the destructive button (`confirm`). Cancel, Escape
-// and a press outside send nothing. One question is open at a time, over whatever is showing (RemoveConversation.tsx draws it), so it
-// outlives the row it came from: a conversation the API says is gone leaves its row at once, and the question stays to say so.
-//
-// A refusal is said in the runtime's own words (src/runtime/http/chat.ts words each in the person's language) and the question stays
-// open with them, its button usable again: a removal that got no answer may have gone through, and pressing again is safe (a
-// conversation already gone is refused `thread_not_found`, which leaves the list).
+// The one confirmation for removing a Buddy conversation. Opening records an exact approval; only the destructive
+// button settles a yes and consumes it. Cancel, Escape and the veil settle a no. Failed writes are never retried here.
 import { isBridgeError } from "../lib/protocol";
+import type { RemovalApproval } from "./types";
 import { t } from "../i18n";
 
 /** The conversation a question is about: the member whose thread it is, its id, and the name the question gives it ("" until a message
@@ -40,7 +34,14 @@ export class RemoveAsk {
   private state: RemoveState = IDLE;
   private readonly subs = new Set<() => void>();
 
-  constructor(private readonly remove: (bot: string, thread: string) => Promise<void>) {}
+  private opening: Promise<{ ok: true; approval: RemovalApproval | null } | { ok: false; error: unknown }> | null = null;
+  private approved = false;
+
+  constructor(private readonly actions: {
+    open(c: ConversationRef): Promise<RemovalApproval | null>;
+    decide(c: ConversationRef, approval: RemovalApproval, approve: boolean): Promise<void>;
+    remove(c: ConversationRef, approval: RemovalApproval | null): Promise<void>;
+  }) {}
 
   readonly get = (): RemoveState => this.state;
 
@@ -54,27 +55,54 @@ export class RemoveAsk {
     for (const fn of [...this.subs]) fn();
   }
 
-  /** A row's Remove: the question opens, and nothing is sent. One already open is not replaced, so a second press elsewhere cannot
-   *  swap the conversation under a person who is reading the question. */
+  /** The row opens the exact ask without choosing an answer. Its title is the one this question shows. */
   ask(c: ConversationRef): void {
     if (this.state.asked) return;
+    this.approved = false;
+    this.opening = this.actions.open(c).then(
+      approval => ({ ok: true as const, approval }),
+      error => {
+        if (this.state.asked === c) this.set({ asked: c, busy: this.state.busy, error: words(error) });
+        return { ok: false as const, error };
+      },
+    );
     this.set({ asked: c, busy: false, error: null });
   }
 
-  /** Cancel, Escape or a press outside: the question closes and nothing is sent. Not while the removal is on its way, which a
-   *  cancel could no longer stop. */
-  cancel(): void {
-    if (!this.state.busy) this.set(IDLE);
+  /** A press made while the request is opening waits for it, so an early Cancel still settles a no. */
+  async cancel(): Promise<void> {
+    const { asked, busy } = this.state;
+    if (!asked || busy) return;
+    this.set({ asked, busy: true, error: null });
+    const opened = await this.opening;
+    try {
+      if (opened?.ok && opened.approval && !this.approved) await this.actions.decide(asked, opened.approval, false);
+      this.opening = null;
+      this.set(IDLE);
+    } catch (e) {
+      if (isBridgeError(e) && ["approval_expired", "approval_not_found", "already_decided", "superseded", "approval_mismatch", "approval_owner_mismatch", "signed_out", "not_found", "removed", "unlinked", "owner_only", "no_shop"].includes(e.code)) {
+        this.opening = null;
+        this.set(IDLE);
+        return;
+      }
+      this.set({ asked, busy: false, error: words(e) });
+    }
   }
 
-  /** The destructive button: the removal, once. A press while it is on its way does nothing. It ends the question when it went
-   *  through; a refusal keeps the question open with the reason. */
+  /** Only this press sends a yes. A second press after an uncertain consume reuses the same approval, never a new yes. */
   async confirm(): Promise<void> {
     const { asked, busy } = this.state;
     if (!asked || busy) return;
     this.set({ asked, busy: true, error: null });
     try {
-      await this.remove(asked.bot, asked.thread);
+      const opened = await this.opening;
+      if (!opened?.ok) throw opened?.error;
+      if (opened.approval && !this.approved) {
+        await this.actions.decide(asked, opened.approval, true);
+        this.approved = true;
+      }
+      await this.actions.remove(asked, opened.approval);
+      this.opening = null;
       this.set(IDLE);
     } catch (e) {
       this.set({ asked, busy: false, error: words(e) });

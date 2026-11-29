@@ -37,7 +37,7 @@ export const prov = {
   "prov.varRemove": "Remove {name}",
   "prov.runsChat": "A chat runs",
   "prov.runsTerminal": "A terminal runs",
-  "prov.noAsks": "{agent} does not ask before it runs a command or changes a file, so Manut AI does not start it as a chat or a lane. It still runs in a terminal, where you type to it yourself.",
+  "prov.noAsks": "{agent} is not offered: it does not ask before it runs a command or changes a file, so Manut AI does not start it in a chat, a lane or a terminal.",
   "prov.save": "Save",
   "prov.cancel": "Cancel",
   "prov.saved": "Saved",
@@ -64,4 +64,8 @@ export const prov = {
   "prov.why.varKeep": "The saved value of {what} is gone; type it again.",
   "prov.why.varNone": "{agent} takes no environment variables here.",
   "prov.why.file": "Manut AI could not read its providers file, so it left it as it is.",
+  "prov.issueTemplate.title": "Issue prompt template",
+  "prov.issueTemplate.hint": "Used for Start in thread and Start lanes. Slots: {title}, {number}, {link}, {body}. Saved for this agent on this Mac. The result is masked before it is sent.",
+  "prov.issueTemplate.reset": "Use default template",
+  "prov.issueTemplate.failed": "The template could not be saved on this Mac. Try again.",
 };

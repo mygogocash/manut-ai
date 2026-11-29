@@ -1,3 +1,4 @@
+import { taskSends } from "./task-lanes";
 // The verifier's V4 probes on PR #2908 (a code block and a link href, and a token split over a line break: masked in
 // the drawer and the text Start in thread sends), kept as regression tests.
 import {test,expect,type Page} from '@playwright/test';
@@ -8,6 +9,7 @@ async function setup(page:Page,body:string) {
  await mock('mock.reset'); await mock('mock.threads',{bot:'kami',threads:[{title:'Verify8',ago:60,cwd:CWD}]});
  await page.addInitScript(({repo,cwd,body})=>{
   localStorage.setItem('manut.theme','dark');localStorage.removeItem('manut.tasks');
+ (window as any).__manutMockAgents=['claude','codex']; (window as any).__manutBranches={[cwd]:'main'};
   const row={number:1,title:'Independent neighbour',state:'open',url:`https://github.com/${repo}/issues/1`,labels:[],author:'tester',created:1700000000,updated:1700000000,checks:null};
   (window as any).__manutTasks={status:{github:{installed:true,signed_in:true}},items:{[`github:${repo}:issues`]:[row]},details:{[`github:${repo}:issues:1`]:{body,comments:[{author:'tester',body,created:1700000000}],checks:[]}},remotes:{[cwd]:{source:'github',repo}}};
  },{repo:REPO,cwd:CWD,body});
@@ -21,28 +23,28 @@ test('v9 crlf drawer/comments/thread',async({page})=>{
  const body="before ghp_AB12\r\nZ9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9 after"; const want="before •••• after"; await setup(page,body);
  const got=await page.getByTestId("tasks-drawer-body").textContent(); console.log("V9 crlf drawer masked="+!got?.replace(/\s/g,'').includes(body.replace(/\s/g,'').split('before')[1]?.trim()||'impossible'));
  await expect.soft(page.getByTestId("tasks-drawer-body")).toContainText(want);
- await page.getByTestId("tasks-start").click(); await expect.poll(async()=>((await mock("mock.calls")).calls as any[]).filter(c=>c.op==="chat.send").length).toBe(1); const sent=(await mock("mock.calls")).calls.find((c:any)=>c.op==="chat.send").params.text; expect.soft(sent).toContain(want);
+ await page.getByTestId("tasks-start").click(); await expect.poll(async()=>(await taskSends(page)).length).toBe(1); const sent=(await taskSends(page))[0].text; expect.soft(sent).toContain(want);
 });
 
 test('v9 two-splits drawer/comments/thread',async({page})=>{
  const body="before ghp_AB12\nZ9Z9Z9Z9Z9Z9Z9Z9\nQ8Q8Q8Q8Q8Q8Q8Q8 after"; const want="before •••• after"; await setup(page,body);
  const got=await page.getByTestId("tasks-drawer-body").textContent(); console.log("V9 two-splits drawer masked="+!got?.replace(/\s/g,'').includes(body.replace(/\s/g,'').split('before')[1]?.trim()||'impossible'));
  await expect.soft(page.getByTestId("tasks-drawer-body")).toContainText(want);
- await page.getByTestId("tasks-start").click(); await expect.poll(async()=>((await mock("mock.calls")).calls as any[]).filter(c=>c.op==="chat.send").length).toBe(1); const sent=(await mock("mock.calls")).calls.find((c:any)=>c.op==="chat.send").params.text; expect.soft(sent).toContain(want);
+ await page.getByTestId("tasks-start").click(); await expect.poll(async()=>(await taskSends(page)).length).toBe(1); const sent=(await taskSends(page))[0].text; expect.soft(sent).toContain(want);
 });
 
 test('v9 end-body drawer/comments/thread',async({page})=>{
  const body="before ghp_AB12\nZ9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9Z9"; const want="before ••••"; await setup(page,body);
  const got=await page.getByTestId("tasks-drawer-body").textContent(); console.log("V9 end-body drawer masked="+!got?.replace(/\s/g,'').includes(body.replace(/\s/g,'').split('before')[1]?.trim()||'impossible'));
  await expect.soft(page.getByTestId("tasks-drawer-body")).toContainText(want);
- await page.getByTestId("tasks-start").click(); await expect.poll(async()=>((await mock("mock.calls")).calls as any[]).filter(c=>c.op==="chat.send").length).toBe(1); const sent=(await mock("mock.calls")).calls.find((c:any)=>c.op==="chat.send").params.text; expect.soft(sent).toContain(want);
+ await page.getByTestId("tasks-start").click(); await expect.poll(async()=>(await taskSends(page)).length).toBe(1); const sent=(await taskSends(page))[0].text; expect.soft(sent).toContain(want);
 });
 
 test('v9 prose drawer/comments/thread',async({page})=>{
  const body="ghp_ is a prefix\nNext line"; const want="ghp_ is a prefix\nNext line"; await setup(page,body);
  const got=await page.getByTestId("tasks-drawer-body").textContent(); console.log("V9 prose drawer masked="+!got?.replace(/\s/g,'').includes(body.replace(/\s/g,'').split('before')[1]?.trim()||'impossible'));
  await expect.soft(page.getByTestId("tasks-drawer-body")).toContainText(want);
- await page.getByTestId("tasks-start").click(); await expect.poll(async()=>((await mock("mock.calls")).calls as any[]).filter(c=>c.op==="chat.send").length).toBe(1); const sent=(await mock("mock.calls")).calls.find((c:any)=>c.op==="chat.send").params.text; expect.soft(sent).toContain(want);
+ await page.getByTestId("tasks-start").click(); await expect.poll(async()=>(await taskSends(page)).length).toBe(1); const sent=(await taskSends(page))[0].text; expect.soft(sent).toContain(want);
 });
 
 test('v9 lowercase-split drawer/comments/thread',async({page})=>{
@@ -50,5 +52,5 @@ test('v9 lowercase-split drawer/comments/thread',async({page})=>{
  const got=await page.getByTestId("tasks-drawer-body").textContent(); console.log("V9 lowercase-split drawer masked="+!got?.replace(/\s/g,'').includes(body.replace(/\s/g,'').split('before')[1]?.trim()||'impossible'));
  if(process.env.MANUT_SHOTS)await page.screenshot({path:process.env.MANUT_SHOTS+'/verify9-lowercase-split.png'});
  await expect.soft(page.getByTestId("tasks-drawer-body")).toContainText(want);
- await page.getByTestId("tasks-start").click(); await expect.poll(async()=>((await mock("mock.calls")).calls as any[]).filter(c=>c.op==="chat.send").length).toBe(1); const sent=(await mock("mock.calls")).calls.find((c:any)=>c.op==="chat.send").params.text; expect.soft(sent).toContain(want);
+ await page.getByTestId("tasks-start").click(); await expect.poll(async()=>(await taskSends(page)).length).toBe(1); const sent=(await taskSends(page))[0].text; expect.soft(sent).toContain(want);
 });

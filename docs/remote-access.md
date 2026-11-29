@@ -454,10 +454,11 @@ from the app.
 - The door listens on 127.0.0.1 only, on one fixed port, 47100 (`DOOR_PORT`), so the phone page's policy can name it and
   nothing wider; never 443, 8443 or 10000. It is the relay object made small: this Mac's own route
   `/relay/v1/hosts/<hostID>/phone`, only from the phone page's own origin (any other `Origin`, or none, is refused before a
-  hello is read), a `hello` whose token's SHA-256 the page registered, compared in constant time, within 10 seconds, then
-  binary frames of at most 65,532 bytes, the `ping` keepalive, and the relay's close codes (4400, 4401, 4403, 4404, 4409,
+  hello is read), a `hello` whose token's SHA-256 the page registered, compared in constant time, within 3 seconds of the
+  upgrade, then binary frames of at most 65,532 bytes, the `ping` keepalive, and the relay's close codes (4400, 4401, 4403, 4404, 4409,
   4413, 4429). A newer socket of a device replaces the older one, and the page hears the old stream close first. At most 8
-  sockets that have not said hello and 8 phones, counted together since all arrive from 127.0.0.1; a phone silent for three
+  sockets that have not sent a valid hello and 8 phones, counted together since all arrive from 127.0.0.1. A full waiting
+  pool closes its oldest socket to admit the new one; a valid hello leaves that pool immediately. A phone silent for three
   minutes is closed. It reads no frame and holds no key.
 - It is built on `tungstenite`, the core of the `tokio-tungstenite` crate the owner allowed on 27 Nov, without its async
   layer or any TLS: the shell's other door (`computer/hub.rs`) is plain threads, and this brings three packages into the
@@ -466,12 +467,20 @@ from the app.
   door's port alone (free, exactly the door, or someone else's), runs `serve --bg --yes --https=47100
   http://127.0.0.1:47100` only when the port is free and Tailscale reads ready, and `serve --yes --https=47100 off` only
   when the port is the door's; each change is read back. It never runs `serve reset`: this Mac already serves something of
-  the person's own on 443, which a reset would remove. Turning the road on starts the door first and stops it again if
-  serving fails, so a door is never left listening with no road to it; turning it off removes the serve entry, then closes
-  every phone.
-- Tested: 14 tests, the door's on real sockets with a WebSocket client (the route, the origin, each refusal, frames both
+  the person's own on 443, which a reset would remove. Turning the road on, including resuming it at launch, removes a
+  stale entry first, binds the door to its port, and only then serves it. If another program holds the port, binding fails
+  and nothing is served. Turning it off removes the serve entry, then closes every phone.
+- Normal quits, including the window closing when set to quit, take the entry away once while the listener still holds
+  the port. Quit waits at most two seconds for cleanup, with each of the three CLI calls capped at 500 milliseconds.
+  A hung CLI, a failed cleanup, a crash or a forced termination can still leave the background entry pointing at an
+  unheld port. A local program can then take the port and collect a phone's door token, though it still cannot read the
+  channel without K. The next launch that resumes this road removes that stale entry before binding and serving again;
+  a cleanup that cannot be confirmed prevents the road from starting.
+- Tested: the door on loopback sockets with a WebSocket client (the route, the origin, each refusal, frames both
   ways, replacing, revoking, a paused and an off Mac, the limits), the serve control with a stand-in CLI that keeps a
-  setting, beside the person's own entry on 443, which is never touched.
+  setting, beside a stand-in for the person's own entry on 443, which is never touched. Item 142 adds stale cleanup and
+  bind-before-serve, a port held by another program, once-only and bounded exit with a hanging CLI, eight idle sockets
+  followed by a valid phone, the three-second deadline, partial frames and immediate removal of valid hellos from the pool.
 - Not tried, before the road ships: on a real tailnet, that `serve` passes the WebSocket upgrade through on port 47100,
   that `off` removes only that entry (Tailscale's documented way, not in 1.104.7's help), what `serve status --json`
   prints with no serve entry at all (read as free when it is empty or `{}`, else left alone), and how an installed iPhone

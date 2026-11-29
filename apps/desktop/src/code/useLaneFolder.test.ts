@@ -1,0 +1,102 @@
+// The hooks are driven with React's state, refs and effect lifetime stood in for. The reader and deferred host answers are real.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LaneFolder, LaneReview } from "./laneFolder";
+import { READ_GAP_MS } from "./laneFolder";
+
+const hooks = vi.hoisted(() => ({ slots: [] as any[], cursor: 0, effects: [] as (() => void)[] }));
+vi.mock("react", async (original) => ({
+  ...await original<typeof import("react")>(),
+  useState: (initial: unknown) => {
+    const i = hooks.cursor++;
+    if (!(i in hooks.slots)) hooks.slots[i] = initial;
+    return [hooks.slots[i], (next: unknown) => { hooks.slots[i] = typeof next === "function" ? next(hooks.slots[i]) : next; }];
+  },
+  useRef: (initial: unknown) => {
+    const i = hooks.cursor++;
+    if (!(i in hooks.slots)) hooks.slots[i] = { current: initial };
+    return hooks.slots[i];
+  },
+  useEffect: (effect: () => void | (() => void), deps: unknown[]) => {
+    const i = hooks.cursor++;
+    const old = hooks.slots[i];
+    if (old && old.deps.length === deps.length && deps.every((d, n) => Object.is(d, old.deps[n]))) return;
+    const slot = { deps, cleanup: undefined as void | (() => void) };
+    hooks.slots[i] = slot;
+    hooks.effects.push(() => { old?.cleanup?.(); slot.cleanup = effect(); });
+  },
+}));
+const { useLaneFolderRead: useLaneFolder, useLaneReview } = await import("./useLaneFolder");
+
+function render<T>(hook: () => T): T {
+  hooks.cursor = 0;
+  const result = hook();
+  hooks.effects.splice(0).forEach((effect) => effect());
+  return result;
+}
+
+beforeEach(() => { hooks.slots = []; hooks.effects = []; vi.useFakeTimers(); });
+afterEach(() => { hooks.slots.forEach((slot) => slot?.cleanup?.()); vi.useRealTimers(); });
+
+const folder: LaneFolder = { files: [{ path: "a.ts", kind: "update", lines: ["+old"], added: 1, removed: 0 }], moreFiles: 0 };
+const review: LaneReview = { uncommitted: folder, commits: [], moreCommits: 0 };
+
+describe("reading a diff again", () => {
+  it("reads once on mount, with no automatic extra read in the next gap", async () => {
+    const host = { laneDiff: vi.fn(async () => folder) };
+    const hook = () => useLaneFolder("/lane", "same", host);
+    render(hook);
+    await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
+    expect(render(hook).got).toBe(folder);
+    expect(host.laneDiff).toHaveBeenCalledExactlyOnceWith("/lane");
+  });
+
+  it.each(["whole", "review"] as const)("Try again reads the %s once and keeps the old view until success", async (scope) => {
+    const old = scope === "whole" ? folder : review;
+    const next = scope === "whole" ? { ...folder, files: [] } : { ...review, commits: [] };
+    let finish!: (got: typeof old) => void;
+    const read = vi.fn<() => Promise<typeof old | null>>()
+      .mockResolvedValueOnce(old)
+      .mockRejectedValueOnce(new Error("git busy"))
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const host = { laneDiff: read as () => Promise<LaneFolder>, laneReview: read as () => Promise<LaneReview> };
+    let mark = "first";
+    const hook = () => scope === "whole" ? useLaneFolder("/lane", mark, host) : useLaneReview("/lane", mark, true, host);
+    render(hook);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(render(hook).got).toBe(old);
+    mark = "changed";
+    render(hook);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    const failed = render(hook);
+    expect(failed.failed).toBe(true);
+    expect(failed.got).toBe(old);
+    failed.retry();
+    failed.retry();
+    const pending = render(hook);
+    expect(pending.busy).toBe(true);
+    expect(pending.failed).toBe(true);
+    expect(pending.got).toBe(old);
+    await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
+    expect(read).toHaveBeenCalledTimes(3);
+    finish(next);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render(hook)).toMatchObject({ got: next, failed: false, busy: false });
+    await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the last result and retry after another failed attempt", async () => {
+    const host = { laneDiff: vi.fn().mockResolvedValueOnce(folder).mockRejectedValue(new Error("busy")) };
+    let mark = "first";
+    const hook = () => useLaneFolder("/lane", mark, host);
+    render(hook);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    mark = "changed";
+    render(hook);
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    render(hook).retry();
+    await vi.advanceTimersByTimeAsync(READ_GAP_MS);
+    expect(render(hook)).toMatchObject({ got: folder, failed: true, busy: false });
+    expect(host.laneDiff).toHaveBeenCalledTimes(3);
+  });
+});

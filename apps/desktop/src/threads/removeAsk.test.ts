@@ -1,138 +1,138 @@
-// The question before a conversation with Buddy is removed (item 102l-6; docs/connected-chat.md, "What 102l-6 built"). Nothing is sent by
-// asking, by Cancel, by Escape or by a press outside; the destructive button sends the removal once, with exactly the conversation the
-// question named; a refusal keeps the question open with the runtime's words and a button that works again. Written without a DOM: the
-// question is a small state machine over the store's `removeThread`, which these tests stand in for.
-import { afterEach, describe, expect, it } from "vitest";
+// The confirmation's only yes is its destructive press. An early Cancel waits for the ask and records a no.
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
 import { RemoveAsk, type ConversationRef } from "./removeAsk";
-
 afterEach(() => setLang("en"));
-
-const PRICES: ConversationRef = { bot: "buddy", thread: "cht-000000001-abc-00000001", title: "Which prices changed?" };
-const OTHER: ConversationRef = { bot: "buddy", thread: "cht-000000002-abc-00000002", title: "Plan next week's posts" };
-
-/** A `removeThread` that records each call and answers by `how`: at once, with a refusal, or when the test says. */
-function removal(how: "done" | { refused: string } | "wait" = "done") {
-  const calls: [string, string][] = [];
-  let release: () => void = () => undefined;
-  const remove = (bot: string, thread: string): Promise<void> => {
-    calls.push([bot, thread]);
-    if (how === "done") return Promise.resolve();
-    if (how === "wait") return new Promise<void>((done) => (release = done));
-    return Promise.reject({ code: "refused", message: how.refused });
-  };
-  return { calls, remove, release: () => release() };
+const C: ConversationRef = { bot: "buddy", thread: "cht-000000001-abc-00000001", title: "Which prices changed?" };
+const A = { id: "approval-1", revision: 1 };
+function fixture() {
+  const actions = { open: vi.fn(async (_c: ConversationRef) => A as typeof A | null),
+    decide: vi.fn(async (_c: ConversationRef, _a: typeof A, _yes: boolean) => {}),
+    remove: vi.fn(async (_c: ConversationRef, _a: typeof A | null) => {}) };
+  return { actions, q: new RemoveAsk(actions) };
 }
-
-describe("asking to remove a conversation", () => {
-  it("opens the question about that conversation and sends nothing", () => {
-    const r = removal();
-    const q = new RemoveAsk(r.remove);
-    expect(q.get()).toEqual({ asked: null, busy: false, error: null });
-    q.ask(PRICES);
-    expect(q.get()).toEqual({ asked: PRICES, busy: false, error: null });
-    expect(r.calls).toEqual([]);
-  });
-
-  it("is not replaced by a second Remove pressed elsewhere while the question is open", () => {
-    const q = new RemoveAsk(removal().remove);
-    q.ask(PRICES);
-    q.ask(OTHER);
-    expect(q.get().asked).toEqual(PRICES);
-  });
-
-  it("tells whoever listens when it opens and closes", () => {
-    const q = new RemoveAsk(removal().remove);
-    const seen: (string | null)[] = [];
-    const off = q.subscribe(() => seen.push(q.get().asked?.thread ?? null));
-    q.ask(PRICES);
-    q.cancel();
-    off();
-    q.ask(OTHER);
-    expect(seen).toEqual([PRICES.thread, null]);
-  });
-});
-
-describe("Cancel, Escape and a press outside", () => {
-  it("close the question and send nothing", async () => {
-    const r = removal();
-    const q = new RemoveAsk(r.remove);
-    q.ask(PRICES);
-    q.cancel();
-    expect(q.get().asked).toBeNull();
-    expect(r.calls).toEqual([]);
-    // a press of the destructive button after it was cancelled does nothing either
+describe("the removal approval confirmation", () => {
+  it("opens exactly the displayed conversation's ask and never sends yes before its press", async () => {
+    const { q, actions } = fixture();
+    q.ask(C);
+    q.ask({ ...C, thread: "other" });
+    await Promise.resolve();
+    expect(actions.open).toHaveBeenCalledExactlyOnceWith(C);
+    expect(actions.decide).not.toHaveBeenCalled();
+    expect(actions.remove).not.toHaveBeenCalled();
     await q.confirm();
-    expect(r.calls).toEqual([]);
-  });
-
-  it("do nothing while the removal is on its way, which a cancel could no longer stop", async () => {
-    const r = removal("wait");
-    const q = new RemoveAsk(r.remove);
-    q.ask(PRICES);
-    const pressed = q.confirm();
-    q.cancel();
-    expect(q.get()).toEqual({ asked: PRICES, busy: true, error: null });
-    r.release();
-    await pressed;
+    expect(actions.decide).toHaveBeenCalledExactlyOnceWith(C, A, true);
+    expect(actions.remove).toHaveBeenCalledExactlyOnceWith(C, A);
     expect(q.get().asked).toBeNull();
   });
-});
-
-describe("the destructive button", () => {
-  it("sends the removal once, for exactly the conversation the question named, and ends the question", async () => {
-    const r = removal();
-    const q = new RemoveAsk(r.remove);
-    q.ask(PRICES);
+  it.each(["Cancel", "Escape", "outside"])("%s settles a no and deletes nothing", async () => {
+    const { q, actions } = fixture();
+    q.ask(C);
+    await q.cancel();
     await q.confirm();
-    expect(r.calls).toEqual([["buddy", PRICES.thread]]);
-    expect(q.get()).toEqual({ asked: null, busy: false, error: null });
+    expect(actions.decide).toHaveBeenCalledExactlyOnceWith(C, A, false);
+    expect(actions.remove).not.toHaveBeenCalled();
+    expect(q.get().asked).toBeNull();
   });
-
-  it("sends nothing when no question is open", async () => {
-    const r = removal();
-    await new RemoveAsk(r.remove).confirm();
-    expect(r.calls).toEqual([]);
+  it("waits for an in-flight open before an early Cancel, with no orphan pending ask", async () => {
+    const { q, actions } = fixture();
+    let done!: (a: typeof A) => void;
+    actions.open.mockImplementation(() => new Promise(resolve => { done = resolve; }));
+    q.ask(C);
+    const cancel = q.cancel();
+    expect(actions.decide).not.toHaveBeenCalled();
+    done(A);
+    await cancel;
+    expect(actions.decide).toHaveBeenCalledExactlyOnceWith(C, A, false);
+    expect(actions.remove).not.toHaveBeenCalled();
   });
-
-  it("is pressed once however often it is pressed while the removal is on its way", async () => {
-    const r = removal("wait");
-    const q = new RemoveAsk(r.remove);
-    q.ask(PRICES);
+  it("ignores repeated confirms and Cancel while the yes is in flight", async () => {
+    const { q, actions } = fixture();
+    let done!: () => void;
+    actions.decide.mockImplementation(() => new Promise(resolve => { done = resolve; }));
+    q.ask(C);
     const first = q.confirm();
+    await Promise.resolve();
     await q.confirm();
-    await q.confirm();
-    expect(r.calls).toEqual([["buddy", PRICES.thread]]);
-    expect(q.get().busy).toBe(true);
-    r.release();
+    await q.cancel();
+    expect(actions.decide).toHaveBeenCalledTimes(1);
+    expect(actions.remove).not.toHaveBeenCalled();
+    done();
     await first;
-    expect(r.calls).toHaveLength(1);
+    expect(actions.remove).toHaveBeenCalledTimes(1);
   });
-
-  it("keeps the question open with the runtime's words when it was refused, the button working again, and removes nothing from the question", async () => {
-    const r = removal({ refused: "This conversation is not there any more." });
-    const q = new RemoveAsk(r.remove);
-    q.ask(PRICES);
+  it("a refusal to settle leaves the row and question, with the runtime's words", async () => {
+    const { q, actions } = fixture();
+    actions.decide.mockRejectedValue({ code: "approval_expired", message: "Cancel and choose Remove again." });
+    q.ask(C);
     await q.confirm();
-    expect(q.get()).toEqual({ asked: PRICES, busy: false, error: "This conversation is not there any more." });
-    // pressed again it is asked again, and the old reason goes while it is on its way
-    const again = q.confirm();
-    expect(q.get().error).toBeNull();
-    await again;
-    expect(r.calls).toHaveLength(2);
-    // Cancel closes it, and the reason with it
-    q.cancel();
-    expect(q.get()).toEqual({ asked: null, busy: false, error: null });
+    expect(actions.remove).not.toHaveBeenCalled();
+    expect(q.get()).toEqual({ asked: C, busy: false, error: "Cancel and choose Remove again." });
   });
-
-  it("says a failure that carries no words plainly, never as nothing", async () => {
-    const q = new RemoveAsk(() => Promise.reject(new Error("")));
-    q.ask(PRICES);
+  it("a consume refusal keeps the question; a second press reuses the same yes, never opens another", async () => {
+    const { q, actions } = fixture();
+    actions.remove.mockRejectedValue(new Error("No answer."));
+    q.ask(C);
+    await q.confirm();
+    await q.confirm();
+    expect(actions.open).toHaveBeenCalledTimes(1);
+    expect(actions.decide).toHaveBeenCalledTimes(1);
+    expect(actions.remove).toHaveBeenCalledTimes(2);
+    expect(q.get().error).toBe("No answer.");
+    await q.cancel();
+    expect(q.get().asked).toBeNull();
+  });
+  it.each(["approval_expired", "already_decided", "approval_not_found", "superseded", "approval_mismatch", "approval_owner_mismatch", "signed_out", "not_found", "removed", "unlinked", "owner_only", "no_shop"])("Cancel closes a terminal %s with no pending ask left", async code => {
+    const { q, actions } = fixture();
+    actions.decide.mockRejectedValue({ code, message: "This confirmation is no longer open." });
+    q.ask(C);
+    await q.cancel();
+    expect(q.get().asked).toBeNull();
+    expect(actions.decide).toHaveBeenCalledExactlyOnceWith(C, A, false);
+    expect(actions.remove).not.toHaveBeenCalled();
+  });
+  it("a transient failure to settle Cancel leaves the question to try no again, never yes", async () => {
+    const { q, actions } = fixture();
+    actions.decide.mockRejectedValueOnce({ code: "offline", message: "No connection." });
+    q.ask(C);
+    await q.cancel();
+    expect(q.get().asked).toBe(C);
+    expect(q.get().error).toBe("No connection.");
+    await q.cancel();
+    expect(actions.decide.mock.calls.map(c => c[2])).toEqual([false, false]);
+    expect(actions.remove).not.toHaveBeenCalled();
+    expect(q.get().asked).toBeNull();
+  });
+  it("an unsent conversation is dropped locally, with no decision", async () => {
+    const { q, actions } = fixture();
+    actions.open.mockResolvedValue(null);
+    q.ask(C);
+    await q.confirm();
+    expect(actions.decide).not.toHaveBeenCalled();
+    expect(actions.remove).toHaveBeenCalledExactlyOnceWith(C, null);
+  });
+  it("a failed open cannot be turned into a yes and can be dismissed", async () => {
+    const { q, actions } = fixture();
+    actions.open.mockRejectedValue(new Error(""));
+    q.ask(C);
     await q.confirm();
     expect(q.get().error).toBe(t("rt.chat.removeRefused"));
-    const named = new RemoveAsk(() => Promise.reject(new Error("The shop did not answer.")));
-    named.ask(PRICES);
-    await named.confirm();
-    expect(named.get().error).toBe("The shop did not answer.");
+    expect(actions.decide).not.toHaveBeenCalled();
+    expect(actions.remove).not.toHaveBeenCalled();
+    await q.cancel();
+    expect(q.get().asked).toBeNull();
+  });
+  it("does nothing without an ask, and notifies subscribers when it opens and closes", async () => {
+    const { q, actions } = fixture();
+    await q.confirm();
+    await q.cancel();
+    expect(actions.open).not.toHaveBeenCalled();
+    const seen: (string | null)[] = [];
+    const off = q.subscribe(() => seen.push(q.get().asked?.thread ?? null));
+    q.ask(C);
+    await q.cancel();
+    off();
+    expect(seen[0]).toBe(C.thread);
+    expect(seen.at(-1)).toBeNull();
   });
 });

@@ -6,7 +6,7 @@
 //!   certificate under its `ts.net` name and ends TLS there; nothing on any other network can open it.
 //! - It speaks the phone's side of the relay's protocol and nothing else (docs/relay-protocol-v1.md, sections 2, 4, 6 to
 //!   11): the route `/relay/v1/hosts/<hostID>/phone` of this Mac's own host id, from the phone page's own origin; a `hello`
-//!   with a device id and token whose SHA-256 the page registered, compared in constant time, within 10 seconds; then
+//!   with a device id and token whose SHA-256 the page registered, compared in constant time, within 3 seconds; then
 //!   binary frames of at most 65,532 bytes, the `ping` keepalive, and the relay's close codes. It is the relay object made
 //!   small and local: it reads no frame (each carries `@manut/remote-channel`'s sealed records, which only the page and the
 //!   phone hold keys for), decides nothing, and holds no key.
@@ -14,17 +14,17 @@
 //!   what a new phone is told about the Mac (`door_status`), and is handed each stream's `open`, frames and `close` over a
 //!   Tauri channel, so `remote/link.ts`'s session code serves both roads alike.
 //! - Every connection arrives from 127.0.0.1, so its limits count all connections together, never by address: at most 8
-//!   that have not said `hello` yet and 8 phones.
+//!   that have not said a valid `hello` yet and 8 phones. A full waiting pool evicts its oldest socket for the new one.
 //!
 //! Pairing, the channel's key K and each ask's challenge are the same on this road as on the relay's: a tailnet holds
 //! teammates' devices, shared devices and compromised ones, and TLS ends in Tailscale, not in Manut AI. Nothing here reads
 //! a `Tailscale-User-Login` header as who someone is. Nothing is logged: no token, device id or frame reaches a log line
 //! or an error.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, LazyLock, Mutex};
 
 use crate::lock::LockOrRecover;
 use std::time::{Duration, Instant};
@@ -41,7 +41,7 @@ use tungstenite::{accept_hdr_with_config, Message, WebSocket};
 pub const MAX_MESSAGE: usize = 65_536;
 pub const MAX_PAYLOAD: usize = 65_532;
 /// How long a socket has to say a valid `hello` after the upgrade.
-pub const AUTH_WAIT: Duration = Duration::from_secs(10);
+pub const AUTH_WAIT: Duration = Duration::from_secs(3);
 /// Sockets that have not said `hello` yet, and phones, at once. All arrive from 127.0.0.1, so these count everyone.
 pub const UNAUTH_MAX: usize = 8;
 pub const PHONES_MAX: usize = 8;
@@ -116,7 +116,7 @@ struct Inner {
     origin: String,
     devices: Mutex<HashMap<String, [u8; 32]>>,
     phones: Mutex<HashMap<u32, Phone>>,
-    unauth: AtomicUsize,
+    unauth: Mutex<VecDeque<Arc<TcpStream>>>,
     state: Mutex<(HostState, u64)>,
     events: Arc<dyn DoorEvents>,
     stop: AtomicBool,
@@ -127,6 +127,7 @@ struct Inner {
 pub struct Door {
     inner: Arc<Inner>,
     addr: SocketAddr,
+    listener: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 /// A device id as the relay takes one: a UUID in upper-case 8-4-4-4-12 form.
@@ -173,6 +174,10 @@ fn now_secs() -> u64 {
 }
 
 fn close_with(ws: &mut WebSocket<TcpStream>, code: u16, reason: &'static str) {
+    // The unauthenticated phase is nonblocking so partial frames cannot extend its deadline.
+    let _ = ws.get_mut().set_nonblocking(false);
+    let _ = ws.get_mut().set_read_timeout(Some(TICK));
+    let _ = ws.get_mut().set_write_timeout(Some(TICK));
     let _ = ws.close(Some(CloseFrame { code: CloseCode::from(code), reason: reason.into() }));
     // let the close frame go out and the other side answer, briefly
     let until = Instant::now() + Duration::from_millis(300);
@@ -185,17 +190,35 @@ fn close_with(ws: &mut WebSocket<TcpStream>, code: u16, reason: &'static str) {
     }
 }
 
-/// Counts a socket among those that have not said `hello` until it is dropped or `done` is called.
-struct Unauth<'a>(&'a AtomicUsize, bool);
-impl Unauth<'_> {
-    fn done(&mut self) {
-        if !self.1 {
-            self.0.fetch_sub(1, Ordering::SeqCst);
-            self.1 = true;
+/// Holds a waiting place until the valid hello or any early return. Socket identity keeps an evicted guard from
+/// removing the socket that replaced it.
+struct Unauth {
+    inner: Arc<Inner>,
+    socket: Option<Arc<TcpStream>>,
+}
+impl Unauth {
+    fn admit(inner: &Arc<Inner>, tcp: &TcpStream) -> Option<Self> {
+        let socket = Arc::new(tcp.try_clone().ok()?);
+        let mut pool = inner.unauth.lock_or_recover();
+        if pool.len() >= UNAUTH_MAX {
+            if let Some(oldest) = pool.pop_front() {
+                let _ = oldest.shutdown(Shutdown::Both);
+            }
         }
+        pool.push_back(socket.clone());
+        Some(Self { inner: inner.clone(), socket: Some(socket) })
+    }
+
+    /// False means this socket was already evicted, so it may not become a phone even if its hello was read meanwhile.
+    fn done(&mut self) -> bool {
+        let Some(socket) = self.socket.take() else { return false };
+        let mut pool = self.inner.unauth.lock_or_recover();
+        let Some(index) = pool.iter().position(|s| Arc::ptr_eq(s, &socket)) else { return false };
+        pool.remove(index);
+        true
     }
 }
-impl Drop for Unauth<'_> {
+impl Drop for Unauth {
     fn drop(&mut self) {
         self.done();
     }
@@ -225,21 +248,23 @@ impl Door {
             origin: origin.trim_end_matches('/').to_string(),
             devices: Mutex::new(HashMap::new()),
             phones: Mutex::new(HashMap::new()),
-            unauth: AtomicUsize::new(0),
+            unauth: Mutex::new(VecDeque::new()),
             state: Mutex::new((HostState::Available, now_secs())),
             events,
             stop: AtomicBool::new(false),
             auth_wait,
         });
         let i = inner.clone();
-        std::thread::Builder::new()
+        let listener = std::thread::Builder::new()
             .name("remote-door".into())
             .spawn(move || {
                 while !i.stop.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((s, _)) => {
+                            // Admit in accept order, before spawning, so the oldest socket is deterministic.
+                            let Some(unauth) = Unauth::admit(&i, &s) else { continue };
                             let i = i.clone();
-                            let _ = std::thread::Builder::new().name("remote-door-phone".into()).spawn(move || serve(&i, s));
+                            let _ = std::thread::Builder::new().name("remote-door-phone".into()).spawn(move || serve(&i, s, unauth));
                         }
                         Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(TICK),
                         Err(_) => std::thread::sleep(TICK),
@@ -247,7 +272,7 @@ impl Door {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Door { inner, addr })
+        Ok(Door { inner, addr, listener: Mutex::new(Some(listener)) })
     }
 
     pub fn addr(&self) -> SocketAddr {
@@ -298,6 +323,13 @@ impl Door {
     /// Closes every phone and stops listening.
     pub fn stop(&self) {
         self.inner.stop.store(true, Ordering::SeqCst);
+        // Join only the nonblocking accept loop so the next road start can bind the same port at once.
+        if let Some(listener) = self.listener.lock_or_recover().take() {
+            let _ = listener.join();
+        }
+        for socket in self.inner.unauth.lock_or_recover().drain(..) {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
         for p in self.inner.phones.lock_or_recover().values() {
             let _ = p.tx.send(Out::Close(close::NORMAL, "closed"));
         }
@@ -330,12 +362,7 @@ fn getrandom_fill(b: &mut [u8]) -> bool {
 }
 
 /// One connection, from the upgrade to its close.
-fn serve(inner: &Arc<Inner>, tcp: TcpStream) {
-    if inner.unauth.fetch_add(1, Ordering::SeqCst) >= UNAUTH_MAX {
-        inner.unauth.fetch_sub(1, Ordering::SeqCst);
-        return;
-    }
-    let mut unauth = Unauth(&inner.unauth, false);
+fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
     let _ = tcp.set_nonblocking(false);
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(inner.auth_wait));
@@ -359,6 +386,9 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream) {
     };
     let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
     let Ok(mut ws) = accept_hdr_with_config(tcp, check, Some(config)) else { return };
+    if ws.get_mut().set_nonblocking(true).is_err() {
+        return;
+    }
 
     // the hello, within the wait; the `ping` keepalive may come first and is answered
     let started = Instant::now();
@@ -372,16 +402,23 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream) {
             }
             Ok(Message::Ping(_)) | Ok(Message::Pong(_)) => {}
             Ok(Message::Text(t)) => match hello_ok(t.as_str(), &inner.devices.lock_or_recover()) {
-                Some(d) => break d,
+                Some(d) => {
+                    if !unauth.done() {
+                        return;
+                    }
+                    break d;
+                }
                 None => return close_with(&mut ws, close::UNAUTHENTICATED, "unauthenticated"),
             },
             Ok(_) => return close_with(&mut ws, close::UNAUTHENTICATED, "unauthenticated"),
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                return close_with(&mut ws, close::UNAUTHENTICATED, "unauthenticated");
+                std::thread::sleep(TICK.min(inner.auth_wait.saturating_sub(started.elapsed())));
             }
             Err(_) => return,
         }
     };
+    let _ = ws.get_mut().set_nonblocking(false);
+    let _ = ws.get_mut().set_read_timeout(Some(TICK));
 
     // the Mac takes phones only while available; otherwise the phone is told why, as the relay tells it
     let (state, at) = *inner.state.lock_or_recover();
@@ -411,7 +448,6 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream) {
         phones.insert(s, Phone { device: device.clone(), tx, quiet: quiet.clone() });
         s
     };
-    unauth.done();
     inner.events.open(stream, &device);
     if ws.send(Message::Text(json!({"t": "ready", "v": 1}).to_string().into())).is_err() {
         return finish(inner, stream, &quiet, "closed");
@@ -505,7 +541,65 @@ impl DoorEvents for ChannelEvents {
     }
 }
 
-static DOOR: Mutex<Option<Door>> = Mutex::new(None);
+/// Serializes road changes so a stale proxy is removed before a listener is replaced or rebound.
+#[derive(Default)]
+struct Road {
+    door: Mutex<Option<Door>>,
+    exiting: AtomicBool,
+}
+
+impl Road {
+    fn on_with(&self, exe: Option<&std::path::Path>, port: u16, limit: Duration, bind: impl FnOnce() -> Result<Door, String>) -> Result<(), String> {
+        let mut slot = self.door.lock_or_recover();
+        if self.exiting.load(Ordering::SeqCst) {
+            return Err("Manut AI is quitting".into());
+        }
+        // A crash can leave --bg pointing here. Remove it even if binding will fail, before any new hello can arrive.
+        crate::tailscale_serve::serve_off_with(exe, port, limit)?;
+        if let Some(old) = slot.take() {
+            old.stop();
+        }
+        let door = bind()?;
+        if door.addr().port() != port {
+            return Err("the door is not on its own port".into());
+        }
+        crate::tailscale_serve::serve_on_with(exe, port, limit)?;
+        *slot = Some(door);
+        Ok(())
+    }
+
+    fn off_with(&self, off: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let mut slot = self.door.lock_or_recover();
+        let served = off();
+        slot.take();
+        served
+    }
+
+    /// Both quit paths may arrive here. The worker owns the listener until off finishes; the event loop waits only once.
+    fn shutdown_with(self: &Arc<Self>, off: impl FnOnce() -> Result<(), String> + Send + 'static, wait: Duration) -> Result<(), String> {
+        if self.exiting.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        let road = self.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new().name("remote-door-exit".into()).spawn(move || {
+            let mut slot = road.door.lock_or_recover();
+            let result = if slot.is_some() { off() } else { Ok(()) };
+            slot.take();
+            let _ = tx.send(result);
+        }).map_err(|_| "the door could not be stopped".to_string())?;
+        rx.recv_timeout(wait).map_err(|_| "the door did not stop before quit".to_string())?
+    }
+}
+
+static ROAD: LazyLock<Arc<Road>> = LazyLock::new(|| Arc::new(Road::default()));
+
+/// A quit must finish even if another road change holds the lock or a CLI leaves its output pipe open.
+const EXIT_WAIT: Duration = Duration::from_secs(2);
+
+pub fn shutdown() {
+    let _ = ROAD.shutdown_with(|| crate::tailscale_serve::serve_off_on_exit(crate::tailscale_serve::DOOR_PORT), EXIT_WAIT);
+}
 
 /// What turning the road on gives the page: the Mac's name on the tailnet and the door's port, for the pairing code.
 #[derive(serde::Serialize)]
@@ -524,21 +618,10 @@ pub async fn tailscale_door_on(host_id: String, origin: String, on_event: tauri:
             return Err("Tailscale is not ready on this Mac".to_string());
         };
         let port = crate::tailscale_serve::DOOR_PORT;
-        let mut slot = DOOR.lock_or_recover();
-        if let Some(old) = slot.take() {
-            old.stop();
-        }
-        let door = Door::start(SocketAddr::from(([127, 0, 0, 1], port)), &host_id, &origin, Arc::new(ChannelEvents(on_event)))?;
-        // Tailscale will serve exactly this port: the door must be on it, never on one the system picked instead
-        if door.addr().port() != port {
-            door.stop();
-            return Err("the door is not on its own port".to_string());
-        }
-        if let Err(e) = crate::tailscale_serve::serve_on(port) {
-            door.stop();
-            return Err(e);
-        }
-        *slot = Some(door);
+        let exe = crate::tailscale_serve::cli();
+        ROAD.on_with(exe.as_deref(), port, crate::tailscale::LIMIT, || {
+            Door::start(SocketAddr::from(([127, 0, 0, 1], port)), &host_id, &origin, Arc::new(ChannelEvents(on_event)))
+        })?;
         Ok(DoorOn { name, port })
     })
     .await
@@ -550,11 +633,7 @@ pub async fn tailscale_door_on(host_id: String, origin: String, on_event: tauri:
 #[tauri::command]
 pub async fn tailscale_door_off() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let served = crate::tailscale_serve::serve_off(crate::tailscale_serve::DOOR_PORT);
-        if let Some(door) = DOOR.lock_or_recover().take() {
-            door.stop();
-        }
-        served
+        ROAD.off_with(|| crate::tailscale_serve::serve_off(crate::tailscale_serve::DOOR_PORT))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -562,24 +641,24 @@ pub async fn tailscale_door_off() -> Result<(), String> {
 
 #[tauri::command]
 pub fn door_devices(devices: Vec<DeviceEntry>) -> bool {
-    DOOR.lock_or_recover().as_ref().map(|d| d.set_devices(&devices)).is_some()
+    ROAD.door.lock_or_recover().as_ref().map(|d| d.set_devices(&devices)).is_some()
 }
 
 #[tauri::command]
 pub fn door_status(state: HostState) -> bool {
-    DOOR.lock_or_recover().as_ref().map(|d| d.set_status(state)).is_some()
+    ROAD.door.lock_or_recover().as_ref().map(|d| d.set_status(state)).is_some()
 }
 
 /// A frame for the phone on `stream`, its payload in standard base64.
 #[tauri::command]
 pub fn door_send(stream: u32, data: String) -> bool {
     let Ok(payload) = data_encoding::BASE64.decode(data.as_bytes()) else { return false };
-    DOOR.lock_or_recover().as_ref().is_some_and(|d| d.send(stream, payload))
+    ROAD.door.lock_or_recover().as_ref().is_some_and(|d| d.send(stream, payload))
 }
 
 #[tauri::command]
 pub fn door_close(stream: u32) -> bool {
-    DOOR.lock_or_recover().as_ref().is_some_and(|d| d.close_stream(stream))
+    ROAD.door.lock_or_recover().as_ref().is_some_and(|d| d.close_stream(stream))
 }
 
 #[cfg(test)]
@@ -648,6 +727,99 @@ mod tests {
 
     fn route() -> String {
         format!("/relay/v1/hosts/{HOST}/phone")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launch_removes_a_stale_entry_then_binds_before_serving() {
+        use crate::tailscale_serve::tests::{calls, ours, stub, STATUS};
+        let reserve = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let addr = reserve.local_addr().unwrap();
+        drop(reserve);
+        let port = addr.port();
+        let dir = stub("launch-order", &ours(port), &ours(port), &json!({}));
+        let exe = dir.join("tailscale");
+        let road = Road::default();
+        road.on_with(Some(&exe), port, Duration::from_secs(1), || {
+            assert_eq!(calls(&dir), [STATUS.to_string(), format!("[serve][--yes][--https={port}][off]"), STATUS.to_string()]);
+            Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default()))
+        }).unwrap();
+        assert!(TcpListener::bind(addr).is_err(), "the served port stays held by our listener");
+        assert_eq!(&calls(&dir)[3..], [STATUS.to_string(), format!("[serve][--bg][--yes][--https={port}][http://127.0.0.1:{port}]"), STATUS.to_string()]);
+        road.on_with(Some(&exe), port, Duration::from_secs(1), || {
+            Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default()))
+        }).expect("a replaced listener releases its port before the next bind");
+        road.off_with(|| crate::tailscale_serve::serve_off_with(Some(&exe), port, Duration::from_secs(1))).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_port_held_by_another_program_loses_the_stale_entry_and_is_never_served() {
+        use crate::tailscale_serve::tests::{calls, ours, stub, STATUS};
+        let squatter = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let addr = squatter.local_addr().unwrap();
+        let port = addr.port();
+        let dir = stub("launch-busy", &ours(port), &ours(port), &json!({}));
+        let exe = dir.join("tailscale");
+        let road = Road::default();
+        assert!(road.on_with(Some(&exe), port, Duration::from_secs(1), || {
+            Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default()))
+        }).unwrap_err().contains("could not open its port"));
+        assert_eq!(calls(&dir), [STATUS.to_string(), format!("[serve][--yes][--https={port}][off]"), STATUS.to_string()]);
+        assert!(road.door.lock().unwrap().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_removes_the_serve_entry_once_while_the_listener_still_holds_its_port() {
+        use crate::tailscale_serve::tests::{calls, ours, stub, STATUS};
+        let d = door(&Arc::new(Heard::default()), AUTH_WAIT);
+        let addr = d.addr();
+        let port = addr.port();
+        let road = Arc::new(Road { door: Mutex::new(Some(d)), ..Default::default() });
+        let dir = stub("exit-once", &ours(port), &ours(port), &json!({}));
+        let exe = dir.join("tailscale");
+        road.shutdown_with(move || {
+            assert!(TcpListener::bind(addr).is_err(), "cleanup must run before the listener lets go");
+            crate::tailscale_serve::serve_off_with(Some(&exe), port, Duration::from_millis(500))
+        }, EXIT_WAIT).unwrap();
+        road.shutdown_with(|| panic!("a second quit must not run off again"), EXIT_WAIT).unwrap();
+        assert_eq!(calls(&dir), [STATUS.to_string(), format!("[serve][--yes][--https={port}][off]"), STATUS.to_string()]);
+        assert!(road.door.lock().unwrap().is_none());
+        assert_eq!(road.on_with(None, port, Duration::from_secs(1), || panic!("no bind during quit")).unwrap_err(), "Manut AI is quitting");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_is_bounded_when_the_tailscale_off_command_hangs() {
+        use crate::tailscale_serve::tests::{calls, ours, stub};
+        let d = door(&Arc::new(Heard::default()), AUTH_WAIT);
+        let port = d.addr().port();
+        let road = Arc::new(Road { door: Mutex::new(Some(d)), ..Default::default() });
+        let dir = stub("exit-hung", &ours(port), &ours(port), &json!({}));
+        let exe = dir.join("tailscale");
+        let script = std::fs::read_to_string(&exe).unwrap().replace("cp \"$dir/off.json\" \"$dir/now.json\"", "exec sleep 30");
+        std::fs::write(&exe, script).unwrap();
+        let start = Instant::now();
+        assert!(road.shutdown_with(move || crate::tailscale_serve::serve_off_with(Some(&exe), port, Duration::from_millis(500)), EXIT_WAIT).is_err());
+        assert!(start.elapsed() < EXIT_WAIT);
+        assert_eq!(calls(&dir).iter().filter(|c| c.ends_with("[off]")).count(), 1, "{:?}", calls(&dir));
+        assert!(road.door.lock().unwrap().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn exit_wait_is_bounded_even_while_another_road_change_holds_the_lock() {
+        let road = Arc::new(Road::default());
+        let lock = road.door.lock().unwrap();
+        let start = Instant::now();
+        assert!(road.shutdown_with(|| panic!("an unused road needs no CLI"), Duration::from_millis(100)).is_err());
+        assert!(start.elapsed() < Duration::from_secs(1));
+        drop(lock);
+        road.shutdown_with(|| panic!("quit stays once only"), EXIT_WAIT).unwrap();
     }
 
     fn hello(ws: &mut Client, device: &str, tok: &str) {
@@ -815,6 +987,66 @@ mod tests {
         let host: Value = serde_json::from_str(&next(&mut ws)).unwrap();
         assert_eq!(host["state"], "off");
         assert_eq!(next(&mut ws), "close 4404");
+    }
+
+    #[test]
+    fn eight_idle_sockets_do_not_keep_out_a_phone_with_a_valid_hello() {
+        let heard = Arc::new(Heard::default());
+        let d = door(&heard, AUTH_WAIT);
+        let mut idle: Vec<_> = (0..UNAUTH_MAX).map(|_| dial(&d, &route(), Some(ORIGIN)).unwrap()).collect();
+        let mut phone = dial(&d, &route(), Some(ORIGIN)).expect("a new phone must be admitted to the full waiting pool");
+        hello(&mut phone, DEVICE, &token(1).1);
+        assert_eq!(next(&mut phone), r#"{"t":"ready","v":1}"#);
+        let oldest = next(&mut idle[0]);
+        assert!(oldest.starts_with("close") || oldest.starts_with("gone"), "the oldest socket must be closed: {oldest}");
+        idle[1].send(Message::Text("ping".into())).unwrap();
+        assert_eq!(next(&mut idle[1]), "pong", "the next oldest socket is still admitted");
+        // A valid hello frees its waiting place, so another idle socket cannot evict this phone.
+        let _new_idle = dial(&d, &route(), Some(ORIGIN)).unwrap();
+        idle[1].send(Message::Text("ping".into())).unwrap();
+        assert_eq!(next(&mut idle[1]), "pong", "the valid hello already freed its waiting place");
+        phone.send(Message::Text("ping".into())).unwrap();
+        assert_eq!(next(&mut phone), "pong");
+        phone.send(Message::Binary(b"sealed after eviction".to_vec().into())).unwrap();
+        assert!(heard.wait(2)[1].ends_with("sealed after eviction"));
+    }
+
+    #[test]
+    fn an_idle_socket_is_closed_three_seconds_after_the_upgrade() {
+        let heard = Arc::new(Heard::default());
+        let d = door(&heard, AUTH_WAIT);
+        let mut idle = dial(&d, &route(), Some(ORIGIN)).unwrap();
+        let start = Instant::now();
+        assert_eq!(next(&mut idle), "close 4401");
+        assert!(start.elapsed() >= Duration::from_millis(2800));
+        assert!(start.elapsed() < Duration::from_millis(4500), "the hello deadline is three seconds");
+        assert!(heard.all().is_empty());
+    }
+
+    #[test]
+    fn a_valid_hello_leaves_the_waiting_pool_even_when_the_mac_is_paused() {
+        let heard = Arc::new(Heard::default());
+        let d = door(&heard, AUTH_WAIT);
+        d.set_status(HostState::Paused);
+        let mut phone = dial(&d, &route(), Some(ORIGIN)).unwrap();
+        hello(&mut phone, DEVICE, &token(1).1);
+        assert!(next(&mut phone).contains("paused"));
+        assert!(d.inner.unauth.lock().unwrap().is_empty(), "a valid hello frees its place before host-state checks");
+        assert_eq!(next(&mut phone), "close 4404");
+    }
+
+    #[test]
+    fn a_partial_first_frame_cannot_hold_a_waiting_place_past_the_deadline() {
+        use std::io::Write;
+        let heard = Arc::new(Heard::default());
+        let d = door(&heard, Duration::from_millis(200));
+        let mut phone = dial(&d, &route(), Some(ORIGIN)).unwrap();
+        // A masked text frame promises 128 payload bytes but sends only one.
+        phone.get_mut().write_all(&[0x81, 0xfe, 0, 128, 0, 0, 0, 0, b'a']).unwrap();
+        let start = Instant::now();
+        assert_eq!(next(&mut phone), "close 4401");
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(heard.all().is_empty());
     }
 
     #[test]

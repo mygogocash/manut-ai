@@ -1,3 +1,4 @@
+import { taskSends, taskLaneTitles } from "./task-lanes";
 // The verifier's Tasks probes on PR #2908 (missing gh, repository attacks, terminal here, a 50 KB body, and a
 // token-like string in an issue: masked in the list, the drawer, the error line and Start in thread's text).
 import {test,expect,type Page} from '@playwright/test';
@@ -9,6 +10,7 @@ async function setup(page:Page, opts:{missing?:boolean,body?:string,title?:strin
  await mock('mock.reset'); await mock('mock.threads',{bot:'kami',threads:[{title:'Verify7 folder',ago:60,cwd:CWD}]});
  await page.addInitScript(({repo,cwd,opts})=>{
  localStorage.setItem('manut.theme','dark');localStorage.removeItem('manut.tasks');
+ (window as any).__manutMockAgents=['claude','codex']; (window as any).__manutBranches={[cwd]:'main'};
  const row={number:1,title:opts.title||'Independent probe',state:'open',url:`https://github.com/${repo}/issues/1`,labels:[],author:'tester',created:1700000000,updated:1700000000,checks:null};
  (window as any).__manutTasks={status:{github:{installed:!opts.missing,signed_in:!opts.missing}},items:{[`github:${repo}:issues`]:[row]},details:{[`github:${repo}:issues:1`]:{body:opts.body||'body',comments:[{author:'p',body:opts.body||'c',created:1700000000}],checks:[]}},remotes:{[cwd]:{source:'github',repo}},errors:opts.error?{[`github:${repo}`]:opts.error}:{}};
  },{repo:REPO,cwd:CWD,opts});
@@ -32,8 +34,8 @@ test('independent terminal here starts a shell in cloned repo',async({page})=>{
 });
 test('independent 50 KB unicode body is trimmed in thread send',async({page})=>{
  await setup(page,{body:'한글 '.repeat(7500)});await page.getByTestId('tasks-row-1').click();await expect(page.getByTestId('tasks-drawer-body')).toContainText('한글');
- await page.getByTestId('tasks-start').click();await expect.poll(async()=>((await mock('mock.calls')).calls as any[]).filter(c=>c.op==='chat.send').length).toBe(1);
- const sent=(await mock('mock.calls')).calls.find((c:any)=>c.op==='chat.send').params;
+ await page.getByTestId('tasks-start').click();await expect.poll(async()=>(await taskSends(page)).length).toBe(1);
+ const sent=(await taskSends(page))[0];
  const body=sent.text.split('\n\n')[2];console.log('BODY BYTES',new TextEncoder().encode(body).length);expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(4096);expect(sent.text).toContain('Work on this issue.');expect(sent.session).toBeTruthy();
 });
 test('independent fake token is masked in the list, the drawer and Start in thread',async({page})=>{
@@ -47,9 +49,8 @@ test('independent fake token is masked in the list, the drawer and Start in thre
  await expect(drawer).not.toContainText(fake);await expect(drawer).not.toContainText('abc123');
  await expect(page.getByTestId('tasks-drawer-body')).toContainText('GH_TOKEN=••••');
  expect(logged).toBe(false);
- await page.getByTestId('tasks-start').click();await expect.poll(async()=>((await mock('mock.calls')).calls as any[]).filter(c=>c.op==='chat.send').length).toBe(1);
- const calls=(await mock('mock.calls')).calls as any[];
- const sent=calls.find(c=>c.op==='chat.send').params.text as string;const made=calls.find(c=>c.op==='thread.create').params.title as string;
+ await page.getByTestId('tasks-start').click();await expect.poll(async()=>(await taskSends(page)).length).toBe(1);
+ const sent=(await taskSends(page))[0].text;const made=(await taskLaneTitles(page))[0] as string;
  expect(sent).not.toContain(fake);expect(made).not.toContain(fake);expect(sent).toContain('example credential ••••');expect(made).toBe('#1 leak ••••');
 });
 test('independent fake token in an error line is masked',async({page})=>{

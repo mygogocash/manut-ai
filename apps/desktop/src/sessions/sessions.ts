@@ -44,7 +44,7 @@ import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFil
 import { settleApproval } from "../chat/cards/respond";
 import { afterBranchRead, beforeBranchRead, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
-import { planLaneBranch, workDir, type LaneBranch } from "../code/laneBranch";
+import { planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
 import { openFolderInEditor } from "../code/editor";
 import { startOf, worktreeSettings } from "../lib/worktrees";
 import { forgetLane, keptLanesChanged, noteLaneEvent } from "../code/laneStore";
@@ -387,22 +387,28 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       const plan = planLaneBranch({ title: r.title || r.promptTitle || "", current, prefix: ws.prefix });
       if (plan.kind === "none") return false;
       // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first
-      const made = await host.laneWorktree(r.cwd, plan.names, unattended.has(id) ? { ...startOf(ws), unattended: true } : startOf(ws));
+      const start = { ...startOf(ws), ...(r.laneSource ? { source: r.laneSource } : {}), ...(unattended.has(id) ? { unattended: true } : {}) };
+      const made = await host.laneWorktree(r.cwd, plan.names, start);
       if (!rec(id)) {
         // closed while its folder was made: the folder goes as a close takes it (nothing is in it yet)
         void letLaneGo({ name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree }, r.cwd);
         return false;
       }
-      patchRec(id, { lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree } });
+      patchRec(id, { lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree, ...(made.sparse_error ? { sparseError: made.sparse_error } : {}) } });
       const key = keys.get(id);
       if (key) {
-        const said = [tr("lane.note.made", { branch: made.branch, base: made.base, folder: made.dir })];
-        if (made.left > 0) said.push(made.left === 1 ? tr("lane.note.leftOne", { base: made.base }) : tr("lane.note.leftMany", { n: made.left, base: made.base }));
+        // A branch the person chose and the lane took itself (item 147) was not made from the developer's: its commits go on it, and
+        // what stayed behind is measured against its own last commit. One a folder held was copied, and reads as any lane made from a branch.
+        const own = !!r.laneSource && made.local !== "branch_taken";
+        const from = own ? made.branch : made.base;
+        const said = [own ? tr("lane.from.made", { branch: made.branch, folder: made.dir }) : tr("lane.note.made", { branch: made.branch, base: made.base, folder: made.dir })];
+        if (made.left > 0) said.push(made.left === 1 ? tr("lane.note.leftOne", { base: from }) : tr("lane.note.leftMany", { n: made.left, base: from }));
         // the one exception: the project's own agent settings git does not hold, kept out of git in the lane
         if (made.config > 0) said.push(made.config === 1 ? tr("lane.note.configOne") : tr("lane.note.configMany", { n: made.config }));
         if (made.stayed > 0) said.push(made.stayed === 1 ? tr("lane.note.stayedOne") : tr("lane.note.stayedMany", { n: made.stayed }));
         // where it started, said whenever the person asked for the remote: from it, or why from the local branch
-        if (made.from) said.push(tr("lane.note.fromRemote", { remote: made.from }));
+        if (made.local === "branch_taken") said.push(tr("lane.from.copied", { base: made.base, branch: made.branch }));
+        else if (made.from) said.push(tr("lane.note.fromRemote", { remote: made.from }));
         else if (ws.remote && made.local) said.push(tr(`lane.note.local.${made.local}` as Key, { base: made.base }));
         said.push(tr("lane.note.install"));
         store().dispatch({ type: "system.note", bot: key, text: said.join(" "), now: Date.now() });
@@ -412,6 +418,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       /* no folder of its own. A folder the person chose that cannot be used now is said: the lane then works in the session's
          folder, not where they asked, and nothing is made anywhere else. */
       const code = e instanceof Error ? e.message : String(e);
+      if (r.laneSource) patchRec(id, { error: tr("lane.from.failed", { error: code }) });
       // the repository's own config names a program or another address, and nobody is there (item 114): the run says which
       if (unattended.has(id) && code.startsWith("config:")) laneConfig.set(id, code.slice("config:".length));
       const key = keys.get(id);
@@ -1197,10 +1204,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * used, else the first installed) in the last folder used (else home). An open draft is reused rather than
    * stacking a second one, and takes the agent picked. Nothing starts here.
    */
-  const draft = (agent?: AgentId): string => {
+  const draft = (want?: AgentId, fresh = false): string => {
+    // pi and OmO are never a draft's agent (item 170): the usual agent instead, as for one the person did not name
+    const agent = want && asksFirst(want) ? want : undefined;
     // a workflow's lane, a draft only while it starts, is never the person's
     // nor a chat Continue with made (item 97): it is tied to its lane and the chat it continues
-    const open = state.list.find((r) => r.status === "draft" && !r.workflow && !r.job && !r.helperOf && !r.continuedFrom);
+    const open = !fresh && state.list.find((r) => r.status === "draft" && !r.workflow && !r.job && !r.helperOf && !r.continuedFrom && !runs.taskQueued(r.id));
     if (open) {
       if (agent) setDraft(open.id, { agent });
       store().actions.openSession(open.id);
@@ -1230,15 +1239,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * branch is named from it. An open draft is reused, as `draft` does. The draft carries the agent's Ask mode, so the lane's agent
    * starts in it whatever mode the person used last (item 167g); the empty Code page's box starts its lanes through here too.
    */
-  const draftChat = (agent: AgentId, cwd?: string): string => {
-    const id = draft(agent);
+  const draftChat = (agent: AgentId, cwd?: string, fresh = false, source?: LaneSource): string => {
+    const id = draft(agent, fresh);
     if (cwd) setDraft(id, { cwd });
     // kept for the agent on this computer, as the draft's own Chat or Terminal choice is (an agent with no chat keeps none)
     setOpen(id, "chat");
     // named on its command line when it starts (item 89), as every other lane's Ask mode is; an agent with no modes here starts in
     // the careful one the shell picks
     const ask = ASK_MODE[agent];
-    if (rec(id)?.status === "draft") patchRec(id, { mode: ask && modesOf(agent).includes(ask) ? ask : undefined });
+    if (rec(id)?.status === "draft") patchRec(id, { mode: ask && modesOf(agent).includes(ask) ? ask : undefined, laneSource: source });
     return id;
   };
 
@@ -1501,6 +1510,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const continueWith = (id: string, pick: ContinuePick, context?: { title: string; text: string; ref: string; scope: Scope }): string | null => {
     const old = rec(id);
     if (!old || old.status === "draft" || !keys.get(id)) return null;
+    // the menu offers only agents that ask before they act; pi and OmO are refused here too, whoever asks (items 139 and 170)
+    if (!asksFirst(pick.agent)) return null;
     const linkId = old.linkId ?? freshLinkId();
     if (!old.linkId) patchRec(id, { linkId });
     const r = continuedDraft({ ...old, linkId }, pick, { id: `s${++seq}`, linkId: freshLinkId(), now: Date.now() });
@@ -1528,8 +1539,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const draftHere = (id: string): string | null => {
     const r = rec(id);
     if (!r) return null;
-    // an agent manut no longer offers: a New session on the usual agent, in the same folder
-    if (isGone(r.agent)) {
+    // an agent manut no longer offers, or one it starts nowhere (pi and OmO, item 170): a New session on the usual agent, in
+    // the same folder
+    if (isGone(r.agent) || !asksFirst(r.agent)) {
       const d = draft();
       if (r.cwd) setDraft(d, { cwd: r.cwd });
       return d;
@@ -1543,10 +1555,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * TERMINALS +: start `agent` (or the Shell, `SHELL`) in a terminal in `cwd` (none: the last folder used, else home)
    * at once, and open it. Never a chat: an agent that usually opens as manut's chat is opened as its own terminal.
    * A Shell runs `shell` (an id from the shell's list; none: Settings › Terminal › Default shell, else the login shell).
-   * `as`: the account the terminal runs as, instead of the one picked for new sessions (Settings › Accounts opens pi's
-   * terminal as the account it just added, so the person can type pi's own /login there; item 101d).
+   * `as`: the account the terminal runs as, instead of the one picked for new sessions (Settings › Accounts opened pi's
+   * terminal this way, items 101d to 170). pi and OmO get no terminal at all (item 170): null, and nothing is made.
    */
   const startTerminal = (agent: AgentId, cwd?: string, shell?: string, as?: string): string | null => {
+    // pi and OmO cannot ask before a tool runs, so no terminal of theirs is made or started, whoever asked (item 170)
+    if (!asksFirst(agent)) return null;
     const at = cwd || draftFolder(state.recent, state.home);
     if (!at) return null;
     const id = `s${++seq}`;
@@ -1672,13 +1686,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
   };
 
-  /** Change a draft's agent or folder (refused once it has started). */
+  /** Change a draft's agent or folder (refused once it has started). pi and OmO are never a draft's agent (item 170). */
   const setDraft = (id: string, p: { agent?: AgentId; cwd?: string }) => {
     const r = rec(id);
-    if (!r || r.status !== "draft") return;
+    if (!r || r.status !== "draft" || runs.taskQueued(id)) return;
+    if (p.agent && !asksFirst(p.agent)) p = { cwd: p.cwd };
     const patch: Partial<SessionRec> = {};
     if (p.agent) patch.agent = p.agent;
-    if (p.cwd) patch.cwd = p.cwd;
+    if (p.cwd) { patch.cwd = p.cwd; if (p.cwd !== r.cwd) patch.laneSource = undefined; }
     picked.set(id, { ...picked.get(id), ...(p.agent ? { agent: true } : {}), ...(p.cwd ? { cwd: true } : {}) });
     patchRec(id, patch);
   };
@@ -1715,14 +1730,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Workflow lanes being made with nobody there (item 114), and, for those the shell refused, the setting it named. */
   const unattended = new Set<string>();
   const laneConfig = new Map<string, string>();
+  /** Only the scheduler's invocation may start a queued draft. The permit is checked before start first awaits. */
+  const taskStart = Symbol("taskStart");
   /** A workflow's lane with no branch and folder of its own: it never starts its agent, and goes (`close`, nothing is in it). */
   const refuseLaneless = (id: string): false => {
+    if (rec(id)?.laneSource) {
+      patchRec(id, { status: "failed", error: rec(id)?.error ?? tr("lane.from.failed", { error: "no_folder" }) });
+      return false;
+    }
     laneless.add(id);
     close(id);
     return false;
   };
 
-  const start = async (id: string, first?: string, startedAs?: string, files: OutFile[] = []): Promise<boolean> => {
+  const start = async (id: string, first?: string, startedAs?: string, files: OutFile[] = [], admission?: symbol): Promise<boolean> => {
+    if (runs.taskQueued(id) && admission !== taskStart) return false;
     const r0 = rec(id);
     if (!r0 || r0.status !== "draft" || !r0.cwd) return false;
     // a continued chat starts its agent in the shared lane only while the other chat there does not work (item 97)
@@ -1732,8 +1754,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!r || r.status !== "draft") return false; // closed or started meanwhile
     // a workflow's lane and a job's lane (Ask several, item 102a) are chats whatever way the person last opened the agent, and run
     // only in a lane of their own: a folder that is not a repository gets no agent (rule R1 of docs/several-agents.md)
-    const own = !!(r.workflow || r.job || r.openedBy || r.helperOf);
-    const open = own ? "chat" : draftOpen(r.agent, state.agents, state.opens);
+    const own = !!(r.workflow || r.job || r.openedBy || r.helperOf || runs.taskQueued(id));
+    const open = own || r.laneSource ? "chat" : draftOpen(r.agent, state.agents, state.opens);
     const mode = sessionMode(state.agents, { agent: r.agent, open });
     // such a lane runs only in a lane of its own, which only a chat has
     if (own && mode !== "chat") return refuseLaneless(id);
@@ -1790,7 +1812,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       registerRoute(id);
       openChat(id);
       if (!text && !withFiles) {
-        if (!r.lane && !(await startLane(id)) && own) return refuseLaneless(id);
+        if (!r.lane && !(await startLane(id)) && (own || r.laneSource)) return refuseLaneless(id);
         await startAgentChat(id);
         await setWanted(id);
         return true;
@@ -1802,7 +1824,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (!withFiles) st.dispatch({ type: "local.user", bot: key, id: lid, text, now: Date.now() });
       // the lane's own branch is there before the agent has a chance to change a file; a workflow's agent starts only in one. A
       // chat made by Continue with already has the lane it shares (item 97): no second folder or branch is made
-      if (!r.lane && !(await startLane(id)) && own) return refuseLaneless(id);
+      if (!r.lane && !(await startLane(id)) && (own || r.laneSource)) return refuseLaneless(id);
       await startAgentChat(id);
       await setWanted(id);
       try {
@@ -1893,9 +1915,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /**
    * Start an ended session's agent again: a chat agent in the same chat, a terminal agent in a fresh terminal, in
    * the same folder and account. Agents in `CONTINUES` continue their conversation (Claude Code `--resume`, Codex
-   * `thread/resume`, OmO `--session`, DSH `--session-id`); the others (pi, oh-my-pi, Grok's terminal) start a new one.
+   * `thread/resume`, DSH `--session-id`); the others (oh-my-pi, Grok's terminal) start a new one. pi and OmO never start
+   * again (item 170).
    */
   const restart = async (id: string) => {
+    // pi and OmO never start again (item 170): their row says why and offers no Restart
+    const was = rec(id);
+    if (was && !asksFirst(was.agent)) return;
     lostTerminal(id);
     const r = rec(id);
     if (!r || (r.status !== "exited" && r.status !== "failed") || isGone(r.agent)) return;
@@ -1926,10 +1952,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   /**
-   * Start a session that was running when manut closed and did not continue by itself (pi, oh-my-pi, Grok,
-   * oh-my-hermes, a chat whose conversation id was never reported), in the same folder and account. Once only.
+   * Start a session that was running when manut closed and did not continue by itself (oh-my-pi, Grok, oh-my-hermes, a
+   * chat whose conversation id was never reported), in the same folder and account. Once only. Never pi or OmO (item 170).
    */
   const resume = async (id: string) => {
+    // pi and OmO never come back paused (item 170), and are never started here either
+    const was = rec(id);
+    if (was && !asksFirst(was.agent)) return;
     lostTerminal(id);
     const r = rec(id);
     if (!r?.paused || procs.has(id) || terms.has(id)) return;
@@ -1986,8 +2015,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     for (const kept of saved) {
       // a Grok session saved while Grok was a terminal only is that terminal (item 101b)
       const s = savedOpen(kept);
-      if (isGone(s.agent) && s.draft) {
-        // a New session never started on an agent manut no longer offers: a draft again, on the usual agent
+      if ((isGone(s.agent) || (!asksFirst(s.agent) && !s.job && !s.helperOf)) && s.draft) {
+        // a New session never started on an agent manut no longer offers, or on pi or OmO (item 170): a draft again, on the
+        // usual agent
         list.push({ id: s.id, agent: draftAgent(state.recent, state.agents), cwd: s.cwd, startedAt: s.startedAt, view: "chat", status: "draft" });
         picked.set(s.id, { cwd: true });
         seq = Math.max(seq, Number(s.id.slice(1)) || 0);
@@ -2000,6 +2030,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         seq = Math.max(seq, Number(s.id.slice(1)) || 0);
         keys.set(s.id, `agent:${s.id}`);
         openChat(s.id, s.model ?? "", (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts })));
+        continue;
+      }
+      if (!asksFirst(s.agent) && !s.draft) {
+        // pi or OmO, saved before item 170 (a terminal, or a chat from before item 139): ended, with its name, one plain line
+        // saying why and no Restart or Resume (SessionView's Ended). Nothing is started, now or later: the app starts them
+        // nowhere, since neither can ask before a tool runs
+        list.push({ id: s.id, agent: s.agent, cwd: s.cwd, startedAt: s.startedAt, view: "terminal", status: "exited", exitCode: null, ...(s.title ? { title: s.title } : {}), ...(s.modelTitle ? { modelTitle: s.modelTitle } : {}), ...(s.agentTitle ? { agentTitle: s.agentTitle } : {}), ...(s.promptTitle ? { promptTitle: s.promptTitle } : {}) });
+        seq = Math.max(seq, Number(s.id.slice(1)) || 0);
         continue;
       }
       // a job's lane that was still starting when the app closed: it never ran, and a draft of the person's it is not
@@ -2480,6 +2518,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     endAgent,
     draft,
     draftChat,
+    /** The Tasks actions enter 102h's shared scheduler and use the draft's existing start path. */
+    queueTaskLane: (id: string, first: string, title: string) => runs.enqueueTask(id, async () => {
+      try {
+        const ok = await start(id, first, undefined, [], taskStart);
+        rename(id, title);
+        return ok && rec(id)?.status === "running";
+      } catch (e) {
+        patchRec(id, { status: "failed", error: errText(e) });
+        note(id, errText(e));
+        return false;
+      }
+    }),
+    taskLaneWaiting: (id: string) => runs.taskQueued(id) && rec(id)?.status === "draft",
+    taskLaneCounts: (n: number) => runs.taskCounts(n),
     startWorkflowLane,
     startJob,
     /** Hear every chat's events after the session handled them (a workflow's run); the returned function stops it. */

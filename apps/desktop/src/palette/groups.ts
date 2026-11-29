@@ -1,13 +1,12 @@
-// The palette's list for what is typed: three groups in a fixed order (Go to, Actions, Chats) and, last, a row that carries
-// the typed words to History. The order is the order of the person's questions: where do I want to be, what do I want
-// done, and only then something I said before.
+// With no query, code mode leads with lanes and the open lane's existing actions.
+// Typed results of every kind share Paradev's score, with ties in provider order.
 import { t, type Key } from "../i18n";
-import { matches } from "./filter";
-import { doRows, goRows, type PaletteCtx, type Row } from "./registry";
+import { rankCommands } from "./rankCommands";
+import { doRows, goRows, laneRows, type PaletteCtx, type Row } from "./registry";
 import type { IconName } from "../ui/icons";
 
 export interface Group {
-  key: "go" | "do" | "chats" | "history";
+  key: "lanes" | "lane-actions" | "results" | "go" | "do" | "chats" | "history" | "files";
   /** the heading's words; none for the lone History row */
   heading?: Key;
   rows: Row[];
@@ -19,19 +18,32 @@ export interface Group {
 export const CHAT_LIMIT = 5;
 
 /** The groups for `query`. With nothing typed the list is short: the menu's pages and what can be done here; typing
- *  also finds the Settings pages and the chats. `chats` are the rows History's own search found for the same words
- *  (the caller runs that search), kept as they are. Empty groups are left out. */
+ *  also finds the Settings pages and History's chat candidates, all on the same scorer. Empty groups are left out. */
 export function buildGroups(c: PaletteCtx, query: string, chats: readonly Row[]): Group[] {
   const q = query.trim();
-  const go = goRows(c).filter((r) => (q ? matches(r.label, q) : !r.id.startsWith("go:settings:")));
-  const act = doRows(c).filter((r) => matches(r.label, q));
-  const found = q ? chats.slice(0, CHAT_LIMIT) : [];
+  const go = goRows(c).filter((r) => q || !r.id.startsWith("go:settings:"));
+  const act = doRows(c);
+  const found = q ? [...chats] : [];
+  const lanes = q || c.lanes?.codeMode ? laneRows(c) : [];
+  const own = c.lanes?.rows.some((r) => r.id === c.lanes?.current) ? act.filter((r) => r.id === "do:open-editor:session") : [];
   const groups: Group[] = [
+    { key: "lanes", heading: "pal.lanes", rows: lanes, icon: "code" },
+    { key: "lane-actions", heading: "pal.laneActions", rows: own, icon: "code" },
     { key: "go", heading: "pal.go", rows: go, icon: "chevron-right" },
-    { key: "do", heading: "pal.do", rows: act, icon: "chevron-right" },
+    { key: "do", heading: "pal.do", rows: act.filter((r) => !own.includes(r)), icon: "chevron-right" },
     { key: "chats", heading: "pal.chats", rows: found, icon: "clock" },
   ];
-  if (q) groups.push({ key: "history", rows: [{ id: "history:search", label: t("pal.history", { q }), run: () => c.openHistory(q) }], icon: "search" });
+  if (q) {
+    // Rank every kind together, preserving provider order on ties and each row's own icon.
+    const all = groups.flatMap((g) => g.rows.map((r) => ({ ...r, icon: r.icon ?? g.icon, title: r.label, keywords: r.keywords ?? (r.hint ? [r.hint] : []) })));
+    let chatCount = 0;
+    const ranked = rankCommands(all, q).filter((r) => !r.id.startsWith("chat:") || ++chatCount <= CHAT_LIMIT);
+    return [
+      { key: "results", rows: ranked, icon: "search" },
+      // This is the search-more affordance, not a hit whose generated title should outrank the results.
+      { key: "history", rows: [{ id: "history:search", label: t("pal.history", { q }), run: () => c.openHistory(q) }], icon: "search" },
+    ].filter((g) => g.rows.length > 0) as Group[];
+  }
   return groups.filter((g) => g.rows.length > 0);
 }
 

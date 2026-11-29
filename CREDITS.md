@@ -160,18 +160,40 @@ word and styled-text links were left out. Its link parser is VS Code's (`termina
 MIT, Copyright (c) 2015 - present Microsoft Corporation, which stays in those files' headers); the licences are in
 `apps/desktop/THIRD_PARTY_NOTICES.md`. Later items name what they lift here too; the study lists the candidates, among them
 VS Code's fuzzy scorer as Paradev ported it, which keeps Microsoft's MIT notice beside Paradev's.
+Item 149 lifts `packages/workspace-fs/src/fuzzy-scorer.ts` whole from Paradev at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` as `apps/desktop/src/code/fuzzy-scorer.ts`, with both notices at its top.
+MIT, Copyright (c) 2025-2026 Superset Inc.; the scorer is MIT, Copyright (c) Microsoft Corporation.
+Its fuzzy and non-fuzzy scoring cases are ported from VS Code's `src/vs/base/test/common/fuzzyScorer.test.ts` to vitest;
+additional tests cover query normalization, file ranking and recent opens. Both full MIT notices are reproduced in
+`apps/desktop/THIRD_PARTY_NOTICES.md`. Paradev has no separate `fuzzy-scorer.test.ts` at that commit.
+
 Item 146 (review in the pane beside a lane) took one more thing from it, a form: its line that names where a comment on selected
 lines is, `<path>:L<start>-L<end>` with a few words for deleted lines and for a range across deletions and additions
 (`formatAgentPromptWithFileContext`, `apps/desktop/src/renderer/hooks/host-service/useSendToTerminalAgent/useSendToTerminalAgent.ts`),
 written here as `atText` in `apps/desktop/src/chat/box/carry.ts`, the first line of a note's quote, with its words changed to say
 which file's numbers the lines are; and it read, to write anew, its Changes pane's scope control (all changes, uncommitted, one
 commit; `DiffPaneScope`, `ChangesScopeControl`). Its diff library `@pierre/diffs` is not used.
+Item 167h (Viewed and folding in the review) read Paradev at `12e398f2420356d71da97b6e9fa0b59c41c26a9e`:
+`apps/desktop/src/renderer/routes/_authenticated/_dashboard/workspace/$workspaceId/hooks/useViewedFiles/useViewedFiles.ts`
+and that folder's `usePaneRegistry/components/DiffPane/` (`DiffPane.tsx`, `DiffPaneFileList` and `DiffPaneHeaderActions`).
+Its per-workspace Viewed marks and bulk collapse controls informed this app's own implementation in `code/PaneDiff.tsx`,
+`viewedDiff.ts` and `diffPrefs.ts`; no module was copied. Manut AI uses path plus diff hash, with marks in memory per lane,
+instead of Paradev's stored paths, and keeps its existing bounded, masked reader for Try again. The requested short hook path
+has moved to the workspace route above. The MIT credit and licence for Paradev remain as above and in the third-party notices.
 Item 167a (lanes in the side menu) took, at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`, its previous and next workspace keys and
 their rule (`PREV_WORKSPACE` and `NEXT_WORKSPACE` in `apps/desktop/src/renderer/hotkeys/registry.ts`: ⌘⌥↑ and ⌘⌥↓ on macOS,
 Ctrl+Shift+Alt with the arrow elsewhere, through the sidebar's order and wrapping at its ends, as
 `useDashboardSidebarShortcuts.ts` steps), as the `lane-prev` and `lane-next` actions of `apps/desktop/src/app/keys.ts`; and it read
 its workspaces sidebar's rows (one line, a status glyph before the name, actions on hover) for the menu's lane rows, drawn in Manut
 AI's look (`apps/desktop/src/sidebar/MenuLanes.tsx`).
+
+Item 167c lifts `apps/desktop/src/renderer/commandPalette/core/rankCommands.ts` whole at
+[`b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`](https://github.com/paradevai/paradev/blob/b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5/apps/desktop/src/renderer/commandPalette/core/rankCommands.ts),
+under Paradev's MIT licence, Copyright (c) 2025-2026 Superset Inc., into `apps/desktop/src/palette/rankCommands.ts`.
+Its titles are already translated here, so the i18n call and app-specific types are adapted; every scoring and ranking
+rule is retained. All 13 tests are ported from `bun:test` to Vitest in `rankCommands.test.ts`. The same commit's
+`bucketWorkspaces.ts` and `useSwitcherCycle.ts` were read and written anew over `laneStatus` and this app's held chords
+in `code/switcherCycle.ts` and `code/switcherState.ts`. The full MIT notice is in the desktop's `THIRD_PARTY_NOTICES.md`.
 
 Item 167d (keys where the actions are) read, to write anew in this app's own registry and look, Paradev's `hotkeys/display.ts` (a
 chord as a cap for each key), `CommandPaletteFooter`, `WorkspaceEmptyState`, `HotkeyTooltip` and `HotkeyLabel`, and the keys settings
@@ -198,6 +220,14 @@ Superset Inc.; the full MIT notice is in `apps/desktop/THIRD_PARTY_NOTICES.md`. 
 `apps/desktop/src/main/lib/resource-metrics/` was read for grouping a session's process tree, then written anew over Manut AI's
 existing owned-session walk, with start-time checks and two-read CPU. The temporary upstream clone was inspected only;
 no upstream addon, package or script was installed or run.
+
+Item 155 (lane ports) lifts Paradev's `packages/port-scanner/src/static-ports.ts` into
+`apps/desktop/src/running/staticPorts.ts`, and the hint patterns and focused #3372 test cases from
+`packages/port-scanner/src/port-manager.ts` and `port-manager.test.ts` into `portHints.ts` and `portHints.test.ts`, all at
+[`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`](https://github.com/paradevai/paradev/tree/3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c/packages/port-scanner/src).
+MIT, Copyright (c) 2025-2026 Superset Inc.; the notice below covers these files too. The parser keeps Paradev's
+`{ "ports": [{ "port": 3000, "label": "Web" }] }` form and adds bounds, masking and validation tests. No dedicated parser
+test file was present upstream. GitHub's read-only contents API supplied the source; no upstream script was run or dependency added.
 
 Libraries added for one feature are named here too: `qrcode` 1.5.4 (MIT, soldair/node-qrcode), already the web app's,
 pinned in the desktop for the pairing code's QR image (`apps/desktop/src/remote/QrCode.tsx`, lifted from

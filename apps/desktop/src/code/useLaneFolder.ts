@@ -14,20 +14,30 @@ import { folderReader, type LaneFolder, type LaneReview, type ReadsLaneFolder, t
 export interface FolderRead<T> {
   got: T | null;
   failed: boolean;
+  busy: boolean;
+  retry: () => void;
 }
 
 function useFolderRead<T>(dir: string | null, mark: string, read: (dir: string) => Promise<T | null>, on: boolean, dependsOn: unknown): FolderRead<T> {
-  const [state, setState] = useState<{ dir: string; got: T | null; failed: boolean } | null>(null);
+  const [state, setState] = useState<{ dir: string; got: T | null; failed: boolean; busy: boolean } | null>(null);
   const reader = useRef<ReturnType<typeof folderReader> | null>(null);
+  const busy = useRef(false);
+  const lastMark = useRef(mark);
   useEffect(() => {
     setState(null);
     reader.current = null;
+    busy.current = false;
+    lastMark.current = mark;
     if (!dir || !on) return;
     const r = folderReader(
       () => read(dir),
-      (got) => setState({ dir, got, failed: false }),
+      (got) => setState({ dir, got, failed: false, busy: true }),
       {
-        fail: () => setState((was) => ({ dir, got: was && was.dir === dir ? was.got : null, failed: true })),
+        fail: () => setState((was) => ({ dir, got: was && was.dir === dir ? was.got : null, failed: true, busy: true })),
+        busy: (reading) => {
+          busy.current = reading;
+          setState((was) => ({ dir, got: was && was.dir === dir ? was.got : null, failed: was?.dir === dir && was.failed, busy: reading }));
+        },
       },
     );
     reader.current = r;
@@ -41,14 +51,31 @@ function useFolderRead<T>(dir: string | null, mark: string, read: (dir: string) 
   }, [dir, on, dependsOn]);
   // the events moved: read again (the first run of this effect is the open, which the one above already poked)
   useEffect(() => {
+    if (lastMark.current === mark) return;
+    lastMark.current = mark;
     reader.current?.poke();
   }, [mark]);
   const here = state && state.dir === dir;
-  return { got: here ? state.got : null, failed: here ? state.failed : false };
+  return {
+    got: here ? state.got : null,
+    failed: here ? state.failed : false,
+    busy: here ? state.busy : false,
+    retry: () => {
+      if (busy.current || !reader.current) return;
+      busy.current = true;
+      setState((was) => was ? { ...was, busy: true } : was);
+      reader.current.poke();
+    },
+  };
 }
 
+export function useLaneFolderRead(dir: string | null, mark: string, host: ReadsLaneFolder = getHost()): FolderRead<LaneFolder> {
+  return useFolderRead(dir, mark, (d) => host.laneDiff(d), true, host);
+}
+
+/** The file-list-only interface used by the gathered changes outside the lane pane. */
 export function useLaneFolder(dir: string | null, mark: string, host: ReadsLaneFolder = getHost()): LaneFolder | null {
-  return useFolderRead(dir, mark, (d) => host.laneDiff(d), true, host).got;
+  return useLaneFolderRead(dir, mark, host).got;
 }
 
 /** The review of the lane's folder (the work not committed yet, and each commit), read while `on`. */

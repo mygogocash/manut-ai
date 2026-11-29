@@ -43,6 +43,7 @@ function ctx(over: Partial<PaletteCtx> = {}, places: Places = {}): PaletteCtx {
     setLanguage: spy("setLanguage"),
     openNewSessionMenu: spy("openNewSessionMenu"),
     openKeySheet: spy("openKeySheet"),
+    openLaneSwitcher: spy("openLaneSwitcher"),
     toggleSide: spy("toggleSide"),
     workflows: [],
     runWorkflow: spy("runWorkflow"),
@@ -183,6 +184,14 @@ describe("an action that needs a place that is not open is not listed", () => {
 });
 
 describe("a row shows the key of its action (item 167d)", () => {
+  it("offers the switcher by name when lanes exist, even without a default key", () => {
+    const lanes = { codeMode: false, current: null, rows: [{ id: "s1", title: "Checkout", branch: null, status: "working", notLooked: false }] as never, open: spy("openLane") };
+    const row = flat(buildGroups(ctx({ lanes }), "Switch lanes", [])).find((r) => r.id === "do:lane-switcher");
+    expect(row).toMatchObject({ label: "Switch lanes", keyAction: "lane-switcher" });
+    row!.run();
+    expect(calls).toEqual(["openLaneSwitcher()"]);
+    expect(doRows(ctx({ lanes: { ...lanes, rows: [] } })).some((r) => r.id === "do:lane-switcher")).toBe(false);
+  });
   it("names the action only for the rows whose action is that key's: New session, Settings, the side menu and the key sheet", () => {
     const rows = [...goRows(ctx({ people: true })), ...doRows(ctx({}, everyPlace()))];
     const keyed = rows.filter((r) => r.keyAction).map((r) => [r.id, r.keyAction]);
@@ -214,6 +223,25 @@ describe("a row shows the key of its action (item 167d)", () => {
 });
 
 describe("the list for what is typed", () => {
+  it("puts lanes and the open lane's existing actions first in code mode, and searches titles and branches on the same score", () => {
+    const c = ctx({ lanes: { codeMode: true, current: "s1", rows: [
+      { id: "s1", title: "Shop checkout", branch: { name: "kit/qr" }, status: "needs_you", notLooked: false },
+      { id: "s2", title: "Team", branch: null, status: "working", notLooked: false },
+    ] as never, open: spy("openLane") }, editor: { id: "zed", label: "Zed" } }, { editorSession: { open: spy("editorSession") } });
+    expect(buildGroups(c, "", []).map((g) => g.key).slice(0, 2)).toEqual(["lanes", "lane-actions"]);
+    const rows = flat(buildGroups(c, "kit/qr", []));
+    expect(rows[0].id).toBe("lane:s1");
+    rows[0].run();
+    expect(calls).toEqual(["openLane(s1)"]);
+    // Equal title hits keep provider order; an exact command title beats a lane's prefix.
+    expect(flat(buildGroups(c, "team", [])).slice(0, 2).map((r) => r.id)).toEqual(["lane:s2", "go:team"]);
+    c.lanes!.rows = [{ ...c.lanes!.rows[1], title: "Team plans" }];
+    expect(flat(buildGroups(c, "team", [])).slice(0, 2).map((r) => r.id)).toEqual(["go:team", "lane:s2"]);
+    c.lanes!.codeMode = false;
+    c.lanes!.current = null;
+    expect(buildGroups(c, "", []).some((g) => g.key === "lanes")).toBe(false);
+    expect(flat(buildGroups(c, "Team plans", []))[0].id).toBe("lane:s2");
+  });
   const chat = (n: number) => ({ id: `chat:${n}`, label: `Refund ${n}`, hint: "Nam", run: spy(`chat${n}`) });
 
   it("is short with nothing typed: the menu's pages and what can be done, no Settings pages and no chats", () => {
@@ -222,10 +250,10 @@ describe("the list for what is typed", () => {
     expect(groups[0].rows.every((r) => !r.id.startsWith("go:settings:"))).toBe(true);
   });
 
-  it("orders the groups Go to, Do, Chats, then the History row, and finds by the words shown", () => {
+  it("ranks every kind together, then offers History, and finds by the words shown", () => {
     const groups = buildGroups(ctx({}, everyPlace()), "e", [chat(1), chat(2)]);
-    expect(groups.map((g) => g.key)).toEqual(["go", "do", "chats", "history"]);
-    const settings = buildGroups(ctx(), "voice", []).find((g) => g.key === "go")!;
+    expect(groups.map((g) => g.key)).toEqual(["results", "history"]);
+    const settings = buildGroups(ctx(), "voice", []).find((g) => g.key === "results")!;
     expect(settings.rows.map((r) => r.label)).toEqual(["Settings › Voice"]);
   });
 
@@ -239,7 +267,7 @@ describe("the list for what is typed", () => {
   it("shows the chats History's search found, at most the first few, and ends with a row that searches History", () => {
     const found = Array.from({ length: CHAT_LIMIT + 3 }, (_, i) => chat(i));
     const groups = buildGroups(ctx(), "refund", found);
-    expect(groups.find((g) => g.key === "chats")!.rows).toHaveLength(CHAT_LIMIT);
+    expect(groups.find((g) => g.key === "results")!.rows.filter((r) => r.id.startsWith("chat:"))).toHaveLength(CHAT_LIMIT);
     const last = flat(groups).at(-1)!;
     expect(last.label).toBe('Search History for "refund"');
     last.run();
@@ -249,6 +277,15 @@ describe("the list for what is typed", () => {
   it("keeps the History row alone when nothing else matches", () => {
     const groups = buildGroups(ctx(), "zzzz", []);
     expect(groups.map((g) => g.key)).toEqual(["history"]);
+  });
+
+  it("keeps preview hits and applies the chat cap after ranking, so a later exact title survives", () => {
+    const chats = Array.from({ length: CHAT_LIMIT }, (_, i) => ({ id: `chat:${i}`, label: `Parcel ${i}`, keywords: ["refund needed"], run: spy("openChat") }));
+    chats.push({ id: "chat:exact", label: "Refund", keywords: [], run: spy("openExact") });
+    const rows = flat(buildGroups(ctx(), "refund", chats)).filter((r) => r.id.startsWith("chat:"));
+    expect(rows).toHaveLength(CHAT_LIMIT);
+    expect(rows[0].id).toBe("chat:exact");
+    expect(rows[1].id).toBe("chat:0");
   });
 });
 

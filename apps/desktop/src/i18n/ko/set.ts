@@ -82,6 +82,7 @@ export const set: Record<keyof typeof en, string> = {
   "set.workflows": "워크플로",
   "set.updatesChannel": "채널",
   "set.updatesChannelNote": "안정 버전은 저희가 공개하는 정식 버전이에요. 나이틀리는 변경이 있던 날 밤마다 만들어지는 개발 중 빌드라서 문제가 생길 수 있어요. 이 Mac에만 저장돼요.",
+  "set.updatesStableNote": "나이틀리 빌드는 github.com/mygogocash/manut-ai/releases의 최신 nightly-<date> 릴리스에서 내려받으세요.",
   "set.channelStable": "안정 버전",
   "set.channelNightly": "나이틀리",
 };

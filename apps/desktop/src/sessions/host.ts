@@ -2,6 +2,7 @@
 // in a pseudo-terminal (src-tauri/src/sessions.rs) or in its structured chat mode on pipes
 // (src-tauri/src/agent_chat.rs). In a plain browser (dev, e2e against the mock bridge) there is no shell,
 // so a mock host echoes terminal typing and a mock agent answers chats with the same events.
+import type { LaneFiles, FileView, FileSearch } from "../code/fileRead";
 import type { HistoryHost } from "./term/history";
 import { type AgentId, type AgentInfo } from "./agents";
 import { type TurnFilesHost } from "./turnFiles";
@@ -14,7 +15,7 @@ import { type LaneFolder, type LaneReview } from "../code/laneFolder";
 import { type LaneRemote } from "../code/laneRemote";
 import type { SavedKeys } from "../code/secrets";
 import { type GitView } from "../code/moved";
-import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved } from "../code/laneBranch";
+import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type ProjectBranch } from "../code/laneBranch";
 import { type AgentConfig } from "../settings/mcp/agentConfig";
 import { type InstallAsk, type InstallDone, type LinkRead, type ReadSkill } from "../runtime/skillBundle";
 import { type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
@@ -175,6 +176,7 @@ export interface SessionHost extends HistoryHost {
    *  (`not_a_repository`, `no_commit`, `not_committed`, `busy`, `taken`, `git_missing`) or git's own words. Absent in a shell
    *  older than lanes' folders: the session then works in its own folder, with no lane of its own. */
   laneWorktree?(cwd: string, names: string[], start?: LaneStart): Promise<LaneMade>;
+  laneBranches?(cwd: string): Promise<ProjectBranch[]>;
   /** Settings › Worktrees: check the folder chosen for lanes' folders and make it; resolves with its real path, rejects with a
    *  code (`bad_root`, `root_too_broad`, `root_in_checkout`, `root_unwritable`). */
   laneRootCheck?(root: string): Promise<string>;
@@ -278,6 +280,10 @@ export interface SessionHost extends HistoryHost {
    *  each of the lane's own commits, newest first, each with its files, bounded and masked as `laneDiff` is. null when this host cannot
    *  read a folder; rejects for a folder the app did not make. Absent on a shell older than the item. */
   laneReview?(worktree: string): Promise<LaneReview | null>;
+  laneFiles?(worktree: string): Promise<LaneFiles | null>;
+  laneFile?(worktree: string, path: string): Promise<FileView>;
+  laneFindFiles?(worktree: string, query: string): Promise<FileSearch>;
+  laneFileEditor?(worktree: string, path: string, editor: string, row?: number): Promise<void>;
   /** How many commits the lane's branch is ahead of and behind its remote (item 146, src-tauri/src/lane_remote.rs), counted from what
    *  git already holds in the lane's folder: nothing is fetched. null when this host cannot read a folder; rejects for a folder the app
    *  did not make. Absent on a shell older than the item. */

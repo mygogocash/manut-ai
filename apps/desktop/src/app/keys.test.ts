@@ -17,6 +17,31 @@ const press = (key: string, code: string | undefined, m: Partial<P> = {}): P => 
 const c = (code: string, m: Partial<Omit<Chord, "code">> = {}): Chord => ({ meta: false, ctrl: false, alt: false, shift: false, ...m, code });
 
 describe("the defaults", () => {
+  it("defaults the switcher only on macOS and lets the person change or remove it on every OS", () => {
+    for (const mac of [true, false]) {
+      expect(chordFromEvent(press("Tab", "Tab", { ctrlKey: true }))).toBeNull();
+      expect(KEY_ACTIONS).toContain("lane-switcher");
+      expect(defaultKeys(mac)["lane-switcher"]).toEqual(mac ? [c("KeyL", { meta: true, alt: true })] : []);
+      expect(setKeys("lane-switcher", [c("KeyU", { ctrl: true })], mac)).toEqual({ ok: true });
+      expect(shortcutFor(press("u", "KeyU", { ctrlKey: true }), mac)).toEqual({ kind: "lane-switcher" });
+      expect(setKeys("lane-switcher", [], mac)).toEqual({ ok: true });
+      expect(shortcutFor(press("u", "KeyU", { ctrlKey: true }), mac)).toBeNull();
+      expect(setKeys("lane-switcher", [c("KeyU", { ctrl: true, shift: true })], mac)).toEqual({ ok: true });
+      expect(shortcutFor(press("u", "KeyU", { ctrlKey: true }), mac)).toBeNull();
+      expect(shortcutFor(press("u", "KeyU", { ctrlKey: true, shiftKey: true }), mac)).toEqual({ kind: "lane-switcher" });
+      resetKeys();
+    }
+  });
+  it("takes no default switcher chord off macOS, keeps a saved choice and resets to no key", () => {
+    for (const mods of [{ metaKey: true, altKey: true }, { ctrlKey: true, altKey: true }, { ctrlKey: true, shiftKey: true }]) {
+      expect(shortcutFor(press("l", "KeyL", mods), false)).toBeNull();
+    }
+    expect(setKeys("lane-switcher", [c("KeyU", { ctrl: true })], false)).toEqual({ ok: true });
+    forgetKeys();
+    expect(shortcutFor(press("u", "KeyU", { ctrlKey: true }), false)).toEqual({ kind: "lane-switcher" });
+    resetKeys("lane-switcher");
+    expect(currentKeys(false)["lane-switcher"]).toEqual([]);
+  });
   it("registers browser-style back and forward as settable keys on both platforms (167k)", () => {
     for (const mac of [true, false]) {
       const mod = mac ? { metaKey: true } : { ctrlKey: true };
@@ -62,9 +87,9 @@ describe("the defaults", () => {
     for (const mac of [true, false]) for (const a of ["lane-prev", "lane-next"] as const) for (const k of defaultKeys(mac)[a]) expect(reservedFor(k, mac), a).toBeNull();
     // no two actions share a default
     for (const mac of [true, false]) for (const a of KEY_ACTIONS) for (const k of defaultKeys(mac)[a]) expect(takenBy(defaultKeys(mac), a, k), a).toBeNull();
-    expect(setKeys("lane-next", [c("KeyL", { meta: true, alt: true })], true)).toEqual({ ok: true });
-    expect(keysText(currentKeys(true)["lane-next"], true)).toBe("⌥⌘L");
-    expect(shortcutFor(press("l", "KeyL", { metaKey: true, altKey: true }), true)).toEqual({ kind: "lane", step: 1 });
+    expect(setKeys("lane-next", [c("KeyU", { meta: true, alt: true })], true)).toEqual({ ok: true });
+    expect(keysText(currentKeys(true)["lane-next"], true)).toBe("⌥⌘U");
+    expect(shortcutFor(press("u", "KeyU", { metaKey: true, altKey: true }), true)).toEqual({ kind: "lane", step: 1 });
   });
 });
 
@@ -127,14 +152,14 @@ describe("the person's keys on this Mac", () => {
   });
 
   it("set, kept, followed by the shortcuts, refused when taken or reserved, and reset", () => {
-    expect(setKeys("search", [c("KeyP", { meta: true })], true)).toEqual({ ok: true });
-    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual({ search: ["Meta+KeyP"] });
-    expect(shortcutFor(press("p", "KeyP", { metaKey: true }), true)).toEqual({ kind: "search" });
+    expect(setKeys("search", [c("KeyO", { meta: true })], true)).toEqual({ ok: true });
+    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual({ search: ["Meta+KeyO"] });
+    expect(shortcutFor(press("o", "KeyO", { metaKey: true }), true)).toEqual({ kind: "search" });
     expect(shortcutFor(press("k", "KeyK", { metaKey: true }), true)).toBeNull();
     // read again from storage, as after a restart
     forgetKeys();
-    expect(keysText(currentKeys(true).search, true)).toBe("⌘P");
-    expect(setKeys("details", [c("KeyP", { meta: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
+    expect(keysText(currentKeys(true).search, true)).toBe("⌘O");
+    expect(setKeys("details", [c("KeyO", { meta: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
     expect(setKeys("details", [c("KeyQ", { meta: true })], true)).toEqual({ ok: false, why: "system" });
     resetKeys("search");
     expect(keysText(currentKeys(true).search, true)).toBe("⌘K");
@@ -168,4 +193,17 @@ describe("the pane's keys and the panel's splits (item 167f)", () => {
       expect(currentKeys(mac)[action]).toEqual([]);
     }
   });
+});
+
+it("Quick open uses an accepted Command/Ctrl+P and can be remapped", () => {
+  for (const mac of [true, false]) {
+    resetKeys();
+    const keys = defaultKeys(mac);
+    expect(keysText(keys["quick-open"], mac)).toBe(mac ? "⌘P" : "Ctrl+P");
+    expect(reservedFor(keys["quick-open"][0], mac)).toBeNull();
+    expect(takenBy(keys, "quick-open", keys["quick-open"][0])).toBeNull();
+    expect(shortcutFor(press("p", "KeyP", mac ? { metaKey: true } : { ctrlKey: true }), mac)).toEqual({ kind: "quick-open" });
+    expect(setKeys("quick-open", [c("KeyO", mac ? { meta: true } : { ctrl: true })], mac)).toEqual({ ok: true });
+    expect(shortcutFor(press("o", "KeyO", mac ? { metaKey: true } : { ctrlKey: true }), mac)).toEqual({ kind: "quick-open" });
+  }
 });

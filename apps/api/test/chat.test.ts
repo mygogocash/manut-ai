@@ -1,3 +1,5 @@
+import type { Removal } from "../src/chat-removal";
+import type { ApprovalRequest } from "@manut/approval-core";
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FACTS_CLOSE, FACTS_OPEN } from "@manut/agent-prompts";
@@ -7,7 +9,7 @@ import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
 import { ProviderError, standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import { readShop } from "../src/people";
-import { tenantCall } from "../src/tenant-data";
+import { tenantCall, tenantDelete } from "../src/tenant-data";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
 import {
   admin,
@@ -293,7 +295,7 @@ describe("R1: the owner's session only, inside the shop's cap", () => {
     expect(await usage(shop.tenant)).toEqual(before);
     expect((await send(owner.headers, "GET", "/v1/chat/threads")).status).toBe(200);
     expect((await send(owner.headers, "GET", `/v1/chat/threads/${kept.body.thread.id}`)).status).toBe(200);
-    expect((await send(owner.headers, "POST", "/v1/chat/threads/remove", { id: kept.body.thread.id })).status).toBe(200);
+    expect((await send(owner.headers, "POST", "/v1/chat/threads/remove", await yesRemoval(owner.headers, kept.body.thread))).status).toBe(200);
     expect((await setFlags({ buddyChat: true })).status).toBe(200);
     expect((await message(owner.headers, { text: "Hello again" })).status).toBe(200);
   });
@@ -419,10 +421,9 @@ describe("R4: chats leave with the shop", () => {
     expect(operators.body.chat).toEqual(exported.chat);
   });
 
-  it("is wiped by a person's DELETE /v1/tenant/data of the shop's own tenant", async () => {
+  it("is wiped by the trusted shop deletion primitive", async () => {
     const { shop } = await shopWithChats();
-    const own = await tenantSession(shop.tenant);
-    expect((await send(own, "DELETE", "/v1/tenant/data")).status).toBe(200);
+    expect((await tenantDelete(bindings, shop.tenant)).status).toBe(200);
     expect(await chatKeys(shop.tenant)).toEqual([]);
   });
 
@@ -590,7 +591,7 @@ describe("the limits", () => {
     expect(await message(owner.headers, { thread: full, text: "One too many" })).toMatchObject({ status: 409,
       body: { error: "thread_full", maxMessages: 1_000 } });
     // Deleting a thread makes room for a new one; nothing was dropped to make it.
-    expect((await send(owner.headers, "POST", "/v1/chat/threads/remove", { id: ids[1] })).status).toBe(200);
+    expect((await send(owner.headers, "POST", "/v1/chat/threads/remove", await yesRemoval(owner.headers, { id: ids[1]!, title: "Thread 2" } as Thread))).status).toBe(200);
     expect((await message(owner.headers, { text: "Thread 51" })).status).toBe(200);
   });
 });
@@ -925,7 +926,7 @@ describe("reading and deleting threads", () => {
     }
     const other = await chattingShop("Khao Hom");
     expect(await send(other.owner.headers, "GET", `/v1/chat/threads/${thread}`)).toMatchObject({ status: 404 });
-    expect(await send(other.owner.headers, "POST", "/v1/chat/threads/remove", { id: thread })).toMatchObject({ status: 404,
+    expect(await send(other.owner.headers, "POST", REMOVAL_ASK, { id: thread, title: kept.body.thread.title })).toMatchObject({ status: 404,
       body: { error: "thread_not_found" } });
     expect(await send<{ threads: Thread[] }>(other.owner.headers, "GET", "/v1/chat/threads")).toMatchObject({
       status: 200, body: { threads: [] } });
@@ -944,10 +945,11 @@ describe("reading and deleting threads", () => {
     expect(await send(owner.headers, "POST", "/v1/chat/threads/remove?x=1", { id: thread })).toMatchObject({ status: 400 });
     expect(await send(owner.headers, "GET", "/v1/chat/threads/remove")).toMatchObject({ status: 405 });
     expect((await chatKeys(shop.tenant)).filter((key) => key.includes(thread)).length).toBeGreaterThan(0);
-    expect(await send(owner.headers, "POST", "/v1/chat/threads/remove", { id: thread })).toEqual({ status: 200,
+    const removal = await yesRemoval(owner.headers, kept.body.thread);
+    expect(await send(owner.headers, "POST", "/v1/chat/threads/remove", removal)).toEqual({ status: 200,
       body: { id: thread }, headers: expect.anything() });
-    expect(await send(owner.headers, "POST", "/v1/chat/threads/remove", { id: thread })).toMatchObject({ status: 404,
-      body: { error: "thread_not_found" } });
+    expect(await send(owner.headers, "POST", "/v1/chat/threads/remove", removal)).toMatchObject({ status: 409,
+      body: { error: "approval_consumed" } });
     expect(await send(owner.headers, "DELETE", `/v1/chat/threads/${thread}`)).toMatchObject({ status: 405 });
     expect((await chatKeys(shop.tenant)).filter((key) => key.includes(thread))).toEqual([]);
     expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads.map((one) => one.id))
@@ -955,5 +957,136 @@ describe("reading and deleting threads", () => {
     const deleted = (await auditEntries(shop.tenant)).find((entry) => entry.action === "chat.thread_deleted");
     expect(deleted).toMatchObject({ actor: { kind: "owner", id: owner.accountId }, subject: { threadId: thread }, outcome: "ok" });
     expect(JSON.stringify(await auditEntries(shop.tenant))).not.toContain("Delete me");
+  });
+});
+
+// Item 172: the server, rather than a modal convention, owns the deletion gate.
+const REMOVAL_ASK = "/v1/chat/threads/removal";
+const REMOVAL_DECISION = `${REMOVAL_ASK}/decision`;
+const REMOVE = "/v1/chat/threads/remove";
+async function askRemoval(headers: Record<string, string>, thread: Thread): Promise<ApprovalRequest> {
+  const opened = await send<{ request: ApprovalRequest }>(headers, "POST", REMOVAL_ASK, { id: thread.id, title: thread.title });
+  expect(opened.status).toBe(200);
+  return opened.body.request;
+}
+async function yesRemoval(headers: Record<string, string>, thread: Thread) {
+  const request = await askRemoval(headers, thread);
+  expect(await send(headers, "POST", REMOVAL_DECISION,
+    { approval: request.id, seenRevision: request.revision, approve: true })).toMatchObject({ status: 200 });
+  return { id: thread.id, approval: request.id };
+}
+
+describe("172: exact, single-use conversation removal approvals", () => {
+  async function fixture() {
+    const { shop, owner } = await chattingShop();
+    const thread = (await message(owner.headers, { text: "Our prices" })).body.thread;
+    return { shop, owner, thread };
+  }
+  it("refuses the old direct route and a pending approval, records the exact ask, settles once, and consumes one yes", async () => {
+    const { shop, owner, thread } = await fixture();
+    expect(await send(owner.headers, "POST", REMOVE, { id: thread.id })).toMatchObject({ status: 400, body: { error: "invalid_request" } });
+    const request = await askRemoval(owner.headers, thread);
+    expect(request).toMatchObject({ kind: "command", revision: 1, detail: {
+      action: "chat.thread.remove", tenant: shop.tenant, shopName: shop.name, threadId: thread.id, title: thread.title,
+    } });
+    const body = { id: thread.id, approval: request.id };
+    expect(await send(owner.headers, "POST", REMOVE, body)).toMatchObject({ status: 409, body: { error: "approval_required" } });
+    const decision = { approval: request.id, seenRevision: 1, approve: true };
+    expect(await send(owner.headers, "POST", REMOVAL_DECISION, decision)).toMatchObject({ status: 200 });
+    expect(await send(owner.headers, "POST", REMOVAL_DECISION, { ...decision, approve: false })).toMatchObject({ status: 409, body: { error: "already_decided" } });
+    const results = await Promise.all([send(owner.headers, "POST", REMOVE, body), send(owner.headers, "POST", REMOVE, body)]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    expect(results.find(r => r.status === 409)?.body).toEqual({ error: "approval_consumed" });
+    expect(await send(owner.headers, "POST", REMOVE, body)).toMatchObject({ status: 409, body: { error: "approval_consumed" } });
+    expect(await send(owner.headers, "GET", `/v1/chat/threads/${thread.id}`)).toMatchObject({ status: 404 });
+    expect((await auditEntries(shop.tenant)).filter(e => e.action === "chat.thread_deleted")).toHaveLength(1);
+  });
+  it("refuses a no, an unknown approval, another conversation and another shop, without consuming the right approval", async () => {
+    const { shop, owner, thread } = await fixture();
+    const request = await askRemoval(owner.headers, thread);
+    expect(await send(owner.headers, "POST", REMOVAL_DECISION, { approval: request.id, seenRevision: 1, approve: false })).toMatchObject({ status: 200 });
+    expect(await send(owner.headers, "POST", REMOVE, { id: thread.id, approval: request.id })).toMatchObject({ status: 409, body: { error: "approval_declined" } });
+    expect(await send(owner.headers, "POST", REMOVE, { id: thread.id, approval: crypto.randomUUID() })).toMatchObject({ status: 404, body: { error: "approval_not_found" } });
+    const yes = await yesRemoval(owner.headers, thread);
+    const otherThread = (await message(owner.headers, { text: "Our prices" })).body.thread;
+    expect(await send(owner.headers, "POST", REMOVE, { ...yes, id: otherThread.id })).toMatchObject({ status: 409, body: { error: "approval_mismatch" } });
+    const other = await chattingShop("Another shop");
+    expect(await send(other.owner.headers, "POST", REMOVE, yes)).toMatchObject({ status: 404, body: { error: "approval_not_found" } });
+    expect(await send(other.owner.headers, "POST", REMOVAL_DECISION, { approval: request.id, seenRevision: 1, approve: true })).toMatchObject({ status: 404, body: { error: "approval_not_found" } });
+    expect(await send(owner.headers, "GET", `/v1/chat/threads/${otherThread.id}`)).toMatchObject({ status: 200 });
+    expect(await send(owner.headers, "POST", REMOVE, yes)).toMatchObject({ status: 200 });
+    expect((await auditEntries(shop.tenant)).filter(e => e.action === "chat.thread_deleted")).toHaveLength(1);
+  });
+  it("refuses helpers at every step and binds the ask to the requesting owner identity", async () => {
+    const { shop, owner, thread } = await fixture();
+    const request = await askRemoval(owner.headers, thread);
+    const helper = await joinHelper(shop);
+    for (const [path, body] of [[REMOVAL_ASK, { id: thread.id, title: thread.title }],
+      [REMOVAL_DECISION, { approval: request.id, seenRevision: 1, approve: true }],
+      [REMOVE, { id: thread.id, approval: request.id }]] as const) {
+      expect(await send(helper.headers, "POST", path, body)).toMatchObject({ status: 403, body: { error: "owner_only" } });
+    }
+    // A shop's own session is also owner-role, but is not the account that opened this ask.
+    const own = await tenantSession(shop.tenant);
+    expect(await send(own, "POST", REMOVAL_DECISION, { approval: request.id, seenRevision: 1, approve: true })).toMatchObject({ status: 403, body: { error: "approval_owner_mismatch" } });
+    const yes = await yesRemoval(owner.headers, thread);
+    expect(await send(own, "POST", REMOVE, yes)).toMatchObject({ status: 403, body: { error: "approval_owner_mismatch" } });
+    expect(await send(owner.headers, "POST", REMOVE, yes)).toMatchObject({ status: 200 });
+  });
+  it("refuses expired pending and settled approvals, and a stale revision without settling it", async () => {
+    const { shop, owner, thread } = await fixture();
+    const request = await askRemoval(owner.headers, thread);
+    expect(await send(owner.headers, "POST", REMOVAL_DECISION, { approval: request.id, seenRevision: 2, approve: true })).toMatchObject({ status: 409, body: { error: "changed" } });
+    const yes = await yesRemoval(owner.headers, thread);
+    const object = bindings.TENANT.get(bindings.TENANT.idFromName(`t:${shop.tenant}`));
+    await runInDurableObject(object, async (_instance, state) => {
+      for (const id of [request.id, yes.approval]) {
+        const key = `chat-removal:${enc(shop.tenant)}:${id}`;
+        const stored = (await state.storage.get<Removal>(key))!;
+        await state.storage.put(key, { ...stored, record: { ...stored.record, request: { ...stored.record.request, expiresAt: Date.now() - 1 } } });
+      }
+    });
+    expect(await send(owner.headers, "POST", REMOVAL_DECISION, { approval: request.id, seenRevision: 1, approve: true })).toMatchObject({ status: 410, body: { error: "approval_expired" } });
+    expect(await send(owner.headers, "POST", REMOVE, yes)).toMatchObject({ status: 410, body: { error: "approval_expired" } });
+    expect(await send(owner.headers, "GET", `/v1/chat/threads/${thread.id}`)).toMatchObject({ status: 200 });
+  });
+  it.each(["/chat/removal", "/chat/removal/decision", "/chat/delete"])("refuses a former owner's %s delayed across an ownership transfer", async path => {
+    const { shop, owner, thread } = await fixture();
+    const request = await askRemoval(owner.headers, thread);
+    const yes = await yesRemoval(owner.headers, thread);
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const waiting = new Promise<void>(resolve => { reached = resolve; });
+    const target = { ...standIn, TENANT: {
+      idFromName: (name: string) => bindings.TENANT.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const stub = bindings.TENANT.get(id);
+        return { fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const r = new Request(input, init);
+          if (new URL(r.url).pathname === path) { reached(); await gate; }
+          return stub.fetch(r);
+        } };
+      },
+    } } as unknown as Env;
+    const route = path === "/chat/removal" ? REMOVAL_ASK : path === "/chat/delete" ? REMOVE : REMOVAL_DECISION;
+    const body = path === "/chat/removal" ? { id: thread.id, title: thread.title } : path === "/chat/delete" ? yes :
+      { approval: request.id, seenRevision: 1, approve: true };
+    const pending = send(owner.headers, "POST", route, body, target);
+    await waiting;
+    expect((await admin("POST", "/v1/admin/shops/owner/unlink", { tenant: shop.tenant })).status).toBe(200);
+    const nextOwner = await linkedOwner(shop);
+    release();
+    expect(await pending).toMatchObject({ status: 403, body: { error: "approval_owner_mismatch" } });
+    expect(await send(nextOwner.headers, "GET", `/v1/chat/threads/${thread.id}`)).toMatchObject({ status: 200 });
+    expect((await auditEntries(shop.tenant)).filter(e => e.action === "chat.thread_deleted")).toEqual([]);
+  });
+  it("refuses a changed displayed title and a conversation removed between the ask and consumption", async () => {
+    const { owner, thread } = await fixture();
+    expect(await send(owner.headers, "POST", REMOVAL_ASK, { id: thread.id, title: "A different title" })).toMatchObject({ status: 409, body: { error: "thread_changed" } });
+    const first = await yesRemoval(owner.headers, thread);
+    const second = await yesRemoval(owner.headers, thread);
+    expect(await send(owner.headers, "POST", REMOVE, first)).toMatchObject({ status: 200 });
+    expect(await send(owner.headers, "POST", REMOVE, second)).toMatchObject({ status: 404, body: { error: "thread_not_found" } });
   });
 });

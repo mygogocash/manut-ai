@@ -45,6 +45,17 @@ async function opened(list = [SHOP_A, SHOP_B]) {
   return { api, shops, disk, host, rt, req };
 }
 
+async function prepareForget(req: (op: string, params?: any) => Promise<any>, params: { shop: string; fact: string }) {
+  const text = (await req("memory.list", {})).facts.find((f: { id: string }) => f.id === params.fact)?.text ?? "";
+  const approval = await req("memory.removal", { ...params, text });
+  await req("memory.removalDecision", { shop: params.shop, approval, approve: true });
+  return { ...params, approval: approval.id };
+}
+const forget = async (req: (op: string, params?: any) => Promise<any>, params: { shop: string; fact: string }) =>
+  req("memory.forget", await prepareForget(req, params));
+const changeRequest = async (req: (op: string, params?: any) => Promise<any>, op: string, params: any) =>
+  op === "memory.forget" ? forget(req, params) : req(op, params);
+
 const refusal = (p: Promise<unknown>) => p.then(() => null, (e: BridgeError) => e);
 /** Every request that is not a GET, apart from opening a shop: what the owner's changes sent. */
 const sent = (api: FakeApi) => api.calls.filter((c) => c.method !== "GET" && c.path !== "/v1/shops/session").map((c) => [c.method, c.path, c.bearer, c.body]);
@@ -231,11 +242,16 @@ describe("the owner's changes", () => {
     expect(fact.correctedAt).toBe(NOW / 1000);
   });
 
-  it("forgets a fact through POST /v1/memory/forget with exactly { id }, and the answer names the fact and holds none of it", async () => {
+  it("forgets a fact through POST /v1/memory/forget with its exact settled approval, and the answer names the fact and holds none of it", async () => {
     const { api, req } = await opened();
     const before = sent(api).length;
-    const answer = await req("memory.forget", { shop: SHOP_A.id, fact: "f3" });
-    expect(sent(api).slice(before)).toEqual([["POST", "/v1/memory/forget", OWNER_A, { id: "f3" }]]);
+    const answer = await forget(req, { shop: SHOP_A.id, fact: "f3" });
+    const approval = (sent(api).at(-1)![3] as { approval: string }).approval;
+    expect(sent(api).slice(before)).toEqual([
+      ["POST", "/v1/memory/removal", OWNER_A, { id: "f3", text: "Jasmine is the best seller" }],
+      ["POST", "/v1/memory/removal/decision", OWNER_A, { approval, seenRevision: 1, approve: true }],
+      ["POST", "/v1/memory/forget", OWNER_A, { id: "f3", approval }],
+    ]);
     expect(answer).toEqual({ fact: "f3" });
     expect(JSON.stringify(answer)).not.toContain("Jasmine");
     // and it is gone from what the API holds, words and id
@@ -249,7 +265,7 @@ describe("the owner's changes", () => {
     await req("memory.remember", { shop: SHOP_A.id, text: "We ship on weekdays" });
     await req("memory.confirm", { shop: SHOP_A.id, fact: "f5" });
     await req("memory.correct", { shop: SHOP_A.id, fact: "f1", text: "Free shipping on orders over ฿900" });
-    await req("memory.forget", { shop: SHOP_A.id, fact: "f2" });
+    await forget(req, { shop: SHOP_A.id, fact: "f2" });
     for (const [, , , body] of sent(api)) for (const key of ["shop", "tenant", "role", "fact"]) expect(Object.keys(body as object), key).not.toContain(key);
   });
 
@@ -261,7 +277,50 @@ describe("the owner's changes", () => {
     expect(facts).toHaveLength(5);
     const { fact } = await store.actions.memoryRemember(shop, "We ship on weekdays");
     expect(fact.text).toBe("We ship on weekdays");
-    expect(await store.actions.memoryForget(shop, fact.id)).toEqual({ fact: fact.id });
+    const approval = await store.actions.memoryRemoval(shop, fact.id, fact.text);
+    await store.actions.memoryRemovalDecision(shop, approval, true);
+    expect(await store.actions.memoryForget(shop, fact.id, approval.id)).toEqual({ fact: fact.id });
+  });
+});
+
+describe("the exact Forget approval", () => {
+  it("opening names the displayed id and words and sends no answer; bare, waiting and Cancel never delete", async () => {
+    const { api, req } = await opened();
+    expect((await refusal(req("memory.forget", { shop: SHOP_A.id, fact: "f1" })))?.code).toBe("approval_required");
+    const approval = await req("memory.removal", { shop: SHOP_A.id, fact: "f1", text: "Free shipping on orders over ฿800" });
+    expect(api.to("POST", "/v1/memory/removal").at(-1)?.body).toEqual({ id: "f1", text: "Free shipping on orders over ฿800" });
+    expect(api.to("POST", "/v1/memory/removal/decision")).toHaveLength(0);
+    expect((await refusal(req("memory.forget", { shop: SHOP_A.id, fact: "f1", approval: approval.id })))?.code).toBe("approval_required");
+    await req("memory.removalDecision", { shop: SHOP_A.id, approval, approve: false });
+    expect((await refusal(req("memory.forget", { shop: SHOP_A.id, fact: "f1", approval: approval.id })))?.code).toBe("approval_required");
+    expect(api.to("POST", "/v1/memory/forget")).toHaveLength(0);
+    expect((await req("memory.list", {})).facts).toHaveLength(5);
+  });
+
+  it("the yes binds the exact fact and is spent once", async () => {
+    const { api, req } = await opened();
+    const params = await prepareForget(req, { shop: SHOP_A.id, fact: "f1" });
+    expect((await refusal(req("memory.forget", { ...params, fact: "f2" })))?.code).toBe("approval_required");
+    expect(await req("memory.forget", params)).toEqual({ fact: "f1" });
+    expect((await refusal(req("memory.forget", params)))?.code).toBe("approval_required");
+    expect(api.to("POST", "/v1/memory/forget")).toHaveLength(1);
+  });
+
+  it("refuses expired consumption and a request whose displayed fact changed", async () => {
+    const { req } = await opened();
+    expect((await refusal(req("memory.removal", { shop: SHOP_A.id, fact: "f1", text: "old words" })))?.code).toBe("fact_changed");
+    const params = await prepareForget(req, { shop: SHOP_A.id, fact: "f1" });
+    vi.setSystemTime(NOW + 600_001);
+    expect((await refusal(req("memory.forget", params)))?.code).toBe("approval_expired");
+    expect((await req("memory.list", {})).facts).toHaveLength(5);
+  });
+
+  it("refuses a helper's open and decision before any request", async () => {
+    const { api, req } = await opened();
+    const before = memoryCalls(api).length;
+    expect((await refusal(req("memory.removal", { shop: SHOP_B.id, fact: "f1", text: "words" })))?.code).toBe("owner_only");
+    expect((await refusal(req("memory.removalDecision", { shop: SHOP_B.id, approval: { id: "made-up", revision: 1 }, approve: true })))?.code).toBe("owner_only");
+    expect(memoryCalls(api)).toHaveLength(before);
   });
 });
 
@@ -370,12 +429,12 @@ describe("what the API refuses, said in words", () => {
     // the same refusal for a correction to the words another fact holds
     expect(await refusal(req("memory.correct", { shop: SHOP_A.id, fact: "f1", text: "Jasmine is the best seller" }))).toEqual({ code: "already_known", message: t("memory.refuse.already_known") });
     // 404 not_found for a fact the shop does not hold
-    for (const [op, params] of [["memory.confirm", { fact: "f99" }], ["memory.correct", { fact: "f99", text: "Anything at all" }], ["memory.forget", { fact: "f99" }]] as const)
+    for (const [op, params] of [["memory.confirm", { fact: "f99" }], ["memory.correct", { fact: "f99", text: "Anything at all" }], ["memory.removal", { fact: "f99", text: "Anything at all" }]] as const)
       expect(await refusal(req(op, { shop: SHOP_A.id, ...params })), op).toEqual({ code: "not_found", message: t("memory.refuse.not_found") });
     // 409 full at 200 facts, until one is forgotten
     for (let i = shops.memory[SHOP_A.id].facts.length; i < MAX_FACTS; i += 1) await req("memory.remember", { shop: SHOP_A.id, text: `Fact number ${i}` });
     expect(await refusal(req("memory.remember", { shop: SHOP_A.id, text: "One too many" }))).toEqual({ code: "full", message: t("memory.refuse.full", { max: MAX_FACTS }) });
-    await req("memory.forget", { shop: SHOP_A.id, fact: "f1" });
+    await forget(req, { shop: SHOP_A.id, fact: "f1" });
     await req("memory.remember", { shop: SHOP_A.id, text: "One too many" });
   });
 
@@ -389,10 +448,10 @@ describe("what the API refuses, said in words", () => {
       ["memory.forget", change().forget, "/v1/memory/forget"],
     ] as const) {
       refuse(path, 403, "owner_only");
-      expect(await refusal(req(op, params)), `${op} owner_only`).toEqual({ code: "owner_only", message: t("memory.err.ownerOnly") });
+      expect(await refusal(changeRequest(req, op, params)), `${op} owner_only`).toEqual({ code: "owner_only", message: t("memory.err.ownerOnly") });
       for (const [status, error] of [[400, "invalid_request"], [400, "invalid_json"], [413, "body_too_large"], [409, "forgotten"], [400, "invalid_source"], [405, "method_not_allowed"], [409, "something_new"]] as const) {
         refuse(path, status, error);
-        expect(await refusal(req(op, params)), `${op} ${error}`).toEqual({ code: error, message: t("rt.change.refused") });
+        expect(await refusal(changeRequest(req, op, params)), `${op} ${error}`).toEqual({ code: error, message: t("rt.change.refused") });
       }
     }
   });
@@ -430,7 +489,7 @@ describe("a change that got no answer", () => {
       const { api, req } = await opened();
       for (const [op, params, path] of changes) {
         api.on("POST", path, answer);
-        const out = await refusal(req(op, params));
+        const out = await refusal(changeRequest(req, op, params));
         expect(out?.message, `${op} ${JSON.stringify(answer)}`).toBe(words);
         expect(out?.code, `${op} ${JSON.stringify(answer)}`).toMatch(/^(unavailable|offline)$/);
       }
@@ -463,9 +522,9 @@ describe("a change that got no answer", () => {
     api.on("POST", "/v1/memory/correct", { status: 200, json: { id: "f1", text: "x", status: "maybe", createdAt: 1, updatedAt: 1, source: { kind: "owner" } } });
     expect(await refusal(req("memory.correct", { shop: SHOP_A.id, fact: "f1", text: "Free shipping on orders over ฿900" }))).toEqual({ code: "unavailable", message: t("rt.change.unreadable") });
     api.on("POST", "/v1/memory/forget", { status: 200, json: { id: "f9" } });
-    expect(await refusal(req("memory.forget", { shop: SHOP_A.id, fact: "f1" }))).toEqual({ code: "unavailable", message: t("rt.change.unreadable") });
+    expect(await refusal(forget(req, { shop: SHOP_A.id, fact: "f1" }))).toEqual({ code: "unavailable", message: t("rt.change.unreadable") });
     api.on("POST", "/v1/memory/forget", { status: 200, json: { removed: true } });
-    expect(await refusal(req("memory.forget", { shop: SHOP_A.id, fact: "f1" }))).toMatchObject({ code: "unavailable" });
+    expect(await refusal(forget(req, { shop: SHOP_A.id, fact: "f1" }))).toMatchObject({ code: "unavailable" });
   });
 
   it("is sent again after a 401 only, as every shop request is: the session opens again once and the same body goes with it", async () => {

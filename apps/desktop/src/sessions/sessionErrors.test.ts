@@ -44,12 +44,13 @@ describe("an agent that would not ask before it acts", () => {
     expect(signedOutSaid(command)).toBe(command);
   });
 
-  // item 139: omp_asks.rs `no_asks("oh-my-pi")` and `no_check("oh-my-pi")`, and sessions.rs `no_ask_path` for pi and OmO, word for word
-  it("oh-my-pi's are said with its own settings, and pi's and OmO's refused chats say they run only in a terminal", () => {
+  // item 139: omp_asks.rs `no_asks("oh-my-pi")` and `no_check("oh-my-pi")`, and sessions.rs `no_ask_path` for pi and OmO
+  // (item 170), word for word
+  it("oh-my-pi's are said with its own settings, and pi's and OmO's refused starts say the app does not start them", () => {
     const omp = "oh-my-pi did not start because its own settings let it run commands and change files without asking first.";
     const unchecked = "oh-my-pi did not start because Manut AI could not check that its own settings make it ask first.";
-    const pi = "pi does not ask before it runs a command or changes a file, so Manut AI runs it only in a terminal.";
-    const omo = "OmO does not ask before it runs a command or changes a file, so Manut AI runs it only in a terminal.";
+    const pi = "pi does not ask before it runs a command or changes a file, so Manut AI does not start it.";
+    const omo = "OmO does not ask before it runs a command or changes a file, so Manut AI does not start it.";
     expect(NO_ASKS.test(omp) && NO_CHECK.test(unchecked) && NO_ASK_PATH.test(pi) && NO_ASK_PATH.test(omo)).toBe(true);
     for (const lang of ["en", "ja", "ko", "zh"] as const) {
       setLang(lang);

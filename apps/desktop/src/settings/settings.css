@@ -336,6 +336,35 @@
   gap: 8px;
 }
 
+.sparse-folders {
+  min-width: 0;
+  width: 100%;
+}
+.sparse-folders ul {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.sparse-folders li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.sparse-folders li .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sparse-folders .st-pair {
+  flex-wrap: wrap;
+}
+.sparse-folders textarea {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1;
+  resize: vertical;
+}
+
 /* nav: bot rows carry their picture; "All bots" carries the count */
 .st-nav-n {
   min-width: 0;

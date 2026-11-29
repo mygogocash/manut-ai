@@ -36,6 +36,22 @@ type Call = { op: string; agent?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []));
 const file = (page: Page) => page.evaluate(() => (window as unknown as { __manutCustomFile?: unknown[] }).__manutCustomFile ?? null);
 
+test("issue prompt templates are saved per agent on this Mac and reset to today's default", async ({ page }) => {
+  await open(page);
+  await agentsPage(page);
+  await page.getByTestId("provider-open-claude").click();
+  await expect(page.getByTestId("provider-issue-template")).toHaveValue("{link}\n\n#{number} {title}\n\n{body}\n\nWork on this issue.");
+  await page.getByTestId("provider-issue-template").fill("Check {title} #{number}: {link}\n{body}");
+  await page.getByTestId("provider-issue-template-save").click();
+  await page.getByTestId("provider-open-codex").click();
+  await expect(page.getByTestId("provider-issue-template")).toHaveValue("{link}\n\n#{number} {title}\n\n{body}\n\nWork on this issue.");
+  await page.getByTestId("provider-open-claude").click();
+  await expect(page.getByTestId("provider-issue-template")).toHaveValue("Check {title} #{number}: {link}\n{body}");
+  await page.getByTestId("provider-issue-template-reset").click();
+  await page.getByTestId("provider-issue-template-save").click();
+  await expect(page.getByTestId("provider-issue-template")).toHaveValue("{link}\n\n#{number} {title}\n\n{body}\n\nWork on this issue.");
+});
+
 async function open(page: Page, opts: { theme?: string; lang?: string; file?: unknown[]; agents?: string[]; signins?: Record<string, unknown> } = {}) {
   await page.addInitScript(
     ([t, l, f, a, s]) => {
@@ -76,7 +92,7 @@ async function plus(page: Page) {
   await page.waitForFunction(() => document.querySelector(".ss-pop")?.getAnimations().every((a) => a.playState !== "running"));
 }
 
-test("the page lists every agent with a switch and its status, between Terminal and Computer", async ({ page }) => {
+test("the page lists every agent's status and switches only for offered agents, between Terminal and Computer", async ({ page }) => {
   await open(page);
   await agentsPage(page);
   const rows = page.locator("[data-testid=providers-list] [data-testid^=provider-row-]");
@@ -89,6 +105,7 @@ test("the page lists every agent with a switch and its status, between Terminal 
   await expect(page.getByTestId("provider-status-qwen")).toHaveText("Not installed");
   await expect(page.getByTestId("provider-version-claude")).toHaveText("2.1.332");
   await expect(page.getByTestId("provider-switch-claude")).toHaveAttribute("aria-checked", "true");
+  for (const id of ["pi", "omo"]) await expect(page.getByTestId(`provider-switch-${id}`)).toHaveCount(0);
   await expect(page.getByTestId("agents-mine")).toContainText("No agents of your own yet");
   // the page sits where Agents was, between Terminal and Computer, and Accounts is a part of it, not a page of its own
   const names = await page.locator(".st-nav button").allTextContents();
@@ -293,22 +310,26 @@ for (const [lang, title, off, add, card] of [
   });
 }
 
-// item 139: pi and OmO cannot ask before a tool runs, so their settings say why they run only in a terminal and their rows name
-// no chat; oh-my-pi's chat and terminal both start in its asking mode; the + menu offers pi and OmO only as terminal rows
-test("pi and OmO say they run only in a terminal, and oh-my-pi starts in its asking mode (item 139)", async ({ page }) => {
+// item 139: pi and OmO cannot ask before a tool runs, so their rows name no chat; oh-my-pi's chat and terminal both start in its
+// asking mode. Item 170: the app starts pi and OmO nowhere, so their settings are one line saying why, with no switch, field,
+// install line or command, and the + menu offers neither, in either part
+test("pi and OmO say in one line why they are not offered, and oh-my-pi starts in its asking mode (items 139 and 170)", async ({ page }) => {
   await open(page, { agents: ["claude", "codex", "omo", "pi", "omp"] });
   await agentsPage(page);
   for (const [id, label] of [
     ["pi", "pi"],
     ["omo", "OmO"],
   ]) {
+    await expect(page.getByTestId(`provider-switch-${id}`)).toHaveCount(0);
     await page.getByTestId(`provider-open-${id}`).click();
     await expect(page.getByTestId("provider-no-asks")).toHaveText(
-      `${label} does not ask before it runs a command or changes a file, so Manut AI does not start it as a chat or a lane. It still runs in a terminal, where you type to it yourself.`,
+      `${label} is not offered: it does not ask before it runs a command or changes a file, so Manut AI does not start it in a chat, a lane or a terminal.`,
     );
     await expect(page.getByTestId("provider-runs-chat")).toHaveCount(0);
-    await expect(page.getByTestId("provider-runs-terminal")).toBeVisible();
+    await expect(page.getByTestId("provider-runs-terminal")).toHaveCount(0);
+    for (const field of ["provider-name", "provider-path", "provider-home", "provider-args", "provider-vars", "provider-save"]) await expect(page.getByTestId(field)).toHaveCount(0);
   }
+  await expect(page.getByTestId("provider-switch-omp")).toBeVisible();
   await page.getByTestId("provider-open-omp").click();
   await expect(page.getByTestId("provider-no-asks")).toHaveCount(0);
   await expect(page.getByTestId("provider-runs-chat")).toHaveText(/ --mode rpc --approval-mode=always-ask --no-extensions --no-lsp$/);
@@ -325,7 +346,8 @@ test("pi and OmO say they run only in a terminal, and oh-my-pi starts in its ask
   expect(await menu.locator("[role=menuitem][data-testid^=session-chat-]").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")))).toEqual(
     ["claude", "codex", "omp"].map((a) => `session-chat-${a}`),
   );
-  for (const a of ["omo", "pi", "omp"]) await expect(menu.getByTestId(`session-agent-${a}`)).toBeVisible();
+  await expect(menu.getByTestId("session-agent-omp")).toBeVisible();
+  for (const a of ["omo", "pi"]) await expect(menu.getByTestId(`session-agent-${a}`)).toHaveCount(0);
   if (SHOTS) {
     await page.mouse.move(900, 400);
     await page.screenshot({ path: join(SHOTS, `menu-no-asks-${TAG}.png`), animations: "disabled" });

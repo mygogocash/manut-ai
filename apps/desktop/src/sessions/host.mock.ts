@@ -1,5 +1,6 @@
 // The mock session host for the browser and e2e: echoes terminal typing and answers chats with the same events as the shell. Split out of host.ts (item 125c); host.ts re-exports it.
-import { AGENTS, acpRow, agentDef, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
+import { readFiles, readFile, readSearch, relativeFile } from "../code/fileRead";
+import { AGENTS, acpRow, agentDef, asksFirst, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
 import { mockPtyOut, nextMockPty } from "./fg";
 import mockAcpAgents from "./mockAcpAgents.json";
 import { MockTurnFiles, type MockTurnGlobals, type TurnFilesHost } from "./turnFiles";
@@ -14,7 +15,7 @@ import type { DiskLevel, DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
 import { type GitView } from "../code/moved";
 import { MOCK_MOVED, MOCK_MOVED_ROOT } from "../code/mockMoved";
-import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved } from "../code/laneBranch";
+import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type LaneSource, type ProjectBranch } from "../code/laneBranch";
 import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
 import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
@@ -119,6 +120,8 @@ export interface MockCall {
    *  lane.clean: the folders a session still held */
   root?: string;
   remote?: boolean;
+  source?: LaneSource;
+  sparse?: string[];
   held?: string[];
   /** main.moved: the paths whose two diffs were asked for */
   show?: string[];
@@ -172,8 +175,10 @@ const FLOOD_MESSAGE = `${"build output ".repeat(5).slice(0, 62)}\r\n`.repeat(102
 
 /** What Settings › Worktrees asks of a new lane: where its folder is made ("" is the default) and whether it starts from the remote. */
 export interface LaneStart {
+  source?: LaneSource;
   root: string;
   remote: boolean;
+  sparse?: string[];
   /** Item 114: the lane is made with nobody there (a workflow by the clock). The shell then reads the repository's own config
    *  first, as the automatic pull does, and answers `config:<setting>` instead of making anything when it names a program or
    *  another address. A lane the person starts themselves never sets it. */
@@ -198,6 +203,9 @@ export interface StagedFolder {
   diff?: unknown;
   review?: unknown;
   remote?: unknown;
+  files?: unknown;
+  contents?: Record<string, unknown>;
+  search?: Record<string, unknown>;
 }
 
 export type MockGlobals = MockTurnGlobals & {
@@ -226,6 +234,7 @@ export type MockGlobals = MockTurnGlobals & {
   __manutMockImport?: Partial<Record<ImportApp, ImportProfile[]>>;
   /** e2e: the branch of each folder (none = not a repository) */
   __manutBranches?: Record<string, string>;
+  __manutProjectBranches?: Record<string, ProjectBranch[]>;
   /** e2e: the names of branches that exist already, so a lane's branch of that name is made with a number after it */
   __manutMockTaken?: string[];
   /** e2e: the lanes' working folders the mock shell made (its records), as `lane_list` lists them */
@@ -250,6 +259,7 @@ export type MockGlobals = MockTurnGlobals & {
   __manutLaneUnpushed?: Record<string, number>;
   /** e2e: the remote branch (`origin/main`) a folder's base starts a lane from when asked to; a folder left out has no remote */
   __manutRemoteFrom?: Record<string, string>;
+  __manutSparseError?: Record<string, string>;
   /** e2e: what the shell says of git, gh and glab for Settings › Source control (its `source_tools` answer) */
   __manutSourceTools?: unknown;
   /** e2e: what a pull of each project's default branch answers, by folder (the shell's `source_pull` answer) */
@@ -458,7 +468,8 @@ export class MockHost implements SessionHost, BuddyHost {
       version: versionAgent(a.id),
       signin: a.id === "claude" || a.id === "codex" || signinAgent(a.id),
       chat: found && (a.mode ?? "chat") === "chat" && a.id !== "dsh" ? [found, ...(custom ? (a.acp?.args ?? []) : fixed), ...(custom ? [] : args)].join(" ") : null,
-      terminal: found && !custom && a.id !== "dsh" ? [found, ...termFixed, ...args].join(" ") : null,
+      // none for pi and OmO, which the app starts nowhere (providers.rs `view_of`, item 170)
+      terminal: found && !custom && a.id !== "dsh" && asksFirst(a.id) ? [found, ...termFixed, ...args].join(" ") : null,
     };
   }
   async providers(): Promise<ProviderView[]> {
@@ -647,6 +658,8 @@ export class MockHost implements SessionHost, BuddyHost {
     if (link !== undefined && agent !== "omh") throw new Error(`${agent} sessions are not given a terminal link`);
     const id = nextMockPty();
     this.log({ op: "start", id, agent, cwd, cols, rows, ...(resume ? { resume } : {}), ...(sessionId ? { sessionId } : {}), ...(link ? { link } : {}), ...(account ? { account } : {}) });
+    // the shell's own refusal where every start passes (sessions::launch_with, item 170): pi and OmO never start, in its words
+    if (!asksFirst(agent)) throw new Error(`${agentDef(agent).label} does not ask before it runs a command or changes a file, so Manut AI does not start it.`);
     if (this.g.__manutMockMissing?.includes(agent)) throw new Error(`${agentDef(agent).label} is not installed (no \`${agentDef(agent).program}\` found)`);
     // as Claude Code: `--session-id` of a conversation it wrote is refused, `--resume` of one it never wrote too
     const convs = agent === "claude" ? this.convs() : {};
@@ -927,10 +940,16 @@ export class MockHost implements SessionHost, BuddyHost {
    *  `__manutMockTaken` the names that exist already, and `__manutLanes` the folders made, as the shell's records. */
   async laneWorktree(cwd: string, names: string[], start?: LaneStart): Promise<LaneMade> {
     const folders = (this.g.__manutBranches ??= { "/home/you/code/manut": "feat/session-controls" });
-    const base = folders[cwd];
-    if (!base) throw new Error("not_a_repository");
+    const source = start?.source;
+    const selected = source?.kind === "branch" ? source.branch : source?.kind === "pull" ? `manut/${source.source === "github" ? "pr" : "mr"}-${source.number}` : undefined;
+    const current = folders[cwd];
+    if (!current) throw new Error("not_a_repository");
     const taken = (this.g.__manutMockTaken ??= []);
-    const branch = names.find((n) => !taken.includes(n));
+    // As lane_source.rs does (item 147): a chosen branch no folder holds is the lane's own branch, and the lane is made from the
+    // developer's, as ever; one a folder holds gets a branch of the usual name, made from it.
+    const busy = !!selected && Object.values(folders).includes(selected);
+    const base = busy ? selected : current;
+    const branch = selected && !busy ? selected : names.find((n) => !taken.includes(n));
     if (!branch) throw new Error("taken");
     const lanes = (this.g.__manutLanes ??= []);
     const project = (cwd.split("/").filter(Boolean).pop() ?? "project").replace(/[^A-Za-z0-9._-]+/g, "-");
@@ -941,11 +960,14 @@ export class MockHost implements SessionHost, BuddyHost {
     taken.push(branch);
     folders[worktree] = branch;
     lanes.unshift({ worktree, dir: worktree, branch, base, project: cwd, made: Math.floor(Date.now() / 1000) });
-    this.log({ op: "lane.worktree", cwd, branch, base, path: worktree, ...(start ? { root: start.root, remote: start.remote } : {}) });
+    this.log({ op: "lane.worktree", cwd, branch, base, path: worktree, ...(start ? { root: start.root, remote: start.remote, source, ...(start.sparse?.length ? { sparse: [...start.sparse] } : {}) } : {}) });
     // e2e: `__manutRemoteFrom` names the remote branch a folder's base has; without one a lane asked to start from the remote
     // says the folder has no remote
     const remoteFrom = start?.remote ? (this.g.__manutRemoteFrom?.[cwd] ?? "") : "";
-    return { branch, base, dir: worktree, worktree, left: this.g.__manutLeft?.[cwd] ?? 0, from: remoteFrom, local: start?.remote && !remoteFrom ? "no_remote" : "", config: this.g.__manutConfig?.[cwd] ?? 0, stayed: this.g.__manutStayed?.[cwd] ?? 0 };
+    return { ...(start?.sparse?.length && this.g.__manutSparseError?.[cwd] ? { sparse_error: this.g.__manutSparseError[cwd] } : {}), branch, base, dir: worktree, worktree, left: this.g.__manutLeft?.[cwd] ?? 0, from: remoteFrom, local: busy ? "branch_taken" : start?.remote && !remoteFrom ? "no_remote" : "", config: this.g.__manutConfig?.[cwd] ?? 0, stayed: this.g.__manutStayed?.[cwd] ?? 0 };
+  }
+  async laneBranches(cwd: string): Promise<ProjectBranch[]> {
+    return this.g.__manutProjectBranches?.[cwd] ?? [...new Set([this.g.__manutBranches?.[cwd], ...(this.g.__manutMockTaken ?? [])].filter((b): b is string => !!b))].map((branch) => ({ branch, remote: "" }));
   }
   /** As the shell lands a helper lane's work (src-tauri/src/lane_land.rs): e2e sets `__manutMockLanded[helper]` to the answer, else
    *  it landed one file; `__manutMockLandRefused` rejects the next landing with that code. */
@@ -1202,6 +1224,16 @@ export class MockHost implements SessionHost, BuddyHost {
   async laneDiff(worktree: string) {
     const staged = this.stagedFolder(worktree);
     return staged?.diff ? readLaneFolder(staged.diff) : null;
+  }
+  async laneFiles(worktree: string) { return readFiles(this.stagedFolder(worktree)?.files); }
+  async laneFile(worktree: string, path: string) {
+    if (!relativeFile(path)) throw new Error("path_refused");
+    return readFile(this.stagedFolder(worktree)?.contents?.[path]);
+  }
+  async laneFindFiles(worktree: string, query: string) { return readSearch(this.stagedFolder(worktree)?.search?.[query] ?? { hits: [], cut: false }); }
+  async laneFileEditor(worktree: string, path: string, editor: string, row?: number) {
+    if (!relativeFile(path)) throw new Error("path_refused");
+    await this.openInEditor(worktree, editor, { path, row });
   }
   async laneReview(worktree: string) {
     const staged = this.stagedFolder(worktree);

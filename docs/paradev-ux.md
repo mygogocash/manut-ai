@@ -376,6 +376,10 @@ ones.
 
 The lead updates the canvas. These are the boards each change would touch, with their Dark twins where they exist.
 
+On 29 Nov the boards for the merged rows 167a, 167b, 167d, 167e, 167f, 167g, 167i and 167k were updated (Code, KitNavigation,
+KitLists, KitStatus, KitCode, KitFaces, StatesCode, StatesSystem, StatesCodeDev, Search, Settings, KitActions, KitForms and
+BrandLayout, with their Dark twins), backed up first; Main is unchanged, as the menu lists lanes only while Code is current.
+
 | Change | Row | Boards |
 | --- | --- | --- |
 | Lanes in the side menu in the code mode, and previous and next lane | 167a | Main, KitNavigation, Code, KitLists |

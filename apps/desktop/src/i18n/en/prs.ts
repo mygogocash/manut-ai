@@ -37,4 +37,5 @@ export const prs = {
   "prs.openChat": "Open the chat {title}",
   "prs.forkNoName": "This pull request comes from another repository. Merge it on {host}.",
   "prs.otherTip": "Reviews and merges happen on {host}: the app only lists it.",
+  "prs.startLane": "Start lane on this request",
 };

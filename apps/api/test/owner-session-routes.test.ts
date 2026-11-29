@@ -130,7 +130,14 @@ describe("what the team knows, from the owner's session", () => {
     expect(await asSession(owner.headers, "POST", "/v1/memory/correct", { id: remembered.body.id,
       text: "Free shipping on orders over 1,500 baht" })).toMatchObject({ status: 200, body: { id: remembered.body.id,
       text: "Free shipping on orders over 1,500 baht", correctedAt: expect.any(Number) } });
-    expect(await asSession(owner.headers, "POST", "/v1/memory/forget", { id: waitingId })).toEqual({ status: 200,
+    const opened = await asSession<{ request: { id: string; revision: number } }>(owner.headers, "POST",
+      "/v1/memory/removal", { id: waitingId, text: "Delivers to Chiang Mai" });
+    expect(opened.status).toBe(200);
+    const ask = opened.body.request;
+    expect((await asSession(owner.headers, "POST", "/v1/memory/removal/decision", {
+      approval: ask.id, seenRevision: ask.revision, approve: true,
+    })).status).toBe(200);
+    expect(await asSession(owner.headers, "POST", "/v1/memory/forget", { id: waitingId, approval: ask.id })).toEqual({ status: 200,
       body: { id: waitingId } });
     // The package's refusals, answered as the operator's routes answer them, change nothing.
     expect(await asSession(owner.headers, "POST", "/v1/memory/remember", { text: " closed on  MONDAYS " })).toEqual({
@@ -405,8 +412,8 @@ describe("the shop's export, from the owner's session", () => {
   it("leaves deleting the shop with the owner's confirmation link", async () => {
     const shop = await setupShop();
     const owner = await linkedOwner(shop);
-    expect(await asSession(owner.headers, "DELETE", "/v1/tenant/data")).toEqual({ status: 401,
-      body: { error: "unauthorized" } });
+    expect(await asSession(owner.headers, "DELETE", "/v1/tenant/data")).toEqual({ status: 410,
+      body: { error: "tenant_delete_retired", deletion: "/v1/admin/pilot/deletions" } });
     // The shop is all there, and the owner's session still works.
     expect((await admin("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`)).status).toBe(200);
     expect((await asSession(owner.headers, "GET", "/v1/tenant/export")).status).toBe(200);

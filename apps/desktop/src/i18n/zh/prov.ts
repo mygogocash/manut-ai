@@ -39,7 +39,7 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.varRemove": "移除 {name}",
   "prov.runsChat": "聊天运行",
   "prov.runsTerminal": "终端运行",
-  "prov.noAsks": "{agent} 在运行命令或修改文件之前不会询问，因此 Manut AI 不会把它作为聊天或泳道启动。它仍可在终端中运行，由你自己输入。",
+  "prov.noAsks": "{agent} 不在提供之列：它在运行命令或修改文件之前不会询问，因此 Manut AI 不会在聊天、泳道或终端中启动它。",
   "prov.save": "保存",
   "prov.cancel": "取消",
   "prov.saved": "已保存",
@@ -66,4 +66,8 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.varKeep": "{what} 已保存的值不见了，请重新输入。",
   "prov.why.varNone": "{agent} 在这里不使用环境变量。",
   "prov.why.file": "Manut AI 读不了它的提供方文件，所以保持原样。",
+  "prov.issueTemplate.title": "Issue prompt template",
+  "prov.issueTemplate.hint": "Used for Start in thread and Start lanes. Slots: {title}, {number}, {link}, {body}. Saved for this agent on this Mac. The result is masked before it is sent.",
+  "prov.issueTemplate.reset": "Use default template",
+  "prov.issueTemplate.failed": "The template could not be saved on this Mac. Try again.",
 };

@@ -10,6 +10,7 @@
 /// - `chat-msg:<tenant>:<thread>:<number>`: one record per message, the owner's or Buddy's, numbered from 1 in each thread
 ///   and never reused. A thread is many keys rather than one record because a Durable Object keeps a value of at most a
 ///   couple of megabytes, and a thread can hold MAX_THREAD_MESSAGES messages of up to 8,000 characters.
+/// - `chat-removal:<tenant>:<id>`: the exact removal approval, requesting owner and its single-use marker.
 /// - `chat-hour:<tenant>`: when each of the last hour's messages was let through to the model gateway, at most
 ///   MESSAGES_PER_HOUR times.
 ///
@@ -40,6 +41,9 @@
 /// Only the Worker reaches these paths, and writes also need its `x-chat` header, the same defence in depth as
 /// `x-memory` and `x-model`.
 
+import { OWNER_SESSION } from "./people";
+import { shopSessionWorks } from "./people-store";
+import { decideRemoval, openRemoval, removalKey, removalPermission } from "./chat-removal";
 import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
@@ -177,7 +181,8 @@ function lastMessages(kv: SyncKvStorage, tenant: string, id: string, count: numb
 /// - `GET /chat/thread?tenant=&id=&before=&limit=`: one thread and a page of its messages, oldest first, the newest page
 ///   unless `before` names the message the page ends before, with the id to ask the next page before (`next`);
 /// - `GET /chat/export?tenant=`: every thread with every message, for the tenant export;
-/// - `POST /chat/admit`, `POST /chat/commit` and `POST /chat/delete`, the Worker's writes, with its `x-chat` header.
+/// - `POST /chat/admit`, `POST /chat/commit` and the removal steps `/chat/removal`, `/chat/removal/decision`, `/chat/delete`,
+///   the Worker's writes with its `x-chat` header. The last consumes an exact settled approval; there is no direct delete.
 export async function chatTenantRoute(storage: DurableObjectStorage, request: Request, url: URL): Promise<Response> {
   if (request.method === "GET") {
     const tenant = url.searchParams.get("tenant") ?? "";
@@ -196,6 +201,15 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
   const tenant = body.tenant;
   const thread = body.thread === undefined || body.thread === null ? null : body.thread;
   if (thread !== null && (typeof thread !== "string" || !THREAD_ID.test(thread))) return json({ error: "invalid_request" }, 400);
+  // The role was checked at ingress. Recheck the live owner session inside each removal transaction too, so an
+  // unlink, sign-out or ownership transfer cannot race between that earlier read and the destructive write.
+  const removalAction = (act: () => { status: number; body: unknown }) => storage.transactionSync(() => {
+    if (body.owner !== OWNER_SESSION && (typeof body.ownerSessionHash !== "string" ||
+        !shopSessionWorks(storage.kv, tenant, body.ownerSessionHash, Date.now()))) {
+      return { status: 403, body: { error: "approval_owner_mismatch" } };
+    }
+    return act();
+  });
   let answer: { status: number; body: unknown; headers?: Record<string, string> };
   switch (url.pathname) {
     case "/chat/admit": {
@@ -211,10 +225,28 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       answer = storage.transactionSync(() => commit(storage.kv, tenant, thread, kept, actor));
       break;
     }
+    case "/chat/removal": {
+      if (thread === null || typeof body.title !== "string" || typeof body.shopName !== "string" || typeof body.owner !== "string") return json({ error: "invalid_request" }, 400);
+      answer = removalAction(() => {
+        const current = readThreads(storage.kv, tenant).find(one => one.id === thread);
+        if (!current) return { status: 404, body: { error: "thread_not_found" } };
+        if (current.title !== body.title) return { status: 409, body: { error: "thread_changed" } };
+        return openRemoval(storage.kv, body.owner as string, { action: "chat.thread.remove", tenant,
+          shopName: body.shopName as string, threadId: thread, title: current.title }, Date.now());
+      });
+      break;
+    }
+    case "/chat/removal/decision": {
+      if (typeof body.approval !== "string" || typeof body.owner !== "string" || typeof body.approve !== "boolean" ||
+          !Number.isSafeInteger(body.seenRevision)) return json({ error: "invalid_request" }, 400);
+      answer = removalAction(() => decideRemoval(storage.kv, tenant, body.owner as string,
+        body.approval as string, body.seenRevision as number, body.approve as boolean, Date.now()));
+      break;
+    }
     case "/chat/delete": {
-      if (thread === null) return json({ error: "invalid_request" }, 400);
+      if (thread === null || typeof body.approval !== "string" || typeof body.owner !== "string") return json({ error: "invalid_request" }, 400);
       const actor = actorOr(body.actor, { kind: "owner" });
-      answer = storage.transactionSync(() => remove(storage.kv, tenant, thread, actor));
+      answer = removalAction(() => remove(storage.kv, tenant, thread, body.owner as string, body.approval as string, actor));
       break;
     }
     default:
@@ -307,9 +339,15 @@ function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exch
 
 /// The owner's deletion of one thread: its record and every message, with the audit entry, in one transaction. A thread
 /// holds at most MAX_THREAD_MESSAGES keys, so one transaction takes it whole.
-function remove(kv: SyncKvStorage, tenant: string, id: string, actor: AuditActor | undefined): { status: number; body: unknown } {
+function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, approval: string, actor: AuditActor | undefined): { status: number; body: unknown } {
+  const now = Date.now();
+  const permission = removalPermission(kv, tenant, owner, id, approval, now);
+  if (!permission.ok) return permission.answer;
   const threads = readThreads(kv, tenant);
   if (!threads.some((one) => one.id === id)) return { status: 404, body: { error: "thread_not_found" } };
+  const title = threads.find(one => one.id === id)!.title;
+  if ((permission.stored.record.request.detail as { title: string }).title !== title) return { status: 409, body: { error: "thread_changed" } };
+  kv.put(removalKey(tenant, approval), { ...permission.stored, consumedAt: now });
   const doomed = [...kv.list({ prefix: keys.thread(tenant, id) })].map(([key]) => key);
   for (const key of doomed) kv.delete(key);
   const rest = threads.filter((one) => one.id !== id);
@@ -353,9 +391,10 @@ function exportChat(kv: SyncKvStorage, tenant: string): { threads: (ThreadView &
   };
 }
 
-/// Part of the TenantObject's tenant wipe: every thread, every message and the hour's count, a page of keys at a time.
+/// Part of the TenantObject's tenant wipe: every thread, message, removal approval and the hour's count, a page at a time.
 export async function wipeChatTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed = [keys.threads(tenant), keys.hour(tenant)];
   for await (const page of keyPages(storage, keys.messages(tenant))) doomed.push(...page);
+  for await (const page of keyPages(storage, `chat-removal:${enc(tenant)}:`)) doomed.push(...page);
   for (let i = 0; i < doomed.length; i += STORAGE_BATCH) await storage.delete(doomed.slice(i, i + STORAGE_BATCH));
 }

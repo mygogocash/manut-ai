@@ -41,7 +41,7 @@ import { KeysRows } from "./KeysRows";
 import { Row } from "./DevRow";
 import { fixedKeys, membersKey } from "../app/keyList";
 import { openKeySheet } from "../keysheet/state";
-import { parseChannel, setUpdateChannel, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
+import { availableChannels, isNightlyBuild, parseChannel, setUpdateChannel, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
 import { SEARCH_PAGES } from "./search/entries";
 import { searchSettings } from "./search/find";
 import { SearchBanner } from "./search/SearchBanner";
@@ -643,17 +643,14 @@ function CloseSeg() {
   );
 }
 
-/** Settings › General › Updates: Stable (what the owner publishes) or Nightly (a build of the work in progress). */
+/** Settings › General › Updates: a stable build cannot install a nightly signed with the nightly's own key. */
 function UpdateChannelSeg() {
   const [channel, setChannel] = useState<UpdateChannel>(updateChannel());
   return (
     <Modes
       label={t("set.updatesChannel")}
       value={channel}
-      options={[
-        { value: "stable", label: t("set.channelStable") },
-        { value: "nightly", label: t("set.channelNightly") },
-      ]}
+      options={availableChannels().map((value) => ({ value, label: t(value === "stable" ? "set.channelStable" : "set.channelNightly") }))}
       onChange={(v) => {
         const next = parseChannel(v);
         setUpdateChannel(next);
@@ -883,7 +880,7 @@ function GeneralPage() {
         ) : (
           // the channel is kept on this Mac and read at every check (src/sidebar/updateChannel.ts); the App Store
           // edition has none, since the store updates it
-          <Row title={t("set.updates")} hint={t("set.updatesChannelNote")}>
+          <Row title={t("set.updates")} hint={t(isNightlyBuild() ? "set.updatesChannelNote" : "set.updatesStableNote")}>
             <UpdateChannelSeg />
           </Row>
         )}

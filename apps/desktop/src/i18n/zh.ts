@@ -41,6 +41,7 @@ import { ef } from "./zh/ef";
 import { ew } from "./zh/ew";
 import { failed } from "./zh/failed";
 import { fb } from "./zh/fb";
+import { files } from "./zh/files";
 import { find } from "./zh/find";
 import { gate } from "./zh/gate";
 import { gathered } from "./zh/gathered";
@@ -209,6 +210,7 @@ export const zh: Record<Key, string> = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,

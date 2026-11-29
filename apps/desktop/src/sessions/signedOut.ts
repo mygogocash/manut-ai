@@ -4,9 +4,9 @@
 //     accounts.rs `fixed_args`), asked for each account every minute by the Accounts watcher.
 //   - Grok: whether the account's own folder holds Grok's `auth.json` (a stat, never opened; accounts.rs `signed_in_here`),
 //     the same reading the Accounts page words as "Not signed in".
-// Every other agent (OmO, pi, oh-my-pi, OpenCode, DeepSeek Harness, the ACP agents, a person's own) is one the app cannot
-// tell, and shows nothing. pi has accounts (item 101d) but is left out on purpose: see NO_SIGNED_OUT_WORD. The knowledge can be stale (someone signs in from a terminal a
-// moment ago), so the row stays pickable: this only says what the app last read.
+// Every other agent (oh-my-pi, OpenCode, DeepSeek Harness, the ACP agents, a person's own) is one the app cannot tell, and
+// shows nothing; pi and OmO are offered nowhere since item 170, and pi has no accounts since then. The knowledge can be stale
+// (someone signs in from a terminal a moment ago), so the row stays pickable: this only says what the app last read.
 import type { AccountGroup } from "../lib/protocol";
 import type { LoginStatus } from "../settings/accounts/native";
 import { accountForNewSessions, mergeRow } from "../settings/accounts/rules";
@@ -25,15 +25,11 @@ export interface SignInKnowledge {
  *  app, so its tooltip names no command. */
 const LOGIN_COMMAND: Partial<Record<AgentId, string>> = { claude: "claude auth login", codex: "codex login", grok: "grok login" };
 
-/** Agents the app can tell nothing from: pi is signed in by its /login (a file in the account's folder) or by an API key in
- *  its environment, which no folder shows, so a pi row never says it is not signed in. */
-const NO_SIGNED_OUT_WORD: readonly AgentId[] = ["pi"];
-
 /** True only when the app has read that the account a new session of `agent` runs as is not signed in. False for "signed
  *  in" and for "cannot tell" alike, so nothing new shows where the app does not know. */
 export function agentSignedOut(known: SignInKnowledge, agent: AgentId): boolean {
   const cli = SESSION_CLI[agent];
-  if (!cli || NO_SIGNED_OUT_WORD.includes(agent)) return false;
+  if (!cli) return false;
   const account = accountForNewSessions(known.groups, cli);
   if (!account) return false;
   return !mergeRow(account, known.status[`${cli}:${account.id}`]).signedIn;

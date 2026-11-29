@@ -1,3 +1,5 @@
+import { bindings } from "./people-fixtures";
+import { tenantDelete } from "../src/tenant-data";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
 import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { sourceWorker } from "./source-worker";
@@ -590,10 +592,7 @@ describe("durable routines", () => {
       await SELF.fetch(`https://test/v1/tenant/export?tenant=${tenant}`, { headers: await tenantSession(tenant, false) })
     ).json()) as { schedules?: { id?: string }[] };
     expect((exported.schedules ?? []).some((entry) => entry.id === schedule.id)).toBe(true);
-    const deleted = await sourceWorker.fetch(`https://test/v1/tenant/data?tenant=${tenant}`, {
-      method: "DELETE",
-      headers: await tenantSession(tenant, false),
-    });
+    const deleted = await tenantDelete(bindings, tenant);
     expect(deleted.status).toBe(200);
     expect(((await deleted.json()) as { schedulesWiped?: number }).schedulesWiped).toBe(1);
     expect(

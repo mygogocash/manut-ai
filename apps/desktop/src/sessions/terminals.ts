@@ -6,6 +6,7 @@
 // `createTerminals` takes what it reads from the store as `TerminalsDeps`. Maps the store also reads (the terminals by session,
 // their history keeping, the rows to start again) are the store's and handed in; anything the store defines later or changes
 // (its state, its close, its notifier) is read through a function, so it is always the current one.
+import { createPortHintReader, portHints } from "../running/portHints";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
 import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, programEnded } from "./term/engine";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
@@ -23,7 +24,7 @@ import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { termActs } from "./termActivity";
 import { isLinkId } from "./termLink";
-import { agentDef, idInUse, isShell, LAST_LINE_MAX, refusedResume, SHELL, termEnd, termMarkAgent, lastPrintedLine, setsUpScreen, UI_BYTES, sessionMode, type SessionRec, type Unseen } from "./agents";
+import { agentDef, asksFirst, idInUse, isShell, LAST_LINE_MAX, refusedResume, SHELL, termEnd, termMarkAgent, lastPrintedLine, setsUpScreen, UI_BYTES, sessionMode, type SessionRec, type Unseen } from "./agents";
 import type { ConvState, SessionHost } from "./host";
 import { pathsTyped, shellQuote } from "./attach";
 import { workDir } from "../code/laneBranch";
@@ -122,6 +123,15 @@ export function createTerminals(d: TerminalsDeps) {
   const startTerm = async (id: string, t: Term) => {
     const r = rec(id);
     if (!r) return;
+    // pi and OmO cannot ask before a tool runs, so no terminal of theirs reaches the host, whichever path mounted it (item
+    // 170): the row ends with the reason, and the shell refuses them too where every start passes (`launch_with`)
+    if (!asksFirst(r.agent)) {
+      t.closed = true;
+      const why = tr("ss.noAskPath", { agent: agentDef(r.agent).label });
+      feed(t.term, `\x1b[2m[${why}]\x1b[0m\r\n`);
+      patchRec(id, { status: "exited", exitCode: null, paused: undefined });
+      return;
+    }
     const run = ++t.run;
     const shell = isShell(r.agent);
     const io: TermIo = shell ? getShellHost() : host;
@@ -213,7 +223,10 @@ export function createTerminals(d: TerminalsDeps) {
     let drawn = 0;
     let said = "";
     const sayText = new TextDecoder();
+    // A hint only wakes the visible lane feed; the shell still chooses and checks every lane root.
+    const readPortHint = createPortHintReader(() => portHints.emit());
     const onData = (d: Uint8Array | string) => {
+      if (t.run === run) readPortHint(d);
       // every message is acknowledged once the terminal has taken it, in order: the shell reads the program
       // no further ahead of the page than its credit allows (to this program only: a replaced one is gone)
       const bytes = typeof d === "string" ? utf8.encode(d).length : d.byteLength;

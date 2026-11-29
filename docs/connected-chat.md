@@ -278,3 +278,22 @@ Where it differs from the design above:
    export and the deletion from day one.
 4. **May Buddy later start the team's work from a chat?** Recommended: not in 102l. If wanted, it is a card naming the job,
    settled once through approval-core, a later item.
+
+## What 172 changed
+
+The words and buttons of 102l-6's confirmation stay the same. Remove now opens an approval-core request naming the exact shop,
+conversation id and title the owner saw. The owner's confirmation press settles yes once, then removal consumes that yes once,
+in the same TenantObject transaction that removes every message. Cancel, Escape and a press outside settle no, even if the opening
+request is still on its way. A terminal or expired ask can be dismissed; a transient failure says why and leaves the question.
+
+The API no longer accepts `{ id }` alone. Its three routes, body shapes and refusal codes are in `docs/pilot-api.md`, "Chat".
+It refuses a different owner, shop or conversation, a pending/no/expired/unknown/consumed approval, a helper and a conversation
+removed meanwhile. The live owner session is rechecked in the transaction, so unlinking, sign-out or an ownership transfer cannot
+race a previously authenticated removal. A refusal leaves the row for a fresh read to reconcile; nothing is retried or reapproved
+automatically. A conversation never sent to is still dropped locally, with no approval or other request sent.
+
+Workerd tests in `apps/api/test/chat.test.ts` cover these boundaries and concurrent consumption. The consumed guard and conversation
+id match were each removed temporarily: each mutation failed its regression test, then was restored. Desktop HTTP and confirmation
+tests cover the exact request, yes only from the press, Cancel's no, failures and keeping the row. The browser stand-in and
+`e2e/connected-chat.spec.ts` follow the same three routes; browser execution is left to CI. The other removal paths checked,
+including gaps left for the lead, are listed in `docs/decisions/172-thread-removal-approval.md`.

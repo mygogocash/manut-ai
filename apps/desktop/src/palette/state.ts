@@ -8,6 +8,8 @@ interface Focusable {
 }
 
 let open = false;
+let mode: "commands" | "files" = "commands";
+export const paletteMode = () => mode;
 let from: Focusable | null = null;
 const subs = new Set<() => void>();
 const tell = () => {
@@ -24,8 +26,10 @@ export function restoreFocus(el: Focusable | null): boolean {
 export const paletteOpen = () => open;
 
 /** Open the palette, remembering what had the focus. `active` is that element (the page's active element by default). */
-export function openPalette(active: Focusable | null = typeof document === "undefined" ? null : (document.activeElement as Focusable | null)): void {
-  if (open) return;
+export function openPalette(active: Focusable | null = typeof document === "undefined" ? null : (document.activeElement as Focusable | null), view: "commands" | "files" = "commands"): void {
+  if (open && mode === view) return;
+  mode = view;
+  if (open) { tell(); return; }
   from = active;
   open = true;
   tell();
@@ -57,3 +61,7 @@ const subscribe = (f: () => void) => {
 export function usePaletteOpen(): boolean {
   return useSyncExternalStore(subscribe, paletteOpen, paletteOpen);
 }
+
+/** Quick open shares the palette's modal and focus return, with its file list in place of commands. */
+export function openQuickOpen(): void { openPalette(undefined, "files"); }
+export function usePaletteMode(): "commands" | "files" { return useSyncExternalStore(subscribe, paletteMode, paletteMode); }

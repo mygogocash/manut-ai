@@ -42,6 +42,7 @@ import { ef } from "./en/ef";
 import { ew } from "./en/ew";
 import { failed } from "./en/failed";
 import { fb } from "./en/fb";
+import { files } from "./en/files";
 import { find } from "./en/find";
 import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
@@ -210,6 +211,7 @@ export const en = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,

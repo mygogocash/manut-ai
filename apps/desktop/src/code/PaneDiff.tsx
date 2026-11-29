@@ -9,7 +9,7 @@
 // `PaneDiffView` takes everything it shows as props, as `LanePaneView` does, so a test can draw it. The one thing it keeps is whether
 // a commit's section is open.
 import { memo, useMemo, useState } from "react";
-import { DiffView, type DiffLayout } from "../chat/activity/Work";
+import { DiffView, type DiffFileControls, type DiffLayout } from "../chat/activity/Work";
 import { t, type Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
 import type { DiffFile } from "../lib/protocol";
@@ -17,6 +17,7 @@ import { ChevronRight } from "../ui";
 import { Modes } from "../ui/Modes";
 import type { DiffPrefs } from "./diffPrefs";
 import type { LaneReview } from "./laneFolder";
+import { diffKey, foldAll, generatedFile, OPEN_FILES, viewedCount, type DiffFolds } from "./viewedDiff";
 import { entriesOf, placeOf, sectionsOf, stepPlace, SCOPES, type Current, type Scope, type Section, type WholeList } from "./paneReview";
 
 export interface PaneScopes {
@@ -26,6 +27,8 @@ export interface PaneScopes {
   review: LaneReview | null;
   /** The newest try to read it failed. */
   failed: boolean;
+  busy?: boolean;
+  retry?: () => void;
 }
 
 export interface PaneDiffProps {
@@ -37,6 +40,11 @@ export interface PaneDiffProps {
   onPrefs: (patch: Partial<DiffPrefs>) => void;
   current: Current;
   onCurrent: (current: Current) => void;
+  viewed?: ReadonlySet<string>;
+  onViewed?: (file: DiffFile, viewed: boolean) => void;
+  folds?: DiffFolds;
+  onFolds?: (folds: DiffFolds) => void;
+  read?: { failed: boolean; busy: boolean; retry: () => void };
 }
 
 const SCOPE_WORDS: Record<Scope, Key> = { all: "lane.pane.diff.scope.all", uncommitted: "lane.pane.diff.scope.uncommitted", commits: "lane.pane.diff.scope.commits" };
@@ -44,14 +52,14 @@ const NONE_WORDS: Record<Scope, Key> = { all: "lane.pane.diff.none", uncommitted
 
 // Memoised on its files, which stay the same array while nothing was read again: a long diff is not drawn again for each word of an
 // answer that streams in beside it.
-const Files = memo(function Files({ files, layout }: { files: DiffFile[]; layout: DiffLayout }) {
-  return <DiffView files={files} scroll={false} testId="lane-diff" layout={layout} numbered />;
+const Files = memo(function Files({ files, layout, controls }: { files: DiffFile[]; layout: DiffLayout; controls: DiffFileControls }) {
+  return <DiffView files={files} scroll={false} testId="lane-diff" layout={layout} numbered controls={controls} />;
 });
 
 /** The one file shown by itself, which takes the height its lines need and leaves the scrolling to the pane. */
-const One = memo(function One({ file, layout }: { file: DiffFile; layout: DiffLayout }) {
+const One = memo(function One({ file, layout, controls }: { file: DiffFile; layout: DiffLayout; controls: DiffFileControls }) {
   const files = useMemo(() => [file], [file]);
-  return <DiffView files={files} scroll={false} testId="lane-diff" layout={layout} numbered tall />;
+  return <DiffView files={files} scroll={false} testId="lane-diff" layout={layout} numbered tall controls={controls} />;
 });
 
 const filesWords = (n: number): string => (n === 1 ? t("lane.pane.diff.filesOne") : t("lane.pane.diff.filesMany", { n }));
@@ -67,13 +75,22 @@ function Heading({ s }: { s: Section }) {
   );
 }
 
-/** A section's files, or why it has none. */
-function SectionFiles({ s, layout }: { s: Section; layout: DiffLayout }) {
+interface ReadingFiles {
+  controls: (section: string) => DiffFileControls;
+  folds: DiffFolds;
+  onFolds: (folds: DiffFolds) => void;
+  retry?: () => void;
+  busy?: boolean;
+}
+
+/** A section's files, or why it has none. Generated files stay under one counted row until opened. */
+function SectionFiles({ s, layout, reading, tall = false }: { s: Section; layout: DiffLayout; reading: ReadingFiles; tall?: boolean }) {
   if (s.commit?.unread) {
     return (
-      <p className="mut lp-none" data-testid="lane-diff-unread">
-        {t("lane.pane.diff.commitUnread")}
-      </p>
+      <div className="pd-read-failed" role="status" data-testid="lane-diff-unread">
+        <span className="mut">{t("lane.pane.diff.commitUnread")}</span>
+        {reading.retry && <button type="button" className="btn" disabled={reading.busy} onClick={reading.retry} data-testid="lane-diff-retry">{t("lane.pane.diff.tryAgain")}</button>}
+      </div>
     );
   }
   if (s.files.length === 0 && s.commit) {
@@ -83,9 +100,26 @@ function SectionFiles({ s, layout }: { s: Section; layout: DiffLayout }) {
       </p>
     );
   }
+  const regular = s.files.filter((file) => !generatedFile(file));
+  const generated = s.files.filter(generatedFile);
+  const open = reading.folds.expandedGroups.has(s.id);
   return (
     <>
-      <Files files={s.files} layout={layout} />
+      {tall && regular[0] ? <One file={regular[0]} layout={layout} controls={reading.controls(s.id)} /> : <Files files={regular} layout={layout} controls={reading.controls(s.id)} />}
+      {generated.length > 0 && (
+        <div className="pd-generated" data-testid="lane-diff-generated">
+          <button type="button" className="pd-sec-h" aria-expanded={open} data-testid="lane-diff-generated-head" onClick={() => {
+            const expandedGroups = new Set(reading.folds.expandedGroups);
+            if (open) expandedGroups.delete(s.id);
+            else expandedGroups.add(s.id);
+            reading.onFolds({ ...reading.folds, expandedGroups });
+          }}>
+            <span className="pd-chev" aria-hidden="true"><ChevronRight /></span>
+            {t(generated.length === 1 ? "lane.pane.diff.generatedOne" : "lane.pane.diff.generatedMany", { n: generated.length })}
+          </button>
+          {open && (tall ? <One file={generated[0]} layout={layout} controls={reading.controls(s.id)} /> : <Files files={generated} layout={layout} controls={reading.controls(s.id)} />)}
+        </div>
+      )}
       {s.moreFiles > 0 && (
         <p className="mut lp-none" data-testid="lane-diff-more-files">
           {t("lane.pane.diff.moreFiles", { n: s.moreFiles })}
@@ -97,7 +131,7 @@ function SectionFiles({ s, layout }: { s: Section; layout: DiffLayout }) {
 
 /** One of the lane's commits: its heading, which opens and shuts its files. The newest opens first and the rest stay shut, so a
  *  lane of many commits is a short list a person opens from. */
-function CommitSection({ s, layout, first }: { s: Section; layout: DiffLayout; first: boolean }) {
+function CommitSection({ s, layout, first, reading }: { s: Section; layout: DiffLayout; first: boolean; reading: ReadingFiles }) {
   const [open, setOpen] = useState(first);
   return (
     <section className="pd-sec" data-testid="lane-diff-commit" data-commit={s.id}>
@@ -108,12 +142,15 @@ function CommitSection({ s, layout, first }: { s: Section; layout: DiffLayout; f
         <Heading s={s} />{" "}
         <span className="mut pd-n">{s.commit?.unread ? "" : filesWords(s.files.length + s.moreFiles)}</span>
       </button>
-      {open && <SectionFiles s={s} layout={layout} />}
+      {open && <SectionFiles s={s} layout={layout} reading={reading} />}
     </section>
   );
 }
 
-export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent }: PaneDiffProps) {
+const NO_MARKS: ReadonlySet<string> = new Set();
+const nothing = () => undefined;
+
+export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent, viewed = NO_MARKS, onViewed = nothing, folds = OPEN_FILES, onFolds = nothing, read }: PaneDiffProps) {
   const scope: Scope = scopes?.scope ?? "all";
   const review = scopes?.review ?? null;
   const sections = sectionsOf(scope, whole, review);
@@ -129,6 +166,34 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
     onCurrent({ key: entries[to].key, was: to });
   };
   const more = sections.reduce((n, s) => n + s.moreFiles, 0);
+  const failed = scope === "all" ? read?.failed : scopes?.failed;
+  const busy = scope === "all" ? read?.busy : scopes?.busy;
+  const retry = scope === "all" ? read?.retry : scopes?.retry;
+  const reading: ReadingFiles = {
+    folds,
+    onFolds,
+    retry,
+    busy,
+    controls: (section) => ({
+      collapsed: (file) => folds.collapsed.has(`${section}\u0000${file.path}`),
+      header: (file) => {
+        const key = `${section}\u0000${file.path}`;
+        const collapsed = folds.collapsed.has(key);
+        return <span className="pd-file-acts">
+          <label className="pd-viewed">
+            <input type="checkbox" checked={viewed.has(diffKey(file))} onChange={(event) => onViewed(file, event.currentTarget.checked)} data-testid="lane-diff-viewed" />
+            {t("lane.pane.diff.viewed")}
+          </label>
+          <button type="button" className="pd-fold" aria-expanded={!collapsed} aria-label={t(collapsed ? "lane.pane.diff.expandFile" : "lane.pane.diff.collapseFile", { path: file.path })} data-testid="lane-diff-fold" onClick={() => {
+            const next = new Set(folds.collapsed);
+            if (collapsed) next.delete(key);
+            else next.add(key);
+            onFolds({ ...folds, collapsed: next });
+          }}><ChevronRight /></button>
+        </span>;
+      },
+    }),
+  };
   return (
     <div className="pd" data-testid="lane-diff-pane" data-scope={scope} data-layout={prefs.layout} data-one={one ? "true" : "false"}>
       {(scopes || entries.length > 0) && (
@@ -168,16 +233,19 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
                 }}
                 testId="lane-diff-show"
               />
+              <button type="button" className="btn" onClick={() => onFolds(foldAll(entries, true))} data-testid="lane-diff-collapse-all">{t("lane.pane.diff.collapseAll")}</button>
+              <button type="button" className="btn" onClick={() => onFolds(foldAll(entries, false))} data-testid="lane-diff-expand-all">{t("lane.pane.diff.expandAll")}</button>
             </>
           )}
         </div>
       )}
-      {waiting && (
-        <p className="mut lp-none" role="status" data-testid={scopes?.failed ? "lane-diff-failed" : "lane-diff-reading"}>
-          {t(scopes?.failed ? "lane.pane.diff.readFailed" : "lane.pane.diff.reading")}
-        </p>
-      )}
-      {empty && (
+      {entries.length > 0 && <p className="mut" role="status" data-testid="lane-diff-viewed-count">{t("lane.pane.diff.viewedCount", { n: viewedCount(entries.map((entry) => entry.file), viewed), total: entries.length })}</p>}
+      {failed && <div className="pd-read-failed" role="status" data-testid="lane-diff-failed">
+        <span>{t("lane.pane.diff.readFailed")}</span>
+        {retry && <button type="button" className="btn" disabled={busy} onClick={retry} data-testid="lane-diff-retry">{t("lane.pane.diff.tryAgain")}</button>}
+      </div>}
+      {waiting && !failed && <p className="mut lp-none" role="status" data-testid="lane-diff-reading">{t("lane.pane.diff.reading")}</p>}
+      {empty && !failed && (
         <p className="mut lp-none" data-testid={scope === "all" ? "lane-diff-none" : `lane-diff-none-${scope}`}>
           {t(NONE_WORDS[scope])}
         </p>
@@ -200,7 +268,7 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
               <Heading s={shown.section} />
             </p>
           )}
-          <One file={shown.file} layout={prefs.layout} />
+          <SectionFiles s={{ ...shown.section, files: [shown.file], moreFiles: 0 }} layout={prefs.layout} reading={reading} tall />
           {more > 0 && (
             <p className="mut lp-none" data-testid="lane-diff-more-files">
               {t("lane.pane.diff.moreFiles", { n: more })}
@@ -213,7 +281,7 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
           {scope === "commits" ? (
             <>
               {sections.map((s, i) => (
-                <CommitSection key={s.id} s={s} layout={prefs.layout} first={i === 0} />
+                <CommitSection key={s.id} s={s} layout={prefs.layout} first={i === 0} reading={reading} />
               ))}
               {review && review.moreCommits > 0 && (
                 <p className="mut lp-none" data-testid="lane-diff-more-commits">
@@ -230,7 +298,7 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
                     <span className="mut pd-n">{filesWords(s.files.length + s.moreFiles)}</span>
                   </h3>
                 )}
-                <SectionFiles s={s} layout={prefs.layout} />
+                <SectionFiles s={s} layout={prefs.layout} reading={reading} />
               </section>
             ))
           )}

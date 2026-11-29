@@ -48,8 +48,17 @@ const publish = (headers: { authorization?: string }, body: unknown, target: Env
   asOwner(headers, "POST", "/v1/artifacts", body, target);
 const listed = (headers: { authorization?: string }, target: Env = withOrigin) =>
   asOwner(headers, "GET", "/v1/artifacts", undefined, target);
-const removed = (headers: { authorization?: string }, id: string) =>
-  asOwner(headers, "POST", "/v1/artifacts/remove", { id });
+async function removed(headers: { authorization?: string }, id: string) {
+  const list = await listed(headers);
+  const title = (list.body.artifacts as { id: string; title: string }[] | undefined)?.find(one => one.id === id)?.title ?? "Menu";
+  const opened = await asOwner(headers, "POST", "/v1/artifacts/removal", { id, title });
+  if (opened.status !== 200) return opened;
+  const request = opened.body.request as { id: string; revision: number };
+  expect((await asOwner(headers, "POST", "/v1/artifacts/removal/decision", {
+    approval: request.id, seenRevision: request.revision, approve: true,
+  })).status).toBe(200);
+  return asOwner(headers, "POST", "/v1/artifacts/remove", { id, approval: request.id });
+}
 
 /// The page a link opens, read on the artifact host as a visitor's browser reads it.
 function visit(url: string, init: RequestInit = {}, target: Env = withOrigin): Promise<Response> {
@@ -60,7 +69,7 @@ function visit(url: string, init: RequestInit = {}, target: Env = withOrigin): P
 /// What the shop's object keeps under artifact keys.
 function storedKeys(shop: Shop): Promise<string[]> {
   return runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
-    [...(await state.storage.list()).keys()].filter((key) => key.startsWith("artifact")));
+    [...(await state.storage.list()).keys()].filter((key) => /^(artifact:|artifact-text:|artifact-link:)/.test(key)));
 }
 
 /// A shop with its owner's session, as the desktop holds one.

@@ -9,7 +9,8 @@
 //!
 //! What a person set for an agent on Settings › Providers is read by the shell from its own file at each start
 //! ([`crate::providers`]), never taken from the page: an agent turned off starts nothing ([`launch_with`]), a program path
-//! replaces only where the program is found, and the person's extra arguments go after every argument added here.
+//! replaces only where the program is found, and the person's extra arguments go after every argument added here. An agent
+//! that cannot ask before a tool runs (pi and OmO, [`NO_ASKS`]) starts nowhere, whatever that file says (item 170).
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -48,8 +49,9 @@ pub enum Mode {
     Chat,
     /// oh-my-hermes: a Hermes chat through the bridge, no new program.
     Hermes,
-    /// The agent's own terminal UI in a pseudo-terminal, and nothing else: since item 139 the agents that cannot ask before
-    /// a tool runs ([`NO_ASKS`]: pi and OmO). Every chat agent can still be opened as its terminal too.
+    /// The agent's own terminal UI in a pseudo-terminal, and nothing else. Every chat agent can still be opened as its
+    /// terminal too. pi and OmO keep this mode ([`NO_ASKS`]), so a session of theirs saved before item 170 is read as a
+    /// terminal that has ended, but the app starts them nowhere since then ([`launch_with`]).
     Terminal,
 }
 
@@ -60,16 +62,16 @@ pub const AGENTS: [Agent; 9] = [
     Agent { id: "claude", program: "claude", label: "Claude Code", mode: Mode::Chat },
     Agent { id: "codex", program: "codex", label: "Codex", mode: Mode::Chat },
     // OmO (`omo-ai`, oh-my-openagent on the senpi engine) speaks pi's RPC: `omo --mode rpc`, checked against omo
-    // 5.0.0-beta.65 (get_state, prompt, agent_end; `--session <id>` continues a conversation). It runs only as its own
-    // terminal since item 139: its engine asks only under a preset that is not its default, and its dialog is not one the
-    // app carries as a card yet ([`NO_ASKS`]).
+    // 5.0.0-beta.65 (get_state, prompt, agent_end; `--session <id>` continues a conversation). The app starts it nowhere
+    // since item 170 (as a chat since item 139): its engine asks only under a preset that is not its default, and its dialog
+    // is not one the app carries as a card yet ([`NO_ASKS`]).
     Agent { id: "omo", program: "omo", label: "OmO", mode: Mode::Terminal },
     // DSH is DeepSeek Harness (deepseek-ai/deepseek-harness), found only where the harness installs its CLI
     // ([`dsh_harness`]), never another `dsh` on PATH. It ships no terminal profile, so its chat runs one
     // `dsh --profile headless --json` per message ([`dsh_turn_args`], crate::dsh_chat), continued by `--session-id`.
     Agent { id: "dsh", program: "dsh", label: "DSH", mode: Mode::Chat },
     Agent { id: "omh", program: "omh", label: "oh-my-hermes", mode: Mode::Hermes },
-    // pi asks before nothing (its own docs/security.md), so it runs only as its own terminal since item 139 ([`NO_ASKS`])
+    // pi asks before nothing (its own docs/security.md), so the app starts it nowhere since item 170 ([`NO_ASKS`])
     Agent { id: "pi", program: "pi", label: "pi", mode: Mode::Terminal },
     // oh-my-pi's chat is held to its asking mode ([`OMP_CHAT_ARGS`]) and its own settings (crate::omp_asks, item 139)
     Agent { id: "omp", program: "omp", label: "oh-my-pi", mode: Mode::Chat },
@@ -143,20 +145,24 @@ pub const OMP_ASKS: &str = "--approval-mode=always-ask";
 /// tools, plugins or `.env` would still act) is in [`crate::omp_asks`].
 pub const OMP_CHAT_ARGS: [&str; 5] = ["--mode", "rpc", OMP_ASKS, "--no-extensions", "--no-lsp"];
 
-/// The built-in agents that never run as the app's chat or lane, only as their own terminal, because they cannot ask the
-/// person before a tool runs (item 139). pi has no ask at all: "it does not ask for approval before every tool call" (its
+/// The built-in agents the app never starts, as a chat, a lane or a terminal, because they cannot ask the person before a
+/// tool runs (items 139 and 170). pi has no ask at all: "it does not ask for approval before every tool call" (its
 /// `packages/coding-agent/docs/security.md`, pi-mono at cdf7406, pi 1.7.0), and the repository's own pi fixture runs a
 /// command with no dialog. OmO's engine (senpi, `@code-yeongyu/senpi` 2026.11.23, the version omo-ai 5.1.84 names) asks
 /// only under a `--permission-preset` that is not its default (`full-access`, its `docs/security.md`), and its dialog
 /// ("Permission required: …" with Allow once, Allow always, Deny) is not one the pi adapter turns into a card, so its asks
 /// would reach the person as an ordinary choice, outside approval-core. OmO is not installed here to check either against.
-/// Their mode is [`Mode::Terminal`], so [`chat_args`] has none and a chat start is refused with [`no_ask_path`]; the page
-/// keeps the same list (`NO_ASKS` in src/sessions/agents.ts).
+/// Item 139 kept them as their own terminal, but a terminal the app starts is still the app starting an agent that never
+/// asks (the seventh security read), so [`launch_with`], which every start of an agent passes, refuses them with
+/// [`no_ask_path`] before anything is looked up or run; a chat start says so before that too. Their mode stays
+/// [`Mode::Terminal`], so [`chat_args`] has none. A person may still type `pi` in a Shell row themselves: that is their
+/// own act, and the app neither suggests nor starts it. The page keeps the same list (`NO_ASKS` in src/sessions/agents.ts)
+/// and offers them nowhere.
 pub const NO_ASKS: [&str; 2] = ["pi", "omo"];
 
-/// Why a chat of an agent in [`NO_ASKS`] did not start (the UI shows it translated, `ss.noAskPath`).
+/// Why an agent of [`NO_ASKS`] did not start (the UI shows it translated, `ss.noAskPath`).
 pub fn no_ask_path(label: &str) -> String {
-    format!("{label} does not ask before it runs a command or changes a file, so Manut AI runs it only in a terminal.")
+    format!("{label} does not ask before it runs a command or changes a file, so Manut AI does not start it.")
 }
 
 /// The fixed arguments that start agent `id` in its structured mode, or `None` when it has none here. These
@@ -224,10 +230,10 @@ pub fn dsh_turn_args(patch: &Path, session: Option<&str>) -> Result<Vec<OsString
 /// The arguments a TERMINALS session of agent `id` starts with, besides none: `--session-id <uuid>` for a new Claude
 /// Code conversation whose id manut made (`new_session`), so the same conversation can be continued after manut
 /// restarts; `--resume <uuid>` (Claude Code) or `resume <uuid>` (Codex, a thread id it wrote) to continue one; and
-/// the chat-era `--session <uuid>` for OmO ([`resume_args`]). Never both; every id must be a UUID; any other agent
-/// or shape is refused. oh-my-pi's terminal starts in its asking mode as its chat does ([`OMP_ASKS`], item 139): the app
-/// starts that program itself, and omp's own default would run every tool unasked in its own screen too. Its dialogs are
-/// then omp's own, which the person answers there.
+/// the chat-era `--session <uuid>` for OmO ([`resume_args`]; an OmO terminal never starts since item 170, [`launch_with`]).
+/// Never both; every id must be a UUID; any other agent or shape is refused. oh-my-pi's terminal starts in its asking mode
+/// as its chat does ([`OMP_ASKS`], item 139): the app starts that program itself, and omp's own default would run every
+/// tool unasked in its own screen too. Its dialogs are then omp's own, which the person answers there.
 pub fn terminal_args(id: &str, new_session: Option<&str>, resume: Option<&str>) -> Result<Vec<OsString>, String> {
     match (new_session, resume) {
         (None, None) if id == "omp" => Ok(vec![OMP_ASKS.into()]),
@@ -733,11 +739,19 @@ pub fn launch_for(id: &str) -> Result<(Vec<OsString>, OsString), String> {
     launch_with(id, &crate::providers::stored_here(id))
 }
 
-/// [`launch_for`] with agent `id`'s Providers settings `mine`: refused when the person turned it off, before anything is
-/// looked for or run; the program is the path they set (checked again now), else the one found as always. Nothing else of
-/// `mine` changes the launch: the person's arguments go after the app's ([`crate::providers::extra_args`]).
+/// [`launch_for`] with agent `id`'s Providers settings `mine`: refused for an agent that cannot ask before a tool runs
+/// ([`NO_ASKS`], item 170) and when the person turned it off, before anything is looked for or run; the program is the
+/// path they set (checked again now), else the one found as always. Nothing else of `mine` changes the launch: the
+/// person's arguments go after the app's ([`crate::providers::extra_args`]).
+///
+/// This is the one place every start of an agent passes (a terminal, a chat or lane, DeepSeek Harness's turns, a title,
+/// Buddy), so the refusal of pi and OmO is here and covers each of them, and any path added later.
 pub fn launch_with(id: &str, mine: &crate::providers::Stored) -> Result<(Vec<OsString>, OsString), String> {
     let a = agent(id).ok_or_else(|| format!("unknown agent \"{id}\""))?;
+    // pi and OmO never start, whichever path asked and whatever Settings › Providers holds for them (item 170).
+    if NO_ASKS.contains(&a.id) {
+        return Err(no_ask_path(a.label));
+    }
     crate::providers::may_start(a.label, mine)?;
     program_for(id, mine)
 }
@@ -1200,9 +1214,9 @@ impl Sessions {
         self.start_agent_mine(agent_id, cwd, new_session, resume, link, account_env, &mine, cols, rows, sink)
     }
 
-    /// [`Sessions::start_agent`] with the agent's Providers settings `mine`, read once for the whole start: turned off, it
-    /// starts nothing; its home and variables come before the app's own variables (which win), and its arguments after
-    /// every argument added here.
+    /// [`Sessions::start_agent`] with the agent's Providers settings `mine`, read once for the whole start: turned off, or
+    /// pi or OmO (item 170), it starts nothing ([`launch_with`] refuses before any process); its home and variables come
+    /// before the app's own variables (which win), and its arguments after every argument added here.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_agent_mine<F>(
         &self,
@@ -1224,9 +1238,10 @@ impl Sessions {
         if agent_id == "dsh" {
             return Err("DeepSeek Harness has no terminal view here".into());
         }
-        let extra = terminal_args(agent_id, new_session, resume)?;
         let link_env = terminal_env(agent_id, link)?;
+        // Refuse agents that cannot ask before reading a saved conversation's arguments, so every restore says why.
         let (mut argv, path_env) = launch_with(agent_id, mine)?;
+        let extra = terminal_args(agent_id, new_session, resume)?;
         let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
         let mut env = crate::providers::session_env(agent_id, mine, account_env, true);
         env.extend(link_env);
@@ -1995,13 +2010,13 @@ mod tests {
         for loose in ["yolo", "write", "--auto-approve", "--yolo", "--plan-yolo"] {
             assert!(!chat_args("omp").unwrap().iter().any(|a| a.contains(loose)), "{loose}");
         }
-        // pi and OmO cannot ask before a tool runs: no chat at all, only their own terminal, with a reason for a chat start
+        // pi and OmO cannot ask before a tool runs: no chat at all, and since item 170 no start anywhere, with a reason
         assert_eq!(NO_ASKS, ["pi", "omo"]);
         for id in NO_ASKS {
             assert_eq!(agent(id).map(|a| a.mode), Some(Mode::Terminal), "{id}");
             assert!(chat_args(id).is_none(), "{id}");
         }
-        assert_eq!(no_ask_path("pi"), "pi does not ask before it runs a command or changes a file, so Manut AI runs it only in a terminal.");
+        assert_eq!(no_ask_path("pi"), "pi does not ask before it runs a command or changes a file, so Manut AI does not start it.");
         assert_eq!(chat_args("opencode").unwrap(), ["acp"]);
         // the generic ACP agents: the list drives both the allow-list row and the one argument that starts its ACP
         // server, as 0.2.8 had them (Gemini's `--experimental-acp` is deprecated)
@@ -2208,8 +2223,9 @@ mod tests {
         assert_eq!(cmd.get_argv(), &argv(), "the link changes no argument");
     }
 
-    /// every allow-listed id except `dsh` (DeepSeek Harness ships no terminal profile). The folder is relative, so
-    /// `spawn` refuses it after the program is resolved and no process ever starts, installed or not.
+    /// every allow-listed id except `dsh` (DeepSeek Harness ships no terminal profile) and the agents that cannot ask
+    /// ([`NO_ASKS`], item 170). The folder is relative, so `spawn` refuses it after the program is resolved and no process
+    /// ever starts, installed or not.
     #[test]
     fn start_agent_accepts_every_allow_listed_agent_for_a_terminal_except_dsh() {
         let s = Sessions::default();
@@ -2217,6 +2233,8 @@ mod tests {
             let err = s.start_agent(a.id, Path::new("relative/dir"), None, None, None, &[], 80, 24, |_| {}).unwrap_err();
             if a.id == "dsh" {
                 assert!(err.contains("no terminal view"), "{err}");
+            } else if NO_ASKS.contains(&a.id) {
+                assert_eq!(err, no_ask_path(a.label));
             } else {
                 assert!(!err.contains("unknown agent") && !err.contains("no terminal view"), "{}: {err}", a.id);
                 assert!(err.contains("not installed") || err.contains("not a folder"), "{}: {err}", a.id);
@@ -2234,6 +2252,102 @@ mod tests {
             assert_eq!(err, format!("unknown agent \"{bad}\""));
         }
         assert_eq!(s.count(), 0);
+    }
+
+    /// A stand-in program for the item 170 tests: run, it writes the arguments it was given to `<name>.ran` beside itself, so
+    /// a test can tell whether a start reached a process at all. It is set as the agent's program on Settings › Providers
+    /// (`Stored::path`), which every start reads, so a start that got past its checks would run it.
+    #[cfg(unix)]
+    fn stand_in(dir: &Path, name: &str) -> (crate::providers::Stored, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let prog = dir.join(name);
+        let ran = dir.join(format!("{name}.ran"));
+        std::fs::write(&prog, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{r}.tmp'\nmv '{r}.tmp' '{r}'\n", r = ran.display())).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (crate::providers::Stored { path: prog.to_string_lossy().into_owned(), ..crate::providers::Stored::default() }, ran)
+    }
+
+    /// A folder of its own for one item 170 test, canonical (macOS's temporary folder is reached through a link).
+    #[cfg(unix)]
+    fn no_ask_dir(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!("manut-noask-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        base.canonicalize().unwrap()
+    }
+
+    /// Item 170 (the seventh security read): pi and OmO are refused in [`launch_with`], the one place every start of an agent
+    /// passes, in the person's words, before a program is looked for: with a program path set for them on Settings ›
+    /// Providers, turned on or turned off. The same stand-in set for Grok is found, so the refusal is theirs alone.
+    #[cfg(unix)]
+    #[test]
+    fn launch_with_refuses_pi_and_omo_before_a_program_is_looked_for() {
+        let dir = no_ask_dir("launch");
+        for (id, label) in [("pi", "pi"), ("omo", "OmO")] {
+            let (mine, ran) = stand_in(&dir, id);
+            assert_eq!(launch_with(id, &mine).unwrap_err(), no_ask_path(label), "{id}");
+            let off = crate::providers::Stored { off: true, ..mine.clone() };
+            assert_eq!(launch_with(id, &off).unwrap_err(), no_ask_path(label), "{id} turned off says why it never starts");
+            assert_eq!(launch_with(id, &crate::providers::Stored::default()).unwrap_err(), no_ask_path(label), "{id} found as always");
+            assert!(!ran.exists(), "{id}");
+        }
+        let (grok, _) = stand_in(&dir, "grok");
+        assert_eq!(launch_with("grok", &grok).unwrap().0, [OsString::from(dir.join("grok"))]);
+        // the only other runner of an agent's program, the page's version and sign-in reads, names neither of them
+        for id in NO_ASKS {
+            assert!(!crate::providers::VERSION_AGENTS.contains(&id) && !crate::providers::SIGNIN_AGENTS.contains(&id), "{id}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 170: a terminal of pi or OmO never starts a process, whichever part of the app asks the shell for one through
+    /// `session_start` (`Sessions::start_agent`): the + menu's In a terminal, a row's New terminal here, Settings › Accounts'
+    /// sign-in terminal (with an added account's home) or a terminal saved before this item. The stand-in set as their program
+    /// is never run, no session is made, and the refusal says why. The same stand-in as Grok's terminal runs, so the test
+    /// would see a start.
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_of_pi_or_omo_never_starts_a_process() {
+        let dir = no_ask_dir("term");
+        let s = Sessions::default();
+        let account = [("PI_CODING_AGENT_DIR".to_string(), dir.join("account").to_string_lossy().into_owned())];
+        let mut ran_files = Vec::new();
+        for (id, label) in [("pi", "pi"), ("omo", "OmO")] {
+            let (mine, ran) = stand_in(&dir, id);
+            for env in [&[][..], &account[..]] {
+                assert_eq!(s.start_agent_mine(id, &dir, None, None, None, env, &mine, 80, 24, |_| {}).unwrap_err(), no_ask_path(label), "{id}");
+            }
+            ran_files.push(ran);
+        }
+        assert_eq!(s.count(), 0);
+        let (grok, grok_ran) = stand_in(&dir, "grok");
+        s.start_agent_mine("grok", &dir, None, None, None, &[], &grok, 80, 24, |_| {}).unwrap();
+        assert!(wait_for(|| grok_ran.exists()), "the stand-in runs when a start is allowed");
+        for ran in &ran_files {
+            assert!(!ran.exists(), "{}", ran.display());
+        }
+        s.close_all();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 170: an OmO session saved while OmO had a chat (before item 139) holds a conversation id, which a restore or a
+    /// Restart would continue with `--session <id>`: that start is refused too, before any process, and so is one continuing
+    /// a conversation of pi's (pi has no such argument).
+    #[cfg(unix)]
+    #[test]
+    fn a_restored_omo_or_pi_terminal_continuing_a_conversation_never_starts() {
+        let dir = no_ask_dir("resume");
+        let s = Sessions::default();
+        let id = "01a1c85a-703a-72fe-ae88-c1f9ffb5c249";
+        let (omo, omo_ran) = stand_in(&dir, "omo");
+        assert_eq!(resume_args("omo", id).unwrap(), [OsString::from("--session"), OsString::from(id)], "the argument it would have had");
+        assert_eq!(s.start_agent_mine("omo", &dir, None, Some(id), None, &[], &omo, 80, 24, |_| {}).unwrap_err(), no_ask_path("OmO"));
+        let (pi, pi_ran) = stand_in(&dir, "pi");
+        assert_eq!(s.start_agent_mine("pi", &dir, None, Some(id), None, &[], &pi, 80, 24, |_| {}).unwrap_err(), no_ask_path("pi"));
+        assert_eq!(s.count(), 0);
+        thread::sleep(Duration::from_millis(200));
+        assert!(!omo_ran.exists() && !pi_ran.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

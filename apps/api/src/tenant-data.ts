@@ -16,6 +16,7 @@ export type TenantDataEnv = {
   CRED: DurableObjectNamespace;
   SCHEDULES: DurableObjectNamespace;
   TENANT: DurableObjectNamespace;
+  COMPANY: DurableObjectNamespace;
 };
 
 function json(data: unknown, status = 200): Response {
@@ -294,6 +295,9 @@ export async function tenantPrune(env: TenantDataEnv, tenant: string, nowMs: num
 /// wipes find nothing more to remove), so a second run after any stop,
 /// including one after the tombstone, runs to the end. Other tenants have no
 /// registry row, and removing none changes nothing.
+/// After a successful wipe, prune the wiped task ids from the tenant's surviving companies using memberships saved
+/// before session deletion. The receipt reports companyIndexPruned and companyIndexFailed separately: a failed index
+/// prune leaves an unavailable row, but the task data is already gone.
 export async function tenantDelete(env: TenantDataEnv & GoogleEnv, tenant: string, options: TenantDeleteOptions = {}):
   Promise<Response> {
   const indexResp = await tenantCall(env, tenant, `/index?tenant=${encodeURIComponent(tenant)}`);
@@ -303,6 +307,17 @@ export async function tenantDelete(env: TenantDataEnv & GoogleEnv, tenant: strin
     return json({ error: "wipe_incomplete", tasksWiped: 0, failed: ["index-read"] }, 500);
   }
   const index = (await indexResp.json()) as { taskIds?: string[] };
+  // The session wipe removes the membership index, so keep the companies before any data is deleted.
+  // Pruning belongs here so every trusted deletion caller clears the surviving companies' task lists.
+  const snapshotMembers = await authCall(env, `/memberships?tenant=${encodeURIComponent(tenant)}`);
+  const snapshotCompanies = snapshotMembers.ok
+    ? (
+        ((await snapshotMembers.json().catch(() => null)) as { memberships?: { companyId?: string }[] } | null)
+          ?.memberships ?? []
+      )
+        .map((entry) => entry.companyId)
+        .filter((id): id is string => typeof id === "string")
+    : [];
   let tasksWiped = 0;
   const failed: string[] = [];
   for (const id of index.taskIds ?? []) {
@@ -387,6 +402,24 @@ export async function tenantDelete(env: TenantDataEnv & GoogleEnv, tenant: strin
   if (!registryResp.ok) {
     return json({ error: "wipe_incomplete", tasksWiped, failed: ["registry"], ...googleCounts }, 500);
   }
+  // The wipe has succeeded. A failed index prune is reported separately because the task data is already gone.
+  const companyIndexPruned: string[] = [];
+  const companyIndexFailed: string[] = [];
+  await Promise.all(
+    snapshotCompanies.map(async (companyId) => {
+      const pruned = await env.COMPANY.get(env.COMPANY.idFromName(`c:${companyId}`))
+        .fetch(
+          new Request("https://company/tasks-prune", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-authority": "1" },
+            body: JSON.stringify({ taskIds: index.taskIds ?? [] }),
+          }),
+        )
+        .catch(() => null);
+      if (pruned && pruned.ok) companyIndexPruned.push(companyId);
+      else companyIndexFailed.push(companyId);
+    }),
+  );
   return json({
     tasksWiped,
     connectionsWiped: connections.connectionsWiped ?? 0,
@@ -395,6 +428,8 @@ export async function tenantDelete(env: TenantDataEnv & GoogleEnv, tenant: strin
     sessionsWiped: auth.sessionsWiped ?? 0,
     ...googleCounts,
     deletedAt: wiped.deletedAt,
+    companyIndexPruned,
+    companyIndexFailed,
   });
 }
 

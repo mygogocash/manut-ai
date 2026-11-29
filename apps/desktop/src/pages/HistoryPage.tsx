@@ -47,6 +47,8 @@ export interface HistoryRowView {
   bot: string;
   /** its title, or the untitled name a new thread shows */
   title: string;
+  /** Search input for the palette's shared ranker, kept even when History's own filter is empty. */
+  preview?: string;
   /** the member it belongs to */
   who: string;
   status: ThreadStatus;
@@ -154,6 +156,7 @@ export function historyDays(
         place: placeOf(marks[threadRowKey(e.bot, e.row.thread)], status === "needs_you", nowMs, status === "running"),
         bot: e.bot,
         title: e.row.title || untitled,
+        preview: e.row.preview,
         who: nameOf(e.bot),
         status,
         time: hhmm(new Date(e.ts * 1000)),

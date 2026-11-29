@@ -85,8 +85,8 @@ program before the press that named it. It is item 102k's promise ("chats that r
    drawn under "From Claude, sent on by you" and waits as 102k's held row while that chat works or an ask of it waits.
 5. **A new lane.** "Claude asks to start a lane in <project>", with its title, agent and the brief whole. Start lane, or Not
    now. It is an ordinary lane in its agent's Ask mode, beside the person's drafts. The agent named must be one that runs as
-   the app's chat, so it asks before it acts: pi and OmO, which run only as their own terminal, are refused with nothing
-   started (item 139, `laneAgentNamed` in `src/sessions/agents.ts`).
+   the app's chat, so it asks before it acts: pi and OmO, which the app starts nowhere, are refused with nothing started
+   (items 139 and 170, `laneAgentNamed` in `src/sessions/agents.ts`).
 6. **A call nobody answered.** When the program gives up (it cancels, or its server ends) or ten minutes pass, the card shows
    "No longer open" and nothing happens.
 
@@ -125,12 +125,21 @@ one that ran another program between the two reads is refused. [103a]
 a shell or `env` (`sh`, `bash`, `zsh`, `dash`, `fish`, `env`, `login`), within `CHAIN` steps, shown by its `.app` bundle's name
 when it is inside one and by its file name otherwise, with its whole path under it. The name the program sends in `initialize`
 (`clientInfo`) is shown only as a second line marked "calls itself". *Test:* a relay under `/bin/zsh` under Cursor's program is
-named Cursor; a `clientInfo` of "Manut AI" changes only the second line. [103a]
+named Cursor; a `clientInfo` of "Manut AI" changes only the second line. M4 names the program that started the relay, not
+the program that asked for a tool call: a script run through an app can have that app's name on its card. The path is
+kernel evidence of the launcher, not proof of which program authored a request. [103a, 142]
 
 **M5. Not from inside Manut AI.** A relay whose parents reach this app's own process (any chat, lane, terminal or Buddy's chat
 the app started, which would get the server through the person's user-wide MCP settings, item 72) is refused: "Chats in Manut AI
 reach other chats through Kit may reach, not through this server." 102k's per-chat list stays the only road between the app's
-own chats. *Test:* a relay under a process under the app's pid is refused before any card. [103a]
+own chats. A chain that reaches launchd (pid 1) without passing a known app bundle is also refused before any card:
+"A program started outside any app cannot reach chats through this server. Nothing was done." This includes an orphaned
+relay, a shell and `env` ending at launchd, and a detached command-line program. It includes an agent run inside tmux or
+screen too, whose server hangs off launchd and not the terminal app: run the agent in a terminal app's own window to use
+this server. tmux and screen are not let through by name, since a program could start its own to cut its chain again. A chain that cannot be read or followed
+within `CHAIN` steps is refused the same way. A command-line program whose chain still passes an app is served as before.
+*Tests:* a relay under the app's pid and pid 902's chain ending at launchd are refused without any card; a chain through
+Claude or Cursor, including a command-line program under Cursor, still reaches its let-in and tool cards. [103a, 142]
 
 **M6. A program is let in once per run.** The first call of a relay (its pid and audit token as the kernel reported them)
 opens the let-in card; until the person answers, nothing else of that relay is served. Let in holds while that relay's token

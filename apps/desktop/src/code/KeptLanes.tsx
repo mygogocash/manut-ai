@@ -15,6 +15,7 @@ import { useSessions } from "../sessions/sessions";
 import { keptLanesChanged, useKeptLanesVersion } from "./laneStore";
 import { cleanupDue, lastCleanup, markCleanup, worktreeSettings } from "../lib/worktrees";
 import type { KeptLane, LaneRemoveAsk } from "./laneBranch";
+import { openNewSessionMenu } from "../sessions/newMenu";
 
 /** How often the kept folders are read again while the page stays open: what is in a folder changes only by hand. */
 export const KEPT_POLL_MS = 60_000;
@@ -44,6 +45,7 @@ export interface KeptLanesProps {
   cannot?: string | null;
   setting?: string | null;
   onShow: (lane: KeptLane) => void;
+  onMake: (lane: KeptLane) => void;
   onRemove: (lane: KeptLane) => void;
   onBranch: (on: boolean) => void;
   onConfirm: () => void;
@@ -119,6 +121,7 @@ export function KeptLanesView(p: KeptLanesProps) {
                   {t("lane.kept.show")}
                 </button>
               )}
+              <button type="button" className="lk" title={t("lane.from.againTip")} onClick={() => p.onMake(k)} data-testid="kept-make">{t("lane.from.again")}</button>
               <button type="button" className="lk" aria-expanded={!!open} onClick={() => (open ? p.onCancel() : p.onRemove(k))} data-testid="kept-remove">
                 {t("lane.kept.remove")}
               </button>
@@ -307,6 +310,7 @@ export function KeptLanes({ root }: { root: string }) {
       cannot={cannot}
       setting={setting}
       onShow={(k) => void getHost().reveal(k.worktree).catch(() => undefined)}
+      onMake={(k) => openNewSessionMenu({ chat: true, folder: root, source: { kind: "branch", branch: k.branch } })}
       onRemove={(k) => setOpen({ worktree: k.worktree, changed: k.exists ? (k.changed ?? 0) : 0, ahead: k.ahead, branch: false, busy: false, why: null })}
       onBranch={(on) => open && setOpen({ ...open, branch: on, why: null })}
       onConfirm={() => void confirm()}
