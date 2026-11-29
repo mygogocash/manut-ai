@@ -134,7 +134,7 @@ The longer reads: [`docs/code-editor.md`](docs/code-editor.md), [`docs/remote-ac
 
 ## Credits
 
-Manut AI stands on good open-source shoulders: GoSpark (our own), Oh My Hermes, Orca, T3 Code, Paradev, dtinth/promptpay-qr, Lobe Icons and more. Every one, with what we took and its licence, is in [`CREDITS.md`](CREDITS.md). Item 151's pull review adapts Paradev's repair prompt shape and caps at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`.
+Manut AI stands on good open-source shoulders: GoSpark (our own), Oh My Hermes, Orca, T3 Code, Paradev, dtinth/promptpay-qr, Lobe Icons and more. Every one, with what we took and its licence, is in [`CREDITS.md`](CREDITS.md). Item 151's pull review adapts Paradev's repair prompt shape and caps at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`. Item 159's stacked requests lift Paradev's `pull-request-stack` module and its tests at the same commit.
 
 There's no licence file yet; that one is the owner's call. The code we borrowed keeps its own licence.
 

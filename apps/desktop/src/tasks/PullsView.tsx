@@ -37,6 +37,8 @@ import { pullLaneSource } from "./pulls";
 import type { MergeMethods, PullDetail, PullRow } from "./types";
 import { PullReview } from "./PullReviewPane";
 import { reviewBoxKey, reviewLane } from "./pullReview";
+import { PullStack } from "./PullStackPanel";
+import { RequestStackChip } from "./StackChip";
 import "./pulls.css";
 
 export const rowKey = (r: Pick<BoardRow, "source" | "repo"> & { pull: Pick<PullRow, "number"> }): string => `${r.source}:${r.repo}:${r.pull.number}`;
@@ -62,11 +64,12 @@ export interface PullsListViewProps {
   onOpenUrl?: (url: string) => void;
   onRetry: () => void;
   now?: number;
+  host?: TaskHost;
 }
 
 const noOpen = () => {};
 
-export function PullsListView({ state, noProjects, selected, isLane, chatOf, onOpen, onOpenUrl, onRetry, now }: PullsListViewProps) {
+export function PullsListView({ state, noProjects, selected, isLane, chatOf, onOpen, onOpenUrl, onRetry, now, host }: PullsListViewProps) {
   if (noProjects) return <p className="prs-none" data-testid="prs-noprojects">{t("prs.noProjects")}</p>;
   const others = state.others ?? [];
   if (state.repos !== null && state.repos.length === 0 && (state.otherRepos ?? []).length === 0) return <p className="prs-none" data-testid="prs-norepos">{t("prs.noRepos")}</p>;
@@ -99,7 +102,7 @@ export function PullsListView({ state, noProjects, selected, isLane, chatOf, onO
             <span className="prs-count">{g.rows.length + g.others.length}</span>
           </div>
           {g.rows.map((row) => (
-            <PullRowView key={rowKey(row)} row={row} on={selected === rowKey(row)} lane={isLane(row)} chat={chatOf?.(row) ?? null} onOpen={onOpen} now={now} />
+            <PullRowView key={rowKey(row)} row={row} on={selected === rowKey(row)} lane={isLane(row)} chat={chatOf?.(row) ?? null} onOpen={onOpen} now={now} host={host} revision={state.at} />
           ))}
           {g.others.map((row) => (
             <OtherRowView key={`${row.host}:${row.name}:${row.repo}:${row.pull.number}`} row={row} onOpenUrl={onOpenUrl ?? noOpen} now={now} />
@@ -110,7 +113,7 @@ export function PullsListView({ state, noProjects, selected, isLane, chatOf, onO
   );
 }
 
-function PullRowView({ row, on, lane, chat, onOpen, now }: { row: BoardRow; on: boolean; lane: boolean; chat: string | null; onOpen: (row: BoardRow) => void; now?: number }) {
+function PullRowView({ row, on, lane, chat, onOpen, now, host, revision }: { host?: TaskHost; revision: number | null; row: BoardRow; on: boolean; lane: boolean; chat: string | null; onOpen: (row: BoardRow) => void; now?: number }) {
   const p = row.pull;
   const checks = checksWord(p);
   const review = reviewWord(p);
@@ -133,6 +136,7 @@ function PullRowView({ row, on, lane, chat, onOpen, now }: { row: BoardRow; on: 
               <span data-testid="prs-review">{review}</span>
             </>
           )}
+          {row.source === "github" && <RequestStackChip repo={row.repo} number={p.number} host={host} revision={revision} />}
           {lane && (
             <>
               {" · "}
@@ -326,7 +330,7 @@ function PullDetailPane({ host, merge, row, worktree, lane, chat, onClose, onMer
       detail={detail}
       error={error}
       merge={<PullMerge host={merge} row={row} worktree={worktree} methods={methodsOf(methods)} onMerged={onMerged} />}
-      review={row.source === "github" && detail ? <PullReview key={key} host={host} row={row} detail={detail} lane={lane} /> : undefined}
+      review={row.source === "github" && detail ? <><PullStack key={`stack:${key}`} host={host} repo={row.repo} number={row.pull.number} lane={lane} /><PullReview key={key} host={host} row={row} detail={detail} lane={lane} /></> : undefined}
       chat={chat?.title ?? null}
       onOpenChat={() => chat && getStore().actions.openSession(chat.id)}
       onStartLane={lane ? undefined : () => {
@@ -414,6 +418,7 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
     <div className={`prs${open ? " has-detail" : ""}`} data-testid="prs">
       <div className="prs-main" role="region" aria-label={t("prs.list")} data-testid="prs-list" aria-busy={state.loading}>
         <PullsListView
+          host={host}
           state={state}
           noProjects={projects.length === 0}
           selected={open ? rowKey(open) : null}

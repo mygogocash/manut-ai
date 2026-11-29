@@ -238,6 +238,15 @@ reach the Mac's own speech recognition and the microphone for voice in the chat 
 on the Mac only, which registers the snapshot key a person turns on in Settings › Computer
 (`apps/desktop/src-tauri/src/computer/snap.rs`, `docs/computer-use.md`, item 104).
 
+Item 156 (Design in the preview) adapts Paradev's `apps/desktop/src/main/lib/browser/design-mode-script.ts`,
+`design-mode-payload.ts` and `apps/desktop/src/shared/browser-design-mode.ts` at
+[`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`](https://github.com/paradevai/paradev/tree/3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c)
+into `apps/desktop/src/code/designModeScript.js`, `designMode.ts` and `designModePolicy.json`. The shadow-root
+picker, hit test, bounded text traversal, safe attributes, chosen styles, React-name traversal and payload limits
+are lifted and narrowed. Manut AI adds credential-free all-frame injection, both exact-origin message guards,
+masking and existing unsent note chips. No Electron execution, screenshot, HTML or React props are carried.
+MIT, Copyright (c) 2025-2026 Superset Inc.; the full notice is in `apps/desktop/THIRD_PARTY_NOTICES.md`.
+
 Item 151 adapts Paradev's `buildPullRequestRepairPrompts.ts` and its tests at
 `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, read through `gh api`, from
 `apps/desktop/src/renderer/routes/_authenticated/_dashboard/pull-requests/utils/buildPullRequestRepairPrompts/`.
@@ -261,3 +270,12 @@ The whole-bundle macOS 11 compatibility test also found lookbehind in the existi
 Copyright (c) Titus Wormer). `patches/mdast-util-gfm-autolink-literal@2.1.2.patch` keeps its preceding-text rules in
 callbacks rather than lookbehind expressions. The full notices for these libraries are in the desktop's
 `THIRD_PARTY_NOTICES.md`.
+
+Item 159 (stacked pull requests) lifts Paradev's `packages/shared/src/pull-request-stack/pull-request-stack.ts` and
+`pull-request-stack.test.ts` at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, read through `gh api`, whole into
+`apps/desktop/src/tasks/stack/pull-request-stack.ts` and `pull-request-stack.test.ts`. The implementation is Paradev's byte for
+byte after a three-line notice; the test changes only its import, from `bun:test` to vitest. `apps/desktop/src/tasks/pullStack.ts`
+uses its chain walk and layer mapping over a snapshot the shell reads; its GitHub-native stack reader, merged-layer walk,
+`stackMergeTargets` and stack maker are carried unchanged and unused. The verdict, Restack, the Merge stack ask and its
+shell ledger (`src-tauri/src/pull_stacks.rs`) are this app's own. MIT, Copyright (c) 2025-2026 Superset Inc.; the Paradev
+licence notice in `apps/desktop/THIRD_PARTY_NOTICES.md` applies to this lift too.

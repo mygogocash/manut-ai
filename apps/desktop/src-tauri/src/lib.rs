@@ -17,6 +17,7 @@ mod credits;
 mod computer;
 mod custom_agents;
 mod disk;
+mod design_mode;
 mod dsh_chat;
 mod fg;
 mod folder_open;
@@ -54,6 +55,7 @@ mod preview;
 mod pulls;
 mod pull_review;
 mod pull_replies;
+mod pull_stacks;
 mod pulls_other;
 mod providers;
 mod remote_door;
@@ -1025,6 +1027,24 @@ async fn pulls_view(boards: State<'_, Arc<pulls::Boards>>, source: String, repo:
 async fn pulls_diff(request: pull_review::Request) -> Result<pull_review::Diff, String> {
     tauri::async_runtime::spawn_blocking(move || pull_review::diff(request)).await.map_err(|e| e.to_string())?
 }
+
+#[tauri::command]
+async fn pull_stack_read(asks: State<'_, Arc<pull_stacks::Ledger>>, repo: String) -> Result<pull_stacks::Snapshot, String> {
+    let asks = asks.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || asks.read(&repo)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn pull_stack_ask(asks: State<'_, Arc<pull_stacks::Ledger>>, request: pull_stacks::Request) -> Result<pull_stacks::Ask, String> {
+    let asks = asks.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || asks.ask(request)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn pull_stack_settle(asks: State<'_, Arc<pull_stacks::Ledger>>, approval: serde_json::Value) -> Result<pull_stacks::Done, String> {
+    let asks = asks.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || asks.settle(approval)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn pull_stack_withdraw(asks: State<'_, Arc<pull_stacks::Ledger>>, id: String) -> Result<(), String> { asks.withdraw(&id); Ok(()) }
 
 #[tauri::command]
 async fn pull_action_ask(asks: State<'_, Arc<pull_replies::Ledger>>, request: pull_replies::Request) -> Result<pull_replies::Ask, String> {
@@ -2104,12 +2124,15 @@ pub fn run() {
             commands(invoke)
         })
         .setup(move |app| {
+            // Build the configured main window once, with only the credential-free picker added to all frames.
+            design_mode::main_window(app)?;
             app.manage(outpost::Outposts::new(app.handle().clone()));
             app.manage(Arc::new(tasks::Tasks::default()));
             app.manage(Arc::new(gh_me::Me::default()));
             // the asks that push a lane and open or merge its pull request, each settled once (review.rs)
             app.manage(Arc::new(review::Ledger::default()));
             app.manage(Arc::new(pull_replies::Ledger::default()));
+            app.manage(Arc::new(pull_stacks::Ledger::default()));
             app.manage(Arc::new(pulls::Boards::default()));
             // pull requests on Azure DevOps, Gitea and Forgejo, read only (pulls_other.rs)
             app.manage(Arc::new(pulls_other::Others::default()));
@@ -2376,6 +2399,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         pulls_view,
         pulls_diff,
         pulls_comments,
+        pull_stack_read,
+        pull_stack_ask,
+        pull_stack_settle,
+        pull_stack_withdraw,
         pull_action_ask,
         pull_action_settle,
         pull_action_withdraw,
