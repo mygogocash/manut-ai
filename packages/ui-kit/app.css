@@ -198,6 +198,55 @@ a.rowl:hover,button.rowl:hover{background:var(--hov)}
 .wordroll>span>span{height:1.7em;line-height:1.7em;white-space:nowrap}
 @keyframes roll6{0%,14%{transform:translateY(0)}18%,32%{transform:translateY(-16.667%)}36%,50%{transform:translateY(-33.333%)}54%,68%{transform:translateY(-50%)}72%,86%{transform:translateY(-66.667%)}90%,100%{transform:translateY(-83.333%)}}
 
+/* ---------- status capsule: what an agent is doing right now ----------
+   .capsule is the pill: .capsule-g, a 3 by 5 grid of round dots (15 empty i), then one word with class shim, a soft light
+   passing across it. data-s on the grid names the state: thinking, reading, writing, running or searching. Each state lights its
+   own dots (the rules below; dot 1 is top left, 5 top right, 15 bottom right) and they pulse in turn: the board's Pulse (1.6 s),
+   each dot a twelfth of the loop after the one before it, so a light travels along the shape: out from the middle, line by
+   line, up a stroke, a prompt and then its cursor, round a ring. A dot with no rule is off and stays dim; a negative delay
+   starts a dot part-way round, so nothing waits. The lit colour is the working blue the spinner has: --bluei on light (readable on
+   white), Buddy blue on dark. Only work in progress wears it: never Needs you or a failure, which stay
+   still. With reduced motion the dots stand at full strength, so each state is still its own shape, and the word is plain grey.
+   The grid also stands alone: beside Working in a lane's header, and in the activity line where the spinner was. */
+.capsule{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px 0 10px;border-radius:var(--rad-pill);background:var(--band);font-size:13px;white-space:nowrap}
+.capsule-g{--lit:var(--bluei);display:inline-grid;grid-template-columns:repeat(5,var(--cd,3px));grid-auto-rows:var(--cd,3px);gap:var(--cg,3px);flex:none}
+.r[data-t="dark"] .capsule-g{--lit:var(--blue)}
+.capsule-g i{border-radius:50%;background:var(--mut);opacity:.3}
+.capsule-g[data-s="thinking"] i:is(:nth-child(3),:nth-child(7),:nth-child(8),:nth-child(9),:nth-child(13)){background:var(--lit);opacity:1;animation:pulse 1.6s ease-in-out infinite}
+.capsule-g[data-s="thinking"] i:is(:nth-child(3),:nth-child(7),:nth-child(9),:nth-child(13)){animation-delay:calc(1.6s * -3 / 12)}
+.capsule-g[data-s="reading"] i:is(:nth-child(1),:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(9),:nth-child(10),:nth-child(11),:nth-child(12),:nth-child(13)){background:var(--lit);opacity:1;animation:pulse 1.6s ease-in-out infinite}
+.capsule-g[data-s="reading"] i:nth-child(2){animation-delay:calc(1.6s * -1 / 12)}
+.capsule-g[data-s="reading"] i:nth-child(3){animation-delay:calc(1.6s * -2 / 12)}
+.capsule-g[data-s="reading"] i:nth-child(4){animation-delay:calc(1.6s * -3 / 12)}
+.capsule-g[data-s="reading"] i:nth-child(6){animation-delay:calc(1.6s * -4 / 12)}
+.capsule-g[data-s="reading"] i:nth-child(7){animation-delay:calc(1.6s * -5 / 12)}
+.capsule-g[data-s="reading"] i:nth-child(8){animation-delay:calc(1.6s * -6 / 12)}
+.capsule-g[data-s="reading"] i:nth-child(9){animation-delay:calc(1.6s * -7 / 12)}
+.capsule-g[data-s="reading"] i:nth-child(10){animation-delay:calc(1.6s * -8 / 12)}
+.capsule-g[data-s="reading"] i:nth-child(11){animation-delay:calc(1.6s * -9 / 12)}
+.capsule-g[data-s="reading"] i:nth-child(12){animation-delay:calc(1.6s * -10 / 12)}
+.capsule-g[data-s="reading"] i:nth-child(13){animation-delay:calc(1.6s * -11 / 12)}
+.capsule-g[data-s="writing"] i:is(:nth-child(5),:nth-child(8),:nth-child(9),:nth-child(11),:nth-child(12)){background:var(--lit);opacity:1;animation:pulse 1.6s ease-in-out infinite}
+.capsule-g[data-s="writing"] i:nth-child(12){animation-delay:calc(1.6s * -2 / 12)}
+.capsule-g[data-s="writing"] i:nth-child(8){animation-delay:calc(1.6s * -4 / 12)}
+.capsule-g[data-s="writing"] i:nth-child(9){animation-delay:calc(1.6s * -6 / 12)}
+.capsule-g[data-s="writing"] i:nth-child(5){animation-delay:calc(1.6s * -8 / 12)}
+.capsule-g[data-s="running"] i:is(:nth-child(1),:nth-child(7),:nth-child(11),:nth-child(14),:nth-child(15)){background:var(--lit);opacity:1;animation:pulse 1.6s ease-in-out infinite}
+.capsule-g[data-s="running"] i:nth-child(7){animation-delay:calc(1.6s * -2 / 12)}
+.capsule-g[data-s="running"] i:nth-child(11){animation-delay:calc(1.6s * -4 / 12)}
+.capsule-g[data-s="running"] i:is(:nth-child(14),:nth-child(15)){animation-delay:calc(1.6s * -8 / 12)}
+.capsule-g[data-s="searching"] i:is(:nth-child(1),:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(6),:nth-child(10),:nth-child(11),:nth-child(12),:nth-child(13),:nth-child(14),:nth-child(15)){background:var(--lit);opacity:1;animation:pulse 1.6s ease-in-out infinite}
+.capsule-g[data-s="searching"] i:nth-child(2){animation-delay:calc(1.6s * -1 / 12)}
+.capsule-g[data-s="searching"] i:nth-child(3){animation-delay:calc(1.6s * -2 / 12)}
+.capsule-g[data-s="searching"] i:nth-child(4){animation-delay:calc(1.6s * -3 / 12)}
+.capsule-g[data-s="searching"] i:nth-child(5){animation-delay:calc(1.6s * -4 / 12)}
+.capsule-g[data-s="searching"] i:nth-child(10){animation-delay:calc(1.6s * -5 / 12)}
+.capsule-g[data-s="searching"] i:nth-child(15){animation-delay:calc(1.6s * -6 / 12)}
+.capsule-g[data-s="searching"] i:nth-child(14){animation-delay:calc(1.6s * -7 / 12)}
+.capsule-g[data-s="searching"] i:nth-child(13){animation-delay:calc(1.6s * -8 / 12)}
+.capsule-g[data-s="searching"] i:nth-child(12){animation-delay:calc(1.6s * -9 / 12)}
+.capsule-g[data-s="searching"] i:nth-child(11){animation-delay:calc(1.6s * -10 / 12)}
+.capsule-g[data-s="searching"] i:nth-child(6){animation-delay:calc(1.6s * -11 / 12)}
 /* ---------- forms ---------- */
 .field{display:flex;flex-direction:column;gap:6px;min-width:0}
 .field>label,.lab{font-size:13px;font-weight:500}
@@ -366,6 +415,9 @@ a.rowl:hover,button.rowl:hover{background:var(--hov)}
 /* movement setting */
 [data-fm="calm"] .face .fe,[data-fm="calm"] .face .fk,[data-fm="calm"] .face .fm,[data-fm="calm"] .face .fbody,[data-fm="calm"] .face .fit,[data-fm="calm"] .face .fo *{animation:none!important}
 [data-fm="still"] .face,[data-fm="still"] .face *{animation:none!important}
+/* the status capsule on a board that shows it standing still, as reduced motion leaves it: the lit dots at full strength, the word plain grey */
+[data-fm="still"] .capsule-g i{animation:none!important}
+[data-fm="still"] .capsule .shim,[data-fm="still"] .think .shim{color:var(--mut);background:none}
 /* picture editor parts */
 .opt{position:relative;display:inline-flex;flex-direction:column;align-items:center;gap:6px;min-width:84px;padding:10px 8px 8px;border:1px solid var(--line);border-radius:var(--rad-lg);background:var(--bg);font-size:12.5px;color:var(--mut);transition:background .15s}
 .opt:hover{background:var(--hov)}

@@ -749,19 +749,21 @@
   align-items: center;
   gap: 10px;
 }
-/* one line tall, like the answer that replaces it */
+/* one line tall, like the answer that replaces it. The status capsule (ui/capsule.css, item 168) is the bubble's content: a pill 28px
+   tall with a fill and a padding of its own, so the bubble keeps only a little (the answer bubble's own fill, in Soft and Solid, shows
+   round it) */
 .msg.a.typing .b {
   display: flex;
   align-items: center;
   height: max(28px, var(--ans-line));
-  padding: 0 14px;
+  padding: 0 4px;
 }
 /* the live activity line right under the dots: a small gap, so the two read as one live block */
 .row-typing.above-line {
   margin-bottom: -20px;
 }
 [data-bubbles="open"] .msg.a.typing .b {
-  padding: 0 2px;
+  padding: 0;
 }
 /* the caret ends the last line of text: after the closing paragraph or heading, or the last item of a closing list
    (on a line of its own at bullet indent it read as an empty bullet); after a code block or a table, or with no
