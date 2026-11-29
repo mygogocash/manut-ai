@@ -29,13 +29,33 @@ else in a real environment. Practice mode shows everything else.
 - **Answered lately**: the newest requests decided or run out, with who and when.
 - **Chat**: chatting with Buddy waits for the model, and the tab says so.
 - **Shops**: each shop, whether the person owns it or helps, what a helper may approve, and Sign out.
-- **Your Mac** (`src/app/mac/`, item 78c, `docs/remote-access.md`): this phone paired with the person's own Mac, with no
-  sign-in, so it shows in the nav before signing in too (Today and Your Mac). The person scans the Mac's code (where the
-  browser can read one) or pastes its link, the phone shows four digits to type on the Mac, and then makes a passkey.
-  Paired, it lists the Mac's chats as Needs you, Working and Done, and a chat shows its messages, its current step and its
-  asks whole, with Allow once and an answer to a question (each with Face ID or the passcode), No and Stop, and nothing
-  else. It says "not available yet" while the API's `/v1/health` says the relay is off, or when the page is not on the
-  API's own origin.
+- **Your machines** (`src/app/mac/`, item 78c, built as Your Mac and widened by item 108d; `docs/remote-access.md`,
+  `docs/multi-machine.md` part 4): this browser paired with the person's own Macs, with no sign-in, so it shows in the nav
+  before signing in too (Today and Your machines). The person scans a Mac's code (where the browser can read one) or pastes
+  its link, the page shows four digits to type on that Mac, and then makes a passkey. Every machine paired is a row in a
+  list with its state: online, or when it was last seen, how many lanes are working, how many wait, and how many chats
+  need the person. A browser with one machine opens it at once, as Your Mac was; with several, the person picks one.
+  - **An opened machine** lists its chats as Needs you, Working and Done, and a chat shows its messages, its current step
+    and its asks whole, with Allow once and an answer to a question (each with Face ID or the passkey), No and Stop, as it
+    always did.
+  - **With Work** on that connection (Settings, Sharing and access on the Mac sets it; a new pairing has Answer): New
+    thread, which asks for a project, an agent and a first message, and shows the machine chip before Start: "Freest:
+    Mac mini", or the machine the person picked. The chip is never a silent pick: Start sends only to the machine the chip
+    named, and if the pick changed meanwhile it says so and sends nothing. A coding chat has a box to message it, and a
+    chat's pictures show when the person asks for each, from memory.
+  - **Each action only at the level its connection holds** (`docs/multi-machine.md`, part 11): the page reads the same table
+    the machine does (`@manut/remote-channel`) and the machine's own `status` answer, which says this connection's level, and
+    shows no button the machine would refuse. Watch has No and Stop and pictures, Answer adds Allow once and answers, Work
+    adds New thread and the message box. The machine still checks every request; the page only stops offering what it
+    would refuse. A machine from before Work answers no `status`, and the page then offers only what a phone always had.
+  - **Forget this machine** and **Revoke a device** are on every machine shown, and **Revoke this browser everywhere**
+    asks each machine that is connected now to remove this browser's record. Revoking this browser needs no passkey;
+    revoking another device by its id needs one, as the machine's table says.
+  - **A laptop's width** (800 pixels and wider) puts the machine list on the left and the opened machine on the right; a
+    phone keeps one column.
+
+  It says "not available yet" while the API's `/v1/health` says the relay is off, or when the page is not on the API's
+  own origin.
 
 The web is not told helpers' names, so another helper's decision reads "a helper". What waits is read on opening, every
 minute while the app is in view, when it comes back into view or online, and after each answer.
@@ -67,7 +87,8 @@ itself in `localStorage` or IndexedDB, was weighed and not chosen:
   over the app is told `signed_out`, nothing is read or decided, and every shop cookie is cleared with the access cookie
   (`docs/pilot-api.md`, "A shop cookie needs the sign-in").
 - **The page's policy.** `/app/` runs only this origin's scripts (`apps/api/src/app-policy.ts`): no script written into
-  the page, from another site, or from a string. Every other page on the origin has one too (the console, the links'
+  the page, from another site, or from a string. Only `/app/` may show an image from `blob:` (a machine's picture, held in
+  memory, item 108d); every other page keeps `img-src 'self' data:`. Every other page on the origin has one too (the console, the links'
   pages, the practice home and the join page; `docs/pilot-api.md`, "One origin"), since a script on any of them could use
   the app's cookies while it runs.
 - **Signing out** ends every shop session and the sign-in on the API, then clears every cookie. It needs the API: offline,
@@ -77,40 +98,53 @@ itself in `localStorage` or IndexedDB, was weighed and not chosen:
   unlinking the account.
 - **Nothing else is kept**: no `localStorage`, `sessionStorage`, IndexedDB or cache holds anything of the session or of a
   request, and no token is ever in a URL. What was read lives in the page's memory until the next read. The one exception
-  is Your Mac's pairing, below.
+  is Your machines' pairings, below.
 
-## What Your Mac keeps
+## What Your machines keeps
 
 This breaks the rule above on purpose (docs/decisions.md, 26 Nov 2026): a pairing that a reload forgot would be no
-pairing. Exactly this is kept, in this origin's IndexedDB, in one database named `manut-mac` (`src/app/mac/vault.ts`):
+pairing. Exactly this is kept, in this origin's IndexedDB, in one database named `manut-mac` (`src/app/mac/vault.ts`),
+**one record per machine** under the key `machine:<host id>` (item 108d; a browser paired before has one record under the
+key `mac`, which the first read moves to its new key, with no change to the database's version):
 
-- **`mac`**, once the Mac said the phone is paired: the Mac's host id (the relay's name for it), this phone's device id,
-  its relay door token (32 bytes), K, the passkey's credential id, the passkey's relying party (this page's host) and when
-  it paired. K is a Web Crypto key made with `extractable: false`, so no script, the page's own included, can read its
-  bytes back; it can only derive a session's keys. The door token is kept as bytes because the relay's hello carries it
-  as text; it opens only the relay's door for this phone, never a session, which needs K.
-- **`mac.tailnet`**, only once the Mac said it has a door over the person's tailnet (item 78f-2c): the Mac's tailnet name
-  and that door's port (47100), so the next session tries that road first. A tailnet name is not a secret: turning on
-  HTTPS for a tailnet publishes it in public certificate logs. The Mac says it again at each session, and says it has none
-  when its Tailscale road is off, which removes it here.
-- **`spent`**: the door ids of the last 32 pairing codes this phone started, so a code is one try also after a reload. A
+- **The machine's record**, once that machine said this browser is paired: the machine's host id (the relay's name for it),
+  this browser's device id for that machine, its relay door token (32 bytes), K, the passkey's credential id, the passkey's
+  relying party (this page's host) and when it paired. K is a Web Crypto key made with `extractable: false`, so no script,
+  the page's own included, can read its bytes back; it can only derive a session's keys. The door token is kept as bytes
+  because the relay's hello carries it as text; it opens only the relay's door for this browser, never a session, which
+  needs K. Two machines have two device ids and two Ks, so a key one holds opens nothing of the other. Only these fields are
+  written: the record is built from them one by one, so no chat, name, state or request can enter it.
+- **The record's `tailnet`**, only once that machine said it has a door over the person's tailnet (item 78f-2c): its
+  tailnet name and that door's port (47100), so the next session tries that road first. A tailnet name is not a secret:
+  turning on HTTPS for a tailnet publishes it in public certificate logs. The machine says it again at each session, and
+  says it has none when its Tailscale road is off, which removes it here.
+- **`spent`**: the door ids of the last 32 pairing codes this browser started, so a code is one try also after a reload. A
   door id is random and names nothing.
 
-With "Tell me when my Mac needs me" on (item 78d, docs/remote-access.md), the browser itself also holds the app's push
-subscription, which this page never copies into storage: its push address goes to the Mac inside the channel, and the
-notification a push brings says only "Your Mac needs you". Turning the switch off, or Forget this Mac, ends it.
+The machine's name, when it was last seen, its chats and its state are not kept: they live in the page's memory.
 
-Nothing of a chat is ever kept: chats, asks, messages, answers and the Mac's state live in the page's memory, are dropped
-when the person leaves the tab, and are cleared 15 minutes after the Mac last confirmed them. None of it goes in the
-address (the tab is always `#mac`), a log or a notification, and a pairing link the page was opened with is taken out of
-the address at once.
+With "Tell me when a machine needs me" on (item 78d, docs/remote-access.md), the browser itself also holds the app's push
+subscription, which this page never copies into storage: its push address goes to each machine inside the channel, and the
+notification a push brings says only "Your Mac needs you". Turning the switch off ends it; so does forgetting the last
+machine, and forgetting one of several leaves it for the others.
 
-**Forget this Mac** deletes `mac` and closes the session; `spent` stays, so a code started before is still refused. The
-phone's passkey stays in its passwords (iCloud Keychain, or Google Password Manager) until the person deletes it there,
-under Manut AI's address: a page cannot delete one, and without K and the Mac's record it answers nothing. The Mac keeps
-listing the phone until it is unpaired there, which is what revokes its door on the relay.
+Nothing of a chat is ever kept: chats, asks, messages, answers, pictures and each machine's state live in the page's
+memory, are dropped when the person leaves the tab, and are cleared 15 minutes after that machine last confirmed them. Each
+machine has its own session and its own memory, so one machine's asks are never shown under another's. A picture is shown
+from an address the page makes in memory (`blob:`), which the page lets go of when the picture leaves the screen; nothing of
+it is written anywhere. None of it goes in the address (the tab is always `#mac`), a log or a notification, and a pairing
+link the page was opened with is taken out of the address at once. `test/machines.test.ts` and `test/machineWork.test.ts`
+read a stand-in storage that records every write and find only pairing fields.
 
-Practice mode keeps the pretend Mac's pairing in memory only, so a reload forgets it.
+**Forget this machine** deletes that machine's record and closes its session. When the machine is connected, the page also
+asks it to revoke this browser (the machine's `revoke` of its own device, which needs no passkey), so the machine stops
+listing it; offline, it keeps listing this browser until it is unpaired there, which is what revokes its door on the relay.
+`spent` stays, so a code started before is still refused. The browser's passkey stays in its passwords (iCloud Keychain, or
+Google Password Manager) until the person deletes it there, under Manut AI's address: a page cannot delete one, and without
+K and the machine's record it answers nothing. **Revoke** is the machine's own record only: this browser keeps its record
+until it is forgotten, and the next try to connect is turned away, so the page says the machine doesn't know this phone.
+
+Practice mode keeps the pretend machines' pairings in memory only, so a reload forgets them.
 
 ## What is cached, and what never is
 
@@ -120,8 +154,8 @@ opens offline and says so. Its scope is `/app/`, so it controls no other page.
 - **Cached**: the app's page (`/app/`, from the network first, the kept copy offline), the build's files that page names
   (`/assets/…`, which a newer page replaces), the manifest, the icons, and an offline page (`/app/offline.html`) for when
   even the shell is gone.
-- **Never cached, never answered by the worker**: anything under `/v1/` or `/relay/` (the Your Mac tab's relay socket is a
-  WebSocket, which a service worker never sees anyway), and `/approve/`, `/delete/`,
+- **Never cached, never answered by the worker**: anything under `/v1/` or `/relay/` (the Your machines tab's relay sockets are
+  WebSockets, which a service worker never sees anyway), and `/approve/`, `/delete/`,
   `/join/` and `/ops`, any request that is not a `GET`, and anything on another origin (the brand's fonts). These go to
   the network exactly as with no worker.
 - **A cached request is never answerable.** No request is ever cached, and the page keeps none past a read. Offline, the
@@ -147,10 +181,12 @@ whose answers show each outcome: sent, refused by LINE, not sure it was sent, an
 Ton's books, which a helper sees wait for the owner. approval-core's own store decides each one. `/app/?demo=sign-in-off`
 shows what a real environment shows today. Practice keeps its sign-in in the page's memory, so a reload signs out.
 
-Your Mac in practice pairs with a pretend Mac (`src/app/mac/practice.ts`): any pasted text pairs, the four digits are
+Your machines in practice pairs with a pretend Mac (`src/app/mac/practice.ts`): any pasted text pairs, the four digits are
 4821 and "Type them for me" stands for typing them at the Mac, the passkey is pretend (the browser is never asked), and
 its three chats answer Allow once, No, an answer and Stop. The phone going offline greys the view.
-`/app/?demo=mac-off#mac` shows the tab as it is wherever the relay is off.
+`/app/?demo=mac-off#mac` shows the tab as it is wherever the relay is off, and `/app/?demo=machines#mac` shows two pretend
+machines already paired with Work, so New thread, its chip, the message box, a picture, Forget and Revoke can all be tried
+with nothing sent anywhere.
 
 ## Not in it yet
 
