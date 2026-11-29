@@ -8,6 +8,7 @@
 import { MockRunningHost, getRunningHost } from "../running/host";
 import { readProject, START_WAIT_MS, type PreviewProject } from "./previewRun";
 import { inTauri } from "../lib/tauri";
+import { getScriptHost } from "./laneScripts";
 
 /** What a running preview says: lines it printed (stdout and stderr, as they arrived), and once, how it ended. */
 export type PreviewEvent = { event: "lines"; lines: string[] } | { event: "exit"; code: number | null; stopped: boolean };
@@ -21,6 +22,7 @@ export interface PreviewHost {
   /** Start `argv` in `dir`, chosen from the package.json text `packageJson`, with the secrets `env` over the few variables a dev
    *  server needs. Its id; rejects with the shell's word (`changed`, `running`, `missing:pnpm`, …). */
   start(dir: string, argv: string[], packageJson: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void): Promise<number>;
+  startScripts?(dir: string, hash: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void): Promise<number>;
   /** `stopping`, or `gone` when it had ended already. */
   stop(id: number): Promise<"stopping" | "gone">;
   /** Its address in the person's browser: only an address of this computer, which the shell checks again. */
@@ -60,7 +62,8 @@ export class TauriPreviewHost implements PreviewHost {
     }
     const p = readProject(raw);
     if (!p) throw new Error("unsupported");
-    return p;
+    const scripts = await getScriptHost().read(dir);
+    return scripts.source || scripts.unreadable || scripts.run ? { ...p, laneScripts: scripts } : p;
   }
   async start(dir: string, argv: string[], packageJson: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void) {
     const { invoke, Channel } = await this.core();
@@ -78,6 +81,12 @@ export class TauriPreviewHost implements PreviewHost {
   async stop(id: number) {
     const { invoke } = await this.core();
     return (await invoke<unknown>("preview_stop", { id })) === "gone" ? ("gone" as const) : ("stopping" as const);
+  }
+  async startScripts(dir: string, hash: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void) {
+    const { invoke, Channel } = await this.core();
+    const ch = new Channel<unknown>();
+    ch.onmessage = (raw) => { const ev = readEvent(raw); if (ev) onEvent(ev); };
+    return invoke<number>("lane_scripts_preview_start", { cwd: dir, hash, env, onEvent: ch });
   }
   async open(url: string) {
     const { invoke } = await this.core();
@@ -171,7 +180,13 @@ export class MockPreviewHost implements PreviewHost {
     this.log({ op: "read", dir });
     if (this.control.readError) throw new Error(this.control.readError);
     const p = this.control.projects[dir] ?? MOCK_PROJECT;
-    return { packageJson: p.packageJson, files: [...p.files], envExample: p.envExample };
+    const scripts = await getScriptHost().read(dir);
+    return { packageJson: p.packageJson, files: [...p.files], envExample: p.envExample, ...(scripts.source || scripts.unreadable || scripts.run ? { laneScripts: scripts } : {}) };
+  }
+  async startScripts(dir: string, hash: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void) {
+    const scripts = await getScriptHost().read(dir);
+    if (!scripts.run?.allowed || scripts.run.hash !== hash || scripts.run.refused) throw new Error("not_allowed");
+    return this.start(dir, [], "", env, onEvent);
   }
   async start(dir: string, argv: string[], _packageJson: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void) {
     const call: MockPreviewCall = { op: "start", dir, argv: [...argv], env: env.map(([k, v]) => [k, v]) };

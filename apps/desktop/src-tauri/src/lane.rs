@@ -1417,6 +1417,9 @@ pub fn remove(home: &Path, worktree: &str, ask: &RemoveAsk) -> Result<Removed, S
         return Ok(Removed { changed: Some(changed), ahead, ..Removed::default() });
     }
 
+    // Teardown belongs to every removal path, including automatic clean-up. A changed list needs a new card.
+    if exists { crate::lane_scripts::before_remove(home, worktree)?; }
+
     // git's own note of the worktree goes with it; for a folder already gone, only the note. A folder with submodules is never
     // forced (item 90): their work is not in `changed`, and a force takes it, the commits in its own modules folder too, so
     // git's own refusal of such a folder stands and says why
@@ -1555,6 +1558,7 @@ pub fn release(home: &Path, worktree: &str, pushed: bool) -> Result<Released, St
         Ok(r) if r.removed => Ok(Released { removed: true, ..Released::default() }),
         Ok(r) => Ok(Released { removed: false, kept: Some("changed".into()), changed: r.changed, ..Released::default() }),
         Err(e) if e == "not_a_lane" => Err(e),
+        Err(e) if e == "lane_scripts_needed" => Err(e),
         // git's own refusal (an untracked file it will not take, a locked worktree): the folder stays
         Err(_) => Ok(Released { removed: false, kept: Some("changes".into()), ..Released::default() }),
     }

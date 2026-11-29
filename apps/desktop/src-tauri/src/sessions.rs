@@ -1335,6 +1335,19 @@ impl Sessions {
         }
     }
 
+    /// A lane script has a deadline and its folder may go next. Finish synchronously, including background children of a
+    /// shell that already exited, before reporting completion. Only the group is signalled after the leader was reaped.
+    pub(crate) fn finish_script(&self, id: u32) {
+        let live = self.live.lock().unwrap().remove(&id);
+        if let Some(s) = live {
+            #[cfg(unix)]
+            if let Some(pid) = s.pid.filter(|p| *p > 1) {
+                unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
+            }
+            stop(s, Duration::ZERO);
+        }
+    }
+
     /// Stop every session now (the app is quitting).
     pub fn close_all(&self) {
         let all: Vec<(u32, Live)> = self.live.lock().unwrap().drain().collect();

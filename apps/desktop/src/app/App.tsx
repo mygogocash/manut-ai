@@ -38,6 +38,7 @@ import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
 import { RemoveConversation } from "../threads/RemoveConversation";
 import { McpCards } from "../threadsMcp/Cards";
+import { LaneScriptCards } from "../code/LaneScriptCards";
 import { startMcp } from "../threadsMcp/start";
 import { useLookAttributes, useThemeAttribute } from "./theme";
 import { useThemeSheet } from "../theme/apply";
@@ -186,6 +187,7 @@ export function App() {
       <RemoveConversation />
       {/* a program outside Manut AI asking to be let in, to read a chat or to send one a message, over whatever is showing (item 103) */}
       <McpCards />
+      <LaneScriptCards />
     </div>
     </MentionContext.Provider>
   );

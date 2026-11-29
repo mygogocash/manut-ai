@@ -12,10 +12,12 @@ import { previewCommand, type NoneWhy } from "@manut/preview-command";
 import type { Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
 import { kindOf, previewEnv, type Need } from "./preview";
+import type { LaneScripts } from "./laneScripts";
 
 /** What a lane's folder holds for choosing the command (the shell's `preview_read`): its package.json (null: it has none; empty:
  *  one the shell could not read, which reads as unreadable), the names at its root, and its `.env.example` (null: none). */
 export interface PreviewProject {
+  laneScripts?: LaneScripts;
   packageJson: string | null;
   files: string[];
   envExample: string | null;
@@ -31,9 +33,12 @@ export function readProject(raw: unknown): PreviewProject | null {
 }
 
 /** The command that starts the preview, as the shell runs it (`argv`) and as the view names it (`label`), or why there is none. */
-export type PreviewPlan = { argv: string[]; label: string; script?: { name: string; text: string } } | { none: NoneWhy };
+export type PreviewPlan = { argv: string[]; label: string; script?: { name: string; text: string }; scriptHash?: string; scriptWorktree?: string } | { none: NoneWhy | "lane_scripts" };
 
 export function planOf(project: PreviewProject): PreviewPlan {
+  const scripts = project.laneScripts;
+  if (scripts?.unreadable) return { none: "lane_scripts" };
+  if (scripts?.run && scripts.worktree) return { argv: [], label: maskSecrets(scripts.run.commands.join("\n$ ")), scriptHash: scripts.run.hash, scriptWorktree: scripts.worktree };
   const c = previewCommand({ packageJson: project.packageJson, files: project.files });
   if ("none" in c) return { none: c.none };
   const text = scriptText(project.packageJson, c.script);
@@ -177,7 +182,8 @@ export const lastLines = (run: PreviewRun, n: number = SHOWN): string[] => run.l
 // ---- the words for why ------------------------------------------------------------------------------------------
 
 /** Why there is no command, in words. */
-export const NONE_WORDS: Readonly<Record<NoneWhy, Key>> = {
+export const NONE_WORDS: Readonly<Record<NoneWhy | "lane_scripts", Key>> = {
+  lane_scripts: "lane.scripts.unreadable",
   no_package_json: "lane.preview.none.no_package_json",
   unreadable: "lane.preview.none.unreadable",
   no_script: "lane.preview.none.no_script",

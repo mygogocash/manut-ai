@@ -6,6 +6,7 @@ import type { Need } from "./preview";
 import type { PreviewEvent, PreviewHost } from "./previewHost";
 import type { PreviewProject } from "./previewRun";
 import { chatOfPreview, forgetPreview, openPreview, previewRecord, readPreview, resetPreviewRuns, setPreviewTestHooks, startPreview, stopPreview, type PreviewClock } from "./previewStore";
+import { answerScriptCard, MockScriptHost, resetScriptCards, scriptCards, setScriptHost, type ScriptMockGlobals } from "./laneScripts";
 
 const KEY = "agent:s1";
 const DIR = "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr";
@@ -16,6 +17,7 @@ type Call = { op: string; [k: string]: unknown };
 
 /** A shell the test answers: what each folder holds, how each call goes, and every call it was asked. */
 class FakeHost implements PreviewHost {
+  startScripts?: PreviewHost["startScripts"];
   readonly kind = "mock" as const;
   startWait = 60_000;
   calls: Call[] = [];
@@ -94,8 +96,50 @@ beforeEach(() => {
   setPreviewTestHooks({ host, clock });
 });
 afterEach(() => {
+  resetScriptCards();
+  setScriptHost(null);
   resetPreviewRuns();
   setPreviewTestHooks({ host: null, clock: null });
+});
+
+describe("a project's Run list uses the preview's Start and its exact-list card", () => {
+  const custom = () => {
+    const run = { commands: ["pnpm prepare", "pnpm dev"], hash: "run-one", allowed: false, refused: null };
+    const laneScripts = { source: ".manut/lane.json", worktree: DIR, unreadable: false, setup: null, teardown: null, run };
+    const globals: ScriptMockGlobals = { __manutMockLaneScripts: { [DIR]: laneScripts } };
+    setScriptHost(new MockScriptHost(globals));
+    host.project = { packageJson: null, files: [], envExample: null, laneScripts };
+    host.startScripts = async (dir, hash, env, onEvent) => {
+      host.calls.push({ op: "scripts", dir, hash, env });
+      host.emit = onEvent;
+      return ++host.next;
+    };
+    return globals;
+  };
+
+  it("shows the full list before Start and starts nothing until Allow, even without package.json", async () => {
+    custom();
+    await readPreview(KEY, DIR);
+    expect(previewRecord(KEY).plan).toMatchObject({ label: "pnpm prepare\n$ pnpm dev", scriptHash: "run-one" });
+    const start = startPreview(KEY, DIR, []); await settle();
+    expect(host.ops()).not.toContain("scripts");
+    answerScriptCard(scriptCards()[0].id, false); await start;
+    expect(host.ops()).not.toContain("scripts");
+    const allow = startPreview(KEY, DIR, []); await settle();
+    answerScriptCard(scriptCards()[scriptCards().length - 1].id, true); await allow;
+    expect(host.ops().filter((op) => op === "scripts")).toHaveLength(1);
+    expect(host.ops()).not.toContain("start");
+  });
+
+  it("a Run list changed since it was displayed is displayed again and starts nothing", async () => {
+    const globals = custom(); await readPreview(KEY, DIR);
+    const next = { ...host.project.laneScripts!, run: { ...host.project.laneScripts!.run!, hash: "run-two", commands: ["pnpm changed"] } };
+    host.project = { ...host.project, laneScripts: next };
+    globals.__manutMockLaneScripts![DIR] = next;
+    await startPreview(KEY, DIR, []);
+    expect(previewRecord(KEY).plan).toMatchObject({ label: "pnpm changed" });
+    expect(host.ops()).not.toContain("scripts"); expect(scriptCards()).toHaveLength(0);
+  });
 });
 
 describe("reading a lane's folder", () => {

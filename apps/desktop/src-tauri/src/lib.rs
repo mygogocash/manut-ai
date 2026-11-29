@@ -30,6 +30,7 @@ mod lane_diff;
 mod lane_helper;
 mod lane_land;
 mod lane_remote;
+mod lane_scripts;
 mod lock;
 mod machine;
 mod omp_asks;
@@ -1322,6 +1323,43 @@ async fn lane_remove(worktree: String, ask: lane::RemoveAsk) -> Result<lane::Rem
     tauri::async_runtime::spawn_blocking(move || lane::remove(&home, &worktree, &ask)).await.map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn lane_scripts_read(worktree: String) -> Result<lane_scripts::View, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::read(&home, &worktree)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_allow(worktree: String, kind: String, hash: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::allow(&home, &worktree, &kind, &hash)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_skip(worktree: String, hash: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::skip(&home, &worktree, &hash)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_execute(shell: State<'_, Shell>, worktree: String, kind: String, hash: String, on_event: Channel<String>) -> Result<lane_scripts::ResultOf, String> {
+    let home = user_home()?;
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::execute(&home, &worktree, &kind, &hash, sessions, move |text| { let _ = on_event.send(text); })).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: String, env: Vec<(String, String)>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let home = user_home()?;
+    let previews = shell.previews.clone();
+    tauri::async_runtime::spawn_blocking(move || previews.start_scripts(&home, std::path::Path::new(&cwd), &hash, &env, move |out| {
+        let _ = on_event.send(match out {
+            preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
+            preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
+        });
+    })).await.map_err(|e| e.to_string())?
+}
+
 /// The main branch moving while Kit worked, for the Code page's lane (src/code/moved.ts): the folder's branch, the branch it
 /// started from, and the files each side changed since. Runs the person's own `git`, read-only (git_moved.rs); null when
 /// there is nothing to say. `show` are the paths whose two diffs are wanted.
@@ -2067,6 +2105,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_list,
         lane_projects,
         lane_remove,
+        lane_scripts_read,
+        lane_scripts_allow,
+        lane_scripts_skip,
+        lane_scripts_execute,
+        lane_scripts_preview_start,
         lane_root_check,
         workflows_read,
         workflows_folder,

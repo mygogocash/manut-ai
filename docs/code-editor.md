@@ -1367,6 +1367,59 @@ draft), the request's words, that no state offers a Commit, a Push or a Discard,
 stand-ins and with the app's stand-in shell itself), mutation-checked; `e2e/lane-next-step.spec.ts` walks both buttons in a browser
 with pictures in dark and light.
 
+### Project commands for a lane (item 145)
+
+A new lane, a helper lane included, reads the project's own `.manut/lane.json`, else `.paradev/config.json`, else
+`.superset/config.json`, in the shell (`src-tauri/src/lane_scripts.rs`). The first existing file wins as a whole. It may
+contain only `setup`, `teardown` and `run`, each a list of strings. Missing lists are empty. A file over 64 KiB, a list over
+20 commands, a command over 2,000 Unicode characters, a control character other than tab, an unknown field, a repeated
+field, invalid JSON or UTF-8, a link or a non-file refuses the whole source. There is no fallback past an unreadable file.
+The lane says so once, and nothing from that file runs. No home-folder override, `config.local.json`, `cwd` field or
+implicit `.sh` file is read. Paradev's [Project Lifecycle Scripts](https://github.com/paradevai/paradev/blob/c22acdd92481294aa322b6e56c5c46b980790626/apps/docs/content/docs/setup-teardown-scripts.mdx)
+was read for compatibility; its automatic execution and overrides are deliberately not adopted.
+
+- **Setup.** Before a new lane's agent starts, a card shows every command in order, whole, with the app's secret masker
+  and invisible-character marks. Allow keeps the SHA-256 of that exact ordered string list for that project and that
+  kind of list on this Mac, in `~/.manut/lane-script-allow.json`, written atomically for this account only. The shell
+  rereads the source both at Allow and before starting; a changed list runs nothing. Like item 91's workflow allowance,
+  allowing a replacement replaces the previous digest. JSON whitespace and changes to another list do not change the
+  list allowed. Kit's dial never answers this card. Not now runs nothing and starts the lane as before. Matching allowed
+  setup runs without another question. A failure stops the sequence and is shown; the lane still starts. Setup has a
+  ten-minute limit so an unattended install cannot hold the lane indefinitely.
+- **Its terminal.** Setup and teardown run through the existing PTY session manager, in the lane's working folder, using
+  `/bin/sh` without login or interactive startup files. Commands are passed as positional arguments to a fixed sequential
+  wrapper; no command text is interpolated into the wrapper. The next command runs only after the previous exits zero.
+  The card keeps the result and the terminal's last 64 KiB of output, masked, after completion. Closing a waiting setup
+  card with Not now, or closing its lane, starts no command. An executing list holds the same lane lock as removal and
+  landing, so its folder cannot disappear while it runs.
+- **Teardown.** Every removal path passes the shell's guard, including a deleted chat and merged-lane clean-up. After
+  the existing checks for lost files pass, an unanswered teardown keeps the folder while its card is shown. Allow runs
+  the exact list; an existing allowance does the same without another question. Skip and remove the folder runs no
+  teardown. Completion or Skip gives that lane one removal receipt for the current digest; a changed list needs another
+  answer. The whole teardown has two minutes, including terminal shutdown. A nonzero exit, inability to start or timeout
+  is shown and removal continues through its existing checks. Commands cannot remove extra files by widening that
+  removal approval. Results stay visible after the lane closes.
+- **Run.** A nonempty `run` replaces the preview command. Preview shows the whole masked list before its existing Start.
+  Start uses the same exact-list card and allowance, independently of setup and teardown. A list changed since it was
+  shown is shown again without starting it. The preview uses its existing process group, sample-secret environment,
+  output, local-address detection and Stop. An absent or empty Run list keeps the `package.json` preview; an unreadable
+  configuration starts neither path.
+- **Variables.** Every list gets `MANUT_ROOT_PATH` (the recorded developer project folder), `MANUT_LANE_NAME` (the lane's
+  branch) and `MANUT_LANE_PATH` (its working folder). The same values reach `PARADEV_ROOT_PATH`, `PARADEV_WORKSPACE_NAME`,
+  `PARADEV_WORKSPACE_PATH`, `SUPERSET_ROOT_PATH`, `SUPERSET_WORKSPACE_NAME` and `SUPERSET_WORKSPACE_PATH`. The app copies no
+  developer `.env`; a command that copies one must appear whole on the card.
+- **Agents.** The shell checks visible known agent launches, including paths, shell operators, common wrappers and
+  escaped executable names. pi and OmO reuse `sessions::NO_ASKS`; options of other built-in and ACP agents reuse
+  Providers' `check_args`, independently for each option so a prompt cannot hide a later refused flag. A refused list
+  says which agent and offers no Allow. This conservatively rejects options Providers does not accept; it does not
+  interpret programs a script might launch, shell aliases or computed command names. Those scripts are the exact code
+  the person chose to allow, not a claim that arbitrary shell code has been proved safe.
+
+The cards live over the current page (`code/LaneScriptCards.tsx`) so an unanswered setup, or teardown after closing a
+chat, stays reachable. The shell owns the authoritative hash and agent checks; the browser host records every stand-in
+start for desktop and CI browser tests. Words are English in all four area dictionaries, as the owner's 27 Nov rule
+requires. No snapshot directory exists in this checkout.
+
 ### The preview of a lane
 
 The canvas's Code board has a Preview beside an open lane. The desktop runs the lane's project with its own dev server, in the

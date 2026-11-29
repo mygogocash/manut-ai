@@ -197,6 +197,7 @@ pub(crate) fn sweep(home: &Path, git: &Git, cwd: &Path, repo: &Path, mine: Vec<l
         match lane::release(home, &rec.worktree, false) {
             Ok(r) if r.removed => out.removed.push(rec.branch.clone()),
             Ok(r) => keep(&mut out, r.kept.as_deref().unwrap_or("unread")),
+            Err(e) if e == "lane_scripts_needed" => keep(&mut out, "scripts"),
             Err(_) => keep(&mut out, "unread"),
         }
     }
