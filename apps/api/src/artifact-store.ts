@@ -29,7 +29,7 @@ import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { keyPages, sortableId } from "./pilot-store";
 import { base64url } from "./relay";
-import { decideRemoval, openRemoval, removalKey, removalPermission, type RemovalDetail } from "./artifact-removal";
+import { artifactRemoval } from "./removal-approval";
 import { OWNER_SESSION } from "./people";
 import { shopSessionWorks } from "./people-store";
 
@@ -262,7 +262,7 @@ export async function artifactTenantRoute(storage: DurableObjectStorage, request
         if (typeof body.approval !== "string" || typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision)) {
           return { status: 400, body: { error: "invalid_request" } };
         }
-        return decideRemoval(kv, tenant, owner, body.approval, body.seenRevision as number, body.approve, Date.now());
+        return artifactRemoval.decide(kv, tenant, owner, body.approval, body.seenRevision as number, body.approve, Date.now());
       }
       if (typeof body.id !== "string" || body.id.length === 0 || body.id.length > 64) return { status: 400, body: { error: "invalid_request" } };
       if (route === "POST /artifacts/removal") {
@@ -270,7 +270,7 @@ export async function artifactTenantRoute(storage: DurableObjectStorage, request
         const current = kv.get<StoredArtifact>(keys.record(tenant, body.id));
         if (!current) return { status: 404, body: { error: "not_found" } };
         if (current.title !== body.title) return { status: 409, body: { error: "artifact_changed" } };
-        return openRemoval(kv, owner, { action: "artifact.remove", tenant, shopName: body.shopName,
+        return artifactRemoval.open(kv, owner, { tenant, shopName: body.shopName,
           artifactId: body.id, title: current.title }, Date.now());
       }
       if (typeof body.approval !== "string") return { status: 400, body: { error: "invalid_request" } };
@@ -322,12 +322,12 @@ async function publish(storage: DurableObjectStorage, tenant: string, body: Reco
 function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, approval: string,
   actor: AuditActor | undefined): { status: number; body: unknown } {
   const now = Date.now();
-  const permission = removalPermission(kv, tenant, owner, id, approval, now);
+  const permission = artifactRemoval.permission(kv, tenant, owner, id, approval, now);
   if (!permission.ok) return permission.answer;
   const record = kv.get<StoredArtifact>(keys.record(tenant, id));
   if (!record) return { status: 404, body: { error: "not_found" } as unknown };
-  if ((permission.stored.record.request.detail as RemovalDetail).title !== record.title) return { status: 409, body: { error: "artifact_changed" } };
-  kv.put(removalKey(tenant, approval), { ...permission.stored, consumedAt: now });
+  if (permission.detail.title !== record.title) return { status: 409, body: { error: "artifact_changed" } };
+  kv.put(artifactRemoval.key(tenant, approval), artifactRemoval.consumed(permission.stored, now));
   kv.delete(keys.record(tenant, id));
   kv.delete(keys.text(tenant, id));
   kv.delete(keys.link(record.linkHash));
