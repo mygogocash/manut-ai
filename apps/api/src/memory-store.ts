@@ -14,8 +14,8 @@
 /// leaves the state as it was, and so does a confirm of a fact that is already confirmed (the package hands that back
 /// as the very state it was given).
 ///
-/// What is never stored or logged. A fact's words live only in its record. The audit entry of a change names the
-/// actor, a fixed action and the fact's id (audit-log.ts), and Forget removes the text and keeps only its fingerprint.
+/// What is never stored or logged. A fact's words live in its record and pending removal approvals. The audit entry of a change names the
+/// actor, a fixed action and the fact's id (audit-log.ts), and Forget removes the text from both places and keeps only its fingerprint.
 ///
 /// Only the Worker reaches these paths, and writes also need its `x-memory` header, the same defence in depth as
 /// `x-model`, `x-audit` and `x-pilot`. A worker's proposal comes in through `POST /memory/propose` as well, but no
@@ -26,6 +26,10 @@ import type { FactSource, ForgetResult, MemoryState, Refusal, Result } from "@ma
 import { actorOr, auditPutSync, type AuditAction, type AuditActor, type AuditOutcome } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
+import { decideRemoval, forgetRemovalWords, openRemoval, removalKey, removalPermission, type RemovalDetail } from "./memory-removal";
+import { OWNER_SESSION } from "./people";
+import { shopSessionWorks } from "./people-store";
+import { keyPages } from "./pilot-store";
 
 /// Twice what the Worker reads from an operator (memory.ts). The body the Worker forwards also carries the time and the
 /// operator, so with the same limit, words that were just inside the Worker's would be refused here as too large instead of
@@ -150,9 +154,53 @@ export async function memoryTenantRoute(storage: DurableObjectStorage, request: 
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   const body = parsed.value;
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
+  if (["POST /memory/removal", "POST /memory/removal/decision", "POST /memory/forget"].includes(route)) {
+    // The operator relay is deliberately unchanged in this item. A public owner body can never select this actor.
+    const operator = isRecord(body.actor) && body.actor.kind === "operator";
+    if (route !== "POST /memory/forget" || !operator) return removal(storage, route, body.tenant, body);
+  }
   const operation = OPERATIONS[route];
   if (!operation) return json({ error: "not_found" }, 404);
   return apply(storage, body.tenant, body, operation);
+}
+
+/// Opening, settling and consuming use one transaction each, including a live linked-owner check.
+function removal(storage: DurableObjectStorage, route: string, tenant: string, body: Record<string, unknown>): Response {
+  if (typeof body.owner !== "string") return json({ error: "invalid_request" }, 400);
+  const owner = body.owner;
+  const answer = storage.transactionSync(() => {
+    const kv = storage.kv;
+    const now = Date.now();
+    if (owner !== OWNER_SESSION && (typeof body.ownerSessionHash !== "string" ||
+        !shopSessionWorks(kv, tenant, body.ownerSessionHash, now))) return { status: 403, body: { error: "approval_owner_mismatch" } };
+    if (route === "POST /memory/removal/decision") {
+      if (typeof body.approval !== "string" || typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision)) {
+        return { status: 400, body: { error: "invalid_request" } };
+      }
+      return decideRemoval(kv, tenant, owner, body.approval, body.seenRevision as number, body.approve, now);
+    }
+    if (typeof body.id !== "string" || body.id.length === 0 || body.id.length > MAX_ID) return { status: 400, body: { error: "invalid_request" } };
+    if (route === "POST /memory/removal") {
+      if (typeof body.text !== "string" || typeof body.shopName !== "string") return { status: 400, body: { error: "invalid_request" } };
+      const fact = readState(kv, tenant).facts.find(one => one.id === body.id);
+      if (!fact) return { status: 404, body: { error: "not_found" } };
+      if (fact.text !== body.text) return { status: 409, body: { error: "fact_changed" } };
+      return openRemoval(kv, owner, { action: "memory.forget", tenant, shopName: body.shopName, factId: fact.id, text: fact.text }, now);
+    }
+    if (typeof body.approval !== "string") return { status: 400, body: { error: "invalid_request" } };
+    const permission = removalPermission(kv, tenant, owner, body.id, body.approval, now);
+    if (!permission.ok) return permission.answer;
+    const fact = readState(kv, tenant).facts.find(one => one.id === body.id);
+    if (!fact) return { status: 404, body: { error: "not_found" } };
+    if ((permission.stored.record.request.detail as RemovalDetail).text !== fact.text) return { status: 409, body: { error: "fact_changed" } };
+    const result = applyWithin(kv, tenant, OPERATIONS["POST /memory/forget"]!, { id: body.id, text: undefined, source: undefined, nowMs: now }, actorOr(body.actor, SYSTEM));
+    if (result.status === 200) kv.put(removalKey(tenant, body.approval), {
+      ...permission.stored, record: { ...permission.stored.record, request: { ...permission.stored.record.request,
+        detail: { ...(permission.stored.record.request.detail as RemovalDetail), text: "" } } }, consumedAt: now,
+    });
+    return result;
+  });
+  return json(answer.body, answer.status);
 }
 
 /// One change, start to end: the state read, one rule applied, and the new state and its audit entry written, in one
@@ -181,6 +229,7 @@ function applyWithin(kv: SyncKvStorage, tenant: string, operation: Operation, in
   const fact = "fact" in result ? result.fact : null;
   if (result.state !== before) {
     kv.put(key(tenant), result.state);
+    if (operation.action === "memory.forgotten") forgetRemovalWords(kv, tenant, input.id);
     // A proposal that waits for the owner says so, so the log shows what is waiting on whom.
     const outcome: AuditOutcome = operation.action === "memory.proposed" && fact?.status === "waiting" ? "awaiting_owner" : "ok";
     auditPutSync(kv, tenant, actor ? { actor, action: operation.action, subject: { factId: fact?.id ?? input.id }, outcome } : null,
@@ -204,4 +253,5 @@ export function rememberWithin(kv: SyncKvStorage, tenant: string, text: unknown,
 /// Part of the TenantObject's tenant wipe: the shop's state, the fingerprints in it included.
 export async function wipeMemoryTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   await storage.delete(key(tenant));
+  for await (const page of keyPages(storage, `memory-removal:${encodeURIComponent(tenant)}:`)) await storage.delete(page);
 }

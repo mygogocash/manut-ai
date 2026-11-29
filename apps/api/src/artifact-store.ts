@@ -27,8 +27,11 @@ import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { sortableId } from "./pilot-store";
+import { keyPages, sortableId } from "./pilot-store";
 import { base64url } from "./relay";
+import { decideRemoval, openRemoval, removalKey, removalPermission, type RemovalDetail } from "./artifact-removal";
+import { OWNER_SESSION } from "./people";
+import { shopSessionWorks } from "./people-store";
 
 /// The most text one page holds, in UTF-8 bytes: 128 KiB, a long page with a few small inline images. The desktop sends a
 /// body of at most 256 KiB (its shell's request command, src-tauri/src/api_link.rs), and JSON escaping can double a page made
@@ -244,7 +247,37 @@ export async function artifactTenantRoute(storage: DurableObjectStorage, request
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
   const actor = actorOr(body.actor, SYSTEM);
   if (route === "POST /artifacts/publish") return publish(storage, body.tenant, body, actor, selfId);
-  if (route === "POST /artifacts/remove") return remove(storage, body.tenant, body.id, actor);
+  if (["POST /artifacts/removal", "POST /artifacts/removal/decision", "POST /artifacts/remove"].includes(route)) {
+    if (typeof body.owner !== "string") return json({ error: "invalid_request" }, 400);
+    // Authority is rechecked in the same transaction as the approval or deletion, so unlinking cannot race ingress.
+    const tenant = body.tenant;
+    const owner = body.owner;
+    const answer = storage.transactionSync(() => {
+      const kv = storage.kv;
+      if (owner !== OWNER_SESSION && (typeof body.ownerSessionHash !== "string" ||
+          !shopSessionWorks(kv, tenant, body.ownerSessionHash, Date.now()))) {
+        return { status: 403, body: { error: "approval_owner_mismatch" } };
+      }
+      if (route === "POST /artifacts/removal/decision") {
+        if (typeof body.approval !== "string" || typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision)) {
+          return { status: 400, body: { error: "invalid_request" } };
+        }
+        return decideRemoval(kv, tenant, owner, body.approval, body.seenRevision as number, body.approve, Date.now());
+      }
+      if (typeof body.id !== "string" || body.id.length === 0 || body.id.length > 64) return { status: 400, body: { error: "invalid_request" } };
+      if (route === "POST /artifacts/removal") {
+        if (typeof body.title !== "string" || typeof body.shopName !== "string") return { status: 400, body: { error: "invalid_request" } };
+        const current = kv.get<StoredArtifact>(keys.record(tenant, body.id));
+        if (!current) return { status: 404, body: { error: "not_found" } };
+        if (current.title !== body.title) return { status: 409, body: { error: "artifact_changed" } };
+        return openRemoval(kv, owner, { action: "artifact.remove", tenant, shopName: body.shopName,
+          artifactId: body.id, title: current.title }, Date.now());
+      }
+      if (typeof body.approval !== "string") return { status: 400, body: { error: "invalid_request" } };
+      return remove(kv, tenant, body.id, owner, body.approval, actor);
+    });
+    return json(answer.body, answer.status);
+  }
   return json({ error: "not_found" }, 404);
 }
 
@@ -285,21 +318,22 @@ async function publish(storage: DurableObjectStorage, tenant: string, body: Reco
   return json(answer.body, answer.status);
 }
 
-/// Removes link `id` at once: its record, its text and its way in, in one write, so the link answers 404 from then on.
-function remove(storage: DurableObjectStorage, tenant: string, id: unknown, actor: AuditActor | undefined): Response {
-  if (typeof id !== "string" || id.length === 0 || id.length > 64) return json({ error: "not_found" }, 404);
-  const answer = storage.transactionSync(() => {
-    const kv = storage.kv;
-    const record = kv.get<StoredArtifact>(keys.record(tenant, id));
-    if (!record) return { status: 404, body: { error: "not_found" } as unknown };
-    kv.delete(keys.record(tenant, id));
-    kv.delete(keys.text(tenant, id));
-    kv.delete(keys.link(record.linkHash));
-    auditPutSync(kv, tenant, actor ? { actor, action: "artifact.removed", subject: { artifactId: id }, outcome: "ok" } : null,
-      "artifact.removed");
-    return { status: 200, body: { id } as unknown };
-  });
-  return json(answer.body, answer.status);
+/// Consumes a matching yes with the record, text, link lookup and audit entry, inside the caller's transaction.
+function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, approval: string,
+  actor: AuditActor | undefined): { status: number; body: unknown } {
+  const now = Date.now();
+  const permission = removalPermission(kv, tenant, owner, id, approval, now);
+  if (!permission.ok) return permission.answer;
+  const record = kv.get<StoredArtifact>(keys.record(tenant, id));
+  if (!record) return { status: 404, body: { error: "not_found" } as unknown };
+  if ((permission.stored.record.request.detail as RemovalDetail).title !== record.title) return { status: 409, body: { error: "artifact_changed" } };
+  kv.put(removalKey(tenant, approval), { ...permission.stored, consumedAt: now });
+  kv.delete(keys.record(tenant, id));
+  kv.delete(keys.text(tenant, id));
+  kv.delete(keys.link(record.linkHash));
+  auditPutSync(kv, tenant, actor ? { actor, action: "artifact.removed", subject: { artifactId: id }, outcome: "ok" } : null,
+    "artifact.removed");
+  return { status: 200, body: { id } as unknown };
 }
 
 /// The public read's lookup, by the link's secret: the page's kind, title and text, or 404 for a secret that names no link, which
@@ -319,6 +353,7 @@ export async function wipeArtifactsTenant(storage: DurableObjectStorage, tenant:
   const records = await storage.list<StoredArtifact>({ prefix: keys.records(tenant) });
   const doomed: string[] = [];
   for (const [key, record] of records) doomed.push(key, keys.text(tenant, record.id), keys.link(record.linkHash));
+  for await (const page of keyPages(storage, `artifact-removal:${enc(tenant)}:`)) doomed.push(...page);
   // Durable Object storage takes at most 128 keys per delete call.
   for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
 }

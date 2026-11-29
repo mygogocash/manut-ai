@@ -92,10 +92,10 @@ describe("the TenantObject's memory paths", () => {
     expect((await auditOf(tenant)).entries).toEqual([]);
   });
 
-  it("forgets by id with no time at all, since forgetting is not dated", async () => {
+  it("keeps the operator relay without a time, while an owner still needs approval", async () => {
     const tenant = freshTenant("forget-door");
     const fact = await remember(tenant, "to forget");
-    const forgotten = await write(tenant, "/memory/forget", { tenant, id: fact.id });
+    const forgotten = await write(tenant, "/memory/forget", { tenant, id: fact.id, actor: { kind: "operator", email: null } });
     expect([forgotten.status, await forgotten.json()]).toEqual([200, { id: fact.id }]);
   });
 
@@ -128,7 +128,7 @@ describe("memory in the tenant's export", () => {
       source: { kind: "customer", chat: "line:Ucustomer0002" } });
     expect(waiting.status).toBe(200);
     const gone = await remember(tenant, "gone");
-    expect((await write(tenant, "/memory/forget", { tenant, id: gone.id })).status).toBe(200);
+    expect((await write(tenant, "/memory/forget", { tenant, id: gone.id, actor: { kind: "operator", email: null } })).status).toBe(200);
 
     const response = await tenantExport(bindings, tenant);
     expect(response.status).toBe(200);
@@ -151,7 +151,7 @@ describe("memory when the shop is deleted", () => {
     const tenant = freshTenant("deleted");
     await remember(tenant, "kept");
     const gone = await remember(tenant, "gone");
-    expect((await write(tenant, "/memory/forget", { tenant, id: gone.id })).status).toBe(200);
+    expect((await write(tenant, "/memory/forget", { tenant, id: gone.id, actor: { kind: "operator", email: null } })).status).toBe(200);
     expect(await stored(tenant)).toHaveLength(1);
 
     expect((await tenantDelete(bindings, tenant)).status).toBe(200);

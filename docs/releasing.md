@@ -71,7 +71,7 @@ them and that `latest.json` names `linux-x86_64` and `windows-x86_64`.
 `.github/workflows/nightly-desktop.yml` builds `pilot/week-1` every night it changed since the last nightly (its first
 job compares the branch with the commit named in the feed release's body). It builds Apple silicon, Intel, Linux and
 Windows, one after another, into a published prerelease `nightly-<date>`, with the version `<next patch>-nightly.<date>`
-(so a stable Mac is offered it). Only when all four built does a last job copy that release's `latest.json` into
+(so each nightly is newer than the stable version it follows). Only when all four built does a last job copy that release's `latest.json` into
 `nightly.json` (checked by `.github/scripts/nightly.mjs`), upload it to the fixed prerelease tagged `nightly`, and write
 the commit into that release's body.
 
@@ -83,15 +83,25 @@ updater`) and the nightly feed as its updater config, so it trusts only nightly 
 With no such variable the run stops before building and says why, and the feed job refuses a night whose signatures name
 another key. Nothing else is signed: no Apple secret is read, the Mac app is ad hoc, the Windows installer is unsigned.
 
-- **Choosing it.** Settings > General > Updates > Channel, Stable or Nightly, kept on this Mac. Stable reads the endpoint in
-  `tauri.conf.json`; Nightly reads `https://github.com/mygogocash/manut-ai/releases/download/nightly/nightly.json`
-  through a shell command (`src-tauri/src/update_channel.rs`), because the plugin's page API cannot name an endpoint.
-  The App Store edition has no channel.
+- **The row in each build (item 141c).** Settings > General > Updates offers Stable only in a stable build, with a line
+  directing people to the newest `nightly-<date>` release at
+  [GitHub Releases](https://github.com/mygogocash/manut-ai/releases) to download the nightly build. A nightly build keeps
+  both Stable and Nightly choices, kept on this Mac. A stable build reads a previously kept Nightly as Stable at every
+  check and cannot save a new Nightly choice. The App Store edition has no channel.
+- **Which build it is.** The nightly workflow already sets the Tauri version to `<next patch>-nightly.<date>`. The page's
+  `vite.config.ts` reads that existing `TAURI_CONFIG` version override, falling back to `tauri.conf.json`, and embeds
+  only the boolean `__MANUT_NIGHTLY__`. Tauri CLI 2.12.6 [sets the override before the build hook](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.12.6/crates/tauri-cli/src/helpers/config.rs#L153-L160).
+  The shell independently reads its compiled `package_info().version.pre`. No new workflow flag or signing setting is
+  needed. The page's `__manutNightly` stand-in works only in dev/tests, never in a packaged build.
+- **Checking.** Stable uses the plugin's own check and the endpoint compiled into the build. Nightly uses
+  `check_update_channel` (`src-tauri/src/update_channel.rs`) to read
+  `https://github.com/mygogocash/manut-ai/releases/download/nightly/nightly.json`, because the plugin's page API cannot
+  name an endpoint. The shell rejects Nightly unless its own version has the `nightly` prerelease marker, before it
+  accesses the updater or makes a request. Thus a stable build never checks the nightly feed, even with an old choice
+  or a direct call from the page.
 - **Moving between channels** means installing the other channel's build once, since item 141: a stable build refuses
   a nightly's files, which its key did not sign, and a nightly build reads only `nightly.json`, whichever choice its
   Settings row shows. Join Nightly from the newest `nightly-<date>` release; leave it by installing the stable release.
-  The row still offers Nightly in a stable build, where it finds an update that fails its check after the download: the
-  row needs to say so, or to go, before a stable release carries it (0.1.1 does not).
 - **When it runs.** A `schedule` trigger runs only from the default branch, so the workflow does nothing nightly until it
   is on `main`. "Run workflow" works from `main` only, since the `nightly` environment lets no other branch reach the
   key, and its `force` box builds an unchanged branch.
@@ -220,7 +230,8 @@ real test.
 - Any other release in this repository must be marked a prerelease, or it becomes `latest` and the updater finds no
   `latest.json` (the check fails quietly and retries). The nightly releases are prereleases for this reason.
 - A nightly build pins the nightly's own key and reads `nightly.json`, from the release tagged `nightly` (above). A
-  stable build on the Nightly channel reads `nightly.json` too, and refuses its files, which the stable key did not sign.
+  stable build offers and checks Stable only, ignoring a previously saved Nightly choice; its shell also refuses a
+  direct request to check Nightly (item 141c).
 - The key cannot be changed after a release ships: installed apps trust only this key (`docs/decisions.md`, 25 Nov).
 
 A local `pnpm tauri build` now makes the updater's files too and so needs `TAURI_SIGNING_PRIVATE_KEY`; for a local build

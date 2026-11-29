@@ -265,6 +265,9 @@ Item 154 ports Paradev's `packages/macos-process-metrics/src/addon.cc` (at `e21a
 
 ### Paradev (paradevai/paradev)
 
+Item 167c lifts `commandPalette/core/rankCommands.ts` and its tests at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`
+into `src/palette/rankCommands.ts` and `rankCommands.test.ts`, adapting translated titles and Vitest. See `CREDITS.md`.
+
 ```
 MIT License
 

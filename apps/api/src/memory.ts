@@ -12,7 +12,9 @@ import { emptyState, usable, type Fact, type FactSource, type Refusal } from "@m
 import type { AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { sha256Hex } from "./auth";
+import { maskSecrets } from "@manut/mask-secrets";
 import { operatorIdentity } from "./pilot";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
@@ -30,6 +32,12 @@ const CHANGES: Readonly<Record<string, Change>> = {
   confirm: { path: "/memory/confirm", keys: ["id"] },
   correct: { path: "/memory/correct", keys: ["id", "text"] },
   forget: { path: "/memory/forget", keys: ["id"] },
+};
+// The console keeps its separate, existing operator relay. These shapes apply only to an owner's session.
+const OWNER_REMOVALS: Readonly<Record<string, Change>> = {
+  removal: { path: "/memory/removal", keys: ["id", "text"] },
+  "removal/decision": { path: "/memory/removal/decision", keys: ["approval", "seenRevision", "approve"] },
+  forget: { path: "/memory/forget", keys: ["id", "approval"] },
 };
 
 /// The change at `path`, or null. Only a path the table names as its own: never a name every object inherits.
@@ -68,7 +76,8 @@ export async function memoryRoute(
 ): Promise<Response | null> {
   if (url.pathname === "/v1/memory") return sessionRoute(request, url, env, null);
   if (url.pathname.startsWith("/v1/memory/")) {
-    const change = changeAt(url.pathname.slice("/v1/memory/".length));
+    const path = url.pathname.slice("/v1/memory/".length);
+    const change = Object.hasOwn(OWNER_REMOVALS, path) ? OWNER_REMOVALS[path] : changeAt(path);
     return change ? sessionRoute(request, url, env, change) : null;
   }
   if (url.pathname !== "/v1/admin/memory" && !url.pathname.startsWith("/v1/admin/memory/")) return null;
@@ -131,12 +140,32 @@ async function sessionRoute(request: Request, url: URL, env: PeopleEnv, change: 
     if (!isRecord(parsed.value) || !hasExactly(parsed.value, change.keys)) return json({ error: "invalid_request" }, 400);
     body = parsed.value;
   }
+  const removal = change && Object.values(OWNER_REMOVALS).includes(change);
+  const opening = change?.path === "/memory/removal";
+  const deciding = change?.path === "/memory/removal/decision";
+  const bounded = (v: unknown): v is string => typeof v === "string" && /^[a-zA-Z0-9._-]{1,64}$/.test(v);
+  if (removal && ((!deciding && !bounded(body!.id)) || (!opening && !bounded(body!.approval)) ||
+      (opening && (typeof body!.text !== "string" || body!.text.length === 0 || body!.text.length > 560)) ||
+      (deciding && (typeof body!.approve !== "boolean" || !Number.isSafeInteger(body!.seenRevision) || Number(body!.seenRevision) < 1)))) {
+    return json({ error: "invalid_request" }, 400);
+  }
   try {
-    if (!(await readShop(env, caller.shop))) return json({ error: "not_found" }, 404);
+    const shop = await readShop(env, caller.shop);
+    if (!shop) return json({ error: "not_found" }, 404);
+    if (opening) body = { ...body, shopName: maskSecrets(shop.name) };
   } catch {
     return json({ error: "memory_unavailable" }, 503);
   }
   if (!change || !body) return readMemory(env, caller.shop);
+  if (removal) {
+    const response = await memoryWrite(env, caller.shop, change.path, { ...body, owner: caller.accountId ?? OWNER_SESSION,
+      ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}), actor: ownerActor(caller) }).catch(() => null);
+    if (!response || ![200, 400, 403, 404, 409, 410].includes(response.status)) {
+      await response?.body?.cancel();
+      return json({ error: "memory_unavailable" }, 503);
+    }
+    return json(await response.json(), response.status);
+  }
   return writeMemory(env, caller.shop, change, body, ownerActor(caller));
 }
 

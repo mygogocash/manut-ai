@@ -7,7 +7,7 @@ import { sha256Hex } from "../src/auth";
 import type { Env } from "../src/index";
 import { cancelAttempt, startAttempt, workerPort, type JobFlags, type WorkerPort } from "../src/job-flow";
 import type { TaskEventJSON } from "../src/task-object";
-import { tenantCall } from "../src/tenant-data";
+import { tenantCall, tenantDelete } from "../src/tenant-data";
 
 // The sign-in step (docs/browser-control.md): a worker's attempt asks for a sign-in by its id, the vault issues a
 // one-time grant bound to that attempt, one outpost and the sign-in for 60 seconds, and only that outpost can redeem
@@ -449,8 +449,7 @@ describe("the sign-in step", () => {
     const mac = await outpost(s.tenant);
     const waiting = await grantOf(await attempt(s, "nam"), signInId, mac.id);
     expect((await vaultKeys(s.tenant)).some((key) => key.startsWith("signin-grant:"))).toBe(true);
-    const deleted = await sourceWorker.fetch(`${API}/v1/tenant/data`, { method: "DELETE",
-      headers: await tenantSession(s.tenant) });
+    const deleted = await tenantDelete(bindings, s.tenant);
     expect(deleted.status).toBe(200);
     expect((await vaultKeys(s.tenant)).filter((key) => /^(signin|outpost|signin-grant):/.test(key))).toEqual([]);
     await refusal(await mac.redeem(waiting), 401, "unauthorized");

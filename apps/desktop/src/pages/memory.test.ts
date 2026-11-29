@@ -296,7 +296,12 @@ describe("an action the owner takes, applied to the list the page shows", () => 
         memoryRemember: (shop, text) => rt.request("memory.remember", { shop, text }),
         memoryConfirm: (shop, fact) => rt.request("memory.confirm", { shop, fact }),
         memoryCorrect: (shop, fact, text) => rt.request("memory.correct", { shop, fact, text }),
-        memoryForget: (shop, fact) => rt.request("memory.forget", { shop, fact }),
+        memoryForget: async (shop, fact) => {
+          const text = (await rt.request("memory.list", {})).facts.find(one => one.id === fact)?.text ?? "";
+          const approval = await rt.request("memory.removal", { shop, fact, text });
+          await rt.request("memory.removalDecision", { shop, approval, approve: true });
+          return rt.request("memory.forget", { shop, fact, approval: approval.id });
+        },
       },
       listed.shop,
     );
@@ -408,8 +413,8 @@ describe("the calls the page makes name the shop its list was read for", () => {
     await calls.memoryRemember("We ship on weekdays");
     await calls.memoryConfirm("f5");
     await calls.memoryCorrect("f1", "New words");
-    await calls.memoryForget("f1");
-    expect(sent).toEqual([["remember", "pilot:shop-a", "We ship on weekdays"], ["confirm", "pilot:shop-a", "f5"], ["correct", "pilot:shop-a", "f1", "New words"], ["forget", "pilot:shop-a", "f1"]]);
+    await calls.memoryForget("f1", "exact-approval");
+    expect(sent).toEqual([["remember", "pilot:shop-a", "We ship on weekdays"], ["confirm", "pilot:shop-a", "f5"], ["correct", "pilot:shop-a", "f1", "New words"], ["forget", "pilot:shop-a", "f1", "exact-approval"]]);
   });
 
   it("names no shop for a person who is in none", async () => {
@@ -424,7 +429,7 @@ describe("the calls the page makes name the shop its list was read for", () => {
       null,
     );
     await calls.memoryForget("f1");
-    expect(sent).toEqual([[null, "f1"]]);
+    expect(sent).toEqual([[null, "f1", undefined]]);
   });
 });
 

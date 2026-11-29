@@ -9,7 +9,7 @@ import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
 import { ProviderError, standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import { readShop } from "../src/people";
-import { tenantCall } from "../src/tenant-data";
+import { tenantCall, tenantDelete } from "../src/tenant-data";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
 import {
   admin,
@@ -421,10 +421,9 @@ describe("R4: chats leave with the shop", () => {
     expect(operators.body.chat).toEqual(exported.chat);
   });
 
-  it("is wiped by a person's DELETE /v1/tenant/data of the shop's own tenant", async () => {
+  it("is wiped by the trusted shop deletion primitive", async () => {
     const { shop } = await shopWithChats();
-    const own = await tenantSession(shop.tenant);
-    expect((await send(own, "DELETE", "/v1/tenant/data")).status).toBe(200);
+    expect((await tenantDelete(bindings, shop.tenant)).status).toBe(200);
     expect(await chatKeys(shop.tenant)).toEqual([]);
   });
 

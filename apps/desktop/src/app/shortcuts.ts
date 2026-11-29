@@ -49,6 +49,7 @@ import { menuLaneIds } from "../sidebar/laneGroups";
 import { menuLanesNow } from "../sidebar/MenuLanes";
 import { isLaneChat } from "../code/laneStore";
 import { setPaneView, togglePane } from "../code/paneState";
+import { cancelLaneSwitcher, laneSwitcherNow, onLaneSwitcherKey, onLaneSwitcherRelease, openLaneSwitcher } from "../code/switcherState";
 
 export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -58,7 +59,7 @@ export function shortcutFor(
   e: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean; keyCode?: number },
   mac: boolean,
   keys: Keys = currentKeys(mac),
-): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" } | null {
+): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "lane-switcher" } | null {
   if (composing(e)) return null;
   const hit = (a: KeyAction) => keys[a].some((c) => matches(c, e));
   // the bottom terminal panel first: its key is taken before a terminal sees it (onTerminalKey)
@@ -85,6 +86,7 @@ export function shortcutFor(
   // New defaults follow all older actions, so keys a person already gave another action stay theirs.
   if (hit("nav-back")) return { kind: "navigation", step: -1 };
   if (hit("nav-forward")) return { kind: "navigation", step: 1 };
+  if (keys["lane-switcher"].some((c) => matches(c, e) || (!c.shift && matches({ ...c, shift: true }, e)))) return { kind: "lane-switcher" };
   if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return { kind: "stop" };
   return null;
 }
@@ -138,6 +140,7 @@ function stepTerminal(step: 1 | -1) {
 // Ctrl+` is taken on the way down, before a focused terminal (xterm stops the keys it handles) can claim it. The
 // panel lives under the chat column, which a maximised side panel hides: showing it restores the side panel first
 export function onTerminalKey(e: KeyboardEvent): void {
+  if (laneSwitcherNow()) return;
   // While the first-run setup fills the window, every key is the setup's: a shortcut would open a page, a chat or
   // the terminal behind it, where the person cannot see what changed. While Settings waits for an action's new keys, they
   // are the keys being set, not a shortcut.
@@ -162,15 +165,17 @@ export function onTerminalKey(e: KeyboardEvent): void {
 
 /** Every other shortcut, as its key goes up through the page (exported so a test can press one). */
 export function onShortcutKey(e: KeyboardEvent): void {
+  if (laneSwitcherNow()) return;
   if (isFirstRunOpen(getStore().getState().ui) || keysRecording()) return;
   const hit = shortcutFor(e, isMac());
   if (!hit || hit.kind === "terminal") return;
+  if (hit.kind === "lane-switcher" && (e.defaultPrevented || e.repeat || keepsPaneKeys(e.target) || inTerminal(e.target) || (e.target as Element | null)?.closest?.(".tfind"))) return;
   if (hit.kind === "navigation") {
     // A field may indent with these keys, and a terminal steps panes. The code pane owns its keys too, as it owns find.
     // Respect a key already handled below this window listener, even outside one of these places.
     if (e.defaultPrevented || (e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role=textbox], .xterm, .tfind, [data-own-find], [role=dialog], [role=menu], [role=listbox]')) return;
   }
-  if (!SESSIONS_ENTRY && (hit.kind === "new-session" || hit.kind === "session" || hit.kind === "lane")) return;
+  if (!SESSIONS_ENTRY && (hit.kind === "new-session" || hit.kind === "session" || hit.kind === "lane" || hit.kind === "lane-switcher")) return;
   // In a terminal session, Ctrl+<key> belongs to the program (Ctrl+K kills a line); ⌘ on macOS stays ours.
   if (!isMac() && inTerminal(e.target)) return;
   // ⌘K in a macOS terminal clears it (engine-input.ts); the terminal keeps the key
@@ -203,6 +208,11 @@ export function onShortcutKey(e: KeyboardEvent): void {
       return;
     }
     if (openChatFind(e.target)) e.preventDefault();
+    return;
+  }
+  if (hit.kind === "lane-switcher") {
+    const c = currentKeys(isMac())["lane-switcher"].find((c) => matches(c, e) || (!c.shift && matches({ ...c, shift: true }, e)));
+    if (c && openLaneSwitcher(c, e.shiftKey && !c.shift)) e.preventDefault();
     return;
   }
   const store = getStore();
@@ -281,9 +291,16 @@ export function useShortcuts(): void {
   useEffect(() => {
     // Close Window (⌘W) from the menu bar: a split pane with the keyboard closes before the window does
     listenMenuClose();
+    window.addEventListener("keydown", onLaneSwitcherKey, true);
+    window.addEventListener("keyup", onLaneSwitcherRelease, true);
+    window.addEventListener("blur", cancelLaneSwitcher);
     window.addEventListener("keydown", onTerminalKey, true);
     window.addEventListener("keydown", onShortcutKey);
     return () => {
+      cancelLaneSwitcher();
+      window.removeEventListener("keydown", onLaneSwitcherKey, true);
+      window.removeEventListener("keyup", onLaneSwitcherRelease, true);
+      window.removeEventListener("blur", cancelLaneSwitcher);
       window.removeEventListener("keydown", onTerminalKey, true);
       window.removeEventListener("keydown", onShortcutKey);
     };

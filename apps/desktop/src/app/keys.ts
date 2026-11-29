@@ -14,10 +14,10 @@
 // Pure but for the small store at the end, so a test reads every rule without a DOM.
 import { changes } from "../lib/changes";
 
-export type KeyAction = "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "nav-back" | "nav-forward" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "terminal-split-right" | "terminal-split-down";
+export type KeyAction = "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "lane-switcher" | "nav-back" | "nav-forward" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "terminal-split-right" | "terminal-split-down";
 
 /** In the order Settings lists them. */
-export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "nav-back", "nav-forward", "sidebar", "graph", "terminal", "pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down"];
+export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "lane-switcher", "nav-back", "nav-forward", "sidebar", "graph", "terminal", "pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down"];
 
 export interface Chord {
   readonly meta: boolean;
@@ -92,6 +92,9 @@ export function defaultKeys(mac: boolean): Keys {
     // These keep the panel's existing defaults, now settable separately from session splits.
     "terminal-split-right": [chord("KeyD", mac ? { meta: true } : { ctrl: true, shift: true })],
     "terminal-split-down": [chord("KeyD", mac ? { meta: true, shift: true } : { alt: true, shift: true })],
+    // The first release is Mac only. Other systems wait for a safe chord in their pass: Meta+L can lock Windows,
+    // Ctrl+Alt conflicts with AltGr and desktop locks, and required Shift prevents Shift-for-back cycling.
+    "lane-switcher": mac ? [chord("KeyL", { meta: true, alt: true })] : [],
     // History through pages and lanes, as Paradev's NAVIGATE_BACK and NAVIGATE_FORWARD. A terminal keeps its pane keys.
     "nav-back": [chord("BracketLeft", m)],
     "nav-forward": [chord("BracketRight", m)],
