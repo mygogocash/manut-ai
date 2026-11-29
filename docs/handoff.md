@@ -424,6 +424,11 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    Antigravity upgrade; merging to main stays the owner's, best once 170 and 172 land. Row 175 (removals outside
    approval-core, from 172's survey) added. Building on Codex: 167c, 155, 141c and 175; the canvas boards for the merged 167
    rows on a Sonnet helper.
+   TRAIN 4 merged at 07:24 on 29 Nov: 172 (a conversation's removal takes an approval naming it), 167h (Viewed marks and
+   more in the pane's review), 161 (several issues into lanes at once) and 170 (pi and OmO start nowhere). With 169, 171
+   and 173 already in, every fix of the seventh security read is now on pilot/week-1: the point the lead named for the owner
+   to merge it into main. Waiting for train 5: 141c, 167c, 155 and 175 (whose restored test found tenantDelete never pruned
+   company task lists itself). Building on Codex: 164, 149, 167j and 142.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
