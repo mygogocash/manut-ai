@@ -442,6 +442,9 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    fork. The iOS design pass is in docs/ios-design.md (the owner chooses in 111e). The Claude limit stopped work again
    from about 10:30 to 11:30. Both ChatGPT accounts are still out of credits; new building waits for them (the owner's
    choice), and the lead keeps to reviews, merges and design.
+   The next Codex briefs are written, with the lead's design calls, in /tmp/lead-cc/codex/ on this Mac: 176 (one module for
+   removal approvals), 162 (a board of lanes), 165 (the file editor, CodeMirror 6) and 151 (a pull request's review, read only);
+   start each with start-item.sh and /tmp/lead-cc/codex-run.sh once a ChatGPT account has credits.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
