@@ -466,6 +466,9 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    TRAIN 12 merged at 20:35: 108h (its buttons made 44px after the phone pass caught Update all at 34px), 153a's spike
    note, 163c (the shell's window registry and caller guard) and the lane-scripts test fix (CI 46265998288). Next: 163d
    and the rest of 108 (108f's web terminal needs the owner's yes to `@xterm/xterm` in apps/web).
+   At 20:30 both ChatGPT accounts were out of Codex credits (adding credits is the owner's call). 163d and 108f stopped
+   part way, saved as WIP commits, and are being finished by two Sonnet helpers, as the owner chose for this case on
+   29 Nov; new items wait for credits.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
