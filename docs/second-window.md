@@ -184,6 +184,34 @@ not a second live queue. Existing owner domain checks and the sole approval sett
 required after draining. Native window creation, navigation/capability parity and real WebKit checks
 remain later items.
 
+### Page start-up and the lane view implemented in 163d
+
+`src/main.tsx` only calls `windows/bootstrap.ts`. The bootstrap asks the shell `windows_bootstrap`, with no argument, and loads
+an entry only after the answer: `windows/main.tsx` (`startMain`, the start-up that used to be the body of `main.tsx`, step for
+step and once per page load) for main, `windows/secondary.ts` for a secondary. Before the answer no module that builds the
+store, the sessions, a runtime or a service has been evaluated. A page the shell does not name as exactly one of the two roles
+starts nothing: a failed or refused call, an unknown role, a label that is not the role, a window that is not `ready`, main
+with a target, a secondary without one. It leaves a blank window and one console line that carries none of the rejection's
+text; it never falls back to main. A page with no shell (the web build, Practice, the browser stand-in the tests drive) is
+main. A hash or query string is never read. A shell stand-in in a test must therefore answer `windows_bootstrap`; the ten
+Playwright stubs of the shell do, with main's registration.
+
+A secondary's graph is `secondary.ts`, `viewClient.ts`, `bridge.ts`, `protocol.ts` and `types.ts`, and `secondary.test.ts` fails
+on any other module in it. The view client listens for hints before its first read, reads on each hint, on focus, on coming
+back online and every second, takes only full shell snapshots, and sends only 163b intents. Main binds one lane with
+`windows/owner.ts` (`bindOwnerLane`, which 163f will call with the registration of the window it makes; nothing calls it yet
+and no window is made). `laneOwner.ts` publishes that lane through `windows_publish`, at most every 100 ms for a changing lane,
+and takes the secondary's request from `windows_drain` before it publishes newer words, so a request is judged against what
+the person saw. It carries out `draft`, `send` and `interrupt` through the existing paths with the lane's id (the draft
+store by chat key, `sessions.send`, the lane's chat route) and refuses every other action with no effect until its own item.
+The scope (runtime and shop) is read again right before each effect. An outcome it cannot know is completed once as `unknown`
+and held, never run again. No ask is answered from a secondary yet: an ask is text in the view, in the words its card uses, with
+no buttons (163e).
+
+`laneProjection.ts` builds the view: the newest unbroken run of rows that fits one snapshot, text only, with another shop's asks,
+raw tool data, choices and every row kind with no words left out. An ask over its cap refuses the whole view and is never cut.
+Reloading main, losing a publish's answer after the shell took it, and a changed epoch are 163m's.
+
 ### Terminal display transfer needs proof first
 
 Main keeps the live PTY Channel, terminal identity, canonical parser/xterm state, history and activity

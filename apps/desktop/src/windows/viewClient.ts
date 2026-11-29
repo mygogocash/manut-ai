@@ -65,9 +65,11 @@ export function createViewClient(assigned: Generation, bridge: WindowBridge) {
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     connect(): Promise<void> {
       return connected ??= (async () => {
-        // Install first, then read. A hint during that read schedules another authoritative read.
-        off = await bridge.listen(wake);
-        if (stopped) { off(); return; }
+        // Install first, then read. A hint during that read schedules another authoritative read. A listener that could not be
+        // installed costs only time: focus, reconnect and the timer below read all the same.
+        const unlisten = await bridge.listen(wake).catch(() => () => {});
+        if (stopped) { unlisten(); return; }
+        off = unlisten;
         if (typeof window !== "undefined") { window.addEventListener("focus", wake); window.addEventListener("online", wake); }
         timer = setInterval(wake, 1000);
         await resync();

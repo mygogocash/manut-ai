@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { decodeReceipt, decodeSnapshot, PROTOCOL_VERSION, type Generation, type Intent, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity, type Target } from "./protocol";
+import { decodeTarget, isRefusal, PROTOCOL_VERSION, type Generation, type Intent, type Receipt, type Result, type Snapshot, type SnapshotIdentity, type Target } from "./protocol";
 
+// What `windows_bootstrap` says of the calling window (src-tauri/src/windows.rs `Registration`). Nothing in it comes from
+// the page: the shell reads the caller from the webview that made the call.
 export interface Registration {
   readonly label: "main" | "secondary";
   readonly role: "main" | "secondary";
@@ -11,6 +13,7 @@ export interface Registration {
   readonly scopeGeneration: number;
   readonly displayGeneration: number;
 }
+// What main's `windows_drain` hands over: the shell stamped the sender and the target, and the receipt says it started.
 export interface Delivery {
   readonly sender: "secondary";
   readonly target: Target;
@@ -30,26 +33,42 @@ export interface WindowBridge {
   hint(label: "main" | "secondary"): Promise<void>;
 }
 
+/** The generations a secondary's reads and intents must carry, from the registration the shell gave it. */
 export function assignment(r: Registration): Generation {
   if (!r.target) throw new Error("window_target_required");
   return { version: PROTOCOL_VERSION, ownerEpoch: r.ownerEpoch, scopeGeneration: r.scopeGeneration, displayGeneration: r.displayGeneration, target: r.target };
 }
 
-// Use a protocol decoder to check shell registration fields without importing an application module.
+const generation = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 1;
+
+/** Checks what the shell answered before anything acts on it. Anything that is not a ready registration of exactly one of the
+ *  two roles, with a target for a secondary and none for main, is an error, so a page that was told nothing starts nothing. */
 export function registration(input: unknown): Registration {
-  const r = input as Registration | null;
-  if (!r || r.lifecycle !== "ready" || r.label !== r.role || !["main", "secondary"].includes(r.role) || (r.role === "main" ? r.target !== null : !r.target)) throw new Error("window_registration_invalid");
-  const checked = decodeSnapshot({ kind: "snapshot", identity: { version: PROTOCOL_VERSION, ownerEpoch: r.ownerEpoch, scopeGeneration: r.scopeGeneration, displayGeneration: r.displayGeneration, target: r.target ?? { kind: "lane", laneId: "main" }, sequence: 1 }, view: r.target && r.target.kind !== "lane" ? { kind: "terminal", offset: 0, totalBytes: 0, data: "", columns: 1, rows: 1 } : { kind: "lane", title: "", draft: "", offset: 0, hasMore: false, items: [] } });
-  if (!checked.ok) throw new Error("window_registration_invalid");
-  return Object.freeze({ label: r.label, role: r.role, lifecycle: "ready", target: r.target ? checked.value.identity.target : null, ownerEpoch: r.ownerEpoch, scopeGeneration: r.scopeGeneration, displayGeneration: r.displayGeneration });
+  const bad = () => new Error("window_registration_invalid");
+  if (!input || typeof input !== "object") throw bad();
+  const r = input as Record<string, unknown>;
+  const role = r.role;
+  if ((role !== "main" && role !== "secondary") || r.label !== role || r.lifecycle !== "ready") throw bad();
+  if (!generation(r.ownerEpoch) || !generation(r.scopeGeneration) || !generation(r.displayGeneration)) throw bad();
+  let target: Target | null = null;
+  if (role === "main") {
+    if (r.target !== null) throw bad();
+  } else {
+    // the shell answers an object; the decoder would also read a string of JSON, which no shell sends
+    if (!r.target || typeof r.target !== "object") throw bad();
+    const decoded = decodeTarget(r.target);
+    if (!decoded.ok) throw bad();
+    target = decoded.value;
+  }
+  return Object.freeze({ label: role, role, target, lifecycle: "ready", ownerEpoch: r.ownerEpoch, scopeGeneration: r.scopeGeneration, displayGeneration: r.displayGeneration });
 }
 
-// Rejection text can contain runtime details. Only a closed protocol reason crosses into the view.
+// A rejection's text can carry runtime details. Only one closed protocol reason crosses into a view; any other is "not_available".
 async function command<T>(name: string, args?: Record<string, unknown>): Promise<Result<T>> {
-  try { return { ok: true, value: await invoke<T>(name, args) }; }
-  catch (error) {
-    const probe = decodeReceipt({ kind: "receipt", operationId: 1, identity: { version: PROTOCOL_VERSION, ownerEpoch: 1, scopeGeneration: 1, target: { kind: "lane", laneId: "error" }, displayGeneration: 1, sequence: 1 }, state: "refused", reason: error });
-    return { ok: false, reason: probe.ok ? probe.value.reason as Refusal : "not_available" };
+  try {
+    return { ok: true, value: await invoke<T>(name, args) };
+  } catch (error) {
+    return { ok: false, reason: isRefusal(error) ? error : "not_available" };
   }
 }
 
@@ -63,6 +82,14 @@ export const shellBridge: WindowBridge = {
   complete: (input) => command("windows_complete", { input }),
   forget: (seen, through) => command("windows_forget", { seen, through }),
   listen: (wake) => listen("windows-changed", () => wake()),
-  // Hints contain no data or authority. Polling and focus resync recover even if one is lost.
-  hint: async (label) => { try { await emitTo(label, "windows-changed"); } catch { /* Polling recovers a lost hint. */ } },
+  // A hint carries no data and no authority: an event does not say who sent it (docs/second-window.md). The windows read
+  // their state through the commands above on a hint, on focus and on a slow timer, so a hint that is lost or that reaches
+  // the wrong window costs only time.
+  hint: async (label) => {
+    try {
+      await emitTo(label, "windows-changed");
+    } catch {
+      // the timer recovers a hint that did not go
+    }
+  },
 };

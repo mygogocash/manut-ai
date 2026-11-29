@@ -16,10 +16,11 @@ import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { LoadFailed } from "../pages/MenuPage";
 import { maskSecrets } from "../lib/secrets";
 
-
 let started = false;
 
-/** Main alone runs the existing startup, once per page load. */
+/** The owner window's start-up, which used to be the body of `src/main.tsx`: the same steps in the same order. Only a window the shell
+ *  has named main reaches it (`bootstrap.ts`), and it does nothing the second time it is asked, so the reset below, which stops what an
+ *  earlier load of the page left running, and every service run once for the page. */
 export function startMain(): void {
   if (started) return;
   started = true;
