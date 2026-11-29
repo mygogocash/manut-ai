@@ -202,6 +202,8 @@ function buildRequest(
     ...(body.turnId != null ? { turnId: body.turnId } : {}),
     ...(body.attemptId != null ? { attemptId: body.attemptId } : {}),
     ...(body.expiresAt !== undefined ? { expiresAt: body.expiresAt } : {}),
-    ...(body.detail !== undefined ? { detail: body.detail } : {}),
+    // A `null` detail is no detail, as a `null` stamp is no stamp and as `decodeRequest` reads it.
+    // Keeping it would store a request that comes back from the wire without it.
+    ...(body.detail != null ? { detail: body.detail } : {}),
   };
 }
