@@ -450,6 +450,11 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    shared Rust cache had reached 49 GB; deleted on the owner's word). Waiting for train 9: 158, 152, 165 (committed). On
    Sonnet, two at a time (the owner's choice while Codex has no credits): 159 and 156 from Codex's saved work; then 108d
    (saved work) and the 153 design draft.
+   Since then trains 9 and 10, 108d, 153's design and 168 merged. At 18:20 on 29 Nov a new lead session found 108e's Sonnet
+   helper stopped with its desktop screens half written: saved as a WIP commit with pilot/week-1 merged in, and finished by
+   Codex (first account). Also on Codex: 163's design draft (second account). 153a's spike cannot run in Codex's sandbox
+   (LaunchServices refuses to open the scratch app, `kLSNoExecutableErr`, and `ps` is denied), so it runs on one Sonnet
+   helper. Merged: the approval rules' exhaustive check (pull request #70), which also stores a `null` detail as none.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
