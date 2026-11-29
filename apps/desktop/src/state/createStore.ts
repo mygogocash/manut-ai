@@ -73,6 +73,9 @@ import { createNavigation } from "./navigation";
 
 // ---- store ----------------------------------------------------------------------------------
 
+/** What an answer to an ask came to at the runtime: taken, or not, with the runtime's own word for why when it gave one. */
+export type AnswerRun = { readonly ok: true } | { readonly ok: false; readonly code?: string };
+
 export interface Actions {
   init(): Promise<void>;
   /** Revisit a place opened in this run. Only the view moves; no bridge operation or queued message runs. */
@@ -102,8 +105,10 @@ export interface Actions {
   /** Take it out of the queue and put its text back into the composer. */
   queueEdit(id: string, bot?: string): void;
   queueDelete(id: string, bot?: string): void;
-  /** `by`: who decided, when it is not the person at this Mac (a paired phone's device id); kept on the card. */
-  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string): Promise<void>;
+  /** `by`: who decided, when it is not the person at this Mac (a paired phone's device id); kept on the card. It never throws: what
+   *  it came to is what it answers, so the one entry that reports a settlement (chat/cards/respond.ts) can tell a taken answer from a
+   *  refused one and from one whose reply never came. */
+  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string): Promise<AnswerRun>;
   /** A helper passes an ask of their shop on to its owner with a note (`approval.pass_on`); the card shows the note once
    *  the runtime took it. */
   passOnApproval(requestId: string, note: string, bot?: string): Promise<void>;
@@ -1127,15 +1132,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async respondApproval(requestId, choice, bot, by) {
       const b = botArg(bot);
-      if (!b) return;
+      if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
         if (route) await route.approve(requestId, choice);
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
         dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}) });
+        return { ok: true };
       } catch (e) {
         fail(e);
+        // the runtime's own word for a refusal (`already_decided`, `not_found`, `unknown` for a reply that never came), when it gave one
+        const code = (e as { code?: unknown } | null)?.code;
+        return typeof code === "string" ? { ok: false, code } : { ok: false };
       }
     },
     async passOnApproval(requestId, note, bot) {

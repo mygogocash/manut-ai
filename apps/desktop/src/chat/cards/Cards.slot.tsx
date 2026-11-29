@@ -16,11 +16,11 @@ import type { SlotProps } from "../../features";
 import type { ApprovalChoice, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
 import { useShowingCache } from "../../runtime/link";
 import { useLanded } from "../parts/arrival";
-import { askOpen, getStore, shopName, useStore, type ApprovalItem, type AskExpiry, type ClarifyItem } from "../../state/store";
+import { askOpen, getStore, shopName, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, type Pick } from "./answers";
 import { clearAskNote, useAskNote } from "./askNote";
 import { choiceIndexForKey, parseChoice } from "./choices";
-import { ALLOW_LABEL, passOn, respond, settleApproval } from "./respond";
+import { ALLOW_LABEL, ANSWER_BUTTONS, EXPIRED_LABEL, passOn, respond, settleApproval } from "./respond";
 import { shopAskLines } from "../../lib/shops";
 import { riskOf } from "./risk";
 import { t, type Key } from "../../i18n";
@@ -31,25 +31,12 @@ import { KitSays, kitButtons, kitDoneText, useKitCard } from "../../code/KitCard
 import { addRule, updateKitProjects } from "../../code/project";
 import { computerAsk } from "../../computer/computer";
 import { computerWords } from "./computerCard";
+import { useAskDisplay } from "../../windows/useAskDisplay";
 
 export const slot = "cards";
 
-const EXPIRED_LABEL: Record<AskExpiry, Key> = {
-  timeout: "card.timedOut",
-  resolved: "card.answeredElsewhere",
-  cancelled: "card.notAnswered",
-};
-
-/** Buttons in display order; only those the request offers are shown. Deny comes first so the left-most, first-tabbed
- *  answer is the safe one, and no answer is ever the card's default: Enter on the card does nothing, and a number key
- *  answers only while the card has focus. The design canvas draws Allow once as the card's one black button and the
- *  others quiet (cards.css); that is the look only, the order and the keys are these. `key` is its number while the card
- *  has focus. */
-const BUTTONS: { choice: ApprovalChoice; label: Key; key: string }[] = [
-  { choice: "deny", label: "card.deny", key: "1" },
-  { choice: "once", label: "card.allowOnce", key: "2" },
-  { choice: "session", label: "card.allowSession", key: "3" },
-];
+// The buttons' order and words (ANSWER_BUTTONS) and the words of a card that stopped waiting (EXPIRED_LABEL) are respond.ts's, which
+// the second window's projection reads too, so a lane's card says the same thing in both windows.
 
 /** A command in the card's mono block, whole (item 117). A long one scrolls inside the block, and by keyboard once clicked
  *  into (Home and End move the command, not the chat, whose End jumps to its bottom); it is no stop of Tab, so Deny stays the
@@ -156,6 +143,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // The runtime can show only a kept read of the shop while the API cannot be reached: the ask is there to read, but
   // answering needs the live record, so no answer is offered (the runtime refuses one too).
   const kept = useShowingCache();
+  // A lane shown in a window of its own has its ask cards there: this card keeps what it says and loses its buttons, so an ask
+  // never has two sets (item 163e; the settlement entry refuses a press from here too, respond.ts).
+  const elsewhere = useAskDisplay(bot) === "elsewhere";
   // An ask this version cannot answer (a kind or a state it does not know) offers no answer at all, connected or not:
   // the runtime sends nothing for it, and the card says to update the app.
   const outdated = !!item.outdated;
@@ -191,20 +181,20 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
 
   /** `keep`: Always allow in this project, which allows this one ask once and then keeps the project's rule. */
   const pick = async (choice: ApprovalChoice, keep = false) => {
-    if (busy || kept || outdated) return;
+    if (busy || kept || outdated || elsewhere) return;
     setBusy(choice);
     setErr(null);
     clearAskNote(item.request_id);
     // Home's Approve, and Approve on a notification, settle through this same call (respond.ts), so there is one way an
     // approval is answered.
-    const e = await settleApproval(getStore(), bot, item, choice);
+    const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card" });
     // the rule is kept only once the ask itself was taken: an approval covers this one ask, the rule the next ones
     const rule = keep && !e ? kit?.always : null;
     if (kit && rule) updateKitProjects((p) => addRule(p, kit.root, rule));
     setErr(e);
     setBusy(null);
   };
-  const shown: { choice: ApprovalChoice; label: Key; key: string; keep?: true }[] = kit ? kitButtons(kit, item.choices) : BUTTONS.filter((b) => item.choices.includes(b.choice));
+  const shown: { choice: ApprovalChoice; label: Key; key: string; keep?: true }[] = kit ? kitButtons(kit, item.choices) : ANSWER_BUTTONS.filter((b) => item.choices.includes(b.choice));
   const { only, passed } = shopAskLines(item);
   const owner = item.shop?.owner ?? "";
   const sendNote = async () => {
@@ -217,7 +207,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     if (e === null) setNote(null);
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (elsewhere || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const b = shown.find((x) => x.key === e.key);
     if (!b) return;
     e.preventDefault();
@@ -236,7 +226,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       data-testid="card-approval"
       role="group"
       aria-label={title}
-      aria-keyshortcuts={kept || outdated ? undefined : shown.map((b) => b.key).join(" ")}
+      aria-keyshortcuts={kept || outdated || elsewhere ? undefined : shown.map((b) => b.key).join(" ")}
       onKeyDown={onKey}
     >
       <AskedBy who={item.subagent} />
@@ -335,17 +325,21 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         </form>
       )}
       <div className="card-acts">
-        {shown.map((b) => (
+        {(elsewhere ? [] : shown).map((b) => (
           <button key={b.key} type="button" className={`card-btn soft ${b.keep ? "always" : b.choice}`} data-choice={b.keep ? "always" : b.choice} disabled={!!busy || kept} onClick={() => void pick(b.choice, !!b.keep)}>
             {t(b.label)}
           </button>
         ))}
-        {item.passOn && note === null && (
+        {item.passOn && note === null && !elsewhere && (
           <button type="button" className="card-btn soft" disabled={kept || passing} onClick={() => setNote("")} data-testid="card-ask-owner">
             {t("card.askOwner", { owner })}
           </button>
         )}
-        {outdated ? (
+        {elsewhere ? (
+          <span className="card-note" data-testid="card-elsewhere">
+            {t("card.heldElsewhere")}
+          </span>
+        ) : outdated ? (
           <span className="card-note" data-testid="card-outdated">
             {t("rt.updateToAnswer")}
           </span>

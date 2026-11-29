@@ -527,8 +527,16 @@ export class Server {
       if (typeof found === "string") return refuse(found);
       if (found.ask.revision !== revision) return refuse("changed");
       const taken = await this.#deps.actions.allowOnce(chat, askId, deviceId);
-      return taken === null ? [{ t: "done", id }] : refuse("not_taken");
+      return taken === null ? [{ t: "done", id }] : refuse(this.#notTaken(chat, askId));
     });
+  }
+
+  /** Why an Allow or a No the Mac did not take was not. The Mac lets one answer at a time through for an ask (item 163e), so a phone
+   *  that lost to its card, a notification or another window finds the ask closed now and is told so, as it is told of any closed ask,
+   *  never "done" for an answer that was not its own. An ask still waiting is one the Mac could not take it for. */
+  #notTaken(chat: string, askId: string): Refusal {
+    const found = this.#approval(chat, askId);
+    return typeof found === "string" ? found : "not_taken";
   }
 
   /** Runs one device's step two after its earlier ones, so its passkey counters are stored in the order checked. */
@@ -610,7 +618,7 @@ export class Server {
       const may = this.#mayAct(deviceId, rule);
       if (may !== null) return refuse(may);
       const why = await this.#deps.actions.decline(chat, askId, deviceId);
-      return why === null ? [{ t: "done", id }] : refuse("not_taken");
+      return why === null ? [{ t: "done", id }] : refuse(this.#notTaken(chat, askId));
     }
     // An answer steers the agent as much as an Allow, so it takes the same challenge, bound to the exact words.
     if (!ask.open) return refuse("ask_closed");

@@ -64,4 +64,5 @@ export const card: Record<keyof typeof en, string> = {
   "card.passNote": "给 {owner} 的留言",
   "card.passSend": "发给 {owner}",
   "card.passCancel": "取消",
+  "card.heldElsewhere": "请在另一个窗口中回答",
 };

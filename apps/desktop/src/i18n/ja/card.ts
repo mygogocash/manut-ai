@@ -64,4 +64,5 @@ export const card: Record<keyof typeof en, string> = {
   "card.passNote": "{owner} さんへのメモ",
   "card.passSend": "{owner} さんに送る",
   "card.passCancel": "キャンセル",
+  "card.heldElsewhere": "もう一方のウィンドウで答えてください",
 };

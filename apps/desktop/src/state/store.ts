@@ -22,6 +22,7 @@ import {
 } from "../lib/notify";
 import { noteAsk } from "../chat/cards/askNote";
 import { settleApproval } from "../chat/cards/respond";
+import { askDisplay } from "../windows/askDisplay";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { parseResume, RESUME_KEY } from "../app/resume";
 import type { BridgeEvent, Msg } from "../lib/protocol";
@@ -54,7 +55,7 @@ export type { Ask } from "./selectors";
 export { briefNoticed, reduce } from "./reducer";
 export type { Action } from "./reducer";
 export { newWatchRows, onBridgeEvent, createStore } from "./createStore";
-export type { Actions, BridgeLike, Store, StoreOptions } from "./createStore";
+export type { Actions, AnswerRun, BridgeLike, Store, StoreOptions } from "./createStore";
 
 // ---- app singleton + hook -------------------------------------------------------------------
 
@@ -183,9 +184,10 @@ export function notifySessionEvent(ev: BridgeEvent, state: AppState, store?: Pic
     else void singleton?.actions.selectBot(note.bot);
   };
   // Approve is offered only to a request the card itself can answer, and the system reads it only for a message or a reply
-  // (notify-rules): what it does is the card's Allow once
+  // (notify-rules): what it does is the card's Allow once. A lane shown in a window of its own has its ask's buttons there, and
+  // a notification is one of them (item 163e): it offers no Approve, and its click opens that window's card.
   const approve =
-    ev.event === "approval.request" && note.ask?.canApprove
+    ev.event === "approval.request" && note.ask?.canApprove && askDisplay(note.bot) === "main"
       ? () => {
           const target = app();
           return target ? approveFromNotification(target, note.bot, ev.request_id) : undefined;
@@ -208,12 +210,13 @@ export async function openPeopleOf(shop: string, store: Pick<Store, "getState" |
 /** Approve pressed on a notification: the card's own Allow once, through the card's own path (`settleApproval`, the one way
  *  every button settles an approval; the runtime's decide route then settles it once). If the request is no longer waiting,
  *  or the answer was refused or no word came back, the app comes forward on that card with what happened (a refusal's
- *  words under it), so a notification never swallows an answer. */
+ *  words under it), so a notification never swallows an answer. It is one surface among several that can hold an ask's
+ *  buttons, so the entry says so (`from`), and refuses it for a lane whose asks another window holds (item 163e). */
 export async function approveFromNotification(store: Pick<Store, "getState" | "actions">, bot: string, requestId: string): Promise<void> {
   const chat = store.getState().chats[bot];
   const item = chat?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
   if (item && askOpen(chat.items, item)) {
-    const error = await settleApproval(store, bot, item, "once");
+    const error = await settleApproval(store, bot, item, "once", undefined, { from: "notification" });
     if (error === null) return;
     noteAsk(requestId, error);
   }
