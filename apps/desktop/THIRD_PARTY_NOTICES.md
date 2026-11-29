@@ -274,6 +274,13 @@ Item 155 lifts `packages/port-scanner/src/static-ports.ts` and the hint patterns
 `src/running/staticPorts.ts`, `portHints.ts` and `portHints.test.ts`, under the same MIT licence below. Manut AI adds bounded,
 masked label reads and uses its existing libproc and /proc readers instead of Paradev's lsof scanner.
 
+Item 156 adapts the shadow-root element picker, hit test, bounded text walk, safe attributes, computed styles,
+React-name traversal and limits from `apps/desktop/src/main/lib/browser/design-mode-script.ts`,
+`design-mode-payload.ts` and `apps/desktop/src/shared/browser-design-mode.ts` at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` into `src/code/designModeScript.js`, `designMode.ts` and
+`designModePolicy.json`. It uses bounded masked postMessage data and unsent note chips, with no Electron API,
+screenshot, HTML or React props. These adaptations use the same Paradev MIT licence below. See `CREDITS.md`.
+
 ### Paradev (paradevai/paradev)
 
 Item 167c lifts `commandPalette/core/rankCommands.ts` and its tests at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`

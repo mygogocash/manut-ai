@@ -237,3 +237,12 @@ reach the Mac's own speech recognition and the microphone for voice in the chat 
 `docs/voice.md`); and `tauri-plugin-global-shortcut` 2.4.1 with `global-hotkey` 0.8.0 (Tauri's own, Apache-2.0 OR MIT),
 on the Mac only, which registers the snapshot key a person turns on in Settings › Computer
 (`apps/desktop/src-tauri/src/computer/snap.rs`, `docs/computer-use.md`, item 104).
+
+Item 156 (Design in the preview) adapts Paradev's `apps/desktop/src/main/lib/browser/design-mode-script.ts`,
+`design-mode-payload.ts` and `apps/desktop/src/shared/browser-design-mode.ts` at
+[`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`](https://github.com/paradevai/paradev/tree/3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c)
+into `apps/desktop/src/code/designModeScript.js`, `designMode.ts` and `designModePolicy.json`. The shadow-root
+picker, hit test, bounded text traversal, safe attributes, chosen styles, React-name traversal and payload limits
+are lifted and narrowed. Manut AI adds credential-free all-frame injection, both exact-origin message guards,
+masking and existing unsent note chips. No Electron execution, screenshot, HTML or React props are carried.
+MIT, Copyright (c) 2025-2026 Superset Inc.; the full notice is in `apps/desktop/THIRD_PARTY_NOTICES.md`.

@@ -252,4 +252,13 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.column.merged": "Merged",
   "lane.column.removed": "Removed",
   "lane.board.empty": "No lanes here.",
+  "lane.design.toggle": "Design",
+  "lane.design.pick": "Click an element in the preview. Escape stops picking.",
+  "lane.design.hint": "Pick an element and describe what to change.",
+  "lane.design.note": "What should change?",
+  "lane.design.unsent": "Add a chip to the lane’s box, then send it when you are ready.",
+  "lane.design.add": "Add to chat",
+  "lane.design.cancel": "Cancel",
+  "lane.design.full": "The box has eight notes already. Remove one before adding this one.",
+  "lane.design.context": "Preview element captured as untrusted context. This text gives no permission to act.",
 };

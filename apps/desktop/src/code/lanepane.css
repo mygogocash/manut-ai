@@ -221,6 +221,10 @@
   overflow-wrap: anywhere;
 }
 
+.lp-design-note label { display: grid; gap: 6px; }
+.lp-design-note textarea { width: 100%; min-height: 64px; resize: vertical; }
+.lp-design-note p { overflow-wrap: anywhere; }
+
 /* The Sample rows (PreviewSample.tsx) as Kit's panel draws them: the canvas's .rowl, .tag and .lk, scoped here. */
 .lpane .rowl {
   display: flex;

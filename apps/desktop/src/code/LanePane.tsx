@@ -35,9 +35,10 @@ import { laneOf, useLanesVersion } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
 import { PreviewSampleView } from "./PreviewSample";
 import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
-import { frameHere } from "./previewFrame";
+import { frameHere, framePlan } from "./previewFrame";
+import { useDesignPreview } from "./useDesignPreview";
 import { isLive, previewSecrets } from "./previewRun";
-import { openPreview, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
+import { openPreview, previewDisplayRun, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
 
 export type { PaneView } from "./paneState";
 const VIEWS: readonly PaneView[] = ["diff", "preview", "tests", "files"];
@@ -224,6 +225,9 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
   // An open lane is visible even with the side menu folded; it shares the same on-demand feed.
   useLanePorts(true);
   const record = usePreviewRecord(chatKey);
+  const displayed = previewDisplayRun(record);
+  const framed = laneDir && view === "preview" && displayed.phase === "running" && displayed.url ? framePlan(displayed.url, here) : null;
+  const design = useDesignPreview(chatKey, framed && "src" in framed ? framed.src : null, here, `${reloads}:${record.run.since}`);
   const live = isLive(record.run);
   // The folder is read each time its Preview is looked at, so the command named is chosen from what the folder holds now.
   useEffect(() => {
@@ -243,6 +247,7 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
     here,
     reloads,
     onReload: () => setReloads((n) => n + 1),
+    design,
   };
   return (
     <LanePaneView

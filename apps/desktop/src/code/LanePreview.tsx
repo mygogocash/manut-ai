@@ -13,6 +13,8 @@ import { previewDisplayRun, type PreviewRecord } from "./previewStore";
 import { FRAME_SANDBOX, framePlan, type FrameHere, type NoFrame } from "./previewFrame";
 import { isLive, lastLines, NONE_WORDS, whyWords } from "./previewRun";
 import { maskSecrets, revealHidden } from "../lib/secrets";
+import { designFrameName } from "./designMode";
+import type { DesignPreview } from "./useDesignPreview";
 
 export interface LanePreviewProps {
   /** The lane's own folder, or null when the session works in the developer's own folder (no Start there). */
@@ -28,6 +30,7 @@ export interface LanePreviewProps {
   /** How many times Reload was pressed: the frame is made again at the preview's address each time. */
   reloads: number;
   onReload: () => void;
+  design?: DesignPreview;
 }
 
 /** Why the page is not drawn, in words. */
@@ -40,14 +43,23 @@ const NO_FRAME_WORDS: Readonly<Record<NoFrame, Key>> = {
 
 /** The page at the preview's own address, in a frame that fills the view, sandboxed (previewFrame.ts says what each token is for).
  *  Made again at that address on each Reload; it cannot be told to reload itself from here, since it is another origin's page. */
-function PageFrame({ src, reloads }: { src: string; reloads: number }) {
+export function PageFrame({ src, reloads, here, design }: { src: string; reloads: number; here: FrameHere; design?: DesignPreview }) {
   return (
     <>
+      {design && (
+        <div className="lp-acts">
+          <button type="button" className="btn" aria-pressed={design.enabled} onClick={design.onToggle} data-testid="lane-design-toggle">{t("lane.design.toggle")}</button>
+          <span className="mut" role="status">{design.enabled ? t("lane.design.pick") : t("lane.design.hint")}</span>
+        </div>
+      )}
       <div className="box lp-page" data-testid="lane-preview-page">
         <iframe
           key={`${src}#${reloads}`}
           className="lp-frame"
           src={src}
+          name={designFrameName(src, here.origin)}
+          ref={design?.frame}
+          onLoad={design?.onLoad}
           sandbox={FRAME_SANDBOX}
           referrerPolicy="no-referrer"
           title={t("lane.preview.frame", { url: src })}
@@ -57,6 +69,21 @@ function PageFrame({ src, reloads }: { src: string; reloads: number }) {
       <p className="mut lp-frame-note" data-testid="lane-preview-frame-note">
         {t("lane.preview.frameNote")}
       </p>
+      {design?.pick && (
+        <div className="box lp-design-note" data-testid="lane-design-note">
+          <p className="mono">{design.pick.tag}{design.pick.component ? ` (${design.pick.component})` : ""}: {design.pick.text}</p>
+          <label>
+            {t("lane.design.note")}
+            <textarea value={design.note} maxLength={500} onChange={(e) => design.onNote(e.target.value)} data-testid="lane-design-input" />
+          </label>
+          <p className="mut">{t("lane.design.unsent")}</p>
+          <div className="lp-acts">
+            <button type="button" className="btn dark" disabled={!design.note.trim()} onClick={design.onAdd} data-testid="lane-design-add">{t("lane.design.add")}</button>
+            <button type="button" className="btn" onClick={design.onCancel}>{t("lane.design.cancel")}</button>
+          </div>
+          {design.full && <p role="status">{t("lane.design.full")}</p>}
+        </div>
+      )}
     </>
   );
 }
@@ -102,7 +129,7 @@ function StopButton({ busy, onStop }: { busy: boolean; onStop: () => void }) {
   );
 }
 
-export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen, here, reloads, onReload }: LanePreviewProps) {
+export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen, here, reloads, onReload, design }: LanePreviewProps) {
   if (!dir) {
     return (
       <div className="box lp-box" data-testid="lane-preview" data-phase="only">
@@ -241,7 +268,7 @@ export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen,
           </>
         )}
       </div>
-      {frame && "src" in frame && <PageFrame src={frame.src} reloads={reloads} />}
+      {frame && "src" in frame && <PageFrame src={frame.src} reloads={reloads} here={here} design={design} />}
       {samples.length > 0 && (live || ready) && (
         <p className="mut lp-samples" data-testid="lane-preview-samples">
           {t("lane.preview.samples", { names: listText(samples) })}

@@ -1689,7 +1689,7 @@ session closed.
   message handler and the `ipc://` scheme, and both reach Tauri, which drops a call without the key unanswered; a call with the key
   from the frame's origin is refused by Tauri's check, since no capability names a remote page (`src-tauri/src/outpost/mod.rs`'s test keeps it so, and lib.rs's sends every command from a preview's origin). Tauri
   lets one command skip that check for any page with the key (`plugin:__TAURI_CHANNEL__|fetch`, a channel's data), which is why
-  the frame stays off on Windows: WebView2 puts every script in every frame. The app listens to no `message` from a frame.
+  the frame stays off on Windows: WebView2 puts every script in every frame. The app accepts only Design selection messages from the current preview frame, as described below (item 156).
 - **macOS versions.** Drawn on every macOS the app supports, with no version gate. Checked on this Mac (macOS 27.2.1, Safari 27.2's
   WebKit) with a scratch Tauri program on the app's Tauri, CSP and sandbox, page served from `tauri://localhost`: the frame draws;
   it has no `__TAURI_INTERNALS__`; a guessed key and the real key (handed over by the scratch, which a frame can never get) both
@@ -2750,6 +2750,47 @@ and `running_stop` in `lib.rs`; `Sessions::roots` and `ChatSessions::roots` give
 for a browser: `window.__manutMockRunning` seeds it and `window.__manutRunningCalls` records each stop),
 `RunningPanel.tsx`, `resources.ts` (the metric host, polling, decoder and words) and `running.css`. `e2e/running.spec.ts` walks it
 in a browser, with Kit's panel and its project picker; its metric stand-in is `window.__manutMockResources`.
+
+### Design in the preview (item 156)
+
+Design turns on a hover outline in the lane's allowed preview frame. Click an element, write what should change,
+and press Add to chat. The existing note chip appears above that lane's box, unsent and removable. Only the person's
+normal Send sends it. Escape stops picking; reload, navigation, a changed lane or an ended preview cancels the pick.
+The existing eight-note and 3,000-character quote budgets still apply, with the usual truncation notice.
+
+`design_mode.rs` builds the main window from its existing config, with `create: false` preventing a duplicate, and
+calls `WebviewWindowBuilder::initialization_script_for_all_frames`. Its name and implementation were read in the
+locked tauri 2.12.7 source, `src/webview/webview_window.rs:1053`. Only `designModeScript.js` and two public policies
+are injected. Tauri's credential-bearing initialization remains main-frame-only on macOS and Linux. CSP,
+capabilities, sandbox and item 155's listener fallback are unchanged.
+
+The script is inert in the top window, nested frames, unnamed frames, foreign origins, the app's own page and
+Windows. An iframe name carries only its preview address and parent origin. Before installing a listener the script
+requires the exact current preview origin, a strict localhost root address and an origin different from the parent's.
+It accepts Design controls only from its direct parent window and exact parent origin. It calls no IPC and includes
+no key. After the click it removes the overlay and posts one JSON string to the exact parent origin.
+
+The shadow-root overlay, hit test, text walk, React name lookup, attribute list, computed styles and limits are adapted
+from Paradev at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` (MIT, credited in the files, `CREDITS.md` and third-party
+notices). Text is capped at 200 characters, component names at 500, class at 200, other attributes and each of the
+sixteen chosen styles at 500. Only the thirteen named safe attributes and six named aria attributes are captured.
+No event handlers, input values, editable/form-control text, React props, HTML, source files or screenshots are taken.
+URL attributes allow http/https only and lose credentials, query and fragment. Data URLs are omitted. Both boundaries
+mask token patterns and Paradev's secret words before caps; oversized raw values are redacted. Text walks inspect at
+most 80 nodes and 16 KiB, React lookup at most 35 fibers. Missing React development metadata gives no component name.
+
+The parent listens only while this preview is mounted, and accepts a pick only while Design is armed, from that
+iframe's own `contentWindow` and exact origin, after `framePlan` passes again. Data must be a JSON string of at most
+24 KiB with exactly the fixed fields and bounded safe dictionaries. Invalid shapes, extra fields, unsafe attributes,
+wrong types and oversized fields are ignored. It masks again and renders through React text, never HTML. Captured
+context explicitly gives no permission to act, and the normal agent approval rules still apply.
+
+`designMode.test.tsx` executes the injected script in a stand-in DOM, tests both message boundaries, masking, caps,
+text rendering and unsent chips. The two origin guards are mutation-checked. `design_mode.rs` tests window creation
+and public policy substitution; existing frame/CSP and IPC-refusal tests remain in force. `e2e/design-mode.spec.ts`
+uses the same initializer and a stand-in preview, walks pick, note, chip, explicit Send, invalid messages and reload.
+It is written for CI and is not run by this helper. Native visual verification remains for the lead; no app window
+or Playwright run was opened here.
 
 ### The lane's ports (item 155)
 
