@@ -4,6 +4,7 @@ import { updatePlan, type MachineInfo, type Machines, type MacRemote } from "@ma
 import { within, type Grant, type Preference } from "@manut/remote-channel";
 import type { MacStrings } from "../strings";
 import { OperationNote } from "./MachineWork";
+import { OWNER_TAP as TAP } from "../../ui/owner";
 type Key = keyof MacStrings["management"];
 function words(m: MacStrings) { return (key: Key, slots: Record<string, string | number> = {}) => m.management[key].replace(/\{(\w+)\}/g, (all, slot: string) => String(slots[slot] ?? all)); }
 
@@ -55,8 +56,8 @@ function ConnectionRow({ m, connection, remote, ceiling, locked, refresh }: { m:
   const t = words(m), unknown = () => t("machines.manage.unknown");
   return <li><strong>{connection.name}</strong><p>{GRANTS.find((g) => same(g.grant, connection.grant)) ? t(GRANTS.find((g) => same(g.grant, connection.grant))!.key) : unknown()}</p>
     <p>{t("machines.manage.lastSeen", { at: new Date(connection.lastSeen).toLocaleString() })}</p>
-    {remote.may("set_level") && <><LevelPicker m={m} ceiling={ceiling} value={wanted} onChange={setWanted} label={t("machines.manage.level")} disabled={locked} /><button className="btn" type="button" disabled={locked || !within(wanted, ceiling)} onClick={() => void remote.setLevel(connection.id, wanted).then(refresh)}>{t("machines.manage.apply")}</button></>}
-    {remote.may("revoke") && <button className="btn" type="button" disabled={locked} onClick={() => void remote.revoke(connection.id).then(refresh)}>{m.revoke}</button>}
+    {remote.may("set_level") && <><LevelPicker m={m} ceiling={ceiling} value={wanted} onChange={setWanted} label={t("machines.manage.level")} disabled={locked} /><button className="btn" style={TAP} type="button" disabled={locked || !within(wanted, ceiling)} onClick={() => void remote.setLevel(connection.id, wanted).then(refresh)}>{t("machines.manage.apply")}</button></>}
+    {remote.may("revoke") && <button className="btn" style={TAP} type="button" disabled={locked} onClick={() => void remote.revoke(connection.id).then(refresh)}>{m.revoke}</button>}
   </li>;
 }
 
@@ -93,17 +94,17 @@ export function MachineManagement({ m, remote, machines, id }: { m: MacStrings; 
     <label htmlFor={prefId}>{t("machines.manage.preference")}</label><select id={prefId} className="input" value={machines.preference(id)} onChange={(e) => machines.setPreference(id, e.target.value as Preference)}>{PREFERENCES.map((p) => <option key={p.value} value={p.value}>{t(p.key)}</option>)}</select>
     {remote.may("set_level", {}, true) && <form onSubmit={(e) => { e.preventDefault(); if (within(narrow, grant)) void remote.setLevel(remote.deviceId!, narrow); }}>
       <LevelPicker m={m} ceiling={grant} value={narrow} onChange={setNarrow} label={t("machines.manage.narrow")} disabled={locked} />
-      <button className="btn" type="submit" disabled={locked || !within(narrow, grant) || same(narrow, grant)}>{t("machines.manage.apply")}</button>
+      <button className="btn" style={TAP} type="submit" disabled={locked || !within(narrow, grant) || same(narrow, grant)}>{t("machines.manage.apply")}</button>
     </form>}
     <div className="chips">
-      {remote.may("report") && <button type="button" className="btn" disabled={locked} data-testid="machine-manage-details" onClick={() => void read()}>{t("machines.manage.details")}</button>}
-      {remote.may("pair_code") && <button type="button" className="btn" disabled={locked} data-testid="machine-manage-pair" onClick={() => void pair()}>{t("machines.manage.pair")}</button>}
+      {remote.may("report") && <button type="button" className="btn" style={TAP} disabled={locked} data-testid="machine-manage-details" onClick={() => void read()}>{t("machines.manage.details")}</button>}
+      {remote.may("pair_code") && <button type="button" className="btn" style={TAP} disabled={locked} data-testid="machine-manage-pair" onClick={() => void pair()}>{t("machines.manage.pair")}</button>}
     </div>
     {details && details.binding === binding && remote.may("report") && <section><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{details.report}</pre><h3>{t("machines.manage.connections")}</h3><ul>{details.connections.map((c) => <ConnectionRow m={m} key={c.id} connection={c} remote={remote} ceiling={grant} locked={locked} refresh={read} />)}</ul></section>}
     {currentPairing && remote.may("pair_allow") && <form data-testid="machine-pair-form" onSubmit={async (e) => { e.preventDefault(); if (!/^\d{4}$/.test(digits) || !within(wanted, grant)) return; const answer = await remote.pairAllow(digits, wanted); setDigits(""); setFailed(answer?.t !== "done"); }}>
       <p>{t("machines.manage.pairHelp")}</p><p role="status">{t("machines.manage.pairState", { state: ["idle", "showing", "checking", "code", "finishing", "paired", "failed"].includes(currentPairing.phase) ? t(`machines.manage.pair.${currentPairing.phase}` as Key) : t("machines.manage.unknown") })}</p>{currentPairing.phase === "showing" && currentPairing.link && <p style={{ overflowWrap: "anywhere" }}>{currentPairing.link}</p>}
       <label htmlFor={digitId}>{t("machines.manage.digits")}</label><input data-testid="machine-pair-digits" id={digitId} className="input" inputMode="numeric" autoComplete="off" maxLength={4} value={digits} onChange={(e) => setDigits(e.target.value)} disabled={locked} />
-      <LevelPicker m={m} ceiling={grant} value={wanted} onChange={setWanted} label={t("machines.manage.level")} disabled={locked} /><button type="submit" className="btn" disabled={locked || !/^\d{4}$/.test(digits) || !within(wanted, grant)}>{t("machines.manage.allow")}</button>
+      <LevelPicker m={m} ceiling={grant} value={wanted} onChange={setWanted} label={t("machines.manage.level")} disabled={locked} /><button type="submit" className="btn" style={TAP} disabled={locked || !/^\d{4}$/.test(digits) || !within(wanted, grant)}>{t("machines.manage.allow")}</button>
     </form>}
     {failed && <p role="alert">{t("machines.manage.failed")}</p>}
   </div>;
@@ -127,15 +128,15 @@ export function UpdateAll({ m, machines }: { m: MacStrings; machines: Machines }
     setBusy(false);
   };
   return <div className="box" data-testid="machines-update-all">
-    <button className="btn" type="button" disabled={busy} data-testid="machines-update-open" onClick={() => { setPlan(updatePlan(machines)); setResults({}); }}>{t("machines.manage.updateAll")}</button>
+    <button className="btn" style={TAP} type="button" disabled={busy} data-testid="machines-update-open" onClick={() => { setPlan(updatePlan(machines)); setResults({}); }}>{t("machines.manage.updateAll")}</button>
     {plan && <section aria-label={t("machines.manage.updateAll")}><p>{t("machines.manage.updateBody")}</p><ul>{plan.map((row) => <li key={row.id}>
       <p>{t("machines.manage.updateRow", { name: row.name || m.machine, current: row.current ?? unknown(), newest: row.newest ?? unknown(), working: row.working, result: row.skip ? t(`machines.manage.skip.${row.skip}`) : t("machines.manage.restart") })}</p>
       {!row.skip && <p>{t("machines.manage.turns", { turns: row.turns.map((turn) => turn.title).join(", ") || t("machines.manage.none") })}</p>}
       {row.id in results && <p role="status">{t(results[row.id] ? "machines.manage.updateAsked" : "machines.manage.failed")}</p>}
     </li>)}</ul><div className="chips">
-      <button className="btn dark" type="button" disabled={busy || !plan.some((r) => !r.skip)} data-testid="machines-update-idle" onClick={() => void send(false)}>{t("machines.manage.whenIdle")}</button>
-      <button className="btn" type="button" disabled={busy || !plan.some((r) => !r.skip)} data-testid="machines-update-now" onClick={() => void send(true)}>{t("machines.manage.now")}</button>
-      <button className="btn" type="button" disabled={busy} onClick={() => setPlan(null)}>{m.keep}</button>
+      <button className="btn dark" style={TAP} type="button" disabled={busy || !plan.some((r) => !r.skip)} data-testid="machines-update-idle" onClick={() => void send(false)}>{t("machines.manage.whenIdle")}</button>
+      <button className="btn" style={TAP} type="button" disabled={busy || !plan.some((r) => !r.skip)} data-testid="machines-update-now" onClick={() => void send(true)}>{t("machines.manage.now")}</button>
+      <button className="btn" style={TAP} type="button" disabled={busy} onClick={() => setPlan(null)}>{m.keep}</button>
     </div></section>}
     {machines.entries.map((e) => e.remote.view.phase === "paired" && e.remote.view.operation.confirm && <OperationNote key={e.id} m={m} operation={e.remote.view.operation} />)}
   </div>;
