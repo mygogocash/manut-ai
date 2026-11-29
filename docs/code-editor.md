@@ -1689,7 +1689,7 @@ session closed.
   message handler and the `ipc://` scheme, and both reach Tauri, which drops a call without the key unanswered; a call with the key
   from the frame's origin is refused by Tauri's check, since no capability names a remote page (`src-tauri/src/outpost/mod.rs`'s test keeps it so, and lib.rs's sends every command from a preview's origin). Tauri
   lets one command skip that check for any page with the key (`plugin:__TAURI_CHANNEL__|fetch`, a channel's data), which is why
-  the frame stays off on Windows: WebView2 puts every script in every frame. The app listens to no `message` from a frame.
+  the frame stays off on Windows: WebView2 puts every script in every frame. The app accepts only Design selection messages from the current preview frame, as described below (item 156).
 - **macOS versions.** Drawn on every macOS the app supports, with no version gate. Checked on this Mac (macOS 27.2.1, Safari 27.2's
   WebKit) with a scratch Tauri program on the app's Tauri, CSP and sandbox, page served from `tauri://localhost`: the frame draws;
   it has no `__TAURI_INTERNALS__`; a guessed key and the real key (handed over by the scratch, which a frame can never get) both
@@ -2274,6 +2274,51 @@ unreadable answer, inspect GitHub before making a fresh ask. The selected detail
 list row, so Reopen remains available until it is dismissed. The list still shows open requests only. GitHub ultimately
 decides a host-side change racing the final preflight read. Kit's repair buttons remain draft-only and unsent.
 
+**Stacked requests (item 159)** (`tasks/pullStack.ts`, `tasks/PullStackPanel.tsx`, `tasks/StackChip.tsx`,
+`src-tauri/src/pull_stacks.rs`). A GitHub request whose base is another open request's head branch belongs to a stack.
+Paradev's inference is lifted whole with its tests (`tasks/stack/pull-request-stack.ts`, `CREDITS.md`) and walks one
+complete snapshot of the repository's open requests, which the shell reads with one fixed GraphQL query (at most 100 open
+requests, forks left out, nothing from the page). A stack of two or more shows a chip, **Stack 3 · All green**, on the
+request's row in Tasks › Pull requests, on its lane's row and header, and above the review in the request's detail. The chip
+carries one verdict, the first that holds: **A check failing** (a status that is not passing), **Behind its base** (behind
+it, or in conflict with it), **A review waiting** (a review or changes asked, a draft, or no clean answer from GitHub yet),
+else **All green**. An answer that is missing or pending never reads all green.
+
+**Restack** fills the lane's box on that request with a message to its agent naming every request, its head branch and its
+base, masked, unsent and after the person's own words (the branch names are marked untrusted, as item 151's repair prompts
+mark theirs). The person reads and sends it, and the message tells the agent to ask before any rebase or push. The app
+rebases and pushes nothing. A request with no lane offers Start lane first.
+
+**Merge stack** opens one approval-core ask (item 75's store, its owner-only `public_post` yes/no choices) that names every
+request in merge order, bottom first: its branch, where it lands, its head commit and its merge method. The person picks one
+of the methods the repository allows, for the whole stack. A request whose base branch uses a merge queue says it will be
+added to that queue with the queue's own method, and that the requests above it are left untouched. Only the settled record
+reaches `pull_stack_settle`. `pull_stacks::Ledger` compares it with the whole immutable ask it kept (repository, every
+layer, the options' effects, revision, owner and decision) and claims it once under a lock, before any write.
+
+The shell then reads the open requests again, checks every approved head, base and state, and that the stack is still one
+straight line, before the first write, and runs one fixed GraphQL mutation per request through `gh api graphql --hostname github.com`: `mergePullRequest`, or
+`enqueuePullRequest` for a queue, each with `expectedHeadOid` set to the commit the ask named, so GitHub itself refuses a
+moved head. The repository goes through Tasks' `check_repo`, request numbers are typed positive integers of at most nine
+digits (as item 147 checks them), node ids and commits are checked for shape, and each call has a 20-second deadline, closed
+stdin and no prompt. Before every write after the first the request is read again: a changed head, branch, draft state,
+fork flag, queue flag or method stops the run there, with the earlier merges left merged.
+
+A request above the first merges onto the first one's base, the trunk, once GitHub has moved it there, which GitHub does when
+the branch below is deleted after its merge (the repository's "Automatically delete head branches"). While a request still
+sits on the branch that merged, the shell reads it again up to eight times, two seconds apart, and then stops with "not moved"
+rather than merge it onto a branch that has already merged, where it would never reach the trunk. A base nobody approved stops
+the run at once. The app never moves a base itself. The first failure ends the run and says which request and why. A queued
+request also ends it: the person reads the stack again once the queue has merged it.
+
+Cancel, closing the pane (which withdraws a waiting ask), a changed word, a second press, a replay, an ask older than 15
+minutes and two presses at once merge nothing further. A claimed ask is never claimed again, even after a failure or an
+answer the shell could not read, so after one of those the person reads GitHub and makes a new ask. No stack is offered
+when the shell cannot read it whole (more than 100 open requests, an answer past 4 MiB: a request's detail then says nothing
+about stacks, and any other failed read offers Read again), when it splits (two requests on
+one base), when a request is a draft, a fork's or already closed, or when it has fewer than two or more than 25 requests.
+`apps/desktop/scripts/check-pull-stacks-mutations.py` proves the head match and the settle-once guards by mutation.
+
 **Start lane on this request (item 147)** opens the Code page, where the + menu lives (newMenu.ts keeps the press until that
 page has mounted), at that menu's agent choice, and then an unsent chat draft in the row's project, including a fork's request. Its first message fetches the head through the lane runner, from the exact remote address Tasks
 selected (including the host), for at most `FETCH_LIMIT` (10 seconds), with terminal, askpass and credential-manager prompts
@@ -2805,6 +2850,78 @@ and `running_stop` in `lib.rs`; `Sessions::roots` and `ChatSessions::roots` give
 for a browser: `window.__manutMockRunning` seeds it and `window.__manutRunningCalls` records each stop),
 `RunningPanel.tsx`, `resources.ts` (the metric host, polling, decoder and words) and `running.css`. `e2e/running.spec.ts` walks it
 in a browser, with Kit's panel and its project picker; its metric stand-in is `window.__manutMockResources`.
+
+### Design in the preview (item 156)
+
+Design turns on a hover outline in the lane's allowed preview frame. Click an element, write what should change,
+and press Add to chat. The existing note chip appears above that lane's box, unsent and removable. Before adding it,
+the panel shows, shut until asked for, exactly the text the chip will carry. Only the person's normal Send sends it.
+Escape stops picking: the app hears it, since keyboard focus stays on the Design button while the person hovers the
+preview and a frame would never hear the key, and the page's script also stops on an Escape its own frame hears.
+Reload, navigation, a changed lane or an ended preview cancels the pick. The existing eight-note and 3,000-character
+quote budgets still apply, with the usual truncation notice; the quote puts the tag, the component and the text before
+the attributes and styles, so a cut takes the least useful part. The person's own note goes in as written (one line
+of at most 500 characters): only words from the page are masked, and masking the note would hide "make the password
+field wider".
+
+`design_mode.rs` builds the main window from its existing config, with `create: false` preventing a duplicate, and
+calls `WebviewWindowBuilder::initialization_script_for_all_frames`. Its name and implementation were read in the
+locked tauri 2.12.7 source, `src/webview/webview_window.rs:1053`. Only `designModeScript.js` and two public policies
+are injected. Tauri's credential-bearing initialization remains main-frame-only on macOS and Linux. CSP,
+capabilities, sandbox and item 155's listener fallback are unchanged.
+
+The script is inert in the top window, nested frames, unnamed frames, foreign origins, the app's own page and
+Windows. An iframe name carries only its preview address and parent origin. Before installing a listener the script
+requires the exact current preview origin, a strict localhost root address and an origin different from the parent's.
+It accepts Design controls only from its direct parent window and exact parent origin. It calls no IPC and includes
+no key. After the click it removes the overlay and posts one JSON string to the exact parent origin.
+
+The shadow-root overlay, hit test, text walk, React name lookup, attribute list, computed styles and limits are adapted
+from Paradev at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` (MIT, credited in the files, `CREDITS.md` and third-party
+notices). Text is capped at 200 characters, component names at 500, class at 200, other attributes and each of the
+sixteen chosen styles at 500. Only the thirteen named safe attributes and six named aria attributes are captured.
+No event handlers, input values, editable/form-control text, React props, HTML, source files or screenshots are taken.
+URL attributes allow http/https only and lose query and fragment. An address that masking refuses (credentials in it,
+or the long slug a relative link took from its page's path), a data URL and any other scheme are left out, empty: the
+page rejects a URL attribute that is not a URL, so a masked address is never sent as the word `[redacted]`, which would
+make that element impossible to pick with nothing said. A tag keeps its name when it has a name's shape (letters,
+digits and hyphens, at most 50) and is called `unknown` otherwise; the long-run rule that masks text is not applied to
+it, for the same reason. Both boundaries mask token patterns and Paradev's secret words before caps; oversized raw
+values are redacted. Text walks inspect at most 80 nodes and 16 KiB, React lookup at most 35 fibers. Missing React
+development metadata gives no component name.
+
+The parent listens only while this preview is mounted, and accepts a pick only while Design is armed (`designArrival`),
+from that iframe's own `contentWindow` and exact origin, after `framePlan` passes again (`designMessage`). Data must be
+a JSON string of at most 24 KiB with exactly the fixed fields and bounded safe dictionaries. Invalid shapes, extra
+fields, unsafe attributes, wrong types and oversized fields are ignored. It masks again and renders through React
+text, never HTML. The switch that turns Design on or off goes to the preview's exact origin, never `*`
+(`sendDesignControl`), so a frame that has gone to another address is told nothing, and it carries no more than the
+switch. Captured context explicitly gives no permission to act, and the normal agent approval rules still apply.
+A page can still post a well formed pick while Design is armed: it is indistinguishable from the page's own script, so
+it is only ever words the person sees, in the panel, before choosing to add them.
+
+`designMode.test.tsx` runs the injected script itself in a stand-in DOM (a closed shadow root, a hit test, the frame's
+name, origin and parent) and tests: the guard (a top window, a frame inside the preview's own page, a foreign origin,
+the app's own origin, a name that is missing, too long, of another prefix or naming an address the frame's rules
+refuse, a parent that is not one of the app's, Windows); that what the script sends is what the page reads (a long
+custom element name, a link whose page path holds a slug, other schemes, credentials); the safe list, caps and masking
+on both sides, including the page's own pass over a message the script did not make; the page's boundary (another
+window, another origin, no frame, Design not armed, a wrong shape, an oversized field); the switch's exact target
+origin; the script's source for words that reach the shell, a key, HTML, storage or another page (the same list is in
+`design_mode.rs`, which CI runs only with a Rust change); and the chip, unsent, with the person's note as written and
+the panel showing the chip's own quote. Each of 23 one-edit mutants of the origin, window, shape, arming and sandbox
+rules (11 in the script, 10 in the page, 2 in the frame) fails a test of that file; the check was run by hand (the
+decision file lists what each removes). `e2e/design-mode.ts` holds the browser cases, run in Chromium by
+`design-mode.spec.ts` and in WebKit, the engine of the macOS webview, by `design-mode-webkit.spec.ts` (which skips
+itself on CI's Linux and on a Mac without WebKit, as `preview-frame-webkit.spec.ts` does; it passed here in Safari
+27.2's WebKit). They run the same script through `addInitScript`, which also runs at document start in every frame as
+the shell's initializer does, on a stand-in preview, and walk: pick, note, chip, explicit Send; the one message on the
+wire (fixed shape, no control's contents, handler or token); messages ignored when Design is off or from the wrong
+window, origin or shape, HTML shown as text, reload; a frame that has gone to another address; Escape. Five mutants of
+them (page origin, page window, arming, the script's frame origin, Escape) fail them in Chromium. `design_mode.rs` tests
+that the configured window is created once with the script and that the script has no IPC. Not checked: the real
+WKWebView with a `tauri://localhost` parent and Tauri's own injection, since the app's window was not opened (the shell
+is only run in Tauri's mock runtime), and a person using Design in the app. Those are the lead's to look at once.
 
 ### The lane's ports (item 155)
 
