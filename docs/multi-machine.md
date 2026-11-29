@@ -15,7 +15,8 @@ passkey and the Tailscale door. It revisits two of 78's refusals (78e): no port 
 tunnel service. Its answer to both is in "Roads".
 
 108c's machine side was built on 29 Nov 2026: the Work requests, their passkey, and the pure freest-machine pick. See
-"What 108c built" in part 11. The browser and desktop client screens remain 108d and 108e.
+"What 108c built" in part 11. 108d, the browser page, was built the same day: see "What 108d built" in part 4. The desktop
+client's screens remain 108e.
 
 ## The promise this design keeps
 
@@ -325,6 +326,67 @@ the same way on every road (78f's reasons). Its Your Mac tab becomes Your machin
   id, the roads it knows). Nothing of a chat is kept; the greyed view clears 15 minutes after the machine last
   confirmed it, as 78c's.
 
+**What 108d built** (29 Nov 2026; the page and a small addition to the machine's `status`; nothing new reaches a machine
+that a request did not already reach).
+
+- **The list.** `apps/web/src/app/mac/machines.ts` holds one `MacRemote` for each machine in the vault, each with its own
+  session, its own memory-only view and its own 15-minute clear, so one machine's asks and chats are never shown under
+  another's. A row shows the machine's name (read from its `status`, so it goes with the rest of the view after 15 minutes),
+  online or when it was last seen in this tab, and its lanes working, lanes waiting and chats that need the person.
+  A browser with one machine opens it at once, also when a Forget leaves one; with several, the person picks. Pair a
+  machine starts a pairing beside the others and never replaces one. A pairing link opens the pairing, as before.
+- **The vault.** One record per machine under `machine:<host id>` in the existing `manut-mac` database, the old single
+  `mac` record moved on the first read, nothing written but pairing fields (`docs/web-app.md`, "What Your machines keeps").
+- **The level and the passkey, in the page.** `status` now also answers this connection's own grant, the list of requests
+  this machine serves and the binding of the channel's challenges (`serve.ts`; its test is in `work.test.ts`). The page
+  offers a request only when the shared table (`@manut/remote-channel`'s `ruleFor` and `covers`) lets that grant send it and
+  the machine serves it, so Watch has No, Stop and pictures, Answer adds Allow once and answers, and Work adds New thread and
+  the message box. A machine that answers no `status` is one from before Work, and the page offers only the seven requests a
+  phone always had. The grant is read again every 5 seconds with the chat list, so a narrowing shows within seconds, and one
+  made while a passkey prompt is open cancels that request before its proof is sent. The machine still checks every request
+  twice (108b); the page only stops offering what would be refused.
+  A Work request follows the machine's challenge, but a prompt opens only when the challenge's binding is the one `status`
+  gave, its revision is 1, its choice is the digest the page computed itself from the exact fields it sent (in
+  `serve.ts`'s order, `startPayload`), its nonce is 32 bytes and it has not expired. A prompt the browser closed is
+  asked again only from Confirm, a tap, while the challenge lasts, and a proof is never sent after the channel, the
+  machine's record or the grant changed. Removing this browser's own record needs no passkey; another device's asks every
+  time.
+- **New thread.** A project, an agent, a title, a first message and the machine chip. The chip is the shared
+  `pickMachine`'s answer, "Freest: Mac mini" or the named machine, and says when that machine has no room and the
+  thread will wait. A project is the same on two machines when `projects` gives the same identity (the remote's address and
+  the first commit); one with no identity is offered under its own machine only. The chip is a receipt: Start recomputes
+  the pick and sends only if it is the machine and project the person was shown, else it says the pick changed and sends
+  nothing. Every machine's preference is Normal until the machines page (108h) keeps one. The start opens the new chat on
+  the machine that took it.
+- **A message and pictures.** A coding chat (`agent:`) has a box that sends `send`; a picture is read in 32 KiB chunks
+  when the person presses its button, checked (PNG, JPEG or WebP, at most 4 MiB, the sizes the chunks add up to), and
+  shown from memory, then let go.
+- **Forget, Revoke, Revoke everywhere.** On every machine shown. Forget deletes that machine's record, and asks the machine
+  to revoke this browser first when it is connected (its own device, no passkey); offline it is local only. Revoke sends
+  `revoke` for a device id (empty is this browser). Revoke this browser everywhere asks every machine that is connected
+  now, once each, and says how many it asked and how many it could not reach. R7's other form, one paired device revoking
+  a lost one everywhere, needs the machine's list of connections and is 108h's.
+- **The laptop's layout.** From 800 pixels, the machine list on the left and the opened machine on the right, the page
+  widening to 1180 pixels on this tab; a phone keeps one column.
+- **What moved.** `levels.ts` and the freest-machine rule are now in `packages/remote-channel` (`levels.ts`,
+  `machinePick.ts`), so the page and the machine read one table; the desktop's `remote/levels.ts` re-exports it and
+  `machines/pick.ts` adapts the machine's memory to it. `/app/`'s content policy gains `img-src blob:` for pictures held in
+  memory, and no other page does.
+- **Tests.** `apps/web/test/`: `machines.test.ts` (one record per machine in a storage that records every write, the old
+  record moved, each machine connected with its own device id and K, Forget deletes only its host), `machineWork.test.ts`
+  (the page drives the real `Server` with a stand-in authenticator: the first Work request, its grace and its reset on a
+  reconnect, every level, every mismatched challenge field, Confirm, revoking, chunked pictures, nothing written),
+  `machineThreads.test.ts` (the chip, a changed pick, a named full machine, each reason a machine is left out),
+  `machinesUi.test.tsx` and `MacTab.test.tsx` (the list's states, each action only at its level, Revoke everywhere, switching
+  machines); `packages/remote-channel/test/levels.test.ts` and `machinePick.test.ts`; `apps/desktop/src/remote/work.test.ts`
+  (`status`'s grant, requests and binding); `apps/api/test/pages.test.ts` (the policy). The phone specs `e2e/machines.spec.ts`,
+  `e2e/mac-vault.spec.ts` and the four states in `e2e/states.ts` run in CI and in a real engine, which also check the
+  layout, the vault's keys and that a picture decodes as an image.
+- **Not checked, and the owner's.** A real browser against a real machine over the dev relay or a tailnet, with Touch ID or
+  Face ID answering a Work request's passkey, and a start whose new chat opens on the machine; every test here uses
+  stand-ins and the practice machines (`/app/?demo=machines#mac`). Preferences, the connections list and Terminal, the
+  preview and Update are the later phases', not this one's.
+
 ### 5. Threads on a chosen or the freest machine
 
 New thread asks for a project, an agent (with its model and effort) and the first message, as Chat with Kit does, and
@@ -515,7 +577,8 @@ credential vault, and Settings. A connection with Manage changes levels and pair
 - `revoke` calls the host's existing `unpair`: in-memory authority and every road's streams go before the keychain
   write, waiting challenges are dropped, and the relay is told to revoke the device. No new listener, road, key store,
   agent tool or approval path was added.
-- `machines/pick.ts` only suggests a machine: eligible online Work connections with the same project identity, ready
+- `machines/pick.ts` (its rule now in `packages/remote-channel/src/machinePick.ts`, 108d, with the desktop's file adapting
+  the machine's memory to a count) only suggests a machine: eligible online Work connections with the same project identity, ready
   agent and noncritical disk, excluding Manual only. It ranks preference, then memory cap minus working and waiting,
   then free disk, then name, with machine id breaking an exact name tie. It still picks a full machine and returns its
   signed room count so the client can show that it will wait. It never starts anything.
@@ -527,7 +590,8 @@ credential vault, and Settings. A connection with Manage changes levels and pair
 
 **What 108b built** (28 Nov 2026, built switched off: nothing new reaches a phone that was not already paired).
 
-- `apps/desktop/src/remote/levels.ts`, pure: the levels and permissions, the whole table above as `REQUEST_TABLE` (with
+- `apps/desktop/src/remote/levels.ts` (moved by 108d to `packages/remote-channel/src/levels.ts`, which the desktop's file
+  re-exports; its test moved with it), pure: the levels and permissions, the whole table above as `REQUEST_TABLE` (with
   each request's level, permission and passkey), `STAYS_ON_MACHINE`, `covers`, `ruleFor` and `mayGive`. The table's
   grouped rows are read so: a move asks for a passkey at `move_out` and `move_in`, not at `move_list`; a terminal at
   `term_open` only; `update` asks and `report` does not. `reply` is a No only when it says no and carries no `answer` or

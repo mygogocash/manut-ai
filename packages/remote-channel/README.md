@@ -25,6 +25,8 @@ all have. No dependency.
 | `answerOption` | Both | The choice an answer to a question binds its challenge to: a digest of the exact words |
 | `verifyPasskeyRegistration` | Mac | Check the passkey the phone makes at pairing, and keep its key |
 | `verifyPasskeyAssertion` | Mac | Check a passkey answer (used by `DecisionChallenges.verify`) |
+| `REQUEST_TABLE`, `STAYS_ON_MACHINE`, `ruleFor`, `covers`, `isGrant`, `within`, `mayGive`, `LEVELS`, `DEFAULT_GRANT`, `OFFERED_LEVELS` | Mac, browser | Permissions for each connection (item 108b, `docs/multi-machine.md` part 11): the request-by-level table, what a connection holds, and the rules over them. The machine checks every request against its own record of the device; the browser reads the same table only to hide what the machine would refuse (item 108d) |
+| `pickMachine` | Browser, desktop | The freest-machine suggestion (items 108c and 108d): a pure ranking, shown before Start and never a start by itself |
 | `RemoteChannelError`, `REMOTE_CHANNEL_MESSAGES` | Both | The one error, with a fixed sentence per problem |
 
 Times are milliseconds since the Unix epoch, given by the caller. Random bytes come from `crypto.getRandomValues`

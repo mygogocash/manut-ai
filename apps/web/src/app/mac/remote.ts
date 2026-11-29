@@ -22,8 +22,9 @@
 ///   "Your Mac needs you". At every session the phone tells the Mac its address as it is now, or none, so a Mac that
 ///   missed a change, or a browser that renewed its subscription, catches up. Turned off, or Forget this Mac, ends the
 ///   subscription.
-import { decisionChallenge, fromBase64Url, pushAddressOk } from "@manut/remote-channel";
+import { answerOption, decisionChallenge, fromBase64Url, pushAddressOk } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
+import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import type { PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type Passkeys } from "./passkeys";
@@ -47,7 +48,7 @@ import {
 export const CLEAR_MS = 15 * 60_000;
 /// How often the list is read again while it is shown and the Mac is connected: the Mac sends events only for a chat
 /// the phone has open.
-export const LIST_MS = 20_000;
+export const LIST_MS = 5_000;
 /// The wait before dialling again after a drop, doubling from the first to the last.
 export const RETRY_FIRST_MS = 1_000;
 export const RETRY_MAX_MS = 60_000;
@@ -117,6 +118,8 @@ export type LinkState = "connecting" | "live" | "down";
 /// Why the Mac is not connected now.
 export type DownWhy = SessionEnd["why"] | "offline";
 
+export interface Operation { readonly busy: boolean; readonly note: AskNote | "done" | null; readonly confirm: (() => void) | null }
+
 export interface OpenChat {
   readonly view: ChatView;
   readonly asks: ReadonlyMap<string, AskState>;
@@ -144,6 +147,9 @@ export type MacView =
       readonly open: OpenChat | null;
       readonly forgetting: boolean;
       readonly notify: NotifyView;
+      readonly machine: MachineInfo | null;
+      readonly projects: readonly MachineProject[];
+      readonly operation: Operation;
     };
 
 type Paired = Extract<MacView, { phase: "paired" }>;
@@ -199,6 +205,9 @@ export class MacRemote {
   #clearTimer: unknown = null;
   #listTimer: unknown = null;
   #handshakeRefusals = 0;
+  #projectsRead = false;
+  #operationGeneration = 0;
+  #pendingOperation: (() => void) | null = null;
   #visible = true;
   #online = true;
   #disposed = false;
@@ -211,6 +220,14 @@ export class MacRemote {
 
   constructor(backend: MacBackend) {
     this.#backend = backend;
+  }
+
+  get deviceId(): string | null { return this.#mac?.deviceId ?? null; }
+
+  get hostId(): string | null { return this.#mac?.hostId ?? null; }
+
+  may(name: string, request: Message = {}, own = false): boolean {
+    return this.#view.phase === "paired" && this.#view.link === "live" && mayRequest(this.#view.machine, name, request, own);
   }
 
   get view(): MacView {
@@ -247,6 +264,7 @@ export class MacRemote {
       mac = null;
     }
     if (generation !== this.#generation || this.#disposed) return;
+    this.#mac = mac;
     if (relay !== "on" && mac && !mac.tailnet) return this.#show({ phase: "unavailable" });
     if (!mac) return this.#show({ phase: "unpaired", failed: null });
     this.#mac = mac;
@@ -257,7 +275,7 @@ export class MacRemote {
   }
 
   #fresh(): Paired {
-    return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, open: null, forgetting: false, notify: this.#notify };
+    return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, open: null, forgetting: false, notify: this.#notify, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } };
   }
 
   /// Whether the switch is offered here, and whether this app holds a subscription now.
@@ -266,6 +284,13 @@ export class MacRemote {
     const offered = this.#pushKey === null || !push ? "no" : push.supported() ? "yes" : "install";
     const on = offered === "yes" && push ? (await push.current().catch(() => null)) !== null : false;
     this.#notify = { offered, on, busy: false, note: null };
+  }
+
+  async refreshNotify(): Promise<void> {
+    await this.#readNotify();
+    if (this.#disposed) return;
+    this.#paired((v) => ({ ...v, notify: this.#notify }));
+    await this.#syncNotify();
   }
 
   #setNotify(change: Partial<NotifyView>): void {
@@ -372,6 +397,7 @@ export class MacRemote {
       return this.#down(opened.end.why === "refused" && this.#handshakeRefusals < 2 ? "lost" : opened.end.why);
     }
     this.#handshakeRefusals = 0;
+    this.#projectsRead = false;
     this.#retryMs = RETRY_FIRST_MS;
     const link = opened.link;
     this.#link = link;
@@ -382,7 +408,7 @@ export class MacRemote {
       this.#link = null;
       this.#down(end.why);
     };
-    this.#paired((v) => ({ ...v, link: "live", down: null, cleared: false, forgotten: false }));
+    this.#paired((v) => ({ ...v, link: "live", down: null, cleared: false, forgotten: false, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } }));
     this.#confirmed();
     await this.#refresh();
     if (this.#link === link) await this.#syncNotify();
@@ -398,7 +424,7 @@ export class MacRemote {
     const { tailnet: _old, ...rest } = mac;
     const next: PairedMac = road ? { ...rest, tailnet: road } : rest;
     this.#mac = next;
-    void this.#backend.vault.save(next).catch(() => undefined);
+    void this.#backend.vault.road(next.hostId, road).catch(() => undefined);
   }
 
   /// The Mac answered: what is shown is current now.
@@ -416,12 +442,15 @@ export class MacRemote {
   /// for 30 days, and that Mac registers its phones again when it comes back.
   #down(why: DownWhy): void {
     if (this.#view.phase !== "paired") return;
+    this.#operationGeneration += 1;
+    this.#pendingOperation?.(); this.#pendingOperation = null;
     const forgotten = why === "revoked" || why === "unknown_door" || (why === "refused" && this.#handshakeRefusals >= 2);
     this.#paired((v) => ({
       ...v,
       link: "down",
       down: why,
       forgotten,
+      operation: { busy: false, note: null, confirm: null },
       open: v.open ? { ...v.open, asks: new Map([...v.open.asks].map(([id, a]) => [id, { ...a, busy: null, confirm: null }])), stopping: false } : null,
     }));
     this.#armClear();
@@ -455,7 +484,7 @@ export class MacRemote {
     if (v.phase !== "paired" || v.link === "live" || v.cleared || v.confirmedAt === null) return;
     if (this.#backend.now() - v.confirmedAt < CLEAR_MS) return this.#armClear();
     this.#cursor = null;
-    this.#show({ ...v, cleared: true, chats: null, open: null });
+    this.#show({ ...v, cleared: true, chats: null, open: null, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } });
   }
 
   /// The app came into view or went out of it. In view, a dropped session is dialled again at once.
@@ -483,7 +512,8 @@ export class MacRemote {
     const link = this.#link;
     if (!link) return null;
     const answer = await link.request(message);
-    if (answer && this.#link === link) this.#confirmed();
+    if (this.#link !== link || this.#disposed) return null;
+    if (answer) this.#confirmed();
     return answer;
   }
 
@@ -500,12 +530,13 @@ export class MacRemote {
       this.#backend.timers.clear(this.#listTimer);
       this.#listTimer = null;
     }
+    await this.#readMachine();
     const answer = await this.#ask({ t: "list" });
     if (answer?.t === "chats" && Array.isArray(answer.chats)) {
       const chats = answer.chats.map(readRow).filter((r): r is ChatRow => r !== null);
       this.#paired((v) => ({ ...v, chats }));
     }
-    if (this.#link && this.#view.phase === "paired" && this.#view.open === null && this.#visible) {
+    if (this.#link && this.#view.phase === "paired" && this.#visible) {
       this.#listTimer = this.#backend.timers.set(() => {
         this.#listTimer = null;
         void this.#readList();
@@ -579,10 +610,6 @@ export class MacRemote {
   /// Shows one chat: its messages, its current step and its asks.
   async openChat(chat: string): Promise<void> {
     if (this.#view.phase !== "paired") return;
-    if (this.#listTimer !== null) {
-      this.#backend.timers.clear(this.#listTimer);
-      this.#listTimer = null;
-    }
     const row = this.#view.chats?.find((r) => r.chat === chat);
     const placeholder: ChatView = { chat, title: row?.title ?? "", state: row?.state ?? "done", step: null, messages: [], asks: [] };
     this.#cursor = null;
@@ -624,14 +651,14 @@ export class MacRemote {
   /// passkey. Nothing but that signature allows.
   async allowOnce(id: string): Promise<void> {
     const shown = this.#shown(id);
-    if (!shown || shown.ask.kind !== "approval" || !shown.ask.offers.includes("once") || shown.ask.needsUpdate) return;
+    if (!this.may("allow") || !shown || shown.ask.kind !== "approval" || !shown.ask.offers.includes("once") || shown.ask.needsUpdate) return;
     await this.#decide(shown.chat, id, allowDecision(shown.chat, id, shown.ask.revision));
   }
 
   /// No: needs no passkey, as the package's README says.
   async no(id: string): Promise<void> {
     const shown = this.#shown(id);
-    if (!shown || shown.ask.kind !== "approval" || !shown.ask.offers.includes("deny") || this.#askState(id).busy) return;
+    if (!this.may("reply", { no: true }) || !shown || shown.ask.kind !== "approval" || !shown.ask.offers.includes("deny") || this.#askState(id).busy) return;
     const { chat, ask } = shown;
     this.#setAsk(chat, id, { busy: "no", note: null, confirm: null });
     const answer = await this.#ask({ t: "reply", chat, ask: id, revision: ask.revision, no: true });
@@ -642,7 +669,7 @@ export class MacRemote {
   /// the same challenge and passkey as Allow once, bound to the exact answer (decision.ts).
   async answer(id: string, given: string | Record<string, string | null>): Promise<void> {
     const shown = this.#shown(id);
-    if (!shown || shown.ask.kind !== "question") return;
+    if (!this.may("reply") || !shown || shown.ask.kind !== "question") return;
     const interview = !!shown.ask.questions?.length;
     if (interview !== (typeof given !== "string")) return;
     await this.#decide(shown.chat, id, await answerDecision(shown.chat, id, shown.ask.revision, given, shown.ask.questions?.map((q) => q.id) ?? []));
@@ -654,10 +681,12 @@ export class MacRemote {
   /// from its own screen, never from the challenge, and sends the signature in step two.
   async #decide(chat: string, id: string, decision: SignedDecision): Promise<void> {
     const mac = this.#mac;
+    const link = this.#link;
     const revision = decision.request.revision;
     if (!mac || this.#askState(id).busy || typeof revision !== "number") return;
     this.#setAsk(chat, id, { busy: decision.busy, note: null, confirm: null });
     const first = await this.#ask(decision.request);
+    if (this.#link !== link) return;
     if (!first) return this.#setAsk(chat, id, { busy: null, note: "no_answer" });
     if (first.t === "done") return this.#setAsk(chat, id, { busy: null, note: decision.done });
     if (first.t === "refused") return this.#setAsk(chat, id, { busy: null, note: noteFor(first.reason) });
@@ -684,11 +713,12 @@ export class MacRemote {
     const settle = (answer: Message | null) =>
       this.#setAsk(chat, id, { busy: null, confirm: null, note: !answer ? "no_answer" : answer.t === "done" ? decision.done : noteFor(answer.reason) });
     const prompt = (): void => {
+      if (this.#link !== link || !this.#shown(id)) return;
       // Started inside the person's tap when it comes from Confirm: the prompt opens before anything awaits.
       const asked = this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId });
       this.#setAsk(chat, id, { busy: decision.busy, confirm: null });
       asked.then(
-        async (passkey) => settle(await this.#ask({ ...decision.request, ...decision.second, [decision.proofField]: proofOf(nonce, passkey) })),
+        async (passkey) => { if (this.#link === link && this.#shown(id)) settle(await this.#ask({ ...decision.request, ...decision.second, [decision.proofField]: proofOf(nonce, passkey) })); },
         (error: unknown) => {
           // A closed prompt, or one the browser would not open without a fresh tap: the challenge still holds, so the
           // person can confirm again while it lasts. The Mac refuses it once it ran out.
@@ -703,7 +733,7 @@ export class MacRemote {
   /// Stops the open chat's running turn.
   async stop(): Promise<void> {
     const v = this.#view;
-    if (v.phase !== "paired" || v.link !== "live" || !v.open || v.open.stopping || v.open.view.state === "done") return;
+    if (!this.may("stop") || v.phase !== "paired" || v.link !== "live" || !v.open || v.open.stopping || v.open.view.state === "done") return;
     const chat = v.open.view.chat;
     this.#paired((p) => (p.open?.view.chat === chat ? { ...p, open: { ...p.open, stopping: true, stopNote: null } } : p));
     const answer = await this.#ask({ t: "stop", chat });
@@ -711,13 +741,112 @@ export class MacRemote {
     this.#paired((p) => (p.open?.view.chat === chat ? { ...p, open: { ...p.open, stopping: false, stopNote: note } } : p));
   }
 
+  async #readMachine(): Promise<void> {
+    const answer = await this.#ask({ t: "status" });
+    if (!answer) return;
+    const machine = readMachine(answer);
+    if (!machine) return;
+    this.#paired((v) => ({ ...v, machine, projects: mayRequest(machine, "projects") ? v.projects : [] }));
+    if (!this.may("projects")) this.#projectsRead = false;
+    if (this.may("projects") && !this.#projectsRead) {
+      const listed = await this.#ask({ t: "projects" });
+      const projects = listed?.t === "projects" ? readProjects(listed.projects) : null;
+      if (projects) { this.#projectsRead = true; this.#paired((v) => ({ ...v, projects })); }
+    }
+  }
+
+  async refreshProjects(): Promise<void> { this.#projectsRead = false; await this.#readMachine(); }
+
+  async startThread(payload: WorkStart): Promise<Message | null> {
+    return this.#operate("start", { ...startPayload(payload) });
+  }
+  async sendMessage(message: string): Promise<Message | null> {
+    const open = this.#view.phase === "paired" ? this.#view.open : null;
+    if (!open || !open.view.chat.startsWith("agent:") || !message.trim()) return null;
+    return this.#operate("send", { chat: open.view.chat, message });
+  }
+  async revoke(device: string): Promise<Message | null> {
+    return this.#operate("revoke", { device }, device === this.#mac?.deviceId);
+  }
+  clearOperation(): void { this.#operationGeneration += 1; this.#pendingOperation?.(); this.#pendingOperation = null; this.#paired((v) => ({ ...v, operation: { busy: false, note: null, confirm: null } })); }
+  async #operate(name: string, payload: Message, own = false): Promise<Message | null> {
+    const view = this.#view, mac = this.#mac, link = this.#link;
+    if (!mac || !link || view.phase !== "paired" || view.operation.busy || view.operation.confirm || !this.may(name, payload, own)) return null;
+    const info = view.machine;
+    if (!info) return null;
+    const generation = ++this.#operationGeneration;
+    const current = () => generation === this.#operationGeneration && this.#link === link && this.#mac?.hostId === mac.hostId && this.#mac.deviceId === mac.deviceId && this.#mac.k === mac.k && !this.#disposed && this.may(name, payload, own);
+    const state = (operation: Operation) => { if (this.#link === link) this.#paired((v) => ({ ...v, operation })); };
+    state({ busy: true, note: null, confirm: null });
+    const request = { t: name, ...payload };
+    const finish = (answer: Message | null) => {
+      if (generation === this.#operationGeneration && this.#link === link) state({ busy: false, note: answer?.t === "done" ? "done" : !answer ? "no_answer" : noteFor(answer.reason), confirm: null });
+      return answer;
+    };
+    const first = await this.#ask(request);
+    if (!current()) return finish(null);
+    if (first?.t !== "challenge") return finish(first);
+    const option = await answerOption(JSON.stringify([name, payload]));
+    let nonce: Uint8Array;
+    try { nonce = fromBase64Url(String(first.nonce)); } catch { return finish(null); }
+    if (!current() || first.binding !== info.binding || first.revision !== 1 || first.option !== option || nonce.length !== 32
+      || typeof first.expiresAt !== "number" || first.expiresAt <= this.#backend.now()) return finish(null);
+    const signed = await decisionChallenge(nonce, { deviceId: mac.deviceId, requestId: info.binding, revision: 1, optionId: option });
+    const prompt = async (): Promise<Message | null> => {
+      if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
+      state({ busy: true, note: null, confirm: null });
+      try {
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId });
+        if (!current()) return finish(null);
+        return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }));
+      } catch (error) {
+        if (!current()) return finish(null);
+        if (!(error instanceof PasskeyCancelled)) { state({ busy: false, note: "passkey_failed", confirm: null }); return null; }
+        return new Promise<Message | null>((resolve) => {
+          const expired = this.#backend.timers.set(() => { this.#pendingOperation = null; state({ busy: false, note: "late", confirm: null }); resolve(null); }, Math.max(0, (first.expiresAt as number) - this.#backend.now()));
+          this.#pendingOperation = () => { this.#backend.timers.clear(expired); resolve(null); };
+          state({ busy: false, note: "confirm", confirm: () => {
+            this.#backend.timers.clear(expired); this.#pendingOperation = null;
+            void prompt().then(resolve);
+          } });
+        });
+      }
+    };
+    return prompt();
+  }
+
+  /// Pictures are fetched by bubble and attachment index, as bounded chunks, and live only in the caller's memory.
+  async picture(message: string, index: number): Promise<Blob | null> {
+    const view = this.#view, link = this.#link;
+    if (view.phase !== "paired" || !view.open || !this.may("picture")) return null;
+    const chat = view.open.view.chat;
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let offset = 0, total = 0, mime = "";
+    do {
+      const answer = await this.#ask({ t: "picture", chat, message, index, offset });
+      if (this.#link !== link || this.#view.phase !== "paired" || this.#view.open?.view.chat !== chat) return null;
+      const p = answer?.t === "picture" ? answer.picture as Message | null : null;
+      if (!p || !["image/png", "image/jpeg", "image/webp"].includes(String(p.mime)) || typeof p.data !== "string"
+        || typeof p.total !== "number" || !Number.isSafeInteger(p.total) || p.total <= 0 || p.total > 4 * 1024 * 1024 || p.offset !== offset) return null;
+      if (offset && (p.total !== total || p.mime !== mime)) return null;
+      total = p.total; mime = p.mime as string;
+      let data: Uint8Array<ArrayBuffer>;
+      try { data = fromBase64Url(p.data) as Uint8Array<ArrayBuffer>; } catch { return null; }
+      if (data.length !== Math.min(32 * 1024, total - offset)) return null;
+      chunks.push(data); offset += data.length;
+    } while (offset < total);
+    return new Blob(chunks, { type: mime });
+  }
+
   /// Forget this Mac: the session closes, the vault's record goes (K, the door token and the ids), and what was shown
   /// goes from memory. The Mac still lists this phone until it is unpaired there.
   async forget(): Promise<boolean> {
-    if (this.#view.phase !== "paired" || this.#view.forgetting) return false;
+    if (!this.#mac || (this.#view.phase !== "paired" && this.#view.phase !== "unavailable") || (this.#view.phase === "paired" && this.#view.forgetting)) return false;
     this.#paired((v) => ({ ...v, forgetting: true }));
     try {
-      await this.#backend.vault.forget();
+      // Local forgetting must work offline too. A live machine also drops this device on every road.
+      if (this.#mac && this.may("revoke", {}, true)) await this.#ask({ t: "revoke", device: this.#mac.deviceId });
+      await this.#backend.vault.forget(this.#mac?.hostId);
     } catch {
       this.#paired((v) => ({ ...v, forgetting: false }));
       return false;
@@ -726,13 +855,16 @@ export class MacRemote {
     this.#mac = null;
     this.#cursor = null;
     // No Mac to be told for: the subscription ends too, and the next pairing starts with notifications off.
-    if (this.#backend.push?.supported()) void this.#backend.push.unsubscribe().catch(() => undefined);
+    const push = this.#backend.push;
+    if (push?.supported()) void this.#backend.vault.list().then((records) => records.length === 0 ? push.unsubscribe() : undefined).catch(() => undefined);
     this.#notify = { ...this.#notify, on: false, busy: false, note: null };
     this.#show({ phase: "unpaired", failed: null });
     return true;
   }
 
   #stopAll(): void {
+    this.#operationGeneration += 1;
+    this.#pendingOperation?.(); this.#pendingOperation = null;
     this.#generation += 1;
     const link = this.#link;
     this.#link = null;
@@ -748,5 +880,7 @@ export class MacRemote {
     this.#disposed = true;
     this.#stopAll();
     this.#listeners.clear();
+    this.#view = { phase: "unpaired", failed: null };
+    this.#mac = null; this.#cursor = null;
   }
 }

@@ -20,6 +20,7 @@ export interface MessageView {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly ts: number;
+  readonly pictures?: readonly { index: number; name: string }[];
 }
 
 /// What a phone may answer an approval with (project.ts `PhoneOption`).
@@ -124,7 +125,12 @@ export function readMessage(value: unknown): MessageView | null {
   const text = str(o?.text);
   const ts = num(o?.ts);
   const role = o?.role === "user" || o?.role === "assistant" ? o.role : null;
-  return o && id !== null && text !== null && ts !== null && role ? { id, role, text, ts } : null;
+  if (!o || id === null || text === null || ts === null || !role) return null;
+  const pictures = Array.isArray(o.pictures) ? o.pictures.flatMap((p) => {
+    const ref = obj(p);
+    return ref && typeof ref.index === "number" && Number.isSafeInteger(ref.index) && ref.index >= 0 && typeof ref.name === "string" ? [{ index: ref.index, name: ref.name }] : [];
+  }) : [];
+  return { id, role, text, ts, ...(pictures.length ? { pictures } : {}) };
 }
 
 function optional<K extends string, V>(key: K, value: V | null | undefined): { [P in K]?: V } {

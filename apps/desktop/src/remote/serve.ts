@@ -217,7 +217,7 @@ export class Server {
       status: [], projects: [], start: ["project", "agent", "model", "effort", "title", "message", "passkey"],
       send: ["chat", "message", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
     };
-    if (Object.keys(request).some((key) => !["t", "id", ...fields[name]].includes(key))) return refuse("malformed");
+    if (Object.keys(request).some((key) => !["t", "id", ...(fields[name] ?? [])].includes(key))) return refuse("malformed");
     const work = this.#deps.work;
     if ((name !== "revoke" && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
     let payload: WorkStart | PictureRequest | { chat: string; message: string } | { device: string } | null = null;
@@ -251,7 +251,7 @@ export class Server {
         const after = may();
         if (after) return refuse(after);
         if (result === null) return refuse("no_picture");
-        return [{ t: name, id, ...(name === "status" ? { status: result } : name === "projects" ? { projects: result } : { picture: result }) }];
+        return [{ t: name, id, ...(name === "status" ? { status: result, grant: this.#deps.phones.grant(device), requests: REQUESTS, binding: askBinding("machine-work", sessionKey) } : name === "projects" ? { projects: result } : { picture: result }) }];
       }
       if (name === "revoke") {
         await this.#deps.revoke!((payload as { device: string }).device);

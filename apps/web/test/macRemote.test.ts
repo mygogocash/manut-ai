@@ -156,7 +156,7 @@ describe("opening the tab", () => {
     await remote.start();
     await settle();
     expect(paired(remote.view)).toMatchObject({ link: "live", chats: [{ chat: "buddy", state: "needs_you" }, { chat: "kit", state: "done" }] });
-    expect(links[0]!.sent).toEqual([{ t: "list" }]);
+    expect(links[0]!.sent).toEqual([{ t: "status" }, { t: "list" }]);
   });
 });
 
@@ -281,7 +281,7 @@ describe("answering from the phone", () => {
     // An interview takes answers per question, and a single question one text: the other shape sends nothing.
     await remote.answer("q-1", { a: "Friday" });
     await remote.stop();
-    expect(link().sent.filter((m) => m.t !== "list" && m.t !== "open")).toEqual([
+    expect(link().sent.filter((m) => m.t !== "list" && m.t !== "open" && m.t !== "status")).toEqual([
       { t: "reply", chat: "buddy", ask: "req-1", revision: 2, no: true },
       { t: "reply", chat: "buddy", ask: "q-1", revision: 1, answer: "Friday" },
       { t: "reply", chat: "buddy", ask: "q-2", revision: 1, answers: { a: "Friday", b: null } },
@@ -356,7 +356,7 @@ describe("staying current", () => {
     clock.advance(1_000);
     await settle();
     expect(links.length).toBe(2);
-    expect(links[1]!.sent.slice(0, 2)).toEqual([{ t: "catchup", chat: "buddy", cursor: { journal: "j1", seq: 0 } }, { t: "list" }]);
+    expect(links[1]!.sent.filter((m) => m.t !== "status").slice(0, 2)).toEqual([{ t: "catchup", chat: "buddy", cursor: { journal: "j1", seq: 0 } }, { t: "list" }]);
     expect(paired(remote.view).link).toBe("live");
 
     // The Mac goes away for good: the view stays greyed until 15 minutes after the Mac last confirmed it, then goes.

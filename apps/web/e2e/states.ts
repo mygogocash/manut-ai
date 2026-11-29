@@ -525,7 +525,7 @@ export const STATES: PageState[] = [
     path: "/app/#mac",
     reach: macPaired,
     shows: "Connected to your Mac",
-    buttons: ["Forget this Mac"],
+    buttons: ["Forget this machine", "Pair a machine"],
   },
   {
     page: "app",
@@ -533,12 +533,54 @@ export const STATES: PageState[] = [
     path: "/app/#mac",
     reach: async (page) => {
       await macPaired(page);
-      const toggle = page.getByRole("switch", { name: "Tell me when my Mac needs me" });
+      const toggle = page.getByRole("switch", { name: "Tell me when a machine needs me" });
       await toggle.click();
       await page.locator('[role="switch"][aria-checked="true"]').waitFor();
     },
-    shows: "Tell me when my Mac needs me",
-    buttons: ["Forget this Mac"],
+    shows: "Tell me when a machine needs me",
+    buttons: ["Forget this machine", "Pair a machine"],
+  },
+  {
+    page: "app",
+    name: "your machines: two machines with Work",
+    path: "/app/?demo=machines#mac",
+    shows: "Your machines",
+    buttons: ["Pair a machine", "New thread", "Revoke this browser everywhere"],
+  },
+  {
+    page: "app",
+    name: "your machines: New thread names Freest before Start",
+    path: "/app/?demo=machines#mac",
+    reach: async (page) => {
+      await page.getByRole("button", { name: "New thread", exact: true }).click();
+      await page.getByLabel("Agent", { exact: true }).selectOption("claude");
+      await page.getByLabel("Thread title", { exact: true }).fill("Check the website");
+      await page.getByLabel("First message", { exact: true }).fill("Read the tests");
+    },
+    shows: /Freest: Practice Mac/,
+    buttons: ["Start"],
+  },
+  {
+    page: "app",
+    name: "your machines: Revoke a device and Forget asked",
+    path: "/app/?demo=machines#mac",
+    reach: async (page) => {
+      const list = page.getByRole("complementary", { name: "Paired machines" });
+      await list.getByRole("button", { name: "Revoke a device" }).first().click();
+      await list.getByRole("button", { name: "Forget this machine" }).first().click();
+    },
+    shows: "Device id (leave empty for this browser)",
+    buttons: ["Revoke on this machine", "Forget", "Keep it"],
+  },
+  {
+    page: "app",
+    name: "your machines: Revoke this browser everywhere asked",
+    path: "/app/?demo=machines#mac",
+    reach: async (page) => {
+      await page.getByRole("button", { name: "Revoke this browser everywhere", exact: true }).click();
+    },
+    shows: /Remove this browser from every connected machine/,
+    buttons: ["Revoke everywhere"],
   },
   {
     page: "app",

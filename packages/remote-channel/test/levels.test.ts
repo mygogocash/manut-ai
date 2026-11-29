@@ -2,7 +2,7 @@
 // out here by hand rather than computed, so the module's table and the design's are checked against each other; the
 // names refused at every level; and who may give which level (R5).
 import { describe, expect, it } from "vitest";
-import { type Grant, type Passkey, DEFAULT_GRANT, LEVELS, OFFERED_LEVELS, REQUEST_TABLE, STAYS_ON_MACHINE, covers, isGrant, mayGive, ruleFor, within } from "./levels";
+import { type Grant, type Passkey, DEFAULT_GRANT, LEVELS, OFFERED_LEVELS, REQUEST_TABLE, STAYS_ON_MACHINE, covers, isGrant, mayGive, ruleFor, within } from "../src/index";
 
 const W: Grant = { level: "watch", terminal: false, manage: false };
 const A: Grant = { level: "answer", terminal: false, manage: false };

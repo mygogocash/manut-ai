@@ -40,7 +40,8 @@ export function takeOpenedLink(): OpenedLink | null {
 export function macSetup(mode: ApiMode, label: string, apiOrigin: string | undefined = import.meta.env.VITE_API_ORIGIN): MacSetup {
   if (mode === "fake") {
     const off = window.location.search.includes(PRACTICE_MAC_OFF);
-    const practice = practiceBackend(off ? { relay: "off", paired: true } : { relay: "on" });
+    const machines = window.location.search.includes("demo=machines");
+    const practice = practiceBackend(off ? { relay: "off", paired: true } : machines ? { relay: "on", paired: true, machines: 2, grant: { level: "work", terminal: false, manage: false } } : { relay: "on" });
     return { backend: practice, practice };
   }
   const origin = window.location.origin;

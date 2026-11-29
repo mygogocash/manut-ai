@@ -112,6 +112,50 @@ export type AppStrings = {
 /// "Start working on this plan?", apps/desktop/src/i18n/en.ts), so an ask reads the same on both.
 export type MacStrings = {
   title: string;
+  pairMachine: string;
+  machine: string;
+  machineList: string;
+  newThread: string;
+  project: string;
+  agent: string;
+  chooseAgent: string;
+  freest: string;
+  noMachine: string;
+  noRoom: string;
+  pickChanged: string;
+  start: string;
+  startFailed: string;
+  threadTitle: string;
+  firstMessage: string;
+  model: string;
+  effort: string;
+  machineDefault: string;
+  messageLabel: string;
+  sendMessage: string;
+  pictureFailed: string;
+  revoke: string;
+  revokeDevice: string;
+  revokeBody: string;
+  revokeConfirm: string;
+  actionDone: string;
+  actionUnknown: string;
+  chooseProject: string;
+  revokeEverywhere: string;
+  revokeEverywhereBody: string;
+  revokeEverywhereConfirm: string;
+  revokeEverywhereAsked: (asked: number, missed: number) => string;
+  online: string;
+  rowConnecting: string;
+  chooseMachine: string;
+  chipAgent: string;
+  notSeen: string;
+  loadFailed: string;
+  machineNumber: (n: number) => string;
+  freestNamed: (name: string) => string;
+  projectOn: (project: string, machine: string) => string;
+  lastSeen: (when: string) => string;
+  machineLoad: (working: number, waiting: number, asks: number) => string;
+  showPicture: (name: string) => string;
   checking: string;
   unavailableTitle: string;
   unavailableBody: string;
@@ -335,7 +379,7 @@ export const en: AppStrings = {
   tryAgain: "Try again",
 
   needYou: (n) => `${n} need you`,
-  tabs: { today: "Today", needs: "Needs you", chat: "Chat", shops: "Shops", mac: "Your Mac" },
+  tabs: { today: "Today", needs: "Needs you", chat: "Chat", shops: "Shops", mac: "Your machines" },
   sections: "Sections",
   greeting: (part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 
@@ -425,7 +469,52 @@ export const en: AppStrings = {
   backOnline: "Back online. Reading what waits for you again.",
 
   mac: {
-    title: "Your Mac",
+    title: "Your machines",
+    pairMachine: "Pair a machine",
+    machine: "Machine",
+    machineList: "Paired machines",
+    newThread: "New thread",
+    project: "Project",
+    agent: "Agent",
+    chooseAgent: "Choose an agent",
+    freest: "Freest",
+    noMachine: "No machine can take this thread.",
+    noRoom: "No room now. This thread will wait.",
+    pickChanged: "The machine pick changed. Read the chip and press Start again.",
+    start: "Start",
+    startFailed: "The thread did not start. Read the result and try again.",
+    threadTitle: "Thread title",
+    firstMessage: "First message",
+    model: "Model",
+    effort: "Effort",
+    machineDefault: "Machine default",
+    messageLabel: "Message this coding chat",
+    sendMessage: "Send message",
+    pictureFailed: "This picture could not be read. Try again.",
+    revoke: "Revoke a device",
+    revokeDevice: "Device id (leave empty for this browser)",
+    revokeBody: "This machine removes the device and closes its connections. Revoking another device needs its own passkey confirmation. Revoking this browser needs none.",
+    revokeConfirm: "Revoke on this machine",
+    actionDone: "Done on this machine.",
+    actionUnknown: "The machine did not confirm the result. Check its chats before trying again.",
+    chooseProject: "Choose a project",
+    revokeEverywhere: "Revoke this browser everywhere",
+    revokeEverywhereBody: "Remove this browser from every connected machine? A machine that is offline still lists it until you revoke it there.",
+    revokeEverywhereConfirm: "Revoke everywhere",
+    revokeEverywhereAsked: (asked, missed) =>
+      `Asked ${asked === 1 ? "1 machine" : `${asked} machines`} to remove this browser.${missed > 0 ? ` ${missed === 1 ? "1 machine was" : `${missed} machines were`} not connected and still ${missed === 1 ? "lists" : "list"} it.` : ""}`,
+    online: "Online",
+    rowConnecting: "Connecting",
+    chooseMachine: "Choose a machine to see its chats.",
+    chipAgent: "Choose an agent to see which machine takes this thread.",
+    notSeen: "Not seen in this tab yet",
+    loadFailed: "The paired machines could not be read. Try opening this tab again.",
+    machineNumber: (n) => `Machine ${n}`,
+    freestNamed: (name) => `Freest: ${name}`,
+    projectOn: (project, machine) => `${project} (on ${machine})`,
+    lastSeen: (when) => `Last seen ${when}`,
+    machineLoad: (working, waiting, asks) => `${working} working, ${waiting} waiting, ${asks} need you`,
+    showPicture: (name) => `Show picture: ${name}`,
     checking: "Checking whether your Mac can be reached",
     unavailableTitle: "Reaching your Mac isn't available yet",
     unavailableBody: "Manut AI hasn't switched on the way a phone reaches a Mac. Sharing and access in your Mac's Settings says when it is.",
@@ -444,7 +533,7 @@ export const en: AppStrings = {
     pair: "Pair",
     outsideTitle: "Pair from the app on your Home Screen",
     outsideBody:
-      "This link opened in the browser, which keeps nothing for the app on your Home Screen, so nothing was paired. Copy the link, open Manut AI from your Home Screen, go to Your Mac and paste it there.",
+      "This link opened in the browser, which keeps nothing for the app on your Home Screen, so nothing was paired. Copy the link, open Manut AI from your Home Screen, go to Your machines and paste it there.",
     copyLink: "Copy link",
     copied: "Copied. Paste it in the app.",
 
@@ -555,16 +644,16 @@ export const en: AppStrings = {
     stop: "Stop",
     stopping: "Stopping",
 
-    forget: "Forget this Mac",
+    forget: "Forget this machine",
     forgetting: "Forgetting",
-    forgetTitle: "Forget this Mac?",
+    forgetTitle: "Forget this machine?",
     forgetBody:
-      "This phone deletes its key for your Mac and stops showing its chats. Unpair the phone on your Mac too. The passkey stays in this phone's passwords until you delete it there.",
+      "This browser deletes its key for this machine and stops showing its chats. If connected, it also asks the machine to revoke this browser. If offline, unpair it on the machine too. The passkey stays in this phone's passwords until you delete it there.",
     forgetConfirm: "Forget",
     keep: "Keep it",
     forgetFailed: "This phone could not delete its key. Try again.",
 
-    notifyTitle: "Tell me when my Mac needs me",
+    notifyTitle: "Tell me when a machine needs me",
     notifyBody:
       "When something waits for you and this phone isn't connected, it shows “Your Mac needs you” and nothing more. To send it, the relay keeps this phone's push address.",
     notifyInstall: "To be told when your Mac needs you, open Manut AI from your Home Screen.",

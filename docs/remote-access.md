@@ -70,6 +70,9 @@ If the page's socket is held back while the window is hidden or the Mac is locke
 Its service worker already never answers `/relay/`. Keys are kept in IndexedDB in a form script cannot read back, which
 breaks `docs/web-app.md`'s "nothing kept" rule on purpose and is written down there ("What Your Mac keeps"). Scanning
 needs a QR reader, which the repository does not have: the browser's own is used where there is one (78c, below).
+Since item 108d the tab is Your machines, with one record per paired machine and the machine list, New thread, Forget and
+Revoke (`docs/web-app.md`, "What Your machines keeps"; `docs/multi-machine.md`, part 4); a browser with one machine sees
+it as this section describes.
 
 **A new package `packages/remote-channel`, used by both sides:**
 

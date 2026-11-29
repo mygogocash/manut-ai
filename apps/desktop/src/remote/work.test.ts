@@ -1,6 +1,6 @@
 import { DecisionChallenges, decisionChallenge, fromBase64Url, toBase64Url, verifyPasskeyRegistration, type StoredPasskey } from "@manut/remote-channel";
 import { expect, it, vi } from "vitest";
-import { Server } from "./serve";
+import { REQUESTS, Server } from "./serve";
 import type { Grant } from "./levels";
 import { FakeChats } from "./testkit/chats";
 import { TestAuthenticator } from "./testkit/phone";
@@ -163,4 +163,27 @@ it("rejects unknown fields before any work, and never interprets mode or approva
   for (const [request] of rows) expect(await s.send({ ...request, mode: "auto" })).toMatchObject({ t: "refused", reason: "malformed" });
   expect(await s.send({ t: "revoke", device: "invalid" })).toMatchObject({ reason: "malformed" });
   expect(await s.send({ t: "execute" })).toMatchObject({ reason: "unknown_request" });
+});
+
+// The browser hides what a connection may not do (108d), so `status` says what the device's own record holds, which
+// requests this machine serves, and the binding of the channel's challenges: the page refuses a challenge for another.
+it("answers status with the device's own grant, the requests served and the channel's binding, which a challenge repeats", async () => {
+  const s = await setup();
+  for (const grant of grants) {
+    s.levels.set(A, grant);
+    const status = await s.send({ t: "status" });
+    expect(status).toMatchObject({ t: "status", grant, binding: JSON.stringify(["machine-work", JSON.stringify([A, "one"])]) });
+    expect(status.requests).toEqual([...REQUESTS]);
+  }
+  s.levels.set(A, grants[2]);
+  const status = await s.send({ t: "status" });
+  expect((await s.send(start)).binding).toBe(status.binding);
+  // Another channel of the same device, and another device, are bound differently.
+  expect((await s.send({ t: "status" }, A, "two")).binding).not.toBe(status.binding);
+  expect((await s.send({ t: "status" }, B)).binding).not.toBe(status.binding);
+  // A narrowing shows at once, and a record this machine cannot read is refused rather than described.
+  s.levels.set(A, grants[0]);
+  expect((await s.send({ t: "status" })).grant).toEqual(grants[0]);
+  s.levels.delete(A);
+  expect(await s.send({ t: "status" })).toMatchObject({ t: "refused", reason: "unknown_device" });
 });
