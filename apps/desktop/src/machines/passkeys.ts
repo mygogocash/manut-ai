@@ -18,6 +18,7 @@ import { type Keyring, refusalOf } from "./keys";
 /** What the sheet says for each act, after "Manut AI is trying to". `{machine}` is the machine's name, or "a machine". */
 const REASONS: Record<PasskeyPurpose | "pair", Key> = {
   pair: "machines.touch.pair",
+  term_open: "machines.touch.term_open",
   allow: "machines.touch.allow",
   answer: "machines.touch.answer",
   start: "machines.touch.start",

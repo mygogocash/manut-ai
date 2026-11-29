@@ -16,7 +16,9 @@ import { localPushStore } from "./push";
 import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
 import type { DoorEvent, DoorShell } from "./door";
-import { fromMachine, machineActivity } from "./fromMachine";
+import { MachineTerminals } from "./terminals";
+import { getShellHost } from "../terminal/host";
+import { fromMachine, machineActivity, knownMachineProjects } from "./fromMachine";
 import { MachineUpdater, machineUpdateHost } from "./update";
 import { reserveMachineUpdate } from "./updateGate";
 import { holdResumeForMachineUpdate } from "../app/resumeBoot";
@@ -150,11 +152,16 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       changed: () => { if (made?.isOn) made.publish(); },
     });
     let facts: ReturnType<typeof systemFacts> | null = null;
+    const knownProjects = knownMachineProjects({ sessions, host: getHost() });
+    const terminals = new MachineTerminals(getShellHost(), async (project) => project === null ? null
+      : (await knownProjects()).find((p) => p.id === project)?.cwd,
+      { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) });
     made = new RemoteMac({
       keyring: shellKeyring(),
       origin,
       connect: pageSocket,
       probe: origin ? healthProbe(origin) : async () => "unknown",
+      terminals,
       chats: fromStore(store),
       actions: storeActions(store),
       manage: {

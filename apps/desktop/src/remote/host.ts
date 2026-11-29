@@ -41,6 +41,7 @@ import { Roads } from "./roads";
 import { Projector, askBinding } from "./project";
 import { type PushStore, PushPlan, memoryPushStore } from "./push";
 import { type ChatSources, type MacActions, Server } from "./serve";
+import type { MachineTerminals, RemoteTerminalRow } from "./terminals";
 import type { MachineWork } from "./work";
 import type { MachineManagement } from "./manage";
 import { machineText } from "./manage";
@@ -55,6 +56,7 @@ export interface RemoteMacDeps {
   readonly chats: ChatSources;
   readonly actions: MacActions;
   readonly work?: MachineWork;
+  readonly terminals?: MachineTerminals;
   readonly manage?: MachineManagement;
   now(): number;
   readonly timers?: Timers;
@@ -71,6 +73,7 @@ export type TailscaleRoad = { state: "off" } | { state: "starting" } | { state: 
 /** What the Settings page shows. */
 export interface RemoteSnapshot {
   readonly on: boolean;
+  readonly terminals?: readonly RemoteTerminalRow[];
   /** `no_origin`: the app is not connected to an API the page may open a socket to (Practice, or another host). */
   readonly link: LinkState | "no_origin" | "no_keychain";
   readonly pairing: PairingView;
@@ -141,6 +144,7 @@ export class RemoteMac {
     this.#deps = deps;
     this.#timers = deps.timers ?? systemTimers;
     this.#pushes = deps.pushes ?? memoryPushStore();
+    deps.terminals?.subscribe(() => this.#changed());
   }
 
   get isOn(): boolean {
@@ -165,6 +169,7 @@ export class RemoteMac {
     const book = this.#pushes.read();
     return {
       on: this.#on,
+      terminals: this.#deps.terminals?.list() ?? [],
       link: this.#linkState,
       pairing: this.#pairingView,
       phones: (this.#vault?.phones() ?? []).map((p) => ({ ...p, connected: connected.has(p.id), push: p.id in book })),
@@ -273,6 +278,7 @@ export class RemoteMac {
         return { ...status, tailscale: this.#tailscale.state, roads: { relay: this.#linkState === "ready", tailnet: this.#tailscale.state === "on" },
           pairing: pairing.phase === "showing" ? { phase: pairing.phase, link: pairing.link, expiresAt: pairing.expiresAt } : { phase: pairing.phase } };
       } } : undefined,
+      terminals: this.#deps.terminals,
       revoke: (deviceId) => this.unpair(deviceId),
       manage: this.#deps.manage,
       devices: {
@@ -288,7 +294,7 @@ export class RemoteMac {
       timers: this.#timers,
       pushSession: (device, session, message) => {
         const stream = Number(session), s = this.#streams.get(stream);
-        if (s?.state.kind === "open" && s.state.deviceId === device) this.#send(stream, s, message);
+        if (s?.state.kind === "open" && s.state.deviceId === device) return this.#send(stream, s, message);
       },
     });
     this.#pairing = new PairingDoor({
@@ -470,6 +476,18 @@ export class RemoteMac {
     try { await setting; } finally { this.#changed(); }
   }
 
+  async setTerminal(id: string, on: boolean): Promise<void> {
+    const vault = this.#vault ?? (await RemoteVault.open(this.#deps.keyring, false));
+    if (!this.#vault) this.#hold(vault);
+    const grant = vault.grant(id);
+    if (!grant || grant.level !== "work") throw new Error("not_offered");
+    const setting = vault.setLevel(id, { ...grant, terminal: on });
+    this.#changed();
+    try { await setting; } finally { this.#changed(); }
+  }
+
+  closeTerminal(id: string): Promise<void> { return this.#deps.terminals?.close(id) ?? Promise.resolve(); }
+
   /** Keeps the vault the page reads its phones from, and ends a phone's sessions the moment the vault forgets it, by
    *  Unpair or by a pairing cancelled while the keychain wrote. */
   #hold(vault: RemoteVault): void {
@@ -606,8 +624,8 @@ export class RemoteMac {
     }
   }
 
-  #send(stream: number, s: Stream, message: Record<string, unknown>): void {
-    if (s.state.kind !== "open") return;
+  #send(stream: number, s: Stream, message: Record<string, unknown>): Promise<void> {
+    if (s.state.kind !== "open") return Promise.resolve();
     const { channel, deviceId } = s.state;
     s.sending = s.sending
       .then(async () => {
@@ -617,6 +635,7 @@ export class RemoteMac {
         for (const frame of await channel.seal(encoder.encode(JSON.stringify(message)))) this.#link?.sendFrame(stream, frame);
       })
       .catch(() => this.#endStream(stream));
+    return s.sending;
   }
 
   #push(deviceId: string, message: Record<string, unknown>): void {
