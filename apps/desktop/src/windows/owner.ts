@@ -1,12 +1,16 @@
+import { settleApprovalOutcome } from "../chat/cards/respond";
 import { isLaneChat } from "../code/laneStore";
+import { t } from "../i18n";
 import { getDraft, onDraftChange, setDraft } from "../app/drafts";
 import { runtimeKind } from "../runtime";
 import { chatRoute } from "../state/chatRoutes";
+import { askOpen } from "../state/selectors";
 import { getStore, type Store } from "../state/store";
-import type { ChatItem } from "../state/types";
+import type { ApprovalItem, ChatItem } from "../state/types";
 import { folderName } from "../sessions/agents";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { pickTitle } from "../sessions/titles";
+import { holdAsks } from "./askDisplay";
 import { assignment, shellBridge, type Registration } from "./bridge";
 import { bindLaneOwner, type LaneAccess } from "./laneOwner";
 
@@ -46,6 +50,25 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
       if (!route) return false;
       await route.interrupt();
       return true;
+    },
+    // The ask as this lane's chat holds it now, which is what an answer from the window is judged against, never its own copy.
+    ask: ({ laneId }, itemId) => {
+      const key = keyOf(laneId);
+      if (!key) return null;
+      const state = store.getState();
+      const items = state.chats[key]?.items ?? NONE;
+      const item = items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === itemId);
+      return item ? { item, shop: state.shops.current, open: askOpen(items as ChatItem[], item) } : null;
+    },
+    // The one settlement entry the card, Home, a notification and the phone use: this adds a surface to it, and nothing else.
+    settle: async ({ laneId }, item, choice, how) => {
+      const key = keyOf(laneId);
+      if (!key) return { kind: "refused", why: "not_taken", words: t("card.notTaken") };
+      return settleApprovalOutcome(store, key, item, choice, undefined, { from: "window", ...how });
+    },
+    hold: ({ laneId }) => {
+      const key = keyOf(laneId);
+      return key ? holdAsks(key) : () => {};
     },
   };
 }
