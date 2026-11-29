@@ -35,6 +35,8 @@ import { SOURCE_NAME } from "./TasksBar";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { pullLaneSource } from "./pulls";
 import type { MergeMethods, PullDetail, PullRow } from "./types";
+import { PullReview } from "./PullReviewPane";
+import { reviewBoxKey, reviewLane } from "./pullReview";
 import "./pulls.css";
 
 export const rowKey = (r: Pick<BoardRow, "source" | "repo"> & { pull: Pick<PullRow, "number"> }): string => `${r.source}:${r.repo}:${r.pull.number}`;
@@ -186,6 +188,7 @@ export interface PullDetailViewProps {
   error: string | null;
   /** What the merge part draws (PullMerge), so a test can draw the detail alone. */
   merge?: ReactNode;
+  review?: ReactNode;
   /** The chat that opened the request itself, and what opens it. */
   chat?: string | null;
   onOpenChat?: () => void;
@@ -194,7 +197,7 @@ export interface PullDetailViewProps {
   onOpenUrl: (url: string) => void;
 }
 
-export function PullDetailView({ row, detail, error, merge, chat = null, onOpenChat, onStartLane, onClose, onOpenUrl }: PullDetailViewProps) {
+export function PullDetailView({ row, detail, error, merge, review, chat = null, onOpenChat, onStartLane, onClose, onOpenUrl }: PullDetailViewProps) {
   const p = detail?.pull ?? row.pull;
   const host = SOURCE_NAME[row.source];
   const shown = detail?.files ?? [];
@@ -286,6 +289,7 @@ export function PullDetailView({ row, detail, error, merge, chat = null, onOpenC
                 {more > 0 && <p className="l2">{t("prs.moreFiles", { n: more, host })}</p>}
               </section>
             )}
+            {review}
           </>
         )}
       </div>
@@ -294,7 +298,7 @@ export function PullDetailView({ row, detail, error, merge, chat = null, onOpenC
 }
 
 /** A request opened in the app: its detail and its methods read from `host`, its Merge asked through `merge`. */
-function PullDetailPane({ host, merge, row, worktree, chat, onClose, onMerged }: { host: TaskHost; merge: MergeHost; row: BoardRow; worktree: string | null; chat: { id: string; title: string } | null; onClose: () => void; onMerged: () => void }) {
+function PullDetailPane({ host, merge, row, worktree, lane, chat, onClose, onMerged }: { host: TaskHost; merge: MergeHost; row: BoardRow; worktree: string | null; lane: { id: string; key: string } | null; chat: { id: string; title: string } | null; onClose: () => void; onMerged: () => void }) {
   const [detail, setDetail] = useState<PullDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [methods, setMethods] = useState<MergeMethods | null>(null);
@@ -322,9 +326,10 @@ function PullDetailPane({ host, merge, row, worktree, chat, onClose, onMerged }:
       detail={detail}
       error={error}
       merge={<PullMerge host={merge} row={row} worktree={worktree} methods={methodsOf(methods)} onMerged={onMerged} />}
+      review={row.source === "github" && detail ? <PullReview key={key} host={host} row={row} detail={detail} lane={lane} /> : undefined}
       chat={chat?.title ?? null}
       onOpenChat={() => chat && getStore().actions.openSession(chat.id)}
-      onStartLane={() => {
+      onStartLane={lane ? undefined : () => {
         const source = pullLaneSource(row.source, row.repo, row.pull.number);
         if (!source) return;
         // The + menu lives on the Code page: from Tasks that page opens first and the menu opens as it mounts (newMenu.ts), as
@@ -336,6 +341,11 @@ function PullDetailPane({ host, merge, row, worktree, chat, onClose, onMerged }:
       onOpenUrl={(url) => void openExternal(url).catch(() => undefined)}
     />
   );
+}
+
+/** A request stays readable after it drops out of the open-only list, until the person dismisses it. */
+export function retainedPull(rows: readonly BoardRow[], selected: BoardRow | null): BoardRow | undefined {
+  return selected ? rows.find((r) => rowKey(r) === rowKey(selected)) ?? selected : undefined;
 }
 
 export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost }) {
@@ -351,7 +361,7 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
   const watch = useMemo(() => new BoardWatch(host, () => typeof document === "undefined" || document.visibilityState !== "hidden"), [host]);
   const state = useSyncExternalStore(watch.subscribe, watch.get, watch.get);
   const tk = useTasks();
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setSel] = useState<BoardRow | null>(null);
 
   useEffect(() => {
     void watch.setProjects(projectsKey ? projectsKey.split("\n") : []);
@@ -370,7 +380,7 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
   useEffect(() => {
     if (!tk.pick || state.at === null) return;
     const hit = rowOf(state.rows, tk.pick.source, tk.pick.repo, tk.pick.number);
-    if (hit) setSel(rowKey(hit));
+    if (hit) setSel(hit);
     clearPick();
   }, [tk.pick, state.rows, state.at]);
 
@@ -392,22 +402,29 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
     return key ? (chats.get(key) ?? null) : null;
   };
   const laneOf = (row: BoardRow): string | null => (row.pull.same === true && row.pull.head ? (lanes.get(`${repoKey(row.source, row.repo)}\n${row.pull.head}`) ?? null) : null);
-  const open = sel ? state.rows.find((r) => rowKey(r) === sel) : undefined;
+  const repairLane = (row: BoardRow): { id: string; key: string } | null => {
+    const rec = reviewLane(ss.list, row, (id) => getSessions().chatKey(id));
+    const key = rec && reviewBoxKey(rec, (id) => getSessions().chatKey(id));
+    return rec && key ? { id: rec.id, key } : null;
+  };
+  // Keep the request being read when closing removes its row from the next open-only list.
+  // Its shell ask still reads state again, so this retained detail can safely offer Reopen.
+  const open = retainedPull(state.rows, sel);
   return (
     <div className={`prs${open ? " has-detail" : ""}`} data-testid="prs">
       <div className="prs-main" role="region" aria-label={t("prs.list")} data-testid="prs-list" aria-busy={state.loading}>
         <PullsListView
           state={state}
           noProjects={projects.length === 0}
-          selected={open ? sel : null}
-          isLane={(r) => laneOf(r) !== null}
+          selected={open ? rowKey(open) : null}
+          isLane={(r) => laneOf(r) !== null || repairLane(r) !== null}
           chatOf={(r) => chatOf(r)?.title ?? null}
-          onOpen={(r) => setSel(rowKey(r))}
+          onOpen={setSel}
           onOpenUrl={(url) => void openExternal(url).catch(() => undefined)}
           onRetry={() => void watch.read()}
         />
       </div>
-      {open && <PullDetailPane host={host} merge={merge} row={open} worktree={laneOf(open)} chat={chatOf(open)} onClose={() => setSel(null)} onMerged={() => void watch.read()} />}
+      {open && <PullDetailPane key={rowKey(open)} host={host} merge={merge} row={open} worktree={laneOf(open)} lane={repairLane(open)} chat={chatOf(open)} onClose={() => setSel(null)} onMerged={() => void watch.read()} />}
     </div>
   );
 }

@@ -199,3 +199,9 @@ it("Quick open is the palette's accessible file list, with its own key and a cut
   expect(html).toContain('role="status"');
   expect(html).not.toContain('data-row="go:');
 });
+
+it("draws a script's fixed Control key in the same caps as settable action keys", () => {
+  const html = draw({ groups: [{ key: "do", heading: "pal.do", icon: "terminal", rows: [{ id: "do:terminal-script:a", label: "Run checks", fixedKey: { caps: ["⌃", "1"], aria: "Control+1", text: "⌃1" }, run: noop }] }] });
+  expect(html).toContain('aria-keyshortcuts="Control+1"');
+  expect(html).toContain('<kbd class="kcap">⌃</kbd>');
+});

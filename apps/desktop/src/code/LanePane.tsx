@@ -253,7 +253,7 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
     <LanePaneView
       view={view}
       onView={(v) => setPaneView(chatKey, v)}
-      filePane={view === "files" ? <LaneFiles dir={laneDir} mark={mark} /> : null}
+      filePane={view === "files" ? <LaneFiles key={laneDir} dir={laneDir} mark={mark} running={Boolean(chat?.turn)} /> : null}
       width={width}
       keys={keys}
       files={files}

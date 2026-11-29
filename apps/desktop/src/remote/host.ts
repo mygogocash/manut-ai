@@ -41,6 +41,7 @@ import { Roads } from "./roads";
 import { Projector, askBinding } from "./project";
 import { type PushStore, PushPlan, memoryPushStore } from "./push";
 import { type ChatSources, type MacActions, Server } from "./serve";
+import type { MachineWork } from "./work";
 
 export interface RemoteMacDeps {
   readonly keyring: Keyring;
@@ -51,6 +52,7 @@ export interface RemoteMacDeps {
   readonly probe: RelayProbe;
   readonly chats: ChatSources;
   readonly actions: MacActions;
+  readonly work?: MachineWork;
   now(): number;
   readonly timers?: Timers;
   readonly random?: RandomBytes;
@@ -260,6 +262,8 @@ export class RemoteMac {
       push: (deviceId, message) => this.#push(deviceId, message),
       projector: this.#projector,
       notify: (deviceId, endpoint) => this.#notify(deviceId, endpoint),
+      work: this.#deps.work,
+      revoke: (deviceId) => this.unpair(deviceId),
     });
     this.#pairing = new PairingDoor({
       hostId: identity.hostId,
@@ -403,8 +407,8 @@ export class RemoteMac {
     }
   }
 
-  /** Sets what a paired phone may do from afar (item 108b), from Settings: only the levels offered there (Watch and
-   *  Answer until Work's requests exist). Serving reads each phone's level from the vault at every request, so it applies
+  /** Sets what a paired phone may do from afar, from Settings: Watch, Answer or Work. Serving reads each phone's level
+   *  from the vault at every request, so it applies
    *  to that phone's next request on any session it has open; a narrower level is held before the keychain write is
    *  awaited (keys.ts). */
   async setLevel(id: string, level: Level): Promise<void> {
@@ -549,7 +553,7 @@ export class RemoteMac {
         if (message === null) return;
         const server = this.#server;
         if (!server) throw new Error("off");
-        for (const reply of await server.handle(state.deviceId, message)) this.#send(stream, s, reply);
+        for (const reply of await server.handle(state.deviceId, message, String(stream))) this.#send(stream, s, reply);
         return;
       }
       default:
@@ -594,6 +598,7 @@ export class RemoteMac {
     const state = s.state;
     s.state = { kind: "dead" };
     if (state.kind === "open") {
+      this.#server?.endSession(state.deviceId, String(stream));
       state.channel.close();
       const still = [...this.#streams.values()].some((o) => o.state.kind === "open" && o.state.deviceId === state.deviceId);
       if (!still) this.#server?.left(state.deviceId);

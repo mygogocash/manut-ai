@@ -5,6 +5,6 @@
 import "./laneDot.css";
 import type { LaneMark } from "./laneMark";
 
-export function LaneDot({ mark, testId }: { mark: LaneMark; testId?: string }) {
+export function LaneDot({ mark, testId }: { mark: { tone: LaneMark["tone"]; status: string }; testId?: string }) {
   return <span className={`lane-dot${mark.tone ? ` ${mark.tone}` : ""}`} aria-hidden="true" data-testid={testId} data-tone={mark.tone || "plain"} data-status={mark.status} />;
 }

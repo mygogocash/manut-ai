@@ -68,5 +68,7 @@ export const rm = {
   "rm.level.watch": "Watch",
   "rm.level.answer": "Answer",
   "rm.level.work": "Work",
-  "rm.levels": "Watch: the phone sees your chats and their asks, can say No and can stop a turn. Answer: it can also allow once and answer questions, each with Face ID or its passcode. A change applies to the phone's next request.",
+  "rm.levels": "Watch: the phone sees your chats and their asks, can say No and can stop a turn. Answer: it can also allow once and answer questions, each with Face ID or its passcode. Work: it can also start lanes in Ask mode and send messages, after its passkey. A change applies to the phone's next request.",
+  "rm.work.machine": "This Mac",
+  "rm.work.notStarted": "This connection no longer permits starting the lane. Start it again from this Mac.",
 };

@@ -266,32 +266,32 @@
 /* The Diff as a review (PaneDiff.tsx, item 146): a bar of switches (which changes, unified or side by side, the list or one file), then
    sections of files. A commit's heading is a button that opens its files; Not committed yet is a plain heading. One file at a time
    has Prev and Next around its place, and the file under them takes the height its lines need. */
-.lpane .pd {
+:is(.lpane, .prs-pull-diff) .pd {
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
 }
-.lpane .pd-bar {
+:is(.lpane, .prs-pull-diff) .pd-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
 }
-.lpane .pd-list,
-.lpane .pd-one {
+:is(.lpane, .prs-pull-diff) .pd-list,
+:is(.lpane, .prs-pull-diff) .pd-one {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
 }
-.lpane .pd-sec {
+:is(.lpane, .prs-pull-diff) .pd-sec {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
-.lpane .pd-sec-h {
+:is(.lpane, .prs-pull-diff) .pd-sec-h {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -306,52 +306,52 @@
   text-align: left;
   color: var(--ink);
 }
-.lpane button.pd-sec-h:hover {
+:is(.lpane, .prs-pull-diff) button.pd-sec-h:hover {
   background: var(--hov);
 }
-.lpane button.pd-sec-h:focus-visible {
+:is(.lpane, .prs-pull-diff) button.pd-sec-h:focus-visible {
   outline: 2px solid var(--aui-border-strong);
   outline-offset: 1px;
 }
-.lpane .pd-chev {
+:is(.lpane, .prs-pull-diff) .pd-chev {
   display: inline-flex;
   flex: none;
   width: 12px;
   color: var(--aui-muted);
 }
-.lpane .pd-sec-h[aria-expanded="true"] .pd-chev {
+:is(.lpane, .prs-pull-diff) .pd-sec-h[aria-expanded="true"] .pd-chev {
   transform: rotate(90deg);
 }
-.lpane .pd-id {
+:is(.lpane, .prs-pull-diff) .pd-id {
   flex: none;
   color: var(--aui-muted);
 }
-.lpane .pd-sub {
+:is(.lpane, .prs-pull-diff) .pd-sub {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.lpane .pd-n {
+:is(.lpane, .prs-pull-diff) .pd-n {
   flex: none;
   font-size: 12px;
   font-weight: 400;
 }
-.lpane .pd-nav {
+:is(.lpane, .prs-pull-diff) .pd-nav {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
-.lpane .pd-place {
+:is(.lpane, .prs-pull-diff) .pd-place {
   min-width: 5ch;
   text-align: center;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--aui-muted);
 }
-.lpane .pd-in {
+:is(.lpane, .prs-pull-diff) .pd-in {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -417,31 +417,31 @@
 }
 
 /* Review controls stay beside the path and counts, with the code body's disclosure separate from the reading mark. */
-.lpane .dv-head {
+:is(.lpane, .prs-pull-diff) .dv-head {
   height: auto;
   min-height: 32px;
   flex-wrap: wrap;
   padding-top: 3px;
   padding-bottom: 3px;
 }
-.lpane .pd-file-acts {
+:is(.lpane, .prs-pull-diff) .pd-file-acts {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   margin-left: auto;
 }
-.lpane .pd-viewed {
+:is(.lpane, .prs-pull-diff) .pd-viewed {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   cursor: pointer;
   white-space: nowrap;
 }
-.lpane .pd-viewed input {
+:is(.lpane, .prs-pull-diff) .pd-viewed input {
   margin: 0;
   accent-color: var(--aui-primary);
 }
-.lpane .pd-fold {
+:is(.lpane, .prs-pull-diff) .pd-fold {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -449,30 +449,30 @@
   height: 26px;
   border-radius: var(--rad);
 }
-.lpane .pd-fold svg {
+:is(.lpane, .prs-pull-diff) .pd-fold svg {
   width: 12px;
   height: 12px;
 }
-.lpane .pd-fold[aria-expanded="true"] svg {
+:is(.lpane, .prs-pull-diff) .pd-fold[aria-expanded="true"] svg {
   transform: rotate(90deg);
 }
-.lpane .pd-fold:hover {
+:is(.lpane, .prs-pull-diff) .pd-fold:hover {
   background: var(--hov);
 }
-.lpane .pd-fold:focus-visible,
-.lpane .pd-viewed input:focus-visible {
+:is(.lpane, .prs-pull-diff) .pd-fold:focus-visible,
+:is(.lpane, .prs-pull-diff) .pd-viewed input:focus-visible {
   outline: 2px solid var(--aui-border-strong);
   outline-offset: 1px;
 }
-.lpane .pd-generated,
-.lpane .pd-read-failed {
+:is(.lpane, .prs-pull-diff) .pd-generated,
+:is(.lpane, .prs-pull-diff) .pd-read-failed {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
   min-width: 0;
 }
-.lpane .pd-read-failed .btn {
+:is(.lpane, .prs-pull-diff) .pd-read-failed .btn {
   align-self: flex-start;
 }
 
@@ -489,3 +489,11 @@
 .lf-path { overflow-wrap: anywhere; margin: 8px 0; }
 .lf-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .lf-image { display: block; max-width: 100%; height: auto; margin-top: 12px; }
+
+/* Editing remains inside the pane, with the conflict choices beside the draft they affect. */
+.lf-edit { min-width: 0; }
+.lf-cm { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 12px 0; }
+.lf-conflict, .lf-action { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 12px 0; }
+.lf-action label { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.lf-action p, .lf-conflict p { overflow-wrap: anywhere; }
+.lf-edit .lf-bar { align-items: center; }

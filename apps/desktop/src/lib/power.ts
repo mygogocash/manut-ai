@@ -7,6 +7,7 @@
 import { t } from "../i18n";
 import { createWakeWatch, WAKE_TICK_MS } from "./wake";
 import { inTauri } from "./tauri";
+import { machineEnabled, machineSetting } from "../remote/machine";
 
 const CLOSE_KEY = "manut.window.close";
 const AWAKE_KEY = "manut.awake";
@@ -31,14 +32,15 @@ function write(key: string, v: string): void {
 /** The window's close hides manut to the tray (on unless the person chose Quit). */
 export const closeHides = (): boolean => read(CLOSE_KEY) !== "quit";
 /** Keep the computer awake while agents work (on unless turned off). */
-export const awakeEnabled = (): boolean => read(AWAKE_KEY) !== "off";
+export const awakePreference = (): boolean => read(AWAKE_KEY) !== "off";
+export const awakeEnabled = (): boolean => machineEnabled() || awakePreference();
 
 /** The tray menu's labels in the page's language. */
-const trayLabels = () => ({ open: t("tray.open"), quit: t("tray.quit") });
+const trayLabels = () => ({ open: t("tray.open"), quit: t("tray.quit"), machineLabel: t("tray.machine") });
 
 /** Tell the shell whether the close hides the window (and the tray's labels). The mock records it. */
 export async function sendWindowPrefs(): Promise<void> {
-  const prefs = { hide: closeHides(), ...trayLabels() };
+  const prefs = { hide: closeHides(), awake: awakePreference(), ...trayLabels() };
   if (!inTauri()) {
     (window as unknown as { __manutWindowPrefs?: typeof prefs[] }).__manutWindowPrefs ??= [];
     (window as unknown as { __manutWindowPrefs: typeof prefs[] }).__manutWindowPrefs.push(prefs);
@@ -119,7 +121,8 @@ let sendBusy: ((busy: boolean, now?: boolean) => void) | null = null;
 
 export function setAwakeEnabled(on: boolean): void {
   write(AWAKE_KEY, on ? "on" : "off");
-  if (!on && edges?.sent) {
+  void sendWindowPrefs();
+  if (!awakeEnabled() && edges?.sent) {
     edges.reset();
     sendBusy?.(false, true);
   }
@@ -149,6 +152,20 @@ export async function startPower(): Promise<void> {
 
   const host = getHost();
   sendBusy = (busy, now) => void host.power?.(busy, now ?? false).catch(() => undefined);
+  await machineSetting().load();
+  let machine = machineEnabled();
+  machineSetting().subscribe(() => {
+    const on = machineEnabled();
+    if (on === machine) return;
+    machine = on;
+    // Only forget a busy edge when power was actually released. Otherwise the next idle edge must still reach the
+    // shell, including when machine mode changes in the middle of a turn.
+    if (!awakeEnabled()) {
+      sendBusy?.(false, true);
+      edges?.reset();
+    }
+    void sendWindowPrefs();
+  });
   /** What the TERMINALS agents are doing now, as `working` reads it. */
   const readTerms = () => {
     const ss = getSessions().getState();

@@ -1,4 +1,4 @@
-//! Read-only files beside a lane (item 149). The lane's own runner supplies git's environment and config guards.
+//! Files beside a lane (items 149 and 165). The lane's own runner supplies git's environment and config guards.
 //! Only relative, listed paths are accepted. Links are resolved before the containment and git-metadata checks.
 use crate::{folder_open, lane::Git, lane_diff, tasks::mask_secrets};
 use serde::Serialize;
@@ -9,6 +9,9 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
+
+#[path = "lane_file_write.rs"]
+pub mod write;
 
 const MAX_PATHS: usize = 20_000;
 const MAX_TEXT: usize = 256 * 1024;
@@ -40,6 +43,8 @@ pub struct FileView {
     pub kind: String,
     pub content: String,
     pub cut: bool,
+    pub hash: Option<String>,
+    pub tracked: bool,
 }
 
 fn plain(path: &str) -> bool {
@@ -374,6 +379,8 @@ fn view_of(path: &str, bytes: &[u8]) -> FileView {
         kind: "binary".into(),
         content: String::new(),
         cut: bytes.len() > MAX_SOURCE,
+        hash: None,
+        tracked: false,
     };
     if let Some(mime) = image_type(bytes) {
         let lossy = String::from_utf8_lossy(bytes);
@@ -410,6 +417,10 @@ fn view_of(path: &str, bytes: &[u8]) -> FileView {
         end -= 1;
     }
     out.content = masked[..end].into();
+    // A masked or partial preview must never become the source of a destructive save.
+    if !out.cut && masked == text {
+        out.hash = Some(write::hash(bytes));
+    }
     out
 }
 
@@ -422,7 +433,9 @@ pub fn read(home: &Path, worktree: &str, path: &str) -> Result<FileView, String>
         .take((MAX_SOURCE + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| "unread")?;
-    Ok(view_of(path, &bytes))
+    let mut view = view_of(path, &bytes);
+    view.tracked = write::tracked(&git, &dir, path, began)?;
+    Ok(view)
 }
 
 /// Item 148 remains the only editor launcher; this adds the lane and relative/listed-path checks before calling it.

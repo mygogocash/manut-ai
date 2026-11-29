@@ -1,5 +1,5 @@
 // The desktop app's session host: every call goes through the Tauri shell. Split out of host.ts (item 125c); host.ts re-exports it.
-import { readFiles, readFile, readSearch } from "../code/fileRead";
+import { readFiles, readFile, readSearch, readSaved } from "../code/fileRead";
 import { type AgentId, type AgentInfo } from "./agents";
 import { tauriTurnFiles, type TurnFilesHost } from "./turnFiles";
 import { type CustomEntry, type CustomList, type CustomPreview } from "./custom";
@@ -327,6 +327,22 @@ export class TauriHost implements SessionHost, BuddyHost {
     const { invoke } = await this.core();
     return readFiles(await invoke("lane_files", { worktree }));
   }
+  async laneFileSave(worktree: string, path: string, content: string, hash: string) {
+    const { invoke } = await this.core();
+    return readSaved(await invoke("lane_file_save", { worktree, path, content, hash }));
+  }
+  async laneFileNew(worktree: string, path: string) {
+    const { invoke } = await this.core();
+    await invoke("lane_file_create", { worktree, path });
+  }
+  async laneFileRename(worktree: string, path: string, to: string) {
+    const { invoke } = await this.core();
+    await invoke("lane_file_rename", { worktree, path, to });
+  }
+  async laneFileRemove(worktree: string, path: string, untracked: boolean) {
+    const { invoke } = await this.core();
+    await invoke("lane_file_remove", { worktree, path, untracked });
+  }
   async laneFile(worktree: string, path: string) {
     const { invoke } = await this.core();
     return readFile(await invoke("lane_file", { worktree, path }));
@@ -410,6 +426,10 @@ export class TauriHost implements SessionHost, BuddyHost {
   async codexConversation(id: number) {
     const { invoke } = await this.core();
     return invoke<string | null>("codex_conversation", { id });
+  }
+  async terminalState(id: number) {
+    const { invoke } = await this.core();
+    return invoke<import("./terminalState").TerminalState | null>("terminal_state", { id });
   }
   async badge(count: number) {
     const { invoke } = await this.core();

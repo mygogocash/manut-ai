@@ -1,13 +1,19 @@
 // Where the Tasks page's lists come from. In the desktop app: the shell's `tasks_*` commands (src-tauri/src/tasks.rs),
 // which run the person's own `gh` / `glab` with a fixed, read-only argv. In a plain browser (dev, e2e against the mock
 // bridge) a mock answers from `window.__manutTasks` and records every call in `window.__manutTaskCalls`.
+// Item 158 adds exact-record public-write asks through its separate shell ledger; list and detail reads remain reads.
 //
 // The "나" (Me) scope and the GitHub accounts (src-tauri/src/gh_me.rs) come through the same host: the page sends
 // only an account id (`<login>@<host>`), a section word and a page number; a non-active account's token never
 // reaches the page (the shell reads it for one `gh` call and drops it).
+import type { ApprovalRecord } from "@manut/approval-core";
+import { exactPullApproval, hasWords, type PullActionAsk, type PullActionRequest, type PullActionDone } from "./pullReply";
 import { maskSecrets } from "../lib/secrets";
 import type { CliSource, CliStatus, GhAccount, GhAccounts, MeFailKind, MeItem, MePage, MeSection, MergeMethods, OtherBoard, OtherRemote, PullBoard, PullDetail, PullRow, TaskDetail, TaskFilter, TaskItem, TaskKind, TaskPage, TaskRemote } from "./types";
 import { PAGE } from "./types";
+import { readLaneFolder } from "../code/laneFolder";
+import { NO_COMMENTS, type PullComments, type PullDiff } from "./pullReview";
+import { pullLaneSource } from "./pulls";
 import { inTauri } from "../lib/tauri";
 
 /** A "나" list that failed, with why (`rate`: GitHub's rate limit, `auth`: sign in again, `other`). */
@@ -46,6 +52,13 @@ export interface TaskHost {
   board?(source: CliSource, repo: string): Promise<PullBoard>;
   /** One request opened in the app: description, checks, changed files and counts. Only reads. */
   pullView?(source: CliSource, repo: string, number: number): Promise<PullDetail>;
+  /** Item 151: fixed GitHub read calls, never mutations. */
+  pullDiff?(repo: string, number: number): Promise<PullDiff>;
+  pullComments?(repo: string, number: number): Promise<PullComments>;
+  /** Item 158: asks only. A write requires the exact settled record, consumed by the shell once. */
+  pullActionAsk?(request: PullActionRequest): Promise<PullActionAsk>;
+  pullActionSettle?(approval: ApprovalRecord): Promise<PullActionDone>;
+  pullActionWithdraw?(id: string): Promise<void>;
   /** The merge methods `repo` allows. Only reads. */
   methods?(source: CliSource, repo: string): Promise<MergeMethods>;
   /** The Azure DevOps, Gitea or Forgejo repository the project at `cwd` is in (item 100b), read by the shell from the folder, when
@@ -56,7 +69,7 @@ export interface TaskHost {
   otherBoard?(cwd: string): Promise<OtherBoard | null>;
 }
 
-class TauriTaskHost implements TaskHost {
+export class TauriTaskHost implements TaskHost {
   readonly kind = "tauri" as const;
   private core = () => import("@tauri-apps/api/core");
   async status(source: CliSource, fresh = false) {
@@ -90,6 +103,31 @@ class TauriTaskHost implements TaskHost {
   async pullView(source: CliSource, repo: string, number: number) {
     const { invoke } = await this.core();
     return invoke<PullDetail>("pulls_view", { source, repo, number });
+  }
+  async pullDiff(repo: string, number: number): Promise<PullDiff> {
+    checkReview(repo, number);
+    const { invoke } = await this.core();
+    const raw = await invoke<{ too_large: boolean }>("pulls_diff", { request: { repo, number } });
+    const folder = readLaneFolder(raw);
+    if (!folder) throw new Error("review_unread");
+    return { ...folder, tooLarge: raw.too_large };
+  }
+  async pullComments(repo: string, number: number): Promise<PullComments> {
+    checkReview(repo, number);
+    const { invoke } = await this.core();
+    return invoke<PullComments>("pulls_comments", { request: { repo, number } });
+  }
+  async pullActionAsk(request: PullActionRequest): Promise<PullActionAsk> {
+    const { invoke } = await this.core();
+    return invoke("pull_action_ask", { request });
+  }
+  async pullActionSettle(approval: ApprovalRecord): Promise<PullActionDone> {
+    const { invoke } = await this.core();
+    return invoke("pull_action_settle", { approval });
+  }
+  async pullActionWithdraw(id: string): Promise<void> {
+    const { invoke } = await this.core();
+    await invoke("pull_action_withdraw", { id });
   }
   async methods(source: CliSource, repo: string) {
     const { invoke } = await this.core();
@@ -133,6 +171,9 @@ export interface MockTasks {
   pullDetails?: Record<string, Partial<Omit<PullDetail, "pull">>>;
   /** `<source>:<repo>` -> the merge methods it allows (else all three, not read) */
   methods?: Record<string, MergeMethods>;
+  pullDiffs?: Record<string, { files: unknown[]; more_files?: number; too_large?: boolean }>;
+  pullComments?: Record<string, PullComments>;
+  reviewErrors?: Record<string, string>;
   /** Other hosts (item 100b): folder -> its repository there and every open request, as the shell answers when the host's CLI is
    *  installed (a folder not named: none, or its CLI is not here) */
   others?: Record<string, OtherRemote & { items: PullRow[]; error?: string }>;
@@ -147,15 +188,21 @@ export type MockTaskCall =
   | { op: "me"; account: string; section: MeSection; page: number; fresh: boolean }
   | { op: "board"; source: CliSource; repo: string }
   | { op: "pullView"; source: CliSource; repo: string; number: number }
+  | { op: "pullDiff" | "pullComments"; repo: string; number: number }
+  | { op: "pullActionAsk"; request: PullActionRequest }
+  | { op: "pullActionSettle"; approval: ApprovalRecord }
+  | { op: "pullActionWrite"; ask: PullActionAsk }
+  | { op: "pullActionWithdraw"; id: string }
   | { op: "methods"; source: CliSource; repo: string }
   | { op: "otherRemote"; cwd: string }
   | { op: "otherBoard"; cwd: string };
 
 type G = { __manutTasks?: MockTasks; __manutTaskCalls?: MockTaskCall[] };
 
-class MockTaskHost implements TaskHost {
+export class MockTaskHost implements TaskHost {
   readonly kind = "mock" as const;
   constructor(private g: G = globalThis as G) {}
+  private actionAsks = new Map<string, { ask: PullActionAsk; decided: boolean }>();
   private log(c: MockTaskCall) {
     (this.g.__manutTaskCalls ??= []).push(c);
   }
@@ -224,6 +271,58 @@ class MockTaskHost implements TaskHost {
     if (!pull) throw new Error(`no #${number}`);
     const d = this.data.pullDetails?.[`${source}:${repo}:${number}`] ?? {};
     return { pull, body: d.body ?? "", checks: d.checks ?? [], files: d.files ?? [], additions: d.additions ?? null, deletions: d.deletions ?? null, changed: d.changed ?? null };
+  }
+  async pullDiff(repo: string, number: number): Promise<PullDiff> {
+    checkReview(repo, number);
+    this.log({ op: "pullDiff", repo, number });
+    const error = this.data.reviewErrors?.[`diff:${repo}:${number}`];
+    if (error) throw new Error(error);
+    const raw = this.data.pullDiffs?.[`github:${repo}:${number}`] ?? { files: [] };
+    const files = raw.files.map((value) => {
+      if (!value || typeof value !== "object") return value;
+      const file = value as Record<string, unknown>;
+      return { ...file, diff: maskSecrets(typeof file.diff === "string" ? file.diff : "") };
+    });
+    return { ...readLaneFolder({ ...raw, files })!, tooLarge: raw.too_large ?? false };
+  }
+  async pullComments(repo: string, number: number): Promise<PullComments> {
+    checkReview(repo, number);
+    this.log({ op: "pullComments", repo, number });
+    const error = this.data.reviewErrors?.[`comments:${repo}:${number}`];
+    if (error) throw new Error(error);
+    return this.data.pullComments?.[`github:${repo}:${number}`] ?? NO_COMMENTS;
+  }
+  async pullActionAsk(request: PullActionRequest): Promise<PullActionAsk> {
+    checkReview(request.repo, request.number);
+    const copy = structuredClone(request);
+    if (hasWords(copy.action)) copy.action.body = maskSecrets(copy.action.body);
+    this.log({ op: "pullActionAsk", request: copy });
+    const ask = { id: crypto.randomUUID(), request: copy, head: copy.action.kind === "lines" ? "a".repeat(40) : "" };
+    this.actionAsks.set(ask.id, { ask: structuredClone(ask), decided: false });
+    return ask;
+  }
+  async pullActionSettle(approval: ApprovalRecord): Promise<PullActionDone> {
+    const entry = this.actionAsks.get(approval.request.id);
+    if (!entry) throw new Error("not_found");
+    if (entry.decided) throw new Error("already_decided");
+    if (!exactPullApproval(approval, entry.ask)) throw new Error("approval_mismatch");
+    entry.decided = true;
+    this.log({ op: "pullActionSettle", approval });
+    if (approval.status !== "decided" || approval.decision.optionId === "no") return { outcome: "declined", error: "" };
+    this.log({ op: "pullActionWrite", ask: entry.ask });
+    const key = `github:${entry.ask.request.repo}:${entry.ask.request.number}`;
+    const action = entry.ask.request.action;
+    const comments = this.data.pullComments?.[key];
+    const thread = "thread" in action ? comments?.threads.find((t) => t.id === action.thread) : null;
+    if (thread && action.kind === "resolve") thread.resolved = true;
+    if (thread && action.kind === "unresolve") thread.resolved = false;
+    if (thread && action.kind === "reply") thread.comments.push({ id: "PRRC_reply", body: action.body, author: "you", created: 1, url: "", kind: "comment", state: "" });
+    return { outcome: "done", error: "" };
+  }
+  async pullActionWithdraw(id: string): Promise<void> {
+    const entry = this.actionAsks.get(id);
+    if (entry) entry.decided = true;
+    this.log({ op: "pullActionWithdraw", id });
   }
   async methods(source: CliSource, repo: string): Promise<MergeMethods> {
     this.log({ op: "methods", source, repo });
@@ -299,6 +398,32 @@ export class MaskingTaskHost implements TaskHost {
     const d = await this.inner.pullView(source, repo, number).catch((e) => Promise.reject(masked(e)));
     return { ...d, pull: maskItem(d.pull), body: maskSecrets(d.body), checks: d.checks.map((c) => ({ ...c, name: maskSecrets(c.name) })), files: d.files.map((f) => ({ ...f, path: maskSecrets(f.path) })) };
   }
+  async pullDiff(repo: string, number: number): Promise<PullDiff> {
+    checkReview(repo, number);
+    if (!this.inner.pullDiff) throw new Error("no_shell");
+    const d = await this.inner.pullDiff(repo, number).catch((e) => Promise.reject(masked(e)));
+    return { ...d, files: d.files.map((f) => ({ ...f, path: maskSecrets(f.path), from: f.from ? maskSecrets(f.from) : undefined, lines: f.lines.map(maskSecrets) })) };
+  }
+  async pullComments(repo: string, number: number): Promise<PullComments> {
+    checkReview(repo, number);
+    if (!this.inner.pullComments) throw new Error("no_shell");
+    const d = await this.inner.pullComments(repo, number).catch((e) => Promise.reject(masked(e)));
+    const mask = (c: PullComments["comments"][number]) => ({ ...c, id: maskSecrets(c.id), state: maskSecrets(c.state), author: maskSecrets(c.author), body: maskSecrets(c.body), url: maskSecrets(c.url) });
+    return { ...d, threads: d.threads.map((thread) => ({ ...thread, id: maskSecrets(thread.id), path: maskSecrets(thread.path), comments: thread.comments.map(mask) })), comments: d.comments.map(mask) };
+  }
+  async pullActionAsk(request: PullActionRequest): Promise<PullActionAsk> {
+    if (!this.inner.pullActionAsk) throw new Error("no_shell");
+    return this.inner.pullActionAsk(request).catch((e) => Promise.reject(masked(e)));
+  }
+  async pullActionSettle(approval: ApprovalRecord): Promise<PullActionDone> {
+    if (!this.inner.pullActionSettle) throw new Error("no_shell");
+    const done = await this.inner.pullActionSettle(approval).catch((e) => Promise.reject(masked(e)));
+    return { ...done, error: maskSecrets(done.error) };
+  }
+  async pullActionWithdraw(id: string): Promise<void> {
+    if (!this.inner.pullActionWithdraw) throw new Error("no_shell");
+    await this.inner.pullActionWithdraw(id);
+  }
   methods(source: CliSource, repo: string): Promise<MergeMethods> {
     if (!this.inner.methods) return Promise.resolve({ merge: true, squash: true, rebase: true, read: false });
     return this.inner.methods(source, repo).catch((e) => Promise.reject(masked(e)));
@@ -319,4 +444,8 @@ export class MaskingTaskHost implements TaskHost {
 let host: TaskHost | null = null;
 export function taskHost(): TaskHost {
   return (host ??= new MaskingTaskHost(inTauri() ? new TauriTaskHost() : new MockTaskHost()));
+}
+
+function checkReview(repo: string, number: number): void {
+  if (!pullLaneSource("github", repo, number)) throw new Error("bad_request");
 }

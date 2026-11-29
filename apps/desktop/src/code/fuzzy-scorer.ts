@@ -897,7 +897,7 @@ function normalizeQuery(original: string): {
 	// Remove quotes, wildcards, whitespace, ellipsis, trailing hash
 	const normalized = pathNormalized
 		.replace(/[*\u2026\s"]/g, "")
-		.replace(/(?<=.)#$/, "");
+		.replace(/(.)#$/, "$1");
 
 	return {
 		pathNormalized,

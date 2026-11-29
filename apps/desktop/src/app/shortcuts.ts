@@ -27,6 +27,8 @@
 //          terminal sees it, so it works with the keyboard inside a terminal (it is manut's, not the program's)
 // An approval card's own 1/2/3 keys live on the card (src/chat/cards), never here.
 // None of these fire while an input method is composing (a Korean, Japanese or Chinese word not yet committed).
+import { getScripts, runScript } from "../terminal/scripts";
+import { terminalScriptIndex } from "./keys";
 import { getPlaces } from "../palette/places";
 import { folderGroups, getFolderPrefs, orderFolders } from "../sessions/folders";
 import { useEffect } from "react";
@@ -147,6 +149,19 @@ export function onTerminalKey(e: KeyboardEvent): void {
   // the terminal behind it, where the person cannot see what changed. While Settings waits for an action's new keys, they
   // are the keys being set, not a shortcut.
   if (isFirstRunOpen(getStore().getState().ui) || keysRecording()) return;
+  const scriptIndex = composing(e) ? null : terminalScriptIndex(e);
+  if (scriptIndex !== null && !paletteOpen() && !keySheetOpen() && !(e.target as Element | null)?.closest?.('[role="dialog"], [role="menu"], [role="listbox"]')) {
+    const script = getScripts()[scriptIndex];
+    if (script) {
+      e.preventDefault(); e.stopPropagation();
+      if (!e.repeat) {
+        const store = getStore();
+        if (store.getState().ui.panelMax) store.actions.setPanelMax(false);
+        void runScript(script.id);
+      }
+      return;
+    }
+  }
   const hit = shortcutFor(e, isMac());
   // Ctrl+Shift+] / [ on Windows and Linux: manut's own chord, which no shell needs; inside a terminal xterm would
   // take it (as Ctrl+] / Ctrl+[), so it is taken here first. Every other Ctrl+key in a terminal stays the program's

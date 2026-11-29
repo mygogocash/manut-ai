@@ -38,6 +38,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.needsYou": "확인 필요",
   "ss.working": "작업 중",
   "ss.ready": "준비됨",
+  "ss.done": "완료",
   "ss.backToChat": "채팅으로 돌아가기",
   "ss.openTerminal": "터미널에서 열기",
   "ss.open.label": "열기 방식",

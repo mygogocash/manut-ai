@@ -13,6 +13,10 @@ import type { Places } from "./places";
 import type { IconName } from "../ui/icons";
 import type { EditorInfo } from "../code/editor";
 import type { LaneMark } from "../code/laneMark";
+import type { TerminalScript } from "../terminal/scriptTypes";
+import { scriptKey } from "../terminal/scripts";
+import type { KeyShown } from "../app/keyHints";
+import { isMacHere } from "../app/keys";
 import type { KeyAction } from "../app/keys";
 import { laneMarkOf } from "../code/laneMark";
 import type { LaneRow } from "../code/Lanes";
@@ -20,6 +24,7 @@ import type { LaneRow } from "../code/Lanes";
 /** What the registry needs of the app: plain data and the functions the app's own buttons call. */
 export interface PaletteCtx {
   lang: Lang;
+  scripts?: { rows: TerminalScript[]; run(id: string): void };
   /** the members the menu lists, in its order, with the name each shows */
   bots: { name: string; displayName: string }[];
   /** the member Home's Chat mode talks to (Buddy) while a new thread with them can be started, else null */
@@ -69,6 +74,8 @@ export interface Row {
   /** the app's key for this row's action, if it has one: drawn at the row's tail as the canvas's Search board does, always as the
    *  person set it on Settings › General › Keyboard (item 167d), and nothing when they gave it none */
   keyAction?: KeyAction;
+  /** A fixed key whose position follows the saved script bar. */
+  fixedKey?: KeyShown | null;
   run(): void;
 }
 
@@ -122,6 +129,11 @@ export interface ActionDef {
 }
 
 export const ACTIONS: ActionDef[] = [
+  {
+    id: "terminal-script",
+    elsewhere: "script-run",
+    offer: (c) => (c.scripts?.rows ?? []).map((s, index) => ({ id: `do:terminal-script:${s.id}`, label: t("scripts.run", { name: s.name }), icon: "terminal", fixedKey: scriptKey(index, isMacHere()), run: () => c.scripts?.run(s.id) })),
+  },
   {
     id: "quick-open",
     elsewhere: "lane-files-quick",

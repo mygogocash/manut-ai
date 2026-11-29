@@ -31,9 +31,8 @@ export interface Grant {
  *  exactly today's requests. */
 export const DEFAULT_GRANT: Grant = Object.freeze({ level: "answer", terminal: false, manage: false });
 
-/** The levels Settings offers the person at this Mac. Work and its permissions come once their requests exist (108c and
- *  later): offering them before would promise a phone something no request of this build does. */
-export const OFFERED_LEVELS: readonly Level[] = ["watch", "answer"];
+/** Work is offered with 108c's machine requests. Terminal and Manage wait for their later handlers. */
+export const OFFERED_LEVELS: readonly Level[] = ["watch", "answer", "work"];
 
 const RANK: Readonly<Record<Level, number>> = { watch: 0, answer: 1, work: 2 };
 

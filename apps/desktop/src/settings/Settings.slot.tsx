@@ -8,7 +8,7 @@
 // it (`accounts` at its accounts). Pages are `bot:<name>` and the App page names; the page lives in the store
 // (`ui.settingsPage`) so the model popover can deep-link to a bot, and a link to a page under the hood opens the hood.
 // Oh My Hermes also had Providers (`hermes auth`) and Remote machines (Hermes over SSH) here; both needed its bridge.
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import "./settings.css";
 import type { SlotProps } from "../features";
 import type { Bot, ModelOptions } from "../lib/protocol";
@@ -26,7 +26,8 @@ import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
 import { Toggle } from "../pages/kit";
-import { awakeEnabled, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
+import { awakePreference, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
+import { machineSetting } from "../remote/machine";
 import { isAppStore } from "../appStore";
 import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { ShopSettings } from "../onboarding/ShopSettings";
@@ -624,12 +625,13 @@ function TasksBarToggle() {
   return <Toggle on={tk.bar} label={t("tasks.barSetting")} onChange={setBar} testId="set-tasks-bar" />;
 }
 
-function CloseSeg() {
+function CloseSeg({ machine }: { machine: boolean }) {
   const [hide, setHide] = useState(closeHides());
   return (
     <Modes
       label={t("win.close")}
-      value={hide ? "tray" : "quit"}
+      value={machine || hide ? "tray" : "quit"}
+      disabled={machine}
       options={[
         { value: "tray", label: t("win.closeTray") },
         { value: "quit", label: t("win.closeQuit") },
@@ -661,11 +663,12 @@ function UpdateChannelSeg() {
   );
 }
 
-function AwakeToggle() {
-  const [on, setOn] = useState(awakeEnabled());
+function AwakeToggle({ machine }: { machine: boolean }) {
+  const [on, setOn] = useState(awakePreference());
   return (
     <Toggle
-      on={on}
+      on={machine || on}
+      disabled={machine}
       label={t("awake.title")}
       onChange={(v) => {
         setAwakeEnabled(v);
@@ -785,6 +788,8 @@ function FollowUpSeg() {
 
 function GeneralPage() {
   const s = useStore();
+  const setting = machineSetting();
+  const machine = useSyncExternalStore(setting.subscribe, setting.snapshot, setting.snapshot).status?.on === true;
   const h = s.hello;
   return (
     <div className="st-page">
@@ -865,11 +870,11 @@ function GeneralPage() {
       <TitlesRows />
       <div className="st-gh">{t("set.system")}</div>
       <div className="st-grp" data-testid="set-system">
-        <Row title={t("win.close")} hint={t(isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>
-          <CloseSeg />
+        <Row title={t("win.close")} hint={t(machine ? "machine.general" : isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>
+          <CloseSeg machine={machine} />
         </Row>
-        <Row title={t("awake.title")} hint={t("awake.hint")}>
-          <AwakeToggle />
+        <Row title={t("awake.title")} hint={t(machine ? "machine.general" : "awake.hint")}>
+          <AwakeToggle machine={machine} />
         </Row>
         {/* the App Store edition's updates come from the store, so it says so where a person looks for updates
             (docs/app-store.md); the GitHub build's own updater shows itself in the side menu when one is found */}

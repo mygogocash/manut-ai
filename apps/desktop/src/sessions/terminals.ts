@@ -23,6 +23,7 @@ import { termTheme } from "./term/themes";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { termActs } from "./termActivity";
+import { followTerminalState } from "./terminalState";
 import { isLinkId } from "./termLink";
 import { agentDef, asksFirst, idInUse, isShell, LAST_LINE_MAX, refusedResume, SHELL, termEnd, termMarkAgent, lastPrintedLine, setsUpScreen, UI_BYTES, sessionMode, type SessionRec, type Unseen } from "./agents";
 import type { ConvState, SessionHost } from "./host";
@@ -54,6 +55,7 @@ export interface TerminalsDeps {
   nameOf(r: SessionRec): string;
   /** Marks session `id`'s row; true when that is new (a notification then goes out). */
   flag(id: string, what: Unseen): boolean;
+  seen(id: string): void;
   /** The notifier of a session's state, as the app last set it. */
   notifyState(): ((id: string, n: SessionNote) => void) | null;
   tellEnd(id: string, kind: "ended" | "failed", detail: { code?: number | null; error?: string }): void;
@@ -80,6 +82,7 @@ export function createTerminals(d: TerminalsDeps) {
   const termRuns = new Map<string, number>();
   /** What stops following each session's foreground CLI (its pty's `session-fg` events). */
   const fgOff = new Map<string, () => void>();
+  const statusOff = new Map<string, () => void>();
 
   /** TERMINALS Codex sessions that do not know their conversation id yet: the next ask. A running Codex holds its
    *  own rollout open once its first prompt is answered, so while the row's Codex runs the shell is asked which
@@ -133,6 +136,9 @@ export function createTerminals(d: TerminalsDeps) {
       return;
     }
     const run = ++t.run;
+    statusOff.get(id)?.();
+    statusOff.delete(id);
+    if (r.terminalState) patchRec(id, { terminalState: undefined });
     const shell = isShell(r.agent);
     const io: TermIo = shell ? getShellHost() : host;
     t.io = io;
@@ -261,6 +267,9 @@ export function createTerminals(d: TerminalsDeps) {
         // a program manut stopped (the row closed, Restart) or one already replaced says nothing more
         if (terms.get(id) !== t || t.run !== run) return;
         t.closed = true;
+        statusOff.get(id)?.();
+        statusOff.delete(id);
+        if (rec(id)?.terminalState) patchRec(id, { terminalState: undefined });
         termActs.patch(id, { progress: undefined });
         if (lineTimer !== null) clearTimeout(lineTimer);
         lineTimer = null;
@@ -354,6 +363,16 @@ export function createTerminals(d: TerminalsDeps) {
       t.reflowed = false; // nothing was drawn by the program yet: no screen of its to redraw
       if (t.settle === null) tellSize(t);
       if (!ofChat) patchRec(id, { status: "running" });
+      if (!ofChat && r.agent === "claude" && host.terminalState) {
+        statusOff.set(id, followTerminalState(() => host.terminalState!(hostId), (next) => {
+          if (terms.get(id) !== t || t.run !== run || t.closed) return;
+          const previous = rec(id)?.terminalState;
+          if (previous?.state === next.state && previous.at === next.at) return;
+          patchRec(id, { terminalState: next });
+          if (next.state === "done") flag(id, "end");
+          else if (next.state === "working") d.seen(id);
+        }));
+      }
       if (!ofChat && r.agent === "codex" && !rec(id)?.agentSession) findCodexId(id, t, run, hostId, CODEX_ID_FIRST_MS);
     } catch (e) {
       if (t.run !== run) return;
@@ -410,6 +429,8 @@ export function createTerminals(d: TerminalsDeps) {
     histOf.delete(id);
     clearTimeout(codexIdTimer.get(id));
     codexIdTimer.delete(id);
+    statusOff.get(id)?.();
+    statusOff.delete(id);
     fgOff.get(id)?.();
     fgOff.delete(id);
     if (t.hostId !== null && !t.closed) void t.io.close(t.hostId).catch(() => undefined);
@@ -550,6 +571,7 @@ export function createTerminals(d: TerminalsDeps) {
       });
       onProgress(el, (st) => {
         if (!rec(id) || tt.closed) return;
+        if (rec(id)?.terminalState) return;
         if (st === "busy") return termActs.patch(id, { progress: true });
         if (!termActs.get(id).progress) return;
         termActs.patch(id, { progress: undefined });

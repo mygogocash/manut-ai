@@ -88,7 +88,17 @@ export function spoken(text: string, max = 140): string {
     )
     .filter(Boolean);
   // `.` `!` `?` end a sentence before a space (not `c.ts`, `x.y`); full-width marks end one wherever they stand
-  const sentences = lines.flatMap((l) => l.split(/(?<=[.!?])\s+|(?<=[。！？])(?![。！？])/).map((x) => x.trim()).filter(Boolean));
+  const sentences = lines.flatMap((line) => {
+    const parts: string[] = [];
+    let start = 0;
+    // Capture the punctuation's position instead of looking behind it, which macOS 11 cannot parse.
+    for (const match of line.matchAll(/[.!?]\s+|[。！？](?![。！？])/g)) {
+      parts.push(line.slice(start, match.index + 1));
+      start = match.index + match[0].length;
+    }
+    parts.push(line.slice(start));
+    return parts.map((x) => x.trim()).filter(Boolean);
+  });
   const picked: string[] = [];
   for (const x of sentences) {
     picked.push(x);
