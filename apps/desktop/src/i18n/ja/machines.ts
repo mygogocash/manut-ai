@@ -267,4 +267,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.terminal.short": "Terminal",
   "machines.manage.short": "Manage",
   "machines.terminal.note": "Work の接続に Terminal を許可すると、その接続はこの Mac でログインシェルを開けます。誰かがこの Mac の前に座っているのと同じことができ、開くたびにパスキーが必要です。入力が15分間ないと自動的に閉じ、ここからいつでも閉じることもできます。",
+  // Moving a project (item 108i): what the sheet says the passkey is for.
+  "machines.touch.move_out": "{machine} からプロジェクトを別のマシンへコピーする",
+  "machines.touch.move_in": "{machine} にプロジェクトをコピーする",
 };
