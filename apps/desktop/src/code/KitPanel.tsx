@@ -25,6 +25,7 @@ import { usePlace } from "../palette/places";
 import { getHost } from "../sessions/host";
 import { openFolderInEditor } from "./editor";
 import { KeptLanes, useLaneProjects } from "./KeptLanes";
+import { setLaneView, useLaneView, type LaneView } from "./laneView";
 import { LaneSync } from "./LaneSync";
 import { MainMoved } from "./MainMoved";
 import { AutoPull } from "./AutoPull";
@@ -74,6 +75,8 @@ export interface KitPanelProps {
   children?: ReactNode;
   /** The lanes' folders kept on this computer, under the lanes (KitPanel fills it: KeptLanes.tsx). */
   kept?: ReactNode;
+  laneView?: LaneView;
+  onLaneView?: (view: LaneView) => void;
   /** The project's own icon (item 100b, ProjectIcon.tsx), shown before its name when its folder keeps one. */
   icon?: string | null;
   /** The next step under the Lanes band while the project has nothing in it yet (item 167g; KitPanel fills it: NextStep.tsx). */
@@ -89,10 +92,10 @@ export function KitPanelView(p: KitPanelProps) {
   return (
     <section className="kitp" aria-labelledby="kit-dial-title" data-testid="kit-panel">
       {/* the project's lanes come first, as the canvas's Code board draws them: the work, then how much Kit does alone */}
-      <LanesView rows={p.lanes ?? []} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} onPull={p.onOpenPull} onNew={p.onNewLane} newKey={p.newKey} {...p.laneBack} />
+      <LanesView rows={p.lanes ?? []} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} onPull={p.onOpenPull} onNew={p.onNewLane} newKey={p.newKey} {...p.laneBack} view={p.laneView} onView={p.onLaneView} removed={p.laneView === "board" ? p.kept : undefined} />
       {/* with no lane yet the page offers the next step where the lanes will be (item 167g), never in place of a lane */}
       {(p.lanes ?? []).length === 0 && p.next}
-      {p.kept}
+      {p.laneView !== "board" && p.kept}
       <div className="band">
         <span id="kit-dial-title">{t("kit.dial")}</span>
         <span className="kit-proj">
@@ -260,6 +263,7 @@ export function LanesEmpty({ onNew, children }: { onNew: () => void; children?: 
 }
 
 export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = {}) {
+  const laneView = useLaneView();
   const newKey = useKeyShown("new-session");
   const ss = useSessions();
   const prefs = useFolderPrefs();
@@ -276,7 +280,7 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   const project = useKitProject(root);
   const icon = useProjectIcon(getHost(), root);
   const [awayOpen, setAwayOpen] = useState(false);
-  const lanes = useLaneRows(root, awayOpen);
+  const lanes = useLaneRows(root, laneView === "board" || awayOpen);
   // a lane whose pull request merged, or that has been quiet, settles by itself (item 94)
   useLaneSettle(lanes);
   // The command palette offers New lane while a project is open here, and presses this very link's function.
@@ -362,7 +366,9 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
         onDropRule={(rule) => updateKitProjects((x) => dropRule(x, root, rule))}
         onDropFolder={(folder) => updateKitProjects((x) => removeFolder(x, root, folder))}
         onOpenSession={(id) => getStore().actions.openSession(id)}
-        kept={<KeptLanes root={root} />}
+        laneView={laneView}
+        onLaneView={setLaneView}
+        kept={<KeptLanes root={root} board={laneView === "board"} />}
         icon={icon}
         next={offersNextStep(ss.list, root) ? <NextStep root={root} /> : undefined}
       >

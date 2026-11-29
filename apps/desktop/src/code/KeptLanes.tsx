@@ -34,6 +34,7 @@ export interface KeptOpen {
 }
 
 export interface KeptLanesProps {
+  board?: boolean;
   rows: KeptLane[];
   home: string | null;
   open: KeptOpen | null;
@@ -88,12 +89,12 @@ function cleanLine(k: KeptLane, why: string | undefined): string | null {
 }
 
 export function KeptLanesView(p: KeptLanesProps) {
-  if (p.rows.length === 0 && !p.notice && !p.cannot) return null;
+  if (p.rows.length === 0 && !p.notice && !p.cannot && !p.board) return null;
   return (
     <>
-      <div className="band">
+      {!p.board && <div className="band">
         <span>{t("lane.kept.title")}</span>
-      </div>
+      </div>}
       {p.notice && (
         <p className="mut lline" role="status" data-testid="kept-notice">
           {p.notice}
@@ -104,6 +105,7 @@ export function KeptLanesView(p: KeptLanesProps) {
           {t(`lane.kept.cannot.${p.cannot}` as Key, { setting: p.setting || "?" })}
         </p>
       )}
+      {p.board && p.rows.length === 0 && <p className="mut lane-board-empty">{t("lane.board.empty")}</p>}
       {p.rows.map((k) => {
         const clean = cleanLine(k, p.why?.[k.branch]);
         const open = p.open?.worktree === k.worktree ? p.open : null;
@@ -202,7 +204,7 @@ export function useLaneProjects(): string[] {
 export const askOf = (open: KeptOpen): LaneRemoveAsk => ({ changed: open.changed, branch: open.branch, ahead: open.ahead });
 
 /** Kit's folders kept for project `root`: the lanes' folders the shell made for its repository that no listed session holds. */
-export function KeptLanes({ root }: { root: string }) {
+export function KeptLanes({ root, board = false }: { root: string; board?: boolean }) {
   const ss = useSessions();
   const version = useKeptLanesVersion();
   const [rows, setRows] = useState<KeptLane[]>([]);
@@ -302,6 +304,7 @@ export function KeptLanes({ root }: { root: string }) {
 
   return (
     <KeptLanesView
+      board={board}
       rows={kept}
       home={ss.home}
       open={open}
