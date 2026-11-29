@@ -203,4 +203,7 @@ export const lane = {
   "lane.pane.hide": "Hide lane pane",
   "lane.pane.resize": "Lane pane width",
   "lane.pane.resizeTip": "Drag to resize. Double-click or press {key} to reset.",
+  "lane.fork.action": "Try another way from here",
+  "lane.fork.note": "A copy of the conversation and this lane's current files, including uncommitted work, on {branch} in {folder}. The agent starts in Ask. Nothing is sent until you write a message.",
+  "lane.fork.failed": "Could not try another way: {why}",
 };

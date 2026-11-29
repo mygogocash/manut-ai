@@ -67,6 +67,7 @@ import { usePullsVersion } from "../tasks/pulls";
 import { showBoardPull } from "../tasks/state";
 import { Icon } from "../ui/icons";
 import { chatScope } from "../chat/box/scope";
+import { ForkLaneAction } from "./ForkLaneAction";
 import { AgentContinue, ContinueLines, useLaneWait } from "./ContinueMenu";
 import { usePlace } from "../palette/places";
 
@@ -986,8 +987,9 @@ export function SessionView() {
         {lane && <span className="ss-step-slot" ref={setStepSlot} />}
         {(showRight || lane) && (
           <div className="head-right ss-head-right" data-testid="head-right">
+            {lane && showChat && <ForkLaneAction id={rec.id} />}
             {lane && showChat && <PaneToggle />}
-            {canToggle && (
+            {canToggle && !rec.forkFrom && (
               <button
                 type="button"
                 className={`ss-toggle${rec.view === "terminal" ? " on" : ""}`}

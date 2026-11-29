@@ -768,7 +768,7 @@ async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
 /// one) cross from the UI.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The same account as a terminal session of this agent: its home variable, or nothing ("This computer"), with the
@@ -783,7 +783,7 @@ async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume:
             ("claude", Some(s)) => user_home().and_then(|h| session_files::session_dir(&h, s)).ok(),
             _ => None,
         };
-        chats.start_agent_with(&agent, std::path::Path::new(&cwd), resume.as_deref(), &account_env, files.as_deref(), suggest.unwrap_or(false), mode.as_deref(), move |out| {
+        chats.start_agent_with(&agent, std::path::Path::new(&cwd), resume.as_deref(), &account_env, files.as_deref(), suggest.unwrap_or(false), mode.as_deref(), fork.unwrap_or(false), move |out| {
             let _ = on_event.send(match out {
                 ChatOut::Event(e) => e,
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
@@ -1024,6 +1024,13 @@ async fn lane_worktree(cwd: String, names: Vec<String>, start: Option<lane::Star
     let home = user_home()?;
     let start = start.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || lane::make_with(&home, std::path::Path::new(&cwd), &names, &start)).await.map_err(|e| e.to_string())?
+}
+
+/// An independent lane from the source lane's current files, using item 102f's snapshot. No agent starts here.
+#[tauri::command]
+async fn lane_fork_worktree(source: String, names: Vec<String>) -> Result<lane::Made, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_helper::fork(&home, &source, &names)).await.map_err(|e| e.to_string())?
 }
 
 /// A helper lane's own working folder (item 102f, lane_helper.rs; docs/several-agents.md R8): a snapshot of the lead lane's
@@ -2061,6 +2068,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         session_branch,
         lane_worktree,
         lane_helper_worktree,
+        lane_fork_worktree,
         lane_land,
         lane_take_back,
         machine_memory,

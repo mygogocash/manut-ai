@@ -152,7 +152,7 @@ export interface SessionHost extends HistoryHost {
    *  `account`: as for `start`; `session`: the SESSIONS id, whose attachment folder a Claude Code chat reads without a card;
    *  `mode`: the permission mode the person picked, one of `modesOf(agent)`, which the agent starts in. None: the shell starts
    *  it in its careful mode, Ask (item 89), so no project file and no `defaultMode` of the agent's own chooses it). */
-  chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string): Promise<number>;
+  chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean): Promise<number>;
   chatInput(id: number, input: ChatInput): Promise<void>;
   chatClose(id: number): Promise<void>;
   /** Save a file the person attached in session `session` under manut's own folder
@@ -185,6 +185,8 @@ export interface SessionHost extends HistoryHost {
    *  (`bad_job`, `not_a_lane`, `lead_is_helper`, `busy`, `no_commit`, `taken`, `no_folder`, `git_missing`) or git's own line, with
    *  nothing made. Absent in a shell older than helper lanes: none then starts. */
   laneHelperWorktree?(lead: string, job: string): Promise<LaneMade>;
+  /** Item 102f's snapshot as a new ordinary lane, with the source folder left untouched. */
+  laneForkWorktree?(source: string, names: string[]): Promise<LaneMade>;
   /** Lands the work of the helper lane whose folder is `helper` in its lead lane's folder (item 102g, src-tauri/src/lane_land.rs;
    *  item 102i calls it): one at a time per lead folder, a snapshot first for Take back, build output cut, a patch outside the
    *  project kept untried, a patch that will not apply kept at 0600. Rejects with a short code or git's own line. */

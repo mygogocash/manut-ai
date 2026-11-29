@@ -241,8 +241,21 @@ pub fn make(home: &Path, lead: &str, job: &str) -> Result<Made, String> {
     if !valid_job(job) {
         return Err("bad_job".into());
     }
+    make_snapshot(home, lead, Some(job), &[])
+}
+
+/// A normal lane from the source lane's current files, using item 102f's isolated snapshot. Its branch keeps the snapshot;
+/// it has no helper job or landing relationship. Names follow the same rules as a lane started from the box.
+pub fn fork(home: &Path, source: &str, names: &[String]) -> Result<Made, String> {
+    if names.is_empty() || names.len() > lane::NAMES_MAX || !names.iter().all(|n| lane::valid_name(n)) || names.iter().any(|n| lane::prefix_of(n) != lane::prefix_of(&names[0])) {
+        return Err("bad_name".into());
+    }
+    make_snapshot(home, source, None, names)
+}
+
+fn make_snapshot(home: &Path, lead: &str, job: Option<&str>, names: &[String]) -> Result<Made, String> {
     let (lwt, lead_rec_path, rec) = lane::own_lane(home, lead)?;
-    if rec.helper.is_some() {
+    if job.is_some() && rec.helper.is_some() {
         return Err("lead_is_helper".into());
     }
     if rec.prefix.chars().any(char::is_control) || !Path::new(&rec.prefix).components().all(|c| matches!(c, Component::Normal(_))) {
@@ -272,12 +285,12 @@ pub fn make(home: &Path, lead: &str, job: &str) -> Result<Made, String> {
             return Err("bad_root".into());
         }
     }
-    let names = helper_names(&rec.branch);
-    let prefix_name = lane::prefix_of(&rec.branch);
+    let names = job.map(|_| helper_names(&rec.branch)).unwrap_or_else(|| names.to_vec());
+    let prefix_name = lane::prefix_of(&names[0]);
     // the snapshot is taken before the turn below, as a lane's fetch is: it can take a while, and writes nothing a lane's
     // making or removing reads. It waits for a landing in the lead to finish and holds the next one off while it reads, so a
     // helper lane never starts from a folder half way through a patch (GoSpark's `BuddyCheckoutGate`, item 102g)
-    let message = format!("Manut AI: {} as it was, for a helper lane of job {job}", rec.branch);
+    let message = format!("Manut AI: {} as it was, for {}", rec.branch, job.map(|j| format!("a helper lane of job {j}")).unwrap_or_else(|| "another way".into()));
     let at = {
         let lock = crate::lane_land::lead_lock(&rec.worktree);
         let _landing = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -303,25 +316,27 @@ pub fn make(home: &Path, lead: &str, job: &str) -> Result<Made, String> {
             base: rec.branch.clone(),
             at: at.clone(),
             made: lane::now_secs(),
-            helper: Some(HelperOf { job: job.to_string(), lead: rec.worktree.clone(), snapshot: snapshot_ref(job, folder) }),
+            helper: job.map(|job| HelperOf { job: job.to_string(), lead: rec.worktree.clone(), snapshot: snapshot_ref(job, folder) }),
         }) else {
             return Err("no_folder".into());
         };
         let folder = wt.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-        let snap = snapshot_ref(job, &folder);
-        // the snapshot's own ref, made only where there is none (an empty old value), so two helper lanes never share one
-        let made_ref = git.run(&lwt, &["update-ref", &snap, &at, ""]);
-        if !matches!(&made_ref, Ok(r) if r.code == Some(0)) {
-            let _ = fs::remove_file(&rec_path);
-            let err = match made_ref {
-                Ok(r) => tasks::error_line(&r.err),
-                Err(e) => e,
-            };
-            // a ref of that name left from an earlier helper lane: the next name is tried
-            if err.contains("already exists") {
-                continue;
+        let snap = job.map(|job| snapshot_ref(job, &folder)).unwrap_or_default();
+        // Only helpers need a separate ref for landing. A normal fork's branch keeps its snapshot.
+        if job.is_some() {
+            let made_ref = git.run(&lwt, &["update-ref", &snap, &at, ""]);
+            if !matches!(&made_ref, Ok(r) if r.code == Some(0)) {
+                let _ = fs::remove_file(&rec_path);
+                let err = match made_ref {
+                    Ok(r) => tasks::error_line(&r.err),
+                    Err(e) => e,
+                };
+                // A ref left from an earlier helper lane keeps that name; try the next one.
+                if err.contains("already exists") {
+                    continue;
+                }
+                return Err(err);
             }
-            return Err(err);
         }
         #[cfg(test)]
         lane::between::at("helper-ref", &wt);
@@ -463,6 +478,44 @@ pub(crate) mod tests {
         assert_eq!(cut.len(), 20);
         assert!(cut.iter().all(|n| lane::valid_name(n) && n.len() <= lane::NAME_MAX && n.starts_with("kit/aaaa")), "{cut:?}");
         assert_eq!(snapshot_ref("jx", "promptpay-qr-help-1"), "refs/manut/helpers/jx/promptpay-qr-help-1");
+    }
+
+    #[test]
+    fn fork_lane_copies_uncommitted_files_and_leaves_the_source_and_its_record_unchanged() {
+        let Some((home, d, lwt)) = lead("fork-lane-safe") else { return };
+        fs::write(lwt.join("a.txt"), "staged\n").unwrap();
+        sh(&lwt, &["add", "a.txt"]);
+        fs::write(lwt.join("a.txt"), "current\n").unwrap();
+        fs::write(lwt.join("new.txt"), "new\n").unwrap();
+        fs::remove_file(lwt.join("apps/web/b.txt")).unwrap();
+        fs::create_dir_all(lwt.join("node_modules")).unwrap();
+        fs::write(lwt.join("node_modules/ignored.txt"), "ignored\n").unwrap();
+        let (_, record_path, _) = lane::own_lane(&home, &s(&lwt)).unwrap();
+        let record = fs::read(&record_path).unwrap();
+        let original = seen(&lwt);
+        let developer = seen(&d);
+        let made = fork(&home, &s(&lwt), &names(&["kit/another-way", "kit/another-way-2"])).unwrap();
+        same(&seen(&lwt), &original, "original lane");
+        same(&seen(&d), &developer, "developer");
+        assert_eq!(fs::read(&record_path).unwrap(), record);
+        let wt = PathBuf::from(&made.worktree);
+        assert_eq!(made.branch, "kit/another-way");
+        assert_eq!(text(&wt, "a.txt"), "current\n");
+        assert_eq!(text(&wt, "new.txt"), "new\n");
+        assert!(!wt.join("apps/web/b.txt").exists());
+        assert!(!wt.join("node_modules").exists());
+        assert_eq!(sh(&wt, &["rev-parse", "HEAD^"]), original.commit);
+        let (_, _, rec) = lane::own_lane(&home, &made.worktree).unwrap();
+        assert!(rec.helper.is_none(), "an independent fork has no landing relationship");
+        fs::write(wt.join("a.txt"), "another approach\n").unwrap();
+        same(&seen(&lwt), &original, "original after the fork writes");
+        let next = fork(&home, &s(&lwt), &names(&["kit/another-way", "kit/another-way-2"])).unwrap();
+        assert_eq!(next.branch, "kit/another-way-2");
+        for bad in [vec![], names(&["../outside"]), names(&["kit/a", "team/b"]) ] {
+            assert_eq!(fork(&home, &s(&lwt), &bad).unwrap_err(), "bad_name");
+        }
+        assert_eq!(fork(&home, &s(&d), &names(&["kit/no"])).unwrap_err(), "not_a_lane");
+        let _ = fs::remove_dir_all(home);
     }
 
     /// The slice's safety test (docs/several-agents.md, 102f): the lead's `git status --porcelain`, its index file's bytes,

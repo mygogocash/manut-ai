@@ -54,6 +54,8 @@ export interface SavedSession {
   error?: string;
   /** The agent's own conversation id (Claude Code session, Codex thread). */
   agentSession?: string;
+  /** A pending conversation copy. Never resume this id without the fork operation. */
+  forkFrom?: string;
   /** The Settings › Accounts login it ran as. */
   account?: string;
   /** oh-my-hermes: the bot it ran on. */
@@ -179,7 +181,7 @@ function parseSession(v: unknown): SavedSession | null {
   if (typeof v.exitCode === "number" || v.exitCode === null) out.exitCode = v.exitCode;
   const error = str(v.error, MAX_TEXT);
   if (error) out.error = error;
-  for (const k of ["agentSession", "account", "bot", "model", "title", "modelTitle", "agentTitle", "promptTitle", "mode", "effort", "workflow", "continuedFrom", "continuedIn", "modelWant", "job"] as const) {
+  for (const k of ["agentSession", "forkFrom", "account", "bot", "model", "title", "modelTitle", "agentTitle", "promptTitle", "mode", "effort", "workflow", "continuedFrom", "continuedIn", "modelWant", "job"] as const) {
     const s = str(v[k], 200);
     if (s) out[k] = s;
   }
@@ -297,5 +299,5 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
 /** Chats whose agent continues a conversation (Claude Code, Codex, OmO: `CONTINUES`; a generic ACP agent whose row
  *  says so) continue it by themselves after a restart; anything else waits for Resume. The caller checks the agent
  *  runs as a chat on this machine. */
-export const continuesItself = (s: Pick<SavedSession, "agent" | "view" | "agentSession">): boolean =>
-  continues(s.agent) && !!s.agentSession;
+export const continuesItself = (s: Pick<SavedSession, "agent" | "view" | "agentSession" | "forkFrom">): boolean =>
+  continues(s.agent) && !!(s.agentSession || s.forkFrom);

@@ -44,7 +44,7 @@ import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFil
 import { settleApproval } from "../chat/cards/respond";
 import { afterBranchRead, beforeBranchRead, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
-import { planLaneBranch, workDir, type LaneBranch } from "../code/laneBranch";
+import { laneBranchNames, planLaneBranch, workDir, type LaneBranch } from "../code/laneBranch";
 import { openFolderInEditor } from "../code/editor";
 import { startOf, worktreeSettings } from "../lib/worktrees";
 import { forgetLane, keptLanesChanged, noteLaneEvent } from "../code/laneStore";
@@ -594,7 +594,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       case "session.info": {
         const p: Partial<SessionRec> = {};
         const fresh = typeof ev.agent_session === "string" && !!ev.agent_session && ev.agent_session !== rec(id)?.agentSession;
-        if (typeof ev.agent_session === "string" && ev.agent_session) p.agentSession = ev.agent_session;
+        if (typeof ev.agent_session === "string" && ev.agent_session) {
+          p.agentSession = ev.agent_session;
+          p.forkFrom = undefined;
+        }
         if (typeof ev.model === "string" && ev.model) p.model = ev.model;
         // a model picked mid-turn waits for the next turn ("" = it has taken effect, or was taken back)
         if (typeof ev.model_next === "string") p.modelNext = ev.model_next || undefined;
@@ -645,6 +648,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (typeof ev.used === "number" && typeof ev.max === "number" && ev.max > 0) patchLive(id, { usage: { used: ev.used, max: ev.max } });
         return;
       case "session.error":
+        if (ev.kind === "fork_failed" && rec(id)?.forkFrom) {
+          // A refused copy can be retried through Restart, always as a fork. Its idle process has no thread to use.
+          const error = tr("lane.fork.failed", { why: errText(ev.message) });
+          proc.stopping = true;
+          procs.delete(id);
+          endLiveTurn(id, "ended");
+          patchRec(id, { status: "failed", error });
+          if (proc.hostId !== undefined) void host.chatClose(proc.hostId).catch(() => undefined);
+          return;
+        }
         // a rewind to a turn that waits for the agent's answer: the agents' refusal ("Not taken back: …", agent_chat.rs),
         // or the agent ending, fails it (rewind.ts puts the files back); any other note leaves it waiting
         if (/^Not taken back/.test(String(ev.message ?? "")) || ev.kind === "signed_out" || ev.kind === "no_chat_mode") rewinding.get(id)?.fail(String(ev.message ?? ev.kind));
@@ -812,8 +825,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     try {
       // a lane's agent works in the lane's own folder, and starts in the mode the person picked (a restart, a Restart, a
       // workflow's Ask): named at the start (item 89), so it holds from the first turn; none, and the shell picks the careful one
-      const mode = r.mode && modesOf(r.agent).includes(r.mode) ? r.mode : undefined;
-      proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode);
+      const mode = r.forkFrom ? ASK_MODE[r.agent] : r.mode && modesOf(r.agent).includes(r.mode) ? r.mode : undefined;
+      proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...(r.forkFrom ? [true] : []));
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
         void host.chatClose(proc.hostId).catch(() => undefined);
@@ -1469,6 +1482,40 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return { ok: true, id };
   };
 
+  /** Only a chat lane with a known forkable conversation can offer a copy. */
+  const canForkLane = (id: string): boolean => {
+    const r = rec(id);
+    return !!(host.laneForkWorktree && r && r.status !== "draft" && r.view !== "terminal" && r.lane?.worktree && !r.forkFrom && ["claude", "codex"].includes(r.agent) && r.agentSession?.trim());
+  };
+
+  /** Copy the current files and conversation into an independent lane. The original record is never patched. */
+  const forkLane = async (source: string): Promise<string | null> => {
+    if (!canForkLane(source)) return null;
+    const old = rec(source)!;
+    const prefix = old.lane!.name.slice(0, old.lane!.name.lastIndexOf("/") + 1);
+    const title = pickTitle(old, folderName(old.cwd)).title;
+    const sourceKey = keys.get(source);
+    const history = structuredClone(sourceKey ? store().getState().chats[sourceKey]?.messages ?? [] : []);
+    const made = await host.laneForkWorktree!(old.lane!.worktree!, laneBranchNames(title, 20, prefix));
+    const id = `s${++seq}`;
+    const r: SessionRec = {
+      id, linkId: freshLinkId(), agent: old.agent, cwd: old.cwd, startedAt: Date.now(), status: "starting", view: "chat",
+      title, account: old.account, mode: ASK_MODE[old.agent], forkFrom: old.agentSession,
+      lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree },
+    };
+    picked.set(id, { agent: true, cwd: true });
+    set({ list: [r, ...state.list] });
+    keys.set(id, `agent:${id}`);
+    registerRoute(id);
+    openChat(id, "", history);
+    store().dispatch({ type: "system.note", bot: `agent:${id}`, text: tr("lane.fork.note", { branch: made.branch, folder: made.dir }), now: Date.now() });
+    store().actions.openSession(id);
+    // Start the ordinary chat path with its copy request, without calling start/send or copying the old box.
+    await ready();
+    if (rec(id)) await startAgentChat(id);
+    return id;
+  };
+
   // ---- Continue with (item 97) ----------------------------------------------------------------------------------------
 
   /** Whether session `id`'s turn runs (an ask of it waits inside its turn). */
@@ -1866,6 +1913,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * starts its TUI fresh while its chat stays as it was.
    */
   const setView = async (id: string, view: "chat" | "terminal") => {
+    if (rec(id)?.forkFrom) return;
     const r = rec(id);
     if (!r || r.view === view || sessionMode(state.agents, r) === "terminal") return;
     // a Hermes chat without oh-my-hermes has no terminal view: that view would start `omh`
@@ -2084,6 +2132,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         exitCode: s.running ? null : (s.exitCode ?? null),
         ...(s.error && !s.running ? { error: s.error } : {}),
         ...(s.agentSession ? { agentSession: s.agentSession } : {}),
+        ...(s.forkFrom ? { forkFrom: s.forkFrom } : {}),
         ...(s.resumeFailed && s.agentSession && !s.running ? { resumeFailed: true } : {}),
         ...(s.used && s.agentSession ? { used: true } : {}),
         ...(s.account ? { account: s.account } : {}),
@@ -2116,7 +2165,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);
         else openChat(s.id, s.model ?? "", msgs);
       }
-      if (auto) again.push({ id: s.id, resume: s.agentSession! });
+      if (auto) again.push({ id: s.id, resume: (s.forkFrom ?? s.agentSession)! });
       if (termAuto) termAgain.add(s.id);
       if (termAuto && TERM_REOPENS.includes(s.agent)) omhLater.push(s.id);
       if (folderAuto) folderAgain.push(s.id);
@@ -2531,6 +2580,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       };
     },
     draftHere,
+    canForkLane,
+    forkLane,
     continueWith,
     stopIdle,
     /** The chat linked by Continue with that works in session `id`'s lane now, so `id` waits (null: none). */

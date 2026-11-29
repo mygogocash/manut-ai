@@ -14,7 +14,7 @@ import type { DiskLevel, DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
 import { type GitView } from "../code/moved";
 import { MOCK_MOVED, MOCK_MOVED_ROOT } from "../code/mockMoved";
-import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved } from "../code/laneBranch";
+import { isLaneBranch, type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved } from "../code/laneBranch";
 import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
 import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
@@ -58,6 +58,7 @@ export interface MockCall {
     | "power.busy"
     | "lane.worktree"
     | "lane.helper"
+    | "lane.fork"
     | "lane.land"
     | "lane.takeBack"
     | "lane.remove"
@@ -96,6 +97,7 @@ export interface MockCall {
   cols?: number;
   rows?: number;
   resume?: string;
+  fork?: boolean;
   /** start: the id manut made for a new Claude Code conversation (`--session-id`) */
   sessionId?: string;
   account?: string;
@@ -766,13 +768,16 @@ export class MockHost implements SessionHost, BuddyHost {
 
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------
   private chats = new Map<number, MockChat>();
-  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string) {
+  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean) {
+    if (fork && (!["claude", "codex"].includes(agent) || !resume)) throw new Error("not a forkable conversation");
+    if (fork) mode = agent === "claude" ? "default" : "ask";
     const id = ++this.next;
-    this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}) });
+    this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}), ...(fork ? { fork } : {}) });
     // as the shell's `start_mode`: a mode the agent does not offer starts nothing, and none is its careful one (item 89)
     if (mode !== undefined && !(MOCK_MODES[agent] ?? []).includes(mode)) throw new Error(MOCK_MODES[agent] ? `not a mode Manut AI offers: ${mode}` : `${agent} has no permission mode here (${mode})`);
-    const c = new MockChat(agent, onEvent, resume, cwd, {
+    const c = new MockChat(agent, onEvent, fork ? undefined : resume, cwd, {
       mode: mode ?? MOCK_CAREFUL[agent],
+      fork,
       noChat: !!this.g.__manutMockNoChat?.includes(agent),
       // the generic ACP agents are signed out on the mock host unless a test signs them in, as on a fresh Mac; a
       // person's own agent answers unless a test signs it out
@@ -968,6 +973,22 @@ export class MockHost implements SessionHost, BuddyHost {
   /** As the shell does it (src-tauri/src/lane_helper.rs, item 102f): only for a lane folder the mock shell made that is not itself a
    *  helper lane's, on the first `<lead>-help-<n>` no branch has, in a folder beside the lead's, its record naming the job and the
    *  lead. The snapshot itself is the shell's: here the folder is only listed. */
+  async laneForkWorktree(source: string, names: string[]): Promise<LaneMade> {
+    const lanes = (this.g.__manutLanes ??= []);
+    const rec = lanes.find(l => l.worktree === source);
+    if (!rec) throw new Error("not_a_lane");
+    if (!names.length || names.some(n => !isLaneBranch(n))) throw new Error("bad_name");
+    const taken = (this.g.__manutMockTaken ??= []);
+    const branch = names.find(n => !taken.includes(n));
+    if (!branch) throw new Error("taken");
+    const worktree = `${source.slice(0, source.lastIndexOf("/"))}/${branch.slice(branch.lastIndexOf("/") + 1)}`;
+    const dir = rec.dir && rec.dir.startsWith(`${source}/`) ? `${worktree}${rec.dir.slice(source.length)}` : worktree;
+    taken.push(branch);
+    (this.g.__manutBranches ??= {})[dir] = branch;
+    lanes.unshift({ worktree, dir, branch, base: rec.branch, project: rec.project, made: Math.floor(Date.now() / 1000) });
+    this.log({ op: "lane.fork", cwd: source, branch, path: worktree });
+    return { branch, base: rec.branch, dir, worktree, left: 0, from: "", local: "", config: 0, stayed: 0 };
+  }
   async laneHelperWorktree(lead: string, job: string): Promise<LaneMade> {
     if (job.length > 40 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(job)) throw new Error("bad_job");
     const lanes = (this.g.__manutLanes ??= []);
@@ -1572,7 +1593,7 @@ class MockChat {
     private emit: (ev: ChatEvent) => void,
     resume?: string,
     private cwd = "",
-    private how: { noChat?: boolean; gone?: boolean; unguarded?: boolean; signedOut?: boolean; suggest?: string; mode?: string } = {},
+    private how: { fork?: boolean; noChat?: boolean; gone?: boolean; unguarded?: boolean; signedOut?: boolean; suggest?: string; mode?: string } = {},
   ) {
     this.model = MOCK_MODELS[agent]?.[0]?.label ?? agentDef(agent).label;
     this.session = resume ?? `${agent}-mock-${Math.random().toString(16).slice(2, 10)}-0000-0000-000000000000`;
@@ -1580,6 +1601,7 @@ class MockChat {
     if (agent === "opencode" && !resume) this.session = "ses_e34e28c01ffeKlpLA61p3XV1cy";
     // the id a real OmO 5.1.56 session reported (its subagents' records are keyed by it; mock.sessionRun agent omo)
     if (agent === "omo" && !resume) this.session = "01a1ce7b-1c30-7e45-8913-aa00b3b32296";
+    if (how.fork) this.session = crypto.randomUUID();
     if (how.gone) this.session = `codex-mock-${Math.random().toString(16).slice(2, 10)}-0000-0000-000000000000`;
     // DeepSeek Harness names its session `session-<uuid>` and reports no model in its headless stream
     if (agent === "dsh") {

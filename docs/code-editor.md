@@ -1522,8 +1522,8 @@ another's files or the developer's folder.
   install, a generated file) happens by itself. The chat says it as the lane starts: where Kit works, how many of the
   developer's changed files did not come along, and that nothing is installed there yet. The app installs nothing; Kit may,
   and the dial asks first, as for any install.
-- **A helper lane** (item 102f, `src-tauri/src/lane_helper.rs`; [several agents](several-agents.md), R8) is the one lane
-  made otherwise: from a snapshot of its lead lane's folder, so it starts with the lead's uncommitted work and new files
+- **A helper lane** (item 102f, `src-tauri/src/lane_helper.rs`; [several agents](several-agents.md), R8) is also
+  made from current files: from a snapshot of its lead lane's folder, so it starts with the lead's uncommitted work and new files
   (never what git ignores). The lead's index is copied to a temporary index of the shell's own and the snapshot written there
   (`git add -A`, `write-tree`, `commit-tree` on top of the lead's HEAD as "Manut AI"), kept by
   `refs/manut/helpers/<job>/<folder>`; the lead's index, HEAD, branch, stash and files never change. The helper lane is a
@@ -1534,6 +1534,22 @@ another's files or the developer's folder.
   `jobs/helperRuns.ts`), in its agent's Ask mode, as many at once as the shell's memory read allows (`machine_memory`); its row in
   the Lanes band is indented under its lead's and offers no main-moved merge and no Put up for review, since its work goes back
   by landing.
+- **Try another way from here** (item 157). A chat lane's row menu and header offer this only for Claude Code or Codex
+  once its conversation id is known. It makes a new independent lane beside the source, on the first free normal lane branch
+  name, from the source folder as it is now, including staged, unstaged and new files (nothing git ignores). This reuses
+  102f's isolated snapshot path (`lane_fork_worktree`, `lane_helper::fork`); the source's files, index, HEAD, branch, stash and
+  lane record do not change. The new lane has no helper or landing relationship; its branch keeps its snapshot commit, and
+  its project agent settings come from the developer's folder as for a helper. Its chat shows the earlier discussion and an
+  empty box, leaving any unsent text in the source's box. Nothing is sent until the person writes a message.
+  Claude Code continues a copy with `--resume <id> --fork-session`; Codex's chat runs `app-server`, whose `thread/fork`
+  accepts the source thread and the new working folder (checked against the installed 0.169.0 schema). The ordinary
+  `chat_start` path forces Ask, even if the source or caller picked another mode: Claude Code `--permission-mode default`,
+  Codex `approvalPolicy: untrusted` and `sandbox: workspace-write`, followed by that policy on every turn. A pending copy
+  keeps `forkFrom` across restarts until the agent supplies its new conversation id, so a retry cannot resume the source;
+  Terminal view waits for that new id. A refused Codex fork, or one returning the source id or no id, reports the error and
+  never resumes the source or starts a replacement conversation. Other agents, a terminal view, and a lane without an id
+  offer no copy. `sessions/forkLane.test.ts`, `ForkLaneAction.test.tsx`, the Rust `fork_lane` tests and
+  `e2e/fork-lane.spec.ts` cover the path with stand-ins.
 - **Landing a helper lane's work** (item 102g, `src-tauri/src/lane_land.rs`; [several agents](several-agents.md), R8):
   `lane_land` with the helper lane's folder only. One landing at a time per lead folder (a helper lane's snapshot and a
   lane's removal wait for it too). The helper lane's change since its snapshot, committed or not, with build output cut and

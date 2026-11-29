@@ -18,6 +18,7 @@
 // box) is the way to take a turn back, and a lane is started from the Code page's + menu, Chat with Kit (item 66, docs/code-editor.md), which New lane opens. A lane that
 // was rewound says Reverted, and offers Bring it back while the shell still keeps the files from before the rewind (until the
 // next turn starts): its panel (BringBack.tsx) opens under the row, filled in by `below`.
+import { ForkLaneAction } from "../sessions/ForkLaneAction";
 import { dragRef } from "../chat/box/threadContext";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { elapsed, hhmm } from "../app/time";
@@ -569,10 +570,11 @@ export function LaneMore({ row, mark, className = "lane-more" }: { row: LaneRow;
     mark,
     name: row.title,
     working: row.status === "working",
-    extra:
-      editor && folder
-        ? (done) => (
-            <button
+    extra: (done) => (
+      <>
+        <ForkLaneAction id={row.id} menu done={done} onError={setWhy} />
+        {editor && folder && (
+          <button
               type="button"
               role="menuitem"
               className="row-mi"
@@ -585,9 +587,10 @@ export function LaneMore({ row, mark, className = "lane-more" }: { row: LaneRow;
             >
               <MenuIcon mark={{ id: editor.id, title: editor.label }} />
               {t("editor.open", { name: editor.label })}
-            </button>
-          )
-        : undefined,
+          </button>
+        )}
+      </>
+    ),
   });
   const here = useRef<HTMLSpanElement>(null);
   const open = menu.open;

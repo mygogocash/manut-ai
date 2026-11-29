@@ -254,20 +254,20 @@ impl ChatSessions {
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
-        self.start_agent_with(agent_id, cwd, resume, account_env, files, false, None, sink)
+        self.start_agent_with(agent_id, cwd, resume, account_env, files, false, None, false, sink)
     }
 
     /// [`ChatSessions::start_agent`], and `suggest`: the person turned on suggested next messages (item 76), so a Claude Code chat is
     /// started with [`CLAUDE_SUGGEST_ARGS`] and sends a `suggestion` event after each turn. No other agent has a way to ask for one
     /// (Codex's app-server protocol has none), so `suggest` changes nothing for them. `mode` is the permission mode the chat
-    /// starts in ([`start_mode`]).
+    /// starts in ([`start_mode`]). `fork` copies a known conversation into this folder and always forces Ask.
     #[allow(clippy::too_many_arguments)]
-    pub fn start_agent_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, sink: F) -> Result<u32, String>
+    pub fn start_agent_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, sink: F) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
         let mine = crate::providers::stored_here(agent_id);
-        self.start_agent_mine_in(agent_id, cwd, resume, account_env, files, suggest, mode, &mine, sink)
+        self.start_agent_fork_mine_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, &mine, sink)
     }
 
     /// [`ChatSessions::start_agent_mine_in`] in the agent's careful mode (the tests' way in).
@@ -298,6 +298,7 @@ impl ChatSessions {
     /// own settings alone ([`crate::sessions::CLAUDE_CHAT_ARGS`]) and starts with `--permission-mode` named here, Codex's
     /// thread starts in the mode named here, and OpenCode reads no project configuration ([`project_config_off`]).
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) fn start_agent_mine_in<F>(
         &self,
         agent_id: &str,
@@ -313,7 +314,16 @@ impl ChatSessions {
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
-        // the mode the chat starts in, refused before anything is looked up when the agent does not offer it
+        self.start_agent_fork_mine_in(agent_id, cwd, resume, account_env, files, suggest, mode, false, mine, sink)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_agent_fork_mine_in<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, mine: &crate::providers::Stored, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        // A fork always names Ask at launch, even if a caller supplies another mode. No process starts for an invalid fork.
+        if fork && (!matches!(agent_id, "claude" | "codex") || !resume.is_some_and(is_uuid)) {
+            return Err("not a forkable conversation".into());
+        }
         let mode = start_mode(agent_id, mode)?;
         // an agent the person added on Settings › Agents and confirmed on its card: read and checked again now
         if agent(agent_id).is_none() {
@@ -356,7 +366,7 @@ impl ChatSessions {
         let mut adapter = match (acp, mode) {
             (Some(row), _) => Box::new(Acp::new(row, &cwd.to_string_lossy(), thread).with_mcp(crate::acp_mcp::for_session(cwd))) as Box<dyn Adapter>,
             // Codex's thread starts in the chat's mode, and every turn carries it
-            (None, Some(m)) if agent_id == "codex" => Box::new(Codex::new(&cwd.to_string_lossy(), thread).starting_in(m)) as Box<dyn Adapter>,
+            (None, Some(m)) if agent_id == "codex" => Box::new(Codex::new(&cwd.to_string_lossy(), thread).forking(fork).starting_in(m)) as Box<dyn Adapter>,
             _ => adapter_for(agent_id, &cwd.to_string_lossy(), thread).ok_or("no chat adapter")?,
         };
         let (mut argv, path_env) = crate::sessions::launch_with(agent_id, mine)?;
@@ -379,6 +389,7 @@ impl ChatSessions {
         argv.extend(suggest_args(agent_id, suggest).iter().map(OsString::from));
         if let Some(r) = resume.filter(|_| thread.is_none()) {
             argv.extend(resume_args(agent_id, r)?);
+            if fork { argv.push("--fork-session".into()); }
         }
         // Claude Code reads the files the person attached without a card: the session's own attachment folder
         // (`session_files::session_dir`, made before the start; a folder made later is not honoured) is its one
@@ -1758,6 +1769,50 @@ mod tests {
         assert!(found, "Codex was never asked for a thread");
         let text = std::fs::read_to_string(seen).unwrap();
         text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| s(v, "method").starts_with("thread/")).unwrap()
+    }
+
+    /// Fork starts run through the normal launcher with stand-ins, never a real agent.
+    #[cfg(unix)]
+    #[test]
+    fn fork_lane_launches_both_agents_in_ask_and_sends_no_message() {
+        use crate::providers::Stored;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("manut-fork-launch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let conversation = "01a1cad5-b3bb-7f52-9de5-0bfc4cd293f4";
+        let c = ChatSessions::default();
+        let prog = dir.join("fake-claude");
+        let seen = dir.join("claude.seen");
+        let input = dir.join("claude.input");
+        std::fs::write(&prog, format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\nwhile read l; do printf '%s\\n' \"$l\" >> '{}'; done\n", seen.display(), input.display())).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let id = c.start_agent_fork_mine_in("claude", &dir, Some(conversation), &[], None, false, Some("acceptEdits"), true, &mine, |_| {}).unwrap();
+        let argv = seen_lines(&seen);
+        assert_eq!(the_one(&argv, "--resume").as_deref(), Some(conversation));
+        assert_eq!(argv.iter().filter(|a| *a == "--fork-session").count(), 1);
+        assert_eq!(the_one(&argv, "--permission-mode").as_deref(), Some("default"));
+        assert!(!argv.iter().any(|a| a.contains("skip-permissions") || a == "acceptEdits" || a == "bypassPermissions"));
+        assert!(wait_for(|| std::fs::read_to_string(&input).is_ok_and(|s| s.contains("initialize")), 10));
+        let lines = std::fs::read_to_string(&input).unwrap();
+        assert!(!lines.lines().any(|l| serde_json::from_str::<Value>(l).is_ok_and(|v| s(&v, "type") == "user")));
+        c.close(id);
+        let (prog, seen) = codex_listener(&dir, "fake-codex");
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let id = c.start_agent_fork_mine_in("codex", &dir, Some(conversation), &[], None, false, Some("readOnly"), true, &mine, |_| {}).unwrap();
+        let line = thread_line(&seen);
+        assert_eq!(line["method"], "thread/fork");
+        assert_eq!(line["params"]["threadId"], conversation);
+        assert_eq!(line["params"]["cwd"], dir.to_string_lossy().as_ref());
+        assert_eq!(line["params"]["approvalPolicy"], "untrusted");
+        assert_eq!(line["params"]["sandbox"], "workspace-write");
+        assert!(!std::fs::read_to_string(&seen).unwrap().contains("turn/start"));
+        c.close(id);
+        for (agent, resume) in [("claude", None), ("codex", Some("bad")), ("omp", Some(conversation))] {
+            assert_eq!(c.start_agent_fork_mine_in(agent, &dir, resume, &[], None, false, None, true, &mine, |_| {}).unwrap_err(), "not a forkable conversation");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Item 89, the same for Codex: its project configuration (`.codex/config.toml`, which a lane may hold) or the person's own
