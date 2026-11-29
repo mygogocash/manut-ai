@@ -378,7 +378,8 @@ test("pi has no accounts since item 170: no group, no + Add account and no pi te
   await expect(page.getByTestId("accounts-pi")).toHaveCount(0);
   await expect(page.getByTestId("add-account-pi")).toHaveCount(0);
   await expect(page.getByTestId("pi-signin-panel")).toHaveCount(0);
-  await expect(page.getByTestId("accounts-missing")).not.toContainText("pi,");
+  // pi as an entry of its own ("Not on this computer: pi, Grok"), not the "pi" inside "oh-my-pi", which stays listed
+  await expect(page.getByTestId("accounts-missing")).not.toContainText(/[:,] pi[,.]/);
   // nothing on the page started a terminal of pi's, or of anything else
   expect(await page.evaluate(() => (((window as any).__manutSessionCalls ?? []) as { op: string }[]).filter((c) => c.op === "start" || c.op === "chat.start"))).toEqual([]);
 });
