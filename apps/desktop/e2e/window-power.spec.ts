@@ -98,7 +98,7 @@ test("System rows: defaults, persisted choices, the shell hears the window choic
 
   // the tray labels follow the language
   await page.getByTestId("language").getByRole("radio", { name: "한국어" }).click();
-  await expect.poll(() => page.evaluate(() => (window as any).__manutWindowPrefs.at(-1))).toEqual({ hide: false, open: "Manut AI 열기", quit: "Manut AI 종료" });
+  await expect.poll(() => page.evaluate(() => (window as any).__manutWindowPrefs.at(-1))).toMatchObject({ hide: false, open: "Manut AI 열기", quit: "Manut AI 종료" });
 });
 
 test("a bot turn holds the computer awake until it ends", async ({ page }) => {

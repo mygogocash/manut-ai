@@ -24,5 +24,5 @@ export const scripts: Record<keyof typeof en, string> = {
   "scripts.refused": "{agent} cannot run from this script: it cannot ask before acting, or its options are refused by Settings › Providers. Nothing ran.",
   "scripts.failed": "The script could not run. Check its folder and commands and try again.",
   "scripts.foldersFailed": "The saved lane folders could not be read. Try opening Scripts again.",
-  "scripts.shortcuts": "Run saved terminal scripts in the bar’s order",
+  "scripts.shortcuts": "按栏中的顺序运行已保存的终端脚本",
 };
