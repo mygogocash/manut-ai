@@ -954,19 +954,23 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(busy(&made.worktree));
-        // answered at once, not when the list ends: the removal took no lock to wait on (the list is still waiting for its latch)
-        let began = std::time::Instant::now();
-        assert_eq!(
-            lane::remove(&home, &made.worktree, &Default::default()).err().as_deref(),
-            Some("lane_scripts_running")
-        );
-        assert_eq!(
-            lane::release(&home, &made.worktree, false).err().as_deref(),
-            Some("lane_scripts_running")
-        );
-        assert!(began.elapsed() < Duration::from_secs(2));
-        assert!(Path::new(&made.worktree).exists());
+        // Answered at once, not when the list ends: the removal took no lock to wait on, and the list is still waiting for its
+        // latch. The removals run on a thread of their own and the latch is let go after two seconds either way, so a removal
+        // that did wait fails this test instead of hanging it.
+        let (said, heard) = std::sync::mpsc::channel();
+        {
+            let (home, worktree) = (home.clone(), made.worktree.clone());
+            std::thread::spawn(move || {
+                let removed = lane::remove(&home, &worktree, &Default::default()).err();
+                let released = lane::release(&home, &worktree, false).err();
+                let _ = said.send((removed, released));
+            });
+        }
+        let got = heard.recv_timeout(Duration::from_secs(2));
         fs::write(&latch, "").unwrap();
+        let running = || Some("lane_scripts_running".to_string());
+        assert_eq!(got.ok(), Some((running(), running())));
+        assert!(Path::new(&made.worktree).exists());
         assert_eq!(runner.join().unwrap().unwrap().code, Some(0));
         assert!(!busy(&made.worktree));
         assert!(
