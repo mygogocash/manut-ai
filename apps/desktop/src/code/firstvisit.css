@@ -1,0 +1,12 @@
+.code-preferences { display: flex; flex-direction: column; gap: 16px; }
+.code-choice { padding: 20px; border: 1px solid var(--line); border-radius: var(--rad-lg); }
+.code-choice h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.code-choice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.code-visit-foot { justify-content: flex-end; }
+.code-choice select { min-height: 44px; max-width: 100%; }
+.code-choice-agents { display: flex; flex-direction: column; gap: 4px; }
+.code-choice-agents button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: var(--rad); text-align: left; }
+.code-choice-agents button span { color: var(--aui-muted); font-size: 13px; overflow-wrap: anywhere; }
+.code-choice-agents button[aria-pressed="true"] { border-color: var(--aui-border-strong); background: var(--soft); }
+.code-choice button:focus-visible, .code-choice select:focus-visible { outline: 2px solid var(--aui-border-strong); outline-offset: 2px; }
+.code-choice .dial button:disabled { opacity: .65; cursor: default; }

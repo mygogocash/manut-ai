@@ -24,6 +24,7 @@ import { carry } from "./en/carry";
 import { chat } from "./en/chat";
 import { cmp } from "./en/cmp";
 import { cn } from "./en/cn";
+import { codevisit } from "./en/codevisit";
 import { computer } from "./en/computer";
 import { conn } from "./en/conn";
 import { cont } from "./en/cont";
@@ -191,6 +192,7 @@ export const en = {
   ...chat,
   ...cmp,
   ...cn,
+  ...codevisit,
   ...computer,
   ...conn,
   ...cont,

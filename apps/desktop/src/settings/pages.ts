@@ -20,6 +20,7 @@ import { VoicePage } from "./VoicePage";
 import { ComputerPage } from "./ComputerPage";
 import { McpSkillsPage } from "./mcp/McpSkillsPage";
 import { WorkflowsPage } from "../workflows/WorkflowsPage";
+import { CodePreferences } from "../code/FirstVisit";
 
 /** What a page's component is given: the page as it was asked for, before an old id was turned into its new page. */
 export type PageViewProps = { page: string };
@@ -33,6 +34,7 @@ export type Page = { id: string; label: Key; icon: IconName; where: "everyday" |
 
 /** Providers opens at its accounts when asked for `accounts`, the id of the page it took in with item 74. */
 const ProvidersView = ({ page }: PageViewProps) => createElement(ProvidersPage, { focus: page === "accounts" ? "accounts" : undefined });
+const CodeView = () => createElement(CodePreferences);
 
 /** Every App page, in the order Settings' list shows each part's pages. */
 export const PAGES: Page[] = [
@@ -44,6 +46,7 @@ export const PAGES: Page[] = [
   // the paired phones and Unpair (item 78b, RemotePage.tsx). An owner's page, not a developer's, so it is not under the hood.
   { id: "remote", label: "set.remote", icon: "smartphone", where: "everyday", view: RemotePage },
   { id: "terminal", label: "set.terminal", icon: "terminal", where: "hood", view: TerminalPage },
+  { id: "code", label: "codevisit.settings", icon: "code", where: "hood", view: CodeView },
   // every coding agent: on or off, its program, home, arguments and variables; your own agents; the accounts (item 74)
   { id: "providers", label: "set.providers", icon: "cube", where: "hood", view: ProvidersView },
   // computer use: the two macOS permissions, read without asking, and what the agent may look at and do (ComputerPage.tsx)

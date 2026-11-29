@@ -23,6 +23,7 @@ import { carry } from "./ko/carry";
 import { chat } from "./ko/chat";
 import { cmp } from "./ko/cmp";
 import { cn } from "./ko/cn";
+import { codevisit } from "./ko/codevisit";
 import { computer } from "./ko/computer";
 import { conn } from "./ko/conn";
 import { cont } from "./ko/cont";
@@ -190,6 +191,7 @@ export const ko: Record<Key, string> = {
   ...chat,
   ...cmp,
   ...cn,
+  ...codevisit,
   ...computer,
   ...conn,
   ...cont,
