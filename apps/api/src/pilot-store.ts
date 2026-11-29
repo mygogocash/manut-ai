@@ -865,7 +865,8 @@ export type StoredDeletion = { deletion: PilotDeletionRecord | null; confirmatio
 /// - `GET /confirmation?tenant=&id=`: the record and one confirmation, for the owner's link;
 /// - `POST`: write the record, for a shop that never went live;
 /// - `POST /open`: open the owner's confirmation, or answer the one already open;
-/// - `POST /decide`: settle the owner's answer.
+/// - `POST /decide`: settle the owner's answer;
+/// - `POST /withdraw`: withdraw one confirmation an owner's deletion claimed, before the operator unlinks that owner.
 ///
 /// Writes need the Worker's `x-admin` header, like the registry. Opening and
 /// deciding each read, apply approval-core's transition and write in one
@@ -901,8 +902,32 @@ export async function pilotDeletionRoute(storage: DurableObjectStorage, request:
       return openConfirmation(storage, body.tenant, body);
     case "/pilot-deletions/decide":
       return decideConfirmation(storage, body.tenant, body);
+    case "/pilot-deletions/withdraw":
+      return withdrawConfirmation(storage, body.tenant, body);
   }
   return json({ error: "not_found" }, 404);
+}
+
+/// What `POST /pilot-deletions/withdraw` came to: `approved` when the owner had already said yes, which nothing takes
+/// back; otherwise `withdrawn`, which also answers a confirmation that was withdrawn, declined or never there, since none
+/// of those can approve anything from now on.
+export type WithdrawnConfirmation = { outcome: "approved" | "withdrawn" };
+
+/// Withdraws one confirmation through approval-core's rule (`withdrawTransition`) in one storage transaction, so it and
+/// the owner's decision, which settles in a transaction of its own (`decideConfirmation`), are one after the other: the
+/// decision that comes second is refused as withdrawn, or this one finds the yes and answers `approved`. The operator's
+/// unlink of an owner whose own deletion claimed the shop asks this first (item 169; people-store.ts, `unlink-owner`).
+async function withdrawConfirmation(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
+  const { id } = body;
+  if (!bounded(id)) return json({ error: "invalid_request" }, 400);
+  const answer = await storage.transaction(async (txn): Promise<WithdrawnConfirmation> => {
+    const key = pilotDeletionConfirmationKey(tenant, id);
+    const stored = await txn.get<ApprovalRecord>(key);
+    const { next } = withdrawTransition(stored, Date.now());
+    if (next) await txn.put(key, next);
+    return { outcome: approvedDeletion(stored) ? "approved" : "withdrawn" };
+  });
+  return json(answer);
 }
 
 async function readDeletionState(storage: DurableObjectStorage, tenant: string, id: string | null): Promise<StoredDeletion> {
