@@ -850,7 +850,7 @@ export function SessionView() {
             {t("sessions.new")}
           </span>
         </header>
-        <DraftPane key={rec.id} rec={rec} />
+        {getSessions().taskLaneWaiting(rec.id) ? <div className="chat-empty" role="status" data-testid="task-lane-waiting">{t("helpers.run.st.waiting")}</div> : <DraftPane key={rec.id} rec={rec} />}
       </>
     );
   }

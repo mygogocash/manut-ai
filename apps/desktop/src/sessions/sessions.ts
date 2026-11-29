@@ -1197,10 +1197,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * used, else the first installed) in the last folder used (else home). An open draft is reused rather than
    * stacking a second one, and takes the agent picked. Nothing starts here.
    */
-  const draft = (agent?: AgentId): string => {
+  const draft = (agent?: AgentId, fresh = false): string => {
     // a workflow's lane, a draft only while it starts, is never the person's
     // nor a chat Continue with made (item 97): it is tied to its lane and the chat it continues
-    const open = state.list.find((r) => r.status === "draft" && !r.workflow && !r.job && !r.helperOf && !r.continuedFrom);
+    const open = !fresh && state.list.find((r) => r.status === "draft" && !r.workflow && !r.job && !r.helperOf && !r.continuedFrom && !runs.taskQueued(r.id));
     if (open) {
       if (agent) setDraft(open.id, { agent });
       store().actions.openSession(open.id);
@@ -1230,8 +1230,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * branch is named from it. An open draft is reused, as `draft` does. The draft carries the agent's Ask mode, so the lane's agent
    * starts in it whatever mode the person used last (item 167g); the empty Code page's box starts its lanes through here too.
    */
-  const draftChat = (agent: AgentId, cwd?: string): string => {
-    const id = draft(agent);
+  const draftChat = (agent: AgentId, cwd?: string, fresh = false): string => {
+    const id = draft(agent, fresh);
     if (cwd) setDraft(id, { cwd });
     // kept for the agent on this computer, as the draft's own Chat or Terminal choice is (an agent with no chat keeps none)
     setOpen(id, "chat");
@@ -1675,7 +1675,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Change a draft's agent or folder (refused once it has started). */
   const setDraft = (id: string, p: { agent?: AgentId; cwd?: string }) => {
     const r = rec(id);
-    if (!r || r.status !== "draft") return;
+    if (!r || r.status !== "draft" || runs.taskQueued(id)) return;
     const patch: Partial<SessionRec> = {};
     if (p.agent) patch.agent = p.agent;
     if (p.cwd) patch.cwd = p.cwd;
@@ -1715,6 +1715,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Workflow lanes being made with nobody there (item 114), and, for those the shell refused, the setting it named. */
   const unattended = new Set<string>();
   const laneConfig = new Map<string, string>();
+  /** Only the scheduler's invocation may start a queued draft. The permit is checked before start first awaits. */
+  const taskStart = Symbol("taskStart");
   /** A workflow's lane with no branch and folder of its own: it never starts its agent, and goes (`close`, nothing is in it). */
   const refuseLaneless = (id: string): false => {
     laneless.add(id);
@@ -1722,7 +1724,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return false;
   };
 
-  const start = async (id: string, first?: string, startedAs?: string, files: OutFile[] = []): Promise<boolean> => {
+  const start = async (id: string, first?: string, startedAs?: string, files: OutFile[] = [], admission?: symbol): Promise<boolean> => {
+    if (runs.taskQueued(id) && admission !== taskStart) return false;
     const r0 = rec(id);
     if (!r0 || r0.status !== "draft" || !r0.cwd) return false;
     // a continued chat starts its agent in the shared lane only while the other chat there does not work (item 97)
@@ -1732,7 +1735,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!r || r.status !== "draft") return false; // closed or started meanwhile
     // a workflow's lane and a job's lane (Ask several, item 102a) are chats whatever way the person last opened the agent, and run
     // only in a lane of their own: a folder that is not a repository gets no agent (rule R1 of docs/several-agents.md)
-    const own = !!(r.workflow || r.job || r.openedBy || r.helperOf);
+    const own = !!(r.workflow || r.job || r.openedBy || r.helperOf || runs.taskQueued(id));
     const open = own ? "chat" : draftOpen(r.agent, state.agents, state.opens);
     const mode = sessionMode(state.agents, { agent: r.agent, open });
     // such a lane runs only in a lane of its own, which only a chat has
@@ -2480,6 +2483,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     endAgent,
     draft,
     draftChat,
+    /** The Tasks actions enter 102h's shared scheduler and use the draft's existing start path. */
+    queueTaskLane: (id: string, first: string, title: string) => runs.enqueueTask(id, async () => {
+      try {
+        const ok = await start(id, first, undefined, [], taskStart);
+        rename(id, title);
+        return ok && rec(id)?.status === "running";
+      } catch (e) {
+        patchRec(id, { status: "failed", error: errText(e) });
+        note(id, errText(e));
+        return false;
+      }
+    }),
+    taskLaneWaiting: (id: string) => runs.taskQueued(id) && rec(id)?.status === "draft",
+    taskLaneCounts: (n: number) => runs.taskCounts(n),
     startWorkflowLane,
     startJob,
     /** Hear every chat's events after the session handled them (a workflow's run); the returned function stops it. */

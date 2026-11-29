@@ -36,6 +36,22 @@ type Call = { op: string; agent?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []));
 const file = (page: Page) => page.evaluate(() => (window as unknown as { __manutCustomFile?: unknown[] }).__manutCustomFile ?? null);
 
+test("issue prompt templates are saved per agent on this Mac and reset to today's default", async ({ page }) => {
+  await open(page);
+  await agentsPage(page);
+  await page.getByTestId("provider-open-claude").click();
+  await expect(page.getByTestId("provider-issue-template")).toHaveValue("{link}\n\n#{number} {title}\n\n{body}\n\nWork on this issue.");
+  await page.getByTestId("provider-issue-template").fill("Check {title} #{number}: {link}\n{body}");
+  await page.getByTestId("provider-issue-template-save").click();
+  await page.getByTestId("provider-open-codex").click();
+  await expect(page.getByTestId("provider-issue-template")).toHaveValue("{link}\n\n#{number} {title}\n\n{body}\n\nWork on this issue.");
+  await page.getByTestId("provider-open-claude").click();
+  await expect(page.getByTestId("provider-issue-template")).toHaveValue("Check {title} #{number}: {link}\n{body}");
+  await page.getByTestId("provider-issue-template-reset").click();
+  await page.getByTestId("provider-issue-template-save").click();
+  await expect(page.getByTestId("provider-issue-template")).toHaveValue("{link}\n\n#{number} {title}\n\n{body}\n\nWork on this issue.");
+});
+
 async function open(page: Page, opts: { theme?: string; lang?: string; file?: unknown[]; agents?: string[]; signins?: Record<string, unknown> } = {}) {
   await page.addInitScript(
     ([t, l, f, a, s]) => {

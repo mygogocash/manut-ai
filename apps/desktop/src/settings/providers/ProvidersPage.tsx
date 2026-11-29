@@ -21,6 +21,7 @@ import { planName } from "../accounts/rules";
 import { reloadAccounts, useAccounts } from "../accounts/useAccounts";
 import { AccountsPage } from "../accounts/AccountsPage";
 import { YourAgents } from "../agents/AgentsPage";
+import { IssueTemplate } from "./IssueTemplate";
 import {
   checkForm,
   errorText,
@@ -150,6 +151,7 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
               </div>
               {/* the chosen agent's settings open under its own row, where the person pressed */}
               {open && view && (
+                <>
                 <ProviderDetail
                   key={view.id}
                   v={view}
@@ -160,6 +162,8 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
                     void getSessions().loadAgents();
                   }}
                 />
+                {view.mode === "chat" && asksFirst(view.id) && <IssueTemplate key={`template-${view.id}`} agent={view.id} />}
+                </>
               )}
             </Fragment>
           );

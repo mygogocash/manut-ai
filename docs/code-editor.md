@@ -1852,6 +1852,40 @@ that repository only, to rewrite to the bare folder, and stand-ins for `gh` and 
 reaches a real remote. `glab` is not installed on the Mac this was built on, so its argv follows its documentation and is
 covered by the stand-in only.
 
+### Tasks: issues into lanes (item 161)
+
+Tasks still reads GitHub and GitLab through the person's signed-in CLI. On a repository's Issues list, each row has a
+checkbox. Select all selects or clears the visible page, including its search. The selection stays only while Tasks is
+open, and clears when its repository, account, scope, kind, filter or page changes. Pull requests have no multi-selection.
+
+With issues selected, a bar offers **Start N lanes** and one agent for all of them. The choices are exactly the + menu's
+installed, enabled **Chat with Kit** agents. It says how many start now and how many wait their turn, with item 102h's
+"This Mac runs N at once; the rest wait their turn." A known clone folder is needed. All selected descriptions are read
+before any draft is made; a failed read or an empty rendered template starts nothing and leaves the selection for another
+try. Closing Tasks or changing its list while those reads are pending cancels the start.
+
+The drawer's **Start in thread** uses that same path, for an issue or a request: `tasks/lanes.ts` calls `draftChat` and
+queues its ordinary `start`. The Me scope's `t` key opens that drawer to choose the agent. Each issue gets a fresh chat
+draft, then a branch and folder through the existing lane maker, with the masked Start in thread text as its first
+message and its agent's Ask mode named at launch. A folder that cannot become a lane starts no agent. This action
+writes nothing to GitHub or GitLab and answers no ask.
+
+Issue entries join 102h's existing admission list and serial maker in `jobs/helperRuns.ts`. Helpers wait only in 102d's
+rounds and keep their first-approved lead order, including later rounds of that lead. Issue lanes reserve places under
+the same memory cap (2 through 8 GiB, 3 through 16 GiB, 4 above; unreadable memory means 2), alongside outstanding
+helpers and working Ask several lanes. An issue's first turn ending, its agent exiting, a refused start or closing its
+chat returns its place; Ask several freeing capacity also wakes waiting issues. Other sessions' events do not change
+when helper rounds are pumped. A waiting draft says **Waiting for a place**; it cannot be repurposed or manually sent to ahead
+of the queue. Closing it cancels its start. An ordinary issue lane keeps its own chat's lifecycle, without the helper
+budget or automatic landing and reports. Like the existing scheduler, the queue is not resumed after an app restart.
+
+**Settings > Providers**, under each chat agent's settings, has an **Issue prompt template** with literal slots
+`{title}`, `{number}`, `{link}` and `{body}`. It is saved per agent on this Mac, with token-like text masked before
+storage. **Use default template**, then **Save**, restores today's URL, `#number title`, description and "Work on this
+issue." exactly, including the omitted empty body and 4 KiB UTF-8 body cap. Both single and multi-start use the saved
+template. Custom templates substitute slots once, cap the body as before, and mask the whole result before sending;
+an issue's slot-looking text is never expanded a second time. Templates never change an agent's permission mode.
+
 ### Pull requests across projects (item 100)
 
 **Tasks › Pull requests** (`tasks/PullsView.tsx`, `tasks/board.ts`, `src-tauri/src/pulls.rs`) is the Tasks page's third scope. It
