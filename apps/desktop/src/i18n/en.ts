@@ -68,6 +68,7 @@ import { list } from "./en/list";
 import { live } from "./en/live";
 import { lk } from "./en/lk";
 import { look } from "./en/look";
+import { machine } from "./en/machine";
 import { make } from "./en/make";
 import { mark } from "./en/mark";
 import { mcp } from "./en/mcp";
@@ -121,6 +122,7 @@ import { rt } from "./en/rt";
 import { run } from "./en/run";
 import { rw } from "./en/rw";
 import { sched } from "./en/sched";
+import { scripts } from "./en/scripts";
 import { sessions } from "./en/sessions";
 import { set } from "./en/set";
 import { setfind } from "./en/setfind";
@@ -237,6 +239,7 @@ export const en = {
   ...live,
   ...lk,
   ...look,
+  ...machine,
   ...make,
   ...mark,
   ...mcp,
@@ -290,6 +293,7 @@ export const en = {
   ...run,
   ...rw,
   ...sched,
+  ...scripts,
   ...sessions,
   ...set,
   ...setfind,

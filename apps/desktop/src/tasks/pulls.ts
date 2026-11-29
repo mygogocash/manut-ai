@@ -22,8 +22,10 @@ import type { LaneSource } from "../code/laneBranch";
 import { repoOk } from "./types";
 
 /** A request's head comes from its list's integer, never its head's text or a pasted URL. */
+export const pullNumberOk = (number: number): boolean => Number.isInteger(number) && number > 0 && number <= 999_999_999;
+
 export function pullLaneSource(source: CliSource, repo: string, number: number): LaneSource | null {
-  return Number.isInteger(number) && number > 0 && number <= 999_999_999 && repoOk(source, repo) ? { kind: "pull", source, repo, number } : null;
+  return pullNumberOk(number) && repoOk(source, repo) ? { kind: "pull", source, repo, number } : null;
 }
 
 /** A pull request as a lane's row shows it. Only open and draft ones are listed: the list is of open requests. Its checks, its review

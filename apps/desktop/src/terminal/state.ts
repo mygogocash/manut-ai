@@ -8,6 +8,7 @@
 // The tabs (each one's folder) are kept on this computer (`manut.termpanel.tabs`) and come back after manut restarts,
 // hidden: the next time the panel shows, each starts a fresh login shell in its folder, with what it showed before
 // written back first (term/history.ts, key `panel-<n>`).
+import type { ScriptLaunch, ScriptMode } from "./scriptTypes";
 import { useSyncExternalStore } from "react";
 import { windowWatched } from "../lib/notify";
 import { MAX_PANES, equalize, neighbor, panesOf, removePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout } from "./layout";
@@ -29,6 +30,8 @@ export interface TermPane {
   /** runs gh's own sign-in (`gh auth login`, `--hostname <host>` when set) instead of a shell: Settings › Accounts ›
    *  GitHub. Never kept across a restart. */
   gh?: { host: string | null };
+  /** One-shot launch, never persisted or replayed on shell retry. */
+  script?: ScriptLaunch;
 }
 
 export interface TermTab {
@@ -180,6 +183,19 @@ export function addTerminalTab(): void {
   const tab: TermTab = { key: ++nextKey, want: state.cwd, cwd: null, layout: { pane: pane.id }, panes: [pane], focus: pane.id };
   set({ tabs: [...state.tabs, tab], active: tab.key, open: true, mounted: true, focus: state.focus + 1 });
 }
+
+/** Create the whole script layout at once, without briefly mounting an ordinary shell in any pane. */
+export function addScriptTab(folder: string, commands: string[], mode: ScriptMode): void {
+  const panes: TermPane[] = Array.from({ length: mode === "split" ? commands.length : 1 }, (_, index) => ({ id: ++nextPane, want: folder, cwd: null, script: { commands: [...commands], mode, index } }));
+  let layout: Layout = { pane: panes[0].id };
+  for (let i = 1; i < panes.length; i++) layout = splitLayout(layout, panes[i - 1].id, "row", panes[i].id)!;
+  layout = equalize(layout);
+  const tab: TermTab = { key: ++nextKey, want: folder, cwd: null, layout, panes, focus: panes[0].id };
+  set({ tabs: [...state.tabs, tab], active: tab.key, open: true, mounted: true, focus: state.focus + 1 });
+}
+
+/** Reveal an error or a script action without creating an unrelated shell. */
+export function showTerminal(): void { set({ open: true, mounted: true }); }
 
 /** A new tab running gh's own sign-in for one more GitHub account (`gh auth login`, or `--hostname <host>`), in
  *  front. The desktop shell builds that argv itself; nothing is typed into it. */

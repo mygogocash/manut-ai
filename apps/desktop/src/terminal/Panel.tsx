@@ -6,8 +6,9 @@
 // evens them out. A tab whose shell rang while it was not in front carries a dot. The top edge drags to
 // resize, the height is saved on this computer. Hiding it stops nothing: shells keep running and keep their
 // scrollback. Esc stays the shell's.
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import "./panel.css";
+import { ScriptBar } from "./ScriptBar";
 import { useStore } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
 import { CloseIcon, PlusIcon, ChevronDown } from "../ui";
@@ -76,7 +77,7 @@ function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & {
   const [find, setFind] = useState<FindRequest | null>(null);
   useEffect(() => {
     if (!box.current) return;
-    return attachTerm(pane.id, pane.want, box.current, mode, !!pane.restored, pane.gh);
+    return attachTerm(pane.id, pane.want, box.current, mode, !!pane.restored, pane.gh, pane.script);
     // made once per pane; theme changes go through relookTerms
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pane.id]);
@@ -322,7 +323,7 @@ export function TerminalPanel() {
       ref={section}
       className={`termpanel${drag !== null ? " dragging" : ""}`}
       hidden={!p.open}
-      style={{ height }}
+      style={{ height, "--script-space": `${Math.max(120, winH - height - 24)}px` } as CSSProperties}
       aria-label={t("termpanel.label")}
       data-testid="termpanel"
       data-open={p.open ? "true" : "false"}
@@ -358,6 +359,7 @@ export function TerminalPanel() {
           set(height + (e.key === "ArrowUp" ? step : -step));
         }}
       />
+      <ScriptBar />
       <div className="termpanel-bar">
         <div className="termpanel-tabs" role="tablist" aria-label={t("termpanel.tabs")}>
           {p.tabs.map((tab) => {

@@ -60,6 +60,58 @@ test("the page starts off and asks for consent before anything is turned on", as
   expect(await page.evaluate(() => localStorage.getItem("manut.remote"))).toBeNull();
 });
 
+test("Run as a machine registers only after consent, Cancel changes nothing, and off unregisters", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.setItem("manut.awake", "off");
+    localStorage.setItem("manut.window.close", "quit");
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-remote").click();
+  const toggle = page.getByTestId("machine-switch");
+  const calls = () => page.evaluate(() => (window as unknown as { __manutMachineCalls?: string[] }).__manutMachineCalls ?? []);
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(await calls()).toEqual([]);
+  await toggle.click();
+  const sheet = page.getByTestId("machine-consent");
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText("This Mac must stay logged in and awake.");
+  await expect(sheet).toContainText("close a laptop lid");
+  await expect(sheet).toContainText("relay sees internet addresses");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(await calls()).toEqual([]);
+  expect(await page.evaluate(() => localStorage.getItem("manut.mock.machine"))).toBeNull();
+  await page.getByTestId("machine-consent-no").click();
+  await expect(sheet).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(await calls()).toEqual([]);
+  await toggle.click();
+  await page.getByTestId("machine-consent-yes").click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("machine-section")).toContainText("Registered and allowed by macOS.");
+  expect(await calls()).toEqual(["register"]);
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("set-awake")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("set-awake")).toBeDisabled();
+  await expect(page.getByTestId("window-close-seg").getByRole("radio", { name: "Keep running" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("window-close-seg").getByRole("radio", { name: "Quit", exact: true })).toBeDisabled();
+  await page.reload();
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-remote").click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  expect(await calls()).toEqual([]);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(await calls()).toEqual(["unregister"]);
+  expect(await page.evaluate(() => localStorage.getItem("manut.remote"))).toBeNull();
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("set-awake")).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("set-awake")).toBeEnabled();
+  await expect(page.getByTestId("window-close-seg").getByRole("radio", { name: "Quit", exact: true })).toHaveAttribute("aria-checked", "true");
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`each state of the page draws on the app's stylesheets (${theme})`, async ({ page }) => {
     for (const state of ["off", "consent", "unavailable", "ready", "showing", "code", "finishing", "wrong", "paired"]) {

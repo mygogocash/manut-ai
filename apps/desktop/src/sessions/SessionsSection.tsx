@@ -27,6 +27,8 @@ import { composing } from "../lib/ime";
 import { AgentMark } from "./AgentMark";
 import { agentDef, agentLabel, asksFirst, chatAgents, draftFolder, folderChoices, folderName, installLine, offeredAgents, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
 import { TermRowMark } from "./TermRowMark";
+import { terminalMark, TerminalStateMark } from "./terminalState";
+import { laneMarkOf, finishedWords } from "../code/laneMark";
 import { SplitGlyph, splitWith, useSplit, useSplitPrune } from "./SplitView";
 import { pressToSplit } from "./splitDrag";
 import { groupOf, groupSessions, paneOf } from "./splitState";
@@ -1505,6 +1507,8 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   // a program reporting progress (OSC 9;4) is working for as long as it says so, printing or not
   // a bot's request to type into it waits on the person: the row says so as a ring does
   const asked = usePendingRequests().some((r) => r.sessionId === rec.id);
+  const lifecycle = asked ? { ...laneMarkOf("needs_you"), status: "needs_you" as const } : terminalMark(rec, unseen);
+  const finished = finishedWords(!!lifecycle?.notLooked, rec.terminalState?.at, now);
   const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, lastOut: act.progress ? now : act.lastOut }, unseen, now);
   // the folder its shell reports now (OSC 7), when that is not the folder it started in (its group's header)
   const movedTo = act.cwd && act.cwd !== rec.cwd ? act.cwd : null;
@@ -1512,7 +1516,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const age = ageMs(act.lastOut ?? rec.startedAt, now);
   const activity = termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: act.oscTitle });
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
-  const running = live && markAgent !== null;
+  const running = !lifecycle && live && markAgent !== null;
   const rowMark = useRowMarks()[sessionRowKey(rec)];
   const titleSettings = useTitleModel();
   // Open in <editor> is offered only while one is installed here (code/editor.ts)
@@ -1540,15 +1544,15 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   };
   const body = (
     <>
-      <TermStatusGlyph status={status} />
+      {lifecycle ? <TerminalStateMark mark={lifecycle} /> : <TermStatusGlyph status={status} />}
       {/* live: a CLI runs in it (its own, or one the shell reports in front): the amber frame; a bare shell prompt and
           an ended session keep the plain frame */}
-      <TermRowMark agent={markAgent} live={live && markAgent !== null} size={16} />
+      <TermRowMark agent={markAgent} live={!lifecycle && live && markAgent !== null} size={16} />
       {editing ? (
         <NameInput initial={title.title} auto={title.source !== "person"} onDone={endEdit} />
       ) : (
         <span
-          className={`tr-n${split ? " has-split" : ""}`}
+          className={`tr-n${split ? " has-split" : ""}${lifecycle?.notLooked ? " unread" : ""}`}
           data-testid="session-name"
           data-source={title.source}
           title={title.title}
@@ -1581,7 +1585,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
           </span>
         ) : (
           <>
-            <span className="tr-cli">{activity.cli}</span>
+            <span className="tr-cli">{lifecycle ? t(lifecycle.words) : activity.cli}</span>
             {movedTo && (
               <>
                 <span className="tr-dot" aria-hidden="true">
@@ -1592,13 +1596,13 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
                 </span>
               </>
             )}
-            {activity.line && (
+            {(finished || activity.line) && (
               <>
                 <span className="tr-dot" aria-hidden="true">
                   ·
                 </span>
                 <span className="tr-line" data-testid="term-line">
-                  {activity.line}
+                  {finished || activity.line}
                 </span>
               </>
             )}
@@ -1615,7 +1619,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       data-testid={`session-${rec.id}`}
       data-row-key={sessionRowKey(rec)}
       data-status={rec.status}
-      data-term-status={status ?? "idle"}
+      data-term-status={lifecycle?.status ?? status ?? "idle"}
       data-fg={rec.fgAgent ?? undefined}
       onPointerDown={(e) => {
         // a drag onto the open terminal puts this session in a pane there (a press that stays put is a click)

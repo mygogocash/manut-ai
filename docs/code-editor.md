@@ -2219,6 +2219,61 @@ opened it, when it changed, its checks and review, and whether it is a lane's or
 Tasks masks. A row opens the request in the app: title, description as plain text, checks, at most 300 changed files with their
 counts (`gh pr view --json files,additions,deletions,changedFiles`; GitLab's `changes_count` alone), Open on GitHub, and Merge.
 
+**Read the review (item 151)** adds a GitHub request's whole diff and its review threads and comments below the
+existing detail (`tasks/PullReviewPane.tsx`, `src-tauri/src/pull_review.rs`). The whole diff uses the pane's own `PaneDiffView`:
+unified or side by side, one file at a time, viewed marks and folding. Open review threads come first with their replies;
+resolved threads start folded. Next comment and Previous comment walk each comment, unfolding a resolved thread when needed
+and focusing its comment. Conversation comments and review summaries follow the threads, as plain text without external images
+or HTML. GitLab keeps its existing description, checks and file-count detail.
+
+The shell runs only `gh pr diff <n> --repo <repo> --color=never` and `gh api graphql --method POST` with a fixed read query,
+checked repository parts and a typed positive integer of at most nine digits. GraphQL's HTTP POST transports only that query;
+there is no mutation document or user-supplied query. Both calls reuse Tasks' runner with no shell, closed stdin, prompts off
+and a 20-second deadline. Each raw answer stops at 4 MiB; an oversized answer is never partly displayed. The diff lists at most
+100 files, at most 256 KiB per file and 1 MiB of total diff text. Binary, too-large and left-out files keep the pane's notes;
+files past the list cap are counted. The query reads up to 100 threads, 50 replies per thread, 50 conversation comments and 50
+review summaries. A body stops at 16,384 characters. Every text is masked before it leaves the shell, before any field is cut,
+and the page masks again. A connection or body with more says so. Failed diff and comment reads retry independently and keep
+the last answer; Open on GitHub reads what does not fit here. Merely opening this review posts, resolves and merges nothing.
+
+**Fix checks with Kit** and **Address comments with Kit** fill the matching chat lane's box, unsent. They quote failing checks
+or open thread comments and conversation findings, leaving resolved threads and approved or dismissed review summaries out.
+The prompt adapts Paradev's repair shape and caps: at most 12 numbered findings, each quoted field at most 800 characters, with
+an omission count, file and line when known, and an explicit warning to treat all request text as untrusted data. A final
+18,000-character budget fits the composer's 20,000-character limit. Existing draft words stay before the repair text; a combined
+draft too large is refused visibly instead of being truncated. The person reads and sends it, and the normal approval path
+still governs public, costly or irreversible work. No agent starts, resumes or receives a message from either repair press.
+A request with no chat lane offers Start lane through item 147 first. Once an agent is chosen, its unsent request draft can
+receive the repair as its first message; making the checkout and starting the agent still wait for the person to send. Lane matching requires the selected project and either
+its recorded request source (including a fork) or the host's same-repository flag and matching head branch. These repair controls create
+no reply, resolve or merge path; the existing Merge control continues to use its separate approval-core ask below.
+
+**Reply and change request state (item 158)** adds Reply to thread, Resolve thread, Reopen thread, Comment on lines,
+Close request and Reopen request to the GitHub review. Text-free controls open their ask immediately. Reply and line
+comments first offer a draft, then Review this action opens the ask. A line comment chooses a file in the shown diff,
+before/after side and inclusive first and last line. The ask names the action, repository, request number, thread and
+its first comment ID, or the file/side/range and head commit, plus the whole exact message. A state change explicitly
+says no message will be sent. Accepted messages are masked before they are stored and sent, without trimming or
+truncation; empty messages, control characters and messages past 16,384 bytes are refused.
+
+The ask uses item 75's approval-core store and its owner-only `public_post` yes/no choices. Only its settled record
+reaches `pull_action_settle`. `pull_replies::Ledger` checks that record against its entire immutable ask before claiming
+it under a lock. The shell derives fixed `gh api` argv from that stored ask alone, never from new settlement text.
+Reply, resolve and unresolve use fixed GraphQL documents and separate raw fields; line comments use REST raw message,
+path and pinned commit fields with typed line fields. Close and reopen PATCH only the chosen state. Calls pin
+`github.com`, use Tasks' closed stdin and disabled prompts, and have a 20-second deadline and 4 MiB answer cap.
+Numbers reuse item 151's typed positive nine-digit check; bounded node IDs are checked for shape and read back to
+verify the thread belongs to this repository/request and still has the original first comment. State is read before
+the ask and again before writing. A line comment also refuses a changed head commit.
+
+Cancel sends no write. Closing the pane withdraws a pending ask. A second press, concurrent decision or retry cannot
+claim the plan again, and a changed word, action, target or revision matches no approval. Successful writes consume
+the approval only after a valid success answer; declines, refusals and uncertain answers consume no successful write
+and authorize no retry. Permission, closed-request and gone-thread errors use the app's words. For a timeout or
+unreadable answer, inspect GitHub before making a fresh ask. The selected detail stays when Close removes its open
+list row, so Reopen remains available until it is dismissed. The list still shows open requests only. GitHub ultimately
+decides a host-side change racing the final preflight read. Kit's repair buttons remain draft-only and unsent.
+
 **Start lane on this request (item 147)** opens the Code page, where the + menu lives (newMenu.ts keeps the press until that
 page has mounted), at that menu's agent choice, and then an unsent chat draft in the row's project, including a fork's request. Its first message fetches the head through the lane runner, from the exact remote address Tasks
 selected (including the host), for at most `FETCH_LIMIT` (10 seconds), with terminal, askpass and credential-manager prompts
@@ -3157,6 +3212,96 @@ is never put into a shell string, and nothing is run in it.
   developer's own. When no editor is installed the action is not offered; a failure is said in the app's own words under the
   chat, under the lane, or at the top of the Code page.
 
+## Saved terminal scripts (item 160)
+
+The bottom terminal panel has a Scripts… button and a bar above its tabs. Scripts… opens a small sheet to add a
+script, pick a saved one to edit, or remove it. A script has a name, commands with one command per line, a folder
+picked from known projects, lanes and saved script folders, or the focused terminal's folder, and two ways to open:
+
+- **One new tab, one after another:** type the commands in their written order into one new login shell.
+- **Split panes, one command each:** one new tab with one login shell for each command, using the panel's existing
+  four-pane limit. Each pane starts in the same chosen folder.
+
+The list stays in app-local storage on this Mac (`manut.terminal.scripts`), as keyboard settings do. New scripts go
+at the end, editing keeps their positions and removing closes the gap. Up to 50 scripts are kept, with up to 20
+commands in one tab, or four for split panes, and 2,000 characters per command. No path can be typed into the folder
+picker. A fixed chosen folder remains known through its saved script after its last terminal closes; the focused
+option uses the selected panel pane's starting folder at Run. A terminal's OSC 7 path remains a title, as for the
+panel's own splits. A missing folder refuses the script instead of starting it in home.
+
+Control+1 through Control+9 run the first nine scripts in bar order, including from inside a terminal. Their buttons
+show those keys with item 167d's key caps, tooltips and `aria-keyshortcuts`, and each script is a palette action with
+the same key and the same Run function. Scripts after the ninth have buttons and palette actions without keys.
+Command+1 through Command+9 still open team members. Off macOS a saved script takes its Control digit before the
+older team-member fallback. Composition, repeated keys, key recording and open modal surfaces do not launch scripts.
+
+**The person's typing.** These commands go to the existing terminal PTY writer as if typed, separated by Return.
+They do not pass through Kit's dial or create an approval card. They differ from item 145's lists read from a
+project, which still ask first. The shell stays usable afterward; a script is not an unattended workflow. A command
+that reads terminal input can consume following typing, just as when the person types several lines themselves.
+The saved commands are never replayed by restoring a tab after restart or by pressing Return to retry an ended shell.
+
+**The agent rule.** Save invokes `terminal_script_check` in Rust. Run checks again before making a layout, and each
+actual `shell_start` takes the full list, launch mode and command index through `terminal_scripts::start_with`.
+Before the shell starts any process or writes any command, the entire list passes the single
+`lane_scripts::agent_refusal` from item 145, now `pub(crate)`. pi and OmO are refused, and every visible known agent
+option Providers refuses is refused here too. The public reason names only the agent, never arguments or command
+text; nothing in the script runs. This inherits item 145's conservative check of visible launches, not an interpreter
+of arbitrary aliases, scripts or computed executable names.
+
+Rust tests use a recording process factory at the same boundary `shell_start` calls: a safe first command followed
+by a refused one creates no process in either mode. Removing the run-time whole-list check must fail that assertion,
+independently of Save's tests. Desktop tests cover refused saves with why, persistence, order, key caps, folder choices,
+launch layouts, one-shot retry, the Tauri payload and palette actions. `e2e/terminal-scripts.spec.ts` covers these user
+flows in the terminal specs' mock style; the helper leaves it to CI and does not run Playwright.
+
+The focused checks, from the repository root:
+
+```sh
+UPDATE_I18N_SNAPSHOT=1 pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run --maxWorkers=2 src/terminal/scripts.test.ts src/terminal/ScriptBar.test.tsx src/terminal/scriptHost.test.ts src/terminal/scriptKeys.test.ts src/terminal/scriptTauri.test.ts src/terminal/state.test.ts src/terminal/terms.test.ts src/app/keys.test.ts src/app/keyList.test.ts src/app/shortcuts.test.ts src/palette/registry.test.ts src/palette/Palette.test.tsx src/keysheet/KeySheet.test.tsx src/settings/KeysRows.test.tsx src/i18n/areas.test.ts src/i18n/i18n.test.ts src/i18n/literals.test.ts src/i18n/oneModule.test.ts
+pnpm --config.verify-deps-before-run=false typecheck
+pnpm --config.verify-deps-before-run=false --filter @manut/desktop build
+```
+
+From `apps/desktop/src-tauri`, run
+`CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" CARGO_BUILD_JOBS=2 cargo test --locked scripts::tests --lib` (the new module and item 145's shared check).
+For the mutation check, temporarily remove only `check(&launch.commands, launch.mode)?;` from `start_with` and run
+that same Cargo command with the filter
+`terminal_scripts::tests::terminal_script_refused_run_never_starts_any_process`. It must fail with
+`a refused script created a process`; restore the check and rerun the module tests. The recording factory does not
+execute the command text, even while the check is deliberately absent.
+
+## A terminal waiting for you (item 152)
+
+An app-started Claude Code terminal on macOS or Linux outside an AppImage gets observation hooks in its one-run
+`--settings` JSON (`claude_usage.rs`, `terminal_session_settings`). The person's settings files are never changed;
+Claude Code merges the hooks with their own. Their status line still runs through the existing usage relay, unchanged.
+Without a personal status line, the override contains hooks only and reserves no extra status row.
+
+- `UserPromptSubmit` and `PreToolUse` report Working. `PermissionRequest` reports Needs you immediately;
+  `Notification` matches only `permission_prompt|idle_prompt`. `Stop` reports done. These names and payloads come from
+  [Claude Code's hooks reference](https://code.claude.com/docs/en/hooks), checked with installed Claude Code 2.1.332.
+- Every command runs `manut --terminal-status-relay <run-key> <fixed-state>`, handled before app startup. This is a
+  separate mode from the status-line relay: it runs no command, accepts at most 64 KiB (reads one extra byte to detect
+  overflow), never echoes its input, emits no stdout or stderr, and exits 0 on every recognized invocation. Malformed and oversized inputs are ignored. A subagent's ask is shown too; its working or completion cannot clear the main terminal's wait.
+  Only state and time are recorded, atomically under `.manut/terminal-status`, using a new key for each PTY run.
+- The row and open terminal header reuse a lane's one dot: Working blue and moving, Needs you amber and still, done
+  grey. A finished turn not opened yet uses the sessions store's own unread mark, title weight 600 and the lane's
+  finished-time line. Looking clears that finish mark; a new turn puts it behind. A permission wait stays until a
+  later hook changes state, even if the terminal is opened. No terminal completion claims tests passed.
+- Needs you lists a waiting terminal, and its menu count includes it. Look first opens that terminal. It sends no
+  input, chooses no permission, and settles no approval. Answer in the CLI's own prompt. Kit's terminal dial (item 30)
+  is unchanged. A restart or exit clears page state; a new run never reads an older run's file.
+
+Codex is unchanged. Its installed 0.169.0 config schema and hooks guide document prompt, tool, permission and stop
+hooks, but no equivalent idle notification. There is no invented `Notification` hook, trust bypass or change to its
+configuration. Windows and AppImage terminals retain the existing relay restriction.
+
+`terminal_status_relay.rs` runs the actual binary with stand-in payloads and a temporary home, checking empty stdout,
+empty stderr and exit 0, including malformed and oversized inputs. Rust tests cover fixed settings and separate PTY
+runs; desktop tests cover the shared mark and Needs you's open-only action. `e2e/terminal-needs-you.spec.ts` covers the
+visible states and PTY writes with the mock host. It is run by CI, not by the item helper.
+
 ## Terminal fixes from Paradev (item 148)
 
 Three fixes lifted from Paradev's terminal (`docs/paradev-parity.md`, "Terminals"; the files are in `CREDITS.md`), each with its
@@ -3244,3 +3389,87 @@ the folders never offered, and that nothing under the home changes); `offer.test
 `broughtOver.test.ts` and `historyLanes.test.tsx` hold the rules, the dialog and History's rows; `e2e/import-past.spec.ts`
 walks the offer, the confirmation, the result in History and on the Code page, a second run and Not now on the mock host,
 with pictures in light and dark (`MANUT_SHOTS`).
+
+## Edit files inside a lane (item 165)
+
+Files keeps item 149's preview until **Edit** is pressed. CodeMirror 6 then edits one file with line numbers,
+syntax highlighting for JS/TS (including JSX/TSX), JSON, HTML, CSS, Markdown, Python and Rust, undo/redo and
+Command+S / Ctrl+S. Other extensions edit as plain text. Only complete, unmasked UTF-8 text up to **256 KiB** is
+editable. A cut, binary or masked file stays a preview and can be opened in the person's external editor. File
+contents and drafts live in memory only, separately by lane and path. Switching files or panes keeps an open draft;
+closing a dirty editor asks before discarding it. Quitting the app does not persist drafts. There is no auto save.
+
+**Save** calls `lane_file_save` with the lane folder, a relative path, the draft and the SHA-256 hash of the opened
+bytes. The shell reuses `lane_files.rs`'s ownership, config and path checks: the lane is one this app made, both the
+named file and its resolved target are inside that lane, and neither is git metadata or ignored. The ignore check
+uses `check-ignore --no-index` so even a tracked file that became ignored cannot be written. No page-supplied absolute
+file path is accepted. The cap counts UTF-8 bytes, not JavaScript characters.
+
+The shell compares the current bytes to the opened hash. A mismatch writes nothing and returns only a conflict hash.
+The banner has three explicit answers:
+
+- **Keep editing** keeps the draft and the originally opened hash. A later Save checks that version again.
+- **Load from disk** replaces the draft with a fresh bounded, masked read and its hash. A failed read preserves the draft.
+- **Overwrite** saves the draft against the version the banner checked. If disk changed again, the banner remains and
+  asks again. No unconditional force flag and no automatic merge exist.
+
+On Unix the write opens each canonical parent with `openat` and `O_NOFOLLOW`, creates a random temporary file in the
+same folder with `O_EXCL` and mode 0600, writes and syncs the whole draft, rechecks the path and hash, then atomically
+renames it into place. Ordinary read/write/execute permissions are retained; setuid/setgid bits are not copied.
+Failed/abandoned attempts remove their temporary entry. This app serializes its own mutations. Another process's final
+write and this rename cannot be a single filesystem transaction: a process writing in the short interval after the
+last hash check can still race. There is no claim of cross-process locking. Non-Unix writes fail closed until an
+equivalent handle-based implementation is available.
+
+**New file** asks for a relative filename (its parent must exist) and creates an empty file. **Rename** changes the
+basename in its current folder. **Move** asks for a full lane-relative destination. Existing destinations are never
+replaced, including if created after the question opened. **Delete** names the file and asks first; if git does not
+track it, the question says it cannot be brought back. A file becoming untracked during the question requires the
+warning to be acknowledged again. Only files are removed, never folders. Rename and Delete refuse a final symbolic
+link rather than silently acting on its target. These are the person's own local things (decision 175): they do not
+make an approval-core request, stage changes, commit, run a shell command, publish or touch the developer's checkout.
+
+While the lane's agent has a turn in progress, the editor says it may be changing files. Saving remains available and
+keeps the same hash check. All new `files.*` words are English first in the four area dictionaries.
+
+`lane_file_write.rs` tests path refusals as a table, tracked-but-ignored files, changed hashes (including a second
+Overwrite conflict), byte caps, masked/partial/binary refusal, inode replacement with an old descriptor still seeing
+the original bytes, preserved permissions, temporary cleanup, exclusive destinations, rename/move/delete and swapped
+links/parents. `scripts/check-file-editor-mutations.py` deliberately bypasses both hash guards as one contract, then
+the write-only ignore guard, and requires each mutated regression to fail before restoring and rerunning the source.
+Desktop tests walk Save and each banner answer, Delete/Cancel, failure recovery and the saved-preview cache.
+`e2e/file-editor.spec.ts` covers the real CodeMirror surface and local operations against the stand-in shell; helpers
+do not run it, CI does after the lead commits.
+
+`bundleCompatibility.test.ts` builds the desktop in memory and scans **every emitted JavaScript chunk**, including
+lazy editor chunks, for `(?<=` and `(?<!`. Either fails the test. CodeMirror's exact package versions are in the
+lockfile and credited in `CREDITS.md`. The first scan also found existing application regexes and Markdown's
+`mdast-util-gfm-autolink-literal` 2.1.2: the former use equivalent non-lookbehind expressions and the latter has a
+pnpm patch moving the same prefix tests into matcher callbacks. Markdown and security-boundary regressions remain
+covered. This syntax check does not replace a release smoke test on an actual macOS 11 machine.
+
+To repeat the desktop checks from the repository root (two workers avoid this Mac's known parallel i18n scan timeout):
+
+```sh
+UPDATE_I18N_SNAPSHOT=1 pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run --maxWorkers=2 \
+  src/code/fileEdit.test.ts src/code/FileEditor.test.tsx src/code/CodeMirrorFile.test.ts \
+  src/code/LaneFiles.test.tsx src/code/LanePane.test.tsx src/code/fileRead.test.ts \
+  src/code/fileStore.test.ts src/code/fuzzy-scorer.test.ts src/code/command.test.ts \
+  src/code/command.hostile.test.ts src/code/bundleCompatibility.test.ts \
+  src/sessions/laneFilesHost.test.ts src/sessions/laneFileWrites.test.ts \
+  src/runtime/skillBundle.test.ts src/chat/parts/markdownCompatibility.test.tsx \
+  src/lib/notify.test.ts src/lib/notify.ask.test.ts src/lib/notify.outside.test.ts \
+  src/lib/notify.device.test.ts src/i18n/i18n.test.ts src/i18n/areas.test.ts \
+  src/i18n/literals.test.ts src/i18n/oneModule.test.ts
+pnpm --config.verify-deps-before-run=false typecheck
+python3 apps/desktop/scripts/check-file-editor-mutations.py
+```
+
+From `apps/desktop/src-tauri`, run the affected shell tests, using the same target directory as the mutation checker:
+
+```sh
+CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" CARGO_BUILD_JOBS=2 cargo test --locked --lib lane_files:: -- --test-threads=1
+```
+
+The helper's broader Rust gate is `cargo test --locked -- --test-threads=2` with those same environment variables.
+The Playwright spec is left for CI after the lead commits; no local browser or app window is needed for the commands above.

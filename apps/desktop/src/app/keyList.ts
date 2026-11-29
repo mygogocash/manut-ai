@@ -96,6 +96,7 @@ export const membersKey = (mac: boolean): FixedKey => ({ keys: mac ? "⌘1 … �
 export function fixedKeys(mac: boolean): FixedKey[] {
   const f = (keys: string, what: Key, group: KeyGroup = "terminals"): FixedKey => ({ keys, what, group });
   return [
+    f(mac ? "⌃1 … ⌃9" : "Ctrl+1 … Ctrl+9", "scripts.shortcuts"),
     f(mac ? "⌘D · ⌘⇧D" : "Ctrl+Shift+D · Alt+Shift+D", "key.splitPane"),
     f(mac ? "⌘W" : "Ctrl+Shift+W", "key.closePane"),
     f(mac ? "⌘⌥ ←↑↓→" : "Ctrl+Alt+ ←↑↓→", "key.focusPane"),

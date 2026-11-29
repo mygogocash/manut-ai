@@ -38,6 +38,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.needsYou": "待你处理",
   "ss.working": "处理中",
   "ss.ready": "就绪",
+  "ss.done": "已完成",
   "ss.backToChat": "回到聊天",
   "ss.openTerminal": "在终端中打开",
   "ss.open.label": "打开方式",

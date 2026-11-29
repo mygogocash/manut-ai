@@ -296,3 +296,41 @@
 .prs .prs-other .lk {
   flex: none;
 }
+
+/* Reviews use the pane's own diff controls and plain text comments, within the detail's one scroll area. */
+.prs-detail { min-width: 0; }
+.prs-repair, .prs-comment-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; }
+.prs-repair p { flex-basis: 100%; margin: 0; }
+.prs-thread { border-bottom: 1px solid var(--line-soft); }
+.prs-thread-head { display: flex; width: 100%; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 10px 0; text-align: left; color: inherit; }
+.prs-thread-head .mono { overflow-wrap: anywhere; }
+.prs-thread-head:focus-visible, .prs-comment:focus-visible { outline: 2px solid var(--aui-border-strong); outline-offset: 2px; }
+.prs-comment { padding: 8px 10px; border-left: 2px solid transparent; }
+.prs-comment[data-current="true"] { border-left-color: var(--aui-primary); background: var(--hov); }
+.prs-comment > p { margin: 0 0 4px; }
+.prs-comment .prs-text { font-size: 13px; }
+.prs-pull-diff .mut { color: var(--aui-muted); font-size: 13px; }
+
+/* An approval stays in the page, with its whole message wrapping inside the request's column. */
+.prs-action-editor {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.prs-action-editor label {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+}
+.prs-action-editor textarea {
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+}
+.prs-action-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+.prs-action-fields input, .prs-action-fields select { width: 100%; min-width: 0; }

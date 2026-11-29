@@ -445,6 +445,11 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    The next Codex briefs are written, with the lead's design calls, in /tmp/lead-cc/codex/ on this Mac: 176 (one module for
    removal approvals), 162 (a board of lanes), 165 (the file editor, CodeMirror 6) and 151 (a pull request's review, read only);
    start each with start-item.sh and /tmp/lead-cc/codex-run.sh once a ChatGPT account has credits.
+   The owner then said the credits had reset: TRAIN 7 (176, 162) and TRAIN 8 (151, 160, 108a, 108c) merged, with the lead's
+   fixes on each train for what CI found. Both accounts then ran out again within hours, and the Mac's disk filled (the
+   shared Rust cache had reached 49 GB; deleted on the owner's word). Waiting for train 9: 158, 152, 165 (committed). On
+   Sonnet, two at a time (the owner's choice while Codex has no credits): 159 and 156 from Codex's saved work; then 108d
+   (saved work) and the 153 design draft.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`

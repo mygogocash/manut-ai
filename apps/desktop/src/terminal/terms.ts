@@ -3,6 +3,8 @@
 // terminal engine (src/sessions/term: look, Orca themes, renderer, find, links, clipboard settings), imported, not
 // copied. As a TERMINALS terminal does, a pane rings (bell, OSC 9 message, OSC 777 notify: the tab's dot, no text
 // kept), takes a dropped file (saved, its path typed), and closes when its shell ends.
+import type { ScriptLaunch } from "./scriptTypes";
+import { scriptError } from "./scripts";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import { afterOpen, bracketedPaste, CELLS_EVENT, feed, isParked, live, onVisible, type Remake } from "../sessions/term/engine";
@@ -169,7 +171,7 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number): PanelTerm {
 /** The history key of pane `key`. */
 const histKey = (key: number) => `panel-${key}`;
 
-async function start(key: number, p: PanelTerm, want: string | null, restored: boolean, gh?: { host: string | null }): Promise<void> {
+async function start(key: number, p: PanelTerm, want: string | null, restored: boolean, gh?: { host: string | null }, script?: ScriptLaunch): Promise<void> {
   const host = getShellHost();
   const run = ++p.run;
   const owns = () => terms.get(key) === p && p.run === run;
@@ -181,7 +183,7 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
   }
   p.hist = trackHistory(getHost(), histKey(key), () => (terms.get(key) === p && !isParked(p.raw) ? p.term : null));
   const begin = (onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void) =>
-    gh ? host.startGhLogin(gh.host, p.term.cols, p.term.rows, onData, onExit) : host.start(want, p.term.cols, p.term.rows, onData, onExit);
+    gh ? host.startGhLogin(gh.host, p.term.cols, p.term.rows, onData, onExit) : host.start(want, p.term.cols, p.term.rows, onData, onExit, undefined, script);
   void begin(
       (d) => {
         if (!owns()) return;
@@ -223,6 +225,7 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
       (e) => {
         if (!owns()) return;
         p.ended = true;
+        if (script) { feed(p.term, `\x1b[31m${scriptError(e)}\x1b[0m\r\n`); return; }
         // (a terminal the App Store edition's sandbox refused is said in plain words, src/appStore.ts)
         feed(p.term, `\x1b[31m${t("termpanel.couldNotStart", { error: sandboxSaid(e instanceof Error ? e.message : String(e), t) })}\x1b[0m\r\n`);
         if (!gh) feed(p.term, `${t("termpanel.shellReturn", { key: enterName(isMacHere()) })}\r\n`);
@@ -231,7 +234,7 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
 }
 
 /** Put pane `key`'s terminal into `box` (made and its shell started the first time). Returns what takes it out. */
-export function attachTerm(key: number, want: string | null, box: HTMLElement, mode: "dark" | "light", restored = false, gh?: { host: string | null }): () => void {
+export function attachTerm(key: number, want: string | null, box: HTMLElement, mode: "dark" | "light", restored = false, gh?: { host: string | null }, script?: ScriptLaunch): () => void {
   look = mode;
   let gone = false;
   let detach: (() => void) | null = null;
@@ -259,7 +262,7 @@ export function attachTerm(key: number, want: string | null, box: HTMLElement, m
     }
     applyLook(pt.term, termTheme(look, readTermSettings()), readTermSettings());
     refit(pt);
-    if (fresh) void start(key, pt, want, restored, gh);
+    if (fresh) void start(key, pt, want, restored, gh, script);
     const ro = new ResizeObserver(() => refit(pt));
     ro.observe(box);
     // and when its cells change size (the GPU renderer arrived after this fit, or went)

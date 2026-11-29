@@ -237,3 +237,27 @@ reach the Mac's own speech recognition and the microphone for voice in the chat 
 `docs/voice.md`); and `tauri-plugin-global-shortcut` 2.4.1 with `global-hotkey` 0.8.0 (Tauri's own, Apache-2.0 OR MIT),
 on the Mac only, which registers the snapshot key a person turns on in Settings › Computer
 (`apps/desktop/src-tauri/src/computer/snap.rs`, `docs/computer-use.md`, item 104).
+
+Item 151 adapts Paradev's `buildPullRequestRepairPrompts.ts` and its tests at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, read through `gh api`, from
+`apps/desktop/src/renderer/routes/_authenticated/_dashboard/pull-requests/utils/buildPullRequestRepairPrompts/`.
+`apps/desktop/src/tasks/pullReview.ts` keeps the numbered, quoted repair findings, the untrusted-data warning, the 12-finding
+cap and 800-character field cap; `pullReview.test.ts` ports the applicable repair assertions to Vitest and adds masking and
+unsent-draft checks. `ReviewTabContent.tsx` and `CommentsSection.tsx` at that revision were read for open/resolved review
+behaviour, implemented anew in `PullReviewPane.tsx`. MIT, Copyright (c) 2025-2026 Superset Inc.; the Paradev licence notice
+in `apps/desktop/THIRD_PARTY_NOTICES.md` applies to this adaptation too.
+
+Item 165 uses [CodeMirror 6](https://codemirror.net/) (MIT, Copyright (C) 2018-2021 by Marijn Haverbeke and others)
+for the lane's built-in editor. Versions read individually with `npm view <name> version` and pinned exactly:
+`@codemirror/state` 6.7.6, `@codemirror/view` 6.44.2, `@codemirror/commands` 6.11.2,
+`@codemirror/language` 6.13.1, `@codemirror/lang-javascript` 6.2.5, `@codemirror/lang-json` 6.0.2,
+`@codemirror/lang-html` 6.4.12, `@codemirror/lang-css` 6.3.1, `@codemirror/lang-markdown` 6.5.3,
+`@codemirror/lang-python` 6.2.1 and `@codemirror/lang-rust` 6.0.2. State, commands, view, highlighting and the named
+language parsers are imported separately; no all-in-one editor, worker or theme package is added. The editor adapter
+reuses item 149's Files modules. No upstream application editor file was copied.
+
+The whole-bundle macOS 11 compatibility test also found lookbehind in the existing
+[`mdast-util-gfm-autolink-literal`](https://github.com/syntax-tree/mdast-util-gfm-autolink-literal) 2.1.2 (MIT,
+Copyright (c) Titus Wormer). `patches/mdast-util-gfm-autolink-literal@2.1.2.patch` keeps its preceding-text rules in
+callbacks rather than lookbehind expressions. The full notices for these libraries are in the desktop's
+`THIRD_PARTY_NOTICES.md`.
