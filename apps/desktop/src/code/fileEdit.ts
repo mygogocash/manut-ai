@@ -87,7 +87,7 @@ export class FileActions {
     if (s.kind !== "delete" && (!relativeFile(to) || (s.kind === "rename" && s.to.includes("/")))) { this.put({ ...s, error: "path_refused" }); return; }
     this.put({ ...s, busy: true, error: null });
     try {
-      if (s.kind === "new") { if (!this.host.laneFileCreate) throw new Error("unwritten"); await this.host.laneFileCreate(this.dir, to); }
+      if (s.kind === "new") { if (!this.host.laneFileNew) throw new Error("unwritten"); await this.host.laneFileNew(this.dir, to); }
       else if (s.kind === "delete") { if (!this.host.laneFileRemove) throw new Error("unwritten"); await this.host.laneFileRemove(this.dir, s.path, !s.tracked); }
       else { if (!this.host.laneFileRename) throw new Error("unwritten"); await this.host.laneFileRename(this.dir, s.path, to); }
     } catch (e) { const error = errorCode(e); this.put({ ...s, tracked: error === "untracked" ? false : s.tracked, error }); return; }

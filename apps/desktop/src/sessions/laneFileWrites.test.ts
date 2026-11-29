@@ -11,7 +11,7 @@ it("sends the exact save/hash, create, rename/move and confirmed delete contract
   }
   const host = new Host();
   expect(await host.laneFileSave("/lane", "a.txt", "draft", hash)).toEqual({ status: "saved", hash });
-  await host.laneFileCreate("/lane", "new.txt");
+  await host.laneFileNew("/lane", "new.txt");
   await host.laneFileRename("/lane", "a.txt", "src/a.txt");
   await host.laneFileRemove("/lane", "new.txt", true);
   expect(calls).toEqual([
@@ -31,12 +31,12 @@ it("the mock uses real hashes, conflicts after an external change, and supports 
   const conflict = await host.laneFileSave("/lane", "a.txt", "draft", opened.hash!);
   expect(conflict.status).toBe("conflict"); expect(staged.contents["a.txt"].content).toBe("disk change");
   expect((await host.laneFileSave("/lane", "a.txt", "draft", conflict.hash)).status).toBe("saved");
-  await host.laneFileCreate("/lane", "new.txt");
-  await expect(host.laneFileCreate("/lane", "new.txt")).rejects.toThrow("already_exists");
+  await host.laneFileNew("/lane", "new.txt");
+  await expect(host.laneFileNew("/lane", "new.txt")).rejects.toThrow("already_exists");
   await host.laneFileRename("/lane", "new.txt", "moved.txt");
   await expect(host.laneFileRemove("/lane", "moved.txt", false)).rejects.toThrow("untracked");
   await host.laneFileRemove("/lane", "moved.txt", true);
   expect((await host.laneFiles("/lane"))?.paths).toEqual(["a.txt"]);
-  await expect(host.laneFileCreate("/lane", "../outside")).rejects.toThrow("path_refused");
+  await expect(host.laneFileNew("/lane", "../outside")).rejects.toThrow("path_refused");
   expect(JSON.stringify(globals.__manutSessionCalls)).not.toContain("draft");
 });

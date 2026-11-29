@@ -1287,7 +1287,7 @@ export class MockHost implements SessionHost, BuddyHost {
     this.log({ op: "lane.file.save", cwd: worktree, path, size: new TextEncoder().encode(content).length });
     return { status: "saved" as const, hash: next };
   }
-  async laneFileCreate(worktree: string, path: string) {
+  async laneFileNew(worktree: string, path: string) {
     if (!relativeFile(path)) throw new Error("path_refused");
     const staged = this.stagedFolder(worktree);
     if (!staged) throw new Error("not_a_lane");

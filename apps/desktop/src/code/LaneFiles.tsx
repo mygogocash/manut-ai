@@ -109,7 +109,7 @@ export function LaneFiles({ dir, mark, running = false }: { dir: string | null; 
   }), [host, dir]);
   if (!dir) return <p className="mut">{t("files.unavailable")}</p>;
   return <><FileActionDialog flow={actions} /><LaneFilesView state={state} query={query} search={search} searching={searching} searchFailed={searchFailed}
-    onNew={host.laneFileCreate ? () => actions.ask("new") : undefined}
+    onNew={host.laneFileNew ? () => actions.ask("new") : undefined}
     renderFile={(file) => <FileEditor key={`${dir}:${file.path}`} dir={dir} file={file} host={host} running={running} actions={actions} />}
     onQuery={(q) => { request.current++; setQuery(q); setSearch(null); setSearching(false); setSearchFailed(false); }}
     onSearch={() => {

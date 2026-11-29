@@ -331,7 +331,7 @@ export class TauriHost implements SessionHost, BuddyHost {
     const { invoke } = await this.core();
     return readSaved(await invoke("lane_file_save", { worktree, path, content, hash }));
   }
-  async laneFileCreate(worktree: string, path: string) {
+  async laneFileNew(worktree: string, path: string) {
     const { invoke } = await this.core();
     await invoke("lane_file_create", { worktree, path });
   }

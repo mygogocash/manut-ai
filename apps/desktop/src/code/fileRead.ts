@@ -13,7 +13,7 @@ export interface FilesHost {
   laneFindFiles?(worktree: string, query: string): Promise<FileSearch>;
   laneFileEditor?(worktree: string, path: string, editor: string, row?: number): Promise<void>;
   laneFileSave?(worktree: string, path: string, content: string, hash: string): Promise<FileSaved>;
-  laneFileCreate?(worktree: string, path: string): Promise<void>;
+  laneFileNew?(worktree: string, path: string): Promise<void>;
   laneFileRename?(worktree: string, path: string, to: string): Promise<void>;
   laneFileRemove?(worktree: string, path: string, untracked: boolean): Promise<void>;
 }

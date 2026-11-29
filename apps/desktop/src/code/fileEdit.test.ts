@@ -80,7 +80,7 @@ it("a file becoming untracked reopens the Delete warning; path failures preserve
 });
 it("new, rename and move use relative paths and rename stays in the same folder", async () => {
   const create = vi.fn(), rename = vi.fn(), changed = vi.fn();
-  const actions = new FileActions("/lane", { laneFileCreate: create, laneFileRename: rename }, changed);
+  const actions = new FileActions("/lane", { laneFileNew: create, laneFileRename: rename }, changed);
   actions.ask("new"); actions.target("../outside"); await actions.confirm(); expect(create).not.toHaveBeenCalled();
   actions.target("new.txt"); await actions.confirm(); expect(create).toHaveBeenCalledWith("/lane", "new.txt");
   actions.ask("rename", file()); actions.target("renamed.ts"); await actions.confirm();
