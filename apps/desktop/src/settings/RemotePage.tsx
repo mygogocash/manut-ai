@@ -4,8 +4,8 @@
 // once; the paired phones with Unpair; and, while a phone is connected, one quiet line saying so. Nothing else in the
 // app changes.
 //
-// Each paired phone also shows what it may do from afar, Watch or Answer (item 108b, remote/levels.ts), and the person
-// sets it here; it applies to that phone's next request. Work and its permissions are not offered until their requests
+// Each paired phone also shows what it may do from afar, Watch, Answer or Work (remote/levels.ts), and the person
+// sets it here; it applies to that phone's next request. Work is offered with 108c; its extra permissions wait for their requests
 // exist; a phone whose record already holds one (kept by a later build) shows it, and can be narrowed.
 //
 // `RemoteView` draws a given state so a test can draw it; `RemotePage` reads the app's RemoteMac (remote/state.ts).
@@ -311,7 +311,7 @@ export function RemoteView(props: RemoteViewProps) {
             const line = phone.lastSeen && phone.lastSeen !== phone.pairedAt ? t("rm.pairedSeen", { paired: when(phone.pairedAt), seen: when(phone.lastSeen) }) : t("rm.pairedAt", { paired: when(phone.pairedAt) });
             // Show the newest intent while the vault keeps authority narrow until its write succeeds.
             const grant = phone.pendingGrant ?? phone.grant;
-            // Watch and Answer, and the phone's own level beside them when its record holds one not offered here.
+            // The offered levels, and the phone's own beside them when its record holds one not offered here.
             const levels = OFFERED_LEVELS.includes(grant.level) ? OFFERED_LEVELS : [...OFFERED_LEVELS, grant.level];
             return (
               <Row

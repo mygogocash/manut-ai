@@ -26,6 +26,7 @@ export interface SourceMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly ts: number;
+  readonly pictures?: readonly { index: number; name: string }[];
 }
 
 export interface SourceApproval {
@@ -88,6 +89,7 @@ export interface MessageView {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly ts: number;
+  readonly pictures?: readonly { index: number; name: string }[];
 }
 
 /** What a phone may answer an approval with. */
@@ -268,9 +270,9 @@ export class Projector {
 
   view(source: ChatSource): ChatView {
     const messages = source.items
-      .filter((i): i is SourceMessage => i.kind === "message" && i.text.trim() !== "")
+      .filter((i): i is SourceMessage => i.kind === "message" && (i.text.trim() !== "" || !!i.pictures?.length))
       .slice(-MAX_MESSAGES)
-      .map((m) => ({ id: m.id, role: m.role, text: maskSecrets(m.text), ts: m.ts }));
+      .map((m) => ({ id: m.id, role: m.role, text: maskSecrets(m.text), ts: m.ts, ...(m.pictures?.length ? { pictures: m.pictures.map((p) => ({ index: p.index, name: maskSecrets(p.name) })) } : {}) }));
     const all = source.items.filter((i): i is SourceApproval | SourceQuestion => i.kind !== "message");
     const settled = all.filter((i) => !i.open).slice(-MAX_SETTLED_ASKS);
     const asks = all

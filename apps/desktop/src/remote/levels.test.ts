@@ -125,10 +125,10 @@ describe("a grant", () => {
     }
   });
 
-  it("is Answer for a device paired before this item and for a new pairing; Settings offers Watch and Answer only", () => {
+  it("is Answer for a device paired before this item and for a new pairing; Settings offers Watch, Answer and Work", () => {
     expect(DEFAULT_GRANT).toEqual(A);
     expect(Object.isFrozen(DEFAULT_GRANT)).toBe(true);
-    expect(OFFERED_LEVELS).toEqual(["watch", "answer"]);
+    expect(OFFERED_LEVELS).toEqual(["watch", "answer", "work"]);
     expect(LEVELS).toEqual(["watch", "answer", "work"]);
   });
 });

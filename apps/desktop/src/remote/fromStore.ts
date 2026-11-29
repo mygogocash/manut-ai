@@ -8,6 +8,7 @@ import type { ClarifyAnswers } from "../lib/protocol";
 import { type AppState, type ApprovalItem, type ClarifyItem, type Store, askFrom, askOpen } from "../state/store";
 import type { ChatSource, SourceItem } from "./project";
 import type { ChatSources, MacActions } from "./serve";
+import { splitMedia, fileName } from "../chat/parts/mediaLines";
 
 function approvalOf(chat: AppState["chats"][string], item: ApprovalItem): SourceItem {
   const from = item.subagent?.name ?? item.shop?.name;
@@ -57,7 +58,14 @@ export function sourceOf(state: AppState, key: string): ChatSource | null {
     updatedAt = Math.max(updatedAt, item.ts);
     if (item.kind === "user" || item.kind === "assistant") {
       // A message still held on the Mac (the steer queue) has not been sent; the phone sees what the chat holds.
-      if (!item.held) items.push({ kind: "message", id: item.id, role: item.kind, text: item.text, ts: item.ts });
+      if (!item.held) {
+        const files = item.files ?? [];
+        const pictures = [
+          ...files.flatMap((f, index) => f.kind === "image" && /\.(png|jpe?g|webp)$/i.test(f.name) ? [{ index, name: f.name }] : []),
+          ...splitMedia(item.text).paths.flatMap((path, index) => /\.(png|jpe?g|webp)$/i.test(path) ? [{ index: files.length + index, name: fileName(path) }] : []),
+        ];
+        items.push({ kind: "message", id: item.id, role: item.kind, text: item.text, ts: item.ts, ...(pictures.length ? { pictures } : {}) });
+      }
     } else if (item.kind === "approval") items.push(approvalOf(chat, item));
     else if (item.kind === "clarify") items.push(questionOf(chat, item));
   }

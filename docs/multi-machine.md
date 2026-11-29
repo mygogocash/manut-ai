@@ -14,6 +14,9 @@ on the design's recommended answers, which the owner's goal of 27 Nov took as th
 passkey and the Tailscale door. It revisits two of 78's refusals (78e): no port on the local network, and no counted
 tunnel service. Its answer to both is in "Roads".
 
+108c's machine side was built on 29 Nov 2026: the Work requests, their passkey, and the pure freest-machine pick. See
+"What 108c built" in part 11. The browser and desktop client screens remain 108d and 108e.
+
 ## The promise this design keeps
 
 Every machine is its own Manut AI, with its own chats, lanes and asks. Whatever a person starts on a machine from
@@ -465,6 +468,63 @@ Stays on the machine, as 78's list stays on the Mac: Kit's dial and a project's 
 folder, a lane's mode, turning a road or the main switch on, the consent sheets, the coding agents' sign-ins, the
 credential vault, and Settings. A connection with Manage changes levels and pairs devices, never these.
 
+**What 108c built** (29 Nov 2026).
+
+- `serve.ts` now serves `status` and `picture` at Watch, `projects`, `start` and `send` at Work, and `revoke` at any
+  level. Each uses `REQUEST_TABLE`, including its own-device revoke cell, with the level checked before lookup or
+  challenge and again before acting. Unknown fields in these six requests are refused whole; a name without a handler
+  remains `unknown_request`, and the names that stay on the machine remain `stays_on_mac` on the wire. Settings now
+  offers Work, with no Terminal or Manage toggle.
+- These six requests carry `t` and a nonnegative integer `id`. `status` and `projects` take nothing else. `start`
+  takes `project` (an id from `projects`), `agent`, `title`, `message`, optional `model`, `effort` and `passkey`; `send`
+  takes `chat`, `message` and optional `passkey`. `picture` takes `chat`, `message` (the bubble id), `index` and optional
+  byte `offset` (zero by default). `revoke` takes `device` (the target id) and optional `passkey`. No request takes a
+  folder, mode, command, permission or approval field.
+- The first `start` or `send` on each proved channel, and the first after 15 minutes without a successful one, returns
+  a `challenge`, starting nothing. Its `binding`, `revision: 1`, `option`, `nonce` and `expiresAt` describe a normal
+  `DecisionChallenges` challenge: `binding` is `JSON.stringify(["machine-work", JSON.stringify([deviceId, sessionId])])`,
+  and `option` is `answerOption(JSON.stringify([requestName, payload]))`. The payload has the fields above in that
+  order, excluding `t`, `id` and `passkey`, with absent optional fields omitted. A client repeats those exact fields
+  with `passkey` in the existing assertion format. The passkey needs user verification, belongs to the channel's
+  device, and signs this channel and these exact words. It is one use and expires after 60 seconds. Another device,
+  another channel, changed words, an expired challenge or replayed assertion is refused. Read requests do not renew
+  the Work timer. Every reconnect needs a fresh Work passkey. Revoking another device asks every time, even in an
+  authorized Work session; removing itself does not ask.
+- `fromMachine.ts` maps `start` to the sessions store's ordinary `openLane`. Its draft joins 102h's existing waiting
+  list beside issue lanes and helpers, with the same reservation before asynchronous launch. It passes **no mode** to
+  `chatStart`, so the shell's `start_mode` chooses Ask, as for a fork. The stored mode is also Ask. Only installed,
+  enabled agents with a confirmed sign-in and an asking chat path qualify; unknown sign-in is unavailable. There is no
+  agent launch while checking a passkey. Authority is rechecked after preparation, on queue admission and after lane
+  folder/setup work, immediately before starting the agent. Closing the channel, narrowing it or revoking it prevents
+  its waiting lanes from launching; an already running lane remains an ordinary machine lane. Its asks and their
+  settlement use the same store, projector and approval path all Answer connections already use. `send` calls `route`,
+  so words wait behind a turn or ask and never answer one.
+- `status` selects memory bytes and their agent cap, the scheduler's reservations and waiting entries, ordinary working lanes, disk level
+  and free bytes, and agent names/readiness. Personal drafts that have not been submitted take no room. No agent path,
+  mount path, email or credential is sent. `projects` lists only folders already known to sessions or kept lanes, using
+  opaque ids, masked names and a nullable identity, bounded to 200 known folders. Identities are read in order so
+  listing projects does not start a git process for every folder at once. Starting a known id does not reread every
+  project's identity. The read-only `machine_project` shell command uses item 114's
+  guarded git runner for the remote's host/path (no user, password, query or fragment) and the root commit. Local-only
+  repositories and unsafe or unreadable configuration have no identity and cannot match for an automatic pick.
+- A chat's projected messages now list picture indexes and masked names. `picture` resolves those indexes from the
+  current bubble, never a client path or URL, and refuses held messages and SVG. It decodes and re-encodes PNG, JPEG or
+  WebP, scaling down to at most 4 MiB and stripping metadata. The reply's `picture` is `{mime, data, total, offset}`;
+  `data` is base64url, in at most 32 KiB byte chunks so a full picture fits the existing channel's message bound. Further
+  offsets are multiples of 32 KiB. Nothing is written or kept in a picture cache.
+- `revoke` calls the host's existing `unpair`: in-memory authority and every road's streams go before the keychain
+  write, waiting challenges are dropped, and the relay is told to revoke the device. No new listener, road, key store,
+  agent tool or approval path was added.
+- `machines/pick.ts` only suggests a machine: eligible online Work connections with the same project identity, ready
+  agent and noncritical disk, excluding Manual only. It ranks preference, then memory cap minus working and waiting,
+  then free disk, then name, with machine id breaking an exact name tie. It still picks a full machine and returns its
+  signed room count so the client can show that it will wait. It never starts anything.
+- Tests use stand-in sessions, shells, clocks, authenticators and relay sockets. They cover every new request at all
+  six grants, passkey cells and replay/expiry/device/channel binding, narrowing during verification and preparation,
+  Ask-only launch on Claude Code and Codex, queue admission, held messages, ordinary asks, immediate revoke, raster
+  bounds and the pick table. Changing Work's initial mode to `acceptEdits`/`auto`, or removing the second level check,
+  makes the corresponding regression tests fail. The Settings browser spec was updated for Work; CI runs it.
+
 **What 108b built** (28 Nov 2026, built switched off: nothing new reaches a phone that was not already paired).
 
 - `apps/desktop/src/remote/levels.ts`, pure: the levels and permissions, the whole table above as `REQUEST_TABLE` (with
@@ -517,7 +577,7 @@ request, shown whole and masked, settled once through `settleApproval`, from a p
 connection with Answer after the decision challenge and its passkey, with the device's id as who decided. A shop's
 sends, posts and payments are not made from machines: they stay `apps/api`'s, behind its signed approval links. A
 machine's delete (a lane's Remove, a folder after a move) is that machine's own ask. *Tests:* a `start` makes one
-`chat_start` carrying `ASK_MODE`'s value for its agent; a push ask in that lane stays pending until a press; an Allow
+`chat_start` with no mode named, so the shell's `start_mode` chooses Ask; a push ask in that lane stays pending until a press; an Allow
 from the page settles it with the device's id; a second Allow from another connection is refused as
 `already_decided`. [108c, 108d]
 

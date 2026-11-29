@@ -16,6 +16,13 @@ import { localPushStore } from "./push";
 import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
 import type { DoorEvent, DoorShell } from "./door";
+import { fromMachine } from "./fromMachine";
+import { getSessions } from "../sessions/sessions";
+import { getHost } from "../sessions/host";
+import { accountHost } from "../settings/accounts/native";
+import { accountGroups } from "../settings/accounts/useAccounts";
+import { ACCOUNT_CLI, accountFor } from "../sessions/sessionPure";
+import type { ProjectIdentity } from "./work";
 
 export const REMOTE_KEY = "manut.remote";
 /** The version of the consent sheet's words. Raise it whenever their promise changes. */
@@ -119,6 +126,19 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       probe: origin ? healthProbe(origin) : async () => "unknown",
       chats: fromStore(store),
       actions: storeActions(store),
+      work: fromMachine({
+        sessions: getSessions(), store, host: getHost(),
+        identity: async (cwd) => {
+          if (!inTauri()) return null;
+          const { invoke } = await import("@tauri-apps/api/core");
+          return invoke<ProjectIdentity | null>("machine_project", { cwd });
+        },
+        signedIn: async (agent) => {
+          const cli = ACCOUNT_CLI[agent];
+          return cli ? (await accountHost().status(cli, accountFor(accountGroups(), agent) ?? "default"))?.logged_in === true
+            : (await getHost().providerSignin?.(agent))?.logged_in === true;
+        },
+      }),
       now: () => Date.now(),
       door: shellDoor(),
       pushes: localPushStore(),

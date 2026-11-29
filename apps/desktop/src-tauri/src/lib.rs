@@ -35,6 +35,7 @@ mod lane_scripts;
 mod lane_source;
 mod lock;
 mod machine;
+mod machine_project;
 mod omp_asks;
 mod outside_use;
 mod past_chats;
@@ -1374,6 +1375,13 @@ async fn lane_projects() -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || lane::projects(&home)).await.map_err(|e| e.to_string())
 }
 
+/// A known project's cross-machine identity. It only reads local git, through the app's guarded runner.
+#[tauri::command]
+async fn machine_project(cwd: String) -> Result<Option<machine_project::Identity>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || machine_project::read(&home, std::path::Path::new(&cwd))).await.map_err(|_| "unread".to_string())
+}
+
 /// Removes a lane's working folder the app made, and its branch when asked, once what is there is what the person saw
 /// (`ask`: the changed files and the commits they said may go; lane.rs). Refuses anything the app did not make.
 #[tauri::command]
@@ -2229,6 +2237,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_land,
         lane_take_back,
         machine_memory,
+        machine_project,
         lane_list,
         lane_projects,
         lane_remove,

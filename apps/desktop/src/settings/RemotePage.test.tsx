@@ -145,19 +145,19 @@ describe("what each phone may do from afar (item 108b)", () => {
       [...radios!.matchAll(/aria-checked="(true|false)"[^>]*>([^<]*)</g)].map(([, on, word]) => `${word}${on === "true" ? " (chosen)" : ""}`),
     ]);
 
-  it("shows each phone's level, offers Watch and Answer only, and says what each lets a phone do", () => {
+  it("shows each phone's level, offers Watch, Answer and Work, and says what each lets a phone do", () => {
     const html = view({ on: true, link: "ready", phones: [phone("A", "Somchai's iPhone", "answer"), phone("B", "Pixel", "watch")] });
     expect(choices(html)).toEqual([
-      ["What Somchai's iPhone can do", ["Watch", "Answer (chosen)"]],
-      ["What Pixel can do", ["Watch (chosen)", "Answer"]],
+      ["What Somchai's iPhone can do", ["Watch", "Answer (chosen)", "Work"]],
+      ["What Pixel can do", ["Watch (chosen)", "Answer", "Work"]],
     ]);
-    expect(words(html)).not.toContain("Work");
+    expect(words(html)).toContain("Work");
     const note = words(html);
     expect(note).toContain("Watch: the phone sees your chats and their asks, can say No and can stop a turn.");
     expect(note).toContain("Answer: it can also allow once and answer questions, each with Face ID or its passcode.");
     expect(note).toContain("A change applies to the phone's next request.");
     // Shown with the switch off too, as the phones are; and no note with no phones.
-    expect(choices(view({ phones: [phone("B", "Pixel", "watch")] }))).toEqual([["What Pixel can do", ["Watch (chosen)", "Answer"]]]);
+    expect(choices(view({ phones: [phone("B", "Pixel", "watch")] }))).toEqual([["What Pixel can do", ["Watch (chosen)", "Answer", "Work"]]]);
     expect(view({ on: true, link: "ready" })).not.toContain("remote-levels-note");
   });
 
@@ -167,7 +167,7 @@ describe("what each phone may do from afar (item 108b)", () => {
 
   it("shows the newest selection while its wider authority is still waiting on the keychain", () => {
     const pending = { ...phone("B", "Pixel", "watch"), pendingGrant: ANSWER };
-    expect(choices(view({ phones: [pending] }))).toEqual([["What Pixel can do", ["Watch", "Answer (chosen)"]]]);
+    expect(choices(view({ phones: [pending] }))).toEqual([["What Pixel can do", ["Watch", "Answer (chosen)", "Work"]]]);
   });
 
   it("has its words in every language", () => {
