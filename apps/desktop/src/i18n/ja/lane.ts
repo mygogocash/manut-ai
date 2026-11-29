@@ -218,4 +218,7 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.from.copied": "{base} is already checked out in another folder. Kit uses a new branch, {branch}, made from it.",
   "lane.from.again": "Make again",
   "lane.from.againTip": "Start from the kept branch. Files not committed in the kept folder stay there.",
+  "lane.sparseFallback": "Whole checkout: git refused the chosen folders. {error}",
+  "lane.pane.files": "Files",
+  "lane.portSource": "Open the terminal or chat for port {port}",
 };

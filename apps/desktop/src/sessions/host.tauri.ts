@@ -1,4 +1,5 @@
 // The desktop app's session host: every call goes through the Tauri shell. Split out of host.ts (item 125c); host.ts re-exports it.
+import { readFiles, readFile, readSearch } from "../code/fileRead";
 import { type AgentId, type AgentInfo } from "./agents";
 import { tauriTurnFiles, type TurnFilesHost } from "./turnFiles";
 import { type CustomEntry, type CustomList, type CustomPreview } from "./custom";
@@ -299,6 +300,22 @@ export class TauriHost implements SessionHost, BuddyHost {
   async laneDiff(worktree: string) {
     const { invoke } = await this.core();
     return readLaneFolder(await invoke<unknown>("lane_diff", { worktree }));
+  }
+  async laneFiles(worktree: string) {
+    const { invoke } = await this.core();
+    return readFiles(await invoke("lane_files", { worktree }));
+  }
+  async laneFile(worktree: string, path: string) {
+    const { invoke } = await this.core();
+    return readFile(await invoke("lane_file", { worktree, path }));
+  }
+  async laneFindFiles(worktree: string, query: string) {
+    const { invoke } = await this.core();
+    return readSearch(await invoke("lane_find_files", { worktree, query }));
+  }
+  async laneFileEditor(worktree: string, path: string, editor: string, row?: number) {
+    const { invoke } = await this.core();
+    await invoke("lane_file_editor", { worktree, path, editor, row });
   }
   async laneReview(worktree: string) {
     const { invoke } = await this.core();

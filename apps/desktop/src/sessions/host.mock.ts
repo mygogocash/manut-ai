@@ -1,4 +1,5 @@
 // The mock session host for the browser and e2e: echoes terminal typing and answers chats with the same events as the shell. Split out of host.ts (item 125c); host.ts re-exports it.
+import { readFiles, readFile, readSearch, relativeFile } from "../code/fileRead";
 import { AGENTS, acpRow, agentDef, asksFirst, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
 import { mockPtyOut, nextMockPty } from "./fg";
 import mockAcpAgents from "./mockAcpAgents.json";
@@ -120,6 +121,7 @@ export interface MockCall {
   root?: string;
   remote?: boolean;
   source?: LaneSource;
+  sparse?: string[];
   held?: string[];
   /** main.moved: the paths whose two diffs were asked for */
   show?: string[];
@@ -176,6 +178,7 @@ export interface LaneStart {
   source?: LaneSource;
   root: string;
   remote: boolean;
+  sparse?: string[];
   /** Item 114: the lane is made with nobody there (a workflow by the clock). The shell then reads the repository's own config
    *  first, as the automatic pull does, and answers `config:<setting>` instead of making anything when it names a program or
    *  another address. A lane the person starts themselves never sets it. */
@@ -200,6 +203,9 @@ export interface StagedFolder {
   diff?: unknown;
   review?: unknown;
   remote?: unknown;
+  files?: unknown;
+  contents?: Record<string, unknown>;
+  search?: Record<string, unknown>;
 }
 
 export type MockGlobals = MockTurnGlobals & {
@@ -253,6 +259,7 @@ export type MockGlobals = MockTurnGlobals & {
   __manutLaneUnpushed?: Record<string, number>;
   /** e2e: the remote branch (`origin/main`) a folder's base starts a lane from when asked to; a folder left out has no remote */
   __manutRemoteFrom?: Record<string, string>;
+  __manutSparseError?: Record<string, string>;
   /** e2e: what the shell says of git, gh and glab for Settings › Source control (its `source_tools` answer) */
   __manutSourceTools?: unknown;
   /** e2e: what a pull of each project's default branch answers, by folder (the shell's `source_pull` answer) */
@@ -953,11 +960,11 @@ export class MockHost implements SessionHost, BuddyHost {
     taken.push(branch);
     folders[worktree] = branch;
     lanes.unshift({ worktree, dir: worktree, branch, base, project: cwd, made: Math.floor(Date.now() / 1000) });
-    this.log({ op: "lane.worktree", cwd, branch, base, path: worktree, ...(start ? { root: start.root, remote: start.remote, source } : {}) });
+    this.log({ op: "lane.worktree", cwd, branch, base, path: worktree, ...(start ? { root: start.root, remote: start.remote, source, ...(start.sparse?.length ? { sparse: [...start.sparse] } : {}) } : {}) });
     // e2e: `__manutRemoteFrom` names the remote branch a folder's base has; without one a lane asked to start from the remote
     // says the folder has no remote
     const remoteFrom = start?.remote ? (this.g.__manutRemoteFrom?.[cwd] ?? "") : "";
-    return { branch, base, dir: worktree, worktree, left: this.g.__manutLeft?.[cwd] ?? 0, from: remoteFrom, local: busy ? "branch_taken" : start?.remote && !remoteFrom ? "no_remote" : "", config: this.g.__manutConfig?.[cwd] ?? 0, stayed: this.g.__manutStayed?.[cwd] ?? 0 };
+    return { ...(start?.sparse?.length && this.g.__manutSparseError?.[cwd] ? { sparse_error: this.g.__manutSparseError[cwd] } : {}), branch, base, dir: worktree, worktree, left: this.g.__manutLeft?.[cwd] ?? 0, from: remoteFrom, local: busy ? "branch_taken" : start?.remote && !remoteFrom ? "no_remote" : "", config: this.g.__manutConfig?.[cwd] ?? 0, stayed: this.g.__manutStayed?.[cwd] ?? 0 };
   }
   async laneBranches(cwd: string): Promise<ProjectBranch[]> {
     return this.g.__manutProjectBranches?.[cwd] ?? [...new Set([this.g.__manutBranches?.[cwd], ...(this.g.__manutMockTaken ?? [])].filter((b): b is string => !!b))].map((branch) => ({ branch, remote: "" }));
@@ -1217,6 +1224,16 @@ export class MockHost implements SessionHost, BuddyHost {
   async laneDiff(worktree: string) {
     const staged = this.stagedFolder(worktree);
     return staged?.diff ? readLaneFolder(staged.diff) : null;
+  }
+  async laneFiles(worktree: string) { return readFiles(this.stagedFolder(worktree)?.files); }
+  async laneFile(worktree: string, path: string) {
+    if (!relativeFile(path)) throw new Error("path_refused");
+    return readFile(this.stagedFolder(worktree)?.contents?.[path]);
+  }
+  async laneFindFiles(worktree: string, query: string) { return readSearch(this.stagedFolder(worktree)?.search?.[query] ?? { hits: [], cut: false }); }
+  async laneFileEditor(worktree: string, path: string, editor: string, row?: number) {
+    if (!relativeFile(path)) throw new Error("path_refused");
+    await this.openInEditor(worktree, editor, { path, row });
   }
   async laneReview(worktree: string) {
     const staged = this.stagedFolder(worktree);

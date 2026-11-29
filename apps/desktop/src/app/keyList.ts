@@ -13,6 +13,7 @@ import { chordText, KEY_ACTIONS, type KeyAction, type Keys } from "./keys";
  *  search over Settings (src/settings/search) reads them without loading a page. */
 export const ACTION_WORDS: Record<KeyAction, Key> = {
   search: "key.search",
+  "quick-open": "key.quickOpen",
   find: "key.find",
   details: "key.details",
   settings: "key.settings",
@@ -54,6 +55,7 @@ export const GROUP_WORDS: Record<KeyGroup, Key> = {
  *  type-check, and the sheet never lacks one. */
 export const GROUP_OF: Record<KeyAction, KeyGroup> = {
   search: "go",
+  "quick-open": "go",
   settings: "go",
   "next-ask": "go",
   // the previous and next lane in the side menu's order (item 167a)

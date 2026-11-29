@@ -433,6 +433,9 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    and TRAIN 5b merged at 07:54: 175, 141c and 167c. The canvas boards for the merged 167 rows were updated (a Sonnet helper,
    backed up first). The second ChatGPT account (work) ran out of Codex credits mid-run on 147 and 145 (both saved as WIP
    commits; finishing on the first account); adding credits is the owner's call. Waiting for train 6: 167j, 142, 164, 149, 155.
+   Then the first ChatGPT account ran out too; the owner chose to finish the half-built items on one Claude Sonnet helper at a
+   time (147, then 145, then 157), new items waiting for credits. TRAIN 6b merged at 08:41: 142, 164, 149 and 155, after
+   the lead fixed CI's findings on the train (167j left out, since fixed); 167j waits for train 7.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
@@ -833,6 +836,10 @@ Every switch that turns a built part on, and what each needs from the owner, is 
   identity links to their pilot shop (no session can read a `pilot:` tenant yet).
 
 ## Known flaky tests (they fail only under heavy load)
+
+- `apps/api/test/chat.test.ts`, "refuses the 61st message in an hour, saying when to try again, and takes one once the hour
+  has room": it sends 61 messages and timed out at vitest's 5 seconds once in CI (29 Nov, run 46210619456, attempt 1) on a
+  train that changed nothing in the API; the rerun passed. If it fails again, give that test a longer timeout.
 
 - `apps/desktop/e2e/panel-max.spec.ts:314` ("a real click on the header's panel-button 180ms" and "350ms after Esc is
   never stolen by the slide"): failed on this Mac on 27 Nov, in `maxForRound`'s five-second wait, while eight busy loops a

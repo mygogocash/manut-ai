@@ -152,14 +152,14 @@ describe("the person's keys on this Mac", () => {
   });
 
   it("set, kept, followed by the shortcuts, refused when taken or reserved, and reset", () => {
-    expect(setKeys("search", [c("KeyP", { meta: true })], true)).toEqual({ ok: true });
-    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual({ search: ["Meta+KeyP"] });
-    expect(shortcutFor(press("p", "KeyP", { metaKey: true }), true)).toEqual({ kind: "search" });
+    expect(setKeys("search", [c("KeyO", { meta: true })], true)).toEqual({ ok: true });
+    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual({ search: ["Meta+KeyO"] });
+    expect(shortcutFor(press("o", "KeyO", { metaKey: true }), true)).toEqual({ kind: "search" });
     expect(shortcutFor(press("k", "KeyK", { metaKey: true }), true)).toBeNull();
     // read again from storage, as after a restart
     forgetKeys();
-    expect(keysText(currentKeys(true).search, true)).toBe("⌘P");
-    expect(setKeys("details", [c("KeyP", { meta: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
+    expect(keysText(currentKeys(true).search, true)).toBe("⌘O");
+    expect(setKeys("details", [c("KeyO", { meta: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
     expect(setKeys("details", [c("KeyQ", { meta: true })], true)).toEqual({ ok: false, why: "system" });
     resetKeys("search");
     expect(keysText(currentKeys(true).search, true)).toBe("⌘K");
@@ -193,4 +193,17 @@ describe("the pane's keys and the panel's splits (item 167f)", () => {
       expect(currentKeys(mac)[action]).toEqual([]);
     }
   });
+});
+
+it("Quick open uses an accepted Command/Ctrl+P and can be remapped", () => {
+  for (const mac of [true, false]) {
+    resetKeys();
+    const keys = defaultKeys(mac);
+    expect(keysText(keys["quick-open"], mac)).toBe(mac ? "⌘P" : "Ctrl+P");
+    expect(reservedFor(keys["quick-open"][0], mac)).toBeNull();
+    expect(takenBy(keys, "quick-open", keys["quick-open"][0])).toBeNull();
+    expect(shortcutFor(press("p", "KeyP", mac ? { metaKey: true } : { ctrlKey: true }), mac)).toEqual({ kind: "quick-open" });
+    expect(setKeys("quick-open", [c("KeyO", mac ? { meta: true } : { ctrl: true })], mac)).toEqual({ ok: true });
+    expect(shortcutFor(press("o", "KeyO", mac ? { metaKey: true } : { ctrlKey: true }), mac)).toEqual({ kind: "quick-open" });
+  }
 });

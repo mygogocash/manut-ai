@@ -394,7 +394,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         void letLaneGo({ name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree }, r.cwd);
         return false;
       }
-      patchRec(id, { lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree } });
+      patchRec(id, { lane: { name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree, ...(made.sparse_error ? { sparseError: made.sparse_error } : {}) } });
       const key = keys.get(id);
       if (key) {
         // A branch the person chose and the lane took itself (item 147) was not made from the developer's: its commits go on it, and

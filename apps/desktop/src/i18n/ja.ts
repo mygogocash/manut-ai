@@ -40,6 +40,7 @@ import { ef } from "./ja/ef";
 import { ew } from "./ja/ew";
 import { failed } from "./ja/failed";
 import { fb } from "./ja/fb";
+import { files } from "./ja/files";
 import { find } from "./ja/find";
 import { gate } from "./ja/gate";
 import { gathered } from "./ja/gathered";
@@ -207,6 +208,7 @@ export const ja: Record<Key, string> = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,

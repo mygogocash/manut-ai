@@ -6,7 +6,7 @@ import { doRows, goRows, laneRows, type PaletteCtx, type Row } from "./registry"
 import type { IconName } from "../ui/icons";
 
 export interface Group {
-  key: "lanes" | "lane-actions" | "results" | "go" | "do" | "chats" | "history";
+  key: "lanes" | "lane-actions" | "results" | "go" | "do" | "chats" | "history" | "files";
   /** the heading's words; none for the lone History row */
   heading?: Key;
   rows: Row[];

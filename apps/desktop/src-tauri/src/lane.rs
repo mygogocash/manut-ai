@@ -128,6 +128,8 @@ pub struct Made {
     /// ignored by git in the lane. `stayed`: how many did not, because git would see them there, or they are links or too big.
     pub config: u32,
     pub stayed: u32,
+    /// A masked git refusal of sparse setup. Empty for a whole checkout requested normally or a sparse checkout that worked.
+    pub sparse_error: String,
 }
 
 /// What Settings › Worktrees asks of a new lane: where its folder is made ("" is the default under `~/.manut/lanes`) and
@@ -139,6 +141,9 @@ pub struct Start {
     pub root: String,
     #[serde(default)]
     pub remote: bool,
+    /// Cone folders for this project's new lanes only. Empty keeps the whole committed tree.
+    #[serde(default)]
+    pub sparse: Vec<String>,
     /// The lane is made with nobody there (a workflow by the clock, item 114): it is then the app's own doing, so it reads
     /// the repository's own config first and runs git as the automatic pull does ([`Git::automatic`], [`Git::config_risk`]).
     /// A lane the person starts themselves (the chat box, Run now) leaves it false, and is made with their settings and the
@@ -244,6 +249,23 @@ pub fn valid_prefix(prefix: &str) -> bool {
     let Some(body) = prefix.strip_suffix('/') else { return false };
     let words: Vec<&str> = body.split('/').collect();
     prefix.len() <= 24 && (1..=2).contains(&words.len()) && words[0] != "refs" && words.iter().all(|w| word_ok(w))
+}
+
+/// Settings checks this too, but the shell refuses unchecked input before it runs even a read of git.
+fn validate_sparse(folders: &[String]) -> Result<(), &'static str> {
+    if folders.len() > 50 {
+        return Err("count");
+    }
+    for folder in folders {
+        if folder.is_empty() { return Err("empty"); }
+        let bytes = folder.as_bytes();
+        if folder.starts_with(['/', '\\']) || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':') { return Err("absolute"); }
+        if folder.split(['/', '\\']).any(|part| part == "..") { return Err("parent"); }
+        if folder.starts_with('-') { return Err("option"); }
+        if folder.chars().any(char::is_control) { return Err("control"); }
+        if folder.len() > 200 { return Err("long"); }
+    }
+    Ok(())
 }
 
 /// The prefix of a branch name Kit made: everything up to and including the last `/` ("" when there is none).
@@ -1153,10 +1175,11 @@ pub fn make(home: &Path, cwd: &Path, names: &[String]) -> Result<Made, String> {
 /// or another address to fetch from. `git worktree add` runs a smudge filter as it checks the files out, the count of what
 /// did not come along a clean filter, and a start from the remote an `ext::` address or a proxy. The answer is then
 /// `config:<setting>`, the setting named as the automatic pull names it. The folder is then added with nothing checked out,
-/// its config read again from inside it, and only then checked out ([`check_out_alone`], item 118): a condition in the config
+/// its config read again from inside it, and only then checked out ([`check_out_lane`], item 118): a condition in the config
 /// is tested where it would hold, and a setting written in between is seen. What that read finds takes the folder, its branch
 /// and its record back, with the same answer.
 pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Result<Made, String> {
+    validate_sparse(&start.sparse).map_err(|why| format!("sparse:{why}"))?;
     if names.is_empty() || names.len() > NAMES_MAX || !names.iter().all(|n| valid_name(n)) {
         return Err("bad_name".into());
     }
@@ -1265,8 +1288,8 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
             return Err("no_folder".into());
         };
         let wt_s = wt.to_string_lossy().into_owned();
-        // with nobody there the folder is added with nothing checked out (item 118): its config is read again from inside it
-        // below, before git writes a file through a filter
+        // Sparse folders are set before the first checkout. With nobody there the folder starts empty too (item 118),
+        // so its config can be read from inside it before git writes a file through a filter.
         let tracking = chosen.as_ref().and_then(|c| c.tracking.as_deref());
         let new_branch = !reuse || tracking.is_some();
         let mut add = if reuse && tracking.is_none() {
@@ -1274,7 +1297,7 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         } else {
             vec!["worktree", "add", if reuse { "--track" } else { "--no-track" }, "-b", name, "--", &wt_s, if reuse { tracking.unwrap() } else { &at }]
         };
-        if start.unattended {
+        if start.unattended || !start.sparse.is_empty() {
             add.insert(2, "--no-checkout");
         }
         // whether the branch is already there, read as late as it can be: `git worktree add -b` makes the branch before it
@@ -1289,8 +1312,9 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
         // a step after the checkout may fail the command (or a slow one be stopped): what matters is whether the folder is
         // there, on the lane's branch
         if git_branch::branch(&wt) == *name {
-            if start.unattended {
-                if let Err(e) = check_out_alone(&git, &wt) {
+            let mut sparse_error = String::new();
+            if start.unattended || !start.sparse.is_empty() {
+                if let Err(e) = check_out_lane(&git, &wt, start).map(|error| sparse_error = error) {
                     // the folder, its branch and its record were made a moment ago and hold nothing of anyone's
                     if undo_make(&git, cwd, &wt, name, &at, new_branch && !branch_before) {
                         let _ = fs::remove_file(&rec_path);
@@ -1304,7 +1328,7 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
             let brought = crate::lane_config::bring(&git, &top, &wt, &prefix);
             // read without the index's lock, so the developer's index is never written; a file that came along is not "left"
             let left = git.changed(cwd).unwrap_or(0).saturating_sub(brought.counted);
-            return Ok(Made { branch: name.clone(), base, dir: dir.to_string_lossy().into_owned(), worktree: wt_s, left, from, local, config: brought.files, stayed: brought.stayed });
+            return Ok(Made { branch: name.clone(), base, dir: dir.to_string_lossy().into_owned(), worktree: wt_s, left, from, local, config: brought.files, stayed: brought.stayed, sparse_error });
         }
         let err = match &ran {
             Ok(r) => tasks::error_line(&r.err),
@@ -1328,20 +1352,44 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
     Err("taken".into())
 }
 
-/// The checkout of a lane made with nobody there (item 118), in the folder `wt` that `git worktree add --no-checkout` just made:
+/// The checkout of a sparse lane or a lane made with nobody there (items 164 and 118), in the new, empty worktree:
 /// the config is read again from inside it, where the lane's branch and git folder are what an `includeIf` condition tests and
 /// whatever was written to the shared config since the first read shows, and only then are its files written, by the command
 /// `git worktree add` runs for its own checkout (`reset --hard --no-recurse-submodules --quiet` in the new folder, which holds
 /// nothing yet; seen with `GIT_TRACE` on git 2.54). Err is `config:<setting>`, or git's own line.
-fn check_out_alone(git: &Git, wt: &Path) -> Result<(), String> {
-    if let Some(setting) = git.config_risk(wt) {
-        return Err(format!("config:{setting}"));
+fn check_out_lane(git: &Git, wt: &Path, start: &Start) -> Result<String, String> {
+    if start.unattended {
+        if let Some(setting) = git.config_risk(wt) {
+            return Err(format!("config:{setting}"));
+        }
+    }
+    let mut sparse_error = String::new();
+    if !start.sparse.is_empty() {
+        let mut args = vec!["sparse-checkout", "set", "--cone", "--"];
+        args.extend(start.sparse.iter().map(String::as_str));
+        let set = git.run_for(wt, &args, SLOW);
+        if !matches!(&set, Ok(r) if r.code == Some(0)) {
+            sparse_error = match set {
+                Ok(r) => tasks::error_line(&r.err),
+                Err(e) => tasks::error_line(&e),
+            };
+            if sparse_error.is_empty() { sparse_error = "sparse-checkout failed".into(); }
+            // A failed set may already have enabled sparse mode. Disable it before restoring all files. Old git refuses
+            // both commands without enabling it; an actual failure to undo sparse mode must never be reported as whole.
+            let disabled = git.run_for(wt, &["sparse-checkout", "disable"], SLOW);
+            if !matches!(disabled, Ok(ref r) if r.code == Some(0)) {
+                let state = git.run(wt, &["config", "--bool", "core.sparseCheckout"])?;
+                if !(state.code == Some(1) || (state.code == Some(0) && state.out.trim() == "false")) {
+                    return Err(sparse_error);
+                }
+            }
+        }
     }
     let ran = git.run_for(wt, &["reset", "--hard", "--no-recurse-submodules", "--quiet"], SLOW)?;
     if ran.code != Some(0) {
         return Err(tasks::error_line(&ran.err));
     }
-    Ok(())
+    Ok(sparse_error)
 }
 
 /// Takes back a lane's folder that git could not finish making: the folder, when git made one, and the branch, while it is
@@ -1646,6 +1694,122 @@ pub(crate) mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
+    #[test]
+    fn sparse_folders_refuse_each_bad_boundary_before_git_runs() {
+        let cases = [
+            (vec![String::new()], "empty"), (names(&["/apps"]), "absolute"), (names(&["C:\\apps"]), "absolute"),
+            (names(&["\\\\host\\apps"]), "absolute"), (names(&[".."]), "parent"), (names(&["apps/../web"]), "parent"),
+            (names(&["apps\\..\\web"]), "parent"), (names(&["--help"]), "option"), (names(&["-apps"]), "option"),
+            (names(&["apps\nweb"]), "control"), (names(&["apps\0web"]), "control"), (names(&["apps\u{7f}web"]), "control"),
+            (names(&["apps\u{85}web"]), "control"), (vec!["a".repeat(201)], "long"), (vec!["é".repeat(101)], "long"),
+            (vec!["apps".into(); 51], "count"),
+        ];
+        for (sparse, why) in cases {
+            assert_eq!(validate_sparse(&sparse), Err(why), "{sparse:?}");
+            let start = Start { sparse, ..Start::default() };
+            assert_eq!(make_with(Path::new("/no-home"), Path::new("/no-repository"), &[], &start), Err(format!("sparse:{why}")));
+        }
+        for ok in [vec![], names(&["apps/web", "shared files", "日本語", "a..b", "apps/-web"]), vec!["é".repeat(100)], vec!["apps".into(); 50]] {
+            assert_eq!(validate_sparse(&ok), Ok(()));
+        }
+    }
+
+    #[test]
+    fn sparse_lanes_check_out_only_the_cone_and_leave_old_lanes_and_the_project_whole() {
+        let (home, d) = repo("sparse-cone").expect("git is installed");
+        fs::create_dir_all(d.join("packages/shared")).unwrap();
+        commit_in(&d, "packages/shared/lib.txt", "shared\n");
+        let old = make(&home, &d, &names(&["kit/old"])).unwrap();
+        for unattended in [false, true] {
+            let start = Start { sparse: names(&["apps/web"]), unattended, ..Start::default() };
+            let made = make_with(&home, &d, &names(&[if unattended { "kit/clock" } else { "kit/sparse" }]), &start).unwrap();
+            assert!(made.sparse_error.is_empty(), "{made:?}");
+            let wt = Path::new(&made.worktree);
+            assert!(wt.join("apps/web/b.txt").exists() && wt.join("a.txt").exists());
+            assert!(!wt.join("packages/shared/lib.txt").exists());
+            assert_eq!(sh(wt, &["sparse-checkout", "list"]), "apps/web");
+            assert_eq!(sh(wt, &["status", "--porcelain"]), "");
+        }
+        assert!(d.join("packages/shared/lib.txt").exists());
+        assert!(Path::new(&old.worktree).join("packages/shared/lib.txt").exists());
+        assert_eq!(git_branch::branch(&d), "main");
+        let whole = make(&home, &d, &names(&["kit/whole"])).unwrap();
+        assert!(Path::new(&whole.worktree).join("packages/shared/lib.txt").exists());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sparse_git_refusal_restores_a_whole_checkout_and_masks_the_message() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, d) = repo("sparse-refused").expect("git is installed");
+        let wt = home.join("new-lane");
+        sh(&d, &["worktree", "add", "--no-checkout", "-b", "kit/refused", wt.to_str().unwrap()]);
+        let exe = home.join("stand-in-git");
+        let real_git = tasks::find("git").unwrap();
+        // The stand-in enables sparse mode before refusing, as a partially failed set could. Only made-up text is emitted.
+        fs::write(&exe, format!("#!/bin/sh\ncase \" $* \" in\n*' sparse-checkout set '*)\n  '{}' \"$@\" || exit $?\n  echo 'refused credential=made-up-value' >&2\n  exit 1;;\nesac\nexec '{}' \"$@\"\n", real_git.display(), real_git.display())).unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        let git = Git { exe, ..Git::new(&home).unwrap() };
+        // Selecting a missing folder leaves apps/web out, so restoring it proves the partial sparse state was undone.
+        let error = check_out_lane(&git, &wt, &Start { sparse: names(&["missing"]), ..Start::default() }).unwrap();
+        assert_eq!(error, "refused credential=••••");
+        assert!(wt.join("apps/web/b.txt").exists() && wt.join("a.txt").exists());
+        assert_eq!(sh(&wt, &["config", "--bool", "core.sparseCheckout"]), "false");
+        assert_eq!(sh(&wt, &["status", "--porcelain"]), "");
+        // Old git understands neither sparse command and has no partial state to undo.
+        fs::write(&git.exe, format!("#!/bin/sh\ncase \" $* \" in *' sparse-checkout '*) echo 'unknown command sparse-checkout' >&2; exit 1;; esac\nexec '{}' \"$@\"\n", real_git.display())).unwrap();
+        let old = home.join("old-git-lane");
+        sh(&d, &["worktree", "add", "--no-checkout", "-b", "kit/old-git", old.to_str().unwrap()]);
+        assert_eq!(check_out_lane(&git, &old, &Start { sparse: names(&["missing"]), ..Start::default() }).unwrap(), "unknown command sparse-checkout");
+        assert!(old.join("apps/web/b.txt").exists());
+        // A failure to read whether a refused disable left sparse mode on is not proof of a whole checkout.
+        fs::write(&git.exe, format!("#!/bin/sh\ncase \" $* \" in *' sparse-checkout '*|*' core.sparseCheckout '*) echo 'cannot read sparse state' >&2; exit 2;; esac\nexec '{}' \"$@\"\n", real_git.display())).unwrap();
+        assert_eq!(check_out_lane(&git, &old, &Start { sparse: names(&["missing"]), ..Start::default() }), Err("cannot read sparse state".into()));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sparse_runner_child() {
+        let Some(home) = std::env::var_os("MANUT_SPARSE_RUNNER_CHILD").map(PathBuf::from) else { return };
+        let git = Git { exe: home.join("git"), ..Git::automatic(&home).unwrap() };
+        check_out_lane(&git, &home.join("lane"), &Start { sparse: names(&["apps/web", "shared files"]), ..Start::default() }).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sparse_command_uses_the_git_runner_with_exact_arguments_and_cleared_redirects() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tmp("sparse-argv");
+        let args = home.join("argv");
+        let env = home.join("env");
+        let script = home.join("git");
+        let values = std::iter::once("GIT_TERMINAL_PROMPT").chain(REDIRECTS).chain(["GIT_OPTIONAL_LOCKS", "GIT_LFS_SKIP_SMUDGE", "LC_ALL"])
+            .map(|key| format!("\"${{{key}-unset}}\"")).collect::<Vec<_>>().join(" ");
+        fs::write(&script, format!("#!/bin/sh\nprintf '%s\\0' \"$@\" >> '{}'\nprintf '%s\\n' {} > '{}'\n", args.display(), values, env.display())).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", "lane::tests::sparse_runner_child", "--nocapture"]).env("MANUT_SPARSE_RUNNER_CHILD", &home);
+        for key in REDIRECTS { child.env(key, "made-up-redirect"); }
+        let output = child.output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        let prefix = vec!["-C".to_string(), home.join("lane").to_string_lossy().into_owned(), "-c".into(), format!("core.hooksPath={}", lanes_dir(&home).join(".no-hooks").display()),
+            "-c".into(), "core.fsmonitor=false".into(), "-c".into(), "protocol.ext.allow=never".into(), "-c".into(), "submodule.recurse=false".into(),
+            "-c".into(), "diff.ignoreSubmodules=all".into(), "-c".into(), "maintenance.auto=false".into(), "-c".into(), "gc.auto=0".into()];
+        let mut expected = prefix.clone();
+        expected.extend(names(&["sparse-checkout", "set", "--cone", "--", "apps/web", "shared files"]));
+        expected.extend(prefix);
+        expected.extend(names(&["reset", "--hard", "--no-recurse-submodules", "--quiet"]));
+        let recorded = fs::read_to_string(args).unwrap();
+        assert_eq!(recorded.split_terminator('\0').collect::<Vec<_>>(), expected);
+        let mut expected_env = vec!["0"]; expected_env.extend(["unset"; 8]); expected_env.extend(["0", "1", "C"]);
+        assert_eq!(fs::read_to_string(env).unwrap().lines().collect::<Vec<_>>(), expected_env);
+        assert!(!lanes_dir(&home).join(".no-hooks").exists());
+        let _ = fs::remove_dir_all(home);
+    }
+
     pub(crate) fn commit_in(dir: &Path, file: &str, text: &str) {
         fs::write(dir.join(file), text).unwrap();
         sh(dir, &["add", file]);
@@ -1701,7 +1865,7 @@ pub(crate) mod tests {
         let made = make(&home, &d, &names(&["kit/promptpay-qr", "kit/promptpay-qr-2"])).unwrap();
         let wt = home.join(".manut/lanes/web-app/promptpay-qr");
         // three of the developer's files did not come along: a change, a staged change and a new file (never what git ignores)
-        assert_eq!(made, Made { branch: "kit/promptpay-qr".into(), base: "main".into(), dir: wt.to_string_lossy().into(), worktree: wt.to_string_lossy().into(), left: 3, from: String::new(), local: String::new(), config: 0, stayed: 0 });
+        assert_eq!(made, Made { branch: "kit/promptpay-qr".into(), base: "main".into(), dir: wt.to_string_lossy().into(), worktree: wt.to_string_lossy().into(), left: 3, from: String::new(), local: String::new(), config: 0, stayed: 0, sparse_error: String::new() });
         // the developer's folder: same branch, same index, same stash, same files
         assert_eq!((sh(&d, &["status", "--porcelain"]), sh(&d, &["stash", "list"]), sh(&d, &["symbolic-ref", "HEAD"])), before);
         assert_eq!(git_branch::branch(&d), "main");

@@ -334,7 +334,7 @@ pub fn make(home: &Path, lead: &str, job: &str) -> Result<Made, String> {
             let inner = wt.join(&rec.prefix);
             let dir = if rec.prefix.is_empty() || !inner.is_dir() { wt.clone() } else { inner };
             let brought = bring_settings(&git, &rec, &wt);
-            return Ok(Made { branch: name.clone(), base: rec.branch.clone(), dir: dir.to_string_lossy().into_owned(), worktree: wt_s, left: 0, from: String::new(), local: String::new(), config: brought.files, stayed: brought.stayed });
+            return Ok(Made { branch: name.clone(), base: rec.branch.clone(), dir: dir.to_string_lossy().into_owned(), worktree: wt_s, left: 0, from: String::new(), local: String::new(), config: brought.files, stayed: brought.stayed, sparse_error: String::new() });
         }
         let err = match &ran {
             Ok(r) if r.code == Some(0) => "the helper lane's folder is not on its branch".to_string(),
@@ -506,7 +506,7 @@ pub(crate) mod tests {
         let hwt = home.join(".manut/lanes/web-app/promptpay-qr-help-1");
         assert_eq!(
             made,
-            Made { branch: "kit/promptpay-qr-help-1".into(), base: "kit/promptpay-qr".into(), dir: s(&hwt), worktree: s(&hwt), left: 0, from: String::new(), local: String::new(), config: 0, stayed: 0 }
+            Made { branch: "kit/promptpay-qr-help-1".into(), base: "kit/promptpay-qr".into(), dir: s(&hwt), worktree: s(&hwt), left: 0, from: String::new(), local: String::new(), config: 0, stayed: 0, sparse_error: String::new() }
         );
         // the helper lane: the lead's folder as it was on disk, staged or not, its new files, and nothing git ignores
         assert_eq!(text(&hwt, "a.txt"), "one\nmine\n");

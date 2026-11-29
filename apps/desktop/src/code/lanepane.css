@@ -470,3 +470,17 @@
 .lpane .pd-read-failed .btn {
   align-self: flex-start;
 }
+
+/* Files share the pane's scroll and keep long paths and source lines within its width. */
+.lf { min-width: 0; }
+.lf-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.lf-bar input { flex: 1 1 140px; min-width: 0; }
+.lf-list { list-style: none; padding: 0; margin: 12px 0; }
+.lf-name, .lf-hit { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: transparent; color: inherit; border-radius: 6px; overflow-wrap: anywhere; }
+.lf-name:hover, .lf-hit:hover, .lf-name[aria-pressed="true"] { background: var(--hov); }
+.lf-hit span { display: block; }
+.lf-hit span + span { opacity: .7; }
+.lf-content { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+.lf-path { overflow-wrap: anywhere; margin: 8px 0; }
+.lf-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.lf-image { display: block; max-width: 100%; height: auto; margin-top: 12px; }

@@ -5,6 +5,7 @@
 // and records every call in `window.__manutPreviewCalls`. A test says what a folder holds, how the run goes and the address it
 // prints through `window.__manutMockPreview`. A test can also stand in for the shell itself (`window.__manutPreviewShell`, a
 // stubbed shell): the page then runs the desktop's own host against it, as it runs against the real shell.
+import { portHints } from "../running/portHints";
 import { MockRunningHost, getRunningHost } from "../running/host";
 import { readProject, START_WAIT_MS, type PreviewProject } from "./previewRun";
 import { inTauri } from "../lib/tauri";
@@ -191,6 +192,7 @@ export class MockPreviewHost implements PreviewHost {
       later(this.control.delay, () => {
         onEvent({ event: "lines", lines: [`  ${ESC}[32m${ESC}[1mVITE${ESC}[22m v7.1.2${ESC}[39m  ready in 312 ms`, "", `  ${ESC}[32m➜${ESC}[39m  ${ESC}[1mLocal${ESC}[22m:   ${ESC}[36m${banner(url)}${ESC}[39m`, `  ${ESC}[2m➜  Network: use --host to expose${ESC}[22m`] });
         this.running()?.control.add({ kind: "preview", session: id, folder: dir, pid: run.pid, started: run.started, argv: run.argv, ports: portOf(url) });
+        portHints.emit();
       });
     } else if (mode === "quiet") {
       later(this.control.delay, () => onEvent({ event: "lines", lines: ["Compiling the first build…", "Still compiling…"] }));

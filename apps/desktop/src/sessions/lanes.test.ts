@@ -387,6 +387,16 @@ test("the lane's first line says where it started when the remote was asked for"
   expect(off.notes(await off.startIn("Fix the totals"))[0]).not.toContain("remote");
 });
 
+test("only new lanes receive their project's sparse folders, and a refused setup stays on that lane's row record", async () => {
+  const t = await setup({ projects: { [DEV]: { sparse: ["apps/web", "packages/shared"] } }, made: { sparse_error: "git refused ••••" } });
+  const id = await t.startIn("Fix the totals");
+  expect(t.s.made[0].start).toEqual({ root: "", remote: false, sparse: ["apps/web", "packages/shared"] });
+  expect(t.ss.getState().list.find((r) => r.id === id)?.lane?.sparseError).toBe("git refused ••••");
+  await t.startIn("Other work", "/w/one");
+  expect(t.s.made[1].start).toEqual({ root: "", remote: false });
+  expect(t.s.made).toHaveLength(2);
+});
+
 test("a chosen folder that cannot be used now says so and makes no lane anywhere else", async () => {
   const t = await setup({
     settings: { root: "/w/lanes" },
