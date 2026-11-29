@@ -993,13 +993,51 @@ turns that state into the one thing every place draws, so no two places can say 
   team member's face and around a coding session's agent mark; Buddy's blue face has no frame to wear and stays plain, as the boards
   draw it. `turnWaits` (`chat/parts/liveFace.ts`) says it: an ask is open and the turn's status says it waits, which tells a turn's
   card from a shop's request. With reduced motion the frame stands still.
-- **The palette** lists no lane yet (item 167c adds its Lanes group). Its row can already carry a lane's mark (`Row.lane`): the dot
+- **The palette** lists lanes (item 167c). Its row carries the lane's mark (`Row.lane`): the dot
   in the icon's place, the state's words for a screen reader, and weight 600 while the lane was not looked at.
 - **Tests.** `code/laneMark.test.tsx` (the mark for every combination of the facts, what moves, not looked at),
   `code/notLooked.test.ts` (the sessions store flags and clears it, never for the lane on screen), `code/Lanes.test.tsx` and
   `sidebar/MenuLanes.test.tsx` (the band's and the menu's rows), `palette/Palette.test.tsx`, `chat/parts/liveFace.test.ts` and
   `chat/parts/waitingLook.test.tsx` (no ring, spinner or shimmer while a card waits), and `e2e/lane-mark.spec.ts`
   (`LANE_MARK_SHOTS=<dir>` keeps pictures in light and dark).
+
+### The palette and held lane switcher (item 167c)
+
+In code mode, an empty command palette leads with **Lanes**, then the open lane's existing palette actions (currently
+Open in the editor, when available), then Go to and Actions. Type a title or branch to find a lane, including from
+outside code mode. Lanes, commands and History's chats share one score from Paradev's lifted `rankCommands.ts`:
+exact titles, prefixes, words, substrings, then keywords, with provider order breaking ties. Chat previews remain
+searchable and the five-chat cap applies after ranking. The final Search History row remains a search-more action.
+
+**Option+Command+L** opens the switcher on macOS. Off macOS, `lane-switcher` has **no default key** (an empty list).
+Settings > General > Keyboard can assign it a key, and the key sheet lists it under Go to; both plainly show **None**
+when it has no key. Saved choices still take precedence. The first release is Mac only (the owner, 25 Nov); a safe
+Windows and Linux chord waits for their pass. Win+L locks Windows, Ctrl+Alt can conflict with AltGr and desktop locks,
+and a required Shift interferes with Shift-for-back. The chord parser still does not accept Tab.
+
+The palette's **Switch lanes** command opens the same switcher without a held modifier on every system, even when no
+key is assigned. Arrows move, Enter or a click opens, and Esc cancels. Releasing the key that chose the palette command
+does not open a lane. Its footer names these keys instead of asking for a modifier release.
+
+The switcher lists Needs you, finished and not opened yet, Working, then Recent. Each group is newest first by the
+lane row's latest known message, finish, turn or start time, preserving input order on ties. It includes every
+non-draft coding chat across projects, including put-away lanes; opening one does not change its row marks. The
+current lane keeps its status bucket. The order freezes during one hold so an agent's update cannot move the choice.
+
+Press the chord to select the next lane (the first from a page), press again to advance, hold Shift to go back, then
+release a required modifier to open. Arrows also move; Return or a click opens; Esc, backdrop or window blur cancels.
+Shift reverses an unshifted binding; if the binding itself requires Shift, it moves forward and Up moves back.
+With no lanes it does nothing. A lane removed during the hold is not opened. Fields, terminals, code editors, menus,
+dialogs, composing text and shortcut recording keep their keys; the palette and key sheet hold the keyboard too.
+
+Both entry points call the band's `openLane`, the same path as Answer Kit: its card comes into view unanswered. No
+message, approval, question answer or agent start is replayed. `code/switcherState.test.tsx` uses a stand-in bridge and
+store with both an approval and a question: only `ui.session` changes, the chats keep their identity, and no bridge
+request runs. Temporarily answering the question in `openLane` fails both entry-point tests. The ranker's 13 upstream
+tests are ported to Vitest; `switcherCycle.test.ts` covers buckets and pure cycling; `e2e/lane-switcher.spec.ts` covers
+three lanes, release, cancellation, title/branch search and the unanswered card. The browser spec sets an explicit
+`lane-switcher` binding in Settings' `manut.keys` storage before startup, so it also works in CI's Linux browsers. It is
+for CI. Unit tests cover palette opening on macOS, Windows and Linux, arrows, Enter, Esc and ignored key releases.
 
 ### Titles and words by a model (item 96)
 

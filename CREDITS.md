@@ -173,6 +173,14 @@ Ctrl+Shift+Alt with the arrow elsewhere, through the sidebar's order and wrappin
 its workspaces sidebar's rows (one line, a status glyph before the name, actions on hover) for the menu's lane rows, drawn in Manut
 AI's look (`apps/desktop/src/sidebar/MenuLanes.tsx`).
 
+Item 167c lifts `apps/desktop/src/renderer/commandPalette/core/rankCommands.ts` whole at
+[`b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`](https://github.com/paradevai/paradev/blob/b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5/apps/desktop/src/renderer/commandPalette/core/rankCommands.ts),
+under Paradev's MIT licence, Copyright (c) 2025-2026 Superset Inc., into `apps/desktop/src/palette/rankCommands.ts`.
+Its titles are already translated here, so the i18n call and app-specific types are adapted; every scoring and ranking
+rule is retained. All 13 tests are ported from `bun:test` to Vitest in `rankCommands.test.ts`. The same commit's
+`bucketWorkspaces.ts` and `useSwitcherCycle.ts` were read and written anew over `laneStatus` and this app's held chords
+in `code/switcherCycle.ts` and `code/switcherState.ts`. The full MIT notice is in the desktop's `THIRD_PARTY_NOTICES.md`.
+
 Item 167d (keys where the actions are) read, to write anew in this app's own registry and look, Paradev's `hotkeys/display.ts` (a
 chord as a cap for each key), `CommandPaletteFooter`, `WorkspaceEmptyState`, `HotkeyTooltip` and `HotkeyLabel`, and the keys settings
 page's groups and search, all at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`; no file of Paradev's was lifted for it.

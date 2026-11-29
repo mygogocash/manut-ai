@@ -65,6 +65,14 @@ describe("the key sheet", () => {
     expect(row).toContain("keysheet-change");
   });
 
+  it("shows None and Change for the switcher's default off macOS", () => {
+    const html = draw({ groups: sheetGroups(defaultKeys(false), false) });
+    const row = html.split('data-testid="keysheet-row"').slice(1).find((r) => r.includes('data-row="key:lane-switcher"'))!;
+    expect(row).toContain("Switch lanes");
+    expect(row).toContain('<span class="ks-none">None</span>');
+    expect(row).toContain("keysheet-change");
+  });
+
   it("shows only what the search finds, and says so when nothing is found", () => {
     const html = draw({}, "bottom terminal panel");
     expect(count(html, 'data-testid="keysheet-row"')).toBe(1);
