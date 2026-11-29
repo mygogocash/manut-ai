@@ -1,4 +1,5 @@
 // The desktop app's session host: every call goes through the Tauri shell. Split out of host.ts (item 125c); host.ts re-exports it.
+import { readFiles, readFile, readSearch } from "../code/fileRead";
 import { type AgentId, type AgentInfo } from "./agents";
 import { tauriTurnFiles, type TurnFilesHost } from "./turnFiles";
 import { type CustomEntry, type CustomList, type CustomPreview } from "./custom";
@@ -244,11 +245,26 @@ export class TauriHost implements SessionHost, BuddyHost {
   }
   async laneRelease(worktree: string) {
     const { invoke } = await this.core();
-    return readReleased(await invoke<unknown>("lane_release", { worktree }));
+    const { withLaneTeardown } = await import("../code/laneScripts");
+    return withLaneTeardown(worktree, async () => readReleased(await invoke<unknown>("lane_release", { worktree })));
   }
   async laneCleanMerged(cwd: string, held: string[]) {
     const { invoke } = await this.core();
-    return readCleaned(await invoke<unknown>("lane_clean_merged", { cwd, held }));
+    const got = readCleaned(await invoke<unknown>("lane_clean_merged", { cwd, held }));
+    // A merged lane the clean-up kept for its teardown commands: ask their card now, one lane after another, and let the folder go
+    // once it is answered. A lane whose commands still run, or whose answer did not settle, stays kept for its commands.
+    if (got.kept.some((k) => k.why === "scripts")) {
+      const lanes = await this.laneList(cwd);
+      for (const kept of [...got.kept]) {
+        const lane = kept.why === "scripts" ? lanes.find((l) => l.branch === kept.branch && !held.includes(l.worktree)) : null;
+        if (!lane) continue;
+        const result = await this.laneRelease(lane.worktree).catch(() => null);
+        if (!result) continue;
+        if (result.removed) { got.removed.push(kept.branch); got.kept = got.kept.filter((k) => k !== kept); }
+        else kept.why = result.kept ?? "unread";
+      }
+    }
+    return got;
   }
   async laneWorktree(cwd: string, names: string[], start?: LaneStart) {
     const { invoke } = await this.core();
@@ -261,6 +277,10 @@ export class TauriHost implements SessionHost, BuddyHost {
     const made = readMade(await invoke<unknown>("lane_fork_worktree", { source, names }));
     if (!made) throw new Error("no_folder");
     return made;
+  }
+  async laneBranches(cwd: string) {
+    const { invoke } = await this.core();
+    return invoke<import("../code/laneBranch").ProjectBranch[]>("lane_branches", { cwd });
   }
   async laneHelperWorktree(lead: string, job: string) {
     const { invoke } = await this.core();
@@ -296,11 +316,28 @@ export class TauriHost implements SessionHost, BuddyHost {
   }
   async laneRemove(worktree: string, ask: LaneRemoveAsk) {
     const { invoke } = await this.core();
-    return readRemoved(await invoke<unknown>("lane_remove", { worktree, ask }));
+    const { withLaneTeardown } = await import("../code/laneScripts");
+    return withLaneTeardown(worktree, async () => readRemoved(await invoke<unknown>("lane_remove", { worktree, ask })));
   }
   async laneDiff(worktree: string) {
     const { invoke } = await this.core();
     return readLaneFolder(await invoke<unknown>("lane_diff", { worktree }));
+  }
+  async laneFiles(worktree: string) {
+    const { invoke } = await this.core();
+    return readFiles(await invoke("lane_files", { worktree }));
+  }
+  async laneFile(worktree: string, path: string) {
+    const { invoke } = await this.core();
+    return readFile(await invoke("lane_file", { worktree, path }));
+  }
+  async laneFindFiles(worktree: string, query: string) {
+    const { invoke } = await this.core();
+    return readSearch(await invoke("lane_find_files", { worktree, query }));
+  }
+  async laneFileEditor(worktree: string, path: string, editor: string, row?: number) {
+    const { invoke } = await this.core();
+    await invoke("lane_file_editor", { worktree, path, editor, row });
   }
   async laneReview(worktree: string) {
     const { invoke } = await this.core();

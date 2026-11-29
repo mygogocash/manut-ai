@@ -57,7 +57,7 @@ test("a lane has the pane beside its chat, opened on Diff, and the terminal view
   await openSession(page, id);
   await expect(pane(page)).toBeVisible();
   await expect(page.getByRole("group", { name: "What to look at" })).toBeVisible();
-  await expect(page.getByRole("group", { name: "What to look at" }).getByRole("button")).toHaveText(["Diff", "Preview", "Tests"]);
+  await expect(page.getByRole("group", { name: "What to look at" }).getByRole("button")).toHaveText(["Diff", "Preview", "Tests", "Files"]);
   await expect(chip(page, "diff")).toHaveAttribute("aria-pressed", "true");
   await expect(chip(page, "preview")).toHaveAttribute("aria-pressed", "false");
   await expect(chip(page, "tests")).toHaveAttribute("aria-pressed", "false");

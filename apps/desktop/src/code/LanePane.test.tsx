@@ -122,12 +122,12 @@ describe("which chats are a lane's", () => {
   });
 });
 
-describe("the pane's three chips", () => {
-  it("are Diff, Preview and Tests, in the group the canvas names What to look at", () => {
+describe("the pane's four chips", () => {
+  it("are Diff, Preview, Tests and Files, in the group the canvas names What to look at", () => {
     const out = html(props());
     expect(out).toContain('aria-label="What to look at"');
-    const chips = ["diff", "preview", "tests"].map((v) => byId(props(), `lane-chip-${v}`)[0]);
-    expect(chips.map((c) => (c.props.children as string))).toEqual(["Diff", "Preview", "Tests"]);
+    const chips = ["diff", "preview", "tests", "files"].map((v) => byId(props(), `lane-chip-${v}`)[0]);
+    expect(chips.map((c) => (c.props.children as string))).toEqual(["Diff", "Preview", "Tests", "Files"]);
     expect(out.indexOf("Diff")).toBeLessThan(out.indexOf("Preview"));
     expect(out.indexOf("Preview")).toBeLessThan(out.indexOf("Tests"));
   });
@@ -149,14 +149,15 @@ describe("the pane's three chips", () => {
   });
 
   it("press the one that is shown, Diff when nothing was picked", () => {
-    const pressed = (view: LanePaneProps["view"]) => ["diff", "preview", "tests"].filter((v) => byId(props({ view }), `lane-chip-${v}`)[0].props["aria-pressed"] === true);
+    const pressed = (view: LanePaneProps["view"]) => ["diff", "preview", "tests", "files"].filter((v) => byId(props({ view }), `lane-chip-${v}`)[0].props["aria-pressed"] === true);
     expect(pressed("diff")).toEqual(["diff"]);
     expect(pressed("preview")).toEqual(["preview"]);
     expect(pressed("tests")).toEqual(["tests"]);
+    expect(pressed("files")).toEqual(["files"]);
   });
 
   it("pick their view when pressed, and are buttons that submit nothing", () => {
-    for (const v of ["diff", "preview", "tests"] as const) {
+    for (const v of ["diff", "preview", "tests", "files"] as const) {
       const p = props();
       const chip = byId(p, `lane-chip-${v}`)[0];
       expect(chip.type).toBe("button");
@@ -324,6 +325,18 @@ describe("Preview", () => {
     expect(byId(failed, "lane-preview-open-failed")[0].props.children).toBe("The browser could not be opened.");
   });
 
+  it("keeps the same sandbox and loopback rule for a discovered silent preview", () => {
+    const silent = (detectedUrl: string | null) => preview({ preview: previewOf({ record: record({
+      run: run({ phase: "quiet", id: 3, url: null }), detectedUrl,
+    }) }) });
+    const p = silent("http://localhost:3000/");
+    expect(byId(p, "lane-preview-frame")[0].props).toMatchObject({
+      src: "http://localhost:3000/", sandbox: "allow-scripts allow-same-origin allow-forms", referrerPolicy: "no-referrer",
+    });
+    expect(byId(silent(null), "lane-preview-frame")).toHaveLength(0);
+    expect(byId(silent("https://another.example/"), "lane-preview-frame")).toHaveLength(0);
+  });
+
   it("makes the frame again at the same address on each Reload, and puts it under the preview's box, before the samples", () => {
     const at = (reloads: number) => {
       const p = preview({ preview: previewOf({ reloads, record: record({ run: run({ phase: "running", id: 3, url: "http://localhost:5173/" }) }) }) });
@@ -472,7 +485,7 @@ describe("Preview", () => {
 
   it("has Start as its only button that runs anything: the rest are the chips and Add", () => {
     const buttons = drawn(LanePaneView(preview({ needs: [SHOP, STRIPE] }))).filter((e) => e.type === "button");
-    expect(buttons.map((b) => b.props["data-testid"])).toEqual(["lane-chip-diff", "lane-chip-preview", "lane-chip-tests", "lane-preview-start", "kit-sample-add", "kit-sample-add"]);
+    expect(buttons.map((b) => b.props["data-testid"])).toEqual(["lane-chip-diff", "lane-chip-preview", "lane-chip-tests", "lane-chip-files", "lane-preview-start", "kit-sample-add", "kit-sample-add"]);
     expect(ids(preview())).toContain("lane-preview");
   });
 

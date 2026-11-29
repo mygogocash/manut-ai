@@ -4,6 +4,7 @@
 // else in the app, each calling the function that button calls; every definition names where else it is pressed
 // (`elsewhere`, found in the app's own files), and a test fails when that place is gone. Nothing here approves, sends,
 // removes or pays: an ask stays an ask on its own card (registry.test.ts holds the registry to that).
+import { openQuickOpen } from "./state";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import type { MenuPage } from "../state/store";
 import { APP_PAGES, LIST_ICON } from "../settings/pages";
@@ -13,6 +14,8 @@ import type { IconName } from "../ui/icons";
 import type { EditorInfo } from "../code/editor";
 import type { LaneMark } from "../code/laneMark";
 import type { KeyAction } from "../app/keys";
+import { laneMarkOf } from "../code/laneMark";
+import type { LaneRow } from "../code/Lanes";
 
 /** What the registry needs of the app: plain data and the functions the app's own buttons call. */
 export interface PaletteCtx {
@@ -26,6 +29,7 @@ export interface PaletteCtx {
   places: Places;
   /** the editor "Open in" uses now (the saved choice, else the first installed), or null while none is installed */
   editor?: EditorInfo | null;
+  lanes?: { codeMode: boolean; current: string | null; rows: readonly LaneRow[]; open(id: string): void };
   openPage(page: MenuPage): void;
   /** History with `query` in its search box and the focus there */
   openHistory(query: string): void;
@@ -37,6 +41,8 @@ export interface PaletteCtx {
   openNewSessionMenu(): void;
   /** the key sheet, as ⌘/ opens it (item 167d) */
   openKeySheet(): void;
+  /** The lane switcher without held keys, for arrows, Enter and Esc. */
+  openLaneSwitcher(): void;
   /** the side menu, shown or hidden, as its Hide button and ⇧⌘S do (item 167d) */
   toggleSide(): void;
   /** the workflows Settings › Workflows offers Run now for at this moment (Workflows on, the file readable, no run going) */
@@ -50,13 +56,15 @@ export interface Row {
   label: string;
   /** a quiet second line or tail (who a chat is with) */
   hint?: string;
+  /** Search terms in addition to the visible title, such as a lane's branch. */
+  keywords?: string[];
   /** the row's icon, from the brand's set: every row of the command menu has one before its word (the canvas's Search
    *  board); a row given none takes its group's */
   icon?: IconName;
   /** a product the row names (an editor), drawn by its own logo in the icon's place: an id AgentIcon knows, and its name */
   mark?: { id: string; title: string };
   /** the lane the row stands for, as its one mark (code/laneMark.ts, item 167b): the kit's status dot in the icon's place, and the title
-   *  in weight 600 while the lane was not looked at. The palette lists no lane yet; a row that stands for one sets this. */
+   *  in weight 600 while the lane was not looked at. */
   lane?: LaneMark;
   /** the app's key for this row's action, if it has one: drawn at the row's tail as the canvas's Search board does, always as the
    *  person set it on Settings › General › Keyboard (item 167d), and nothing when they gave it none */
@@ -115,6 +123,11 @@ export interface ActionDef {
 
 export const ACTIONS: ActionDef[] = [
   {
+    id: "quick-open",
+    elsewhere: "lane-files-quick",
+    offer: (c) => c.places.laneFiles ? [{ id: "do:quick-open", label: t("files.quickOpen"), keyAction: "quick-open", icon: "code", run: () => openQuickOpen() }] : [],
+  },
+  {
     // the Team page's member menu, "New thread with ..."; the chat box offers it too
     id: "new-chat",
     elsewhere: "s.newThread(b.name)",
@@ -153,6 +166,11 @@ export const ACTIONS: ActionDef[] = [
     id: "key-sheet",
     elsewhere: "keys-sheet-open",
     offer: (c) => [{ id: "do:key-sheet", label: t("key.sheet"), icon: "keyboard", keyAction: "key-sheet", run: () => c.openKeySheet() }],
+  },
+  {
+    id: "lane-switcher",
+    elsewhere: "openLaneSwitcher(c,",
+    offer: (c) => (c.lanes?.rows.length ? [{ id: "do:lane-switcher", label: t("pal.switcher"), icon: "code", keyAction: "lane-switcher", run: () => c.openLaneSwitcher() }] : []),
   },
   {
     id: "microphone",
@@ -211,4 +229,13 @@ export const ACTIONS: ActionDef[] = [
 /** "Do": what the open screen and the app offer, in the registry's order. */
 export function doRows(c: PaletteCtx): Row[] {
   return ACTIONS.flatMap((a) => a.offer(c));
+}
+
+/** Opening uses the band's own press, including its unanswered card in view. */
+export function laneRows(c: PaletteCtx): Row[] {
+  return (c.lanes?.rows ?? []).map((r) => ({
+    id: `lane:${r.id}`, label: r.title, hint: r.branch?.name,
+    keywords: r.branch ? [r.branch.name] : [],
+    lane: laneMarkOf(r.status, r.notLooked), run: () => c.lanes!.open(r.id),
+  }));
 }

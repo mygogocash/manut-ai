@@ -102,6 +102,7 @@ export interface SavedLane {
   /** Where its agent works, and the worktree that holds it: both, or neither (a lane made before lanes had folders). */
   dir?: string;
   worktree?: string;
+  sparseError?: string;
 }
 
 export interface ResumeSnap {
@@ -141,7 +142,8 @@ function parseLane(v: unknown): SavedLane | null {
   if (!name?.startsWith("kit/") || !base) return null;
   const dir = str(v.dir);
   const worktree = str(v.worktree);
-  return absolute(dir) && absolute(worktree) ? { name, base, dir, worktree } : { name, base };
+  const sparseError = str(v.sparseError, 200);
+  return absolute(dir) && absolute(worktree) ? { name, base, dir, worktree, ...(sparseError ? { sparseError } : {}) } : { name, base };
 }
 
 /** A helper lane's `helperOf` read back: its lead's session id, a job's id the shell takes, the round's id and its place, else null. */

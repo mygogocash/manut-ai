@@ -202,9 +202,10 @@ describe("the buttons that have a key say it in their tooltip (item 167d)", () =
 
   it("names the key the person set, and the words alone when they gave none", () => {
     setLang("en");
-    setKeys("search", [{ meta: true, ctrl: false, alt: false, shift: false, code: "KeyP" }], true);
-    expect(tip(withHide(), "menu-search").title).toBe("Search (⌘P)");
-    expect(tip(withHide(), "menu-search").keys).toBe("Meta+P");
+    // ⌘P is quick open's since item 149, so the person's own key here is one no default takes
+    setKeys("search", [{ meta: true, ctrl: false, alt: false, shift: false, code: "KeyU" }], true);
+    expect(tip(withHide(), "menu-search").title).toBe("Search (⌘U)");
+    expect(tip(withHide(), "menu-search").keys).toBe("Meta+U");
     storage.set(KEYS_KEY, JSON.stringify({ search: [], sidebar: [] }));
     forgetKeys();
     expect(tip(withHide(), "menu-search")).toEqual({ title: "Search", keys: undefined, label: "Search" });

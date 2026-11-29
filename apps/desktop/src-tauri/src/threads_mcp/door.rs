@@ -10,7 +10,7 @@
 //!   another program meanwhile, is refused.
 //! - **M5**: a relay whose parents reach this app's own process: a chat, lane, terminal or Buddy's chat the app started would
 //!   get this server through the person's user-wide MCP settings (item 72), and 102k's Kit may reach is the road between the
-//!   app's own chats.
+//!   app's own chats. A chain ending at launchd without a known app, or one that cannot be followed, is refused too.
 //! - **M6**: a program the person said No to, for the rest of its run, and every call of a program whose let-in card waits.
 //! - **M10**: a second call while one of the same program waits, and more than [`PER_MINUTE`] calls a minute.
 //!
@@ -60,6 +60,7 @@ const CALLS_ITSELF_CHARS: usize = 80;
 pub const OFF: &str = "Turned off in Manut AI, in Settings, MCP and Skills, Other programs. Nothing was done.";
 pub const NOT_OURS: &str = "Manut AI answers only its own relay, started as manut --threads-mcp. Nothing was done.";
 pub const INSIDE: &str = "Chats in Manut AI reach other chats through Kit may reach, not through this server. Nothing was done.";
+pub const OUTSIDE_ANY_APP: &str = "A program started outside any app cannot reach chats through this server. Nothing was done.";
 pub const REFUSED_RUN: &str = "The person did not let this program reach their chats while it runs. Nothing was done.";
 pub const ONE_AT_A_TIME: &str = "One ask at a time: the person has not answered the last one. Nothing was done.";
 pub const TOO_MANY: &str = "Too many calls in the last minute. Nothing was done; wait a minute.";
@@ -251,17 +252,25 @@ impl Door {
         self.peers.program(caller).is_some_and(|p| p == own)
     }
 
-    /// Whether the parents of process `pid` reach this app's own process within `CHAIN` steps.
-    fn inside(&self, pid: i32) -> bool {
+    /// A detached relay cannot prove it came from outside this app. Require an app ancestor and keep walking for M5.
+    fn ancestry(&self, pid: i32) -> Result<(), &'static str> {
         let mut at = pid;
+        let mut app = false;
+        let mut seen = Vec::new();
         for _ in 0..CHAIN {
             match self.peers.parent(at) {
-                Some(up) if up == self.own_pid => return true,
-                Some(up) if up > 1 && up != at => at = up,
-                _ => return false,
+                Some(up) if up == self.own_pid => return Err(INSIDE),
+                Some(1) => return if app { Ok(()) } else { Err(OUTSIDE_ANY_APP) },
+                Some(up) if up > 1 && up != at && !seen.contains(&up) => {
+                    let Some(path) = self.peers.pid_program(up) else { return Err(OUTSIDE_ANY_APP) };
+                    app |= path.components().any(|c| c.as_os_str().to_str().is_some_and(|s| s.ends_with(".app") && s.len() > 4));
+                    seen.push(at);
+                    at = up;
+                }
+                _ => return Err(OUTSIDE_ANY_APP),
             }
         }
-        false
+        Err(OUTSIDE_ANY_APP)
     }
 
     /// The program that started `caller`'s relay, and what it called itself (`client`, from the relay).
@@ -367,8 +376,8 @@ impl Door {
         if !self.ours(caller) {
             return no(NOT_OURS);
         }
-        if self.inside(caller.pid) {
-            return no(INSIDE);
+        if let Err(reason) = self.ancestry(caller.pid) {
+            return no(reason);
         }
         let program = self.program(caller, call.get("client"));
         // read again after the walks: a caller that ran another program or ended meanwhile is refused
@@ -628,10 +637,58 @@ mod tests {
         assert_eq!(first, Program { name: "Cursor".into(), path: CURSOR_HELPER.into(), calls_itself: Some("Manut AI 9".into()) });
         ask(&door, &family, 601, LIST, json!({}));
         assert_eq!(page.calls.lock().unwrap().last().unwrap().program.name, "Claude");
-        ask(&door, &family, 902, LIST, json!({}));
-        let unknown = page.calls.lock().unwrap().last().unwrap().program.clone();
-        assert_eq!((unknown.name.as_str(), unknown.path.as_str()), (UNKNOWN_PROGRAM, ""));
         assert_eq!(named(Path::new("/usr/local/bin/node")), "node");
+    }
+
+    #[test]
+    fn a_relay_reparented_to_launchd_is_refused_before_any_card() {
+        let family = Arc::new(Family::new());
+        let page = agreeable("listed");
+        let door = door_with("orphan", family.clone(), page.clone(), true, WAIT);
+        for pid in [902, 903, 905] {
+            if pid == 903 {
+                family.spawn(pid, APP, 1);
+            } else if pid == 905 {
+                family.spawn(904, "/usr/local/bin/node", 1);
+                family.spawn(pid, APP, 904);
+            }
+            let r = ask(&door, &family, pid, LIST, json!({}));
+            assert_eq!(r["error"], true, "pid {pid} must be refused");
+            assert!(r["text"].as_str().unwrap().contains("started outside any app"));
+        }
+        assert!(page.tools().is_empty());
+        assert!(door.runs.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_command_line_program_under_a_known_app_still_reaches_its_cards() {
+        let family = Arc::new(Family::new());
+        family.spawn(710, "/usr/local/bin/node", 701);
+        family.spawn(711, APP, 710);
+        let page = agreeable("listed");
+        let door = door_with("cli-app", family.clone(), page.clone(), true, WAIT);
+        assert_eq!(ask(&door, &family, 711, LIST, json!({}))["error"], false);
+        assert_eq!(page.tools(), [LET_IN, LIST]);
+        assert_eq!(page.calls.lock().unwrap()[0].program.name, "node");
+    }
+
+    #[test]
+    fn an_unreadable_cyclic_or_overlong_parent_chain_is_refused() {
+        let family = Arc::new(Family::new());
+        family.spawn(910, APP, 911);
+        family.spawn(911, CURSOR_HELPER, 910);
+        family.spawn(920, APP, 921);
+        family.spawn(921, CURSOR_HELPER, 9999);
+        for pid in 1000..1020 {
+            family.spawn(pid, APP, pid + 1);
+        }
+        family.spawn(1020, CURSOR_HELPER, 1);
+        let page = agreeable("listed");
+        let door = door_with("bad-chain", family.clone(), page.clone(), true, WAIT);
+        for pid in [910, 920, 1000] {
+            assert_eq!(ask(&door, &family, pid, LIST, json!({}))["text"], OUTSIDE_ANY_APP);
+        }
+        assert!(page.tools().is_empty());
     }
 
     #[test]
@@ -762,6 +819,7 @@ mod tests {
             (door_with("m13c", family.clone(), agreeable("x"), true, WAIT), 511),
             (door_with("m13d", family.clone(), Arc::new(Shown { deaf: true, ..Default::default() }), true, WAIT), 601),
             (door_with("m13e", family.clone(), Arc::new(Shown::default()), true, Duration::from_millis(60)), 702),
+            (door_with("m13f", family.clone(), agreeable("x"), true, WAIT), 902),
         ];
         for (door, pid) in refusals {
             let r = door.answer(&line(SEND, args.clone()), Some(&family.caller(pid)), &|| true);
@@ -803,8 +861,16 @@ mod tests {
         let answer = out.clone();
         super::super::relay::serve(super::super::relay::WaitsForAnswers::new(&input, move || answer.lock().unwrap().contains(&b'\n')), w, door.socket().to_path_buf());
         let got: Value = serde_json::from_str(String::from_utf8(out.lock().unwrap().clone()).unwrap().trim()).unwrap();
-        assert_eq!(got["result"]["content"][0]["text"], "1. Fix the login (Claude Code, idle)", "{got}");
-        assert_eq!(page.tools(), [LET_IN, LIST]);
+        // The relay runs in this test's own process, so whether it may in depends on what started the test (item 142): under
+        // an app (a terminal app, an editor) it is served; on a CI runner, whose chain passes no app, it is refused before any
+        // card. Either way the answer comes back through the real socket.
+        if door.ancestry(std::process::id() as i32).is_ok() {
+            assert_eq!(got["result"]["content"][0]["text"], "1. Fix the login (Claude Code, idle)", "{got}");
+            assert_eq!(page.tools(), [LET_IN, LIST]);
+        } else {
+            assert_eq!(got["result"]["content"][0]["text"], OUTSIDE_ANY_APP, "{got}");
+            assert!(page.tools().is_empty(), "{:?}", page.tools());
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 }

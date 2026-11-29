@@ -39,4 +39,5 @@ export const prs: Record<keyof typeof en, string> = {
   "prs.openChat": "チャット「{title}」を開く",
   "prs.forkNoName": "このプルリクエストは別のリポジトリから来ています。{host} でマージしてください。",
   "prs.otherTip": "レビューとマージは {host} で行います。アプリは一覧に出すだけです。",
+  "prs.startLane": "Start lane on this request",
 };

@@ -254,7 +254,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## Terminal fixes and file links
+## Terminal fixes, file links and file scoring
 
 Item 148's three terminal fixes lift code from Paradev (`paradevai/paradev` at `2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20`), and
 the link parser in them is VS Code's, as Paradev ported it. Both licences are MIT, reproduced in full. The files and what they
@@ -263,7 +263,21 @@ came from are listed in `CREDITS.md`.
 Item 154 ports Paradev's `packages/macos-process-metrics/src/addon.cc` (at `e21ae8734c81033fd9bba2458f4d50fe6d60bc13`) into
 `src-tauri/src/running.rs`, for a process's memory and CPU on macOS, under the same MIT licence below.
 
+Item 149 also lifts `packages/workspace-fs/src/fuzzy-scorer.ts` whole from Paradev at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` into `src/code/fuzzy-scorer.ts`, retaining both Paradev's and Microsoft's
+notices at its top. The scorer is VS Code's `src/vs/base/common/fuzzyScorer.ts` with its helpers inlined by Paradev;
+`src/code/fuzzy-scorer.test.ts` ports the fuzzy and non-fuzzy cases from VS Code's
+`src/vs/base/test/common/fuzzyScorer.test.ts`. These files use the two MIT licences below.
+
+Item 155 lifts `packages/port-scanner/src/static-ports.ts` and the hint patterns and #3372 tests from
+`port-manager.ts` and `port-manager.test.ts`, at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, into
+`src/running/staticPorts.ts`, `portHints.ts` and `portHints.test.ts`, under the same MIT licence below. Manut AI adds bounded,
+masked label reads and uses its existing libproc and /proc readers instead of Paradev's lsof scanner.
+
 ### Paradev (paradevai/paradev)
+
+Item 167c lifts `commandPalette/core/rankCommands.ts` and its tests at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`
+into `src/palette/rankCommands.ts` and `rankCommands.test.ts`, adapting translated titles and Vitest. See `CREDITS.md`.
 
 ```
 MIT License

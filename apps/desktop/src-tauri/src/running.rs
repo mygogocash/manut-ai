@@ -211,6 +211,106 @@ fn checked_counters(os: &dyn Procs, pid: u32, then: &Info) -> Option<Counters> {
     same(os, pid, then).then_some(value)
 }
 
+/// A session's listeners, without arguments or process ids crossing into the lane rows.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortRow {
+    pub kind: Kind,
+    pub session: u32,
+    pub folder: String,
+    pub ports: Vec<u16>,
+    pub config: Option<String>,
+    pub url: Option<String>,
+}
+
+/// The shell chooses every root. The page cannot nominate a process or a port to inspect.
+pub fn lane_ports(home: &std::path::Path, roots: &[Root]) -> Result<Vec<PortRow>, String> {
+    #[cfg(unix)]
+    return Ok(session_ports(&system::System::new(), &lane_roots(home, roots)));
+    #[cfg(not(unix))]
+    { let _ = (home, roots); Err("unsupported".into()) }
+}
+
+fn lane_roots(home: &std::path::Path, roots: &[Root]) -> Vec<Root> {
+    roots.iter().filter_map(|root| {
+        let folder = crate::preview::lane_folder(home, &root.folder).ok()?;
+        Some(Root { folder, ..root.clone() })
+    }).collect()
+}
+
+/// Capture identities before the reads, and refuse a replacement both before and after each system call.
+fn session_ports(os: &dyn Procs, roots: &[Root]) -> Vec<PortRow> {
+    let mut rows = Vec::new();
+    let mut configs = HashMap::new();
+    for root in roots {
+        let Some(info) = os.info(root.pid) else { continue };
+        if root.started.is_none() || info.started != root.started { continue; }
+        let tree: Vec<_> = subtree(os, root.pid).into_iter().filter_map(|pid| {
+            if pid == root.pid { Some((pid, info.clone())) } else { os.info(pid).map(|i| (pid, i)) }
+        }).collect();
+        if !same(os, root.pid, &info) { continue; }
+        let mut ports: Vec<_> = tree.iter().flat_map(|(pid, then)| checked_ports(os, *pid, then)).collect();
+        if !same(os, root.pid, &info) { continue; }
+        ports.retain(|p| *p != 0);
+        ports.sort_unstable();
+        ports.dedup();
+        let config = configs.entry(root.folder.clone()).or_insert_with(|| port_config(&root.folder)).clone();
+        rows.push(PortRow { kind: root.kind, session: root.session, folder: root.folder.to_string_lossy().into_owned(), ports, config, url: None });
+    }
+    let urls: Vec<_> = rows.iter().map(|r| if r.kind == Kind::Preview { preview_port_url(&rows, r.session) } else { None }).collect();
+    for (row, url) in rows.iter_mut().zip(urls) { row.url = url; }
+    rows
+}
+
+fn checked_ports(os: &dyn Procs, pid: u32, then: &Info) -> Vec<u16> {
+    if then.started.is_none() || !same(os, pid, then) { return Vec::new(); }
+    let ports = os.ports(pid);
+    if same(os, pid, then) { ports } else { Vec::new() }
+}
+
+/// Project data is never executed or followed through a file link. Only masked label fields reach the page.
+fn port_config(folder: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    const MAX: u64 = 64 * 1024;
+    let path = folder.join("ports.json");
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MAX { return None; }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX { return None; }
+    let mut text = String::new();
+    file.take(MAX + 1).read_to_string(&mut text).ok()?;
+    if text.len() as u64 > MAX { return None; }
+    let parsed: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let entries = parsed.get("ports")?.as_array()?;
+    if entries.len() > 256 { return None; }
+    let entries: Vec<_> = entries.iter().map(|e| {
+        let port = e.get("port").and_then(serde_json::Value::as_u64);
+        let label = e.get("label").and_then(serde_json::Value::as_str).and_then(|s| {
+            // Refuse invisible controls before masking, so removing them later cannot reveal a disguised key.
+            static CONTROLS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+            if CONTROLS.get_or_init(|| regex::Regex::new(r"[\p{Cc}\p{Cf}]").unwrap()).is_match(s) { return None; }
+            // Mask before shortening, so clipping cannot turn a key into an unrecognised fragment.
+            Some(crate::tasks::mask_secrets(s).chars().take(120).collect::<String>())
+        });
+        serde_json::json!({ "port": port, "label": label })
+    }).collect();
+    Some(serde_json::json!({ "ports": entries }).to_string())
+}
+
+/// Only a preview's own tree can supply an address when its output printed none.
+fn preview_port_url(rows: &[PortRow], session: u32) -> Option<String> {
+    let row = rows.iter().find(|r| r.kind == Kind::Preview && r.session == session)?;
+    Some(format!("http://localhost:{}/", row.ports.first()?))
+}
+
 fn resource_tree(os: &dyn Procs, root: &Root, pid: u32, info: &Info) -> (ResourceRow, Vec<(u32, Info)>) {
     let row = ResourceRow { kind: root.kind, session: root.session, folder: root.folder.to_string_lossy().into_owned(), pid, started: info.started, usage: None };
     let tree = subtree(os, pid).into_iter().filter_map(|p| if p == pid { Some((p, info.clone())) } else { os.info(p).map(|i| (p, i)) }).collect();
@@ -802,6 +902,7 @@ mod tests {
         ports: HashMap<u32, Vec<u16>>,
         metrics: HashMap<u32, Counters>,
         reads: std::cell::RefCell<Vec<u32>>,
+        port_reads: std::cell::RefCell<Vec<u32>>,
         replace_on_walk: Option<u32>,
         walked: std::cell::Cell<bool>,
     }
@@ -829,6 +930,7 @@ mod tests {
             Some(info)
         }
         fn ports(&self, pid: u32) -> Vec<u16> {
+            self.port_reads.borrow_mut().push(pid);
             self.ports.get(&pid).cloned().unwrap_or_default()
         }
         fn counters(&self, pid: u32) -> Option<Counters> {
@@ -923,6 +1025,113 @@ mod tests {
 
     fn root(kind: Kind, session: u32, pid: u32) -> Root {
         Root { kind, session, pid, folder: PathBuf::from("/home/you/code/app"), started: Some(1_000) }
+    }
+
+    #[test]
+    fn lane_ports_read_only_the_attributed_trees() {
+        let mut f = shell_terminal();
+        f.add(1, 90, "/bin/stranger", &["stranger"], 9_000);
+        f.listen(12, &[3000, 3000]).listen(13, &[]).listen(90, &[9000]);
+        let rows = session_ports(&f, &[root(Kind::Chat, 1, 10)]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].ports, [3000]);
+        assert_eq!(*f.port_reads.borrow(), [10, 11, 12, 13]);
+    }
+
+    #[test]
+    fn lane_ports_refuse_reused_roots_before_reading_any_ports() {
+        let mut f = shell_terminal();
+        let roots = [root(Kind::Chat, 1, 10)];
+        f.info.get_mut(&10).unwrap().started = Some(9_000);
+        assert!(session_ports(&f, &roots).is_empty());
+        assert!(f.port_reads.borrow().is_empty());
+        f.info.get_mut(&10).unwrap().started = Some(1_000);
+        f.replace_on_walk = Some(10);
+        assert!(session_ports(&f, &roots).is_empty());
+        assert!(f.port_reads.borrow().is_empty());
+    }
+
+    #[test]
+    fn lane_preview_frame_refuses_another_lanes_port() {
+        let mut f = shell_terminal();
+        f.listen(12, &[3000]);
+        f.add(1, 90, "/bin/node", &["node"], 9_000).listen(90, &[9000]);
+        f.add(1, 91, "/bin/node", &["node"], 9_100).listen(91, &[7000]);
+        let roots = [root(Kind::Chat, 1, 10), Root { started: Some(9_000), ..root(Kind::Preview, 2, 90) }, Root { started: Some(9_100), ..root(Kind::Preview, 3, 91) }];
+        let rows = session_ports(&f, &roots);
+        assert_eq!(rows[1].url.as_deref(), Some("http://localhost:9000/"));
+        assert_eq!(rows[2].url.as_deref(), Some("http://localhost:7000/"));
+        assert_eq!(preview_port_url(&rows, 2).as_deref(), Some("http://localhost:9000/"));
+        assert_eq!(preview_port_url(&rows, 1), None);
+        assert_eq!(preview_port_url(&rows, 99), None);
+        // Even a terminal with the preview's numeric session id supplies no frame address.
+        let terminal = session_ports(&f, &[root(Kind::Pty, 2, 10)]);
+        assert_eq!(preview_port_url(&terminal, 2), None);
+    }
+
+    #[test]
+    fn lane_ports_refuse_changed_descendant_identities_before_and_after_the_read() {
+        let f = shell_terminal();
+        let original = f.info(12).unwrap();
+        let reused = Info { started: Some(42), ..original.clone() };
+        assert!(checked_ports(&f, 12, &reused).is_empty());
+        assert!(checked_ports(&f, 12, &Info { started: None, ..original }).is_empty());
+        assert!(f.port_reads.borrow().is_empty());
+        struct ChangesOnRead(Fake);
+        impl Procs for ChangesOnRead {
+            fn children(&self, pid: u32) -> Vec<u32> { self.0.children(pid) }
+            fn info(&self, pid: u32) -> Option<Info> {
+                let mut info = self.0.info(pid)?;
+                if !self.0.port_reads.borrow().is_empty() { info.started = Some(42); }
+                Some(info)
+            }
+            fn ports(&self, pid: u32) -> Vec<u16> { self.0.ports(pid) }
+        }
+        let changed = ChangesOnRead(f);
+        let original = changed.info(12).unwrap();
+        assert!(checked_ports(&changed, 12, &original).is_empty());
+        assert_eq!(*changed.0.port_reads.borrow(), [12]);
+    }
+
+    #[test]
+    fn lane_ports_filter_out_terminals_outside_a_lane_and_read_only_bounded_masked_label_data() {
+        let tmp = std::env::temp_dir().join(format!("manut-lane-ports-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let dir = tmp.join(".manut/lanes/shop/a");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut f = shell_terminal();
+        let lane = Root { folder: dir.clone(), ..root(Kind::Chat, 1, 10) };
+        let external = Root { folder: tmp.clone(), ..root(Kind::Pty, 2, 90) };
+        f.add(1, 90, "/bin/node", &["node"], 1_000).listen(90, &[9000]);
+        let owned = lane_roots(&tmp, &[lane, external]);
+        assert_eq!(owned.len(), 1);
+        session_ports(&f, &owned);
+        assert!(!f.port_reads.borrow().contains(&90));
+        let file = dir.join("ports.json");
+        assert_eq!(port_config(&dir), None);
+        std::fs::write(&file, "bad json").unwrap();
+        assert_eq!(port_config(&dir), None);
+        std::fs::write(&file, vec![b'x'; 65537]).unwrap();
+        assert_eq!(port_config(&dir), None);
+        let label = "STRIPE_SECRET_KEY=sk-FAKE0000000000000000TEST";
+        std::fs::write(&file, serde_json::json!({"ports": [{"port": 3000, "label": label}], "ignored": "never sent"}).to_string()).unwrap();
+        let read = port_config(&dir).unwrap();
+        assert!(!read.contains("FAKE000000"));
+        assert!(!read.contains("ignored"));
+        let read: serde_json::Value = serde_json::from_str(&read).unwrap();
+        assert!(read["ports"][0]["label"].as_str().unwrap().contains(crate::tasks::mask_mark()));
+        for label in ["Web\u{202e}", "\u{1b}[31mWeb", "STRIPE_SECRET_KEY=sk-\u{200b}FAKE0000000000000000TEST"] {
+            std::fs::write(&file, serde_json::json!({"ports": [{"port": 3000, "label": label}]}).to_string()).unwrap();
+            let read: serde_json::Value = serde_json::from_str(&port_config(&dir).unwrap()).unwrap();
+            assert!(read["ports"][0]["label"].is_null());
+        }
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&file).unwrap();
+            std::os::unix::fs::symlink(tmp.join("outside.json"), &file).unwrap();
+            std::fs::write(tmp.join("outside.json"), "{}").unwrap();
+            assert_eq!(port_config(&dir), None);
+        }
+        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     /// Claude Code's wrapper for a Bash command, as a live process list shows it.
@@ -1335,6 +1544,11 @@ mod tests {
             let root = root_of(&session);
             let row = wait_for("the command with the port", || commands(&look(), std::slice::from_ref(&root)).into_iter().find(|r| r.ports.contains(&port)));
             assert_eq!(row.ports, [port]);
+            let preview = Root { kind: Kind::Preview, session: 7, ..root.clone() };
+            let listeners = session_ports(&look(), &[preview]);
+            assert_eq!(listeners[0].ports, [port]);
+            assert_eq!(preview_port_url(&listeners, 7), Some(format!("http://localhost:{port}/")));
+            assert_eq!(preview_port_url(&listeners, 8), None);
             reap(session);
             let _ = std::fs::remove_dir_all(&dir);
         }

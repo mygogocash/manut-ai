@@ -59,7 +59,7 @@ pub struct Cleaned {
 /// ones gh is asked for; glab prints what its API gives.
 pub fn merged_argv(source: Source, repo: &str, branch: &str) -> Result<Vec<String>, String> {
     let repo = tasks::check_repo(source, repo)?;
-    if !lane::valid_name(branch) {
+    if !crate::lane_source::branch_name(branch) {
         return Err("bad_name".into());
     }
     let s = |x: &str| x.to_string();
@@ -197,6 +197,7 @@ pub(crate) fn sweep(home: &Path, git: &Git, cwd: &Path, repo: &Path, mine: Vec<l
         match lane::release(home, &rec.worktree, false) {
             Ok(r) if r.removed => out.removed.push(rec.branch.clone()),
             Ok(r) => keep(&mut out, r.kept.as_deref().unwrap_or("unread")),
+            Err(e) if e == "lane_scripts_needed" || e == "lane_scripts_running" => keep(&mut out, "scripts"),
             Err(_) => keep(&mut out, "unread"),
         }
     }
@@ -426,14 +427,35 @@ mod tests {
     }
 
     #[test]
+    fn a_merged_lane_with_an_unanswered_teardown_is_kept_for_its_card_and_goes_once_it_was_answered() {
+        let Some((home, d)) = repo("clean-scripts") else { return };
+        with_origin(&home, &d);
+        let (made, tip) = lane(&home, &d, "t", true);
+        // the project's own file, read from the developer's folder: the clean-up never runs it, and never removes past its question
+        fs::create_dir_all(d.join(".manut")).unwrap();
+        fs::write(d.join(".manut/lane.json"), r#"{"teardown":["true"]}"#).unwrap();
+        let out = run(&home, &d, Source::Github, &|_| Some(said(&tip)));
+        assert_eq!(out.kept.iter().find(|k| k.branch == "kit/t").map(|k| k.why.as_str()), Some("scripts"), "{out:?}");
+        assert!(out.removed.is_empty(), "{out:?}");
+        assert!(Path::new(&made.worktree).exists());
+        // the person's answer (Skip here) is the receipt the next removal spends
+        let digest = crate::lane_scripts::read(&home, &made.worktree).unwrap().teardown.unwrap().hash;
+        crate::lane_scripts::skip(&home, &made.worktree, &digest).unwrap();
+        let out = run(&home, &d, Source::Github, &|_| Some(said(&tip)));
+        assert_eq!(out.removed, vec!["kit/t".to_string()], "{out:?}");
+        assert!(!Path::new(&made.worktree).exists());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
     fn asks_for_merged_requests_of_one_head_branch_only() {
         let gh = merged_argv(Source::Github, "mygogocash/web-app", "kit/promptpay-qr").unwrap();
         assert_eq!(gh.join(" "), "pr list --repo mygogocash/web-app --head kit/promptpay-qr --state merged --json headRefOid,mergedAt,isCrossRepository --limit 10");
         let gl = merged_argv(Source::Gitlab, "group/sub/web-app", "kit/x").unwrap();
         assert_eq!(gl.join(" "), "mr list --repo group/sub/web-app --source-branch kit/x --merged --output json --per-page 10");
-        // a name that is not a branch Kit makes, or a repository that is not one, reaches no argv
+        // An invalid branch or repository reaches no argv, including option-like names.
         assert!(merged_argv(Source::Github, "o/r", "--help").is_err());
-        assert!(merged_argv(Source::Github, "o/r", "main").is_err());
+        assert!(merged_argv(Source::Github, "o/r", "a..b").is_err());
         assert!(merged_argv(Source::Github, "-o/r", "kit/x").is_err());
     }
 

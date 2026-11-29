@@ -32,6 +32,8 @@ import { BoardWatch, checksWord, readiness, READINESS, REFRESH_MS, repoKey, revi
 import { clearPick, useTasks } from "./state";
 import { ago } from "./TasksPage";
 import { SOURCE_NAME } from "./TasksBar";
+import { openNewSessionMenu } from "../sessions/newMenu";
+import { pullLaneSource } from "./pulls";
 import type { MergeMethods, PullDetail, PullRow } from "./types";
 import "./pulls.css";
 
@@ -187,11 +189,12 @@ export interface PullDetailViewProps {
   /** The chat that opened the request itself, and what opens it. */
   chat?: string | null;
   onOpenChat?: () => void;
+  onStartLane?: () => void;
   onClose: () => void;
   onOpenUrl: (url: string) => void;
 }
 
-export function PullDetailView({ row, detail, error, merge, chat = null, onOpenChat, onClose, onOpenUrl }: PullDetailViewProps) {
+export function PullDetailView({ row, detail, error, merge, chat = null, onOpenChat, onStartLane, onClose, onOpenUrl }: PullDetailViewProps) {
   const p = detail?.pull ?? row.pull;
   const host = SOURCE_NAME[row.source];
   const shown = detail?.files ?? [];
@@ -230,6 +233,7 @@ export function PullDetailView({ row, detail, error, merge, chat = null, onOpenC
         </p>
       )}
       <div className="prs-acts">
+        {onStartLane && <button type="button" className="btn" disabled={!pullLaneSource(row.source, row.repo, row.pull.number)} onClick={onStartLane} data-testid="prs-start-lane">{t("prs.startLane")}</button>}
         {p.same === false ? (
           <p className="l2" data-testid="prs-fork">
             {p.from ? t("prs.fork", { from: p.from, host }) : t("prs.forkNoName", { host })}
@@ -320,6 +324,14 @@ function PullDetailPane({ host, merge, row, worktree, chat, onClose, onMerged }:
       merge={<PullMerge host={merge} row={row} worktree={worktree} methods={methodsOf(methods)} onMerged={onMerged} />}
       chat={chat?.title ?? null}
       onOpenChat={() => chat && getStore().actions.openSession(chat.id)}
+      onStartLane={() => {
+        const source = pullLaneSource(row.source, row.repo, row.pull.number);
+        if (!source) return;
+        // The + menu lives on the Code page: from Tasks that page opens first and the menu opens as it mounts (newMenu.ts), as
+        // ⌘N does. Asked from Tasks alone, the press would wait for a page nobody went to.
+        if (getStore().getState().ui.view !== "code") getStore().actions.openPage("code");
+        openNewSessionMenu({ chat: true, folder: row.folder, source });
+      }}
       onClose={onClose}
       onOpenUrl={(url) => void openExternal(url).catch(() => undefined)}
     />

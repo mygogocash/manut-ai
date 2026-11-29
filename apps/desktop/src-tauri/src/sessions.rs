@@ -1106,8 +1106,9 @@ impl Sessions {
         Arc::new(Sessions { marks: (high, low), ..Sessions::default() })
     }
 
-    /// Start `argv` in a new pseudo-terminal in `cwd`. Crate-internal: the app reaches it only through
-    /// [`Sessions::start_agent`], so argv always comes from the allow-list (tests use it directly).
+    /// Start `argv` in a new pseudo-terminal in `cwd`. Crate-internal: the app reaches it through [`Sessions::start_agent`]
+    /// (argv from the allow-list), [`Sessions::start_shell`] (the person's own shell) and `lane_scripts::execute`, whose argv
+    /// is a fixed `/bin/sh` wrapper around commands the person allowed by their exact text (item 145). Tests use it directly.
     pub(crate) fn spawn<F>(
         &self,
         argv: Vec<OsString>,
@@ -1332,6 +1333,19 @@ impl Sessions {
         let live = self.live.lock().unwrap().remove(&id);
         if let Some(s) = live {
             named(format!("manut-pty-{id}-close"), move || stop(s, Duration::from_millis(1500)));
+        }
+    }
+
+    /// A lane script has a deadline and its folder may go next. Finish synchronously, including background children of a
+    /// shell that already exited, before reporting completion. Only the group is signalled after the leader was reaped.
+    pub(crate) fn finish_script(&self, id: u32) {
+        let live = self.live.lock().unwrap().remove(&id);
+        if let Some(s) = live {
+            #[cfg(unix)]
+            if let Some(pid) = s.pid.filter(|p| *p > 1) {
+                unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
+            }
+            stop(s, Duration::ZERO);
         }
     }
 

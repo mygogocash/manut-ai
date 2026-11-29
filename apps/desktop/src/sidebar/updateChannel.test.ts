@@ -19,6 +19,7 @@ const shellFile = (name: string) => readFileSync(fileURLToPath(new URL(`../../sr
 
 describe("the update channel setting", () => {
   beforeEach(() => {
+    vi.stubGlobal("__manutNightly", true);
     vi.stubGlobal("localStorage", memoryStorage());
     vi.stubGlobal("window", new EventTarget());
   });
@@ -37,6 +38,15 @@ describe("the update channel setting", () => {
     setUpdateChannel("stable");
     expect(updateChannel()).toBe("stable");
     expect((localStorage as unknown as ReturnType<typeof memoryStorage>).data.size).toBe(0);
+  });
+
+  it("reads a kept Nightly as Stable in a stable build and cannot keep a new Nightly choice", () => {
+    vi.stubGlobal("__manutNightly", false);
+    vi.stubGlobal("localStorage", memoryStorage({ "manut.update.channel": "nightly" }));
+    expect(parseChannel("nightly")).toBe("stable");
+    expect(updateChannel()).toBe("stable");
+    setUpdateChannel("nightly");
+    expect(localStorage.getItem("manut.update.channel")).toBeNull();
   });
 
   it("tells a watching button when it changes", () => {
@@ -88,6 +98,7 @@ describe("a check on each channel", () => {
   const sent: [string, Record<string, unknown>][] = [];
   beforeEach(() => {
     sent.length = 0;
+    vi.stubGlobal("__manutNightly", true);
     vi.stubGlobal("localStorage", memoryStorage());
     vi.stubGlobal("window", {
       __TAURI_INTERNALS__: {
@@ -102,6 +113,14 @@ describe("a check on each channel", () => {
 
   it("Stable asks the plugin's own check, which reads tauri.conf.json's endpoint, and names no channel", async () => {
     expect(await tauriHost().check()).toBeNull();
+    expect(sent.map(([cmd]) => cmd)).toEqual(["plugin:updater|check"]);
+    expect(sent[0][1]).not.toHaveProperty("channel");
+  });
+
+  it("a stable build with a kept Nightly never asks the nightly feed", async () => {
+    vi.stubGlobal("__manutNightly", false);
+    vi.stubGlobal("localStorage", memoryStorage({ "manut.update.channel": "nightly" }));
+    await tauriHost().check();
     expect(sent.map(([cmd]) => cmd)).toEqual(["plugin:updater|check"]);
     expect(sent[0][1]).not.toHaveProperty("channel");
   });

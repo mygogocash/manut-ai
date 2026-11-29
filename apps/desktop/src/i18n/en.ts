@@ -24,6 +24,7 @@ import { carry } from "./en/carry";
 import { chat } from "./en/chat";
 import { cmp } from "./en/cmp";
 import { cn } from "./en/cn";
+import { codevisit } from "./en/codevisit";
 import { computer } from "./en/computer";
 import { conn } from "./en/conn";
 import { cont } from "./en/cont";
@@ -41,6 +42,7 @@ import { ef } from "./en/ef";
 import { ew } from "./en/ew";
 import { failed } from "./en/failed";
 import { fb } from "./en/fb";
+import { files } from "./en/files";
 import { find } from "./en/find";
 import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
@@ -191,6 +193,7 @@ export const en = {
   ...chat,
   ...cmp,
   ...cn,
+  ...codevisit,
   ...computer,
   ...conn,
   ...cont,
@@ -208,6 +211,7 @@ export const en = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,

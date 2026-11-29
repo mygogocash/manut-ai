@@ -1,6 +1,7 @@
 // Which update channel this Mac follows (item 111, owner 27 Nov 2026): Stable, the releases the owner publishes, or
 // Nightly, a build of pilot/week-1 made each night that changed. The choice is kept on this Mac in the page's storage and
-// is read at every check, so changing it needs no restart.
+// is read at every check, so changing it needs no restart. Since item 141c a stable build offers and reads only Stable:
+// the nightly signs with its own key, and joining it means downloading its build once (docs/releasing.md).
 //
 // The page names a channel and never an address: `@tauri-apps/plugin-updater` 2.14.1's `check` cannot take an endpoint, so
 // Nightly goes through the shell's `check_update_channel` (src-tauri/src/update_channel.rs), which maps the name to the
@@ -13,6 +14,18 @@
 export type UpdateChannel = "stable" | "nightly";
 export const UPDATE_CHANNELS: readonly UpdateChannel[] = ["stable", "nightly"];
 
+declare const __MANUT_NIGHTLY__: boolean | undefined;
+const BUILT_FOR_NIGHTLY = typeof __MANUT_NIGHTLY__ === "boolean" && __MANUT_NIGHTLY__;
+
+/** The existing nightly version becomes this build-time flag in vite.config.ts. The stand-in is only for dev/tests;
+ *  a packaged stable page cannot turn Nightly on at runtime, and the shell independently checks its own version. */
+export function isNightlyBuild(): boolean {
+  return BUILT_FOR_NIGHTLY || (import.meta.env.DEV && (globalThis as { __manutNightly?: unknown }).__manutNightly === true);
+}
+
+/** Only a nightly build trusts the key that signs nightly updates. */
+export const availableChannels = (): readonly UpdateChannel[] => isNightlyBuild() ? UPDATE_CHANNELS : ["stable"];
+
 const KEY = "manut.update.channel";
 /** Sent on `window` after the choice changes, so a watching button asks the new channel at once. */
 export const CHANNEL_EVENT = "manut:update-channel";
@@ -23,9 +36,9 @@ export const FEEDS: Record<UpdateChannel, string> = {
   nightly: "https://github.com/mygogocash/manut-ai/releases/download/nightly/nightly.json",
 };
 
-/** Anything but the exact word "nightly" is Stable, so a damaged value can never put someone on the nightly builds. */
+/** A stable build ignores an old Nightly choice. Anything but the exact word "nightly" also reads as Stable. */
 export function parseChannel(raw: string | null | undefined): UpdateChannel {
-  return raw === "nightly" ? "nightly" : "stable";
+  return isNightlyBuild() && raw === "nightly" ? "nightly" : "stable";
 }
 
 /** The feed a channel reads. */
@@ -47,7 +60,7 @@ export const updateChannel = (): UpdateChannel => parseChannel(read());
 /** Keep the choice on this Mac. Stable removes the key, so the default is the absence of a choice. */
 export function setUpdateChannel(channel: UpdateChannel): void {
   try {
-    if (channel === "nightly") localStorage.setItem(KEY, "nightly");
+    if (parseChannel(channel) === "nightly") localStorage.setItem(KEY, "nightly");
     else localStorage.removeItem(KEY);
   } catch {
     /* no storage: the choice lasts only until the page closes, which is Stable */

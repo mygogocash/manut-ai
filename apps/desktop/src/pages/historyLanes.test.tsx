@@ -11,6 +11,7 @@ import { createStore } from "../state/store";
 import { HistoryView, historyArchive, historyDays, historyLanes, type HistoryDayView, type HistoryRowView } from "./HistoryPage";
 import { threadRowKey, type RowMarks } from "../sidebar/rows";
 import type { PastChat } from "../sessions/host";
+import { rankCommands } from "../palette/rankCommands";
 
 const words = (html: string) =>
   html
@@ -150,6 +151,15 @@ describe("the days built from the store", () => {
     expect(find("kit")).toEqual(["Stock sync", "Thai date format"]);
     expect(find("kit", "team")).toEqual([]);
     expect(find("refund")).toEqual([]);
+  });
+
+  it("passes unfiltered titles and previews to the palette's shared scorer", async () => {
+    const store = await withThreads();
+    const rows = historyDays(store.getSnapshot(), "", Date.now()).flatMap((d) => d.rows);
+    expect(rows.find((r) => r.title === "Discount for a bulk order")?.preview).toContain("twenty candles");
+    const candidates = rows.map((r) => ({ ...r, keywords: [r.who, r.preview ?? ""] }));
+    expect(rankCommands(candidates, "twenty candles").map((r) => r.title)).toEqual(["Discount for a bulk order"]);
+    expect(rankCommands(candidates, "thai-date").map((r) => r.title)).toEqual(["Thai date format"]);
   });
 });
 

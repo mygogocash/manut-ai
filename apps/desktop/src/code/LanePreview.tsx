@@ -9,9 +9,10 @@
 // otherwise the view says why and keeps Open in browser. `LanePreviewView` takes everything it shows as props and uses no hooks,
 // so a test can draw it; LanePane.tsx reads the store (previewStore.ts) and hands it over.
 import { listText, t, type Key } from "../i18n";
-import type { PreviewRecord } from "./previewStore";
+import { previewDisplayRun, type PreviewRecord } from "./previewStore";
 import { FRAME_SANDBOX, framePlan, type FrameHere, type NoFrame } from "./previewFrame";
 import { isLive, lastLines, NONE_WORDS, whyWords } from "./previewRun";
+import { maskSecrets, revealHidden } from "../lib/secrets";
 
 export interface LanePreviewProps {
   /** The lane's own folder, or null when the session works in the developer's own folder (no Start there). */
@@ -64,7 +65,7 @@ function PageFrame({ src, reloads }: { src: string; reloads: number }) {
 const Command = ({ label, script }: { label: string; script?: { name: string; text: string } }) => (
   <>
     <div className="mut mono lp-cmd" data-testid="lane-preview-command">
-      $ {label}
+      $ {revealHidden(maskSecrets(label))}
     </div>
     {script && (
       <p className="mut" data-testid="lane-preview-script">
@@ -111,7 +112,8 @@ export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen,
       </div>
     );
   }
-  const { run, plan, readWhy } = record;
+  const { plan, readWhy } = record;
+  const run = previewDisplayRun(record);
   const live = isLive(run);
   const ready = plan && !("none" in plan) ? plan : null;
   // Under way or just over, the run is what is said; Start (again) is offered only with a command chosen from what the folder holds now.

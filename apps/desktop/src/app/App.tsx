@@ -20,6 +20,7 @@ import { CloseToasts } from "../sessions/CloseToasts";
 import { SnapshotNotice } from "../computer/SnapshotNotice";
 import { Palette } from "../palette/Palette";
 import { KeySheet } from "../keysheet/KeySheet";
+import { LaneSwitcher } from "../code/LaneSwitcher";
 import { SettingsView } from "./SettingsView";
 import { AutomationsPage } from "../pages/Automations";
 import { PluginsPage } from "../pages/Plugins";
@@ -38,6 +39,7 @@ import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
 import { RemoveConversation } from "../threads/RemoveConversation";
 import { McpCards } from "../threadsMcp/Cards";
+import { LaneScriptCards } from "../code/LaneScriptCards";
 import { startMcp } from "../threadsMcp/start";
 import { useLookAttributes, useThemeAttribute } from "./theme";
 import { useThemeSheet } from "../theme/apply";
@@ -178,6 +180,7 @@ export function App() {
       <SnapshotNotice />
       {/* ⌘K and the menu's Search open it over whatever is showing */}
       <Palette />
+      <LaneSwitcher />
       {/* ⌘/, the palette's Show every shortcut and Settings' button open the key sheet, over whatever is showing (item 167d) */}
       <KeySheet />
       {/* Bring over's offer, over whatever is showing: once on a first launch, then from History */}
@@ -186,6 +189,7 @@ export function App() {
       <RemoveConversation />
       {/* a program outside Manut AI asking to be let in, to read a chat or to send one a message, over whatever is showing (item 103) */}
       <McpCards />
+      <LaneScriptCards />
     </div>
     </MentionContext.Provider>
   );

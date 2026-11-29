@@ -23,6 +23,7 @@ import { carry } from "./zh/carry";
 import { chat } from "./zh/chat";
 import { cmp } from "./zh/cmp";
 import { cn } from "./zh/cn";
+import { codevisit } from "./zh/codevisit";
 import { computer } from "./zh/computer";
 import { conn } from "./zh/conn";
 import { cont } from "./zh/cont";
@@ -40,6 +41,7 @@ import { ef } from "./zh/ef";
 import { ew } from "./zh/ew";
 import { failed } from "./zh/failed";
 import { fb } from "./zh/fb";
+import { files } from "./zh/files";
 import { find } from "./zh/find";
 import { gate } from "./zh/gate";
 import { gathered } from "./zh/gathered";
@@ -190,6 +192,7 @@ export const zh: Record<Key, string> = {
   ...chat,
   ...cmp,
   ...cn,
+  ...codevisit,
   ...computer,
   ...conn,
   ...cont,
@@ -207,6 +210,7 @@ export const zh: Record<Key, string> = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,

@@ -6,6 +6,7 @@
 // `createTerminals` takes what it reads from the store as `TerminalsDeps`. Maps the store also reads (the terminals by session,
 // their history keeping, the rows to start again) are the store's and handed in; anything the store defines later or changes
 // (its state, its close, its notifier) is read through a function, so it is always the current one.
+import { createPortHintReader, portHints } from "../running/portHints";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
 import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, programEnded } from "./term/engine";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
@@ -222,7 +223,10 @@ export function createTerminals(d: TerminalsDeps) {
     let drawn = 0;
     let said = "";
     const sayText = new TextDecoder();
+    // A hint only wakes the visible lane feed; the shell still chooses and checks every lane root.
+    const readPortHint = createPortHintReader(() => portHints.emit());
     const onData = (d: Uint8Array | string) => {
+      if (t.run === run) readPortHint(d);
       // every message is acknowledged once the terminal has taken it, in order: the shell reads the program
       // no further ahead of the page than its credit allows (to this program only: a replaced one is gone)
       const bytes = typeof d === "string" ? utf8.encode(d).length : d.byteLength;

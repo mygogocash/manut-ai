@@ -23,6 +23,7 @@ import { carry } from "./ko/carry";
 import { chat } from "./ko/chat";
 import { cmp } from "./ko/cmp";
 import { cn } from "./ko/cn";
+import { codevisit } from "./ko/codevisit";
 import { computer } from "./ko/computer";
 import { conn } from "./ko/conn";
 import { cont } from "./ko/cont";
@@ -40,6 +41,7 @@ import { ef } from "./ko/ef";
 import { ew } from "./ko/ew";
 import { failed } from "./ko/failed";
 import { fb } from "./ko/fb";
+import { files } from "./ko/files";
 import { find } from "./ko/find";
 import { gate } from "./ko/gate";
 import { gathered } from "./ko/gathered";
@@ -190,6 +192,7 @@ export const ko: Record<Key, string> = {
   ...chat,
   ...cmp,
   ...cn,
+  ...codevisit,
   ...computer,
   ...conn,
   ...cont,
@@ -207,6 +210,7 @@ export const ko: Record<Key, string> = {
   ...ew,
   ...failed,
   ...fb,
+  ...files,
   ...find,
   ...gate,
   ...gathered,

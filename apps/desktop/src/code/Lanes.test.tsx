@@ -137,6 +137,16 @@ const canvas = (): LaneRow[] => [
 
 afterEach(() => setLang("en"));
 
+it("says once on the row that sparse setup fell back to whole, with a masked git message", () => {
+  const r = laneRowOf(input({ rec: { ...input().rec, lane: { name: "kit/qr", base: "main", sparseError: "refused credential=made-up-value" } } }));
+  const html = renderToString(createElement(LanesView, { rows: [r], now: 100_000, onOpen: vi.fn() }));
+  expect(html.split('data-testid="lane-sparse-fallback"')).toHaveLength(2);
+  expect(html).toContain("Whole checkout: git refused the chosen folders. refused credential=••••");
+  expect(html).not.toContain("made-up-value");
+  const quiet = renderToString(createElement(LanesView, { rows: [laneRowOf(input())], now: 100_000, onOpen: vi.fn() }));
+  expect(quiet).not.toContain('data-testid="lane-sparse-fallback"');
+});
+
 describe("the Lanes band", () => {
   it("draws nothing when the project has no lane", () => {
     expect(html([])).toBe("");
@@ -666,4 +676,13 @@ describe("the Lanes band draws one mark a lane, and a lane not looked at as the 
       expect(draw([done("a", "Late one", { lane: finished(), unseen: true })]), lang).toContain(t("lane.line.finished", { when: "14:32" }));
     }
   });
+});
+
+it("shows quiet listener chips outside the lane-opening button", () => {
+  const r = { ...canvas()[0], ports: [{ port: 3000, label: "Web", target: "s1" }] };
+  expect(html([r])).toContain('data-testid="lane-port"');
+  expect(html([r])).toContain('data-port="3000"');
+  expect(html([r])).toContain("Web");
+  const chip = byId([r], "lane-port")[0];
+  expect(chip.type).toBe("button");
 });

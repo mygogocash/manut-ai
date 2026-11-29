@@ -42,7 +42,8 @@ No row below adds a way round it. Six differences follow, and the plan keeps the
 - **A project's own files run nothing by themselves.** Paradev runs a repository's `.paradev/config.json` setup commands
   when a workspace is made, and its examples copy the developer's `.env` in. In Manut AI a lane starts with the committed
   tree only and nothing installed, and its agent installs through the dial (`docs/code-editor.md`, "What a project's own
-  files cannot do"). Row 145 brings setup commands in through an ask.
+  files cannot do"). Item 145 brings setup, teardown and run commands in through an ask: a card shows each list whole, and
+  nothing from a project's files runs without Allow or that exact list allowed before.
 - **What leaves the Mac is masked, and the phone's channel is end to end.** Paradev's "Continue with another agent" sends
   the last 36,000 characters of a terminal with nothing redacted (`apps/docs/content/docs/agent-sessions.mdx`). Its relay
   is a Cloudflare tunnel that carries the host's own requests and can read them, letting in whoever the account's sign-in
@@ -78,8 +79,8 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | --- | --- | --- |
 | A worktree and a branch for each task, several at once | has (lanes under `~/.manut/lanes`, `apps/desktop/src-tauri/src/lane.rs`) | |
 | Where worktrees go, and the branch prefix | has (Settings › Worktrees, item 73) | |
-| A new workspace from a new branch, an existing branch or a pull request | part: a lane starts from the developer's branch, or from the remote's latest of it (Start from the remote); never from another branch or a request | 147 |
-| Restore a deleted workspace on its branch | no: a removed lane's branch stays, but nothing makes a lane from it again | 147 |
+| A new workspace from a new branch, an existing branch or a pull request | has (item 147): a lane starts from the developer's branch, from the remote's latest of it (Start from the remote), from any local or remote branch the project already holds (New lane › From a branch: the lane checks the branch out itself, or gets a new branch made from it while another folder holds it) or from a listed request's head (Start lane on this request in Tasks › Pull requests, fetched as `manut/pr-<n>` or `manut/mr-<n>`); each opens an unsent chat draft in the agent's Ask mode (`apps/desktop/src-tauri/src/lane_source.rs`, `lane.rs` `make_with`) | |
+| Restore a deleted workspace on its branch | has (item 147): a removed lane's branch stays and is listed in From a branch, and Make again on a kept folder's row starts a lane on its branch (a new branch made from it while the old folder still holds it) | |
 | The branch and title named from the prompt by a model, the branch renamed while unpushed | part: the branch is named from the first message's words with no model and is never renamed; a chat's title by Claude Code (item 96, off by default) | not planned |
 | Reuse an earlier prompt from a history | part: Up and Down recall a chat's earlier prompts, and Drafts keep five (item 95); no history across chats | |
 | A session with no project, in a scratch folder with git | part: New project makes a folder in the home folder with git (item 100b); a coding chat always has a folder | |
@@ -88,9 +89,9 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | Ahead and behind counts on a row | has (item 146): a lane row with a branch of its own says, under its line, how far it is ahead of and behind its remote branch (its upstream, else the same name on `origin`), counted from what git already holds in the lane's folder, so nothing is fetched and behind is as of the last fetch or push; at most 999+ each way; a branch no remote has says how many commits are not pushed (`apps/desktop/src/code/LaneSync.tsx`, `src-tauri/src/lane_remote.rs`) | |
 | A pull request's state on a row | has (items 76 and 100) | |
 | Select several to delete or group | part: several rows at once to pin, snooze, settle or archive (item 94); a lane's folder goes one at a time, with its counts | |
-| Setup and teardown commands from the repository, with a person's own overrides | no: a project's own files run nothing by themselves, so a lane starts with nothing installed | 145 |
-| A Run button: the project's own dev server command, restartable, in its own pane | part: the lane's preview runs `dev`, `start`, `preview` or `serve` from `package.json` (`@manut/preview-command`), with Start and Stop; a project cannot name its own command | 145 |
-| Each workspace's paths and name as variables in its terminals | no | 145 |
+| Setup and teardown commands from the repository, with a person's own overrides | part (item 145): the project's `.manut/lane.json`, else `.paradev/config.json`, else `.superset/config.json` names `setup`, `teardown` and `run` lists, each shown whole on a card, and a list runs only on Allow or when that exact list was allowed before for the project (`apps/desktop/src-tauri/src/lane_scripts.rs`); a person's own overrides, `config.local.json` and an implicit `setup.sh` are never read | not planned |
+| A Run button: the project's own dev server command, restartable, in its own pane | has (item 145): a project's `run` list is the lane preview's command, shown whole before Start and started only on Allow or an exact earlier allowance; with no list the preview runs `dev`, `start`, `preview` or `serve` from `package.json` (`@manut/preview-command`); Start and Stop as before | |
+| Each workspace's paths and name as variables in its terminals | has (item 145): every setup, teardown and run command gets `MANUT_ROOT_PATH`, `MANUT_LANE_NAME` and `MANUT_LANE_PATH`, and the `PARADEV_` and `SUPERSET_` names for the same values; the app copies no `.env` by itself | |
 | Sparse checkout for a large repository | no: a lane checks out the whole committed tree | 164 |
 | A session started in a monorepo's subfolder | has: it works in the same subfolder of its worktree | |
 | Bring existing worktrees in | part: a worktree can be added as a folder, a terminal works in it, and a chat there starts a lane of its own from it; it is never adopted as a lane, since only folders the app made are ever removed | not planned |
@@ -155,7 +156,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | Review threads and comments: read, reply, resolve | no | 151, 158 |
 | Fix checks with an agent, Address comments with an agent | no | 151 |
 | Comment on a request's lines straight to an agent, making a workspace when it has none | no | 151, 147 |
-| Start a workspace from a request | no | 147 |
+| Start a workspace from a request | has (item 147): Start lane on this request, in the request's detail in Tasks › Pull requests, for GitHub and GitLab and for a fork's request too | |
 | Merge with a method | has (item 75: one ask with its method and exact message) | |
 | Stacked requests, Merge stack and Restack | no | 159 |
 | A merge queue | no | 159 |

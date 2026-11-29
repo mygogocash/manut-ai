@@ -26,10 +26,11 @@ const noop = () => {};
 describe("Settings' pages", () => {
   it("lists the everyday pages first and the developer pages under the hood, every id kept", () => {
     expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "voice", "remote"]);
-    expect(HOOD_PAGES.map((p) => p.id)).toEqual(["terminal", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
-    // the palette's order and every page's id are what they were
-    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "voice", "remote", "terminal", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    expect(HOOD_PAGES.map((p) => p.id)).toEqual(["terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    // Code joins the developer pages without changing the other pages' order or ids.
+    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "voice", "remote", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     expect(inHood("terminal")).toBe(true);
+    expect(inHood("code")).toBe(true);
     expect(inHood("general")).toBe(false);
     expect(inHood("bot:kami")).toBe(false);
   });
@@ -77,7 +78,7 @@ describe("Settings' list", () => {
 
   it("opens the hood by itself when a link names one of its pages, with that page chosen", () => {
     vi.stubGlobal("localStorage", fakeStorage());
-    for (const id of ["terminal", "workflows", "developer", "report"]) {
+    for (const id of ["terminal", "code", "workflows", "developer", "report"]) {
       const html = renderToString(<Settings page={id} onClose={noop} />);
       expect(nav(html), id).toMatch(/aria-expanded="true"[^>]*data-testid="settings-hood"/);
       expect(nav(html), id).toMatch(new RegExp(`class="on" aria-current="page" data-testid="settings-nav-${id}"`));

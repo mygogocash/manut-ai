@@ -22,7 +22,11 @@ import {
   type PreviewProject,
   type PreviewRun,
 } from "./previewRun";
+import { createPortHintReader, portHints } from "../running/portHints";
+import type { PortRow } from "../running/portTypes";
+import { pathKey } from "../sessions/folders";
 import { changes } from "../lib/changes";
+import { observeLaneScripts, requestLaneScripts } from "./laneScripts";
 
 export interface PreviewRecord {
   /** The lane's own folder it reads and runs in. */
@@ -35,6 +39,8 @@ export interface PreviewRecord {
   /** Why the folder could not be read: the shell's word. */
   readWhy: string | null;
   run: PreviewRun;
+  /** A loopback address inferred only from this preview's shell-owned listeners. */
+  detectedUrl?: string | null;
   /** Open was pressed and the browser could not be reached. */
   openFailed: boolean;
   /** Which Start the run is: an answer or a line of an earlier one (a run whose session closed, or one replaced) is not this run's. */
@@ -94,6 +100,7 @@ export async function readPreview(key: string, dir: string): Promise<PreviewProj
   try {
     const project = await host().read(dir);
     if (records.get(key)?.dir !== dir) return null;
+    if (project.laneScripts) observeLaneScripts(project.laneScripts.worktree ?? dir, project.laneScripts);
     patch(key, { reading: false, project, plan: planOf(project), readWhy: null });
     return project;
   } catch (e) {
@@ -108,13 +115,19 @@ export async function readPreview(key: string, dir: string): Promise<PreviewProj
  *  Kit's changes read, and the secrets the folder's `.env.example` names, each on its sample (`previewSecrets`). */
 export async function startPreview(key: string, dir: string, needs: readonly Need[]): Promise<void> {
   if (isLive(runOf(key))) return;
+  const shown = records.get(key)?.plan;
   const project = await readPreview(key, dir);
   const plan = records.get(key)?.plan;
-  if (!project || !plan || "none" in plan || project.packageJson === null || isLive(runOf(key))) return;
+  if (!project || !plan || "none" in plan || (!plan.scriptHash && project.packageJson === null) || isLive(runOf(key))) return;
+  if (plan.scriptHash && plan.scriptWorktree) {
+    if (shown && (!("scriptHash" in shown) || shown.scriptHash !== plan.scriptHash)) return;
+    if (!host().startScripts || !(await requestLaneScripts(plan.scriptWorktree, "run", plan.scriptHash))) return;
+    if (records.get(key)?.project !== project || isLive(runOf(key))) return;
+  }
   const token = ++tokens;
   const since = clock.now();
   const wait = host().startWait;
-  patch(key, { run: startingRun(plan.label, since), token, openFailed: false });
+  patch(key, { run: startingRun(plan.label, since), token, openFailed: false, detectedUrl: null });
   clearWait(key);
   waits.set(
     key,
@@ -124,13 +137,15 @@ export async function startPreview(key: string, dir: string, needs: readonly Nee
   );
   // The owner can add no secret yet (there is no vault): every secret runs on its sample.
   const env = previewSecrets(needs, project.envExample, {});
+  const readHint = createPortHintReader(() => portHints.emit());
   const onEvent = (ev: PreviewEvent) => {
     if (!current(key, token)) return;
     const run = runOf(key);
     setRun(key, ev.event === "lines" ? linesRun(run, ev.lines) : exitRun(run, ev.code, ev.stopped));
+    if (ev.event === "lines") readHint(ev.lines.join("\n") + "\n");
   };
   try {
-    const id = await host().start(dir, plan.argv, project.packageJson, env, onEvent);
+    const id = plan.scriptHash ? await host().startScripts!(dir, plan.scriptHash, env, onEvent) : await host().start(dir, plan.argv, project.packageJson!, env, onEvent);
     if (!current(key, token)) {
       // its session closed, or the lane was forgotten, while the shell started it: it stops at once, so nothing runs unseen
       void host().stop(id).catch(() => undefined);
@@ -138,6 +153,7 @@ export async function startPreview(key: string, dir: string, needs: readonly Nee
     }
     const before = runOf(key);
     setRun(key, waitedRun(startedRun(before, id), clock.now(), wait));
+    portHints.emit();
     // Stop was pressed before the shell answered: it stops now
     if (before.phase === "stopping") void stopById(key, id, before);
   } catch (e) {
@@ -169,15 +185,32 @@ export async function stopPreview(key: string): Promise<void> {
   if (run.id !== null) await stopById(key, run.id, run);
 }
 
-/** Open the address the lane's preview printed in the person's browser: that address and only that. */
+/** Open this preview's printed or discovered address in the person's browser. */
 export async function openPreview(key: string): Promise<void> {
-  const run = runOf(key);
+  const run = previewDisplayRun(records.get(key) ?? EMPTY);
   if (run.phase !== "running" || !run.url) return;
   try {
     await host().open(run.url);
     patch(key, { openFailed: false });
   } catch {
     patch(key, { openFailed: true });
+  }
+}
+
+/** Discovery supplies only an address-free preview's own listener, never a substitute for refused output. */
+export function previewDisplayRun(record: PreviewRecord): PreviewRun {
+  const run = record.run;
+  return record.detectedUrl && !run.url && !run.printedAddress && (run.phase === "starting" || run.phase === "quiet")
+    ? { ...run, phase: "running", url: record.detectedUrl } : run;
+}
+
+/** Session kind, shell id and folder must all match. Another lane or a terminal supplies no frame address. */
+export function applyPreviewPorts(rows: readonly PortRow[]): void {
+  for (const [key, record] of records) {
+    const row = isLive(record.run) && record.run.id !== null
+      ? rows.find(r => r.kind === "preview" && r.session === record.run.id && pathKey(r.folder) === pathKey(record.dir)) : null;
+    const detectedUrl = row?.url ?? null;
+    if (record.detectedUrl !== detectedUrl) patch(key, { detectedUrl });
   }
 }
 

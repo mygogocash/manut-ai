@@ -128,6 +128,7 @@ describe("the command palette", () => {
     setLanguage: () => {},
     openNewSessionMenu: () => {},
     openKeySheet: () => {},
+    openLaneSwitcher: () => {},
     toggleSide: () => {},
     workflows: [],
     runWorkflow: () => {},

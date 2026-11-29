@@ -109,7 +109,9 @@ test("the page lists every agent's status and switches only for offered agents, 
   await expect(page.getByTestId("agents-mine")).toContainText("No agents of your own yet");
   // the page sits where Agents was, between Terminal and Computer, and Accounts is a part of it, not a page of its own
   const names = await page.locator(".st-nav button").allTextContents();
-  expect(names.indexOf("Providers")).toBe(names.indexOf("Terminal") + 1);
+  // Settings › Code (item 167j) sits between Terminal and Providers under the hood
+  expect(names.indexOf("Code")).toBe(names.indexOf("Terminal") + 1);
+  expect(names.indexOf("Providers")).toBe(names.indexOf("Code") + 1);
   expect(names.indexOf("Computer")).toBe(names.indexOf("Providers") + 1);
   expect(names).not.toContain("Accounts");
   expect(names).not.toContain("Agents");

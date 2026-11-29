@@ -2,11 +2,13 @@
 // Also: the shells this computer offers for a Shell row (the + menu's Shell ▸ list, Settings › Terminal), asked once.
 import { useEffect, useState } from "react";
 import type { AskPick } from "../jobs/ask";
+import type { LaneSource } from "../code/laneBranch";
 import { getShellHost, type ShellInfo } from "../terminal/host";
 
 /** How the menu opens when something other than the + button asks for it. `chat` puts the focus on the first Chat with Kit
  *  row, and `folder` makes the folder chip start on that folder (the Lanes band's New lane: a lane of this project). */
 export interface NewMenuStart {
+  source?: LaneSource;
   chat?: boolean;
   folder?: string;
   /** The side-by-side view's Ask them again (item 102b): the menu opens on Ask several agents' panel with these rows. Nothing is sent. */

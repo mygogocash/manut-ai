@@ -20,6 +20,8 @@ export interface BoxPlace {
 }
 
 export interface Places {
+  /** The active lane, available even while its pane is hidden. */
+  laneFiles?: { dir: string; chatKey: string; open(path: string): void };
   box?: BoxPlace;
   /** the Lanes band's New lane, for the project open on the Code page */
   lane?: { newLane(): void };

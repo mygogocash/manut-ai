@@ -27,9 +27,12 @@ mod lane;
 mod lane_clean;
 mod lane_config;
 mod lane_diff;
+mod lane_files;
 mod lane_helper;
 mod lane_land;
 mod lane_remote;
+mod lane_scripts;
+mod lane_source;
 mod lock;
 mod machine;
 mod omp_asks;
@@ -551,6 +554,14 @@ async fn running_list(shell: State<'_, Shell>) -> Result<Vec<running::Row>, Stri
     tauri::async_runtime::spawn_blocking(move || running::list(&roots)).await.map_err(|e| e.to_string())?
 }
 
+/// The page sends no pid, port or folder. Every listener comes from a shell-owned session tree.
+#[tauri::command]
+async fn lane_ports(shell: State<'_, Shell>) -> Result<Vec<running::PortRow>, String> {
+    let home = user_home()?;
+    let roots = running::roots_of(&shell.sessions, &shell.chats, &shell.previews);
+    tauri::async_runtime::spawn_blocking(move || running::lane_ports(&home, &roots)).await.map_err(|e| e.to_string())?
+}
+
 /// An on-demand reading only. The shell chooses its own session roots; the page cannot supply a pid to inspect.
 #[tauri::command]
 async fn running_resources(shell: State<'_, Shell>, meter: State<'_, Arc<std::sync::Mutex<running::ResourceMeter>>>, reset: bool) -> Result<running::ResourceSnapshot, String> {
@@ -1033,6 +1044,13 @@ async fn lane_fork_worktree(source: String, names: Vec<String>) -> Result<lane::
     tauri::async_runtime::spawn_blocking(move || lane_helper::fork(&home, &source, &names)).await.map_err(|e| e.to_string())?
 }
 
+/// Local and remote branches already known to this project. This reads refs and never fetches.
+#[tauri::command]
+async fn lane_branches(cwd: String) -> Result<Vec<lane_source::Branch>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_source::branches(&home, std::path::Path::new(&cwd))).await.map_err(|e| e.to_string())?
+}
+
 /// A helper lane's own working folder (item 102f, lane_helper.rs; docs/several-agents.md R8): a snapshot of the lead lane's
 /// folder `lead` as it is now (its files staged or not and its new files git does not ignore, taken with an index file of the
 /// shell's own, so the lead's index, HEAD, branch, stash and files never change), kept under the app's own ref and checked out
@@ -1329,6 +1347,43 @@ async fn lane_remove(worktree: String, ask: lane::RemoveAsk) -> Result<lane::Rem
     tauri::async_runtime::spawn_blocking(move || lane::remove(&home, &worktree, &ask)).await.map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn lane_scripts_read(worktree: String) -> Result<lane_scripts::View, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::read(&home, &worktree)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_allow(worktree: String, kind: String, hash: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::allow(&home, &worktree, &kind, &hash)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_skip(worktree: String, hash: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::skip(&home, &worktree, &hash)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_execute(shell: State<'_, Shell>, worktree: String, kind: String, hash: String, on_event: Channel<String>) -> Result<lane_scripts::ResultOf, String> {
+    let home = user_home()?;
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || lane_scripts::execute(&home, &worktree, &kind, &hash, sessions, move |text| { let _ = on_event.send(text); })).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: String, env: Vec<(String, String)>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let home = user_home()?;
+    let previews = shell.previews.clone();
+    tauri::async_runtime::spawn_blocking(move || previews.start_scripts(&home, std::path::Path::new(&cwd), &hash, &env, move |out| {
+        let _ = on_event.send(match out {
+            preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
+            preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
+        });
+    })).await.map_err(|e| e.to_string())?
+}
+
 /// The main branch moving while Kit worked, for the Code page's lane (src/code/moved.ts): the folder's branch, the branch it
 /// started from, and the files each side changed since. Runs the person's own `git`, read-only (git_moved.rs); null when
 /// there is nothing to say. `show` are the paths whose two diffs are wanted.
@@ -1355,6 +1410,30 @@ async fn lane_diff(worktree: String, history: Option<bool>) -> Result<lane_diff:
 async fn lane_review(worktree: String) -> Result<lane_diff::LaneReview, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || lane_diff::review(&home, &worktree)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lane_files(worktree: String) -> Result<lane_files::Files, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::list(&home, &worktree)).await.map_err(|_| "unread")?
+}
+
+#[tauri::command]
+async fn lane_file(worktree: String, path: String) -> Result<lane_files::FileView, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::read(&home, &worktree, &path)).await.map_err(|_| "unread")?
+}
+
+#[tauri::command]
+async fn lane_find_files(worktree: String, query: String) -> Result<lane_files::Search, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::search(&home, &worktree, &query)).await.map_err(|_| "unread")?
+}
+
+#[tauri::command]
+async fn lane_file_editor(worktree: String, path: String, editor: String, row: Option<u32>) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane_files::open_editor(&home, &worktree, &path, &editor, row)).await.map_err(|_| "unread")?
 }
 
 /// How many commits the lane's branch is ahead of and behind its remote, for the line on its row (lane_remote.rs, item 146). Only
@@ -1977,6 +2056,8 @@ pub fn run() {
             tray::show_main(handle);
         }
         if let RunEvent::Exit = event {
+            // Real quits, including a window close set to quit, remove the proxy while its port is still held.
+            remote_door::shutdown();
             // this Mac's outpost stops, and its window closes
             outpost::shutdown(handle);
             if let Some(power) = handle.try_state::<power::Power>() {
@@ -2067,6 +2148,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         term_share_take,
         session_branch,
         lane_worktree,
+        lane_branches,
         lane_helper_worktree,
         lane_fork_worktree,
         lane_land,
@@ -2075,6 +2157,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_list,
         lane_projects,
         lane_remove,
+        lane_scripts_read,
+        lane_scripts_allow,
+        lane_scripts_skip,
+        lane_scripts_execute,
+        lane_scripts_preview_start,
         lane_root_check,
         workflows_read,
         workflows_folder,
@@ -2100,6 +2187,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         review_withdraw,
         session_main_moved,
         lane_diff,
+        lane_files,
+        lane_file,
+        lane_find_files,
+        lane_file_editor,
         lane_review,
         lane_remote,
         chat_close_all,
@@ -2122,6 +2213,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         conversation_state,
         codex_conversation,
         running_list,
+        lane_ports,
         running_resources,
         running_stop,
         preview_read,

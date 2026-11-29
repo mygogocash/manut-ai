@@ -46,3 +46,11 @@ describe("the lane pane on this Mac", () => {
     expect(paneView("lane:a")).toBe("preview");
   });
 });
+
+it("remembers Files for each lane and reveals it when picked from Quick open", () => {
+  togglePane();
+  setPaneView("lane:files", "files");
+  forgetPane();
+  expect(paneView("lane:files")).toBe("files");
+  expect(paneState().hidden).toBe(false);
+});

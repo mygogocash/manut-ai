@@ -19,6 +19,10 @@
 // was rewound says Reverted, and offers Bring it back while the shell still keeps the files from before the rewind (until the
 // next turn starts): its panel (BringBack.tsx) opens under the row, filled in by `below`.
 import { ForkLaneAction } from "../sessions/ForkLaneAction";
+import { LanePorts, lanePorts } from "../running/LanePorts";
+import { useLanePorts } from "../running/ports";
+import { portSource } from "../running/portSources";
+import type { LanePort } from "../running/portTypes";
 import { dragRef } from "../chat/box/threadContext";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { elapsed, hhmm } from "../app/time";
@@ -60,6 +64,7 @@ export type LaneBranchTag =
   | { name: string; kind: "folder" };
 
 export interface LaneRow {
+  ports?: LanePort[];
   /** The session's id. */
   id: string;
   /** Its row's key for the marks (sidebar/rows.ts `sessionRowKey`): its own folder, else the session's link id, so a lane's pin or
@@ -71,6 +76,7 @@ export interface LaneRow {
   folder?: string;
   /** The lane's worktree, the folder the app made for it (lane.rs): what Put up for review names to the shell (Review.tsx). */
   worktree?: string;
+  sparseError?: string;
   title: string;
   /** The agent's name, as the session's row names it. */
   agent: string;
@@ -163,6 +169,7 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     dir: own?.dir ?? null,
     folder: workDir(rec),
     ...(own?.worktree ? { worktree: own.worktree } : {}),
+    ...(own?.sparseError ? { sparseError: maskSecrets(own.sparseError) } : {}),
     title: pickTitle(rec, folderName(rec.cwd)).title,
     agent: i.agent,
     agentId: rec.agent,
@@ -247,11 +254,13 @@ export function laneRowsFrom({ ss, app, backs, chatKey }: LaneStores, keep: (rec
 }
 
 /** The lanes of the project at `root`: its coding sessions that run as a chat, newest first. */
-export function useLaneRows(root: string): LaneRow[] {
+export function useLaneRows(root: string, away = false): LaneRow[] {
   const stores = useLaneStores();
   const sessions = getSessions();
   const here = pathKey(root);
   const rows = laneRowsFrom(stores, (rec) => !!root && pathKey(rec.cwd) === here);
+  const marks = useRowMarks();
+  const ports = useLanePorts(away ? rows.length > 0 : laneOrder(rows, marks, Date.now()).length > 0);
   useChatPullsVersion();
   usePullsVersion();
   // each lane with a branch of its own gets the open pull request made from it, when the app has read one (tasks/pulls.ts)
@@ -264,7 +273,7 @@ export function useLaneRows(root: string): LaneRow[] {
     // and any chat that opened a pull request itself shows it the same way (item 100, code/chatPull.ts)
     const pull = (own ? pulls.open.get(own) : undefined) ?? asLanePull(chatPullOf(sessions.chatKey(r.id))) ?? undefined;
     const merged = own !== null && pulls.merged.has(own);
-    return pull || merged ? { ...r, ...(pull ? { pull } : {}), ...(merged ? { merged } : {}) } : r;
+    return { ...r, ports: lanePorts(ports, r.dir, portSource), ...(pull ? { pull } : {}), ...(merged ? { merged } : {}) };
   });
 }
 
@@ -502,6 +511,8 @@ function LaneItem({ row, now, onOpen, onPull, backOpen, onBack, below, place, ma
           )}
         </span>
       </button>
+      {row.sparseError && <p className="mut lline" data-testid="lane-sparse-fallback">{t("lane.sparseFallback", { error: row.sparseError })}</p>}
+      <LanePorts ports={row.ports} />
       {row.helper && (
         <p className="mut lline lane-helper-of" data-testid="lane-helper-of">
           {t("helpers.run.laneOf", { n: row.helper.n, lead: row.helper.leadTitle })}

@@ -1,3 +1,5 @@
+import { bindings } from "./people-fixtures";
+import { tenantDelete } from "../src/tenant-data";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
 import { sourceWorker as SELF } from "./source-worker";
 import { env } from "cloudflare:test";
@@ -469,10 +471,7 @@ describe("inbound Linear webhooks", () => {
     expect(await attention(tenant)).toHaveLength(1);
     expect(await routesFor(organization)).toHaveLength(1);
 
-    const wiped = await SELF.fetch(`https://test/v1/tenant/data?tenant=${encodeURIComponent(tenant)}`, {
-      method: "DELETE",
-      headers: await tenantSession(tenant, false),
-    });
+    const wiped = await tenantDelete(bindings, tenant);
     expect(wiped.status).toBe(200);
     expect(await attention(tenant)).toEqual([]);
     expect(await routesFor(organization)).toEqual([]);
