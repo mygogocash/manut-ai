@@ -184,6 +184,11 @@ mod mac {
     /// How long the sheet may stay open before it counts as closed.
     const WAIT: Duration = Duration::from_secs(120);
 
+    #[test]
+    fn the_authentication_class_loads_without_opening_a_sheet() {
+        assert!(AnyClass::get(c"LAContext").is_some());
+    }
+
     impl Presence for super::Os {
         fn confirm(&self, reason: &str) -> Result<(), Refusal> {
             // A test must never open a sheet over the person's work.

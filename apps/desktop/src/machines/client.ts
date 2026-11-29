@@ -76,6 +76,36 @@ let machines: Machines | null = null;
 let version = 0;
 const listeners = changes();
 let unsubscribe: (() => void) | null = null;
+let stopFollowing: (() => void) | null = null;
+
+/** New pairings inherit the window's state too, so hidden windows do not poll and offline windows do not reconnect. */
+function followWindow(client: Machines): () => void {
+  if (typeof document === "undefined" || typeof window === "undefined" || !window.addEventListener) return () => {};
+  const visible = () => document.visibilityState !== "hidden";
+  const online = () => navigator.onLine !== false;
+  const seen = new WeakSet();
+  const syncNew = () => {
+    for (const remote of [...client.entries.map((e) => e.remote), client.current]) {
+      if (!remote || seen.has(remote)) continue;
+      seen.add(remote);
+      remote.setVisible(visible());
+      if (!online()) remote.setOnline(false);
+    }
+  };
+  const onVisible = () => client.setVisible(visible());
+  const onOnline = () => client.setOnline(online());
+  const off = client.subscribe(syncNew);
+  document.addEventListener("visibilitychange", onVisible);
+  window.addEventListener("online", onOnline);
+  window.addEventListener("offline", onOnline);
+  syncNew();
+  return () => {
+    off();
+    document.removeEventListener("visibilitychange", onVisible);
+    window.removeEventListener("online", onOnline);
+    window.removeEventListener("offline", onOnline);
+  };
+}
 
 /** The app's `Machines`, built and started the first time it is asked for with an environment; null with none. */
 export function machinesClient(env: ClientEnv | Unavailable = clientEnv(), backend?: MacBackend): Machines | null {
@@ -83,6 +113,7 @@ export function machinesClient(env: ClientEnv | Unavailable = clientEnv(), backe
   if (typeof env === "string") return null;
   const made = new Machines(backend ?? desktopBackend(env, { nameOf: (id) => nameByCredential(id) }));
   machines = made;
+  stopFollowing = followWindow(made);
   unsubscribe = made.subscribe(() => {
     version += 1;
     listeners.emit();
@@ -113,6 +144,8 @@ export async function resumeMachines(env: ClientEnv | Unavailable = clientEnv())
 
 /** For tests: let go of the app's client. */
 export function resetMachinesForTests(): void {
+  stopFollowing?.();
+  stopFollowing = null;
   machines?.dispose();
   unsubscribe?.();
   unsubscribe = null;

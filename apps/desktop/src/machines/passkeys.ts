@@ -1,9 +1,8 @@
 // The desktop's passkey for the machines it reaches (item 108e, docs/multi-machine.md, part 12), as the shared client asks
 // for one (`Passkeys`, packages/machine-client/src/passkeys.ts).
 //
-// The browser page uses `navigator.credentials`. The desktop's page cannot: its own address is `tauri://localhost`, and
-// WebAuthn refuses a relying party that is not the page's host or one of its parent domains before any authenticator is
-// asked, so the machine's host (`dev.manut.xyz`) can never be this page's relying party. The shell is the authenticator
+// The browser page uses `navigator.credentials`. Support for passkeys in this desktop web view was not checked, so
+// this client uses the shell as its authenticator
 // instead (src-tauri/src/machine_passkey.rs): it makes a key for each machine and signs only after macOS's own sheet,
 // Touch ID or the login password, was answered for that one use, and it answers in WebAuthn's own shape, so the machine
 // checks this key with the verifier it has for any passkey and nothing on the machine changes.

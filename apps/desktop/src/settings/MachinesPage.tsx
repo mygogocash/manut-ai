@@ -7,12 +7,13 @@
 // dials out to the relay (or the machine's Tailscale door) only when the person pastes a code. `MachinesView` draws a given
 // state so a test can draw any of them; `MachinesPage` reads the app's client.
 import { useEffect, useId, useState } from "react";
-import type { DownWhy, Machines, MacView, PairFailure } from "@manut/machine-client";
+import type { DownWhy, Machines, MacRemote, MacView, PairFailure } from "@manut/machine-client";
 import "./remote.css";
 import "../machines/machines.css";
 import { type Key, t } from "../i18n";
 import { type MachineSummary, type Level, machineSummaries } from "../machines/view";
 import { clientEnv, machinesClient, useMachines } from "../machines/client";
+import { OperationFeedback } from "../machines/MachineChat";
 import { Row } from "./DevRow";
 
 /** Why the page shows no machines at all. */
@@ -249,6 +250,7 @@ function MachineRow({ machine, note, onForget, onRevoke }: { machine: MachineSum
           {note}
         </p>
       )}
+      {machine.operation && <OperationFeedback operation={machine.operation} />}
     </div>
   );
 }
@@ -311,6 +313,15 @@ function pairingOf(machines: Machines, open: boolean): { view: PairingView | nul
   return { view: null, remote };
 }
 
+/** Self-revoke can drop the channel before its answer arrives; only say Asked after the request could be sent. */
+export async function revokeMachine(remote: MacRemote, device: string): Promise<Key> {
+  const own = !device || device === remote.deviceId;
+  const view = remote.view;
+  if (!remote.may("revoke", {}, own) || view.phase !== "paired" || view.operation.busy || view.operation.confirm || view.forgetting) return "machines.revokeFailed";
+  const answer = await remote.revoke(own ? (remote.deviceId ?? "") : device);
+  return own ? "machines.revokeAsked" : answer?.t === "done" ? "machines.revoked" : "machines.revokeFailed";
+}
+
 export function MachinesPage() {
   const env = clientEnv();
   const machines = useMachines();
@@ -353,12 +364,7 @@ export function MachinesPage() {
       onRevoke={(id, device) => {
         const remote = entry(id);
         if (!remote) return;
-        const own = !device || device === remote.deviceId;
-        // The machine drops this connection as it removes the record, so its answer to this Mac's own removal may never
-        // arrive: say that it was asked, never that it confirmed (item 108d's decision). Another device's needs the answer.
-        void remote.revoke(own ? (remote.deviceId ?? "") : device).then((answer) =>
-          setNotes((n) => ({ ...n, [id]: own ? t("machines.revokeAsked") : answer?.t === "done" ? t("machines.revoked") : t("machines.revokeFailed") })),
-        );
+        void revokeMachine(remote, device).then((note) => setNotes((n) => ({ ...n, [id]: t(note) })));
       }}
     />
   );

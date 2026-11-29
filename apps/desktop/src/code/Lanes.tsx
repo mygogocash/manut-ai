@@ -648,7 +648,7 @@ function awayWord(mark: RowMark | undefined, now: number): string {
 
 
 export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, view = "list", onView, removed }: LanesProps) {
-  if (rows.length === 0 && !onNew) return null;
+  if (rows.length === 0 && !onNew) return machines ?? null;
   // pinned on top, in the order pinned, then the rest, then the settled ones, small and quiet. Snoozed and archived lanes are put
   // away: a line under the list counts them and opens them. A lane that asks something is never put away (rows.ts `placeOf`).
   const places = arrange(
@@ -738,7 +738,7 @@ export function LanesView({ rows, now, onOpen, onPull, onNew, newKey = null, bac
           )}
         </div>
       )}
-      {view !== "board" && machines}
+      {machines}
     </>
   );
 }

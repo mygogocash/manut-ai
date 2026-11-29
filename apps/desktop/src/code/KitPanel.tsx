@@ -258,6 +258,7 @@ export function LanesEmpty({ onNew, children }: { onNew: () => void; children?: 
           </button>
         </span>
       </div>
+      <MachineRows variant="band" />
       {children}
     </section>
   );

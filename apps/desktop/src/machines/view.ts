@@ -2,7 +2,7 @@
 // list of every machine's chats, as plain data, so a screen draws whatever it is given and a test can draw any state. The
 // rules about what may be offered stay the client's (`MacRemote.may`, which reads the grant the machine itself answered
 // with); nothing here decides what a connection may do.
-import { type ChatRow, type ChatState, type DownWhy, type MacRemote, type Machines, type MacView } from "@manut/machine-client";
+import { type ChatRow, type ChatState, type DownWhy, type MacRemote, type Machines, type MacView, type Operation } from "@manut/machine-client";
 
 /** The levels a connection holds, as the machine answers them (`status`'s grant). */
 export type Level = "watch" | "answer" | "work";
@@ -21,6 +21,7 @@ export interface MachineSummary {
   /** The machine says this connection may remove a device (Revoke), and it is connected now. */
   readonly canRevoke: boolean;
   readonly busy: boolean;
+  readonly operation?: Operation;
 }
 
 /** One chat on one machine, as a row marks it. */
@@ -52,6 +53,7 @@ export function summaryOf(id: string, remote: MacRemote): MachineSummary {
     needsYou: chats.filter((c) => c.state === "needs_you").length,
     canRevoke: remote.may("revoke"),
     busy: view.operation.busy || view.forgetting,
+    operation: view.operation,
   };
 }
 

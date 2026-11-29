@@ -13,7 +13,7 @@
 // It is a sheet over the main column, as the key sheet is, so the store's own views, back and forward stay as they were.
 // `MachineChatView` draws a given machine's client so a test can drive it; `MachineChatSheet` reads the open chat.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { ApprovalAsk, AskNote, AskState, AskView, MacRemote, MessageView, QuestionAsk } from "@manut/machine-client";
+import type { ApprovalAsk, AskNote, AskState, AskView, MacRemote, MessageView, Operation, QuestionAsk } from "@manut/machine-client";
 import "./machines.css";
 import { dayTime } from "../app/time";
 import { answerOf, EMPTY, type Pick } from "../chat/cards/answers";
@@ -275,7 +275,11 @@ function SendBox({ remote }: { remote: MacRemote }) {
 export function OperationNote({ remote }: { remote: MacRemote }) {
   const view = remote.view;
   if (view.phase !== "paired") return null;
-  const op = view.operation;
+  return <OperationFeedback operation={view.operation} />;
+}
+
+/** Settings and chat must both offer the same retry when the person closes macOS's sheet. */
+export function OperationFeedback({ operation: op }: { operation: Operation }) {
   return (
     <>
       {op.note && (
