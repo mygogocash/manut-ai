@@ -15,6 +15,11 @@ import { useNow } from "../elsewhere/useNow";
 import { AskLine, age } from "../sidebar/Needs";
 import { MenuIcon } from "../sidebar/menuIcons";
 import { SessionFace } from "../sessions/SessionFace";
+import { useSessions } from "../sessions/sessions";
+import { agentDef, isTerminalRec, termFallbackName, type AgentInfo, type SessionRec } from "../sessions/agents";
+import { pickTitle } from "../sessions/titles";
+import { terminalMark } from "../sessions/terminalState";
+import { TermRowMark } from "../sessions/TermRowMark";
 import { Avatar } from "../ui";
 import { askLines } from "./home";
 import { whenText } from "./job";
@@ -24,9 +29,11 @@ import "./needs.css";
 /** One ask as its row shows it. */
 export interface NeedRow {
   key: string;
+  /** Milliseconds for ordering terminal observations together with chat asks. */
+  at?: number;
   /** who asks: the member's name, or a terminal session's folder and agent */
   who: string;
-  kind: "approval" | "clarify";
+  kind: "approval" | "clarify" | "terminal";
   /** the ask in one line, `code` in backticks */
   text: string;
   /** how long it has waited ("now", "3m") */
@@ -59,6 +66,7 @@ export function needRows(s: AppState & Actions, nowMs: number): NeedRow[] {
     const role = isSessionChat(a.bot) ? "" : (s.bots.find((b) => b.name === chatTarget(a.bot).bot)?.description ?? "");
     return {
       key: `${a.bot}:${a.item.id}`,
+      at: a.ts * 1000,
       who: askFrom(s, a.bot),
       kind: a.item.kind,
       text: askText(a.item),
@@ -73,6 +81,18 @@ export function needRows(s: AppState & Actions, nowMs: number): NeedRow[] {
       asked: whenText(a.ts, nowMs),
     };
   });
+}
+
+/** A terminal wait opens the terminal only. Its permission prompt stays the CLI's own decision. */
+export function terminalNeedRows(list: readonly SessionRec[], agents: AgentInfo[] | null, nowMs: number, open: (id: string) => void): NeedRow[] {
+  return list.filter((r) => isTerminalRec(agents, r) && terminalMark(r)?.status === "needs_you")
+    .sort((a, b) => b.terminalState!.at - a.terminalState!.at)
+    .map((r) => ({
+      key: `terminal:${r.id}`, at: r.terminalState!.at, who: pickTitle(r, termFallbackName(r, agents)).title,
+      kind: "terminal", text: t("needs.terminal", { agent: agentDef(r.agent).label }),
+      age: age(r.terminalState!.at / 1000, nowMs), asked: whenText(r.terminalState!.at / 1000, nowMs),
+      face: <TermRowMark agent={r.agent} size={32} />, open: () => open(r.id),
+    }));
 }
 
 /** The one time a card shows: when it was asked ("Waiting since 09:14"), or how long ago when that is not known. */
@@ -94,7 +114,7 @@ export function NeedsView({ rows }: { rows: NeedRow[] }) {
                     <span className="need-h">
                       {r.face}
                       <span className="need-who">{[r.who, r.shop, r.role, waited(r)].filter(Boolean).join(" · ")}</span>
-                      <span className="tag warn">{r.kind === "approval" ? t("needs.approve") : t("needs.question")}</span>
+                      <span className="tag warn">{r.kind === "terminal" ? t("ss.needsYou") : r.kind === "approval" ? t("needs.approve") : t("needs.question")}</span>
                     </span>
                     <span className="l1" id={`needs-ask-${i}`}>
                       <AskLine text={r.title ?? r.text} />
@@ -120,7 +140,9 @@ export function NeedsView({ rows }: { rows: NeedRow[] }) {
 
 export function NeedsPage() {
   const s = useStore();
+  const ss = useSessions();
   // The ages move on while asks wait.
-  const now = useNow(selectAsks(s).length > 0, 5_000);
-  return <NeedsView rows={needRows(s, now)} />;
+  const now = useNow(selectAsks(s).length > 0 || ss.list.some((r) => terminalMark(r)?.status === "needs_you"), 5_000);
+  const rows = [...terminalNeedRows(ss.list, ss.agents, now, (id) => s.openSession(id)), ...needRows(s, now)].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  return <NeedsView rows={rows} />;
 }

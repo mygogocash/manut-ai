@@ -411,6 +411,10 @@ export class TauriHost implements SessionHost, BuddyHost {
     const { invoke } = await this.core();
     return invoke<string | null>("codex_conversation", { id });
   }
+  async terminalState(id: number) {
+    const { invoke } = await this.core();
+    return invoke<import("./terminalState").TerminalState | null>("terminal_state", { id });
+  }
   async badge(count: number) {
     const { invoke } = await this.core();
     await invoke("asks_badge", { count });

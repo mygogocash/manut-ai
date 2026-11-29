@@ -12,6 +12,7 @@ mod appimage;
 mod ask_tool;
 mod buddy_chat;
 mod claude_usage;
+mod terminal_status;
 mod credits;
 mod computer;
 mod custom_agents;
@@ -795,6 +796,12 @@ async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let sessions = shell.sessions.clone();
     tauri::async_runtime::spawn_blocking(move || sessions.close_all()).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn terminal_state(shell: State<'_, Shell>, id: u32) -> Result<Option<terminal_status::Record>, String> {
+    let home = user_home()?;
+    Ok(shell.sessions.terminal_state(id, &home))
 }
 
 /// Start allow-listed agent `agent` in folder `cwd` as a chat: its structured mode (the fixed arguments in
@@ -1997,6 +2004,11 @@ pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     Some(claude_usage::relay_main(args))
 }
 
+/// Observations from a terminal's lifecycle hooks can never answer its permission prompts.
+pub fn terminal_status_relay(args: &[std::ffi::OsString]) -> Option<i32> {
+    terminal_status::relay(args)
+}
+
 pub fn run() {
     let machine = run_as_machine::Machine::new(user_home().ok().map(|home| run_as_machine::file(&home)), Box::new(run_as_machine::Os));
     // There is no reliable launch reason at this early point without legacy process inspection. The consent sheet
@@ -2231,6 +2243,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         session_resize,
         session_close,
         session_close_all,
+        terminal_state,
         chat_start,
         chat_input,
         chat_close,

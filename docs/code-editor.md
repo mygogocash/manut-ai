@@ -3271,6 +3271,37 @@ that same Cargo command with the filter
 `a refused script created a process`; restore the check and rerun the module tests. The recording factory does not
 execute the command text, even while the check is deliberately absent.
 
+## A terminal waiting for you (item 152)
+
+An app-started Claude Code terminal on macOS or Linux outside an AppImage gets observation hooks in its one-run
+`--settings` JSON (`claude_usage.rs`, `terminal_session_settings`). The person's settings files are never changed;
+Claude Code merges the hooks with their own. Their status line still runs through the existing usage relay, unchanged.
+Without a personal status line, the override contains hooks only and reserves no extra status row.
+
+- `UserPromptSubmit` and `PreToolUse` report Working. `PermissionRequest` reports Needs you immediately;
+  `Notification` matches only `permission_prompt|idle_prompt`. `Stop` reports done. These names and payloads come from
+  [Claude Code's hooks reference](https://code.claude.com/docs/en/hooks), checked with installed Claude Code 2.1.332.
+- Every command runs `manut --terminal-status-relay <run-key> <fixed-state>`, handled before app startup. This is a
+  separate mode from the status-line relay: it runs no command, accepts at most 64 KiB (reads one extra byte to detect
+  overflow), never echoes its input, emits no stdout or stderr, and exits 0 on every recognized invocation. Malformed and oversized inputs are ignored. A subagent's ask is shown too; its working or completion cannot clear the main terminal's wait.
+  Only state and time are recorded, atomically under `.manut/terminal-status`, using a new key for each PTY run.
+- The row and open terminal header reuse a lane's one dot: Working blue and moving, Needs you amber and still, done
+  grey. A finished turn not opened yet uses the sessions store's own unread mark, title weight 600 and the lane's
+  finished-time line. Looking clears that finish mark; a new turn puts it behind. A permission wait stays until a
+  later hook changes state, even if the terminal is opened. No terminal completion claims tests passed.
+- Needs you lists a waiting terminal, and its menu count includes it. Look first opens that terminal. It sends no
+  input, chooses no permission, and settles no approval. Answer in the CLI's own prompt. Kit's terminal dial (item 30)
+  is unchanged. A restart or exit clears page state; a new run never reads an older run's file.
+
+Codex is unchanged. Its installed 0.169.0 config schema and hooks guide document prompt, tool, permission and stop
+hooks, but no equivalent idle notification. There is no invented `Notification` hook, trust bypass or change to its
+configuration. Windows and AppImage terminals retain the existing relay restriction.
+
+`terminal_status_relay.rs` runs the actual binary with stand-in payloads and a temporary home, checking empty stdout,
+empty stderr and exit 0, including malformed and oversized inputs. Rust tests cover fixed settings and separate PTY
+runs; desktop tests cover the shared mark and Needs you's open-only action. `e2e/terminal-needs-you.spec.ts` covers the
+visible states and PTY writes with the mock host. It is run by CI, not by the item helper.
+
 ## Terminal fixes from Paradev (item 148)
 
 Three fixes lifted from Paradev's terminal (`docs/paradev-parity.md`, "Terminals"; the files are in `CREDITS.md`), each with its

@@ -169,6 +169,7 @@ describe("a terminal view of theirs never reaches the host", () => {
       accountOf: () => undefined,
       nameOf: () => "",
       flag: () => false,
+      seen: () => {},
       notifyState: () => null,
       tellEnd: () => {},
       setSessionFg: () => {},

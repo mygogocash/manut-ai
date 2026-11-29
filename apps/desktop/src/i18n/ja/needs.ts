@@ -12,4 +12,5 @@ export const needs: Record<keyof typeof en, string> = {
   "needs.emptyText": "チームが送信、支払い、公開をしようとするときは、まずここで確認します。",
   // Needs you says since when an ask waits; History's chips and kinds
   "needs.since": "{when}から待機中",
+  "needs.terminal": "{agent} is waiting for you in its terminal. Open it to read and answer there.",
 };

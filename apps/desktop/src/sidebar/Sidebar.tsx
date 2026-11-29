@@ -24,6 +24,8 @@ import type { ShopRow } from "../lib/protocol";
 import { helpedShop, leftWords } from "../lib/shops";
 import { can } from "../runtime";
 import { selectAsks, selectSidebarBots, shopName, useStore, viewedShopName, type ShopsState } from "../state/store";
+import { useSessions } from "../sessions/sessions";
+import { terminalMark } from "../sessions/terminalState";
 import { AccountsWatcher } from "../settings/accounts/useAccounts";
 import { isDesktop } from "../settings/accounts/native";
 import { accountLabel, EMPTY_SHOP } from "../onboarding/shop";
@@ -302,6 +304,7 @@ export function shopNotice(shops: Pick<ShopsState, "left" | "dismissed">, dismis
 export function Sidebar() {
   const side = useSide();
   const s = useStore();
+  const sessions = useSessions();
   const members = selectSidebarBots(s).map((b) => b.name);
   const untitled = t("thread.untitled");
   const marks = useRowMarks();
@@ -329,7 +332,7 @@ export function Sidebar() {
     <RowsWatcher />
     <SideMenu
       current={current}
-      needs={selectAsks(s).length}
+      needs={selectAsks(s).length + sessions.list.filter((r) => terminalMark(r)?.status === "needs_you").length}
       recent={recent}
       working={parts.working.map(item(undefined))}
       settings={s.ui.view === "settings"}
