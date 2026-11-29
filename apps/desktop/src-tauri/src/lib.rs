@@ -17,6 +17,7 @@ mod credits;
 mod computer;
 mod custom_agents;
 mod disk;
+mod design_mode;
 mod dsh_chat;
 mod fg;
 mod folder_open;
@@ -2104,6 +2105,8 @@ pub fn run() {
             commands(invoke)
         })
         .setup(move |app| {
+            // Build the configured main window once, with only the credential-free picker added to all frames.
+            design_mode::main_window(app)?;
             app.manage(outpost::Outposts::new(app.handle().clone()));
             app.manage(Arc::new(tasks::Tasks::default()));
             app.manage(Arc::new(gh_me::Me::default()));
