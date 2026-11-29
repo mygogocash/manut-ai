@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { inferStack, stackVerdict, stackWords, fillRestack, checkedStackRequest, type StackSnapshot, type StackAsk } from "./pullStack";
+import { inferStack, stackVerdict, stackWords, fillRestack, checkedStackRequest, type StackSnapshot, type StackAsk, type StackDone, type StackHost } from "./pullStack";
 import { StackChip } from "./StackChip";
 import { StackAskWords } from "./PullStackPanel";
 import { answerStackAsk, openReviewAsk, resetReviewAsks, reviewAskRecord, withdrawStackAsk } from "../code/reviewAsk";
@@ -73,6 +73,21 @@ it("opens one exact approval-core public ask; concurrent presses and shell repla
   expect(results.filter((r) => r.ok)).toHaveLength(1);
   expect(g.__manutTaskCalls.filter((c) => c.op === "pullStackWrite")).toHaveLength(1);
   await expect(host.pullStackSettle((await reviewAskRecord(a.id))!)).rejects.toThrow("already_decided");
+});
+it("the page sends one settled record per ask, even to a shell that would not refuse a replay", async () => {
+  // approval-core's store is the page's own settle-once: the host here refuses nothing, so only the store stands in the way
+  const settle = vi.fn(async (): Promise<StackDone> => ({ outcome: "done", completed: [1, 2, 3], stopped: null, error: "" }));
+  const host: StackHost = { pullStackSettle: settle, pullStackWithdraw: vi.fn(async () => undefined) };
+  const mock = make().host; const a = await mock.pullStackAsk(request); await openReviewAsk(a);
+  const results = await Promise.all([answerStackAsk(host, a.id, true), answerStackAsk(host, a.id, true), answerStackAsk(host, a.id, false)]);
+  expect(results.filter((r) => r.ok)).toHaveLength(1);
+  expect(settle).toHaveBeenCalledTimes(1);
+  expect(await answerStackAsk(host, a.id, true)).toMatchObject({ ok: false });
+  expect(settle).toHaveBeenCalledTimes(1);
+  // a withdrawn ask is answered by no one and reaches the shell not at all
+  const b = await mock.pullStackAsk(request); await openReviewAsk(b); await withdrawStackAsk(host, b.id);
+  expect(await answerStackAsk(host, b.id, true)).toMatchObject({ ok: false });
+  expect(settle).toHaveBeenCalledTimes(1);
 });
 it("decline, withdrawal, changed words and a changed upper head authorize zero writes", async () => {
   for (const kind of ["no", "withdraw", "changed", "head"]) {

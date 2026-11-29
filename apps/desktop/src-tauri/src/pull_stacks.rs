@@ -296,7 +296,10 @@ esac
         let a=l.ask(request()).unwrap(); assert!(a.layers[0].queue); assert_eq!(a.layers[0].method,"squash");
         let done=l.settle(approval(&a)).unwrap(); assert_eq!(done.outcome,"queued"); assert_eq!(done.completed,vec![1]); assert_eq!(writes(&d),vec![1]);
         let mut expected=graph(QUEUE,"o/r"); field(&mut expected,"id","PR_1"); field(&mut expected,"head",&format!("{:040x}",1));
-        assert_eq!(write_calls(&d),vec![expected]); fs::remove_dir_all(d).unwrap();
+        let sent=write_calls(&d); assert_eq!(sent,vec![expected]);
+        // the expected argv is built from the same constant, so the document itself is checked for the pin too
+        assert!(sent[0][7].contains("expectedHeadOid:$head"), "the enqueue itself must pin the head");
+        assert!(sent[0].contains(&format!("head={:040x}",1)), "the enqueue sends the approved head"); fs::remove_dir_all(d).unwrap();
     }
     #[test]
     fn item159_exact_plan_decline_withdraw_expiry_and_concurrency() {

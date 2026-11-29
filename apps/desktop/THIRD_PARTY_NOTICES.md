@@ -274,6 +274,11 @@ Item 155 lifts `packages/port-scanner/src/static-ports.ts` and the hint patterns
 `src/running/staticPorts.ts`, `portHints.ts` and `portHints.test.ts`, under the same MIT licence below. Manut AI adds bounded,
 masked label reads and uses its existing libproc and /proc readers instead of Paradev's lsof scanner.
 
+Item 159 lifts `packages/shared/src/pull-request-stack/pull-request-stack.ts` and `pull-request-stack.test.ts`, at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, whole into `src/tasks/stack/pull-request-stack.ts` and `pull-request-stack.test.ts`
+(the test's import changed from `bun:test` to vitest), each keeping Paradev's notice at its top, under the same MIT licence
+below.
+
 ### Paradev (paradevai/paradev)
 
 Item 167c lifts `commandPalette/core/rankCommands.ts` and its tests at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`

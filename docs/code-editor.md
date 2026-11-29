@@ -2242,6 +2242,50 @@ unreadable answer, inspect GitHub before making a fresh ask. The selected detail
 list row, so Reopen remains available until it is dismissed. The list still shows open requests only. GitHub ultimately
 decides a host-side change racing the final preflight read. Kit's repair buttons remain draft-only and unsent.
 
+**Stacked requests (item 159)** (`tasks/pullStack.ts`, `tasks/PullStackPanel.tsx`, `tasks/StackChip.tsx`,
+`src-tauri/src/pull_stacks.rs`). A GitHub request whose base is another open request's head branch belongs to a stack.
+Paradev's inference is lifted whole with its tests (`tasks/stack/pull-request-stack.ts`, `CREDITS.md`) and walks one
+complete snapshot of the repository's open requests, which the shell reads with one fixed GraphQL query (at most 100 open
+requests, forks left out, nothing from the page). A stack of two or more shows a chip, **Stack 3 · All green**, on the
+request's row in Tasks › Pull requests, on its lane's row and header, and above the review in the request's detail. The chip
+carries one verdict, the first that holds: **A check failing** (a status that is not passing), **Behind its base** (behind
+it, or in conflict with it), **A review waiting** (a review or changes asked, a draft, or no clean answer from GitHub yet),
+else **All green**. An answer that is missing or pending never reads all green.
+
+**Restack** fills the lane's box on that request with a message to its agent naming every request, its head branch and its
+base, masked, unsent and after the person's own words (the branch names are marked untrusted, as item 151's repair prompts
+mark theirs). The person reads and sends it, and the message tells the agent to ask before any rebase or push. The app
+rebases and pushes nothing. A request with no lane offers Start lane first.
+
+**Merge stack** opens one approval-core ask (item 75's store, its owner-only `public_post` yes/no choices) that names every
+request in merge order, bottom first: its branch, where it lands, its head commit and its merge method. The person picks one
+of the methods the repository allows, for the whole stack. A request whose base branch uses a merge queue says it will be
+added to that queue with the queue's own method, and that the requests above it are left untouched. Only the settled record
+reaches `pull_stack_settle`. `pull_stacks::Ledger` compares it with the whole immutable ask it kept (repository, every
+layer, the options' effects, revision, owner and decision) and claims it once under a lock, before any write.
+
+The shell then reads the open requests again, checks every approved head, base and state, and that the stack is still one
+straight line, before the first write, and runs one fixed GraphQL mutation per request through `gh api graphql --hostname github.com`: `mergePullRequest`, or
+`enqueuePullRequest` for a queue, each with `expectedHeadOid` set to the commit the ask named, so GitHub itself refuses a
+moved head. The repository goes through Tasks' `check_repo`, request numbers are typed positive integers of at most nine
+digits (as item 147 checks them), node ids and commits are checked for shape, and each call has a 20-second deadline, closed
+stdin and no prompt. Before every write after the first the request is read again: a changed head, branch, draft state,
+fork flag, queue flag or method stops the run there, with the earlier merges left merged.
+
+A request above the first merges onto the first one's base, the trunk, once GitHub has moved it there, which GitHub does when
+the branch below is deleted after its merge (the repository's "Automatically delete head branches"). While a request still
+sits on the branch that merged, the shell reads it again up to eight times, two seconds apart, and then stops with "not moved"
+rather than merge it onto a branch that has already merged, where it would never reach the trunk. A base nobody approved stops
+the run at once. The app never moves a base itself. The first failure ends the run and says which request and why. A queued
+request also ends it: the person reads the stack again once the queue has merged it.
+
+Cancel, closing the pane (which withdraws a waiting ask), a changed word, a second press, a replay, an ask older than 15
+minutes and two presses at once merge nothing further. A claimed ask is never claimed again, even after a failure or an
+answer the shell could not read, so after one of those the person reads GitHub and makes a new ask. No stack is offered
+when the shell cannot read it whole (more than 100 open requests, an answer past 4 MiB), when it splits (two requests on
+one base), when a request is a draft, a fork's or already closed, or when it has fewer than two or more than 25 requests.
+`apps/desktop/scripts/check-pull-stacks-mutations.py` proves the head match and the settle-once guards by mutation.
+
 **Start lane on this request (item 147)** opens the Code page, where the + menu lives (newMenu.ts keeps the press until that
 page has mounted), at that menu's agent choice, and then an unsent chat draft in the row's project, including a fork's request. Its first message fetches the head through the lane runner, from the exact remote address Tasks
 selected (including the host), for at most `FETCH_LIMIT` (10 seconds), with terminal, askpass and credential-manager prompts

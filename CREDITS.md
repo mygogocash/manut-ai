@@ -246,3 +246,12 @@ cap and 800-character field cap; `pullReview.test.ts` ports the applicable repai
 unsent-draft checks. `ReviewTabContent.tsx` and `CommentsSection.tsx` at that revision were read for open/resolved review
 behaviour, implemented anew in `PullReviewPane.tsx`. MIT, Copyright (c) 2025-2026 Superset Inc.; the Paradev licence notice
 in `apps/desktop/THIRD_PARTY_NOTICES.md` applies to this adaptation too.
+
+Item 159 (stacked pull requests) lifts Paradev's `packages/shared/src/pull-request-stack/pull-request-stack.ts` and
+`pull-request-stack.test.ts` at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`, read through `gh api`, whole into
+`apps/desktop/src/tasks/stack/pull-request-stack.ts` and `pull-request-stack.test.ts`. The implementation is Paradev's byte for
+byte after a three-line notice; the test changes only its import, from `bun:test` to vitest. `apps/desktop/src/tasks/pullStack.ts`
+uses its chain walk and layer mapping over a snapshot the shell reads; its GitHub-native stack reader, merged-layer walk,
+`stackMergeTargets` and stack maker are carried unchanged and unused. The verdict, Restack, the Merge stack ask and its
+shell ledger (`src-tauri/src/pull_stacks.rs`) are this app's own. MIT, Copyright (c) 2025-2026 Superset Inc.; the Paradev
+licence notice in `apps/desktop/THIRD_PARTY_NOTICES.md` applies to this lift too.
