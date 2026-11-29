@@ -955,13 +955,13 @@ mod tests {
             let (home, worktree, hash) = (home.clone(), made.worktree.clone(), list.hash.clone());
             std::thread::spawn(move || execute(&home, &worktree, "setup", &hash, Sessions::new(), |_| {}))
         };
-        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let until = std::time::Instant::now() + Duration::from_secs(20);
         while !busy(&made.worktree) && std::time::Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(busy(&made.worktree));
         // Answered at once, not when the list ends: the removal took no lock to wait on, and the list is still waiting for its
-        // latch. The removals run on a thread of their own and the latch is let go after two seconds either way, so a removal
+        // latch. The removals run on a thread of their own and the latch is let go after twenty seconds either way, so a removal
         // that did wait fails this test instead of hanging it.
         let (said, heard) = std::sync::mpsc::channel();
         {
@@ -972,7 +972,10 @@ mod tests {
                 let _ = said.send((removed, released));
             });
         }
-        let got = heard.recv_timeout(Duration::from_secs(2));
+        // Twenty seconds, not two: the latch is let go only after this wait, so a removal that waited behind the list can
+        // never answer within it however long it is, while a removal that is merely slow on a loaded runner (CI, 29 Nov,
+        // run 46260984084) still passes. A passing run answers in milliseconds and spends none of it.
+        let got = heard.recv_timeout(Duration::from_secs(20));
         fs::write(&latch, "").unwrap();
         let running = || Some("lane_scripts_running".to_string());
         assert_eq!(got.ok(), Some((running(), running())));
