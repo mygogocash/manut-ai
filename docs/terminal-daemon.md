@@ -1,0 +1,591 @@
+# Terminals and lanes that live through a quit and an update (item 153)
+
+The design for plan item 153 (`docs/plan.md`; `docs/paradev-parity.md`, "Terminals"), drafted on 29 Nov 2026 for the lead
+to decide. Nothing in it is built. The phases at the end are written as plan rows, 153a to 153j, proposed. The calls
+drafted here are in `docs/decisions/153-terminal-daemon.md`; the questions only the owner can answer are at the end, each
+with a recommendation. Every claim about macOS or Tauri that could not be checked is marked **to verify**, and "What was
+checked, and what was not" lists both kinds.
+
+## The promise this design keeps
+
+Every ask still settles once, in the app, through `packages/approval-core`, by a person's press. The helper process this
+design adds has no adapter, no dial, no approval and no key to answer one with. While the app is closed nothing is
+allowed, approved or answered, and an agent that was waiting on an ask stays waiting. Nothing listens on a network. A
+helper that is stale, foreign or newer than the app is refused, never obeyed and never killed.
+
+## In short
+
+- **A daemon of the app's own.** The same signed program run as `manut --terminal-daemon`, the fifth mode `main.rs`
+  handles before the app starts. No second binary, no new runtime, nothing new to sign. It owns the pseudo-terminals of
+  kept terminals and the pipes of kept lanes' agents, and nothing else.
+- **A dumb hub.** It copies bytes, keeps a bounded replay of what a session printed, and tracks a terminal's modes. It
+  reads no agent message. The adapters, the dial and every card stay in the app, so a daemon that outlives an update
+  never interprets anything with old code.
+- **One door.** A Unix socket in a private folder, 0600 from its creation. A connection must be this user's, and must
+  prove it holds a key only the app reads from the keychain, before any other frame is read.
+- **Hand-back.** On the next launch the app lists what the daemon holds, attaches each session, and gets its replay and
+  its modes. A terminal is redrawn into a fresh xterm; a lane's agent output is read again through a fresh adapter that
+  writes nothing, so a waiting ask is rebuilt as one card.
+- **Update.** The new app starts a successor daemon, which takes the sessions from the old one over the authenticated
+  socket, the pseudo-terminals as file descriptors with `SCM_RIGHTS`, and nothing is written to disk. The old daemon
+  keeps its sessions until the successor says it has them.
+- **Off until it has been seen working.** A switch, off by default, until a real hand-over across two builds has been
+  checked on the owner's Mac (153j).
+
+## What the person gets
+
+### In a developer's words
+
+"I quit Manut AI, or it updates itself in the night, and when I open it again my terminals are where I left them with
+their screens, the dev server I started is still serving, and the agent working on my lane carried on. If it asked me
+something while the app was closed, it is waiting with the question on a card."
+
+### What changes on screen
+
+- **Quit.** Command+Q and Quit Manut AI in the menu bar ask once when something is running: "2 terminals and 1 agent are
+  still running. Keep them running, or stop them and quit?", with the line "Asks still wait for you: nothing is allowed
+  while Manut AI is closed." Settings, Terminal makes the answer Keep or Stop for good. An update never asks and never
+  stops anything.
+- **Coming back.** A kept terminal shows its screen and a quiet line, "Kept running while Manut AI was closed (2 h 10
+  min)". A lane that asked something while the app was closed is in Needs you with the age of its question. A terminal or
+  agent that ended meanwhile stays on its row as ended, with its last screen and how it ended (the exit code, or "ended
+  while Manut AI was closed" when the code is unknown), until the person closes it.
+- **Settings, Terminal** gains the switch, the helper's state (its version, whether it is healthy, how many sessions it
+  keeps) and Stop everything, which asks first with a card that names the count.
+- **When no helper can run** (the switch is off, it could not start, it was refused, or this is the App Store edition,
+  Linux or Windows) everything works as it does today, and Settings says terminals end when the app quits.
+
+### What it does not do
+
+- Survive a restart of the Mac, a logout, or the person's own `kill` of the helper. A sleeping Mac pauses everything, as
+  always; the helper keeps nothing awake (question 5).
+- Allow, approve or answer anything while the app is closed, or tell the person that something waits: nothing notifies
+  while the app is closed, so the quit card says it.
+- Keep a terminal a paired phone opened (item 108's part 6 closes those whenever their connection drops), a lane script,
+  GitHub's sign-in terminal, Buddy's chat or a title run. A lane's preview is not kept in the first version (question 4).
+- Listen on a network address, or let any program but this app's own reach a session through it.
+
+## The risks to settle first
+
+These decide whether the design stands. None can be checked from a shell: risks 1, 2 and 4 are for a spike (153a), and
+3 and 5 only on the owner's Mac (153j).
+
+1. A process the app starts in its own session survives the app's quit and the updater's relaunch when the app was opened
+   by LaunchServices (**to verify**: launchd can end the leftover processes of a job, and what it does for an app opened
+   by LaunchServices is not checked). If it does not, the daemon is a LaunchAgent started with `SMAppService.agent`
+   (macOS 13; **to verify**) and 153d is redrawn.
+2. A daemon whose bundle was swapped by the updater, its old files deleted, keeps running and starts programs normally,
+   and what `proc_pidpath` says of it then (**to verify**).
+3. Whether macOS's privacy prompts (Documents, Desktop, Downloads) for a program a terminal in the daemon runs name Manut
+   AI and honour a grant already given to it (**to verify**).
+4. Whether the keychain item the app makes is read without a prompt by the next build, and by no other program
+   (**to verify**, ad hoc and Developer ID).
+5. Whether the daemon's terminals reach `com.apple.trustd` (the trustd lesson below).
+
+## What is there today (read on 29 Nov 2026)
+
+- **Terminals live in the app's process.** `src-tauri/src/sessions.rs` holds each program on a pseudo-terminal made by
+  `portable-pty` 0.9.0 (`Sessions`, `Live`): a reader, a writer and a waiter thread each, output merged into messages of up
+  to 64 KiB every 4 ms and held back while the page is 2 MiB behind (`FLOW_HIGH`, `FLOW_LOW`), stopped by a hang-up to the
+  process group and a kill after a grace period (`stop`). They start through `session_start` (an agent in a terminal),
+  `shell_start` (a Shell terminal, the bottom panel's too), `start_gh_login`, and `lane_scripts::execute` through
+  `Sessions::spawn`.
+- **A lane's agent lives there too.** `agent_chat/live.rs` (`ChatSessions`) runs the agent on three pipes in its own
+  process group (`process_group(0)`), and one adapter per agent, in the app (`claude.rs`, `codex.rs`, `pi.rs`,
+  `acp_chat.rs`; DeepSeek Harness runs one process a message), turns the agent's lines into the events the page draws and
+  the person's answers into the agent's lines. The adapter's state (a turn running, requests waiting, messages queued) is in
+  the app's memory. Kit's dial, which decides an ask first, is the page's.
+- **Everything ends with the app.** `RunEvent::Exit` in `lib.rs` runs `close_all` for terminals, chats, Buddy's chats and
+  previews. The updater's `relaunch()` goes the same way: `tauri-plugin-process` 2.4.0's `restart` command calls
+  `request_restart`, which fires `ExitRequested` and then `Exit`, and on macOS Tauri 2.12.7 then starts the new app with
+  `/usr/bin/open -n -g` (`process.rs`, read). And `main.tsx` calls `getSessions().reset()` on every page load, which is
+  `session_close_all`, `chat_close_all` and `preview_close_all`: a reloaded window ends everything, "so a reloaded window
+  leaves nothing running unseen".
+- **What survives today.** Closing the window only hides it while Settings, General says so (`tray.rs`). After a restart
+  `resume.ts`'s snapshot brings the sessions list back, a Claude Code or Codex lane continues its conversation with
+  `--resume`, and each terminal's text returns dimmed (`term_history.rs`). A turn in flight, a dev server, a shell's state
+  and a program's screen are lost.
+- **The update.** `tauri-plugin-updater` 2.14.1 installs on macOS by swapping the bundle's directory with
+  `renamex_np(RENAME_SWAP)` (two renames where the file system cannot), while the old app still runs; the old bundle goes
+  to a temporary folder deleted when the install returns (`updater.rs`, read). `ExitRequested` can be stopped with
+  `prevent_exit`, except for a restart (`app.rs`, read).
+- **What this design stands on.** `main.rs` already runs this one binary in four other modes before the app starts
+  (`--terminal-status-relay`, `--statusline-relay`, `--computer-mcp`, `--threads-mcp`). `computer/hub.rs` and
+  `threads_mcp/door.rs` already run a Unix socket in a private folder with the peer read from the kernel (`private_dir`,
+  `LOCAL_PEERPID`, `LOCAL_PEERTOKEN`, `proc_pidpath_audittoken`). `running.rs` names a process by its pid and start time
+  (`process_start`). `remote_keys.rs` and `api_link.rs` keep secrets in the login keychain with `security-framework` 3.7.0.
+  `power.rs` lets go of its assertion on quit.
+- **Item 108.** Part 1's machine is this same app started hidden at login (108a, merged). Part 9 updates a machine only
+  "when no turn runs and no ask waits", and "after the restart nothing resumes by itself".
+
+## What was read elsewhere: Paradev's `pty-daemon`
+
+Read through `gh api`, never cloned, installed, built or run: `paradevai/paradev` at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` (main, 28 Nov 2026, 21:07 UTC; the commit items 151 and 155 read). Item 138's
+study read `2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20`; GitHub's comparison of the two (25 commits) lists no file whose path
+holds `pty-daemon` or `daemon`. MIT, Copyright (c) 2025-2026 Superset Inc. Node and `node-pty`, version 0.3.8 of
+`@superset/pty-daemon`.
+
+**Files read.** In `packages/pty-daemon/`: `package.json`, `build.ts`, `src/index.ts`, `src/main.ts`,
+`src/protocol/{framing,messages,version,handoff}.ts`, `src/handlers/handlers.ts`, `src/Server/Server.ts`,
+`src/Pty/Pty.ts` (the adopted-session class, from line 455), `src/SessionStore/{SessionStore,snapshot}.ts`,
+`src/TerminalModes/{TerminalModes,types}.ts`, `src/TerminalModes/utils/ControlSequenceScanner/ControlSequenceScanner.ts`,
+`src/trustd-probe.ts` and `src/process-tree.ts` (to line 120). Outside it, for how the daemon is started, adopted and
+healed and how a client replays: `packages/host-service/src/daemon/DaemonSupervisor.ts` (its socket path, spawn, adoption,
+update and trustd parts) and `packages/host-service/src/terminal/terminal.ts` (the attach preamble and the
+`replay-complete` use), and the header of `apps/desktop/src/main/pty-daemon/index.ts`. Not read: any test, `TerminalColors`,
+the first 455 lines of `Pty.ts`, the rest of `process-tree.ts` and the supervisor.
+
+**What it does.**
+
+- **Protocol.** A Unix socket. Frames are `[u32 total][u32 json length][JSON][binary tail]`, at most 8 MB; control messages
+  are JSON and a terminal's bytes ride raw in the tail. `hello` offers protocol versions, `hello-ack` answers with the
+  daemon's version, pid and `trustdHealthy`. Then `open` (shell, argv, cwd and env, from the client), `input`, `resize`,
+  `close` with a signal, `list`, `subscribe` (with `replay` and `modeSnapshot`), `unsubscribe` and `prepare-upgrade`;
+  back come `open-ok`, `output`, `replay-complete` (with the modes), `exit`, `closed`, `list-reply`, `error` and
+  `upgrade-prepared`. Only version 2 is kept ("We don't keep v1 around"). There is no proof of who connects: "the socket
+  file IS the auth boundary" (mode 0600, set after `listen`), and any connection may `open` any program or
+  `prepare-upgrade`.
+- **Screens and modes.** Each session keeps a ring of raw output, 64 KiB by default and 512 KiB as the supervisor starts
+  it, oldest chunks dropped. `TerminalModes` (192 lines, with a 125-line `ControlSequenceScanner`) sees every byte, so modes
+  survive the ring: the DEC modes 1, 6, 7, 25, 45, 66, 1004, 2004, 2026 and 2031, insert, the mouse protocol and its
+  encoding, the alternate screen, and the Kitty keyboard flags with a stack for each screen. A snapshot rides in
+  `replay-complete`, and the client writes a preamble of mode escapes to a fresh xterm, then the replay. A session that
+  exits is deleted at once.
+- **Flow.** A terminal is paused when a subscriber has 1 MiB queued, and a subscriber still congested after 30 s is
+  dropped so one dead reader cannot freeze every terminal.
+- **Hand-over.** The supervisor compares `hello-ack`'s version with the one it bundles and sends `prepare-upgrade`. The
+  predecessor daemon spawns its successor from its own script path, with every master fd in the successor's stdio array
+  (index 4 up) and an IPC channel, after writing a snapshot file in `os.tmpdir()` (0600, temp then rename) that holds each
+  session's id, pid, metadata including its **environment**, modes and its **replay bytes**. The successor adopts (a read
+  stream on the fd; liveness by `kill(pid, 0)` once a second, because it is not the parent, so an exit code is unknown;
+  a resize shells out to `stty`), answers `upgrade-ack` or `upgrade-nak`, the predecessor closes its copies without
+  killing and exits, and the successor waits for the IPC channel to close (1 s at most), then binds, retrying for 5 s. The
+  supervisor waits 3 s for the predecessor to exit, then sends SIGKILL. Failure leaves the predecessor serving, and the
+  interface offers a restart that does end the sessions.
+- **Start and adoption.** The supervisor starts `/bin/sh -c 'ulimit -n 1048576 ...; exec ...'` detached with its output in
+  a rotating log, and puts the socket in `os.tmpdir()` under a 12-character hash because `sun_path` is 104 bytes on
+  Darwin. On the next start it adopts: a manifest with the pid, then a `hello`. A live pid whose version probe fails is
+  adopted, not killed (SUPER-833: killing it took every shell with it); a pid whose socket does not answer is not signalled,
+  being most likely a recycled pid; and a `daemonPid` that differs from the manifest's means trust the socket. A new daemon
+  used to unlink a live socket and orphan the first with its whole tree (GH #6822).
+- **The trustd lesson**, in `trustd-probe.ts` and the supervisor: below.
+
+**What this design takes and what it changes.**
+
+| Paradev | Here | Why |
+| --- | --- | --- |
+| Node and `node-pty`, a bundled script | This app's own binary in a mode; `portable-pty` for terminals | No runtime, signature or notarization added; `main.rs` already runs four modes |
+| The socket's mode 0600 is the only boundary; `open` and `prepare-upgrade` for any connection | A private 0700 folder, 0600 from creation, the peer's user from the kernel, and a mutual proof with a key only the app reads from the keychain, before any other frame | A program a lane runs is this user's too (threat 2) |
+| The client sends the argv and env; the daemon runs it | The app builds each launch plan from its allow-list and sends it; nothing from the page; the daemon only runs what an authenticated app sends | One allow-list, as `sessions.rs` has |
+| A snapshot file with each session's env and screen in `os.tmpdir()` | No file: the manifest and the bytes travel over the authenticated socket, the descriptors by `SCM_RIGHTS` | Secrets and screens never on disk |
+| The predecessor spawns the successor from its own path | The new app starts the successor | The old path is a swapped, deleted bundle; the successor takes the new app's healthy context |
+| An exited session is deleted at once | Kept as a tombstone (exit status, last screen) until the app lets it go | The person sees how it ended; a lane can fall back to Resume |
+| A trustd-degraded daemon is killed and its sessions lost | The person is told and asked; nothing is killed without a press | Ending a person's work is not ours to do |
+| `stty` to resize an adopted terminal | `ioctl(TIOCSWINSZ)` on the received master (checked) | A shell-out is not needed |
+| 8 MB frames, one protocol version | 1 MiB frames; a versioned manifest the new daemon reads for the last two releases | An old daemon outlives updates |
+
+## The process
+
+### Name, start and stop
+
+The daemon is `manut --terminal-daemon`, handled in `main.rs` before anything of the app starts, as the four relays are. It
+has no window, no webview and no Tauri, and should have no Dock icon (**to verify**: a plain run of the bundle's binary
+registers nothing with LaunchServices; the relays are the same case, but short-lived). It is the same file as the app, so
+it has the app's signature and entitlements, and it is updated with the app.
+
+Only the app starts it, and only while the switch is on (`~/.manut/term-daemon.json`, read so that anything but a saved
+`true` is off, as 103's and 108a's files are): when the first kept session starts, or at launch when the lock shows one
+already running. Nothing starts it at login on its own; with 108a's login item the app starts it, so a Mac with nothing to
+keep has no daemon.
+
+How: the app reads its key (below), checks the folder, and tries to connect. A daemon that answers and proves itself is
+adopted (or handed over, below). If nothing answers and nobody holds the lock, the app starts `current_exe
+--terminal-daemon --dir <folder>` in a new session (`setsid` in `pre_exec`, so the app's end does not hang it up), with
+its environment cleared to what it needs, its standard input a pipe carrying the key, its output to the log, and waits up
+to 5 s for the socket. The daemon raises its soft file limit (a GUI app starts at 256, Paradev records; **to verify** what
+a process started this way can reach), takes `daemon.lock` with `flock` without waiting and, if it cannot, exits and
+touches nothing (a second daemon never replaces a live one), writes its pid, start time and version into the lock file,
+binds, and serves. A daemon that fails to start twice in a row is not tried again until the next launch, and Settings says
+why, so a broken helper never loops; the terminals then run in the app, as today.
+
+It ends when it holds no session and no app has been attached for 60 s, when an attached app sends `shutdown` after
+closing its sessions (the quit card's Stop and Stop everything), or on SIGTERM (it closes its sessions with a hang-up
+first, 2 s of grace). No session ends because the app did, unless the person chose that.
+
+### Where it lives
+
+`~/.manut/term-daemon/`, made 0700 as `private_dir` makes a folder (refusing a link) and then checked: a real folder, owned
+by this user, mode 0700, or the daemon is refused with that reason. In it: `daemon.sock`, created 0600 (`umask(0o177)`
+around `bind`, so there is no moment with another mode; checked on this Mac), `daemon.lock` (0600) and `daemon.log` (0600,
+256 KiB, one rotation: events only, never a screen, an argument, an environment value or a key).
+
+A socket path may be at most 103 characters (`sun_path` is 104 bytes with its NUL; checked). A longer path, or a `bind`
+the home folder's file system refuses (`EINVAL`, `EOPNOTSUPP`), falls back to `$TMPDIR/manut-<uid>/` (49 characters of
+`$TMPDIR` on this Mac), made and checked the same way. macOS removes old files from `$TMPDIR` (**to verify** for a socket),
+so the daemon looks at its own socket every 5 s and binds again if the file is gone. The socket is the only way in: the
+daemon opens no network socket (rule S4).
+
+### Who may connect, and how that is checked
+
+The app checks before it connects: the folder and the socket are the real ones, owned by this user, 0700 and 0600. Then:
+
+1. **The user.** On accept the daemon reads the peer's uid with `LOCAL_PEERCRED` and refuses another user's (checked: it
+   returns the uid). The app reads the same of the daemon.
+2. **The key.** A mutual proof, below, before any other frame is read. A peer that sends anything else first, or is slower
+   than 3 s, is closed. At most 2 connections wait for their proof at once, and 5 failures pause new connections for a
+   minute.
+3. **On signed builds, the code.** The peer's audit token (`LOCAL_PEERTOKEN`, checked: 32 bytes holding the uid and pid) goes
+   to `security-framework`'s `SecCode` (`GuestAttributes::set_audit_token`, `SecRequirement::from_str`, `check_validity`,
+   read in 3.7.0's `os/macos/code_signing.rs`) against `anchor apple generic and identifier "xyz.manut.desktop" and
+   certificate leaf[subject.OU] = "<the team's id>"` (**to verify** the string with the owner's Team ID). Ad hoc builds
+   have no stable identity, so there the key carries it; 153j adds this check.
+4. **A successor.** A connection that says `successor` must also hold the one-time token the new app gave the old daemon,
+   and has 10 s to use it. This is depth, not the main defence: a successor could only be this app's own program.
+
+A path check, as `computer/hub.rs` makes (the peer runs this app's own program), is not used as identity here: after an
+update the old daemon's own path is a deleted folder, and a moved app has another path (**to verify** what `proc_pidpath`
+reports for a daemon whose bundle was swapped). The kernel's pid and the pid in the daemon's lock file must agree, and the
+lock must be held (`flock` fails for the app), before the app sends the daemon anything.
+
+**The key.** 32 random bytes made by the app and kept in the login keychain as one more generic password item beside the
+API session (service `xyz.manut.desktop.api`, account `term-daemon`), as `remote_keys.rs` keeps its own. Only the app reads
+it. It gives the key to a daemon it starts on that daemon's standard input pipe, never in an argument, the environment or
+a file, and the daemon keeps it in memory only (`zeroize`, already in the tree). A successor gets it from the new app the
+same way. So no headless process ever asks the keychain (a prompt could not be shown to anyone), and a keychain the app
+cannot read means no daemon and terminals in the app, as today. The proof: each side sends 16 random bytes, and each
+answers with `HMAC-SHA256(key, label || daemon nonce || client nonce || daemon pid)`, the label naming its side, compared
+in constant time (`subtle` is in the tree). `hmac` is not in `Cargo.lock`: 153b writes RFC 2104 over `sha2` with RFC 4231's
+vectors, or the owner allows `hmac`. The key is never sent. (**To verify** the item's access list for the next build, ad
+hoc or signed, risk 4.)
+
+### What it holds
+
+A **session** is one program the app asked it to run and keep, named by an id the app chose (the page's own key for it,
+`s12` or `panel-3` as `term_history.rs` keys them, and 16 random hex digits). It has a kind, a label (an agent id or
+`shell`), a folder, a size, a process id and start time (a process is named by both, as `running.rs` names one), a
+start, whether anyone is attached, and a small `meta` of non-secret strings the app needs back (the run key item 152's
+hook files are named by, a Codex home). `meta` holds 1 KiB at most, and a test pins that the app puts no secret in it.
+
+- **A terminal** is a program on a pseudo-terminal. The daemon makes it as `Sessions` does (`portable-pty`, the same
+  controlling terminal, the same `TERM`). Its environment is the whole environment the app would have given it today,
+  sent in `open`, applied to a cleared environment, and zeroized after the program starts; it is never stored or logged.
+- **A lane's agent** is a program on three pipes in its own process group, as `ChatSessions::spawn` starts it.
+- **`keep`** is a flag in `open`. Only Shell terminals, agent terminals and lanes' agents are kept. A session that is not
+  kept belongs to its connection and is closed the moment that connection ends, even in a crash: the phone's terminals,
+  lane scripts, GitHub's sign-in and Buddy's chat stay where they are today, in the app (`Sessions::spawn` direct callers
+  keep the local backend).
+- **Limits.** 64 sessions, 2 connections, frames of 1 MiB, 512 KiB of replay for a terminal, 16 MiB of a lane's output and
+  8 KiB of its error tail, 20 tombstones of 64 KiB (the values are starting points for 153b and 153d to measure).
+- **I/O.** One thread on `kqueue`, not a thread for each session as `Sessions` has: a hand-over needs a moment when
+  nothing reads, and a thread blocked in `read` cannot be stopped. `poll(2)` is not used: its behaviour on devices has been
+  unreliable on macOS in the past (recalled, not checked here). **To verify** `kqueue` readiness on a pty master.
+
+### Screens and modes: how a terminal is handed back
+
+1. The app lists the daemon's sessions, then `attach`es each one the page names, asking for the replay.
+2. The daemon sends the ring (the last 512 KiB the program wrote, cut at a line, begun with an attribute reset), then
+   `replay_end` with how many bytes were dropped and the modes snapshot, then live output. Attach is one step in the daemon's
+   loop, so nothing is lost or doubled between them.
+3. The page makes a fresh xterm of the session's size, writes the **mode preamble** first (Paradev does the same, and for the
+   same reason: mode escapes are sent once at a program's start and have left the ring), then the replay, then live.
+4. The page sends its real size, and the shell nudges the foreground process group (a resize to one column less and back,
+   since a resize to the same size signals nothing), so a full-screen program repaints (**to verify** with Claude Code's
+   and Codex's TUIs).
+5. The reclaimer's snapshot is restored, so a program killed later still has its keyboard and mouse given back (item 148).
+
+`TerminalModes` and its scanner are lifted and ported to Rust with their tests (153c), with Paradev's notice. The page
+already has the matching pieces: `sessions/term/leaked-input-modes.ts` is item 148's lift and its snapshot type is the one
+`TerminalModesSnapshot` carries, and `sessions/term/park.ts` already lists what the serialize add-on leaves out (the mouse
+encoding, origin mode, synchronized output, the scroll region, charsets, the Kitty state, the cursor's shape), so 153c reads
+both before it decides what the daemon tracks. A terminal that was attached shows no dimmed history (`term_history.rs`); one
+that was not (a session the daemon did not have) still does.
+
+An exact screen (a terminal emulator in the daemon, as tmux has) is not planned: no crate for it is in `Cargo.lock`, and
+every byte would be parsed twice (question 8).
+
+### Lanes: how an agent is handed back
+
+The agent keeps running on its pipes in the daemon. The daemon keeps its **standard output** whole, line by line, from the
+process's start (up to 16 MiB), and its standard error's tail. While an app is attached it forwards every line; once the
+retained output reaches the cap it stops retaining and notes that the history no longer reaches back (Resume below applies).
+While no app is attached it stops reading at the cap, and the agent blocks on its next write: the lane waits for the app,
+which is what an ask does anyway. A line is never dropped, because dropping a protocol line would break the stream, and the
+daemon never writes to the agent's standard input except bytes an attached, authenticated app sent.
+
+On attach the app makes a **fresh adapter** and feeds it the retained lines in a replay mode: the adapter learns what a
+live one would (the agent's conversation id, its models, the turn in flight, the tool calls running, the requests waiting)
+and every line it would write back, what `start()` writes included, is dropped and never sent (`Step.write` is discarded). Its events reach the page once; a
+request the agent is still waiting on is rebuilt as one card, with the agent's own request id, settled once through
+approval-core as any other (rules S2 and S3). Then live lines continue after the last retained one.
+
+What 153h must read first, because this design cannot check it from outside: what each adapter keeps in memory beyond its
+lines (`Claude`, `Codex`, `Pi`, the ACP adapters), which of it comes from the person's inputs (a model, a mode, an effort,
+a steer queue: the page's saved session knows these), and whether a fresh adapter can reach the same state from the
+retained lines and that record. An agent whose adapter cannot is handed back the way it is today: **Resume**.
+
+**Resume as the fallback.** A lane whose retained output does not reach back to its start (over the cap), or whose adapter
+cannot be rebuilt, is not handed back live. If its agent is idle (no turn, no ask) the app stops it and resumes the
+conversation with the agent's own `--resume`, which loses nothing. If it is mid-turn the lane shows as "Running without
+history" with Stop and Resume, and nothing is stopped until the person presses one: ending a turn in flight is theirs to
+choose. A later phase can raise the cap's reach with checkpoints at idle moments, which the app would send (`idle {seq}`)
+so the daemon keeps only the start-up lines and what came after (left for later).
+
+Whether an agent waits indefinitely on a request with its standard input open, or times out on its own (a timeout would
+be a denial, which is safe), is **to verify** for Claude Code, Codex and the ACP agents.
+
+## Signing and updating
+
+The daemon is the app's own file in the app's own bundle: it is signed, notarized and shipped with the app, and needs no
+entitlement of its own (`Entitlements.plist` holds only the microphone's, which the daemon never uses). The updater
+replaces the whole bundle, so the daemon is updated with it, but only on disk: a running daemon keeps its old code until
+it is replaced by hand-over.
+
+### The hand-over
+
+Roles: P, the old daemon, and S, the successor started by the new app A.
+
+1. A connects to P and proves itself. P's `hello-ack` says its version and protocol, and that it supports hand-over. A sees
+   it differs from the app's own version.
+2. A gives P a one-time token (`prepare_handover`), starts S (`current_exe --terminal-daemon --successor`, the key and the
+   token on its standard input), and S connects to P as a `successor`.
+3. P stops reading (its loop has one thread, so this is a moment, not a handshake), then sends S the **manifest**
+   (versioned, with each session's record, its modes and its retained bytes) as frames on the same connection, and the
+   descriptors with `SCM_RIGHTS`: a terminal's master, or a lane's three pipe ends, in messages of at most 64 descriptors
+   (one message carries at most 254; checked), each message naming what it carries.
+4. S adopts: for each session it checks that the pid exists with the recorded start time, sets the descriptors close on
+   exec at once (macOS has no flag for it at receipt, **to verify** the window), sets the blocking mode it wants (the flag
+   lives in the open file description the two processes share, **to verify**), and builds an adopted session. It answers
+   `adopted`.
+5. P, having the answer, closes its copies **without a signal**, drops the lock and exits at once, never running a
+   session's teardown. The children are reparented to launchd (checked on this Mac: a pseudo-terminal's child survives its
+   parent's exit, and read and write still work through the passed master).
+6. S takes the lock and binds the socket, retrying for 5 s. A reconnects with backoff for 10 s, proves itself, and attaches.
+
+**Failure.** P owns every session until S says `adopted`. If S cannot read the manifest, or cannot adopt, or does not
+answer in 10 s, S exits and P goes on serving; the app says the update is pending and does not loop, and tries again at its
+next start. If P dies mid-hand-over its sessions end as in any crash (the masters close, the programs get a hang-up). Neither
+side signals a session during it (rule S13). An older app finding a newer daemon, or a protocol or manifest it does not
+know, **refuses** (rule S5) and says to update this copy.
+
+**What S cannot know.** It is not the parent, so a session's exit code is unknown after a hand-over, as in Paradev (an
+exit is seen by end of file on the master and by the pid's start time changing; **to verify** `kqueue`'s `NOTE_EXITSTATUS`
+for a process that is not a child). The tombstone says "ended" and not a code.
+
+**Versions.** `protocol` is 1 for the first release. The new app offers every protocol it knows, and the daemon picks the
+highest both speak; a new feature is simply not used with an older daemon. The manifest has its own version, frozen for
+each release; S reads the last two. A golden manifest for each release is a test fixture, and 153g tests a hand-over from
+the previous release's fixture.
+
+## How the app changes
+
+- **The shell.** `Sessions` and `ChatSessions` gain a second backend, a client of the daemon, behind the same methods the
+  Tauri commands call today; the page's calls and names do not change. The local backend stays for what is not kept, for
+  the switch off, for a daemon that cannot start, and for Linux, Windows and the App Store edition (the sandbox refuses a
+  terminal its controlling terminal, `app_store.rs`; **to verify** that it also refuses a daemon). Output reaches the page
+  through the same coalescing and the same credit: the page's acknowledgement is forwarded to the daemon, so a program is
+  held back as it is today while the app is attached. A session whose app has not acknowledged for 30 s is treated as
+  detached (the ring takes over, never a frozen program), as Paradev drops a stuck subscriber.
+- **Exit.** `RunEvent::Exit` detaches from kept sessions instead of `close_all` when the person kept them, and closes them
+  when they chose Stop or the session is not kept. `ExitRequested` with no restart code shows the quit card through
+  `prevent_exit` (**to verify** that Command+Q and the tray's `app.exit(0)` both reach it here, with the source saying
+  `prevent_exit` is ignored only for a restart). An update's restart never asks.
+- **The page.** `reset()` stops closing everything: it adopts. The resume snapshot saves each kept session's daemon id; at
+  load the page attaches those the daemon lists, closes none of them, and offers a session the daemon holds that the page
+  does not know (its record was cleared) in What keeps running, with Open and Stop. A session the daemon no longer has falls
+  back to today's Resume. The random digits in a session's id mean a leftover can never be taken for a new
+  session.
+- **`running.rs` and the resource panel** read the roots from the daemon's last `list` (refreshed with each look) instead
+  of from `Sessions::roots`; the walk below them, the pid and start-time identity and Stop are unchanged.
+- **Two apps at once.** A restart through `open -n` can overlap the old and the new app. A session has at most one attached
+  connection, and the last `attach` wins; the other is told it was taken.
+
+## Safety rules
+
+Each is pinned by a test that fails when the rule is broken, and each test is checked by removing the guard it names (the
+mutation-check recipe).
+
+| Rule | What it says | The test |
+| --- | --- | --- |
+| S1 | The daemon decides nothing and answers nothing: no adapter, dial, approval or card; no frame names an approval; it parses no agent message; input reaches a session only as bytes an authenticated, attached app sent | A test pins the whole list of frame types, so adding one fails until this document and the test change together; a peer that fails its proof sends `input` and nothing is written |
+| S2 | While no app is attached nothing is allowed, approved or answered: nothing is written to any session, and an ask's request line is kept while the agent blocks | A stand-in agent asks and waits; the app detaches, time passes, the app attaches: zero bytes written to its standard input meanwhile, the ask shown once after |
+| S3 | An ask settles once, in the app, through approval-core: a replayed request builds one card, never a second approval, and a replay never writes a reply | Replay the same lines twice into fresh adapters: one card with the agent's request id, no write; the answer reaches the stand-in once |
+| S4 | Nothing listens on a network: the daemon opens only its Unix socket | The daemon's descriptors, listed with libproc (as `running.rs` reads sockets), hold no `AF_INET` or `AF_INET6` socket; a source test finds no `TcpListener`, `UdpSocket` or network `bind` in the daemon's modules |
+| S5 | A stale, foreign or newer helper is refused: no proof, another user, or a key that does not match means no frame is sent and nothing is signalled; a protocol or manifest newer than known means no attach and no kill; a socket with no lock holder is removed and replaced only after a failed connect; a lock held with no answering socket is waited on, never replaced | One test for each state with a stand-in daemon: wrong key, wrong user's folder, newer protocol, stale socket file, held lock and no socket |
+| S6 | Secrets stay in memory: an environment value passes through the daemon once and is zeroized, no screen or environment is written to disk, the log holds events only, `meta` holds nothing secret | A canary in the environment, the arguments and the output appears nowhere in the folder, the log or the daemon's standard error |
+| S7 | Nothing starts that the allow-list does not name: the daemon runs only what an authenticated app sends, and the app builds each launch plan from `AGENTS`, `shell_argv` and the providers' rules; the page can name only what it names today | The existing allow-list and Providers tests, run against both backends |
+| S8 | A close signals only that session's own process group, only after its pid and start time are checked, never a pid the daemon did not start or adopt, and never a sweep by terminal or name | A recycled pid is left alone; a session that exited is never signalled |
+| S9 | Ending a person's work is a press, and never automatic: Stop everything, a degraded helper's restart and a foreign helper's stop each ask first with a card that names the count; a quit with Keep ends nothing; no health result, version mismatch, failed hand-over or lock confusion ends a session | Each of those automatic cases leaves every session running (a test for each); the card's states in the page's tests and a Playwright spec |
+| S10 | A program gets only its own terminal or pipes: every other descriptor is close-on-exec, in the daemon and in a successor | A program started after a hand-over lists its descriptors and finds three |
+| S11 | The limits hold: sessions, connections, frame size, retention, 3 s to prove; a claimed length is never allocated past them | Oversized and truncated frames, a flood of connections, a slow peer |
+| S12 | The page is given no more than before: no path, key, frame or descriptor of the daemon reaches the webview; the commands it can call keep their names and arguments, and add only a read-only status and Stop everything (a script in the page can call every command, as the third review of 26 Nov found, so none may hand it more than it has today) | The page-facing command list is pinned, and each new command's result is checked to hold no path, key, frame or descriptor |
+| S13 | During a hand-over the old daemon owns every session until the successor says `adopted`; a failed hand-over leaves it serving; neither side signals a session | A successor that dies at each step, and a manifest cut short: P still serves and nothing is signalled |
+
+## Threat model
+
+| # | Threat | What it could do | What stops it | What is left |
+| --- | --- | --- | --- | --- |
+| 1 | Another user on this Mac connects | Read or type into a terminal | A 0700 folder, 0600 socket, the peer's uid from the kernel, the key | Nothing: it cannot reach the socket |
+| 2 | A program a lane runs (an npm script, a build, an agent's tool) is this user's too, and connects | Read other lanes' screens, type into their terminals, **answer another lane's waiting ask**, which today a pipe held only by the app prevents | The key it cannot read (keychain access list, prompt on any other program: **to verify**, risk 4), the proof before any frame, and on signed builds the code requirement on its audit token | A program that gets the person to allow the keychain prompt, or that runs the app's own program in a mode of its own (a mode that only does what the app's code does); an ad hoc build has no code check until signed |
+| 3 | Something takes the socket's place (deletes it, binds first) | Receive what the person types | The app sends nothing before the daemon proves itself; a fake cannot, and the lock file's pid must be the socket's | It can stop the real daemon being reached, and the real daemon binds again; it can kill it, which any program of this user can |
+| 4 | A stale daemon (older, from a moved app) | Run old code against new expectations | Hand-over replaces it; a moved app is the same program by key and signature | A daemon that will not hand over is told so, kept, and the update stays pending |
+| 5 | A newer daemon (a downgrade) | An old app misreads it | A protocol or manifest not known is refused, never killed | The person updates this copy |
+| 6 | A script in the page | Call every command the page can | No daemon path, key or frame reaches the page; the commands keep their names and arguments, and add only a read-only status and Stop everything | What a script could already do to a terminal it can write to, or close with `session_close_all`, today |
+| 7 | Secrets in memory or on disk | Screens, environment and keys read later | In memory only, zeroized after use, no snapshot file, a log with events only, core files off (`RLIMIT_CORE` 0), and the hardened runtime the app is signed with (**to verify** that it stops a debugger of the same user) | A debugger with the entitlement, or root |
+| 8 | A recycled pid | A signal to someone else's process | A process is named by pid and start time, as `running.rs` names one; the lock file and the socket's pid must agree | None known |
+| 9 | A peer floods or lies about a length | Memory or the loop | Frame, connection, session and retention caps; 3 s to prove | The cost of a refused connection |
+| 10 | The daemon crashes or is killed | The terminals end | Same as a crash of the app today; the app sees the end of the connection, marks them ended and falls back to Resume | Work in a terminal is lost, as today |
+| 11 | A hand-over fails halfway | Lost sessions | The old daemon owns until `adopted`; a short window while descriptors move | A crash of P in that window ends the sessions |
+| 12 | An agent left running with no app | A turn spends the person's plan | It can only run to its next ask, and the dial and every card are in the app; the quit card says it; no ceiling is needed for a lane (question 3) | A long turn with no tool use finishes |
+| 13 | A program runs `manut --terminal-daemon --successor` by hand | Take the sessions | It needs the key (keychain), the one-time token and a live hand-over window; and it is the app's own code | A denial of service |
+| 14 | The daemon's bootstrap cannot reach `trustd` | Terminals fail TLS checks | Below | Terminals that were started in that context stay broken until the person restarts them |
+| 15 | A descriptor leaks to a child | A program reads another's terminal | Close-on-exec on everything but the program's own, set at receipt in a successor | A window between receipt and the flag (**to verify**) |
+
+## How it fits item 108a's hidden machine
+
+- **One app, one login item.** The daemon is not a second login item and starts nowhere by itself: with "Run as a machine" on,
+  the app, started hidden at login, starts or adopts the daemon before its window would show. The machine's consent sheet
+  gains one line: "Terminals and agents keep running while Manut AI restarts or updates." Machine mode turning off does not
+  stop the daemon (it ends the way any daemon does: when it holds nothing).
+- **What changes for a machine.** An update's restart no longer drops a machine's lanes: they are attached again when the app
+  returns. Item 108's part 9 (update only "when no turn runs and no ask waits", "Now" stops those turns, "after the restart
+  nothing resumes by itself") stays as it is for the first release of 153. A lane the daemon kept does not "resume" (it never
+  stopped), and its first ask waits for a person. Relaxing part 9 is question 6.
+- **Asks from a phone.** An ask is the machine's own approval-core request, settled by a passkey press, as now. While the app is
+  down the phone cannot answer, and the lane waits: "nothing is allowed while it is closed". When the app returns the card is
+  rebuilt (rule S3), and the notification for an ask must not be sent twice for the same request id (153i reads the notify
+  rules for this).
+- **The open risk of 108a** (whether the page's socket and timers hold while the window is hidden) is unaffected, and if
+  `link.ts` moves into the Rust shell it is still the app's shell, never the daemon, which holds no relay key, pairing, K,
+  token or network.
+- **A terminal from afar** (108f) is not kept: its sessions belong to their connection and close when it drops, as part 6
+  says, so a restart closes them.
+- **Status.** `machine_status` gains the helper's state and the number it keeps (153i), so the machines page can say "3 lanes
+  kept". The resource panel and What keeps running read the daemon's list (above). The helper holds no power assertion
+  (question 5): a machine keeps its own.
+- **Order.** 153 does not block 108: 108a is merged and its hour hidden is independent. A machine's real value from 153 comes
+  with 153g and 153h.
+
+## What Paradev's trustd lesson means here
+
+**What Paradev found** (the comments of `trustd-probe.ts`, `Server.ts` and the supervisor; none of it checked here). A
+daemon whose Mach bootstrap cannot reach `com.apple.trustd` (they name an updater relaunch and a dead login-session port
+after a logout and login) gives its terminals a broken platform certificate check: Go programs such as `gh` fail with
+`x509: OSStatus -26276`, and headless Chromium aborts with `bootstrap_check_in error 141`. Node and `curl` do not show it,
+since they bring their own TLS. `security verify-cert` on a certificate from the system bundle does show it (exit 0 when
+trustd answers). The daemon probes once after it binds, with 3 s to run, treats an inconclusive probe as healthy so a flaky
+probe never ends sessions, and says the result in `hello-ack`; the supervisor, if it can itself reach trustd, **kills** a
+degraded daemon and starts a fresh one, losing its sessions, which it judges acceptable because their shells are broken
+anyway.
+
+**What it means for this app.** The programs a lane runs here include `gh` (the pull requests, 151 and 100), Codex and git,
+so the same failure would break exactly what a person starts a lane for (**to verify** which of them use the platform
+verifier). The rules, then:
+
+1. **Start from a healthy context.** The daemon is started only by the attended app, which was started by LaunchServices (the
+   updater's relaunch is `open -n -g`, read in Tauri 2.12.7), never by a login helper, a second login item, `ssh` or a
+   system daemon. After an update the new app starts the successor, so the successor has the new app's bootstrap, not the old
+   daemon's (a difference from Paradev, whose predecessor spawns its successor).
+2. **Probe, and say.** After it binds the daemon probes trust once, in process if the same call fails the same way
+   (`SecTrustEvaluateWithError` through `security-framework`, already a dependency; **to verify** it shows what `security
+   verify-cert` shows) and otherwise with `security verify-cert` as Paradev does, bounded at 3 s, and reports `health` in
+   `hello-ack`. Inconclusive means healthy.
+3. **Never kill on it.** A degraded daemon with sessions is not ended by the app. Settings, Terminal and the Code page say
+   "Terminals started before cannot reach Apple's certificate service, so tools such as gh and Codex fail their checks. New
+   ones work in a fresh helper. Restart these 3?", and nothing ends without the press (S9). New terminals go to a fresh
+   daemon, started by the attended app, only after the person chose Restart or the degraded one holds nothing.
+4. **After a logout and login** the old daemon's context is dead; sessions are not promised across one (what the daemon does
+   at logout is **to verify**), and when its terminals are still there the same card applies.
+
+## The phases
+
+The rows are in the form `docs/plan.md` uses, for the lead to paste. Each is one helper's work, with its own tests, and the
+daemon stays behind the switch (off) until 153j.
+
+| Status | Item | Needs | Model |
+| --- | --- | --- | --- |
+| proposed | 153a. The spike, on a scratch bundle outside the repository (ad hoc signed, background only, opened with `open`), no window, no prompt: does a child started in its own session survive the app's quit and a `open -n -g` relaunch; does it keep running and start programs after its bundle is swapped with `renamex_np` and the old one deleted, and what `proc_pidpath` says of it; does a keychain item made by one ad hoc build read without a prompt by the next; a pseudo-terminal master passed to a second process after the first exits is already checked. Ends in a dated note added to this document. If a child does not survive, the daemon becomes a LaunchAgent (`SMAppService.agent`, macOS 13, to verify) and 153d is redrawn | 153 | Opus |
+| proposed | 153b. The protocol and the pure parts, no process: frames of `[u32 total][u32 json][JSON][tail]` (1 MiB), the message set, the mutual HMAC proof over `sha2` (RFC 4231's vectors), the ring, the session and manifest records with versions, golden fixtures. `src-tauri/src/term_daemon/` | 153 | Sonnet |
+| proposed | 153c. Screens and modes: lift and port Paradev's `TerminalModes` and `ControlSequenceScanner` to Rust with their tests (credited in `CREDITS.md`), a snapshot compatible with `leaked-input-modes.ts`, the mode preamble, the cut of the ring at a line, and the page's attach (preamble, replay, the size nudge) over `park.ts`'s extras | 153b | Sonnet |
+| proposed | 153d. The process and its door, no sessions: `--terminal-daemon` in `main.rs`, the folder, lock and socket checks, the umask bind, the path rule and fallback, the peer's user and audit token read through `computer::hub`'s `Peers`, the key from the app on standard input, the mutual proof, the limits, the log, the idle exit, `daemon_status` read only, the switch file; real-binary tests in `tests/terminal_daemon.rs` for rules S1, S4, S5, S6 and S11 | 153a, 153b | Opus |
+| proposed | 153e. Terminals in the daemon: the `kqueue` loop, a backend of `Sessions` for it, `open`, `input`, `resize`, `close`, `attach`, `detach`, `ack`, `foreground` (what `fg.rs` and `codex_conversation` read from the master the app no longer holds), tombstones, `keep`, end-to-end credit, the 30 s rule, `running.rs` roots from the list, the fall back to the local backend; the existing allow-list tests run against both backends (S7, S8, S10) | 153c, 153d | Opus |
+| proposed | 153f. The page: `reset()` adopts kept terminals (`chat_close_all` stays until 153h), the resume snapshot's daemon ids, the session the page does not know, the quit card (Ask, Keep, Stop) through `ExitRequested`, Settings, Terminal's switch and helper block, Stop everything behind its card (S9, S12), the rows' "kept while closed" line, all four dictionaries, the mock host's `adopt`, Playwright specs | 153e | Sonnet |
+| proposed | 153g. The hand-over across an update: `prepare_handover` and `takeover`, the successor started by the new app, the manifest, `SCM_RIGHTS` in batches of 64, adoption by pid and start time, the close-on-exec and blocking-mode steps, the failure rules and the version policy, golden manifests and a hand-over from the previous release's fixture (S5, S13) | 153e | Opus |
+| proposed | 153h. Lanes in the daemon: the pipes kind, the retention and block rules, the replay through a fresh adapter that writes nothing, the ask rebuilt once, Resume as the fallback (idle: resume; mid-turn: Running without history with Stop and Resume), Claude Code and Codex first, then pi, oh-my-pi and the ACP agents, each after its adapter is read; a stand-in agent test for S2 and S3 | 153g | Opus |
+| proposed | 153i. Health and the machine: the trust probe and `health` in `hello-ack`, the degraded card, `machine_status`'s helper field, 108a's consent line, the notify rules once for each request id, 108's update rule left as it is | 153e | Sonnet |
+| proposed | 153j. Hardening and the owner's check: the code requirement on a peer's audit token on signed builds (`SecCode`), the keychain's access list, the App Translocation case, the privacy prompt's name, the helper's name in Activity Monitor, a logout, and a real hand-over across two builds on the nightly channel (steps for the owner); then the switch is on by default | 153g, a signed build | Opus, with the owner |
+
+**Left for later.** Checkpoints at idle moments so a long lane's retention is small; a LaunchAgent-owned helper started at
+login (`SMAppService.agent`), which would also let a machine keep its lanes with no app; previews kept; an exact screen;
+Linux's `.deb`; relaxing item 108's update rule.
+
+## Open questions for the owner
+
+1. **Quit.** When the person quits with things running: ask, keep, or stop? *Recommend:* ask (a card, with the line that
+   asks still wait for them), a setting to make it Keep or Stop for good; an update never asks and always keeps.
+2. **The first release's reach.** Are lanes mid-turn kept, or only idle lanes and terminals? *Recommend:* mid-turn lanes are
+   the point, so keep them, with Resume as the fallback, and build terminals first (153e, 153g) and lanes after (153h).
+3. **How long.** How long may kept things run with no app? *Recommend:* no ceiling for terminals (as with tmux) and none for
+   lanes (a lane stops itself at its next ask); the quit card says what keeps running, Settings shows it, and the daemon
+   ends when it holds nothing. A "stop after N hours" setting can come if people ask.
+4. **Previews.** Is a lane's preview (the dev server the pane runs) kept across a quit? *Recommend:* not in the first version.
+   A dev server a person starts in a terminal is kept like any terminal program.
+5. **Awake.** Should the helper keep the Mac awake while kept things work, as `power.rs` does for the open app? *Recommend:* no
+   in the first version. The quit card says an idle Mac sleeps and sleeping pauses everything; a machine (app open) keeps
+   its own assertion as now.
+6. **Updates on a machine.** Once hand-over works, should item 108's part 9 stop waiting for "no turn runs and no ask waits"?
+   *Recommend:* keep the rule through the first release of 153 and relax it only after the owner has seen a real hand-over
+   across two signed builds (153j).
+7. **Signing.** The code check on a peer and the keychain's access list rest on a Developer ID build (the organization's Apple
+   account; its Team ID is needed in 153j). May the daemon be built and merged behind a switch that stays off until the first
+   signed release? *Recommend:* yes, as 103a and 108a were.
+8. **Exact screens.** Restore a screen exactly, with a terminal emulator in the daemon, rather than a replay and modes?
+   *Recommend:* no for the first version (a new crate, and every byte parsed twice); Paradev ships the replay and modes, and
+   the owner's real check in 153j says whether full-screen programs come back well enough.
+9. **Where it runs.** macOS only first, with Linux's `.deb` later and the AppImage, Windows and the App Store edition keeping
+   today's behaviour? *Recommend:* yes.
+10. **Its name.** In Activity Monitor the helper is `manut`, like the app, because it is the same file; a second name would
+    need a second signed file. *Recommend:* accept `manut`, name it in Settings, and revisit if people are confused.
+
+## What was checked, and what was not
+
+**Checked on this Mac on 29 Nov 2026** (macOS 27.2.1, Apple silicon), with scratch Python programs in a temporary folder
+outside the repository, run once and left there:
+
+- A pseudo-terminal master passed with `SCM_RIGHTS` to another process is usable: it read the child's output, wrote input
+  (echo came back) and took `TIOCSWINSZ` and `TIOCGWINSZ`. After the sending process exited, the child was alive with
+  parent 1 (launchd) and went on working through the passed master.
+- `LOCAL_PEERPID`, `LOCAL_PEERCRED` (the uid) and `LOCAL_PEERTOKEN` (32 bytes, with the uid and pid) work on an accepted
+  Unix socket connection. `umask(0o177)` around `bind` makes the socket 0600 with no wider moment, in a 0700 folder.
+- One `SCM_RIGHTS` message carried 254 descriptors; 255 or more failed with `EINVAL`. A socket path of 103 characters binds;
+  104 or more fail with "AF_UNIX path too long" (`sun_path[104]` and the `LOCAL_PEER*` constants are in the SDK's
+  `sys/un.h`). `$TMPDIR` here is 49 characters.
+
+**Checked in source** (read, not run): Tauri 2.12.7 `app.rs` (`restart` skips the events on the main thread, `request_restart`
+does not, `prevent_exit` is ignored for a restart) and `process.rs` (`open -n -g` on macOS); `tauri-plugin-process` 2.4.0
+(`restart` calls `request_restart`); `tauri-plugin-updater` 2.14.1 `updater.rs` (the macOS install swaps the bundle's
+directory); `portable-pty` 0.9.0 `unix.rs` (the master has `as_raw_fd`, no constructor from a descriptor, and its
+descriptors are close-on-exec); `security-framework` 3.7.0 `os/macos/code_signing.rs` (`SecCode` with an audit token); this
+repository's `sessions.rs`, `agent_chat/live.rs`, `lib.rs`, `main.rs`, `tray.rs`, `running.rs`, `term_history.rs`,
+`computer/hub.rs`, `threads_mcp/door.rs`, `remote_keys.rs`, `power.rs`, `resumeBoot.ts`, `resume.ts`, `host.tauri.ts`,
+`sessions/term/park.ts` and `leaked-input-modes.ts`; Paradev as above.
+
+**To verify** (nothing below was checked; each is marked where it is used):
+
+- A child started in its own session survives the app's quit and the updater's relaunch when the app was opened by
+  LaunchServices (risk 1), and the daemon shows no Dock icon.
+- A daemon whose bundle was swapped and deleted keeps running and starts programs, and what `proc_pidpath` reports for it
+  (risk 2).
+- The privacy prompt's name and whether a grant to Manut AI covers a program the daemon runs (risk 3).
+- The keychain item's access list for the next ad hoc and signed build, with no prompt in a process with no window (risk 4).
+- The `SecRequirement` string with the owner's Team ID, and a peer that runs the app's own program by hand.
+- Whether `gh`, Codex, git over HTTPS and Chromium break with a degraded bootstrap as Paradev records, and whether an
+  in-process `SecTrustEvaluateWithError` shows it as `security verify-cert` does (risk 5).
+- Command+Q and the tray's `app.exit(0)` reaching `ExitRequested` with `prevent_exit` honoured, in this app.
+- Removal of old files from `$TMPDIR` for a socket, App Translocation, and what a logout does to the daemon.
+- `kqueue` readiness on a pseudo-terminal master here, and `NOTE_EXITSTATUS` for a process that is not a child.
+- Whether a resize to one column less and back makes Claude Code's and Codex's TUIs repaint.
+- Whether Claude Code, Codex and the ACP agents wait indefinitely on a request with their standard input open.
+- The shared blocking-mode flag across a hand-over, and the window before close-on-exec at receipt.
+- Whether the App Store edition's sandbox also refuses a daemon.
+- The soft file limit a process started this way can reach.

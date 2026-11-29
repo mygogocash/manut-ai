@@ -229,6 +229,14 @@ MIT, Copyright (c) 2025-2026 Superset Inc.; the notice below covers these files 
 `{ "ports": [{ "port": 3000, "label": "Web" }] }` form and adds bounds, masking and validation tests. No dedicated parser
 test file was present upstream. GitHub's read-only contents API supplied the source; no upstream script was run or dependency added.
 
+Item 153's design (`docs/terminal-daemon.md`) read Paradev's `packages/pty-daemon` (the socket protocol, the handover of
+terminals to a successor daemon, the replay buffer, `TerminalModes` and its `ControlSequenceScanner`, `trustd-probe.ts`),
+with `packages/host-service/src/daemon/DaemonSupervisor.ts` and `packages/host-service/src/terminal/terminal.ts` for how it is
+started, adopted and replayed, at
+[`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`](https://github.com/paradevai/paradev/tree/3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c/packages/pty-daemon),
+through GitHub's read-only contents API. MIT, Copyright (c) 2025-2026 Superset Inc. Nothing was cloned, built or run, and no
+file of Paradev's was lifted for the design; item 153c may lift `TerminalModes` and will say so here.
+
 Libraries added for one feature are named here too: `qrcode` 1.5.4 (MIT, soldair/node-qrcode), already the web app's,
 pinned in the desktop for the pairing code's QR image (`apps/desktop/src/remote/QrCode.tsx`, lifted from
 `apps/web/src/ops/QrCode.tsx`); only its `create` is used, which returns the modules and reaches no network; `objc2-speech`, `objc2-avf-audio` and `objc2-av-foundation`
