@@ -715,6 +715,10 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
 
 ## Needs the owner
 
+- The iOS app (item 111e, from the design pass in `docs/ios-design.md`, 29 Nov): keep the installed web app through the pilot
+  (recommended), or make a store app now with Tauri 2's iOS target, the business's developer account, iOS 17 and up, and
+  whether Android comes in the same step.
+
 Every switch that turns a built part on, and what each needs from the owner, is in `docs/turning-on.md`.
 
 - **Signing secrets into GitHub Environments (item 141, `docs/releasing.md`):** make environment `release` (you as
