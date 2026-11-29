@@ -1,3 +1,4 @@
+import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../remote/updateGate";
 // The store: the state, its actions and the bridge, as one object a view subscribes to. Split out of store.ts
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
@@ -414,6 +415,15 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
   const now = opts.now ?? Date.now;
+  // Every bot, folder and thread send, including a held message's later drain, meets the same admission reservation.
+  const guardedSend = async (params: OpMap["chat.send"]["params"]) => {
+    if (machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
+    const key = params.session ? folderKey(params.bot, params.session) : params.bot;
+    const release = beginMachineInput(actions, key);
+    try {
+      return await bridge.request("chat.send", params);
+    } catch (error) { release(); throw error; }
+  };
   let state = initialState();
   const navigation = createNavigation();
   const listeners = changes();
@@ -444,6 +454,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "shop.switched") navigation.clear();
     else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
     state = next;
+    if (a.type === "event" && a.ev.event === "turn.start") {
+      clearMachineInputs(actions, a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot);
+    }
+    if (a.type === "event" && (a.ev.event === "message.taken" || a.ev.event === "message.dropped")) {
+      const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+      // A queued input is taken just before its next turn starts. Only an input joining an existing turn can be
+      // released here; otherwise that following turn.start would accidentally consume a second queued message.
+      if (a.ev.event === "message.dropped" || state.chats[key]?.turn) clearMachineInputs(actions, key, a.ev.id);
+    }
     snapshot = null;
     listeners.emitSnapshot();
     opts.onAction?.(a, state);
@@ -493,7 +512,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
-        await bridge.request("chat.send", p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true } : { ...to, text: wire, queued: true });
+        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true } : { ...to, text: wire, queued: true });
         dispatch({ type: "send.ok", bot, id, now: now() });
         idleLater(bot, id);
       } catch (e) {
@@ -565,7 +584,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
     if (chip) dispatch({ type: "reply.set", bot, chip: null });
     try {
-      await bridge.request("chat.send", chip ? { bot, text: wire, reply_to: chip.session_id } : { bot, text: wire });
+      await guardedSend(chip ? { bot, text: wire, reply_to: chip.session_id } : { bot, text: wire });
       dispatch({ type: "send.ok", bot, id, now: now() });
     } catch (e) {
       dispatch({ type: "send.failed", bot, id, error: errText(e) });
@@ -1030,7 +1049,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
       dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
       try {
-        await bridge.request("chat.send", { bot, text: sent });
+        await guardedSend({ bot, text: sent });
         dispatch({ type: "send.ok", bot, id, now: now() });
       } catch (e) {
         dispatch({ type: "send.failed", bot, id, error: errText(e) });
@@ -1356,7 +1375,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     folderSetModel: (bot, session, change) => bridge.request("chat.set_model", { bot, session, ...change }),
     async folderSend(bot, session, text) {
-      await bridge.request("chat.send", { bot, session, text });
+      await guardedSend({ bot, session, text });
     },
     async folderInterrupt(bot, session) {
       await bridge.request("chat.interrupt", { bot, session });
@@ -1496,7 +1515,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // the row reads the first words at once; Hermes' own title replaces them when it lands
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(text)), last: now() / 1000 } });
       try {
-        await bridge.request("chat.send", { bot, session: thread, text: text.trim() });
+        await guardedSend({ bot, session: thread, text: text.trim() });
         dispatch({ type: "send.ok", bot: key, id, now: now() });
       } catch (e) {
         dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
@@ -1512,7 +1531,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // and the note are fields of their own and never part of the text
       if (row && !row.title) dispatch({ type: "thread.upsert", bot: to.bot, row: { ...row, title: firstWords(bareText(wire.text)), last: now() / 1000 } });
       try {
-        await bridge.request("chat.send", { ...to, text: wire.text, ...(wire.sentOnFrom !== undefined ? { sent_on_from: wire.sentOnFrom } : {}) });
+        await guardedSend({ ...to, text: wire.text, ...(wire.sentOnFrom !== undefined ? { sent_on_from: wire.sentOnFrom } : {}) });
         dispatch({ type: "send.ok", bot: key, id, now: now() });
         return null;
       } catch (e) {
@@ -1542,7 +1561,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
       try {
-        await bridge.request("chat.send", { bot, session: thread, text: sent });
+        await guardedSend({ bot, session: thread, text: sent });
         dispatch({ type: "send.ok", bot: key, id, now: now() });
       } catch (e) {
         dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
@@ -1597,7 +1616,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const key = threadRoute(bot, card.thread);
       const local = `local-${++localSeq}`;
       try {
-        await bridge.request("chat.send", { bot, session: card.thread, text: card.text });
+        await guardedSend({ bot, session: card.thread, text: card.text });
       } catch (e) {
         return dispatch({ type: "thread.routed", bot, id, error: errText(e) });
       }

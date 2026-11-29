@@ -17,6 +17,7 @@
 export * from "./decision";
 export * from "./live";
 export * from "./machines";
+export * from "./management";
 export * from "./notify";
 export * from "./pair";
 export * from "./passkeys";

@@ -9,6 +9,18 @@ import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
 import { buildResume, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
 
 const DEBOUNCE_MS = 400;
+/** Kept until the next boot consumes it, including if the updater or app crashes during installation. */
+export const MACHINE_UPDATE_HOLD = "manut.remote-update-hold";
+
+/** The remote updater may restart only after this durable no-continuation marker is stored. */
+export function holdResumeForMachineUpdate(): () => void {
+  if (!live) throw new Error("resume_not_ready");
+  localStorage.setItem(MACHINE_UPDATE_HOLD, "1");
+  if (localStorage.getItem(MACHINE_UPDATE_HOLD) !== "1") throw new Error("resume_not_saved");
+  saveResumeNow();
+  return () => { localStorage.removeItem(MACHINE_UPDATE_HOLD); };
+}
+
 
 let booted = false;
 let live = false;
@@ -133,7 +145,11 @@ export function bootResume(): void {
   previous = read();
   if (previous) {
     loadDrafts(previous.drafts);
-    getSessions().restore(previous.sessions);
+    // A remote restart restores each running row as paused; no agent, terminal or folder chat starts by itself.
+    let manual = false;
+    try { manual = localStorage.getItem(MACHINE_UPDATE_HOLD) === "1"; } catch { manual = true; }
+    getSessions().restore(previous.sessions, manual);
+    try { localStorage.removeItem(MACHINE_UPDATE_HOLD); } catch { /* A later boot stays conservative. */ }
   } else {
     getSessions().restore([]);
   }

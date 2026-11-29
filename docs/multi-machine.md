@@ -459,6 +459,33 @@ signed in, as a list of what to sign out of at each provider.
 
 A `status` request answers the row; a machine sends it again when anything on it changes, at most every 5 seconds.
 
+#### What 108h built (29 Nov 2026)
+
+- Both clients show the machine's name, last confirmation time, the road carrying this session, version and newest
+  available version, working and waiting lanes, waiting asks, agent capacity, disk room, keep awake, Tailscale and
+  enabled roads. Agent entries have installed, enabled and signed-in flags, with names only. An older machine's missing
+  fields read as Not reported. After a loss, the provider sign-out list uses the last reported names held in memory;
+  status and reports never enter the pairing vault or preferences. The machine's name reuses the existing read-only
+  `host_name` shell command, masked before it crosses the channel.
+- `Server.publishStatus` coalesces changed rows per proved channel, at most once in five seconds. Each copy has that
+  channel's binding and current grant. Pairing links are omitted unless that connection has Manage. Store/session
+  changes trigger publication, and a five-second host timer also checks OS state. Closing a channel removes its watch.
+  A client's list polling remains five seconds while visible; unsolicited status updates also refresh its controls.
+- Details reads item 105's report and the machine's connections, with levels, last seen and Revoke, only with Manage.
+  Remote labels and reports mask paths, keys and accounts; reports retain their line breaks. Details and pairing links
+  are discarded on disconnection or loss of Manage. Own-level narrowing needs no passkey; setting another device's
+  level requires Manage and a fresh passkey. The machine checks the ceiling before authentication, after it and at the
+  keychain write. The client also rechecks its now-known ceiling while a passkey sheet is open.
+- Prefer, Normal, Less often and Manual only are kept per client as routing choices in local storage. Nothing about a
+  machine's status or sign-ins is saved there. Freest reads those choices; choosing a named machine remains explicit.
+- Pair a device from afar uses the existing machine-generated, two-minute, one-try code. `pair_code` and `pair_allow`
+  each need Manage and their own passkey. The new device's four digits and chosen grant go back to the machine, which
+  verifies them and records the pairing through the existing keychain path. Manage without Terminal cannot give it;
+  closing the manager's channel or narrowing its grant while pairing prevents the device from being retained.
+- Local Sharing and access can bootstrap Manage for a Work connection. The main remote-access switch, relay and
+  Tailscale remain opt-in; this item turns none of them on. New desktop words are in English, Japanese, Korean and
+  Simplified Chinese under `machines`; the browser uses its existing English string interface.
+
 ### 9. Updates for all at once
 
 Update all, on the machines page, needs Manage on each machine it updates. A confirmation lists each machine with its
@@ -473,6 +500,57 @@ itself: a lane that waited on an ask still waits. The client sees the new versio
 
 A machine on an older version answers `status` with the requests it serves, and the client offers only those, so a
 newer client never sends an older machine what it cannot read.
+
+#### What 108h built (29 Nov 2026)
+
+- Update all snapshots every machine, its current and newest version, restart/skip reason, working count and the names
+  and revision tokens of turns that Now would stop. It skips offline machines, Manual only, missing Manage, unsupported
+  update requests and machines with no update reported. A changed version requires a fresh confirmation. Each included
+  machine answers its own passkey before anything is queued.
+- On the wire, `update` has exactly `t`, `id`, `now`, `turns` and an optional `passkey`. Every extra field, including
+  `address`, `url`, `file`, `version` or `endpoint`, is refused whole before a challenge. When idle requires an empty
+  turn list. The challenge's choice is the digest of `JSON.stringify(["update", { now, turns }, newest])`, where
+  `newest` comes from this channel's last `status`, never a request field. The machine passes that version internally
+  to its updater, which rechecks its compiled feed and refuses a changed version. No client chooses a download source.
+- The machine reuses the installed Tauri updater with only a timeout: its default endpoint and signature key remain
+  `tauri.conf.json`'s. It installs only after no chat turn, preparing lane, agent terminal or open ask remains, and
+  after synchronously reserving admission. Starts and sends, including those that awaited preparation, recheck that
+  reservation before reaching the shell. An admitted input remains busy until an authoritative turn or rejection,
+  even if the shell acknowledged it before `turn.start`; one turn consumes only one queued input. Unresolved inputs
+  and queued sends conservatively keep the update waiting until its consent expires. A signature or install failure
+  never relaunches and releases admission, even if storage cannot remove the conservative no-continuation marker.
+- A queued request waits for at most 24 hours, then expires if still busy; the deadline never authorizes stopping work
+  or answering an ask. Now stops only the exact chat turn revisions shown and still waits for asks. A changed turn
+  list is refused. Preparing lanes and agent terminals are conservatively busy and cannot be stopped by this chat-turn
+  request: stop those locally or choose When idle. A queued consent ends if its authorizing channel closes or loses
+  Manage. Once installation has begun, switching remote access off does not cancel its completion and relaunch.
+- Before installation, the app verifies a durable no-continuation marker. At the next boot every restored session is
+  manual, including terminals and folder chats that ordinarily reconnect. Nothing sends or starts by itself. A failed
+  install releases the temporary marker; after installation commits, a failed relaunch keeps it for the next boot.
+  The next status shows the running version or a translated failure reason. This Mac's ordinary update button is
+  unchanged.
+- Tests cover the exact update fields, Manage, one-use pairing and ceilings, status throttling, idle and admission
+  races, version changes during consent, manual restoration and older-machine capability filtering. Real browser
+  layout, passkey prompts and a published signed release updating a machine on the previous version remain checks for
+  the lead and owner. No Playwright spec or real update was run in this helper's sandbox; no Rust was changed.
+
+
+Verification from the finishing helper, 29 Nov 2026:
+
+| Command | Result |
+| --- | --- |
+| `pnpm --filter @manut/machine-client test` | PASS: 64 tests in 9 files |
+| `pnpm --filter @manut/web test` | PASS: 1,006 tests in 43 files |
+| `pnpm --filter @manut/desktop exec vitest related --run --maxWorkers=2 src/app/resumeBoot.test.ts src/app/resumeBoot.ts src/i18n/en/machines.ts src/i18n/ja/machines.ts src/i18n/ko/machines.ts src/i18n/zh/machines.ts src/machines/Management.test.tsx src/machines/Management.tsx src/machines/client.ts src/machines/passkeys.ts src/machines/view.ts src/remote/fromMachine.test.ts src/remote/fromMachine.ts src/remote/host.test.ts src/remote/host.ts src/remote/keys.ts src/remote/manage.test.ts src/remote/manage.ts src/remote/pairing.ts src/remote/serve.ts src/remote/state.ts src/remote/update.test.ts src/remote/update.ts src/remote/updateAdmission.test.ts src/remote/updateGate.ts src/remote/work.ts src/sessions/sessions.ts src/sessions/terminals.ts src/settings/MachinesPage.tsx src/settings/RemotePage.test.tsx src/settings/RemotePage.tsx src/state/createStore.ts` | PASS: 8,255 tests in all 571 related desktop files |
+| `pnpm --config.verify-deps-before-run=false typecheck` | PASS: all workspace packages |
+| `pnpm --filter @manut/web build` and `pnpm --filter @manut/desktop build` | PASS: both bundles; desktop still reports chunk-size and ineffective-dynamic-import warnings |
+| `pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run src/remote/update.test.ts -t 'idle rule'`, with both idle guards changed from OR to AND | FAIL as intended: both the turn-only and ask-only cases installed unexpectedly. Mutant rejected, source restored before the green gate |
+| `pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run src/remote/manage.test.ts -t 'above the manager'`, with `mayGive`'s `within` ceiling guard removed | FAIL as intended: both pairing and level changes returned a challenge above the manager's ceiling. Mutant rejected, source restored before the green gate |
+| `git diff --check` | PASS |
+
+The desktop gate includes the four dictionary checks and the delayed-input, manual-restore and durable-marker tests.
+The old i18n snapshot suite and directory are absent in this checkout, so no snapshot was generated. Rust tests were
+not needed because no Rust changed. Playwright and a real signed update remain unrun for the sandbox reasons above.
 
 ### 10. Moving a project
 

@@ -87,6 +87,7 @@ mod tray;
 mod turn_files;
 mod update_channel;
 mod voice;
+mod windows;
 mod workflows;
 
 use std::path::PathBuf;
@@ -2120,7 +2121,7 @@ pub fn run() {
     let mut context = tauri::generate_context!();
     let hidden = run_as_machine::prepare_start(context.config_mut(), machine.on());
     let builder = tauri::Builder::default();
-    let builder = builder.manage(machine);
+    let builder = builder.manage(machine).manage(windows::Windows::default());
     // macOS: Close Window (⌘W) asks the page first, so a split pane closes instead of the window (app_menu.rs). Other
     // systems keep no menu, as before.
     #[cfg(target_os = "macos")]
@@ -2174,15 +2175,8 @@ pub fn run() {
             tray::window_event(window, event);
             outpost::window_event(window, event);
         })
-        // The outpost's window shows the shop's sites, never the app: every command from it is refused here, before
-        // Tauri's own check is even asked (outpost/browser.rs).
-        .invoke_handler(move |invoke| {
-            if outpost::is_outpost_webview(invoke.message.webview_ref().label()) {
-                invoke.resolver.reject("not allowed");
-                return true;
-            }
-            commands(invoke)
-        })
+        // Custom commands need a caller allowlist in addition to Tauri's plugin and origin checks.
+        .invoke_handler(move |invoke| app_invoke(invoke, commands))
         .setup(move |app| {
             // Build the configured main window once, with only the credential-free picker added to all frames.
             design_mode::main_window(app)?;
@@ -2302,6 +2296,17 @@ pub fn run() {
 /// The label of the app's own window (tauri.conf.json's window, which names none).
 const MAIN: &str = "main";
 
+fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl FnOnce(tauri::ipc::Invoke<R>) -> bool) -> bool {
+    let caller = invoke.message.webview_ref();
+    let allowed = !outpost::is_outpost_webview(caller.label()) && (caller.label() == MAIN || caller.try_state::<windows::Windows>()
+        .is_some_and(|state| state.allows(caller.label(), invoke.message.command())));
+    if !allowed {
+        invoke.resolver.reject("not allowed");
+        return true;
+    }
+    commands(invoke)
+}
+
 /// The app's window loads only its own pages, empty frames and pages on this computer's addresses (preview.rs
 /// `app_window_may_load`): the frame beside a lane shows a preview's page there, and a link in that page to another site, or
 /// anything that would take the window away from the app, is cancelled. The shell's second look at what the frame shows,
@@ -2316,6 +2321,15 @@ fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 /// Every command the page may call (`invoke_handler` in `run` refuses them all to the outpost's window).
 fn commands(invoke: tauri::ipc::Invoke) -> bool {
     let answer: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        windows::windows_bootstrap,
+        windows::windows_publish,
+        windows::windows_snapshot,
+        windows::windows_enqueue,
+        windows::windows_drain,
+        windows::windows_complete,
+        windows::windows_receipt,
+        windows::windows_forget,
+        windows::windows_focus,
         open_external,
         account_env,
         account_clis,
@@ -2757,6 +2771,72 @@ mod tests {
         }
         // the outpost's window shows the shop's sites: its own guard decides, and this one lets it be
         assert!(guard.on_navigation(outpost.as_ref(), &url("https://example.com/")));
+    }
+
+    #[test]
+    fn window_caller_guard_denies_every_raw_command_to_unregistered_labels() {
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::webview::InvokeRequest;
+        let ran = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let noted = ran.clone();
+        let app = tauri::test::mock_builder()
+            .invoke_handler(move |invoke| super::app_invoke(invoke, |invoke| {
+                noted.lock().unwrap().push(invoke.message.command().to_string());
+                invoke.resolver.resolve("ran");
+                true
+            }))
+            .build(tauri::generate_context!(test = true)).unwrap();
+        let names = command_names();
+        for label in ["main", "secondary", "outpost", "unknown", "main-forged"] {
+            let view = tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
+            for name in &names {
+                let result = tauri::test::get_ipc_response(&view, InvokeRequest {
+                    cmd: name.clone(), callback: CallbackFn(0), error: CallbackFn(1),
+                    url: "tauri://localhost".parse().unwrap(),
+                    body: InvokeBody::Json(serde_json::json!({"label": "main", "sender": "main", "owner": true})),
+                    headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
+                });
+                if label == "main" {
+                    assert!(result.is_ok(), "{label}: {name}");
+                } else {
+                    assert_eq!(result.unwrap_err(), serde_json::json!("not allowed"), "{label}: {name}");
+                }
+            }
+        }
+        assert_eq!(ran.lock().unwrap().len(), names.len());
+    }
+
+    #[test]
+    fn window_caller_guard_allows_only_listed_bridge_commands_to_a_registered_secondary() {
+        use tauri::{Manager, ipc::{CallbackFn, InvokeBody}, webview::InvokeRequest};
+        let ran = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let noted = ran.clone();
+        let app = tauri::test::mock_builder().manage(super::windows::Windows::default())
+            .invoke_handler(move |invoke| super::app_invoke(invoke, |invoke| {
+                noted.lock().unwrap().push(invoke.message.command().to_string());
+                invoke.resolver.resolve("ran"); true
+            })).build(tauri::generate_context!(test = true)).unwrap();
+        let names = command_names();
+        for name in ["chat_input", "shell_start", "session_file_read", "pull_action_settle"] {
+            assert!(names.iter().any(|n| n == name), "missing raw command {name}");
+        }
+        app.state::<super::windows::Windows>().0.lock().unwrap().register_secondary(
+            super::windows::Target::Lane { lane_id: "lane-a".into() }).unwrap();
+        for label in ["main", "secondary", "outpost", "unknown"] {
+            let view = tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
+            for name in names.iter().map(String::as_str).chain(["future_raw_command"]) {
+                let response = tauri::test::get_ipc_response(&view, InvokeRequest {
+                    cmd: name.into(), callback: CallbackFn(0), error: CallbackFn(1),
+                    url: "tauri://localhost".parse().unwrap(), body: InvokeBody::Json(serde_json::json!({"label":"main", "owner":true})),
+                    headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
+                });
+                let expected = label == "main" || (label == "secondary" && super::windows::BRIDGE_COMMANDS.contains(&name));
+                assert_eq!(response.is_ok(), expected, "{label}: {name}");
+            }
+        }
+        let expected = names.len() + 1 + super::windows::BRIDGE_COMMANDS.len();
+        assert_eq!(ran.lock().unwrap().len(), expected);
+        for name in super::windows::BRIDGE_COMMANDS { assert!(names.iter().any(|n| n == name), "unwired bridge command {name}"); }
     }
 
     #[test]

@@ -76,6 +76,7 @@ export interface RemoteViewProps {
   onUnpair(id: string): void;
   /** Sets what a paired phone may do from afar (item 108b). */
   onLevel?(id: string, level: Level): void;
+  onManage?(id: string, on: boolean): void;
   /** Tailscale on this Mac (item 78f-2b), read when the page opens; null until read, or where there is no shell. */
   readonly tailscaleHere?: TailscaleState | null;
   readonly tailscaleConsenting?: boolean;
@@ -328,6 +329,7 @@ export function RemoteView(props: RemoteViewProps) {
                     onChange={(level) => props.onLevel?.(phone.id, level as Level)}
                     testId="remote-level"
                   />
+                  {grant.level === "work" && <Toggle on={grant.manage} label={t("machines.manage.permission", { name: phone.name })} onChange={(on) => props.onManage?.(phone.id, on)} testId="remote-manage" />}
                   <button type="button" className="btn" onClick={() => props.onUnpair(phone.id)} data-testid="remote-unpair">
                     {t("rm.unpair")}
                   </button>
@@ -407,6 +409,7 @@ export function RemotePage() {
       onCode={(code) => void remoteMac().typeCode(code)}
       onUnpair={(id) => void remoteMac().unpair(id)}
       onLevel={(id, level) => void remoteMac().setLevel(id, level).catch(() => undefined)}
+      onManage={(id, on) => void remoteMac().setManage(id, on).catch(() => undefined)}
       tailscaleHere={here}
       tailscaleConsenting={tsConsenting}
       onTailscale={(on) => {

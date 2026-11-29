@@ -35,6 +35,7 @@ import {
 } from "@manut/remote-channel";
 import { type RemoteVault, cleanName } from "./keys";
 import type { Timers } from "./link";
+import { DEFAULT_GRANT, type Grant } from "./levels";
 
 /** How long the phone has to make its passkey once the digits were typed. */
 export const REGISTRATION_TTL_MS = 120_000;
@@ -90,6 +91,9 @@ interface Open {
   timer: unknown;
   /** Frames are read one at a time, in order. */
   chain: Promise<void>;
+  may: () => string | null;
+  grantLevel: Grant;
+  allowMay: () => string | null;
 }
 
 export class PairingDoor {
@@ -116,7 +120,8 @@ export class PairingDoor {
   }
 
   /** Shows a new code. Refused (false) while another pairing is open, or when the Mac already has the most phones. */
-  async start(): Promise<boolean> {
+  async start(may: () => string | null = () => null): Promise<boolean> {
+    if (may()) return false;
     if (this.#open) return false;
     if (this.#deps.vault.full) {
       this.#show({ phase: "failed", reason: "full" });
@@ -128,6 +133,7 @@ export class PairingDoor {
     } catch {
       return false;
     }
+    if (may()) { this.#deps.vault.closePairing(); return false; }
     const createdAt = this.#deps.now();
     const offer = newPairingOffer(this.#deps.hostId, this.#deps.random ?? systemRandom, this.#deps.tailnet?.() ?? undefined);
     let link: string;
@@ -143,7 +149,7 @@ export class PairingDoor {
       offer.doorToken.fill(0);
     }
     // Another pairing started meanwhile: the window the shell opened is that one's.
-    if (this.#open) return false;
+    if (this.#open || may()) return false;
     const open: Open = {
       doorId: offer.doorId,
       mac,
@@ -155,6 +161,7 @@ export class PairingDoor {
       challenge: null,
       timer: null,
       chain: Promise.resolve(),
+      may, grantLevel: DEFAULT_GRANT, allowMay: () => null,
     };
     this.#open = open;
     open.timer = this.#deps.timers.set(() => this.#expire(open), Math.max(0, mac.expiresAt - createdAt));
@@ -233,9 +240,12 @@ export class PairingDoor {
   }
 
   /** The four digits the person typed from the phone. Taken once: a wrong or late code ends this pairing. */
-  async typeCode(typed: string): Promise<boolean> {
+  async typeCode(typed: string, grant: Grant = DEFAULT_GRANT, may: () => string | null = () => null): Promise<boolean> {
     const open = this.#open;
     if (!open || open.step !== "code" || open.stream === null) return false;
+    if (open.may() || may()) { this.#end(open, "refused"); return false; }
+    open.grantLevel = grant;
+    open.allowMay = may;
     open.step = "registration";
     let channel: Channel;
     try {
@@ -291,19 +301,22 @@ export class PairingDoor {
     if (body.t !== "registered" || !credentialId || !clientDataJSON || !authenticatorData || !name) return this.#refuse(open, stream, "refused");
     const checked = await verifyPasskeyRegistration({ credentialId, clientDataJSON, authenticatorData }, { challenge, rp: this.#deps.rp });
     if (this.#open !== open) return;
+    if (open.may() || open.allowMay()) return this.#refuse(open, stream, "refused");
     if (!checked.ok) return this.#refuse(open, stream, "refused");
     if (this.#deps.vault.credentialTaken(checked.passkey.credentialId)) return this.#refuse(open, stream, "taken");
     if (this.#deps.vault.full) return this.#refuse(open, stream, "full");
     const tokenHash = await doorTokenHash(grant.doorToken);
     const deviceId = grant.deviceId;
     try {
-      await this.#deps.vault.add({ id: deviceId, name, pairedAt: this.#deps.now(), k: grant.secret, tokenHash, passkey: checked.passkey });
+      if (open.may() || open.allowMay()) return this.#refuse(open, stream, "refused");
+      await this.#deps.vault.add({ id: deviceId, name, pairedAt: this.#deps.now(), k: grant.secret, tokenHash, passkey: checked.passkey, grant: open.grantLevel });
     } catch {
       return this.#refuse(open, stream, "refused");
     }
-    if (this.#open !== open) {
+    if (this.#open !== open || open.may() || open.allowMay()) {
       // Cancelled or switched off while the keychain wrote: the phone is not kept.
       await this.#deps.vault.remove(deviceId).catch(() => undefined);
+      if (this.#open === open) this.#end(open, "refused");
       return;
     }
     this.#deps.allowDevice(deviceId, tokenHash);

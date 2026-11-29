@@ -22,7 +22,7 @@
 ///   "Your Mac needs you". At every session the phone tells the Mac its address as it is now, or none, so a Mac that
 ///   missed a change, or a browser that renewed its subscription, catches up. Turned off, or Forget this Mac, ends the
 ///   subscription.
-import { answerOption, decisionChallenge, fromBase64Url, pushAddressOk } from "@manut/remote-channel";
+import { answerOption, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import type { PhonePush } from "./notify";
@@ -66,6 +66,7 @@ export interface MacBackend {
   /// The push key the API offers and the browser's notifications (item 78d); absent where there are none.
   pushKey?(): Promise<string | null>;
   readonly push?: PhonePush;
+  readonly preferences?: { read(id: string): Preference; write(id: string, value: Preference): void };
 }
 
 /// Why "Tell me when my Mac needs me" did not go as asked, or that the Mac hears it at the next session.
@@ -138,6 +139,7 @@ export type MacView =
       readonly link: LinkState;
       readonly down: DownWhy | null;
       /// When the Mac last confirmed what is shown, in ms; null before anything arrived.
+      readonly road?: "relay" | "tailnet" | null;
       readonly confirmedAt: number | null;
       /// The view was cleared after 15 minutes without the Mac.
       readonly cleared: boolean;
@@ -405,6 +407,7 @@ export class MacRemote {
     const link = opened.link;
     this.#link = link;
     link.onEvent = (message) => this.#onEvent(message);
+    this.#paired((v) => ({ ...v, road: link.road ?? null }));
     link.onRoad = (road) => this.#onRoad(road);
     link.onEnd = (end) => {
       if (this.#link !== link) return;
@@ -605,6 +608,12 @@ export class MacRemote {
 
   #onEvent(message: Message): void {
     this.#confirmed();
+    if (message.t === "status") {
+      const machine = readMachine(message);
+      if (machine && !mayRequest(machine, "projects")) this.#projectsRead = false;
+      if (machine) this.#paired((v) => ({ ...v, machine, projects: mayRequest(machine, "projects") ? v.projects : [] }));
+      return;
+    }
     const chat = typeof message.chat === "string" ? message.chat : null;
     const event = readEvent(message.event);
     if (!chat || !event) return;
@@ -763,6 +772,11 @@ export class MacRemote {
   async #readMachine(): Promise<void> {
     const answer = await this.#ask({ t: "status" });
     if (!answer) return;
+    if (answer.t === "refused" && answer.reason === "unknown_request") {
+      this.#projectsRead = false;
+      this.#paired((v) => ({ ...v, machine: null, projects: [] }));
+      return;
+    }
     const machine = readMachine(answer);
     if (!machine) return;
     this.#paired((v) => ({ ...v, machine, projects: mayRequest(machine, "projects") ? v.projects : [] }));
@@ -787,25 +801,63 @@ export class MacRemote {
   async revoke(device: string): Promise<Message | null> {
     return this.#operate("revoke", { device }, device === this.#mac?.deviceId);
   }
+  async update(now: boolean, turns: readonly string[]): Promise<Message | null> {
+    return this.#operate("update", { now, turns: [...turns] });
+  }
+  async details(): Promise<Message | null> {
+    if (!this.may("report")) return null;
+    const result = await this.#ask({ t: "report" });
+    if (!this.may("report") || result?.t !== "report" || typeof result.report !== "string" || !Array.isArray(result.connections) || result.connections.length > 7) return null;
+    const connections = [];
+    for (const raw of result.connections) {
+      if (!raw || typeof raw !== "object") return null;
+      const c = raw as Message;
+      if (typeof c.id !== "string" || !DEVICE_ID.test(c.id) || typeof c.name !== "string" || !isGrant(c.grant) || typeof c.lastSeen !== "number" || !Number.isSafeInteger(c.lastSeen) || c.lastSeen < 0) return null;
+      connections.push({ id: c.id, name: c.name, grant: { level: c.grant.level, terminal: c.grant.terminal, manage: c.grant.manage }, lastSeen: c.lastSeen });
+    }
+    return { t: "report", report: result.report, connections };
+  }
+  async pairCode(): Promise<Message | null> { return this.#operate("pair_code", {}); }
+  async pairAllow(digits: string, grant: Grant): Promise<Message | null> {
+    const info = this.#view.phase === "paired" ? this.#view.machine : null;
+    if (!info || !mayGive(info.grant, grant, false)) return null;
+    return this.#operate("pair_allow", { digits, grant: { level: grant.level, terminal: grant.terminal, manage: grant.manage } });
+  }
+  async setLevel(device: string, grant: Grant): Promise<Message | null> {
+    const info = this.#view.phase === "paired" ? this.#view.machine : null;
+    const own = device === this.#mac?.deviceId;
+    if (!info || !mayGive(info.grant, grant, own)) return null;
+    const answer = await this.#operate("set_level", { device, grant: { level: grant.level, terminal: grant.terminal, manage: grant.manage } }, own);
+    if (answer?.t === "done") await this.#readMachine();
+    return answer;
+  }
   clearOperation(): void { this.#operationGeneration += 1; this.#pendingOperation?.(); this.#pendingOperation = null; this.#paired((v) => ({ ...v, operation: { busy: false, note: null, confirm: null } })); }
   async #operate(name: string, payload: Message, own = false): Promise<Message | null> {
     const view = this.#view, mac = this.#mac, link = this.#link;
     if (!mac || !link || view.phase !== "paired" || view.operation.busy || view.operation.confirm || !this.may(name, payload, own)) return null;
     const info = view.machine;
     if (!info) return null;
+    const expectedVersion = name === "update" ? info.status.update?.newest : null;
+    if (name === "update" && !expectedVersion) return null;
     const generation = ++this.#operationGeneration;
-    const current = () => generation === this.#operationGeneration && this.#link === link && this.#mac?.hostId === mac.hostId && this.#mac.deviceId === mac.deviceId && this.#mac.k === mac.k && !this.#disposed && this.may(name, payload, own);
+    const current = () => {
+      const machine = this.#view.phase === "paired" ? this.#view.machine : null;
+      return generation === this.#operationGeneration && this.#link === link && this.#mac?.hostId === mac.hostId && this.#mac.deviceId === mac.deviceId && this.#mac.k === mac.k && !this.#disposed && this.may(name, payload, own)
+        && !!machine && machine.binding === info.binding
+        && (name !== "update" || machine.status.update?.newest === expectedVersion)
+        && (!["pair_allow", "set_level"].includes(name) || isGrant(payload.grant) && mayGive(machine.grant, payload.grant, own));
+    };
     const state = (operation: Operation) => { if (this.#link === link) this.#paired((v) => ({ ...v, operation })); };
     state({ busy: true, note: null, confirm: null });
     const request = { t: name, ...payload };
     const finish = (answer: Message | null) => {
-      if (generation === this.#operationGeneration && this.#link === link) state({ busy: false, note: answer?.t === "done" ? "done" : !answer ? "no_answer" : noteFor(answer.reason), confirm: null });
+      if (generation === this.#operationGeneration && this.#link === link) state({ busy: false, note: answer?.t === "done" || answer?.t === "pair_code" ? "done" : !answer ? "no_answer" : noteFor(answer.reason), confirm: null });
       return answer;
     };
     const first = await this.#ask(request);
     if (!current()) return finish(null);
     if (first?.t !== "challenge") return finish(first);
-    const option = await answerOption(JSON.stringify([name, payload]));
+    const option = await answerOption(JSON.stringify(name === "update" ? [name, payload, expectedVersion] : [name, payload]));
     let nonce: Uint8Array;
     try { nonce = fromBase64Url(String(first.nonce)); } catch { return finish(null); }
     if (!current() || first.binding !== info.binding || first.revision !== 1 || first.option !== option || nonce.length !== 32
@@ -815,7 +867,7 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(name === "start" || name === "send" || name === "revoke" ? { purpose: name } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "revoke", "update", "pair_code", "pair_allow", "set_level"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }));
       } catch (error) {

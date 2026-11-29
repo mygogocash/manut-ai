@@ -16,7 +16,14 @@ import { localPushStore } from "./push";
 import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
 import type { DoorEvent, DoorShell } from "./door";
-import { fromMachine } from "./fromMachine";
+import { fromMachine, machineActivity } from "./fromMachine";
+import { MachineUpdater, machineUpdateHost } from "./update";
+import { reserveMachineUpdate } from "./updateGate";
+import { holdResumeForMachineUpdate } from "../app/resumeBoot";
+import { awakeEnabled } from "../lib/power";
+import { gather, systemFacts } from "../report/gather";
+import { buildReport } from "../report/report";
+import { machineText } from "./manage";
 import { getSessions } from "../sessions/sessions";
 import { getHost } from "../sessions/host";
 import { accountHost } from "../settings/accounts/native";
@@ -119,6 +126,30 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
     const setting = readRuntimeSetting();
     const origin = setting.mode === "connected" ? setting.origin : null;
     const store = getStore();
+    const sessions = getSessions();
+    const readActivity = () => machineActivity({ store, sessions });
+    const updater = new MachineUpdater({
+      host: machineUpdateHost(), read: readActivity,
+      stop: async (token) => {
+        if (!readActivity().turns.some((turn) => turn.id === token)) return "changed";
+        const [key, revision] = JSON.parse(token) as [string, string];
+        // Only a turn that is still exactly the one shown may be interrupted by this confirmation.
+        if (store.getState().chats[key]?.turn?.id !== revision) return "not_taken";
+        return storeActions(store).stop(key);
+      },
+      acquireIdle: () => {
+        const release = reserveMachineUpdate();
+        if (!release) return null;
+        const current = readActivity();
+        if (current.turns.length || current.asks) { release(); return null; }
+        return release;
+      },
+      holdResume: holdResumeForMachineUpdate,
+      now: () => Date.now(),
+      timers: { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) },
+      changed: () => { if (made?.isOn) made.publish(); },
+    });
+    let facts: ReturnType<typeof systemFacts> | null = null;
     made = new RemoteMac({
       keyring: shellKeyring(),
       origin,
@@ -126,8 +157,20 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       probe: origin ? healthProbe(origin) : async () => "unknown",
       chats: fromStore(store),
       actions: storeActions(store),
+      manage: {
+        report: async () => machineText(buildReport(await gather())),
+        update: (now, turns, may, version) => updater.request(now, turns, may, version),
+      },
       work: fromMachine({
-        sessions: getSessions(), store, host: getHost(),
+        sessions, store, host: getHost(),
+        telemetry: async () => {
+          // A slow release feed must not hold status past the client's request timeout.
+          void updater.refresh();
+          facts ??= systemFacts().catch(() => ({ app: "", macos: "", chip: "" }));
+          // Reuse the shell's existing read-only system-name command, without exposing an address or a path.
+          const name = inTauri() ? await (await import("@tauri-apps/api/core")).invoke<string>("host_name").catch(() => "") : "";
+          return { name, version: (await facts).app, keepAwake: awakeEnabled(), update: updater.snapshot() };
+        },
         identity: async (cwd) => {
           if (!inTauri()) return null;
           const { invoke } = await import("@tauri-apps/api/core");
@@ -143,15 +186,24 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       door: shellDoor(),
       pushes: localPushStore(),
     });
+    let wasOn = false;
+    made.subscribe((value) => {
+      if (value.on === wasOn) return;
+      wasOn = value.on;
+      if (value.on) void updater.refresh();
+      else updater.dispose();
+    });
     // Phones watching a chat hear what moved, a quarter of a second at most after the store changed.
     let pending: ReturnType<typeof setTimeout> | null = null;
-    store.subscribe(() => {
+    const publish = () => {
       if (pending !== null || !made.isOn) return;
       pending = setTimeout(() => {
         pending = null;
         made.publish();
       }, 250);
-    });
+    };
+    store.subscribe(publish);
+    sessions.subscribe(publish);
   }
   remote = made;
   snapshot = made.snapshot();

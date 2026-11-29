@@ -42,6 +42,8 @@ import { Projector, askBinding } from "./project";
 import { type PushStore, PushPlan, memoryPushStore } from "./push";
 import { type ChatSources, type MacActions, Server } from "./serve";
 import type { MachineWork } from "./work";
+import type { MachineManagement } from "./manage";
+import { machineText } from "./manage";
 
 export interface RemoteMacDeps {
   readonly keyring: Keyring;
@@ -53,6 +55,7 @@ export interface RemoteMacDeps {
   readonly chats: ChatSources;
   readonly actions: MacActions;
   readonly work?: MachineWork;
+  readonly manage?: MachineManagement;
   now(): number;
   readonly timers?: Timers;
   readonly random?: RandomBytes;
@@ -132,6 +135,7 @@ export class RemoteMac {
   #pairingView: PairingView = { phase: "idle" };
   /** Bumped by each turn on or off, so work that awaited across one stops there. */
   #generation = 0;
+  #statusTimer: unknown = null;
 
   constructor(deps: RemoteMacDeps) {
     this.#deps = deps;
@@ -176,6 +180,7 @@ export class RemoteMac {
   #changed(): void {
     const snapshot = this.snapshot();
     for (const listener of this.#listeners) listener(snapshot);
+    this.#server?.publishStatus();
   }
 
   /** Reads the paired phones without making anything, for the page while the switch is off. */
@@ -262,8 +267,29 @@ export class RemoteMac {
       push: (deviceId, message) => this.#push(deviceId, message),
       projector: this.#projector,
       notify: (deviceId, endpoint) => this.#notify(deviceId, endpoint),
-      work: this.#deps.work,
+      work: this.#deps.work ? { ...this.#deps.work, status: async () => {
+        const status = await this.#deps.work!.status();
+        const pairing = this.#pairingView;
+        return { ...status, tailscale: this.#tailscale.state, roads: { relay: this.#linkState === "ready", tailnet: this.#tailscale.state === "on" },
+          pairing: pairing.phase === "showing" ? { phase: pairing.phase, link: pairing.link, expiresAt: pairing.expiresAt } : { phase: pairing.phase } };
+      } } : undefined,
       revoke: (deviceId) => this.unpair(deviceId),
+      manage: this.#deps.manage,
+      devices: {
+        connections: () => vault.phones().map((p) => ({ id: p.id, name: machineText(p.name), grant: p.grant, lastSeen: p.lastSeen ?? p.pairedAt })),
+        setLevel: (id, grant, may) => vault.setLevel(id, grant, may),
+        pairCode: async (may) => {
+          if (may() || !await this.#pairing?.start(may)) return null;
+          const view = this.#pairingView;
+          return view.phase === "showing" ? { phase: view.phase, link: view.link, expiresAt: view.expiresAt } : null;
+        },
+        pairAllow: async (digits, grant, may) => !may() && (await this.#pairing?.typeCode(digits, grant, may)) === true,
+      },
+      timers: this.#timers,
+      pushSession: (device, session, message) => {
+        const stream = Number(session), s = this.#streams.get(stream);
+        if (s?.state.kind === "open" && s.state.deviceId === device) this.#send(stream, s, message);
+      },
     });
     this.#pairing = new PairingDoor({
       hostId: identity.hostId,
@@ -286,6 +312,12 @@ export class RemoteMac {
     });
     link.setPresence("available", Math.floor(this.#deps.now() / 1000));
     link.start();
+    const statusTick = () => {
+      if (!this.#on || generation !== this.#generation) return;
+      this.#server?.publishStatus();
+      this.#statusTimer = this.#timers.set(statusTick, 5_000);
+    };
+    this.#statusTimer = this.#timers.set(statusTick, 5_000);
     this.#changed();
   }
 
@@ -295,6 +327,8 @@ export class RemoteMac {
     if (!this.#on) return;
     this.#on = false;
     this.#generation += 1;
+    if (this.#statusTimer !== null) this.#timers.clear(this.#statusTimer);
+    this.#statusTimer = null;
     this.#pairing?.cancel();
     this.#pairing = null;
     for (const stream of [...this.#streams.keys()]) this.#endStream(stream);
@@ -423,6 +457,17 @@ export class RemoteMac {
     } finally {
       this.#changed();
     }
+  }
+
+  /** Only the local Settings screen can bootstrap Manage; a remote grant always passes the manager's ceiling. */
+  async setManage(id: string, on: boolean): Promise<void> {
+    const vault = this.#vault ?? (await RemoteVault.open(this.#deps.keyring, false));
+    if (!this.#vault) this.#hold(vault);
+    const grant = vault.grant(id);
+    if (!grant || grant.level !== "work") throw new Error("not_offered");
+    const setting = vault.setLevel(id, { ...grant, manage: on });
+    this.#changed();
+    try { await setting; } finally { this.#changed(); }
   }
 
   /** Keeps the vault the page reads its phones from, and ends a phone's sessions the moment the vault forgets it, by

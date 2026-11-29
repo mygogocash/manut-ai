@@ -170,6 +170,15 @@ describe("what each phone may do from afar (item 108b)", () => {
     expect(choices(view({ phones: [pending] }))).toEqual([["What Pixel can do", ["Watch", "Answer (chosen)", "Work"]]]);
   });
 
+  it("offers Manage only for Work and displays the newest pending permission", () => {
+    const work = phone("C", "Mini", "work");
+    const html = view({ phones: [work, phone("A", "Phone", "answer")] });
+    expect([...html.matchAll(/data-testid="remote-manage"/g)]).toHaveLength(1);
+    expect(html).toContain('aria-label="Manage Mini"');
+    expect(html).toContain('aria-checked="false" aria-label="Manage Mini"');
+    expect(view({ phones: [{ ...work, pendingGrant: { ...work.grant, manage: true } }] })).toContain('aria-checked="true" aria-label="Manage Mini"');
+  });
+
   it("has its words in every language", () => {
     for (const l of LANGS) {
       for (const key of ["rm.level", "rm.level.watch", "rm.level.answer", "rm.level.work", "rm.levels"] as const) expect(DICT[l][key], `${l} ${key}`).toBeTruthy();
