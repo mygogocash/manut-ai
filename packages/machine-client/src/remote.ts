@@ -22,7 +22,7 @@
 ///   "Your Mac needs you". At every session the phone tells the Mac its address as it is now, or none, so a Mac that
 ///   missed a change, or a browser that renewed its subscription, catches up. Turned off, or Forget this Mac, ends the
 ///   subscription.
-import { MachineTerminal } from "./terminal";
+import { MachineTerminal, terminalBytes } from "./terminal";
 import { answerOption, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
@@ -195,6 +195,9 @@ export function noteFor(reason: unknown): AskNote {
       return "passkey_refused";
   }
 }
+
+/// A terminal's name is the UUID the machine made for it, never a number the shell uses.
+const TERMINAL_ID = /^[a-f0-9-]{36}$/i;
 
 export class MacRemote {
   readonly #terminals = new Map<string, MachineTerminal>();
@@ -615,12 +618,14 @@ export class MacRemote {
     this.#confirmed();
     if (message.t === "term_output" || message.t === "term_closed") {
       const id = message.terminal;
-      if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id)) return;
+      if (typeof id !== "string" || !TERMINAL_ID.test(id)) return;
+      // Output can come before the answer that names the terminal, so up to four unknown ones are held until it does.
       const term = this.#terminals.get(id) ?? (this.#openingTerminal && this.#earlyTerminals.size < 4 ? this.#earlyTerminal(id) : null);
       if (!term) return;
       if (message.t === "term_closed") { term.ended(); this.#terminals.delete(id); return; }
-      if (!Array.isArray(message.data) || message.data.length > 16 * 1024 || !message.data.every((b) => typeof b === "number" && Number.isInteger(b) && b >= 0 && b <= 255)) return;
-      term.receive(Uint8Array.from(message.data)); return;
+      const bytes = terminalBytes(message.data);
+      if (bytes) term.receive(bytes);
+      return;
     }
     if (message.t === "status") {
       const machine = readMachine(message);
@@ -827,7 +832,7 @@ export class MacRemote {
     const link = this.#link;
     try {
       const answer = await this.#operate("term_open", { project, cols, rows });
-      if (this.#link !== link || answer?.t !== "done" || typeof answer.terminal !== "string" || !/^[a-f0-9-]{36}$/i.test(answer.terminal)) return null;
+      if (this.#link !== link || answer?.t !== "done" || typeof answer.terminal !== "string" || !TERMINAL_ID.test(answer.terminal)) return null;
       const term = this.#earlyTerminals.get(answer.terminal) ?? this.#makeTerminal(answer.terminal);
       this.#earlyTerminals.delete(answer.terminal);
       if (term.closed) return null;

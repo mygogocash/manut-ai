@@ -283,7 +283,13 @@ export class RemoteMac {
       manage: this.#deps.manage,
       devices: {
         connections: () => vault.phones().map((p) => ({ id: p.id, name: machineText(p.name), grant: p.grant, lastSeen: p.lastSeen ?? p.pairedAt })),
-        setLevel: (id, grant, may) => vault.setLevel(id, grant, may),
+        setLevel: async (id, grant, may) => {
+          const setting = vault.setLevel(id, grant, may);
+          // A narrower grant is held at once, so a terminal it no longer allows closes now, not at the next thing the shell
+          // prints or the device types.
+          this.#changed();
+          try { await setting; } finally { this.#changed(); }
+        },
         pairCode: async (may) => {
           if (may() || !await this.#pairing?.start(may)) return null;
           const view = this.#pairingView;
@@ -476,6 +482,8 @@ export class RemoteMac {
     try { await setting; } finally { this.#changed(); }
   }
 
+  /** Only the local Settings screen gives Terminal, to a connection that already holds Work: a connection with Manage can
+   *  give it only up to what it holds itself (`mayGive`). Off closes that device's open terminals at once. */
   async setTerminal(id: string, on: boolean): Promise<void> {
     const vault = this.#vault ?? (await RemoteVault.open(this.#deps.keyring, false));
     if (!this.#vault) this.#hold(vault);
@@ -486,7 +494,8 @@ export class RemoteMac {
     try { await setting; } finally { this.#changed(); }
   }
 
-  closeTerminal(id: string): Promise<void> { return this.#deps.terminals?.close(id) ?? Promise.resolve(); }
+  /** Close, from the machine's own window. The person's press is the only way in, and the device is told why. */
+  closeTerminal(id: string): Promise<void> { return this.#deps.terminals?.close(id, "machine") ?? Promise.resolve(); }
 
   /** Keeps the vault the page reads its phones from, and ends a phone's sessions the moment the vault forgets it, by
    *  Unpair or by a pairing cancelled while the keychain wrote. */

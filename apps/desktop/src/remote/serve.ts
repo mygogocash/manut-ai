@@ -64,6 +64,7 @@ import { type Grant, type Rule, STAYS_ON_MACHINE, covers, ruleFor, isGrant, mayG
 import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatEvents, chatRow } from "./project";
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 import type { MachineManagement, ManageDevices } from "./manage";
+import { TERMINAL_PART } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
 import type { Timers } from "./link";
 
@@ -241,7 +242,7 @@ export class Server {
       if (!(request.project === null || text(request.project, 128)) || !terminalSize(request.cols, request.rows)) return refuse("malformed");
       payload = { project: request.project as string | null, cols: request.cols as number, rows: request.rows as number };
     } else if ((TERMINAL_REQUESTS as readonly string[]).includes(name)) {
-      if (!text(request.terminal, 64) || name === "term_input" && (typeof request.data !== "string" || !request.data.length || new TextEncoder().encode(request.data).length > 16 * 1024)
+      if (!text(request.terminal, 64) || name === "term_input" && (typeof request.data !== "string" || !request.data.length || new TextEncoder().encode(request.data).length > TERMINAL_PART)
         || name === "term_resize" && !terminalSize(request.cols, request.rows)) return refuse("malformed");
     } else if (name === "start") {
       const project = text(request.project), agent = text(request.agent, 128), title = text(request.title, 120), message = text(request.message, 32_000);

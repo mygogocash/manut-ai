@@ -92,6 +92,12 @@ export function knownMachineProjects(d: Pick<MachineDeps, "sessions" | "host">) 
   return knownProjects;
 }
 
+/** The folder a terminal from afar may start in: null for the user's home, a listed project's folder for its id, and
+ *  undefined for any other word, so a request can never name a folder the machine did not list itself. */
+export function terminalFolder(known: () => Promise<readonly { id: string; cwd: string }[]>): (project: string | null) => Promise<string | null | undefined> {
+  return async (project) => project === null ? null : (await known()).find((p) => p.id === project)?.cwd;
+}
+
 export function fromMachine(d: MachineDeps, image = raster): MachineWork {
   const knownProjects = knownMachineProjects(d);
   const projects = async () => {
