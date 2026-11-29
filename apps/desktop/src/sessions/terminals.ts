@@ -23,7 +23,7 @@ import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { termActs } from "./termActivity";
 import { isLinkId } from "./termLink";
-import { agentDef, idInUse, isShell, LAST_LINE_MAX, refusedResume, SHELL, termEnd, termMarkAgent, lastPrintedLine, setsUpScreen, UI_BYTES, sessionMode, type SessionRec, type Unseen } from "./agents";
+import { agentDef, asksFirst, idInUse, isShell, LAST_LINE_MAX, refusedResume, SHELL, termEnd, termMarkAgent, lastPrintedLine, setsUpScreen, UI_BYTES, sessionMode, type SessionRec, type Unseen } from "./agents";
 import type { ConvState, SessionHost } from "./host";
 import { pathsTyped, shellQuote } from "./attach";
 import { workDir } from "../code/laneBranch";
@@ -122,6 +122,15 @@ export function createTerminals(d: TerminalsDeps) {
   const startTerm = async (id: string, t: Term) => {
     const r = rec(id);
     if (!r) return;
+    // pi and OmO cannot ask before a tool runs, so no terminal of theirs reaches the host, whichever path mounted it (item
+    // 170): the row ends with the reason, and the shell refuses them too where every start passes (`launch_with`)
+    if (!asksFirst(r.agent)) {
+      t.closed = true;
+      const why = tr("ss.noAskPath", { agent: agentDef(r.agent).label });
+      feed(t.term, `\x1b[2m[${why}]\x1b[0m\r\n`);
+      patchRec(id, { status: "exited", exitCode: null, paused: undefined });
+      return;
+    }
     const run = ++t.run;
     const shell = isShell(r.agent);
     const io: TermIo = shell ? getShellHost() : host;

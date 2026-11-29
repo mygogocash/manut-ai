@@ -287,25 +287,35 @@ describe("sessions restore", () => {
     expect(id).toBe("s7");
   });
 
-  // item 139: pi and OmO cannot ask before a tool runs, so a chat of theirs saved before then comes back as their own terminal
-  // (OmO's continuing its conversation there), and nothing starts a chat of either
-  it("a pi or OmO chat saved before item 139 comes back as its own terminal and never starts as a chat", async () => {
+  // items 139 and 170: pi and OmO cannot ask before a tool runs, so a session of theirs saved before then (a chat from before
+  // item 139, or a terminal) comes back ended, never paused, and nothing starts it as a chat or a terminal: not the restore,
+  // Resume or Restart (its row says why, with neither button)
+  it("a pi or OmO session saved before item 170 comes back ended and never starts", async () => {
     const g: Record<string, unknown> = {};
     const store = createStore(quietBridge());
     const ss = createSessions(new MockHost(g), () => store);
     ss.restore([
       { id: "s8", agent: "pi", cwd: "/w/pi", startedAt: T, view: "chat", running: true },
       { id: "s9", agent: "omo", cwd: "/w/omo", startedAt: T, view: "chat", running: false, exitCode: 0, agentSession: "01a1c85a-703a-72fe-ae88-c1f9ffb5c249" },
+      { id: "s10", agent: "omo", cwd: "/w/omo", startedAt: T, view: "terminal", running: true, agentSession: "01a1c85a-703a-72fe-ae88-c1f9ffb5c249" },
+      { id: "s11", agent: "pi", cwd: "/w/pi", startedAt: T, view: "chat", running: true, job: "j1", workflow: "Review", lane: { name: "kit/review", base: "main", dir: "/w/lane" } },
+      { id: "s12", agent: "omo", cwd: "/w/omo", startedAt: T, view: "chat", running: true, helperOf: { lead: "s1", job: "j1", round: "r1", index: 0 } },
     ]);
+    await ss.loadAgents();
     await new Promise((r) => setTimeout(r, 30));
     const by = (id: string) => ss.getState().list.find((r) => r.id === id)!;
-    expect(by("s8")).toMatchObject({ view: "terminal", status: "exited", paused: true });
-    expect(by("s9")).toMatchObject({ view: "terminal", status: "exited", agentSession: "01a1c85a-703a-72fe-ae88-c1f9ffb5c249" });
+    for (const id of ["s8", "s9", "s10", "s11", "s12"]) {
+      expect(by(id), id).toMatchObject({ view: "terminal", status: "exited", exitCode: null });
+      expect(by(id).paused, id).toBeUndefined();
+      await ss.resume(id);
+      await ss.restart(id);
+    }
     await ss.resume("s8");
     await ss.restart("s9");
-    expect(((g.__manutSessionCalls ?? []) as { op: string }[]).filter((c) => c.op === "chat.start")).toEqual([]);
-    expect(by("s8").status).toBe("starting");
-    expect(by("s9")).toMatchObject({ status: "starting", view: "terminal" });
+    await ss.resume("s10");
+    await ss.restart("s10");
+    expect(((g.__manutSessionCalls ?? []) as { op: string }[]).filter((c) => c.op === "chat.start" || c.op === "start")).toEqual([]);
+    for (const id of ["s8", "s9", "s10", "s11", "s12"]) expect(by(id).status, id).toBe("exited");
   });
 
   it("a New session chat that never started comes back as a draft and is never started; its unsent text too", async () => {

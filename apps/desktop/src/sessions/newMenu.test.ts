@@ -72,8 +72,8 @@ describe("the + menu's two ways", () => {
     expect(both(info(["claude", "codex", "opencode"]))).toEqual({
       chat: ["claude", "codex", "opencode"],
       terminal: ["claude", "codex", "opencode"],
-      // DeepSeek Harness has no terminal here, so the terminal part never lists it
-      more: ["omo", "pi", "omp", "grok", "gemini", "qwen", "kimi", "copilot", "cline", "cursor-agent", "agy"],
+      // DeepSeek Harness has no terminal here, so the terminal part never lists it; pi and OmO are offered nowhere (item 170)
+      more: ["omp", "grok", "gemini", "qwen", "kimi", "copilot", "cline", "cursor-agent", "agy"],
     });
   });
 
@@ -105,6 +105,15 @@ describe("the + menu's two ways", () => {
     expect(both(info(["claude", "omp", "grok"]), recent).chat).toEqual(["claude", "grok", "omp"]);
     // pi and OmO cannot ask before a tool runs, so the chat part never lists them, whatever was used last (item 139)
     expect(both(info(["claude", "omo", "omp", "pi"]), [{ agent: "pi", cwd: "/a", at: 2 }]).chat).toEqual(["claude", "omp"]);
+  });
+
+  it("offers pi and OmO in neither part, installed or not, nor under More agents with an install line (item 170)", () => {
+    const recent = [{ agent: "pi", cwd: "/a", at: 2 }];
+    expect(both(info(["claude", "omo", "omp", "pi"]), recent)).toMatchObject({ chat: ["claude", "omp"], terminal: ["claude", "omp"] });
+    for (const installed of [["claude", "omo", "pi"], ["claude"], ["omo", "pi"], []]) {
+      const ways = both(info(installed), recent);
+      for (const id of ["pi", "omo"]) expect([...ways.chat, ...ways.terminal, ...ways.more], `${id} with ${installed}`).not.toContain(id);
+    }
   });
 });
 

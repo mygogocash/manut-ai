@@ -324,7 +324,8 @@ impl ChatSessions {
         }
         let a = agent(agent_id).ok_or_else(|| format!("unknown agent \"{agent_id}\""))?;
         crate::providers::may_start(a.label, mine)?;
-        // pi and OmO cannot ask before a tool runs, so they run only as their own terminal (item 139)
+        // pi and OmO cannot ask before a tool runs, so the app starts them nowhere (items 139 and 170): said here, before
+        // an adapter is made, and refused again where every start passes (`sessions::launch_with`)
         if crate::sessions::NO_ASKS.contains(&a.id) {
             return Err(crate::sessions::no_ask_path(a.label));
         }
@@ -1160,6 +1161,40 @@ mod tests {
     fn seen_lines(seen: &Path) -> Vec<String> {
         assert!(wait_for(|| seen.exists(), 20), "{} never ran", seen.display());
         std::fs::read_to_string(seen).unwrap().lines().map(str::to_string).collect()
+    }
+
+    /// Item 170: a chat or lane of pi or OmO never starts a process, whichever part of the app asks the shell for one through
+    /// `chat_start` (the + menu, a card's lane, a helper, a workflow, Ask several, an outside program's `open_chat`, a chat
+    /// saved before item 139 and restored, with its conversation id): a recorder set as their program is never run, no chat is
+    /// made, and the refusal says why. The same recorder as Claude Code's program runs, so the test would see a start.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_or_lane_of_pi_or_omo_never_starts_a_process() {
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-noask-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let c = ChatSessions::default();
+        let conversation = "01a1c85a-703a-72fe-ae88-c1f9ffb5c249";
+        let mut seen_files = Vec::new();
+        for (id, label) in [("pi", "pi"), ("omo", "OmO")] {
+            let (prog, seen) = recorder(&dir, id);
+            let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+            for resume in [None, Some(conversation)] {
+                assert_eq!(c.start_agent_mine_in(id, &dir, resume, &[], None, false, None, &mine, |_| {}).unwrap_err(), crate::sessions::no_ask_path(label), "{id}");
+            }
+            seen_files.push(seen);
+        }
+        assert_eq!(c.count(), 0);
+        let (claude, claude_seen) = recorder(&dir, "fake-claude");
+        c.start_agent_mine("claude", &dir, None, &[], None, false, &Stored { path: claude.to_string_lossy().into_owned(), ..Stored::default() }, |_| {}).unwrap();
+        assert!(!seen_lines(&claude_seen).is_empty(), "the recorder runs when a start is allowed");
+        for seen in &seen_files {
+            assert!(!seen.exists(), "{}", seen.display());
+        }
+        c.close_all();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Settings › Providers (item 74) on a real chat start: a turned-off agent starts no process at all; the path set is

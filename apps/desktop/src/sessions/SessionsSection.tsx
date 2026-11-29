@@ -23,7 +23,7 @@ import { keyedProps, useKeyShown } from "../app/keyHints";
 import { t } from "../i18n";
 import { composing } from "../lib/ime";
 import { AgentMark } from "./AgentMark";
-import { agentDef, agentLabel, chatAgents, draftFolder, folderChoices, folderName, installLine, offeredAgents, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
+import { agentDef, agentLabel, asksFirst, chatAgents, draftFolder, folderChoices, folderName, installLine, offeredAgents, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
 import { TermRowMark } from "./TermRowMark";
 import { SplitGlyph, splitWith, useSplit, useSplitPrune } from "./SplitView";
 import { pressToSplit } from "./splitDrag";
@@ -1243,11 +1243,12 @@ export function rowMenuItems(rec: Pick<SessionRec, "cwd" | "agentSession">, edit
   return ["rename", ...(rec.cwd ? (["reveal", "terminal", ...(editor ? (["editor"] as const) : [])] as const) : []), ...(rec.agentSession ? (["copy"] as const) : []), "here", "close"];
 }
 /** A TERMINALS row's menu: Rename, Reveal, Open in the system terminal, Open in the editor (only when one is installed, item 107), Copy link (its `manut://terminal/…`),
- *  New terminal here, Close. */
-export function termMenuItems(rec: Pick<SessionRec, "cwd" | "linkId">, mark?: PlaceMark | null, again = false, editor = false): RowAction[] {
+ *  New terminal here, Close. A row of pi or OmO, saved before item 170, has no New terminal here: the app starts them nowhere. */
+export function termMenuItems(rec: Pick<SessionRec, "cwd" | "linkId"> & { agent?: AgentId }, mark?: PlaceMark | null, again = false, editor = false): RowAction[] {
   // Pin and Done for now come after Rename when the row's marks are given (item 76; a terminal has no Snooze or Archive)
   const marks: RowAction[] = mark === undefined ? [] : (rowChoices("terminal", mark ?? undefined) as RowAction[]);
-  return ["rename", ...(again ? (["retitle"] as const) : []), ...marks, ...(rec.cwd ? (["reveal", "terminal", ...(editor ? (["editor"] as const) : [])] as const) : []), ...(rec.linkId ? (["link"] as const) : []), "here", "close"];
+  const here: RowAction[] = rec.agent && !asksFirst(rec.agent) ? [] : ["here"];
+  return ["rename", ...(again ? (["retitle"] as const) : []), ...marks, ...(rec.cwd ? (["reveal", "terminal", ...(editor ? (["editor"] as const) : [])] as const) : []), ...(rec.linkId ? (["link"] as const) : []), ...here, "close"];
 }
 export type RowAction = "rename" | "retitle" | "reveal" | "terminal" | "editor" | "copy" | "link" | "here" | "close" | "pin" | "unpin" | "settle" | "wake";
 

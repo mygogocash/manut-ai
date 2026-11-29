@@ -1,5 +1,5 @@
 // The mock session host for the browser and e2e: echoes terminal typing and answers chats with the same events as the shell. Split out of host.ts (item 125c); host.ts re-exports it.
-import { AGENTS, acpRow, agentDef, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
+import { AGENTS, acpRow, agentDef, asksFirst, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
 import { mockPtyOut, nextMockPty } from "./fg";
 import mockAcpAgents from "./mockAcpAgents.json";
 import { MockTurnFiles, type MockTurnGlobals, type TurnFilesHost } from "./turnFiles";
@@ -458,7 +458,8 @@ export class MockHost implements SessionHost, BuddyHost {
       version: versionAgent(a.id),
       signin: a.id === "claude" || a.id === "codex" || signinAgent(a.id),
       chat: found && (a.mode ?? "chat") === "chat" && a.id !== "dsh" ? [found, ...(custom ? (a.acp?.args ?? []) : fixed), ...(custom ? [] : args)].join(" ") : null,
-      terminal: found && !custom && a.id !== "dsh" ? [found, ...termFixed, ...args].join(" ") : null,
+      // none for pi and OmO, which the app starts nowhere (providers.rs `view_of`, item 170)
+      terminal: found && !custom && a.id !== "dsh" && asksFirst(a.id) ? [found, ...termFixed, ...args].join(" ") : null,
     };
   }
   async providers(): Promise<ProviderView[]> {
@@ -647,6 +648,8 @@ export class MockHost implements SessionHost, BuddyHost {
     if (link !== undefined && agent !== "omh") throw new Error(`${agent} sessions are not given a terminal link`);
     const id = nextMockPty();
     this.log({ op: "start", id, agent, cwd, cols, rows, ...(resume ? { resume } : {}), ...(sessionId ? { sessionId } : {}), ...(link ? { link } : {}), ...(account ? { account } : {}) });
+    // the shell's own refusal where every start passes (sessions::launch_with, item 170): pi and OmO never start, in its words
+    if (!asksFirst(agent)) throw new Error(`${agentDef(agent).label} does not ask before it runs a command or changes a file, so Manut AI does not start it.`);
     if (this.g.__manutMockMissing?.includes(agent)) throw new Error(`${agentDef(agent).label} is not installed (no \`${agentDef(agent).program}\` found)`);
     // as Claude Code: `--session-id` of a conversation it wrote is refused, `--resume` of one it never wrote too
     const convs = agent === "claude" ? this.convs() : {};

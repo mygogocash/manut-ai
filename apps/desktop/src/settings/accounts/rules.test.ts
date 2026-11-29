@@ -116,9 +116,11 @@ describe("splitGroups", () => {
       group("grok", [acc("default", "login")], { installed: false }),
     ];
     const { shown, missing } = splitGroups(gs, null);
-    expect(shown.map((g) => g.cli)).toEqual(["claude", "pi"]);
+    // pi holds an added account here, but has none since item 170 (the app starts pi nowhere): in neither list
+    expect(shown.map((g) => g.cli)).toEqual(["claude"]);
     expect(missing).toEqual(["Codex", "Grok"]);
-    expect(splitGroups(gs, { codex: true }).shown.map((g) => g.cli)).toEqual(["claude", "codex", "pi"]);
+    expect(splitGroups(gs, { codex: true, pi: true }).shown.map((g) => g.cli)).toEqual(["claude", "codex"]);
+    expect(splitGroups([group("pi", [acc("default", "login")], { installed: false })], null)).toEqual({ shown: [], missing: [] });
   });
 });
 
@@ -330,11 +332,11 @@ describe("pruneSeen (told pairs kept until their reset passes)", () => {
 });
 
 describe("Grok and pi accounts (item 101d)", () => {
-  it("adds a Grok account by running its own sign-in, and a pi account through pi's own /login in a terminal", () => {
+  it("adds a Grok account by running its own sign-in, and none for pi since item 170, whose sign-in was a pi terminal", () => {
     expect(SIGN_IN.claude).toBe("run");
     expect(SIGN_IN.codex).toBe("run");
     expect(SIGN_IN.grok).toBe("run");
-    expect(SIGN_IN.pi).toBe("session");
+    expect(SIGN_IN.pi).toBeNull();
     expect(CLI_NAME.grok).toBe("Grok");
     // oh-my-pi and Gemini CLI still add none
     expect(SIGN_IN.omp).toBeNull();
