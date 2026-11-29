@@ -35,7 +35,6 @@ impl<B: Backend> Awake<B> {
         Awake { backend, held: false, busy: false, release_at: None }
     }
 
-    #[cfg(test)]
     pub fn held(&self) -> bool {
         self.held
     }
@@ -184,7 +183,16 @@ mod os {
 
 enum Msg {
     Busy { busy: bool, now: bool },
+    Enabled(bool),
+    Machine(bool),
+    Status(Sender<Status>),
     Quit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Status {
+    pub enabled: bool,
+    pub held: bool,
 }
 
 /// The worker thread that owns the assertion; the app keeps one.
@@ -204,13 +212,24 @@ impl Power {
             .name("manut-power".into())
             .spawn(move || {
                 let mut m = Awake::new(backend);
+                let mut enabled = true;
+                let mut machine = false;
                 loop {
                     let msg = match m.deadline() {
                         Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
                         None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     };
                     match msg {
-                        Ok(Msg::Busy { busy, now }) => m.set_busy(busy, now, Instant::now()),
+                        Ok(Msg::Busy { busy, now }) => m.set_busy(busy && (enabled || machine), now, Instant::now()),
+                        Ok(Msg::Enabled(on)) => {
+                            enabled = on;
+                            if !(enabled || machine) { m.set_busy(false, true, Instant::now()); }
+                        }
+                        Ok(Msg::Machine(on)) => {
+                            machine = on;
+                            if !(enabled || machine) { m.set_busy(false, true, Instant::now()); }
+                        }
+                        Ok(Msg::Status(reply)) => { let _ = reply.send(Status { enabled: enabled || machine, held: m.held() }); }
                         Err(RecvTimeoutError::Timeout) => m.tick(Instant::now()),
                         Ok(Msg::Quit) | Err(RecvTimeoutError::Disconnected) => {
                             m.quit();
@@ -227,6 +246,27 @@ impl Power {
         if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(Msg::Busy { busy, now });
         }
+    }
+
+    pub fn enabled(&self, on: bool) {
+        self.send(Msg::Enabled(on));
+    }
+
+    pub fn machine(&self, on: bool) {
+        self.send(Msg::Machine(on));
+    }
+
+    fn send(&self, msg: Msg) {
+        if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let _ = tx.send(msg);
+        }
+    }
+
+    /// The worker answers after every earlier edge, so status describes the real assertion, including its linger.
+    pub fn status(&self) -> Result<Status, &'static str> {
+        let (tx, rx) = channel();
+        self.send(Msg::Status(tx));
+        rx.recv_timeout(Duration::from_secs(1)).map_err(|_| "power unavailable")
     }
 
     /// Let go and stop the worker (on quit).
@@ -330,5 +370,24 @@ mod tests {
         p.quit();
         assert_eq!(f.log(), ["hold", "release"]);
         p.busy(true, false); // after quit: ignored, no panic
+    }
+
+    #[test]
+    fn machine_mode_keeps_awake_without_overwriting_the_general_preference() {
+        let f = Fake::default();
+        let p = Power::start_with(f.clone());
+        p.enabled(false);
+        assert_eq!(p.status().unwrap(), Status { enabled: false, held: false });
+        p.machine(true);
+        p.busy(true, false);
+        assert_eq!(p.status().unwrap(), Status { enabled: true, held: true });
+        p.enabled(false);
+        assert_eq!(p.status().unwrap(), Status { enabled: true, held: true });
+        p.busy(false, false);
+        assert!(p.status().unwrap().held, "status includes the assertion's linger");
+        p.machine(false);
+        assert_eq!(p.status().unwrap(), Status { enabled: false, held: false });
+        p.quit();
+        assert_eq!(f.log(), ["hold", "release"]);
     }
 }

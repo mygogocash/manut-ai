@@ -1,6 +1,7 @@
 import type { tray as en } from "../en/tray";
 
 export const tray: Record<keyof typeof en, string> = {
+  "tray.machine": "Manut AI is running as a machine",
   "tray.open": "Manut AI 열기",
   "tray.quit": "Manut AI 종료",
   "tray.stillTitle": "Manut AI가 계속 실행 중이에요",
