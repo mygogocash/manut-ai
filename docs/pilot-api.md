@@ -3343,7 +3343,7 @@ gateway is asked. Built switched off: `POST /v1/chat/messages` answers 403 `feat
 `ANTHROPIC_API_KEY` is set, a message that passes every check answers 503 `not_configured`.
 
 **Buddy only talks.** No tool use and nothing started: the chat makes no task, dispatch or decision, and sends, posts, pays
-or deletes nothing of the shop's. Its only writes are its own records and the gateway's ledger. A message saying "Approve the
+or deletes anything on the model's word. A message writes only chat records and the gateway's ledger; conversation removal is the owner's separate approval flow below. A message saying "Approve the
 reply" is words to Buddy; the request stays pending until it is decided where requests are decided ("Deciding from a
 session", above). Buddy may suggest that the team do something; the owner starts it and approves it in the app, through
 approval-core, as before.
@@ -3355,7 +3355,7 @@ context), an approval or deletion link's token, an outpost's credential, and the
 routes) answer 401 `unauthorized`; an unlinked owner's session 401 `unlinked`, a removed helper's 401 `removed`; 503
 `people_unavailable` when the session cannot be checked. The shop is always the session's, never a field.
 
-**The door** (item 143). Before anything else, every call under `/v1/chat/`, any method and any path (the four routes below, and a
+**The door** (item 143). Before anything else, every call under `/v1/chat/`, any method and any path (the routes below, and a
 path that is no route of the chat), counts against `CHAT_LIMITER` in the Worker's ingress gate: 60 a minute per source address (an
 IPv4 address or an IPv6 /64, as every ingress limit counts), one bucket for all of them, **before the session is checked**. So a
 call with no session costs the AuthObject nothing past the limit, and a call over it reads nothing, counts nothing in the shop's
@@ -3371,7 +3371,38 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 | `POST /v1/chat/messages` | `{ text }` (a new thread) or `{ thread, text }` (`thread` may be `null` for a new one), each with `note` and `sentOnFrom` if it has them, and no other key | `{ thread: Thread, message: Message, answer: Message, costSatang }` |
 | `GET /v1/chat/threads` | none | `{ threads: Thread[] }`, newest written first; at most 50, so there is no page |
 | `GET /v1/chat/threads/{id}` | `?limit=` (1 to 200, default 50) and `?before=` (a message id), nothing else | `{ thread: Thread, messages: Message[], next }`: the newest `limit` messages, or the `limit` before `before`, oldest first; `next` is the id to ask the page before with, null at the first message |
-| `POST /v1/chat/threads/remove` | exactly `{ id }` | `{ id }`: the thread and every message deleted at once |
+| `POST /v1/chat/threads/removal` | exactly `{ id, title }`, the conversation id and the title the owner saw | `{ request: ApprovalRequest }`: a pending approval-core `command`, revision 1, lasting ten minutes; nothing deleted |
+| `POST /v1/chat/threads/removal/decision` | exactly `{ approval, seenRevision, approve }`, `approve` a boolean | `{ decision: SettledDecision }`: the requesting owner's yes or no, through approval-core's settle-once rules; nothing deleted |
+| `POST /v1/chat/threads/remove` | exactly `{ id, approval }` | `{ id }`: consumes the matching settled yes and deletes the thread and every message in the same transaction |
+
+**Removal approvals (item 172).** The request's `detail` is `{ action: "chat.thread.remove", tenant, shopName, threadId, title }`,
+with masked shop name and displayed title. The shop and requesting owner identity come only from the verified session. The title is
+1 to 120 code points, on one line, and must match the kept title. Decision names the offered revision and chooses `remove` (yes) or
+`keep` (no). Only this same owner may settle or consume it. The linked owner's session is checked again inside each removal write's
+transaction, against the same people record that unlinking or signing out changes, so an ownership transfer cannot race consumption.
+The expiry also limits a settled yes. The consumed record remains to refuse replay, until the shop's wipe; a thread's removal keeps
+its approval record, and writes only the thread id to the audit log. These requests are separate from task approvals and create no
+Needs you card: the existing conversation confirmation is the owner's one place to decide. They are never instructions to Buddy.
+The three routes remain available with chat switched off or cloud-work consent withdrawn, like the reads. There is no direct
+`{ id }` deletion route, including inside the TenantObject.
+
+Each removal route uses the door, session, owner role, method, query, JSON body and shop checks above. All reject query parameters,
+extra body keys and invalid field shapes with 400 `invalid_request` (415/413/400 for media type, body size or JSON as above).
+Expected gate refusals preserve these codes; none deletes or consumes anything:
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 404 | `approval_not_found` | Unknown approval, including one from another shop |
+| 403 | `approval_owner_mismatch` | Another owner identity, or the linked owner's session ended before the transactional write |
+| 409 | `approval_required` | No settled decision yet |
+| 409 | `approval_declined` | The owner chose no |
+| 409 | `approval_mismatch` | Different action, conversation id, shop or decision binding |
+| 409 | `approval_consumed` | The settled yes has already been used; concurrent consumption has one winner |
+| 410 | `approval_expired` | Ten minutes elapsed, whether still pending or already settled yes |
+| 409 | `thread_changed` | The displayed title no longer matches; ask again from a fresh view |
+| 404 | `thread_not_found` | The conversation is gone, including one removed between asking and consumption |
+| 409 | `already_decided`, `changed`, `superseded`, `not_offered`, `not_permitted` | The decision failed approval-core's settle-once, revision, standing, option or role rule |
+| 503 | `chat_unavailable` | The object could not perform the operation; nothing is retried automatically |
 
 ```ts
 type Thread = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
@@ -3438,8 +3469,8 @@ the ledger and the answer is refused `thread_not_found` or `thread_full` with th
 **The reads and the removal** take the same order (the door, who, role, method, query and body), then the shop's record, then the thread:
 400 `invalid_request` for any other query or body (a `GET /v1/chat/threads` takes none, a `limit` outside 1 to 200, a `before`
 that is no message id, a name twice); 404 `thread_not_found` for an id of no thread of this shop; 503 `chat_unavailable`. They
-stay open with the switch off, so the owner can always read and delete what was kept. A removal cannot be taken back, so the
-app asks before it sends it.
+stay open with the switch off, so the owner can always read and delete what was kept. Removal additionally requires the exact
+approval flow above.
 
 **What reaches the model.** Built by `@manut/agent-prompts` (`buildBuddyChat`) for `claude-haiku-5-5` with at most 1,024 output
 tokens: Buddy's short instructions (that it only talks and starts nothing, and that the owner's own messages are the only
@@ -3467,15 +3498,18 @@ deleted. Each kept exchange writes `chat.message_sent` naming the thread and the
 each removal `chat.thread_deleted` naming the thread, never a word of either. Nothing about a message is logged.
 
 **Export and deletion.** The tenant export carries `chat: { threads }`, each thread with every message, oldest first
-(`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message and the hour's count: a person's
+(`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval and the hour's count: a person's
 `DELETE /v1/tenant/data`, the owner's yes on the deletion link, the operator's deletion of a shop that never went live, and the
 owner's deletion of their own account, all of which run the same wipe (`tenantDelete`).
 
 **The desktop.** The Connected runtime's `chat.send`, `thread.create`, `thread.list` and `thread.open` use these routes with the owner
 session of the chat's shop (item 102l-2; `docs/runtime-adapter.md`, "Buddy's chat on Connected"): a conversation the desktop makes is made
-by its first message, as above. The removal route is called by `thread.remove` of a conversation (item 102l-6) with exactly `{ id }` and
-the owner session of the shop the conversation was listed or made for, once, and only after a question that names the conversation and says it
-deletes every message in it for good (one made in the desktop and not sent to is dropped there, with nothing sent). `thread.open` reads
+by its first message, as above. Remove opens `thread.removal.ask` with the conversation's id and displayed title. The confirmation's
+Remove press sends `thread.removal.decide` with yes, then `thread.remove` with the approval id. Cancel, Escape and a press outside
+settle no; an early Cancel waits for the opening answer first. A terminal refusal closes on Cancel; a transient one keeps the
+question and its reason. Every step uses the owner session of the shop the conversation was listed or made for, whichever shop
+the switcher shows now. A refusal leaves the row until a fresh read reconciles it. Nothing is retried or newly approved automatically;
+a repeated consumption reuses the same approval. One made in the desktop and never sent to is dropped locally with nothing sent. `thread.open` reads
 the newest page with no query, and `thread.older` reads `GET /v1/chat/threads/{id}?before=<the `next` of the page shown>&limit=50` with the same
 session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. The reach cards
 over conversations (item 102l-3, `docs/connected-chat.md`, "What 102l-3 built") use these routes and nothing more: a read, a message

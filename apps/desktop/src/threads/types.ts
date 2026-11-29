@@ -43,6 +43,8 @@ export interface ThreadOpenResult {
   older?: string;
 }
 
+export type RemovalApproval = { id: string; revision: number };
+
 export interface ThreadOps {
   "thread.create": { params: { bot: string; title?: string; cwd?: string; key?: string }; result: ThreadRow & { model: string; provider: string; reasoning: string } };
   "thread.list": { params: { bot: string }; result: { threads: ThreadRow[] } };
@@ -51,8 +53,10 @@ export interface ThreadOps {
    *  draws them, and the cursor for the page before those (null at the first message). Only a runtime that gave an `older` is asked. */
   "thread.older": { params: { bot: string; thread: string; before: string }; result: { messages: ThreadOpenResult["messages"]; older: string | null } };
   /** Practice archives a thread (hidden, kept, restorable). The connected runtime deletes one of Buddy's conversations and every
-   *  message in it for good (`archived: false`), which a screen asks the person about first. */
-  "thread.remove": { params: { bot: string; thread: string }; result: { thread: string; archived: boolean } };
+   *  message in it for good (`archived: false`), consuming the approval the confirmation settled. */
+  "thread.removal.ask": { params: { bot: string; thread: string; title: string }; result: { approval: RemovalApproval | null } };
+  "thread.removal.decide": { params: { bot: string; thread: string; approval: RemovalApproval; approve: boolean }; result: { settled: true } };
+  "thread.remove": { params: { bot: string; thread: string; approval?: string }; result: { thread: string; archived: boolean } };
 }
 
 export type ThreadEvent =

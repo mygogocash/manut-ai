@@ -160,5 +160,6 @@ export const rt: Record<keyof typeof en, string> = {
   // what a removal says when the API did not do it, and who may remove (item 102l-6)
   "rt.chat.removeOwnerOnly": "Only {owner} can remove conversations at {shop}.",
   "rt.chat.removeRefused": "The API did not remove this conversation. It is still in the list.",
-  "rt.chat.removeUnavailable": "No reply from the API, so it is not known whether this conversation was removed. Try again: if it is already gone, it leaves the list.",
+  "rt.chat.removeUnavailable": "No reply from the API, so it is not known whether this conversation was removed. Check the conversation list before trying again.",
+  "rt.chat.removeApproval": "This confirmation cannot remove this conversation. Cancel and choose Remove again.",
 };

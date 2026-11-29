@@ -7,7 +7,7 @@
 // runs on the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the
 // mock bridge, which has no Connected.
 // Item 102l-6: a conversation's row menu ends with Remove, which asks (naming the conversation and saying it deletes every message in it
-// for good): Cancel keeps it and sends nothing, Remove sends `POST /v1/chat/threads/remove` once with exactly `{ id }` and the owner's
+// for good): Cancel keeps it and settles no, Remove settles yes and sends `POST /v1/chat/threads/remove` once with exactly `{ id, approval }` and the owner's
 // session, a refusal is said in the question and leaves the row. And a conversation of 120 messages opens with the newest 50 and
 // Show older, which reads the 50 before the oldest shown, twice, keeping the view where it was.
 // Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,thread,remove-menu,remove,remove-refused,older}.png
@@ -58,7 +58,7 @@ async function shot(page: Page, name: string): Promise<void> {
 /** The desktop shell stood in the page. Baan Mali has one task, the team's work, and Buddy's chat on: a message is answered and kept
  *  in a conversation the first message makes, and a message that says "again" is refused as the 61st of the hour, keeping nothing.
  *  `long`: Baan Mali also holds a conversation of that many exchanges, m1 to m<2n>, "Question k" and "Answer k". A conversation is read a
- *  page at a time as the API reads it (`before`, `limit`, `next`), and removed by `POST /v1/chat/threads/remove` with exactly `{ id }`,
+ *  page at a time as the API reads it (`before`, `limit`, `next`), and removed by `POST /v1/chat/threads/remove` with exactly `{ id, approval }`,
  *  unless the test sets `window.__removal` to the answer to give instead. Every request is kept on `window.__calls`. */
 async function stubShell(page: Page, long = 0) {
   await page.addInitScript(
@@ -85,6 +85,7 @@ async function stubShell(page: Page, long = 0) {
         const messages = Array.from({ length: long * 2 }, (_, i) => ({ id: `m${i + 1}`, from: i % 2 ? "buddy" : "owner", text: `${i % 2 ? "Answer" : "Question"} ${Math.floor(i / 2) + 1}`, at, ...(i % 2 ? { stopReason: "end_turn" } : {}) }));
         threads.push({ id: longId, title: "Question 1", createdAt: at, updatedAt: at, messages });
       }
+      const removals = new Map<string, { request: { id: string; kind: string; revision: number; createdAt: number; expiresAt: number; detail: { action: string; tenant: string; shopName: string; threadId: string; title: string }; options: { id: string; label: string; effect: string }[] }; approve?: boolean; consumed?: boolean }>();
       let n = 0;
       (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
@@ -126,20 +127,48 @@ async function stubShell(page: Page, long = 0) {
             }
             const at = iso(Date.now());
             // kept: the words alone, with the title and that a note went with them
-            const message = { id: `m${c.messages.length + 1}`, from: "owner", text, at, ...(typeof body.sentOnFrom === "string" ? { sentOnFrom: body.sentOnFrom } : {}), ...(typeof body.note === "string" ? { noted: true } : {}) };
+            const message = { id: `m${c.messages.length + 1}`, from: "owner", text, at, ...(typeof body.sentOnFrom === "string" ? { sentOnFrom: body.sentOnFrom } : {}), ...(typeof body.note === "string" ? { noted: true as const } : {}) };
             const answer = { id: `m${c.messages.length + 2}`, from: "buddy", text: "Sales were ฿4,250 from 12 orders today.", at, stopReason: "end_turn" };
             c.messages.push(message, answer);
             c.updatedAt = at;
             return reply(200, { thread: view(c), message, answer, costSatang: 3 });
           }
           if (key === "GET /v1/chat/threads") return reply(200, { threads: threads.map(view) });
+          if (key === "POST /v1/chat/threads/removal") {
+            if (!body || Object.keys(body).sort().join() !== "id,title") return reply(400, { error: "invalid_request" });
+            const c = threads.find(x => x.id === body.id);
+            if (!c) return reply(404, { error: "thread_not_found" });
+            if (c.title !== body.title) return reply(409, { error: "thread_changed" });
+            const id = `removal-${removals.size + 1}`;
+            const request = { id, kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
+              detail: { action: "chat.thread.remove", tenant: mali.id, shopName: mali.name, threadId: c.id, title: c.title },
+              options: [{ id: "remove", label: "Remove conversation", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }] };
+            removals.set(id, { request });
+            return reply(200, { request });
+          }
+          if (key === "POST /v1/chat/threads/removal/decision") {
+            if (!body || Object.keys(body).sort().join() !== "approval,approve,seenRevision" || typeof body.approve !== "boolean") return reply(400, { error: "invalid_request" });
+            const stored = removals.get(body.approval);
+            if (!stored) return reply(404, { error: "approval_not_found" });
+            if (stored.approve !== undefined) return reply(409, { error: "already_decided" });
+            if (body.seenRevision !== stored.request.revision) return reply(409, { error: "changed" });
+            if (Date.now() >= stored.request.expiresAt) return reply(410, { error: "approval_expired" });
+            stored.approve = body.approve;
+            return reply(200, { decision: { requestId: body.approval, seenRevision: body.seenRevision, optionId: body.approve ? "remove" : "keep", role: "owner", decidedBy: "owner-account-1", decidedAt: Date.now() } });
+          }
           if (key === "POST /v1/chat/threads/remove") {
-            // exactly `{ id }`
-            if (!body || Object.keys(body).length !== 1 || typeof body.id !== "string") return reply(400, { error: "invalid_request" });
+            if (!body || Object.keys(body).sort().join() !== "approval,id") return reply(400, { error: "invalid_request" });
             const refusal = (window as unknown as { __removal?: { status: number; json: unknown } }).__removal;
             if (refusal) return reply(refusal.status, refusal.json);
-            const at = threads.findIndex((x) => x.id === body.id);
+            const stored = removals.get(body.approval);
+            if (!stored) return reply(404, { error: "approval_not_found" });
+            if (stored.request.detail.threadId !== body.id) return reply(409, { error: "approval_mismatch" });
+            if (stored.consumed) return reply(409, { error: "approval_consumed" });
+            if (Date.now() >= stored.request.expiresAt) return reply(410, { error: "approval_expired" });
+            if (stored.approve !== true) return reply(409, { error: stored.approve === false ? "approval_declined" : "approval_required" });
+            const at = threads.findIndex(x => x.id === body.id);
             if (at < 0) return reply(404, { error: "thread_not_found" });
+            stored.consumed = true;
             threads.splice(at, 1);
             return reply(200, { id: body.id });
           }
@@ -266,7 +295,7 @@ async function openFromHistory(page: Page, title: string) {
 
 const removals = async (page: Page) => (await calls(page)).filter((c) => c.method === "POST" && c.path === "/v1/chat/threads/remove");
 
-test("Remove asks first: Cancel keeps the conversation and sends nothing, and Remove deletes it with one request and closes it", async ({ page }) => {
+test("Remove opens an approval: Cancel settles no and keeps it; the confirmation settles yes and consumes it", async ({ page }) => {
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
@@ -300,7 +329,10 @@ test("Remove asks first: Cancel keeps the conversation and sends nothing, and Re
   if (SHOTS) await page.waitForTimeout(700);
   await shot(page, "remove");
 
-  // Cancel, Escape and a press outside send nothing, and the conversation stays open
+  expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal").map(c => [c.bearer, c.body])).toEqual([[OWNER_MALI, { id: CHAT_ID, title: "How were sales today?" }]]);
+  expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal/decision")).toEqual([]);
+  expect(await removals(page)).toEqual([]);
+  // Cancel, Escape and a press outside each settle no, and the conversation stays open.
   await ask.getByTestId("remove-cancel").click();
   await expect(ask).toHaveCount(0);
   await recent.hover();
@@ -318,7 +350,9 @@ test("Remove asks first: Cancel keeps the conversation and sends nothing, and Re
   await expect(page.getByTestId("thread-chat")).toBeVisible();
   await expect(recent).toBeVisible();
 
-  // Remove: one request, with exactly { id } and the owner's session; the conversation closes and leaves Recent and History
+  const no = (await calls(page)).filter(c => c.path === "/v1/chat/threads/removal/decision");
+  expect(no.map(c => c.body)).toEqual([1, 2, 3].map(i => ({ approval: `removal-${i}`, seenRevision: 1, approve: false })));
+  // Only the confirmation's press settles yes, then consumes that approval.
   await recent.hover();
   await recent.getByTestId("row-more").click();
   await page.getByTestId("row-menu").getByTestId("row-remove").click();
@@ -326,7 +360,8 @@ test("Remove asks first: Cancel keeps the conversation and sends nothing, and Re
   await expect(ask).toHaveCount(0);
   await expect(page.getByTestId("thread-chat")).toHaveCount(0);
   await expect(page.getByTestId("sidebar").locator(".rec-li").filter({ hasText: "How were sales today?" })).toHaveCount(0);
-  expect((await removals(page)).map((c) => [c.bearer, c.body])).toEqual([[OWNER_MALI, { id: CHAT_ID }]]);
+  expect((await removals(page)).map((c) => [c.bearer, c.body])).toEqual([[OWNER_MALI, { id: CHAT_ID, approval: "removal-4" }]]);
+  expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal/decision").at(-1)?.body).toEqual({ approval: "removal-4", seenRevision: 1, approve: true });
   await page.getByTestId("menu-history").click();
   await expect(page.getByTestId("history-row").filter({ hasText: "How were sales today?" })).toHaveCount(0);
   // the team's work is still listed, and nothing else was sent to the chat's removal
