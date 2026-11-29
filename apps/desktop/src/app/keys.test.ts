@@ -2,7 +2,7 @@
 // presses can become keys, which keys are refused and why, how they are kept on this Mac and read back, and that the app's
 // shortcuts follow them.
 import { beforeEach, describe, expect, it } from "vitest";
-import { chordFromEvent, chordString, chordText, currentKeys, defaultKeys, forgetKeys, KEY_ACTIONS, keysText, KEYS_KEY, matches, parseChord, parseKeys, reservedFor, resetKeys, setKeys, takenBy, type Chord } from "./keys";
+import { chordFromEvent, chordString, chordText, currentKeys, defaultKeys, forgetKeys, KEY_ACTIONS, keysText, KEYS_KEY, matches, parseChord, parseKeys, reservedFor, resetKeys, setKeys, takenBy, terminalScriptIndex, type Chord } from "./keys";
 import { shortcutFor } from "./shortcuts";
 
 const storage = new Map<string, string>();
@@ -206,4 +206,19 @@ it("Quick open uses an accepted Command/Ctrl+P and can be remapped", () => {
     expect(setKeys("quick-open", [c("KeyO", mac ? { meta: true } : { ctrl: true })], mac)).toEqual({ ok: true });
     expect(shortcutFor(press("o", "KeyO", mac ? { metaKey: true } : { ctrlKey: true }), mac)).toEqual({ kind: "quick-open" });
   }
+});
+
+describe("terminal scripts keep Control digits and leave Command digits to the team", () => {
+  it("recognises the nine positions and reserves them from settable keys", () => {
+    for (let i = 1; i <= 9; i++) {
+      expect(terminalScriptIndex(press(String(i), `Digit${i}`, { ctrlKey: true }))).toBe(i - 1);
+      expect(terminalScriptIndex(press(String(i), `Digit${i}`, { metaKey: true }))).toBeNull();
+      expect(shortcutFor(press(String(i), `Digit${i}`, { metaKey: true }), true)).toEqual({ kind: "bot", index: i - 1 });
+      for (const mac of [true, false]) expect(setKeys("search", [c(`Digit${i}`, { ctrl: true })], mac)).toEqual({ ok: false, why: "scripts" });
+    }
+    expect(terminalScriptIndex(press("1", "Digit1", { ctrlKey: true, shiftKey: true }))).toBeNull();
+    expect(terminalScriptIndex(press("1", "Digit1", { ctrlKey: true, altKey: true }))).toBeNull();
+    expect(terminalScriptIndex(press("0", "Digit0", { ctrlKey: true }))).toBeNull();
+    expect(terminalScriptIndex(press("1", "Numpad1", { ctrlKey: true }))).toBeNull();
+  });
 });

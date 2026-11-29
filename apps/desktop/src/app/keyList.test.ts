@@ -137,6 +137,7 @@ describe("the sheet's search", () => {
 describe("the fixed keys, as Settings › General › Keyboard listed them before the sheet", () => {
   it("are the same strings, in the same order, for a Mac and for the others", () => {
     expect(fixedKeys(true).map((k) => [k.keys, k.what])).toEqual([
+      ["⌃1 … ⌃9", "scripts.shortcuts"],
       ["⌘D · ⌘⇧D", "key.splitPane"],
       ["⌘W", "key.closePane"],
       ["⌘⌥ ←↑↓→", "key.focusPane"],
@@ -155,6 +156,7 @@ describe("the fixed keys, as Settings › General › Keyboard listed them befor
       ["Esc", "key.stop"],
     ]);
     expect(fixedKeys(false).map((k) => [k.keys, k.what])).toEqual([
+      ["Ctrl+1 … Ctrl+9", "scripts.shortcuts"],
       ["Ctrl+Shift+D · Alt+Shift+D", "key.splitPane"],
       ["Ctrl+Shift+W", "key.closePane"],
       ["Ctrl+Alt+ ←↑↓→", "key.focusPane"],

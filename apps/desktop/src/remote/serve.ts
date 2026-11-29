@@ -1,5 +1,5 @@
 // The only code that turns a paired phone's request into something the Mac does (docs/remote-access.md, "The first
-// version"). A phone may ask for exactly seven things, and anything else is refused by name:
+// version"). The original phone requests and 108c's Work requests share this boundary:
 //
 //   list      the chats, each Working, Needs you or Done
 //   open      one chat: its messages, its current step and its asks, with a cursor into its journal
@@ -14,6 +14,15 @@
 //   notify    this phone's push address, or null to take it away (item 78d): the relay may then wake this same phone
 //             with a push that carries nothing. It needs no passkey: it acts on nothing of the Mac's and reaches no one
 //             but the phone that asked, and only an address on a known push service is taken (`push_address`).
+//   status    selected machine state and agent readiness, with no paths or credentials
+//   projects  known project ids and their cross-machine identity, with Work
+//   start     an ordinary Ask-mode lane through openLane and the shared waiting list, with Work
+//   send      words to an existing coding chat through route, with Work
+//   picture   a raster attached to a chat, selected by bubble and index, with Watch
+//   revoke    the host's Unpair, at any level; a passkey each time unless removing itself
+//
+// Work's first start or send on each channel, and the first after 15 idle minutes, needs its device's passkey before
+// acting. The challenge binds the channel and exact request; the grace period never answers a lane's asks for it.
 //
 // Always allow, Allow for the session, Kit's dial, a mode, pairing, Unpair, a road, the switch, the consent, a sign-in,
 // the vault and Settings stay on the Mac whatever a phone sends (levels.ts's `STAYS_ON_MACHINE`), and an ask the card
@@ -44,6 +53,7 @@ import {
   type QuestionAnswer,
   type RelyingParty,
   type StoredPasskey,
+  DEVICE_ID,
   RemoteChannelError,
   answerOption,
   fromBase64Url,
@@ -52,10 +62,10 @@ import {
 import { type Cursor, EventJournal } from "./journal";
 import { type Grant, type Rule, STAYS_ON_MACHINE, covers, ruleFor } from "./levels";
 import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatEvents, chatRow } from "./project";
+import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 
-/** The seven requests a phone may make. Every other name of levels.ts's table is refused as `unknown_request` until a
- *  later phase serves it, so a phone sees no difference before then. */
-export const REQUESTS = ["list", "open", "catchup", "allow", "reply", "stop", "notify"] as const;
+/** The original phone requests and 108c's Work requests. Later phases add handlers for the other table entries. */
+export const REQUESTS = ["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
 export type RequestName = (typeof REQUESTS)[number];
 
 /** Why a request was refused. `stays_on_mac` and `unknown_request` name a request the phone may never make; `level`
@@ -102,6 +112,9 @@ export interface ServeDeps {
   /** Keeps a device's push address, or forgets it with null (item 78d, host.ts); null when taken, otherwise why not.
    *  Without it `notify` is not offered. */
   notify?(deviceId: string, endpoint: string | null): Refusal | null;
+  readonly work?: MachineWork;
+  /** The host's existing Unpair path closes every road and forgets authority before awaiting the keychain. */
+  revoke?(deviceId: string): Promise<void>;
 }
 
 type Message = Record<string, unknown>;
@@ -143,6 +156,7 @@ export class Server {
   /** One device's passkey answers (Allow and answers to questions) are checked one at a time, so its passkey counters
    *  are stored in the order checked. */
   readonly #decisionChains = new Map<string, Promise<unknown>>();
+  readonly #workSessions = new Map<string, { device: string; last: number | null }>();
   /** Set when the switch goes off: nothing that was awaiting acts after it. */
   #closed = false;
 
@@ -157,7 +171,7 @@ export class Server {
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
-  async handle(deviceId: string, message: Uint8Array): Promise<Message[]> {
+  async handle(deviceId: string, message: Uint8Array, sessionId = deviceId): Promise<Message[]> {
     let request: Message;
     try {
       const value: unknown = JSON.parse(decoder.decode(message));
@@ -174,10 +188,11 @@ export class Server {
     // A phone unpaired while its session was open is answered by nothing: the host closes its channels too.
     if (!this.#deps.phones.has(deviceId)) return refuse("unknown_device");
     // What it may do, from its own record, before anything is looked up, challenged or settled.
-    const rule = ruleFor(name, request);
+    const rule = ruleFor(name, request, name === "revoke" && request.device === deviceId);
     if (rule === null) return refuse("unknown_request");
     const allowed = this.#covered(deviceId, rule);
     if (allowed !== null) return refuse(allowed);
+    if (["status", "projects", "start", "send", "picture", "revoke"].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -194,7 +209,89 @@ export class Server {
       case "notify":
         return this.#notify(deviceId, id, request, refuse, rule);
     }
+    return refuse("unknown_request");
   }
+
+  async #work(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
+    const fields: Record<string, string[]> = {
+      status: [], projects: [], start: ["project", "agent", "model", "effort", "title", "message", "passkey"],
+      send: ["chat", "message", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
+    };
+    if (Object.keys(request).some((key) => !["t", "id", ...fields[name]].includes(key))) return refuse("malformed");
+    const work = this.#deps.work;
+    if ((name !== "revoke" && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
+    let payload: WorkStart | PictureRequest | { chat: string; message: string } | { device: string } | null = null;
+    if (name === "start") {
+      const project = text(request.project), agent = text(request.agent, 128), title = text(request.title, 120), message = text(request.message, 32_000);
+      if (!project || !agent || !title?.trim() || !message?.trim() || ["model", "effort"].some((key) => request[key] !== undefined && text(request[key], 256) === null)) return refuse("malformed");
+      payload = { project, agent, title, message, ...(request.model === undefined ? {} : { model: request.model as string }), ...(request.effort === undefined ? {} : { effort: request.effort as string }) };
+    } else if (name === "send") {
+      const chat = text(request.chat), message = text(request.message, 32_000);
+      if (!chat || !message?.trim()) return refuse("malformed");
+      payload = { chat, message };
+    } else if (name === "picture") {
+      const chat = text(request.chat), message = text(request.message), index = request.index, offset = request.offset ?? 0;
+      if (!chat || !message || typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return refuse("malformed");
+      payload = { chat, message, index, offset };
+    } else if (name === "revoke") {
+      const target = text(request.device);
+      if (!target || !DEVICE_ID.test(target)) return refuse("malformed");
+      payload = { device: target };
+    }
+    const sessionKey = JSON.stringify([device, sessionId]);
+    let session = this.#workSessions.get(sessionKey);
+    if (!session) { session = { device, last: null }; this.#workSessions.set(sessionKey, session); }
+    const current = session;
+    const may = () => this.#workSessions.get(sessionKey) === current ? this.#mayAct(device, rule) : "unknown_device";
+    const perform = async (): Promise<Message[]> => {
+      const denied = may();
+      if (denied) return refuse(denied);
+      if (name === "status" || name === "projects" || name === "picture") {
+        const result = name === "status" ? await work!.status() : name === "projects" ? await work!.projects() : await work!.picture(payload as PictureRequest);
+        const after = may();
+        if (after) return refuse(after);
+        if (result === null) return refuse("no_picture");
+        return [{ t: name, id, ...(name === "status" ? { status: result } : name === "projects" ? { projects: result } : { picture: result }) }];
+      }
+      if (name === "revoke") {
+        await this.#deps.revoke!((payload as { device: string }).device);
+      } else if (name === "start") {
+        const result = await work!.start(payload as WorkStart, may);
+        if (!result.ok) return refuse(result.why);
+        current.last = this.#deps.now();
+        return [{ t: "done", id, chat: result.chat }];
+      } else {
+        const { chat, message } = payload as { chat: string; message: string };
+        const why = await work!.send(chat, message, may);
+        if (why) return refuse(why);
+        current.last = this.#deps.now();
+      }
+      return [{ t: "done", id }];
+    };
+    try {
+      if (rule.passkey === "none") return await perform();
+      // The exact request and the channel session are signed, so an assertion can authorize neither changed words nor a reconnect.
+      const optionId = await answerOption(JSON.stringify([name, payload]));
+      const bound = { chat: "machine-work", askId: sessionKey, revision: 1, optionId };
+      if (request.passkey !== undefined) return await this.#oneAtATime(device, async () => {
+        const why = await this.#checkPasskey(device, bound, request.passkey);
+        if (why) return refuse(why);
+        return perform();
+      });
+      if (rule.passkey === "session" && current.last !== null && this.#deps.now() >= current.last && this.#deps.now() - current.last < WORK_IDLE_MS) return await this.#oneAtATime(device, async () => {
+        if (current.last === null || this.#deps.now() < current.last || this.#deps.now() - current.last >= WORK_IDLE_MS) return refuse("passkey_required");
+        return perform();
+      });
+      const issued = await this.#deps.challenges.issue({ deviceId: device, requestId: askBinding(bound.chat, bound.askId), revision: 1, optionId }, this.#deps.now());
+      return [{ t: "challenge", id, binding: askBinding(bound.chat, bound.askId), revision: 1, option: optionId, nonce: toBase64Url(issued.nonce), expiresAt: issued.expiresAt }];
+    } catch {
+      // Only fixed codes cross the channel; an OS or agent error may contain a path, command or credential.
+      return refuse("not_taken");
+    }
+  }
+
+  /** A channel's Work authorization never survives its close, even when this device has another road open. */
+  endSession(device: string, session: string): void { this.#workSessions.delete(JSON.stringify([device, session])); }
 
   /** Whether the device's own record covers `rule`: null when it does, `level` when it does not, and `unknown_device`
    *  for a record this Mac cannot read, which is never read as Answer. */
@@ -462,6 +559,7 @@ export class Server {
    *  revisions stay (only asks gone from the store let go of what they showed), so a phone that comes back cannot answer
    *  an ask that changed while it was away at the revision it saw before. */
   left(deviceId: string): void {
+    for (const [key, session] of this.#workSessions) if (session.device === deviceId) this.#workSessions.delete(key);
     for (const [chat, watched] of this.#watched) {
       watched.devices.delete(deviceId);
       if (watched.devices.size === 0) {
@@ -478,6 +576,7 @@ export class Server {
     this.#watched.clear();
     this.#journal.clear();
     this.#decisionChains.clear();
+    this.#workSessions.clear();
   }
 
   /** The chats a device watches, for tests. */

@@ -67,6 +67,7 @@ import { list } from "./zh/list";
 import { live } from "./zh/live";
 import { lk } from "./zh/lk";
 import { look } from "./zh/look";
+import { machine } from "./zh/machine";
 import { make } from "./zh/make";
 import { mark } from "./zh/mark";
 import { mcp } from "./zh/mcp";
@@ -120,6 +121,7 @@ import { rt } from "./zh/rt";
 import { run } from "./zh/run";
 import { rw } from "./zh/rw";
 import { sched } from "./zh/sched";
+import { scripts } from "./zh/scripts";
 import { sessions } from "./zh/sessions";
 import { set } from "./zh/set";
 import { setfind } from "./zh/setfind";
@@ -236,6 +238,7 @@ export const zh: Record<Key, string> = {
   ...live,
   ...lk,
   ...look,
+  ...machine,
   ...make,
   ...mark,
   ...mcp,
@@ -289,6 +292,7 @@ export const zh: Record<Key, string> = {
   ...run,
   ...rw,
   ...sched,
+  ...scripts,
   ...sessions,
   ...set,
   ...setfind,

@@ -4,12 +4,12 @@
 // once; the paired phones with Unpair; and, while a phone is connected, one quiet line saying so. Nothing else in the
 // app changes.
 //
-// Each paired phone also shows what it may do from afar, Watch or Answer (item 108b, remote/levels.ts), and the person
-// sets it here; it applies to that phone's next request. Work and its permissions are not offered until their requests
+// Each paired phone also shows what it may do from afar, Watch, Answer or Work (remote/levels.ts), and the person
+// sets it here; it applies to that phone's next request. Work is offered with 108c; its extra permissions wait for their requests
 // exist; a phone whose record already holds one (kept by a later build) shows it, and can be narrowed.
 //
 // `RemoteView` draws a given state so a test can draw it; `RemotePage` reads the app's RemoteMac (remote/state.ts).
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import "./remote.css";
 import { type Key, locale, t } from "../i18n";
 import { Toggle } from "../pages/kit";
@@ -21,6 +21,7 @@ import { QrCode } from "../remote/QrCode";
 import { acceptAndTurnOn, acceptTailscaleAndTurnOn, consentCovers, readChoice, readTailscaleChoice, remoteMac, TAILSCALE_CONSENT_VERSION, turnOff, turnOn, turnTailscaleOff, turnTailscaleOn, useRemote } from "../remote/state";
 import { readTailscale, tailscaleLine, type TailscaleState } from "../remote/tailscale";
 import { Row } from "./DevRow";
+import { MachineSection } from "./MachineSection";
 
 /** The consent sheet's points, in order. `rm.consent.operator` is the owner's to write (a marked placeholder). */
 export const CONSENT_POINTS: Key[] = ["rm.consent.encrypted", "rm.consent.relaySees", "rm.consent.operator", "rm.consent.retention", "rm.consent.boundary", "rm.consent.stop"];
@@ -60,6 +61,7 @@ function left(ms: number): string {
 }
 
 export interface RemoteViewProps {
+  readonly machine?: ReactNode;
   readonly snapshot: RemoteSnapshot;
   readonly consenting: boolean;
   readonly now: number;
@@ -256,6 +258,7 @@ export function RemoteView(props: RemoteViewProps) {
     <div className="st-page rm" data-testid="remote-page">
       <div className="st-gh st-gh0">{t("set.remote")}</div>
       <div className="st-note">{t("rm.intro")}</div>
+      {props.machine}
       <div className="st-grp">
         <Row title={t("rm.switch")} hint={t(snapshot.on ? LINK_WORDS[snapshot.link] : "rm.state.off")}>
           <Toggle on={snapshot.on} label={t("rm.switch")} onChange={props.onSwitch} testId="remote-switch" />
@@ -308,7 +311,7 @@ export function RemoteView(props: RemoteViewProps) {
             const line = phone.lastSeen && phone.lastSeen !== phone.pairedAt ? t("rm.pairedSeen", { paired: when(phone.pairedAt), seen: when(phone.lastSeen) }) : t("rm.pairedAt", { paired: when(phone.pairedAt) });
             // Show the newest intent while the vault keeps authority narrow until its write succeeds.
             const grant = phone.pendingGrant ?? phone.grant;
-            // Watch and Answer, and the phone's own level beside them when its record holds one not offered here.
+            // The offered levels, and the phone's own beside them when its record holds one not offered here.
             const levels = OFFERED_LEVELS.includes(grant.level) ? OFFERED_LEVELS : [...OFFERED_LEVELS, grant.level];
             return (
               <Row
@@ -373,6 +376,7 @@ export function RemotePage() {
   }, [counting]);
   return (
     <RemoteView
+      machine={<MachineSection />}
       snapshot={snapshot}
       consenting={consenting}
       now={now}

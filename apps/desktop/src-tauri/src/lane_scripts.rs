@@ -123,7 +123,7 @@ fn hash(commands: &[String]) -> String {
 
 /// Tokens are inspected conservatively across shell operators and wrappers. Quotes and escapes cannot hide a known
 /// executable or option. This is a refusal for visible known launches, not a promise to interpret arbitrary shell code.
-fn agent_refusal(command: &str) -> Option<String> {
+pub(crate) fn agent_refusal(command: &str) -> Option<String> {
     let mut tokens = Vec::new();
     let mut word = String::new();
     let mut quote = None;

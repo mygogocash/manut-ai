@@ -219,9 +219,9 @@ describe("a phone's level (item 108b)", () => {
     expect(await session.request({ t: "allow", chat: "buddy", ask: "req-1", revision: 1 })).toMatchObject({ t: "refused", reason: "level" });
     expect(await session.request({ t: "stop", chat: "buddy" })).toMatchObject({ t: "done" });
     expect(h.remote.challenges.size).toBe(0);
-    // Work is not offered until its requests exist, and nothing changed for asking.
-    await expect(h.remote.setLevel(id, "work")).rejects.toThrow("not_offered");
-    expect(h.keyring.doc()?.devices[0]?.level).toBe("watch");
+    // Work is offered once its requests exist.
+    await h.remote.setLevel(id, "work");
+    expect(h.keyring.doc()?.devices[0]?.level).toBe("work");
     await h.remote.setLevel(id, "answer");
     expect(await session.request({ t: "allow", chat: "buddy", ask: "req-1", revision: 1 })).toMatchObject({ t: "challenge" });
     expect(h.chats.done).toEqual([{ action: "stop", chat: "buddy" }]);

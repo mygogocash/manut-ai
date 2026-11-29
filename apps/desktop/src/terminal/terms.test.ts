@@ -1,8 +1,9 @@
 // Drive the panel's real retry wiring without a browser or a real login shell.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ runs: [] as { out: (s: string) => void; exit: (code: number) => void }[], ack: vi.fn(), close: vi.fn(async () => {}), closePane: vi.fn(), feed: vi.fn(), startError: false }));
+const h = vi.hoisted(() => ({ runs: [] as { out: (s: string) => void; exit: (code: number) => void }[], ack: vi.fn(), close: vi.fn(async () => {}), closePane: vi.fn(), feed: vi.fn(), startError: false, launches: [] as unknown[] }));
 vi.mock("./host", () => ({ getShellHost: () => ({
-  start: async (_cwd: string, _cols: number, _rows: number, out: (s: string) => void, exit: (n: number) => void) => {
+  start: async (_cwd: string, _cols: number, _rows: number, out: (s: string) => void, exit: (n: number) => void, _shell?: string, script?: unknown) => {
+    h.launches.push(script);
     if (h.startError) throw Error("no shell");
     h.runs.push({ out, exit }); return { id: h.runs.length, cwd: "/work" };
   }, ack: h.ack, close: h.close,
@@ -39,7 +40,7 @@ const { attachTerm, disposeTerm } = await import("./terms");
 let box: Box;
 let detach: () => void;
 beforeEach(() => {
-  h.runs.length = 0; h.startError = false; vi.clearAllMocks();
+  h.runs.length = 0; h.launches.length = 0; h.startError = false; vi.clearAllMocks();
   vi.stubGlobal("document", { createElement: () => new Box() });
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   box = new Box();
@@ -76,4 +77,14 @@ describe("the panel's shell Return wiring", () => {
     expect(enter().defaultPrevented).toBe(true);
     await vi.waitFor(() => expect(h.runs).toHaveLength(1));
   });
+});
+
+it("hands the complete one-shot script to shell_start and never replays it on Return", async () => {
+  const script = { commands: ["echo first", "pwd"], mode: "sequence" as const, index: 0 };
+  detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark", false, undefined, script);
+  await vi.waitFor(() => expect(h.runs).toHaveLength(1));
+  expect(h.launches).toEqual([script]);
+  h.runs[0].exit(1); enter();
+  await vi.waitFor(() => expect(h.runs).toHaveLength(2));
+  expect(h.launches).toEqual([script, undefined]);
 });
