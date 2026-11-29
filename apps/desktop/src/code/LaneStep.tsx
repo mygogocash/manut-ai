@@ -15,6 +15,7 @@
 // button and the request's state into the header's slot through a portal, since the session view draws one header for every kind of
 // session. `LaneHeadTags` draws the branch and the state in the header itself, read as the Lanes band reads a row (Lanes.tsx).
 // `LaneStepView` and `LaneHeadTagsView` take everything as props, so a test can draw each state.
+import { RequestStackChip } from "../tasks/StackChip";
 import "./lanestep.css";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
@@ -112,6 +113,7 @@ export function LaneStepView({ next, open = false, onPress, onPull }: LaneStepVi
               >
                 {t("lane.step.pull", { n: pull.number })}
               </button>
+              {pull.source === "github" && <RequestStackChip repo={pull.repo} number={pull.number} />}
               {requestWords(pull).map((w) => (
                 <span key={w.id}>
                   {" · "}
