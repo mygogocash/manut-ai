@@ -9,16 +9,31 @@
 .prs-stack-chip[data-verdict="failing"] {
   color: var(--danger);
 }
-/* the stack's own buttons, in the detail's body: a row of them under the chip, not the detail's action bar (.prs-acts) */
+/* the stack's own controls, in the detail's body: the method above, then a row of buttons (the detail's action bar is .prs-acts) */
 .prs-stack-acts {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
   margin-top: 8px;
 }
+.prs-stack-method {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.prs-stack-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .prs-stack-ask {
   margin-top: 8px;
+}
+.prs-stack-ask .prs-stack-btns {
+  margin-top: 12px;
 }
 .prs-stack-ask ol {
   margin: 8px 0;
@@ -33,4 +48,11 @@
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* what happened, under the controls */
+.prs-stack-note {
+  margin: 8px 0 0;
+}
+.prs-stack-note p {
+  margin: 0 0 4px;
 }

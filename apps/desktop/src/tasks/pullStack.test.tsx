@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ApprovalRecord } from "@manut/approval-core";
 import { renderToStaticMarkup } from "react-dom/server";
-import { inferStack, stackVerdict, stackWords, fillRestack, checkedStackRequest, type StackSnapshot, type StackAsk, type StackDone, type StackHost } from "./pullStack";
+import { inferStack, stackReadFailed, stackVerdict, stackWords, fillRestack, checkedStackRequest, type StackSnapshot, type StackAsk, type StackDone, type StackHost } from "./pullStack";
 import { StackChip } from "./StackChip";
-import { StackAskWords } from "./PullStackPanel";
+import { PullStack, StackAskWords } from "./PullStackPanel";
 import { answerStackAsk, openReviewAsk, resetReviewAsks, reviewAskRecord, withdrawStackAsk } from "../code/reviewAsk";
 import { MockTaskHost, TauriTaskHost, type MockTaskCall } from "./host";
 import { getDraft, setDraft } from "../app/drafts";
@@ -55,6 +55,17 @@ it("shows every approved target, method, head and queue instruction whole, with 
   expect(html).toContain("a".repeat(40)); expect(html).toContain("b".repeat(40));
   expect(html).toContain("merge queue"); expect(html).toContain("Earlier merges stay merged");
   expect(html).toContain("only once GitHub has moved it onto main"); expect(html).toContain("never changes a base");
+});
+it("a request with no stack to report draws nothing, so it adds no empty section to the detail", () => {
+  // the first draw, before the read has answered, is what every request outside a stack keeps drawing
+  expect(renderToStaticMarkup(<PullStack host={make().host} repo="o/r" number={9} lane={null} />)).toBe("");
+});
+it("a repository too large to read as a stack says nothing on each request, and any other failed read offers a retry", () => {
+  expect(stackReadFailed(null)).toBe(false);
+  expect(stackReadFailed("Error: stack_incomplete")).toBe(false);
+  expect(stackReadFailed("Error: stack_too_large")).toBe(false);
+  expect(stackReadFailed("Error: gh: Could not resolve host")).toBe(true);
+  expect(stackReadFailed("Error: stack_unread")).toBe(true);
 });
 it("says a refusal in words, and shows GitHub's own line masked", () => {
   expect(stackWords("Error: not_moved")).toContain("has not moved this request");

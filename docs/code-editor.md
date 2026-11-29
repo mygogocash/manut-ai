@@ -2314,7 +2314,8 @@ request also ends it: the person reads the stack again once the queue has merged
 Cancel, closing the pane (which withdraws a waiting ask), a changed word, a second press, a replay, an ask older than 15
 minutes and two presses at once merge nothing further. A claimed ask is never claimed again, even after a failure or an
 answer the shell could not read, so after one of those the person reads GitHub and makes a new ask. No stack is offered
-when the shell cannot read it whole (more than 100 open requests, an answer past 4 MiB), when it splits (two requests on
+when the shell cannot read it whole (more than 100 open requests, an answer past 4 MiB: a request's detail then says nothing
+about stacks, and any other failed read offers Read again), when it splits (two requests on
 one base), when a request is a draft, a fork's or already closed, or when it has fewer than two or more than 25 requests.
 `apps/desktop/scripts/check-pull-stacks-mutations.py` proves the head match and the settle-once guards by mutation.
 

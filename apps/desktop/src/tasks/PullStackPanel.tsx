@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { getStore } from "../state/store";
 import { openReviewAsk, answerStackAsk, withdrawStackAsk } from "../code/reviewAsk";
-import { fillRestack, invalidateStack, stackWords, useStack, type StackAsk, type StackDone, type StackHost } from "./pullStack";
+import { fillRestack, invalidateStack, stackReadFailed, stackWords, useStack, type StackAsk, type StackDone, type StackHost } from "./pullStack";
 import { StackChip } from "./StackChip";
 export function PullStack({ host, repo, number, lane }: { host: StackHost; repo: string; number: number; lane: { id: string; key: string } | null }) {
   const [revision, refresh] = useState(0);
@@ -37,26 +37,31 @@ export function PullStack({ host, repo, number, lane }: { host: StackHost; repo:
     lock.current = false;
   };
   // A request that is no part of a stack, with nothing to report, draws nothing: an empty section would still add its padding.
-  if (!stack && !readError && !ask && !done && !error) return null;
+  const readFailed = stackReadFailed(readError);
+  if (!stack && !readFailed && !ask && !done && !error) return null;
   return <section className="prs-sec" data-testid="prs-stack">
     <StackChip stack={stack} />
-    {readError && <p role="alert">{t("prs.stack.readFailed")} <button className="lk" type="button" onClick={() => { invalidateStack(host, repo); refresh((n) => n + 1); }}>{t("prs.retry")}</button></p>}
+    {readFailed && <p role="alert" className="prs-stack-note">{t("prs.stack.readFailed")} <button className="lk" type="button" onClick={() => { invalidateStack(host, repo); refresh((n) => n + 1); }}>{t("prs.retry")}</button></p>}
     {stack && !ask && <div className="prs-stack-acts">
-      <button type="button" className="btn" data-testid="prs-restack" disabled={!lane || busy} title={lane ? t("prs.stack.unsent") : t("prs.stack.laneNeeded")} onClick={() => {
-        if (!lane) return;
-        if (fillRestack(lane.key, repo, stack)) getStore().actions.openSession(lane.id);
-        else setError(t("prs.draftFull"));
-      }}>{t("prs.stack.restack")}</button>
-      <label>{t("prs.stack.method")} <select aria-label={t("prs.stack.method")} disabled={busy} value={snapshot?.methods.includes(method) ? method : snapshot?.methods[0] ?? ""} onChange={(e) => setMethod(e.target.value)}>{snapshot?.methods.map((m) => <option value={m} key={m}>{t(m === "merge" ? "review.method.merge" : m === "rebase" ? "review.method.rebase" : "review.method.squash")}</option>)}</select></label>
-      <button type="button" className="btn dark" data-testid="prs-stack-ask" disabled={busy || !snapshot?.methods.length || stack.layers.some((l) => l.isDraft)} onClick={() => void start()}>{t("prs.stack.merge")}</button>
+      <label className="prs-stack-method">{t("prs.stack.method")} <select aria-label={t("prs.stack.method")} disabled={busy} value={snapshot?.methods.includes(method) ? method : snapshot?.methods[0] ?? ""} onChange={(e) => setMethod(e.target.value)}>{snapshot?.methods.map((m) => <option value={m} key={m}>{t(m === "merge" ? "review.method.merge" : m === "rebase" ? "review.method.rebase" : "review.method.squash")}</option>)}</select></label>
+      <div className="prs-stack-btns">
+        <button type="button" className="btn" data-testid="prs-restack" disabled={!lane || busy} title={lane ? t("prs.stack.unsent") : t("prs.stack.laneNeeded")} onClick={() => {
+          if (!lane) return;
+          if (fillRestack(lane.key, repo, stack)) getStore().actions.openSession(lane.id);
+          else setError(t("prs.draftFull"));
+        }}>{t("prs.stack.restack")}</button>
+        <button type="button" className="btn dark" data-testid="prs-stack-ask" disabled={busy || !snapshot?.methods.length || stack.layers.some((l) => l.isDraft)} onClick={() => void start()}>{t("prs.stack.merge")}</button>
+      </div>
     </div>}
     {ask && <div className="prs-stack-ask" data-testid="prs-stack-approval" role="group" aria-label={t("prs.stack.merge")}>
       <StackAskWords ask={ask} />
-      <button className="btn dark" type="button" disabled={busy} data-testid="prs-stack-yes" onClick={() => void answer(true)}>{t("prs.stack.yes")}</button>
-      <button className="btn" type="button" disabled={busy} data-testid="prs-stack-no" onClick={() => void answer(false)}>{t("prs.action.cancel")}</button>
+      <div className="prs-stack-btns">
+        <button className="btn dark" type="button" disabled={busy} data-testid="prs-stack-yes" onClick={() => void answer(true)}>{t("prs.stack.yes")}</button>
+        <button className="btn" type="button" disabled={busy} data-testid="prs-stack-no" onClick={() => void answer(false)}>{t("prs.action.cancel")}</button>
+      </div>
     </div>}
-    {error && <p role="alert">{t("prs.stack.failed", { error })}</p>}
-    {done && <div role="status" data-testid="prs-stack-done">
+    {error && <p role="alert" className="prs-stack-note">{t("prs.stack.failed", { error })}</p>}
+    {done && <div role="status" className="prs-stack-note" data-testid="prs-stack-done">
       <p>{t(`prs.stack.result.${done.outcome}`)}</p>
       {done.completed.length > 0 && <p>{t("prs.stack.completed", { numbers: done.completed.map((n) => `#${n}`).join(", ") })}</p>}
       {done.stopped !== null && <p>{t("prs.stack.stopped", { n: done.stopped, error: done.error ? stackWords(done.error) : t("prs.stack.queueWait") })}</p>}

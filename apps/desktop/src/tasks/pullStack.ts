@@ -43,6 +43,9 @@ export function stackWords(error: string): string {
   const code = error.replace(/^Error: /, "");
   return (CODES as readonly string[]).includes(code) ? t(`prs.stack.err.${code as (typeof CODES)[number]}`) : maskSecrets(error);
 }
+/** A repository with more than 100 open requests, or an answer past the cap, cannot be read as a stack at all and no second read
+ *  changes that, so a request's detail says nothing about it. Any other failure offers Read again. */
+export function stackReadFailed(error: string | null): boolean { return !!error && !/\bstack_(incomplete|too_large)\b/.test(error); }
 export function restackPrompt(repo: string, stack: PullRequestStack): string {
   const lines = [t("prs.stack.prompt", { repo: maskSecrets(repo) }), t("prs.stack.untrusted")];
   for (const n of stack.layers) lines.push(t("prs.stack.promptLayer", { n: n.number, head: maskSecrets(n.headRefName), base: maskSecrets(n.baseRefName) }));
