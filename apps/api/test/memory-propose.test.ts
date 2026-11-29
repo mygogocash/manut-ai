@@ -150,7 +150,7 @@ describe("what a proposal is refused for", () => {
     const tenant = freshTenant("forgotten");
     const fact = (await proposeFact(bindings, tenant, "Our secret supplier is Khun Somchai", ORDERS)) as { ok: true; fact: Fact };
     const response = await tenantCall(bindings, tenant, "/memory/forget", { method: "POST",
-      headers: { "content-type": "application/json", "x-memory": "1" }, body: JSON.stringify({ tenant, id: fact.fact.id }) });
+      headers: { "content-type": "application/json", "x-memory": "1" }, body: JSON.stringify({ tenant, id: fact.fact.id, actor: { kind: "operator", email: null } }) });
     expect(response.status).toBe(200);
     for (const source of [ORDERS, CUSTOMER]) {
       expect(await proposeFact(bindings, tenant, " our SECRET supplier  is khun somchai", source)).toEqual({ ok: false, reason: "forgotten" });

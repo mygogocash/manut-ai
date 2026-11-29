@@ -31,7 +31,9 @@ describe("what the store asks of the runtime for what the team knows", () => {
     const waiting = (await actions.memoryList()).facts.find((f) => f.status === "waiting");
     expect((await actions.memoryConfirm(shop, waiting?.id ?? "")).fact.status).toBe("confirmed");
     expect((await actions.memoryCorrect(shop, fact.id, "We ship on weekdays and Saturdays")).fact).toMatchObject({ text: "We ship on weekdays and Saturdays" });
-    expect(await actions.memoryForget(shop, fact.id)).toEqual({ fact: fact.id });
+    const approval = await actions.memoryRemoval(shop, fact.id, "We ship on weekdays and Saturdays");
+    await actions.memoryRemovalDecision(shop, approval, true);
+    expect(await actions.memoryForget(shop, fact.id, approval.id)).toEqual({ fact: fact.id });
     expect((await actions.memoryList()).facts.map((f) => f.id)).not.toContain(fact.id);
   });
 

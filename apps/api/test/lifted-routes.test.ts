@@ -24,8 +24,6 @@ const REFUSED: [string, string, unknown?][] = [
   // Consent to cloud work is a shop's, given from its owner's session or link (shops.ts, pilot.ts).
   ["GET", "/v1/consent/cloud"],
   ["PUT", "/v1/consent/cloud", { enabled: true }],
-  // A shop is deleted with its owner's yes on the deletion link; the wipe also scans every session.
-  ["DELETE", "/v1/tenant/data"],
   // Schedules that fire mint cloud tasks; reading one by id is no read the desktop makes.
   ["POST", "/v1/schedules", { id: "schedule-x", name: "x", prompt: "x", hour: 8, minute: 0, weekdays: [1],
     timeZone: "Asia/Bangkok", hasSchedulingConsent: true }],
@@ -82,8 +80,8 @@ describe("a person's own sign-in by email on the lifted routes", () => {
   it("never runs the tenant wipe, which scans every session", async () => {
     // The review's proof: this answered 200 and wiped the stranger's own tenant, scanning every stored session to do it.
     const person = await emailSignIn(`wipe-${crypto.randomUUID()}@example.org`);
-    expect(await asSession(person.headers, "DELETE", "/v1/tenant/data")).toEqual({ status: 401,
-      body: { error: "unauthorized" } });
+    expect(await asSession(person.headers, "DELETE", "/v1/tenant/data")).toEqual({ status: 410,
+      body: { error: "tenant_delete_retired", deletion: "/v1/admin/pilot/deletions" } });
     // No tombstone, and the session lives on.
     const tombstone = await tenantCall(bindings, person.tenant, `/tombstone?tenant=${enc(person.tenant)}`);
     expect(await tombstone.json()).toEqual({ tombstone: null });

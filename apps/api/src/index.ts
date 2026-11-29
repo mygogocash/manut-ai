@@ -39,7 +39,7 @@ import { signUpsOpen } from "./self-serve";
 import { shopsRoute } from "./shops";
 import { listTasks } from "./task-list";
 import { TaskObject, type TaskRecordJSON } from "./task-object";
-import { authCall, credStub, scheduleStub, tenantCall, tenantDelete, tenantExport, tenantPrune } from "./tenant-data";
+import { authCall, credStub, scheduleStub, tenantCall, tenantExport, tenantPrune } from "./tenant-data";
 import { TenantObject } from "./tenant-object";
 import { testWorker } from "./test-origin";
 import { isValidCompanyId, isValidSharedItemId, isValidTenant, GRANTS } from "./companies";
@@ -144,7 +144,7 @@ export interface Env {
   /// owner's call. While it is on, every try counts against SELF_SERVE_SHOP_LIMITER, per source address.
   SELF_SERVE_SHOPS?: string;
   SELF_SERVE_SHOP_LIMITER?: RateLimit;
-  /// A person's deletion of their own data (`DELETE /v1/tenant/data`), counted per source address in the ingress gate.
+  /// Account deletion and the retired legacy tenant deletion route, counted per source address in the ingress gate.
   TENANT_DELETE_LIMITER?: RateLimit;
   /// Buddy's chat (chat.ts; docs/pilot-api.md, "Chat"): every call under `/v1/chat/`, any method, counted per source address
   /// in the ingress gate before the owner's session is checked, so a call with no session costs the AuthObject nothing past
@@ -237,9 +237,8 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   }
   else if (request.method === "POST" && pathname === "/v1/inbound/linear") binding = env.LINEAR_INBOUND_LIMITER;
   else if (request.method === "POST" && pathname.startsWith("/v1/inbound/line/")) binding = env.LINE_INBOUND_LIMITER;
-  // A person's deletion of their own data wakes AUTH to read the session and then wipes every one of their objects, so
-  // every try counts before the session is read. Per address, not per person: the deletion ends every session of theirs,
-  // so each try needs a sign-in of its own, and only an address is shared by tries from many accounts.
+  // Keep the retired deletion route in its existing ingress bucket, shared with account deletion below. The route
+  // itself returns 410 without reading a session or touching tenant data.
   else if (request.method === "DELETE" && pathname === "/v1/tenant/data") binding = env.TENANT_DELETE_LIMITER;
   // Deleting one's own account (account-deletion.ts) counts in the same bucket, any method, for the same reasons: it reads
   // the session and then deletes the person's shops, places and sessions.
@@ -1176,49 +1175,8 @@ export default {
       return tenantExport(env, tenant);
     }
     if (url.pathname === "/v1/tenant/data" && request.method === "DELETE") {
-      const context = await contextOf(request, env);
-      if (!context) return json({ error: "unauthorized" }, 401);
-      const tenant = context.tenant ?? url.searchParams.get("tenant") ?? "";
-      if (!tenant) return json({ error: "tenant_required" }, 400);
-      // Snapshot what the wipe will remove from company indexes before it
-      // runs: the tenant task ids and the tenant's companies. Pruning
-      // happens after a successful wipe; failures are reported additively
-      // (the data is verifiably gone either way, and pruned rows would only
-      // have rendered as unavailable stubs).
-      const snapshotIndex = await tenantCall(env, tenant, `/index?tenant=${encodeURIComponent(tenant)}`);
-      const snapshotIds = snapshotIndex.ok
-        ? (((await snapshotIndex.json().catch(() => null)) as { taskIds?: string[] } | null)?.taskIds ?? [])
-        : [];
-      const snapshotMembers = await authCall(env, `/memberships?tenant=${encodeURIComponent(tenant)}`);
-      const snapshotCompanies = snapshotMembers.ok
-        ? (
-            ((await snapshotMembers.json().catch(() => null)) as { memberships?: { companyId?: string }[] } | null)
-              ?.memberships ?? []
-          )
-            .map((entry) => entry.companyId)
-            .filter((id): id is string => typeof id === "string")
-        : [];
-      const result = await tenantDelete(env, tenant);
-      const wiped = (await result.json().catch(() => null)) as Record<string, unknown> | null;
-      if (!result.ok || !wiped) return json(wiped, result.status);
-      const companyIndexPruned: string[] = [];
-      const companyIndexFailed: string[] = [];
-      await Promise.all(
-        snapshotCompanies.map(async (companyId) => {
-          const pruned = await companyStub(env, companyId)
-            .fetch(
-              new Request("https://company/tasks-prune", {
-                method: "POST",
-                headers: { "content-type": "application/json", "x-authority": "1" },
-                body: JSON.stringify({ taskIds: snapshotIds }),
-              }),
-            )
-            .catch(() => null);
-          if (pruned && pruned.ok) companyIndexPruned.push(companyId);
-          else companyIndexFailed.push(companyId);
-        }),
-      );
-      return json({ ...wiped, companyIndexPruned, companyIndexFailed });
+      // A shop's destructive wipe belongs to the owner-confirmed pilot deletion flow, never a legacy session route.
+      return json({ error: "tenant_delete_retired", deletion: "/v1/admin/pilot/deletions" }, 410);
     }
 
     // Durable routines. Each tenant's schedules live in its own object with

@@ -239,12 +239,19 @@ describe("a waiting fact is never shown as used", () => {
   });
 });
 
+async function forgetFact(rt: MockRuntime, fact: string) {
+  const text = (await factsOf(rt)).find(one => one.id === fact)?.text ?? "";
+  const approval = await rt.request("memory.removal", { shop: OWN_SHOP, fact, text });
+  await rt.request("memory.removalDecision", { shop: OWN_SHOP, approval, approve: true });
+  return rt.request("memory.forget", { shop: OWN_SHOP, fact, approval: approval.id });
+}
+
 describe("Forget leaves none of the words", () => {
   it("draws no trace of a forgotten fact once the runtime has dropped it, in the text, a label or an open question", async () => {
     const rt = await demo();
     const target = (await factsOf(rt))[2];
     expect(target.text).toBe("Jasmine is the best seller");
-    await rt.request("memory.forget", { shop: OWN_SHOP, fact: target.id });
+    await forgetFact(rt, target.id);
     // The question about it was open; a page that kept it would draw the fact's words once more.
     const html = await drawDemo({ ask: null }, {}, rt);
     expect(html).not.toContain("Jasmine is the best seller");
@@ -256,7 +263,7 @@ describe("Forget leaves none of the words", () => {
   it("forgets a waiting fact as readily: nothing of it is drawn, and the part that waited goes", async () => {
     const rt = await demo();
     const waiting = (await factsOf(rt)).find((f) => f.status === "waiting") as MemoryFact;
-    await rt.request("memory.forget", { shop: OWN_SHOP, fact: waiting.id });
+    await forgetFact(rt, waiting.id);
     const html = await drawDemo({}, {}, rt);
     expect(html).not.toContain("Closed on Mondays");
     expect(html).not.toContain('data-testid="memory-waiting"');
@@ -264,7 +271,7 @@ describe("Forget leaves none of the words", () => {
 
   it("draws no note of the forgetting either: no undo, no 'forgot ...' line with the words", async () => {
     const rt = await demo();
-    await rt.request("memory.forget", { shop: OWN_SHOP, fact: (await factsOf(rt))[0].id });
+    await forgetFact(rt, (await factsOf(rt))[0].id);
     const text = words(await drawDemo({}, {}, rt));
     expect(text).not.toContain("Free shipping");
     expect(text).not.toMatch(/undo/i);
@@ -713,7 +720,9 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
     expect(words(asked)).toContain("Forget this?");
     expect(words(asked)).toContain("Jasmine is the best seller");
     ui = memoryReduce(ui, { type: "begin" });
-    const step = await memoryDo(memoryCallsFor(actions, OWN_SHOP), facts, { what: "forget", fact: target.id });
+    const approval = await actions.memoryRemoval(OWN_SHOP, target.id, target.text);
+    await actions.memoryRemovalDecision(OWN_SHOP, approval, true);
+    const step = await memoryDo(memoryCallsFor(actions, OWN_SHOP), facts, { what: "forget", fact: target.id, approval: approval.id });
     facts = step.facts;
     ui = memoryReduce(ui, step.action);
     expect(ui).toEqual(MEMORY_START);

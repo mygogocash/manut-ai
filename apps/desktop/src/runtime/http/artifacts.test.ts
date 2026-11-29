@@ -160,17 +160,56 @@ describe("publishing a page", () => {
 });
 
 describe("removing a link", () => {
-  it("sends only the link's id after a yes, once, and nothing for a no", async () => {
-    const { api, req } = await opened();
+  function serveRemoval(api: FakeApi, detail: Record<string, unknown> = {}) {
+    const request = { id: "remove-art-1", kind: "command", revision: 1, createdAt: NOW, expiresAt: NOW + 600_000,
+      detail: { action: "artifact.remove", tenant: SHOP_A.id, shopName: SHOP_A.name, artifactId: "art-1", title: "Menu", ...detail },
+      options: [{ id: "remove", label: "Remove", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+    };
+    api.on("POST", "/v1/artifacts/removal", { status: 200, json: { request } });
+    api.on("POST", "/v1/artifacts/removal/decision", call => ({ status: 200, json: { decision: {
+      requestId: request.id, optionId: (call.body as { approve: boolean }).approve ? "remove" : "keep", seenRevision: 1,
+      decidedBy: "owner-account", role: "owner", decidedAt: NOW,
+    } } }));
     api.on("POST", "/v1/artifacts/remove", { status: 200, json: { id: "art-1" } });
-    const keep = await askToRemove({ shop: SHOP_A.id, id: "art-1", title: "Menu", url: LINK });
-    await answerArtifactAsk(keep, false);
-    expect((await refusal(req("artifacts.remove", { ask: keep })))?.code).toBe("not_settled");
-    const ask = await askToRemove({ shop: SHOP_A.id, id: "art-1", title: "Menu", url: LINK });
-    await answerArtifactAsk(ask, true);
-    expect(await req("artifacts.remove", { ask })).toEqual({ id: "art-1" });
-    expect(linkCalls(api)).toEqual([["POST", "/v1/artifacts/remove", OWNER_A, { id: "art-1" }]]);
-    expect((await refusal(req("artifacts.remove", { ask })))?.code).toBe("not_settled");
+  }
+  const removalPlan = { shop: SHOP_A.id, id: "art-1", title: "Menu", url: LINK };
+
+  it("opens an exact server request, settles only on the press and consumes that yes once", async () => {
+    const { api, req } = await opened();
+    serveRemoval(api);
+    const approval = await req("artifacts.removal", { plan: removalPlan });
+    expect(linkCalls(api)).toEqual([["POST", "/v1/artifacts/removal", OWNER_A, { id: "art-1", title: "Menu" }]]);
+    expect((await refusal(req("artifacts.remove", { ask: approval.id })))?.code).toBe("not_settled");
+    await req("artifacts.removalDecision", { approval, approve: true });
+    expect(await req("artifacts.remove", { ask: approval.id })).toEqual({ id: "art-1" });
+    expect(linkCalls(api).slice(1)).toEqual([
+      ["POST", "/v1/artifacts/removal/decision", OWNER_A, { approval: approval.id, seenRevision: 1, approve: true }],
+      ["POST", "/v1/artifacts/remove", OWNER_A, { id: "art-1", approval: approval.id }],
+    ]);
+    expect((await refusal(req("artifacts.remove", { ask: approval.id })))?.code).toBe("not_settled");
+  });
+
+  it("Cancel records a no and removes nothing; a locally settled publishing or removal ask grants no server permission", async () => {
+    const { api, req } = await opened();
+    serveRemoval(api);
+    const approval = await req("artifacts.removal", { plan: removalPlan });
+    await req("artifacts.removalDecision", { approval, approve: false });
+    expect((await refusal(req("artifacts.remove", { ask: approval.id })))?.code).toBe("not_settled");
+    const local = await askToRemove(removalPlan);
+    await answerArtifactAsk(local, true);
+    expect((await refusal(req("artifacts.remove", { ask: local })))?.code).toBe("not_settled");
+    expect(api.to("POST", "/v1/artifacts/remove")).toHaveLength(0);
+  });
+
+  it("refuses another id or shop in the opening answer and helper sessions before sending", async () => {
+    const { api, req } = await opened();
+    for (const detail of [{ artifactId: "art-2" }, { tenant: SHOP_B.id }, { title: "Other" }]) {
+      serveRemoval(api, detail);
+      expect((await refusal(req("artifacts.removal", { plan: removalPlan })))?.code).toBe("unavailable");
+    }
+    expect((await refusal(req("artifacts.removal", { plan: { ...removalPlan, shop: SHOP_B.id } })))?.code).toBe("owner_only");
+    expect(api.to("POST", "/v1/artifacts/removal")).toHaveLength(3);
+    expect(api.to("POST", "/v1/artifacts/remove")).toHaveLength(0);
   });
 });
 

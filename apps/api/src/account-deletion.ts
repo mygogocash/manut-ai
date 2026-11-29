@@ -22,7 +22,7 @@
 ///   and every session of theirs (`helper.left`), and nothing of the shop's. A shop they began to make and never finished
 ///   goes too, the same way, while it is still theirs (item 169). Then their own sign-in's data: their index of shops,
 ///   their link code and every session, on every device
-///   (tenant-data.ts, `tenantDelete`, as `DELETE /v1/tenant/data` runs it). For an account made with Sign in with Apple,
+///   (tenant-data.ts, `tenantDelete`, also used by the shop deletion flow). For an account made with Sign in with Apple,
 ///   the Apple token a sign-in kept is revoked at Apple (account-store.ts); a failure there never stops the deletion: it
 ///   is recorded and retried.
 /// - **The record.** AuthObject keeps who asked (the account, by the hash of its subject) and when, what it covers and what
