@@ -1203,6 +1203,22 @@ thing it starts is the lane's preview, when the person presses Start.
     height its lines need; the pane scrolls it.
   - Unified or side by side, and the list or one at a time, are kept on this computer (`manut.pane.diff` in `localStorage`), so every
     lane opens as the person left it, after a restart too. The scope is not kept: the pane opens on All changes.
+  - **Viewed and folding (item 167h).** Every file header has a Viewed box, with "N of M viewed" above the files of the
+    current scope (including files inside shut commits and generated groups). Viewed only marks the version read: it hides no
+    lines, sends nothing and changes no file. A mark names the path and a SHA-256 hash of its diff, so a different diff is unmarked;
+    the shell's full bounded text is hashed before the page cuts it to 400 lines. Marks live in memory per lane in `diffPrefs.ts`,
+    survive closing and reopening that lane during the run, and clear on app reload. Layout preferences keep their existing
+    `localStorage` entry; marks are never written there. When the shell supplies only a binary, too-large or omitted note, the mark
+    can follow only that note and the text supplied, not file contents the shell did not read.
+  - **Collapse all and Expand all** beside the layout switches shut or open the files' bodies while keeping their headers and
+    Viewed marks. Each header's arrow opens or shuts that file alone. Expand all also opens generated groups; commit headings
+    keep their own disclosure. `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `Cargo.lock`, `*.min.js` and `*.map` are folded
+    under one row per section, such as "3 generated files", opened by a press. An existing diff answer carrying `generated: true`
+    or `linguist-generated: true` joins that group; no new git call reads attributes. In one-at-a-time mode a selected generated
+    file stays behind its own counted row. Binary files keep their existing note. Folding never reads past the shell's caps.
+  - **Try again** appears with "The lane's folder could not be read just now." after a failed read, including All changes and a
+    failed refresh of an already shown scope. The last successful view stays until a new read succeeds. A press requests one read
+    through the same rate-limited reader, and the button waits while that read runs. It adds no polling and no write operation.
   - **What the shell reads for the sections** (`lane_review`, `lane_diff::review`): the same folder through the same runner and the
     same checks as the Diff (a folder the app made, listed by git as a worktree of the recorded repository, in a repository whose own
     config names no program git would run; `--no-ext-diff --no-textconv`; no hook, no file monitor, no prompt, no optional lock; a
@@ -1257,7 +1273,10 @@ file and lines, `paneReview.test.ts` the scopes, Prev and Next and the kept choi
 the row's line, `changes.test.ts` drives the chat's own reducer through a rewind, `Work.test.tsx` holds the diff view's ids and its
 scroll, `lane_diff.rs` and `lane_remote.rs` hold the shell's reads against real git, and `e2e/lane-pane.spec.ts` and
 `e2e/lane-review.spec.ts` walk the pane in a browser, the review's with the shell's answers staged (`e2e/preview-run.spec.ts` the
-preview's run).
+preview's run). Item 167h adds `viewedDiff.test.ts` for version keys, lane isolation, counts and generated classification,
+`useLaneFolder.test.ts` for deferred retry reads and retained results, and the Viewed/folding cases in `LanePane.test.tsx`.
+`e2e/lane-review-viewed.spec.ts` stages two files, marks both and changes one through the stand-in to clear its mark and drop
+its count; it was written without a local browser run, for CI after the lead commits.
 
 ### The lane's top bar
 

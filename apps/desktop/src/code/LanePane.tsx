@@ -22,11 +22,12 @@ import { t, type Key } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
 import type { Chat } from "../state/store";
 import { diffsOf, newestFirst, sameDiffs } from "./changes";
-import { DIFF_DEFAULTS, setDiffPrefs, useDiffPrefs, type DiffPrefs } from "./diffPrefs";
+import { DIFF_DEFAULTS, setDiffPrefs, setDiffViewed, useDiffPrefs, useViewedDiffs, type DiffPrefs } from "./diffPrefs";
 import { changeMark, filesShown } from "./laneFolder";
-import { PaneDiffView, type PaneScopes } from "./PaneDiff";
+import { PaneDiffView, type PaneDiffProps, type PaneScopes } from "./PaneDiff";
+import { OPEN_FILES, type DiffFolds } from "./viewedDiff";
 import type { Current, Scope } from "./paneReview";
-import { useLaneFolder, useLaneReview } from "./useLaneFolder";
+import { useLaneFolderRead, useLaneReview } from "./useLaneFolder";
 import { laneTests, type LaneTests } from "./lane";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
@@ -68,6 +69,11 @@ export interface LanePaneProps {
   onPrefs?: (patch: Partial<DiffPrefs>) => void;
   current?: Current;
   onCurrent?: (current: Current) => void;
+  viewed?: PaneDiffProps["viewed"];
+  onViewed?: PaneDiffProps["onViewed"];
+  folds?: DiffFolds;
+  onFolds?: (folds: DiffFolds) => void;
+  read?: PaneDiffProps["read"];
 }
 
 function PreviewPane({ needs, asked, onAdd, preview }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview">) {
@@ -139,7 +145,7 @@ function TestsPane({ tests, time }: { tests: LaneTests; time: (ms: number) => st
 const NONE: Current = { key: null, was: 0 };
 const nothing = () => undefined;
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -152,7 +158,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
         ))}
       </div>
       <div className="lp-view" data-testid={`lane-view-${view}`}>
-        {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} />}
+        {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} />}
         {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} />}
         {view === "tests" && <TestsPane tests={tests} time={time} />}
       </div>
@@ -187,13 +193,16 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
   const fromEvents = useChangedFiles(chat);
   // The folder is the truth where the shell can read it; the chat's events are the hint to read again, and the files shown where it cannot.
   const mark = changeMark(chat);
-  const folder = useLaneFolder(laneDir, mark);
+  const folderRead = useLaneFolderRead(laneDir, mark);
+  const folder = folderRead.got;
   const files = filesShown(folder, fromEvents);
   // The review (item 146): the Diff's scopes exist where the shell can read the folder, and the review itself is read only while the
   // Diff shows a scope that needs it.
   const [scope, setScope] = useState<Scope>("all");
   const [current, setCurrent] = useState<Current>(NONE);
   const prefs = useDiffPrefs();
+  const viewed = useViewedDiffs(chatKey);
+  const [folds, setFolds] = useState<DiffFolds>(OPEN_FILES);
   const read = useLaneReview(laneDir, mark, view === "diff" && scope !== "all" && folder !== null);
   const scopes: PaneScopes | null = folder
     ? {
@@ -204,6 +213,8 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
         },
         review: read.got,
         failed: read.failed,
+        busy: read.busy,
+        retry: read.retry,
       }
     : null;
   const record = usePreviewRecord(chatKey);
@@ -245,6 +256,11 @@ export function LanePane({ chatKey, chat, laneDir = null, width = null }: { chat
       onPrefs={setDiffPrefs}
       current={current}
       onCurrent={setCurrent}
+      viewed={viewed}
+      onViewed={(file, value) => setDiffViewed(chatKey, file, value)}
+      folds={folds}
+      onFolds={setFolds}
+      read={folderRead}
     />
   );
 }

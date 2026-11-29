@@ -11,6 +11,7 @@
 import type { DiffFile } from "../lib/protocol";
 import type { Chat } from "../state/store";
 import { diffOf } from "./moved";
+import { sha256Hex } from "../runtime/http/sha256";
 
 /** The lines of one file's diff drawn at most; the rest is counted (`more`). The shell already stops a file at 256 KiB. */
 export const FOLDER_LINES = 400;
@@ -47,6 +48,8 @@ function readFiles(list: unknown[]): DiffFile[] {
     const note = text(o.note);
     const read = diffOf(path, text(o.diff), FOLDER_LINES);
     const f: DiffFile = { path, kind: state === "new" ? "add" : state === "deleted" ? "delete" : "update", lines: read.lines, added: read.added, removed: read.removed };
+    f.diffHash = sha256Hex(text(o.diff));
+    if (o.generated === true || o["linguist-generated"] === true) f.generated = true;
     if (read.more) f.more = read.more;
     if (state === "renamed" && from) f.from = from;
     if (NOTES.has(note)) f.note = note as DiffFile["note"];
@@ -141,6 +144,8 @@ export interface FolderReaderOptions {
   clearTimer?: (t: unknown) => void;
   /** Told when a read rejects, so a view can say the folder could not be read; what was shown is kept either way. */
   fail?: () => void;
+  /** Keeps Try again disabled during a read while the last successful answer stays on screen. */
+  busy?: (busy: boolean) => void;
 }
 
 /** When to read the folder again. `poke` says something may have changed: it reads at once when no read ran in the last `gap`
@@ -163,6 +168,7 @@ export function folderReader<T>(read: () => Promise<T | null>, show: (got: T) =>
     running = true;
     again = false;
     last = now();
+    opts.busy?.(true);
     try {
       const got = await read();
       if (!stopped && got) show(got);
@@ -171,6 +177,7 @@ export function folderReader<T>(read: () => Promise<T | null>, show: (got: T) =>
       if (!stopped) opts.fail?.();
     } finally {
       running = false;
+      if (!stopped) opts.busy?.(false);
     }
     if (!stopped && again) poke();
   };
