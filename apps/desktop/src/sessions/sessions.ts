@@ -1,4 +1,4 @@
-import { machineUpdateHeld } from "../remote/updateGate";
+import { beginMachineInput, machineUpdateHeld } from "../remote/updateGate";
 // SESSIONS: the agent sessions manut started in this run of the app. Each one is an allow-listed agent
 // (claude, codex, omo, dsh, omh, pi, omp, grok) in a folder the person picked. Most open as a chat: Claude Code,
 // Codex, OmO, pi and oh-my-pi run in their structured mode in the desktop shell (src-tauri/src/agent_chat.rs),
@@ -974,7 +974,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
       // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
       if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
-      await host.chatInput(proc.hostId, i);
+      const release = i.kind === "send" && key ? beginMachineInput(store().actions, key, i.id) : null;
+      try {
+        await host.chatInput(proc.hostId, i);
+      } catch (error) { release?.(); throw error; }
       return;
     }
     const a = store().actions;

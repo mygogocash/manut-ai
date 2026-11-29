@@ -50,12 +50,38 @@ it("names versions, restarts and turns in the confirmation, then Now sends only 
   const s = fixture(); const shown = render(<UpdateAll m={en.mac} machines={s.machines} />);
   fireEvent.click(screen.getByTestId("machines-update-open")); expect(screen.getByText(/Mini: 1.0.0 → 1.1.0; 1 lanes working; Will restart/)).toBeTruthy();
   expect(screen.getByText("Now stops these turns first: Check receipts")).toBeTruthy(); expect(screen.getByText(/Nothing resumes by itself/)).toBeTruthy();
-  s.machine.status.update!.newest = "1.2.0"; shown.rerender(<UpdateAll m={en.mac} machines={s.machines} />);
-  expect(screen.getByText(/Mini: 1.0.0 → 1.1.0/)).toBeTruthy(); fireEvent.click(screen.getByTestId("machines-update-now"));
+  fireEvent.click(screen.getByTestId("machines-update-now"));
   await waitFor(() => expect(s.update).toHaveBeenCalledExactlyOnceWith(true, ["one"]));
 });
 it("lists a skipped machine and never sends it update", async () => {
   const s = fixture(); s.machines.setPreference("mini", "manual"); render(<UpdateAll m={en.mac} machines={s.machines} />);
   fireEvent.click(screen.getByTestId("machines-update-open")); expect(screen.getByText(/Skipped: Manual only/)).toBeTruthy(); fireEvent.click(screen.getByTestId("machines-update-idle"));
   expect(s.update).not.toHaveBeenCalled();
+});
+
+it("requires a fresh confirmation when the shown update version changes", async () => {
+  const s = fixture(); const shown = render(<UpdateAll m={en.mac} machines={s.machines} />);
+  fireEvent.click(screen.getByTestId("machines-update-open"));
+  s.machine.status.update!.newest = "1.2.0"; shown.rerender(<UpdateAll m={en.mac} machines={s.machines} />);
+  expect(screen.getByText(/Mini: 1.0.0 → 1.1.0/)).toBeTruthy(); fireEvent.click(screen.getByTestId("machines-update-now"));
+  await screen.findByText(/The machine did not confirm this request/);
+  expect(s.update).not.toHaveBeenCalled();
+});
+it("drops details when disconnected and never revives them after reconnect", async () => {
+  const s = fixture(); const shown = render(<MachineManagement m={en.mac} remote={s.remote} machines={s.machines} id="mini" />);
+  fireEvent.click(screen.getByTestId("machine-manage-details")); await screen.findByText("masked report");
+  s.view.link = "down"; shown.rerender(<MachineManagement m={en.mac} remote={s.remote} machines={s.machines} id="mini" />);
+  expect(screen.queryByText("masked report")).toBeNull();
+  s.view.link = "live"; shown.rerender(<MachineManagement m={en.mac} remote={s.remote} machines={s.machines} id="mini" />);
+  expect(screen.queryByText("masked report")).toBeNull();
+});
+it("shows the road in use and a translated update failure without reflecting a machine's raw error", () => {
+  const s = fixture(); s.machine.status.update = { newest: "1.1.0", state: "failed", reason: "expired" };
+  const shown = render(<MachineTelemetry m={en.mac} info={s.machine} lastSeen={1} live={true} road="tailnet" />);
+  expect(screen.getByText("Road in use: Tailscale")).toBeTruthy();
+  expect(screen.getByText(/Did not become idle within a day/)).toBeTruthy();
+  s.machine.status.update.reason = "unknown /private/machine-error";
+  shown.rerender(<MachineTelemetry m={en.mac} info={s.machine} lastSeen={1} live={true} road="relay" />);
+  expect(screen.queryByText(/private\/machine-error/)).toBeNull();
+  expect(screen.getByText(/The update did not finish/)).toBeTruthy();
 });

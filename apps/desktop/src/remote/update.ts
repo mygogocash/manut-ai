@@ -60,7 +60,7 @@ export class MachineUpdater {
     if (this.#busy || this.#pending || this.#lastCheck !== null && this.deps.now() - this.#lastCheck < 6 * 60 * 60_000) return;
     try { await this.#check(); } catch { this.#show({ reason: "check_failed" }); }
   }
-  async request(now: boolean, turns: readonly string[], may: () => string | null): Promise<string | null> {
+  async request(now: boolean, turns: readonly string[], may: () => string | null, expectedVersion: string): Promise<string | null> {
     if (!this.deps.host) return "not_offered";
     if (this.#busy || this.#pending) return "busy";
     const forbidden = may();
@@ -73,6 +73,7 @@ export class MachineUpdater {
       const denied = may();
       if (denied) return denied;
       if (!update) return "no_update";
+      if (update.version !== expectedVersion) return "changed";
       if (now) {
         // Turn tokens include the turn revision, so a later turn in the same lane is never stopped by an old screen.
         const current = this.deps.read().turns.map((t) => t.id);
@@ -114,7 +115,6 @@ export class MachineUpdater {
     this.#release = release;
     let resume: (() => void) | null = null;
     this.#busy = true;
-    const generation = this.#generation;
     try {
       const still = this.deps.read();
       if (still.turns.length > 0 || still.asks > 0) { this.#plan(UPDATE_POLL_MS); return; }
@@ -125,7 +125,6 @@ export class MachineUpdater {
       await pending.update.install(() => {});
       // Installation has committed. Even a later switch-off keeps the no-continuation marker for the next boot.
       resume = null;
-      if (generation !== this.#generation) return;
       this.#pending = null;
       await this.deps.host!.relaunch();
       // If a stand-in returns, the reservation stays until this process actually exits.
@@ -134,7 +133,10 @@ export class MachineUpdater {
       this.#fail("install_failed");
     } finally {
       this.#busy = false;
-      if (this.#state.state !== "installing") { resume?.(); this.#release?.(); this.#release = null; }
+      if (this.#state.state !== "installing") {
+        try { resume?.(); } catch { /* A marker that cannot be removed keeps the next boot conservative. */ }
+        this.#release?.(); this.#release = null;
+      }
     }
   }
   dispose(): void {

@@ -24,6 +24,7 @@ export interface MachineSummary {
   readonly operation?: Operation;
   readonly info?: MachineInfo | null;
   readonly lastSeen?: number | null;
+  readonly road?: "relay" | "tailnet" | null;
 }
 
 /** One chat on one machine, as a row marks it. */
@@ -58,6 +59,7 @@ export function summaryOf(id: string, remote: MacRemote): MachineSummary {
     operation: view.operation,
     info: view.machine,
     lastSeen: view.confirmedAt,
+    road: view.road ?? null,
   };
 }
 

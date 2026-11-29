@@ -164,7 +164,7 @@ export class Server {
    *  are stored in the order checked. */
   readonly #decisionChains = new Map<string, Promise<unknown>>();
   readonly #workSessions = new Map<string, { device: string; last: number | null }>();
-  readonly #statusWatches = new Map<string, { device: string; session: string; last: number; value: string; timer: unknown; reading: boolean }>();
+  readonly #statusWatches = new Map<string, { device: string; session: string; last: number; value: string; newest: string | null; timer: unknown; reading: boolean }>();
   /** Set when the switch goes off: nothing that was awaiting acts after it. */
   #closed = false;
 
@@ -251,7 +251,7 @@ export class Server {
       if (!target || !DEVICE_ID.test(target)) return refuse("malformed");
       payload = { device: target };
     } else if (name === "update") {
-      if (typeof request.now !== "boolean" || !Array.isArray(request.turns) || request.turns.length > 1000 || !request.turns.every((t) => text(t) !== null) || new Set(request.turns).size !== request.turns.length) return refuse("malformed");
+      if (typeof request.now !== "boolean" || !Array.isArray(request.turns) || request.turns.length > 1000 || !request.turns.every((t) => text(t) !== null) || new Set(request.turns).size !== request.turns.length || !request.now && request.turns.length > 0) return refuse("malformed");
       payload = { now: request.now, turns: request.turns as string[] };
     } else if (name === "pair_allow" || name === "set_level") {
       const raw = request.grant;
@@ -268,6 +268,9 @@ export class Server {
       if (!mayGive(this.#deps.phones.grant(device)!, grant, name === "set_level" && request.device === device)) return refuse("level");
     }
     const sessionKey = JSON.stringify([device, sessionId]);
+    // The version is taken from this channel's last status, never from an update request. The passkey binds it too.
+    const expectedVersion = name === "update" ? this.#statusWatches.get(sessionKey)?.newest : null;
+    if (name === "update" && !expectedVersion) return refuse("changed");
     let session = this.#workSessions.get(sessionKey);
     if (!session) { session = { device, last: null }; this.#workSessions.set(sessionKey, session); }
     const current = session;
@@ -282,7 +285,7 @@ export class Server {
       if (denied) return refuse(denied);
       if (name === "update") {
         const p = payload as { now: boolean; turns: string[] };
-        const why = await this.#deps.manage!.update(p.now, p.turns, may);
+        const why = await this.#deps.manage!.update(p.now, p.turns, may, expectedVersion!);
         return why ? refuse(why) : [{ t: "done", id }];
       }
       if (name === "report") {
@@ -331,7 +334,7 @@ export class Server {
     try {
       if (rule.passkey === "none") return await perform();
       // The exact request and the channel session are signed, so an assertion can authorize neither changed words nor a reconnect.
-      const optionId = await answerOption(JSON.stringify([name, payload]));
+      const optionId = await answerOption(JSON.stringify(name === "update" ? [name, payload, expectedVersion] : [name, payload]));
       const bound = { chat: "machine-work", askId: sessionKey, revision: 1, optionId };
       if (request.passkey !== undefined) return await this.#oneAtATime(device, async () => {
         const why = await this.#checkPasskey(device, bound, request.passkey);
@@ -370,7 +373,7 @@ export class Server {
     const old = this.#statusWatches.get(key);
     if (old?.timer !== null && old?.timer !== undefined) this.#deps.timers?.clear(old.timer);
     const { id: _id, ...message } = reply;
-    this.#statusWatches.set(key, { device, session, last: this.#deps.now(), value: JSON.stringify(message), timer: null, reading: false });
+    this.#statusWatches.set(key, { device, session, last: this.#deps.now(), value: JSON.stringify(message), newest: (reply.status as import("./work").MachineStatus).update?.newest ?? null, timer: null, reading: false });
   }
 
   /** Coalesce changed rows per channel, preserving its own binding and omitting the pairing code from other grants. */
@@ -390,6 +393,7 @@ export class Server {
         const value = JSON.stringify(message);
         if (value === watch.value) return;
         watch.last = this.#deps.now(); watch.value = value;
+        watch.newest = status.update?.newest ?? null;
         this.#deps.pushSession!(watch.device, watch.session, message);
       }).catch(() => { /* A transient status failure sends no stale or unmasked error. */ }).finally(() => { watch.reading = false; });
     }

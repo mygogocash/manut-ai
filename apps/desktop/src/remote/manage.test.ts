@@ -6,6 +6,7 @@ import { FakeChats } from "./testkit/chats";
 import { TestAuthenticator } from "./testkit/phone";
 import { RP, macHarness, pairPhone, turnOn, waitFor } from "./testkit/harness";
 import { ManualClock, settle } from "./testkit/clock";
+import { machineText } from "./manage";
 
 const A = "0B5C2D11-7E4A-4F0B-9C3D-2A1B3C4D5E6F";
 const B = "E621E1F8-C36C-495A-93FC-0C247A3E6E5F";
@@ -23,7 +24,7 @@ async function setup() {
     setLevel: vi.fn(async () => {}), pairCode: vi.fn(async () => ({ phase: "showing", link: "test-only-link" })), pairAllow: vi.fn(async () => true),
   };
   const manage = { update: vi.fn(async () => null), report: vi.fn(async () => "Masked report") };
-  const status = { name: "Mini", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [], pairing: { phase: "showing", link: "test-only-link" } };
+  const status = { name: "Mini", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [], version: "0.8.0", update: { newest: "0.9.0", state: "idle" as const, reason: null }, pairing: { phase: "showing", link: "test-only-link" } };
   const work = { status: vi.fn(async () => ({ ...status })), projects: async () => [], start: vi.fn(), send: vi.fn(), picture: async () => null };
   const pushSession = vi.fn(), seen = vi.fn(async () => {});
   const chats = new FakeChats();
@@ -38,6 +39,7 @@ async function setup() {
     return { challengeId: c.nonce, credentialId: toBase64Url(proof.credentialId), clientDataJSON: toBase64Url(proof.clientDataJSON), authenticatorData: toBase64Url(proof.authenticatorData), signature: toBase64Url(proof.signature) };
   };
   const act = async (r: Record<string, unknown>) => { const c = await send(r); return c.t === "challenge" ? send({ ...r, passkey: await sign(c) }) : c; };
+  await send({ t: "status" });
   return { time, server, grants, manage, devices, status, work, send, sign, act, pushSession, seen };
 }
 
@@ -67,6 +69,28 @@ it("binds an update to exact Now and turn choices and always needs a new passkey
   expect(s.manage.update).not.toHaveBeenCalled();
   expect(await s.act(r)).toMatchObject({ t: "done" });
   expect(await s.send(r)).toMatchObject({ t: "challenge" });
+});
+
+it("binds update consent to the version from this channel's status without a version request field", async () => {
+  const s = await setup(), request = { t: "update", now: false, turns: [] };
+  const c = await s.send(request), passkey = await s.sign(c);
+  s.status.update.newest = "1.0.0";
+  await s.send({ t: "status" });
+  expect(await s.send({ ...request, passkey })).toMatchObject({ t: "refused" });
+  expect(s.manage.update).not.toHaveBeenCalled();
+  expect(await s.act(request)).toMatchObject({ t: "done" });
+  expect(s.manage.update).toHaveBeenCalledWith(false, [], expect.any(Function), "1.0.0");
+});
+
+it("When idle refuses a stop list before opening any passkey challenge", async () => {
+  const s = await setup();
+  expect(await s.send({ t: "update", now: false, turns: ["turn"] })).toMatchObject({ reason: "malformed" });
+  expect(s.manage.update).not.toHaveBeenCalled();
+});
+
+it("masks paths and accounts in remote reports and labels while preserving report lines", () => {
+  const safe = machineText("Report\nCould not read /tmp/private/project or ~/Shop and /Users/owner/code; owner@example.test");
+  expect(safe).toBe("Report\nCould not read [path] or [path] and [path]; [email]");
 });
 
 it.each(["pair_allow", "set_level"])("refuses %s above the manager, including loss of Terminal during verification", async (t) => {

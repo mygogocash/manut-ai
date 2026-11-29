@@ -1,4 +1,4 @@
-import { machineUpdateHeld } from "../remote/updateGate";
+import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../remote/updateGate";
 // The store: the state, its actions and the bridge, as one object a view subscribes to. Split out of store.ts
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
@@ -416,9 +416,13 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
   const now = opts.now ?? Date.now;
   // Every bot, folder and thread send, including a held message's later drain, meets the same admission reservation.
-  const guardedSend = (params: OpMap["chat.send"]["params"]) => {
-    if (machineUpdateHeld()) return Promise.reject(new Error(tr("rm.work.notStarted")));
-    return bridge.request("chat.send", params);
+  const guardedSend = async (params: OpMap["chat.send"]["params"]) => {
+    if (machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
+    const key = params.session ? folderKey(params.bot, params.session) : params.bot;
+    const release = beginMachineInput(actions, key);
+    try {
+      return await bridge.request("chat.send", params);
+    } catch (error) { release(); throw error; }
   };
   let state = initialState();
   const navigation = createNavigation();
@@ -450,6 +454,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "shop.switched") navigation.clear();
     else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
     state = next;
+    if (a.type === "event" && a.ev.event === "turn.start") {
+      clearMachineInputs(actions, a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot);
+    }
+    if (a.type === "event" && (a.ev.event === "message.taken" || a.ev.event === "message.dropped")) {
+      const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+      // A queued input is taken just before its next turn starts. Only an input joining an existing turn can be
+      // released here; otherwise that following turn.start would accidentally consume a second queued message.
+      if (a.ev.event === "message.dropped" || state.chats[key]?.turn) clearMachineInputs(actions, key, a.ev.id);
+    }
     snapshot = null;
     listeners.emitSnapshot();
     opts.onAction?.(a, state);

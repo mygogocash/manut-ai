@@ -23,12 +23,13 @@ const PREFERENCES: { value: Preference; key: Key }[] = [
 const same = (a: Grant, b: Grant) => a.level === b.level && a.terminal === b.terminal && a.manage === b.manage;
 
 
-export function MachineTelemetry({ m, info, lastSeen, live }: { m: MacStrings; info: MachineInfo; lastSeen: number | null; live: boolean }) {
+export function MachineTelemetry({ m, info, lastSeen, live, road = null }: { m: MacStrings; info: MachineInfo; lastSeen: number | null; live: boolean; road?: "relay" | "tailnet" | null }) {
   const t = words(m), unknown = () => t("machines.manage.unknown");
   const s = info.status;
   const on = (v: boolean | undefined) => v === undefined ? unknown() : t(v ? "machines.manage.on" : "machines.manage.off");
   return <div className="box" data-testid="machine-telemetry">
     {!live && <p>{lastSeen === null ? t("machines.manage.neverSeen") : t("machines.manage.lastSeen", { at: new Date(lastSeen).toLocaleString() })}</p>}
+    <p>{t("machines.manage.road", { road: live && road ? t(`machines.manage.${road}`) : unknown() })}</p>
     <p>{t("machines.manage.version", { version: s.version ?? unknown(), newest: s.update?.newest ?? unknown() })}</p>
     <p>{t("machines.manage.room", { working: s.working, cap: s.atOnce, waiting: s.waiting, asks: s.asks ?? unknown() })}</p>
     <p>{t("machines.manage.disk", { level: t(`machines.manage.disk.${s.disk.level}`), free: (s.disk.free / 1e9).toFixed(1) })}</p>
@@ -37,7 +38,7 @@ export function MachineTelemetry({ m, info, lastSeen, live }: { m: MacStrings; i
     <p>{t("machines.manage.roads", { roads: s.roads ? [s.roads.relay ? t("machines.manage.relay") : "", s.roads.tailnet ? t("machines.manage.tailnet") : ""].filter(Boolean).join(", ") || t("machines.manage.none") : unknown() })}</p>
     <p>{t("machines.manage.agents", { agents: s.agents.map((a) => t("machines.manage.agent", { name: a.name, installed: on(a.installed), enabled: on(a.enabled), signedIn: on(a.signedIn) })).join("; ") || t("machines.manage.none") })}</p>
     {!live && <p>{t("machines.manage.signOut", { agents: s.agents.filter((a) => a.signedIn ?? a.ready).map((a) => a.name).join(", ") || t("machines.manage.none") })}</p>}
-    {s.update && <p role="status">{t("machines.manage.updateState", { state: t(`machines.manage.update.${s.update.state}`) })}{s.update.reason ? `: ${s.update.reason}` : ""}</p>}
+    {s.update && <p role="status">{t("machines.manage.updateState", { state: t(`machines.manage.update.${s.update.state}`) })}{s.update.reason ? `: ${t(`machines.manage.reason.${["check_failed", "install_failed", "expired", "level", "not_taken"].includes(s.update.reason) ? s.update.reason as "check_failed" | "install_failed" | "expired" | "level" | "not_taken" : "unknown"}`)}` : ""}</p>}
   </div>;
 }
 
@@ -61,7 +62,7 @@ function ConnectionRow({ m, connection, remote, ceiling, locked, refresh }: { m:
 
 export function MachineManagement({ m, remote, machines, id }: { m: MacStrings; remote: MacRemote; machines: Machines; id: string }) {
   const t = words(m);
-  const [details, setDetails] = useState<{ report: string; connections: Connection[] } | null>(null);
+  const [details, setDetails] = useState<{ report: string; connections: Connection[]; binding: string } | null>(null);
   const [pairing, setPairing] = useState<{ phase: string; link?: string } | null>(null);
   const [digits, setDigits] = useState("");
   const [wanted, setWanted] = useState<Grant>({ level: "answer", terminal: false, manage: false });
@@ -70,12 +71,15 @@ export function MachineManagement({ m, remote, machines, id }: { m: MacStrings; 
   const digitId = useId(), prefId = useId();
   const view = remote.view;
   const statusPairing = view.phase === "paired" ? view.machine?.status.pairing : undefined;
+  const binding = view.phase === "paired" ? view.machine?.binding : undefined;
+  const canManage = remote.may("report") || remote.may("pair_allow");
+  useEffect(() => { setDetails(null); setPairing(null); setDigits(""); }, [binding, canManage]);
   useEffect(() => { if (statusPairing) setPairing((current) => current ? statusPairing : null); }, [statusPairing]);
   if (view.phase !== "paired" || !view.machine) return null;
   const grant = view.machine.grant, locked = view.operation.busy || !!view.operation.confirm;
   const read = async () => {
     const answer = await remote.details();
-    if (answer?.t === "report" && typeof answer.report === "string" && Array.isArray(answer.connections) && remote.may("report")) setDetails({ report: answer.report, connections: answer.connections as unknown as Connection[] });
+    if (answer?.t === "report" && typeof answer.report === "string" && Array.isArray(answer.connections) && remote.may("report")) setDetails({ report: answer.report, connections: answer.connections as unknown as Connection[], binding: view.machine!.binding });
     else setFailed(true);
   };
   const pair = async () => {
@@ -95,7 +99,7 @@ export function MachineManagement({ m, remote, machines, id }: { m: MacStrings; 
       {remote.may("report") && <button type="button" className="btn" disabled={locked} data-testid="machine-manage-details" onClick={() => void read()}>{t("machines.manage.details")}</button>}
       {remote.may("pair_code") && <button type="button" className="btn" disabled={locked} data-testid="machine-manage-pair" onClick={() => void pair()}>{t("machines.manage.pair")}</button>}
     </div>
-    {details && remote.may("report") && <section><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{details.report}</pre><h3>{t("machines.manage.connections")}</h3><ul>{details.connections.map((c) => <ConnectionRow m={m} key={c.id} connection={c} remote={remote} ceiling={grant} locked={locked} refresh={read} />)}</ul></section>}
+    {details && details.binding === binding && remote.may("report") && <section><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{details.report}</pre><h3>{t("machines.manage.connections")}</h3><ul>{details.connections.map((c) => <ConnectionRow m={m} key={c.id} connection={c} remote={remote} ceiling={grant} locked={locked} refresh={read} />)}</ul></section>}
     {currentPairing && remote.may("pair_allow") && <form data-testid="machine-pair-form" onSubmit={async (e) => { e.preventDefault(); if (!/^\d{4}$/.test(digits) || !within(wanted, grant)) return; const answer = await remote.pairAllow(digits, wanted); setDigits(""); setFailed(answer?.t !== "done"); }}>
       <p>{t("machines.manage.pairHelp")}</p><p role="status">{t("machines.manage.pairState", { state: ["idle", "showing", "checking", "code", "finishing", "paired", "failed"].includes(currentPairing.phase) ? t(`machines.manage.pair.${currentPairing.phase}` as Key) : t("machines.manage.unknown") })}</p>{currentPairing.phase === "showing" && currentPairing.link && <p style={{ overflowWrap: "anywhere" }}>{currentPairing.link}</p>}
       <label htmlFor={digitId}>{t("machines.manage.digits")}</label><input data-testid="machine-pair-digits" id={digitId} className="input" inputMode="numeric" autoComplete="off" maxLength={4} value={digits} onChange={(e) => setDigits(e.target.value)} disabled={locked} />
@@ -115,7 +119,8 @@ export function UpdateAll({ m, machines }: { m: MacStrings; machines: Machines }
     for (const row of plan) {
       if (row.skip) continue;
       const remote = machines.entries.find((e) => e.id === row.id)?.remote;
-      if (!remote || updatePlan(machines).find((r) => r.id === row.id)?.skip) { setResults((r) => ({ ...r, [row.id]: false })); continue; }
+      const current = updatePlan(machines).find((r) => r.id === row.id);
+      if (!remote || !current || current.skip || current.current !== row.current || current.newest !== row.newest) { setResults((r) => ({ ...r, [row.id]: false })); continue; }
       const answer = await remote.update(now, now ? row.turns.map((turn) => turn.id) : []);
       setResults((r) => ({ ...r, [row.id]: answer?.t === "done" }));
     }

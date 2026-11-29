@@ -63,7 +63,7 @@ describe("which road", () => {
     expect(relay.url).toContain("/relay/v1/hosts/");
     expect(relay.url).not.toContain("ts.net");
     relay.deliver(READY);
-    expect((await dialling).ok).toBe(true);
+    expect(await dialling).toMatchObject({ ok: true, road: "relay" });
   });
 
   it("tries the tailnet first, and a tailnet that answers in time carries the session with no relay dialled", async () => {
@@ -75,7 +75,7 @@ describe("which road", () => {
     expect(tail.url).toBe(`wss://${NAME}:47100/relay/v1/hosts/${m.hostId}/phone`);
     expect(await tail.hello()).toEqual({ t: "hello", v: 1, device: m.deviceId, token: toBase64Url(m.doorToken) });
     tail.deliver(READY);
-    expect((await dialling).ok).toBe(true);
+    expect(await dialling).toMatchObject({ ok: true, road: "tailnet" });
     clock.advance(TAILNET_HEAD_START_MS * 2);
     await settle();
     expect(sockets.opened.length).toBe(1);

@@ -127,7 +127,8 @@ describe("Unpair", () => {
     h.relay.cut();
     await waitFor(() => h.remote.snapshot().link === "waiting");
     // The first wait after a drop is one second.
-    expect(h.clock.pending()).toEqual([1_000]);
+    // The relay retry and the independent machine-status refresh both remain scheduled while sharing is on.
+    expect(h.clock.pending()).toEqual([1_000, 5_000]);
     await h.remote.unpair(phone.deviceId!);
     expect(h.remote.snapshot().phones).toEqual([]);
     expect(h.keyring.doc()?.devices).toEqual([]);
@@ -138,6 +139,8 @@ describe("Unpair", () => {
     await waitFor(() => h.remote.snapshot().link === "ready");
     await waitFor(() => !h.relay.devices.has(phone.deviceId!));
     expect(session.inbox.closed).not.toBeNull();
+    h.remote.turnOff();
+    expect(h.clock.pending()).toEqual([]);
   });
   it("ends the phone's sessions before the keychain write, so a relay that ignores the revoke gets it no new session and no event", async () => {
     const h = macHarness();

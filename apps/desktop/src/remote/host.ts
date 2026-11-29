@@ -43,7 +43,7 @@ import { type PushStore, PushPlan, memoryPushStore } from "./push";
 import { type ChatSources, type MacActions, Server } from "./serve";
 import type { MachineWork } from "./work";
 import type { MachineManagement } from "./manage";
-import { clean } from "../report/report";
+import { machineText } from "./manage";
 
 export interface RemoteMacDeps {
   readonly keyring: Keyring;
@@ -276,7 +276,7 @@ export class RemoteMac {
       revoke: (deviceId) => this.unpair(deviceId),
       manage: this.#deps.manage,
       devices: {
-        connections: () => vault.phones().map((p) => ({ id: p.id, name: clean(p.name, ""), grant: p.grant, lastSeen: p.lastSeen ?? p.pairedAt })),
+        connections: () => vault.phones().map((p) => ({ id: p.id, name: machineText(p.name), grant: p.grant, lastSeen: p.lastSeen ?? p.pairedAt })),
         setLevel: (id, grant, may) => vault.setLevel(id, grant, may),
         pairCode: async (may) => {
           if (may() || !await this.#pairing?.start(may)) return null;

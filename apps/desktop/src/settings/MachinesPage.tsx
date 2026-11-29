@@ -209,7 +209,7 @@ function MachineRow({ machine, note, onForget, onRevoke, client }: { machine: Ma
           </button>
         </span>
       </Row>
-      {machine.info && <MachineTelemetry info={machine.info} lastSeen={machine.lastSeen ?? null} live={machine.state === "live"} />}
+      {machine.info && <MachineTelemetry info={machine.info} lastSeen={machine.lastSeen ?? null} live={machine.state === "live"} road={machine.road ?? null} />}
       {client && client.entries.find((e) => e.id === machine.id) && <MachineManagement id={machine.id} machines={client} remote={client.entries.find((e) => e.id === machine.id)!.remote} />}
       {asking === "forget" && (
         <div className="rm-card" role="group" aria-label={t("machines.forgetTitle", { machine: name })} data-testid="machine-forget-card">

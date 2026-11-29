@@ -23,6 +23,7 @@ import { holdResumeForMachineUpdate } from "../app/resumeBoot";
 import { awakeEnabled } from "../lib/power";
 import { gather, systemFacts } from "../report/gather";
 import { buildReport } from "../report/report";
+import { machineText } from "./manage";
 import { getSessions } from "../sessions/sessions";
 import { getHost } from "../sessions/host";
 import { accountHost } from "../settings/accounts/native";
@@ -157,15 +158,18 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       chats: fromStore(store),
       actions: storeActions(store),
       manage: {
-        report: async () => buildReport(await gather()).replace(/(?:~\/|\/[A-Za-z0-9._-]+)[^\s,;)]*/g, "[path]"),
-        update: (now, turns, may) => updater.request(now, turns, may),
+        report: async () => machineText(buildReport(await gather())),
+        update: (now, turns, may, version) => updater.request(now, turns, may, version),
       },
       work: fromMachine({
         sessions, store, host: getHost(),
         telemetry: async () => {
-          await updater.refresh();
+          // A slow release feed must not hold status past the client's request timeout.
+          void updater.refresh();
           facts ??= systemFacts().catch(() => ({ app: "", macos: "", chip: "" }));
-          return { version: (await facts).app, keepAwake: awakeEnabled(), update: updater.snapshot() };
+          // Reuse the shell's existing read-only system-name command, without exposing an address or a path.
+          const name = inTauri() ? await (await import("@tauri-apps/api/core")).invoke<string>("host_name").catch(() => "") : "";
+          return { name, version: (await facts).app, keepAwake: awakeEnabled(), update: updater.snapshot() };
         },
         identity: async (cwd) => {
           if (!inTauri()) return null;
