@@ -187,6 +187,70 @@ local road (108j) is a third door, off unless turned on.
 for long. A windowless machine depends on it. 108a's acceptance is an hour hidden, with a lane running and the relay's
 `lastHostSeen` steady; if it does not hold, `link.ts` moves into the Rust shell, as 78b planned.
 
+#### What 108a built (29 Nov 2026)
+
+Settings, Sharing and access now has **Run as a machine**, off by default, independent of Reach this Mac from your
+phone and the Tailscale road. Turning it on opens its own consent sheet. Until **Agree and turn on**, no preference,
+login item, keep-awake choice or connection changes. Cancel leaves everything as it was. Turning it off unregisters
+the login item; it does not quit the running app or turn off existing remote access.
+
+The shell keeps this choice and the accepted words' version in `~/.manut/machine.json`, read before Tauri builds the
+main window. It uses macOS 13's `SMAppService.mainAppService`, through the shell's existing `objc2` and
+`objc2-foundation`, linking ServiceManagement, with no new crate or launch agent. It reads the service's state back,
+including **Needs your approval in System Settings > General > Login Items**. Reading status or starting the app
+never registers or repairs an item. Development builds and unit tests cannot register a real login item; other
+systems and macOS before 13 show that it is unavailable.
+The framework is also explicitly loaded from its fixed system path before class lookup, because a linker can strip
+a framework referenced only by class name. A loader test does this without creating or registering a service.
+
+The early startup fallback the lead allowed is used: every fresh launch with the setting on starts with the main
+window hidden and the accessory activation policy. The legacy `ProcessInformationCopyDictionary` is deprecated since
+macOS 10.9; Foundation's `currentAppleEvent` is scoped to a handler, not a reliable launch reason before Tauri builds
+its windows. Open Manut AI in the menu bar, or reopening the running app, restores the window and the regular policy
+(the Dock icon). Closing the main window in machine mode hides it and returns to accessory policy. If the menu bar
+icon cannot be built, startup shows the window instead, so there is still a way to reach the app.
+
+The menu bar adds **Manut AI is running as a machine**, with the existing Open Manut AI and Quit Manut AI. Machine mode
+keeps idle-sleep prevention enabled during agent work even if the person's ordinary General choice was off, without
+overwriting that choice. Turning machine mode off restores the ordinary choice. The shell's `machine_status` reports
+the choice, macOS's current login-item state, effective keep-awake preference, whether its assertion is held
+(including its one-minute linger), and whether the main window is hidden. Settings reads it on opening, on returning
+to the app, and with Refresh status. It reports fixed status and error words, never paths, keys or OS error text.
+
+The English sheet is in `apps/desktop/src/i18n/en/machine.ts` (`machine.consent.*`), copied into `ja`, `ko` and `zh`.
+Its proposed words are recorded in `docs/decisions/108-multi-machine.md` for the owner to change (question 9). They say
+what continues, that login and awake state are required, the lid still sleeps the Mac, what the relay sees, that no
+road or pairing is enabled, to keep FileVault and the login password, and how to stop now or stop future starts. The
+relay operator and retention remain the existing remote-access consent's, not a new operator claim.
+
+Login-item tests use a stand-in, including register, unregister, read-back, approval needed and failures. The shell
+refuses on without the current consent version; desktop tests prove opening and cancelling the sheet write nothing.
+The early-registration and missing-shell-consent mutations are checked against those tests. Startup visibility and
+activation policy, effective keep awake and the status command have tests. Playwright specs cover the setting and
+the changed General/tray payload, written for CI without being run on this Mac.
+
+Verification in the 108a worktree on 29 Nov 2026 (commands from the repository root unless noted):
+
+| Command | Result |
+| --- | --- |
+| `pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run src/settings/MachineSection.test.tsx src/remote/machine.test.ts src/settings/RemotePage.test.tsx src/lib/power.test.ts src/i18n/areas.test.ts src/i18n/i18n.test.ts src/i18n/literals.test.ts src/i18n/oneModule.test.ts` | PASS: 74 tests in 8 files |
+| `pnpm --config.verify-deps-before-run=false typecheck` | PASS: all workspace packages |
+| In `apps/desktop/src-tauri`: `CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" CARGO_BUILD_JOBS=2 cargo test --locked --lib -- run_as_machine tray::tests power::tests machine_status_command a_framed_pages_call` | PASS: 23 tests, including all new Rust tests and the main-frame boundary check |
+| `pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run src/remote/machine.test.ts -t 'opens the sheet before'`, with `switch(true)` temporarily changed to call the writer | FAIL as intended: the no-write-before-consent assertion caught the register call. Mutant rejected and source restored |
+| In `apps/desktop/src-tauri`: `CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target" CARGO_BUILD_JOBS=2 cargo test --locked --lib no_login_item_or_preference_changes_before_current_consent`, with the shell's consent guard temporarily removed | FAIL as intended: on without consent returned success. Mutant rejected and source restored before the green Rust run |
+| `pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec tsc --ignoreConfig --noEmit --target ES2022 --module ESNext --moduleResolution bundler --skipLibCheck --types node e2e/remote-settings.spec.ts e2e/window-power.spec.ts` | PASS: static checking of both changed browser specs |
+| `pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec playwright test e2e/remote-settings.spec.ts e2e/window-power.spec.ts` | SKIPPED: the lead's CI runs Playwright after committing |
+| `UPDATE_I18N_SNAPSHOT=1 pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run src/i18n/snapshot.test.ts` | SKIPPED: this branch has neither `src/i18n/snapshot.test.ts` nor `src/i18n/snapshot/`. Dictionary, area, literal and one-module checks above passed |
+| `rustfmt --check --edition 2021 --config max_width=160,use_small_heuristics=Max apps/desktop/src-tauri/src/run_as_machine.rs` and `git diff --check` | PASS |
+
+**Real-app acceptance is still left:** in an installed, signed build on a Mac the owner can use, enable the setting,
+approve its login item if needed, log in again, and check that it starts hidden with no Dock icon. Leave a lane
+working for an hour with the main window hidden (and repeat with the screen locked), watch the relay's `lastHostSeen`
+stay steady, then open, close, reopen, quit and turn the setting off. Check the Dock policy and login-item state at
+each step. No real login item, System Settings, app window, sign-in or relay was used to test 108a here. The existing
+remote host, `link.ts`, listener and Tailscale behavior are unchanged. The hour is a required acceptance check, not
+proved by unit tests.
+
 ### 2. Pairing and trust
 
 Pairing is 78's, unchanged, on every road: a code from the machine, the four digits the new device shows typed at the

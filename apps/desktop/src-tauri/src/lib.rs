@@ -46,6 +46,7 @@ mod project_notes;
 mod platform;
 mod outpost;
 mod power;
+mod run_as_machine;
 mod review;
 mod preview;
 mod pulls;
@@ -1897,15 +1898,44 @@ fn power_busy(power: State<'_, power::Power>, busy: bool, now: Option<bool>) {
 /// Settings › General "When the window closes": whether the close hides the window to the tray (the tray icon shows
 /// only then), and the tray menu's two labels in the page's language (tray.rs).
 #[tauri::command]
-fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, quit: Option<String>) {
+fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, quit: Option<String>, awake: Option<bool>, machine_label: Option<String>) {
     let tray = app.try_state::<tray::TrayMenu<tauri::Wry>>();
     // no tray icon (it could not be made): the close keeps quitting, or the window could not come back
     if let Some(s) = app.try_state::<tray::TrayState>() {
         s.set_hides(hide && tray.is_some());
     }
     if let Some(t) = tray {
+        t.machine(app.state::<run_as_machine::Machine>().on(), machine_label.as_deref().unwrap_or(""));
         t.apply(hide, open.as_deref().unwrap_or(""), quit.as_deref().unwrap_or(""));
     }
+    if let (Some(power), Some(awake)) = (app.try_state::<power::Power>(), awake) {
+        power.enabled(awake);
+    }
+}
+
+/// Read only: never repairs or registers a login item behind the person's back.
+#[tauri::command]
+fn machine_status<R: tauri::Runtime>(app: AppHandle<R>) -> Result<run_as_machine::Status, String> {
+    let hidden = !app.get_webview_window("main").ok_or("window unavailable")?.is_visible().map_err(|_| "window unavailable")?;
+    let awake = app.state::<power::Power>().status()?;
+    Ok(app.state::<run_as_machine::Machine>().status(awake, hidden))
+}
+
+#[tauri::command]
+fn machine_set(app: AppHandle, on: bool, consent_version: Option<u32>) -> Result<run_as_machine::Status, String> {
+    let tray = app.try_state::<tray::TrayMenu<tauri::Wry>>();
+    if on && tray.is_none() { return Err("tray unavailable".into()) }
+    let machine = app.state::<run_as_machine::Machine>();
+    let result = machine.set(on, consent_version);
+    let on = machine.on();
+    app.state::<power::Power>().machine(on);
+    if let Some(tray) = tray {
+        tray.machine(on, "");
+        tray.apply(app.state::<tray::TrayState>().hides(), "", "");
+    }
+    if !on { tray::show_main(&app); }
+    result.map_err(|error| format!("{error:?}"))?;
+    machine_status(app)
 }
 
 /// `manut --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
@@ -1941,7 +1971,13 @@ pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
 }
 
 pub fn run() {
+    let machine = run_as_machine::Machine::new(user_home().ok().map(|home| run_as_machine::file(&home)), Box::new(run_as_machine::Os));
+    // There is no reliable launch reason at this early point without legacy process inspection. The consent sheet
+    // explains that all fresh launches with this choice on are hidden; a later reopen shows the ordinary window.
+    let mut context = tauri::generate_context!();
+    let hidden = run_as_machine::prepare_start(context.config_mut(), machine.on());
     let builder = tauri::Builder::default();
+    let builder = builder.manage(machine);
     // macOS: Close Window (⌘W) asks the page first, so a split pane closes instead of the window (app_menu.rs). Other
     // systems keep no menu, as before.
     #[cfg(target_os = "macos")]
@@ -2004,7 +2040,7 @@ pub fn run() {
             }
             commands(invoke)
         })
-        .setup(|app| {
+        .setup(move |app| {
             app.manage(outpost::Outposts::new(app.handle().clone()));
             app.manage(Arc::new(tasks::Tasks::default()));
             app.manage(Arc::new(gh_me::Me::default()));
@@ -2021,10 +2057,14 @@ pub fn run() {
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
             app.manage(power::Power::start());
+            app.state::<power::Power>().machine(app.state::<run_as_machine::Machine>().on());
             if let Err(e) = tray::build(app.handle()) {
                 // no tray (a Linux desktop without one): the close quits, as before
                 app.state::<tray::TrayState>().set_hides(false);
                 eprintln!("Manut AI: no tray icon: {e}");
+                tray::start(app.handle(), false);
+            } else {
+                tray::start(app.handle(), hidden);
             }
             // manut://terminal/<id> links: the one manut was opened with, and each one after
             app.manage(term_link::TermLinks::default());
@@ -2080,7 +2120,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Manut AI");
 
     app.run(|handle, event| {
@@ -2278,6 +2318,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         window_close,
         power_busy,
         window_prefs,
+        machine_status,
+        machine_set,
         update_channel::check_update_channel,
         api_request,
         api_session_read,
@@ -2338,6 +2380,33 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{allowed_external, past_home_in};
+
+    #[test]
+    fn machine_status_command_reads_the_shell_and_serializes_only_status() {
+        use tauri::Manager;
+        struct Login;
+        impl crate::run_as_machine::LoginItem for Login {
+            fn status(&self) -> crate::run_as_machine::LoginState { crate::run_as_machine::LoginState::RequiresApproval }
+            fn register(&mut self) -> Result<(), ()> { panic!("a read must not register") }
+            fn unregister(&mut self) -> Result<(), ()> { panic!("a read must not unregister") }
+        }
+        struct Power;
+        impl crate::power::Backend for Power {
+            fn hold(&mut self) -> bool { true }
+            fn release(&mut self) {}
+        }
+        let app = tauri::test::mock_builder()
+            .manage(crate::run_as_machine::Machine::new(None, Box::new(Login)))
+            .manage(crate::power::Power::start_with(Power))
+            .build(tauri::generate_context!(test = true)).unwrap();
+        let _main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        app.state::<crate::power::Power>().busy(true, false);
+        let status = super::machine_status(app.handle().clone()).unwrap();
+        assert_eq!(serde_json::to_value(status).unwrap(), serde_json::json!({
+            "on": false, "loginItem": "requiresApproval", "keepAwake": { "enabled": true, "held": true }, "hidden": false
+        }));
+        app.state::<crate::power::Power>().quit();
+    }
 
     #[test]
     fn a_session_account_whose_folder_is_gone_is_not_read_elsewhere() {

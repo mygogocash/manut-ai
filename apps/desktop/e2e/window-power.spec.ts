@@ -81,7 +81,7 @@ test("System rows: defaults, persisted choices, the shell hears the window choic
   await expect(page.getByTestId("set-system")).toContainText(/Manut AI stays in the (menu bar|notification area)/);
   await expect(page.getByTestId("set-awake")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("set-system")).toContainText("Closing the lid still sleeps it.");
-  await expect.poll(() => page.evaluate(() => (window as any).__manutWindowPrefs?.[0])).toEqual({ hide: true, open: "Open Manut AI", quit: "Quit Manut AI" });
+  await expect.poll(() => page.evaluate(() => (window as any).__manutWindowPrefs?.[0])).toEqual({ hide: true, awake: true, open: "Open Manut AI", quit: "Quit Manut AI", machineLabel: "Manut AI is running as a machine" });
 
   await close.getByRole("radio", { name: "Quit", exact: true }).click();
   await page.getByTestId("set-awake").click();
