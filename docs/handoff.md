@@ -455,6 +455,9 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    Codex (first account). Also on Codex: 163's design draft (second account). 153a's spike cannot run in Codex's sandbox
    (LaunchServices refuses to open the scratch app, `kLSNoExecutableErr`, and `ps` is denied), so it runs on one Sonnet
    helper. Merged: the approval rules' exhaustive check (pull request #70), which also stores a `null` detail as none.
+   At 19:10 108e merged (CI 46259079061). 163's design is accepted by the lead (one owner, built on the six recommended
+   answers, off); 163a (terminal transfer proof) is built; both go in train 11. Building: 163b (Codex), 108h next, and
+   153a's spike on a Sonnet helper, resumed after the session restarted.
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
