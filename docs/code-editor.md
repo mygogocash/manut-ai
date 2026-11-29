@@ -2754,9 +2754,15 @@ in a browser, with Kit's panel and its project picker; its metric stand-in is `w
 ### Design in the preview (item 156)
 
 Design turns on a hover outline in the lane's allowed preview frame. Click an element, write what should change,
-and press Add to chat. The existing note chip appears above that lane's box, unsent and removable. Only the person's
-normal Send sends it. Escape stops picking; reload, navigation, a changed lane or an ended preview cancels the pick.
-The existing eight-note and 3,000-character quote budgets still apply, with the usual truncation notice.
+and press Add to chat. The existing note chip appears above that lane's box, unsent and removable. Before adding it,
+the panel shows, shut until asked for, exactly the text the chip will carry. Only the person's normal Send sends it.
+Escape stops picking: the app hears it, since keyboard focus stays on the Design button while the person hovers the
+preview and a frame would never hear the key, and the page's script also stops on an Escape its own frame hears.
+Reload, navigation, a changed lane or an ended preview cancels the pick. The existing eight-note and 3,000-character
+quote budgets still apply, with the usual truncation notice; the quote puts the tag, the component and the text before
+the attributes and styles, so a cut takes the least useful part. The person's own note goes in as written (one line
+of at most 500 characters): only words from the page are masked, and masking the note would hide "make the password
+field wider".
 
 `design_mode.rs` builds the main window from its existing config, with `create: false` preventing a duplicate, and
 calls `WebviewWindowBuilder::initialization_script_for_all_frames`. Its name and implementation were read in the
@@ -2775,22 +2781,47 @@ from Paradev at `3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` (MIT, credited in the
 notices). Text is capped at 200 characters, component names at 500, class at 200, other attributes and each of the
 sixteen chosen styles at 500. Only the thirteen named safe attributes and six named aria attributes are captured.
 No event handlers, input values, editable/form-control text, React props, HTML, source files or screenshots are taken.
-URL attributes allow http/https only and lose credentials, query and fragment. Data URLs are omitted. Both boundaries
-mask token patterns and Paradev's secret words before caps; oversized raw values are redacted. Text walks inspect at
-most 80 nodes and 16 KiB, React lookup at most 35 fibers. Missing React development metadata gives no component name.
+URL attributes allow http/https only and lose query and fragment. An address that masking refuses (credentials in it,
+or the long slug a relative link took from its page's path), a data URL and any other scheme are left out, empty: the
+page rejects a URL attribute that is not a URL, so a masked address is never sent as the word `[redacted]`, which would
+make that element impossible to pick with nothing said. A tag keeps its name when it has a name's shape (letters,
+digits and hyphens, at most 50) and is called `unknown` otherwise; the long-run rule that masks text is not applied to
+it, for the same reason. Both boundaries mask token patterns and Paradev's secret words before caps; oversized raw
+values are redacted. Text walks inspect at most 80 nodes and 16 KiB, React lookup at most 35 fibers. Missing React
+development metadata gives no component name.
 
-The parent listens only while this preview is mounted, and accepts a pick only while Design is armed, from that
-iframe's own `contentWindow` and exact origin, after `framePlan` passes again. Data must be a JSON string of at most
-24 KiB with exactly the fixed fields and bounded safe dictionaries. Invalid shapes, extra fields, unsafe attributes,
-wrong types and oversized fields are ignored. It masks again and renders through React text, never HTML. Captured
-context explicitly gives no permission to act, and the normal agent approval rules still apply.
+The parent listens only while this preview is mounted, and accepts a pick only while Design is armed (`designArrival`),
+from that iframe's own `contentWindow` and exact origin, after `framePlan` passes again (`designMessage`). Data must be
+a JSON string of at most 24 KiB with exactly the fixed fields and bounded safe dictionaries. Invalid shapes, extra
+fields, unsafe attributes, wrong types and oversized fields are ignored. It masks again and renders through React
+text, never HTML. The switch that turns Design on or off goes to the preview's exact origin, never `*`
+(`sendDesignControl`), so a frame that has gone to another address is told nothing, and it carries no more than the
+switch. Captured context explicitly gives no permission to act, and the normal agent approval rules still apply.
+A page can still post a well formed pick while Design is armed: it is indistinguishable from the page's own script, so
+it is only ever words the person sees, in the panel, before choosing to add them.
 
-`designMode.test.tsx` executes the injected script in a stand-in DOM, tests both message boundaries, masking, caps,
-text rendering and unsent chips. The two origin guards are mutation-checked. `design_mode.rs` tests window creation
-and public policy substitution; existing frame/CSP and IPC-refusal tests remain in force. `e2e/design-mode.spec.ts`
-uses the same initializer and a stand-in preview, walks pick, note, chip, explicit Send, invalid messages and reload.
-It is written for CI and is not run by this helper. Native visual verification remains for the lead; no app window
-or Playwright run was opened here.
+`designMode.test.tsx` runs the injected script itself in a stand-in DOM (a closed shadow root, a hit test, the frame's
+name, origin and parent) and tests: the guard (a top window, a frame inside the preview's own page, a foreign origin,
+the app's own origin, a name that is missing, too long, of another prefix or naming an address the frame's rules
+refuse, a parent that is not one of the app's, Windows); that what the script sends is what the page reads (a long
+custom element name, a link whose page path holds a slug, other schemes, credentials); the safe list, caps and masking
+on both sides, including the page's own pass over a message the script did not make; the page's boundary (another
+window, another origin, no frame, Design not armed, a wrong shape, an oversized field); the switch's exact target
+origin; the script's source for words that reach the shell, a key, HTML, storage or another page (the same list is in
+`design_mode.rs`, which CI runs only with a Rust change); and the chip, unsent, with the person's note as written and
+the panel showing the chip's own quote. Each of 23 one-edit mutants of the origin, window, shape, arming and sandbox
+rules (11 in the script, 10 in the page, 2 in the frame) fails a test of that file; the check was run by hand (the
+decision file lists what each removes). `e2e/design-mode.ts` holds the browser cases, run in Chromium by
+`design-mode.spec.ts` and in WebKit, the engine of the macOS webview, by `design-mode-webkit.spec.ts` (which skips
+itself on CI's Linux and on a Mac without WebKit, as `preview-frame-webkit.spec.ts` does; it passed here in Safari
+27.2's WebKit). They run the same script through `addInitScript`, which also runs at document start in every frame as
+the shell's initializer does, on a stand-in preview, and walk: pick, note, chip, explicit Send; the one message on the
+wire (fixed shape, no control's contents, handler or token); messages ignored when Design is off or from the wrong
+window, origin or shape, HTML shown as text, reload; a frame that has gone to another address; Escape. Five mutants of
+them (page origin, page window, arming, the script's frame origin, Escape) fail them in Chromium. `design_mode.rs` tests
+that the configured window is created once with the script and that the script has no IPC. Not checked: the real
+WKWebView with a `tauri://localhost` parent and Tauri's own injection, since the app's window was not opened (the shell
+is only run in Tauri's mock runtime), and a person using Design in the app. Those are the lead's to look at once.
 
 ### The lane's ports (item 155)
 

@@ -41,8 +41,17 @@
       var url = new URL(value, window.location.href);
       if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
       url.username = ''; url.password = ''; url.search = ''; url.hash = '';
-      return safeText(url.href, policy.attributeMax);
+      // A relative link takes its page's own path, which can hold a long slug that masking refuses. The page rejects a URL
+      // attribute that is not a URL, so a masked address is left out here instead of being sent as "[redacted]".
+      var shown = safeText(url.href, policy.attributeMax);
+      return shown === '[redacted]' ? '' : shown;
     } catch (_) { return ''; }
+  }
+  function getSafeTag(el) {
+    // A tag name has a shape of its own. The long-run rule that masks text would only hide a custom element's name, and the
+    // page rejects a tag that is not a name, so a name that does not fit is called unknown rather than sent.
+    var name = String(el.tagName).toLowerCase();
+    return /^[a-z][a-z0-9-]*$/.test(name) && name.length <= policy.tagMax ? name : 'unknown';
   }
   function getBoundedText(el) {
     if (el.closest('input,textarea,select,option,script,style,noscript,[contenteditable]')) return '';
@@ -134,7 +143,7 @@
       // Re-hit-test the click itself; a scroll or a page change cannot leave a stale target.
       lastPointer = { x: e.clientX, y: e.clientY }; refreshHitTest();
       if (!current) return;
-      var payload = { type: policy.selection, tag: safeText(current.tagName.toLowerCase(), policy.tagMax), text: getBoundedText(current), attributes: getSafeAttributes(current), styles: getComputedStyleSubset(current), component: getReactComponent(current) };
+      var payload = { type: policy.selection, tag: getSafeTag(current), text: getBoundedText(current), attributes: getSafeAttributes(current), styles: getComputedStyleSubset(current), component: getReactComponent(current) };
       cleanup();
       var message = JSON.stringify(payload);
       if (message.length <= policy.messageMax) window.parent.postMessage(message, config.parentOrigin);

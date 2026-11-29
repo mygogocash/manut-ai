@@ -1,6 +1,6 @@
 // The preview's one-shot selection is draft context only. Mounting, toggling and picking never call a shell or an agent.
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { DESIGN_POLICY, addDesignNote, designMessage, type DesignPick } from "./designMode";
+import { addDesignNote, designArrival, sendDesignControl, type DesignPick } from "./designMode";
 import type { FrameHere } from "./previewFrame";
 import { chatScope } from "../chat/box/scope";
 import { getSessions } from "../sessions/sessions";
@@ -29,22 +29,28 @@ export function useDesignPreview(chatKey: string, src: string | null, here: Fram
   const control = (on: boolean) => {
     armed.current = on;
     setEnabled(on);
-    if (src) frame.current?.contentWindow?.postMessage(JSON.stringify({ type: DESIGN_POLICY.control, enabled: on }), new URL(src).origin);
+    sendDesignControl(frame.current?.contentWindow, src, on);
   };
   useEffect(() => {
     armed.current = false; setEnabled(false); setPick(null); setNote(""); setFull(false);
     if (!src) return;
     const receive = (event: MessageEvent) => {
-      if (!armed.current) return;
-      const selected = designMessage(event, frame.current?.contentWindow ?? null, src, here);
+      const selected = designArrival(armed.current, event, frame.current?.contentWindow ?? null, src, here);
       if (!selected) return;
       control(false); setPick(selected); setNote(""); setFull(false);
     };
+    // Keyboard focus stays on the Design button while the person hovers the preview, so the frame never hears Escape: the app
+    // does, and stops the picking. (The page's own script also stops on an Escape it hears, for a frame that has focus.)
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && armed.current) control(false);
+    };
     window.addEventListener("message", receive);
+    window.addEventListener("keydown", escape, true);
     return () => {
       window.removeEventListener("message", receive);
+      window.removeEventListener("keydown", escape, true);
       armed.current = false;
-      frame.current?.contentWindow?.postMessage(JSON.stringify({ type: DESIGN_POLICY.control, enabled: false }), new URL(src).origin);
+      sendDesignControl(frame.current?.contentWindow, src, false);
     };
   }, [chatKey, src, here.origin, here.windows, generation]);
   return {

@@ -37,7 +37,13 @@ mod tests {
         let script = script();
         assert!(!script.contains("__MANUT_DESIGN_POLICY__"));
         assert!(!script.contains("__MANUT_MASK_SPEC__"));
-        for forbidden in ["__TAURI", "invoke(", "ipc://", "eval(", "innerHTML", "outerHTML"] {
+        // The same words designMode.test.tsx keeps out of the script's source. That test runs in CI's desktop job for any change under
+        // apps/desktop, which this one does not (a change to the script alone starts no Rust job), so the list is in both.
+        for forbidden in [
+            "__TAURI", "invoke(", "ipc://", "eval(", "Function(", "innerHTML", "outerHTML", "document.cookie", "localStorage",
+            "sessionStorage", "fetch(", "XMLHttpRequest", "WebSocket", "window.open", "location.href =", "location.assign",
+            "location.replace",
+        ] {
             assert!(!script.contains(forbidden), "{forbidden}");
         }
         assert!(script.contains("window.location.origin !== address.origin"));

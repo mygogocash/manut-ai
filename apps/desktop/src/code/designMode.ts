@@ -79,9 +79,31 @@ export function designMessage(event: Pick<MessageEvent, "source" | "origin" | "d
   return parseDesignPick(event.data);
 }
 
-/** Reuse the existing removable note chip. Its only output is draft state; Send remains the person's action. */
+/** A message event while Design is `armed`: nothing when it is not, else what `designMessage` allows. A page that posts when the
+ *  person has not asked for a pick is ignored, whoever it claims to be. */
+export function designArrival(armed: boolean, event: Pick<MessageEvent, "source" | "origin" | "data">, frame: Window | null, src: string, here: FrameHere): DesignPick | null {
+  return armed ? designMessage(event, frame, src, here) : null;
+}
+
+/** Tell the preview's own window that Design is on or off. The target is the preview's exact origin, never "*", so a frame that
+ *  has since gone to another address is told nothing, and the message carries no more than the switch. */
+export function sendDesignControl(frame: Pick<Window, "postMessage"> | null | undefined, src: string | null, enabled: boolean): void {
+  if (!frame || !src) return;
+  frame.postMessage(JSON.stringify({ type: policy.control, enabled }), new URL(src).origin);
+}
+
+/** Reuse the existing removable note chip. Its only output is draft state; Send remains the person's action. The person's own
+ *  note goes in as they wrote it (the chip keeps one line of at most 500 characters): only what came from the page is masked,
+ *  and masking the person's words would hide a note such as "make the password field wider". */
 export function addDesignNote(chatKey: string, pick: DesignPick, note: string, scope: Scope, put: (key: string, chip: Carried) => ReturnType<typeof carry> = carry): boolean {
-  const quote = `${t("lane.design.context")}\n${JSON.stringify(pick)}`;
-  const chip = noteChip(quote, designText(note, 500), scope);
+  const chip = noteChip(designQuote(pick), note, scope);
   return !!chip && put(chatKey, chip) === null;
+}
+
+/** What a chip quotes of a pick, before the box cuts it at 3,000 characters: one sentence saying it is the page's words and
+ *  gives no permission, then the pick as JSON. The panel shows the same text, so the person reads what will go. The name, the
+ *  component and the text come first, so a cut, when a page has long attributes, takes the least useful part. */
+export function designQuote(pick: DesignPick): string {
+  const { tag, component, text, attributes, styles } = pick;
+  return `${t("lane.design.context")}\n${JSON.stringify({ tag, component, text, attributes, styles })}`;
 }

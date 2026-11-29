@@ -13,7 +13,8 @@ import { previewDisplayRun, type PreviewRecord } from "./previewStore";
 import { FRAME_SANDBOX, framePlan, type FrameHere, type NoFrame } from "./previewFrame";
 import { isLive, lastLines, NONE_WORDS, whyWords } from "./previewRun";
 import { maskSecrets, revealHidden } from "../lib/secrets";
-import { designFrameName } from "./designMode";
+import { designFrameName, designQuote } from "./designMode";
+import { cutQuote } from "../chat/box/carry";
 import type { DesignPreview } from "./useDesignPreview";
 
 export interface LanePreviewProps {
@@ -46,10 +47,31 @@ const NO_FRAME_WORDS: Readonly<Record<NoFrame, Key>> = {
 export function PageFrame({ src, reloads, here, design }: { src: string; reloads: number; here: FrameHere; design?: DesignPreview }) {
   return (
     <>
+      {/* The pick's panel sits above the frame, not below its note, where it would be out of sight in a pane the frame fills. */}
       {design && (
         <div className="lp-acts">
-          <button type="button" className="btn" aria-pressed={design.enabled} onClick={design.onToggle} data-testid="lane-design-toggle">{t("lane.design.toggle")}</button>
+          <button type="button" className={design.enabled ? "btn dark" : "btn"} aria-pressed={design.enabled} onClick={design.onToggle} data-testid="lane-design-toggle">{t("lane.design.toggle")}</button>
           <span className="mut" role="status">{design.enabled ? t("lane.design.pick") : t("lane.design.hint")}</span>
+        </div>
+      )}
+      {design?.pick && (
+        <div className="box lp-box lp-design-note" data-testid="lane-design-note">
+          <p className="mono">{design.pick.tag}{design.pick.component ? ` (${design.pick.component})` : ""}: {design.pick.text}</p>
+          <details data-testid="lane-design-sees">
+            <summary>{t("lane.design.seeWhat")}</summary>
+            <p className="mut">{t("lane.design.sees")}</p>
+            <pre className="mono" tabIndex={0}>{cutQuote(designQuote(design.pick)).quote}</pre>
+          </details>
+          <label>
+            {t("lane.design.note")}
+            <textarea autoFocus value={design.note} maxLength={500} onChange={(e) => design.onNote(e.target.value)} data-testid="lane-design-input" />
+          </label>
+          <p className="mut">{t("lane.design.unsent")}</p>
+          <div className="lp-acts">
+            <button type="button" className="btn dark" disabled={!design.note.trim()} onClick={design.onAdd} data-testid="lane-design-add">{t("lane.design.add")}</button>
+            <button type="button" className="btn" onClick={design.onCancel}>{t("lane.design.cancel")}</button>
+          </div>
+          {design.full && <p role="status">{t("lane.design.full")}</p>}
         </div>
       )}
       <div className="box lp-page" data-testid="lane-preview-page">
@@ -69,21 +91,6 @@ export function PageFrame({ src, reloads, here, design }: { src: string; reloads
       <p className="mut lp-frame-note" data-testid="lane-preview-frame-note">
         {t("lane.preview.frameNote")}
       </p>
-      {design?.pick && (
-        <div className="box lp-design-note" data-testid="lane-design-note">
-          <p className="mono">{design.pick.tag}{design.pick.component ? ` (${design.pick.component})` : ""}: {design.pick.text}</p>
-          <label>
-            {t("lane.design.note")}
-            <textarea value={design.note} maxLength={500} onChange={(e) => design.onNote(e.target.value)} data-testid="lane-design-input" />
-          </label>
-          <p className="mut">{t("lane.design.unsent")}</p>
-          <div className="lp-acts">
-            <button type="button" className="btn dark" disabled={!design.note.trim()} onClick={design.onAdd} data-testid="lane-design-add">{t("lane.design.add")}</button>
-            <button type="button" className="btn" onClick={design.onCancel}>{t("lane.design.cancel")}</button>
-          </div>
-          {design.full && <p role="status">{t("lane.design.full")}</p>}
-        </div>
-      )}
     </>
   );
 }
