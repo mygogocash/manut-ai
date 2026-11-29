@@ -1,0 +1,510 @@
+// Answering an ask from a lane's own window (item 163e): the render receipt main publishes with it, the display that holds its buttons,
+// and the one settlement entry an answer goes through. Run against the shell stand-in with the real view client on the other end, and
+// the real settlement entry over a stand-in store, so a race, a revised ask, a lost answer and a stale shop are the shell's and the
+// entry's own answers. The effect every case counts is the store's respondApproval: the one call that goes on to the runtime.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { settleApprovalOutcome } from "../chat/cards/respond";
+import { setLang, t } from "../i18n";
+import { askOpen } from "../state/selectors";
+import type { AnswerRun } from "../state/createStore";
+import type { ApprovalItem, ChatItem } from "../state/types";
+import { askDisplay, resetAskDisplay, holdAsks } from "./askDisplay";
+import { AskReceipts, SETTLED } from "./askReceipts";
+import { bindLaneOwner, KEEP_RECEIPTS, POLL_MS, PUBLISH_MS, RECONCILE_MS, type LaneAccess } from "./laneOwner";
+import { askParts, projectLane, type AskStamper } from "./laneProjection";
+import { decodeIntent, LIMITS, PROTOCOL_VERSION, type Action, type Intent, type Receipt, type Result, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
+import { assignedTo, FakeShell, lane } from "./testkit";
+import { createViewClient } from "./viewClient";
+
+const PHONE = "0B5C2D11-7E4A-4F0B-9C3D-2A1B3C4D5E6F";
+type Ask = Extract<ViewItem, { kind: "ask" }>;
+
+// ---- the receipts alone ---------------------------------------------------------------------
+
+describe("render receipts", () => {
+  // a snapshot's receipts are issued in one round: an ask it does not stamp is no longer to be answered
+  const round = (r: AskReceipts, asks: [string, string, (string | null)?][]) => {
+    r.begin();
+    const stamps = asks.map(([key, print, shop = "s"]) => r.stamp(key, print, shop));
+    r.commit();
+    return stamps;
+  };
+  const issue = (r: AskReceipts, key: string, print: string, shop: string | null = "s") => round(r, [[key, print, shop]])[0];
+
+  it("gives one ask the same receipt and version while it shows the same, and the next version when what it shows changes", () => {
+    const r = new AskReceipts();
+    const a = issue(r, "ask", "print-1");
+    expect(a.presentationVersion).toBe(1);
+    expect(issue(r, "ask", "print-1")).toEqual(a);
+    const b = issue(r, "ask", "print-2");
+    expect(b.presentationVersion).toBe(2);
+    expect(b.renderReceipt).not.toBe(a.renderReceipt);
+    // a change of the shop is a change too
+    expect(issue(r, "ask", "print-2", "other").presentationVersion).toBe(3);
+  });
+
+  it("opens an answer only for the receipt and version published last for that ask, and for no other ask", () => {
+    const r = new AskReceipts();
+    const [a, other] = round(r, [["one", "p"], ["two", "p"]]);
+    expect(r.verify("one", a)).toEqual({ print: "p", shop: "s" });
+    expect(r.verify("one", other)).toBeNull();
+    expect(r.verify("one", { ...a, presentationVersion: a.presentationVersion + 1 })).toBeNull();
+    expect(r.verify("one", { ...a, renderReceipt: "guessed" })).toBeNull();
+    expect(r.verify("nope", a)).toBeNull();
+  });
+
+  it("refuses the old receipt once a revision is published, an ask left out or settled, and after clear", () => {
+    const r = new AskReceipts();
+    const old = issue(r, "ask", "p1");
+    const fresh = issue(r, "ask", "p2");
+    expect(r.verify("ask", old)).toBeNull();
+    expect(r.verify("ask", fresh)).not.toBeNull();
+    // a snapshot that does not carry the ask live: removed, replaced or settled
+    r.begin();
+    expect(r.settled("ask")).toEqual({ renderReceipt: SETTLED, presentationVersion: 2 });
+    r.commit();
+    expect(r.verify("ask", fresh)).toBeNull();
+    expect(r.verify("ask", r.settled("ask"))).toBeNull();
+    const again = issue(r, "ask", "p2");
+    expect(again.presentationVersion).toBe(3);
+    r.clear();
+    expect(r.verify("ask", again)).toBeNull();
+  });
+
+  it("keeps the receipts of the snapshot the shell holds when it did not take the next one", () => {
+    const r = new AskReceipts();
+    const a = issue(r, "ask", "p1");
+    r.begin();
+    r.stamp("ask", "p2", "s");
+    r.rollback();
+    expect(r.verify("ask", a)).not.toBeNull();
+    // and the version the lost round used is not given twice
+    expect(issue(r, "ask", "p2").presentationVersion).toBe(3);
+  });
+});
+
+// ---- the projection with receipts -----------------------------------------------------------
+
+describe("an ask in a lane's view", () => {
+  const identity = (): SnapshotIdentity => ({ version: PROTOCOL_VERSION, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1, target: lane(), sequence: 1 });
+  let n = 0;
+  const ask = (over: Partial<ApprovalItem> = {}): ApprovalItem => ({ kind: "approval", id: `approval-r${++n}`, ts: 1, request_id: `r${n}`, title: "Run the tests", command: "pnpm test", choices: ["once", "session", "deny"], ...over });
+  const stamper = (over: Partial<AskStamper> = {}): AskStamper => ({
+    live: (item) => ({ renderReceipt: `receipt-${item.request_id}`, presentationVersion: 1 }),
+    settled: () => ({ renderReceipt: SETTLED, presentationVersion: 1 }),
+    pending: () => false,
+    ...over,
+  });
+  const rows = (items: ChatItem[], asks?: AskStamper, shop: string | null = null): ViewItem[] => {
+    const r = projectLane(identity(), { title: "t", draft: "", shop, items }, asks);
+    if (!r.ok) throw new Error(r.reason);
+    return r.value.view.kind === "lane" ? [...r.value.view.items] : [];
+  };
+
+  beforeEach(() => setLang("en"));
+
+  it("is words only with no stamper, as it was in 163d", () => {
+    expect(rows([ask()]).map((r) => r.kind)).toEqual(["text"]);
+  });
+
+  it("is a card with the card's title, the whole of what it asks, Deny then Allow once, and its receipt, while it is open", () => {
+    const [row] = rows([ask({ cwd: "/shop/site" })], stamper()) as Ask[];
+    expect(row).toMatchObject({
+      kind: "ask",
+      askKind: "approval",
+      state: "open",
+      title: "Run the tests",
+      renderReceipt: expect.stringContaining("receipt-"),
+      presentationVersion: 1,
+      options: [
+        { id: "deny", label: t("card.deny") },
+        { id: "once", label: t("card.allowOnce") },
+      ],
+    });
+    expect(row.exactAction).toContain("pnpm test");
+    expect(row.exactAction).toContain(t("card.inCwd", { cwd: "/shop/site" }));
+    // Allow for the session stays on the card in main
+    expect(row.options.map((o) => o.id)).not.toContain("session");
+  });
+
+  it("is pending while an answer to it is on its way, and settled, with the choice in the card's words, once it is", () => {
+    const open = ask();
+    expect((rows([open], stamper({ pending: () => true }))[0] as Ask).state).toBe("pending");
+    const [settled] = rows([{ ...open, resolved: "deny" }], stamper()) as Ask[];
+    expect(settled).toMatchObject({ state: "settled", renderReceipt: SETTLED, options: [{ id: "deny", label: t("card.denied") }] });
+  });
+
+  it("stays words only when it cannot be answered from a window, or has ended with no answer", () => {
+    const items = [
+      ask({ outdated: true, choices: [] }),
+      ask({ passOn: true }),
+      ask({ shop: { id: "s", name: "Baan Mali", owner: "Noi", role: "helper" } }),
+      ask({ choices: ["session"] }),
+      ask({ expired: "timeout" }),
+    ];
+    // the lane shows the shop the app shows, so the shop's ask is in its view, and as words
+    expect(rows(items, stamper(), "s").map((r) => r.kind)).toEqual(["text", "text", "text", "text", "text"]);
+    expect(askParts(items[0] as ApprovalItem)).toBeNull();
+  });
+
+  it("is not cut: a title the protocol cannot carry as one goes whole into the action under the card's plain title", () => {
+    const long = "T".repeat(LIMITS.labelBytes + 1);
+    const [row] = rows([ask({ title: long })], stamper()) as Ask[];
+    expect(row.title).toBe(t("card.approvalNeeded"));
+    expect(row.exactAction.split("\n")[0]).toBe(long);
+  });
+});
+
+// ---- the owner's binding --------------------------------------------------------------------
+
+let n = 0;
+const say = (text: string): ChatItem => ({ kind: "user", id: `row-${++n}`, ts: n, text });
+const approval = (over: Partial<ApprovalItem> = {}): ApprovalItem => ({ kind: "approval", id: "approval-r1", ts: 5, request_id: "r1", title: "Run the tests", command: "pnpm test", choices: ["once", "deny"], ...over });
+
+type Mode = "take" | "lost" | "refuse" | "hold";
+/** One lane, "buddy" its chat, in a stand-in store the real settlement entry runs over; `mode` is what the runtime does with a request. */
+function world() {
+  const state = { chats: { buddy: { items: [say("hello"), approval()] as ChatItem[] } }, lastError: null as string | null, shops: { current: "shop-a" } };
+  const log: string[] = [];
+  const requests: unknown[][] = [];
+  let mode: Mode = "take";
+  const held: ((run: AnswerRun) => void)[] = [];
+  const items = () => state.chats.buddy.items;
+  const edit = (patch: Partial<ApprovalItem> | null, id = "approval-r1") => (state.chats.buddy.items = items().flatMap((i) => (i.id !== id ? [i] : patch ? [{ ...(i as ApprovalItem), ...patch }] : [])));
+  const settle = (args: unknown[], take = mode === "take"): AnswerRun => {
+    if (take) {
+      edit({ resolved: args[1] as ApprovalItem["resolved"], ...(args[3] ? { decidedBy: args[3] as string } : {}) });
+      return { ok: true };
+    }
+    state.lastError = mode === "lost" ? "No reply from the API. Checking whether your answer arrived" : "The shop has not agreed yet";
+    return { ok: false, code: mode === "lost" ? "unknown" : "consent_required" };
+  };
+  const store = {
+    getState: () => state,
+    actions: {
+      respondApproval: (...args: unknown[]) => {
+        requests.push(args);
+        log.push("request");
+        if (mode !== "hold") return Promise.resolve(settle(args));
+        return new Promise<AnswerRun>((resolve) => held.push((run) => resolve(run.ok ? settle(args, true) : run)));
+      },
+    },
+  } as never;
+  const wakers = new Set<() => void>();
+  const access: LaneAccess = {
+    scope: () => `mock|${state.shops.current}`,
+    read: ({ laneId }) => (laneId === "lane-1" ? { title: "Fix the totals", draft: "", shop: state.shops.current, items: items() } : null),
+    subscribe: (wake) => {
+      wakers.add(wake);
+      return () => wakers.delete(wake);
+    },
+    draft: () => log.push("draft"),
+    send: async () => true,
+    interrupt: async () => true,
+    ask: (_t, itemId) => {
+      const item = items().find((i): i is ApprovalItem => i.kind === "approval" && i.id === itemId);
+      return item ? { item, shop: state.shops.current, open: askOpen(items(), item) } : null;
+    },
+    settle: (_t, item, choice, how) => settleApprovalOutcome(store, "buddy", item, choice, undefined, { from: "window", ...how }),
+    hold: () => {
+      log.push("hold");
+      return holdAsks("buddy");
+    },
+  };
+  return {
+    state,
+    store,
+    access,
+    log,
+    requests,
+    edit,
+    setMode: (m: Mode) => (mode = m),
+    release: (run: AnswerRun = { ok: true }) => held.shift()!(run),
+    emit: () => wakers.forEach((w) => w()),
+    change: (next: ChatItem[]) => (state.chats.buddy.items = next),
+  };
+}
+
+let shell: FakeShell;
+beforeEach(() => {
+  vi.useFakeTimers();
+  setLang("en");
+  (globalThis as { window?: unknown }).window = { addEventListener: () => {}, removeEventListener: () => {} };
+  shell = new FakeShell(assignedTo(lane("lane-1")));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  delete (globalThis as { window?: unknown }).window;
+  resetAskDisplay();
+});
+
+const flush = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+async function bind(w: ReturnType<typeof world>, assigned = shell.assigned) {
+  const binding = await bindLaneOwner(assigned, shell.bridgeFor("main"), w.access);
+  await flush();
+  return binding;
+}
+async function view() {
+  const client = createViewClient(shell.assigned, shell.bridgeFor("secondary"));
+  await client.connect();
+  await flush();
+  return client;
+}
+type Client = Awaited<ReturnType<typeof view>>;
+const askOf = (client: Client): Ask => {
+  const v = client.getSnapshot().snapshot!.view;
+  const row = v.kind === "lane" ? v.items.find((i): i is Ask => i.kind === "ask") : undefined;
+  if (!row) throw new Error("no ask in the view");
+  return row;
+};
+let op = 0;
+beforeEach(() => (op = 0));
+const answer = (row: Ask, choiceId: string, over: Partial<Pick<Ask, "renderReceipt" | "presentationVersion">> = {}): Action => ({
+  kind: "approval-response",
+  itemId: row.itemId,
+  requestId: row.requestId,
+  renderReceipt: over.renderReceipt ?? row.renderReceipt,
+  presentationVersion: over.presentationVersion ?? row.presentationVersion,
+  choiceId,
+});
+async function send(client: Client, action: Action, seen?: SnapshotIdentity): Promise<number> {
+  const intent = { kind: "intent", operationId: ++op, startDeadline: Date.now() + 5000, seen: seen ?? client.getSnapshot().snapshot!.identity, action } as Intent;
+  const queued = await client.send(intent);
+  expect(queued.ok, JSON.stringify(queued)).toBe(true);
+  await flush();
+  return intent.operationId;
+}
+const finalOf = (id: number): Pick<Receipt, "state" | "reason"> | undefined => {
+  const r = shell.receiptOf(id);
+  return r && ({ state: r.state, reason: r.reason } as Pick<Receipt, "state" | "reason">);
+};
+const kinds = (s: Snapshot | null) => (s?.view.kind === "lane" ? s.view.items.map((i) => (i.kind === "ask" ? `ask:${i.state}` : i.kind)) : []);
+
+describe("a lane's ask in its own window", () => {
+  it("takes the buttons from main before the first card is published, and gives them back only after the binding has stopped", async () => {
+    const w = world();
+    const binding = await bind(w);
+    expect(w.log[0]).toBe("hold");
+    expect(askDisplay("buddy")).toBe("elsewhere");
+    expect(kinds(shell.published[0])).toEqual(["text", "ask:open"]);
+    const client = await view();
+    expect(askOf(client)).toMatchObject({ askKind: "approval", itemId: "approval-r1", requestId: "r1", state: "open", presentationVersion: 1 });
+    binding.stop();
+    expect(askDisplay("buddy")).toBe("main");
+  });
+
+  it("answers an ask once: pending is published before the request goes, then settled with what was chosen, and the receipt says accepted", async () => {
+    const w = world();
+    w.setMode("hold");
+    await bind(w);
+    const client = await view();
+    const id = await send(client, answer(askOf(client), "once"));
+    // the request is out and the runtime has not answered: every view shows the answer on its way, with no buttons
+    expect(w.requests).toEqual([["r1", "once", "buddy"]]);
+    expect(kinds(shell.snapshot)).toEqual(["text", "ask:pending"]);
+    expect(finalOf(id)).toBeUndefined();
+    w.release();
+    await flush(PUBLISH_MS);
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(kinds(shell.snapshot)).toEqual(["text", "ask:settled"]);
+    const settled = askOf(client);
+    expect(settled).toMatchObject({ renderReceipt: SETTLED, options: [{ id: "once", label: t("card.allowedOnce") }] });
+    // the answer named no command and no one: the request is the store's own, for the lane's chat
+    expect(w.requests).toHaveLength(1);
+  });
+
+  it("refuses an answer that brings no receipt main published, a guessed one, another version's, and a choice the card did not offer", async () => {
+    const w = world();
+    await bind(w);
+    const client = await view();
+    const row = askOf(client);
+    const guessed = await send(client, answer(row, "once", { renderReceipt: "guessed" }));
+    const older = await send(client, answer(row, "once", { presentationVersion: row.presentationVersion + 1 }));
+    const session = await send(client, answer(row, "session"));
+    const unknownAsk = await send(client, answer({ ...row, requestId: "r-other" } as Ask, "once"));
+    expect([guessed, older, session, unknownAsk].map(finalOf)).toEqual([
+      { state: "refused", reason: "stale_sequence" },
+      { state: "refused", reason: "stale_sequence" },
+      { state: "refused", reason: "not_available" },
+      { state: "refused", reason: "not_available" },
+    ]);
+    expect(w.requests).toEqual([]);
+  });
+
+  it("refuses the old receipt of an ask that was revised, before and after the revision is published, with nothing sent", async () => {
+    const w = world();
+    await bind(w);
+    const client = await view();
+    const row = askOf(client);
+    // revised in the store, and not yet published: the receipt is still the one main published last, and what the ask shows is not
+    w.edit({ command: "pnpm test && rm -rf build/" });
+    const before = await send(client, answer(row, "once"));
+    expect(finalOf(before)).toEqual({ state: "refused", reason: "stale_sequence" });
+    // published: the new presentation has the next version and receipt, and the old one opens nothing
+    w.emit();
+    await flush(PUBLISH_MS);
+    const now = askOf(client);
+    expect(now.presentationVersion).toBe(row.presentationVersion + 1);
+    expect(now.renderReceipt).not.toBe(row.renderReceipt);
+    const after = await send(client, answer(row, "once"));
+    expect(finalOf(after)).toEqual({ state: "refused", reason: "stale_sequence" });
+    expect(w.requests).toEqual([]);
+    // and the one it was shown is answered
+    await send(client, answer(now, "once"));
+    expect(w.requests).toEqual([["r1", "once", "buddy"]]);
+  });
+
+  it("refuses the receipt of an ask that was replaced, removed or settled elsewhere, and says nothing was taken", async () => {
+    const cases: [string, (w: ReturnType<typeof world>) => void][] = [
+      ["replaced", (w) => w.change([say("hello"), approval({ id: "approval-r2", request_id: "r2" })])],
+      ["removed", (w) => w.change([say("hello")])],
+      ["settled", (w) => w.edit({ resolved: "deny", decidedBy: PHONE })],
+      ["ended", (w) => w.edit({ expired: "cancelled" })],
+    ];
+    for (const [name, change] of cases) {
+      const w = world();
+      shell = new FakeShell(assignedTo(lane("lane-1")));
+      await bind(w);
+      const client = await view();
+      const row = askOf(client);
+      change(w);
+      const id = await send(client, answer(row, "once"));
+      expect(finalOf(id), name).toEqual({ state: "refused", reason: "not_available" });
+      expect(w.requests, name).toEqual([]);
+    }
+  });
+
+  it("tells the window who won when the phone answers first, and sends one request", async () => {
+    const w = world();
+    w.setMode("hold");
+    await bind(w);
+    const client = await view();
+    const id = await send(client, answer(askOf(client), "once"));
+    expect(kinds(shell.snapshot)).toEqual(["text", "ask:pending"]);
+    // the phone presses while the window's answer is on its way: it waits, and hears that this is not its answer
+    const phone = settleApprovalOutcome(w.store, "buddy", w.access.ask!(lane("lane-1"), "approval-r1")!.item, "deny", PHONE, { from: "phone" });
+    expect(w.requests).toHaveLength(1);
+    w.release();
+    expect(await phone).toMatchObject({ kind: "elsewhere", how: "decided", choice: "once" });
+    await flush(PUBLISH_MS);
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(w.requests).toHaveLength(1);
+  });
+
+  it("tells the window it did not win when the phone's answer was taken first, and sends nothing for it", async () => {
+    const w = world();
+    await bind(w);
+    const client = await view();
+    const row = askOf(client);
+    expect(await settleApprovalOutcome(w.store, "buddy", approval(), "deny", PHONE, { from: "phone" })).toMatchObject({ kind: "accepted", choice: "deny" });
+    const id = await send(client, answer(row, "once"));
+    expect(finalOf(id)).toEqual({ state: "refused", reason: "not_available" });
+    expect(w.requests).toEqual([["r1", "deny", "buddy", PHONE]]);
+  });
+
+  it("leaves the card, Home and a notification no buttons for the lane while the window holds them, and the phone its own", async () => {
+    const w = world();
+    await bind(w);
+    for (const from of ["card", "home", "notification"] as const)
+      expect(await settleApprovalOutcome(w.store, "buddy", approval(), "once", undefined, { from }), from).toMatchObject({ kind: "refused", why: "held_elsewhere" });
+    expect(w.requests).toEqual([]);
+  });
+
+  it("refuses an answer made under a shop the app no longer shows, and a display it no longer assigns, with nothing sent", async () => {
+    const w = world();
+    await bind(w);
+    const client = await view();
+    const row = askOf(client);
+    const seen = client.getSnapshot().snapshot!.identity;
+    w.state.shops.current = "shop-b";
+    const stale = await send(client, answer(row, "once"));
+    expect(finalOf(stale)).toEqual({ state: "refused", reason: "stale_scope" });
+    // the shell refuses an intent made for another display generation before main hears of it
+    const queued = await client.send({ kind: "intent", operationId: ++op, startDeadline: Date.now() + 5000, seen: { ...seen, displayGeneration: 2 }, action: answer(row, "once") } as Intent);
+    expect(queued).toEqual({ ok: false, reason: "stale_display" });
+    await flush(POLL_MS * 2);
+    expect(w.requests).toEqual([]);
+  });
+
+  it("holds an answer whose reply never came as unknown, sends nothing again, and ends it once the store shows the ask settled", async () => {
+    const w = world();
+    w.setMode("lost");
+    await bind(w);
+    const client = await view();
+    const id = await send(client, answer(askOf(client), "once"));
+    expect(finalOf(id)).toEqual({ state: "unknown", reason: "outcome_unknown" });
+    // the shell's one active slot is held: a later request waits, and the lost answer is not sent again however long it is held
+    const draft = await send(client, { kind: "draft", text: "after" });
+    await flush(POLL_MS * 3);
+    expect(finalOf(draft)).toBeUndefined();
+    expect(w.requests).toHaveLength(1);
+    expect(finalOf(id)).toEqual({ state: "unknown", reason: "outcome_unknown" });
+    // the request is read again, and it was decided: the operation ends as one that took no effect of its own, never as accepted
+    w.edit({ expired: "resolved", expiredNote: "Already decided by you at 19:42" });
+    w.emit();
+    await flush(POLL_MS);
+    expect(finalOf(id)).toEqual({ state: "refused", reason: "not_available" });
+    expect(finalOf(draft)).toEqual({ state: "accepted", reason: "completed" });
+    expect(w.requests).toHaveLength(1);
+    expect(w.log).toContain("draft");
+  });
+
+  it("ends a lost answer on an ask still waiting after the bound, and the ask can be answered again by a new operation", async () => {
+    const w = world();
+    w.setMode("lost");
+    await bind(w);
+    const client = await view();
+    const id = await send(client, answer(askOf(client), "once"));
+    await flush(RECONCILE_MS - POLL_MS);
+    expect(finalOf(id)).toEqual({ state: "unknown", reason: "outcome_unknown" });
+    await flush(POLL_MS * 2);
+    expect(finalOf(id)).toEqual({ state: "refused", reason: "not_available" });
+    expect(kinds(shell.snapshot)).toEqual(["text", "ask:open"]);
+    w.setMode("take");
+    await send(client, answer(askOf(client), "once"));
+    expect(w.requests.map((r) => r[1])).toEqual(["once", "once"]);
+    expect(kinds(shell.snapshot)).toEqual(["text", "ask:settled"]);
+  });
+
+  it("does not run an answer twice when its operation is sent again, and an old id is refused as unknown", async () => {
+    const w = world();
+    await bind(w);
+    const client = await view();
+    const row = askOf(client);
+    const bridge = shell.bridgeFor("secondary");
+    const intent = { kind: "intent", operationId: ++op, startDeadline: Date.now() + 5000, seen: client.getSnapshot().snapshot!.identity, action: answer(row, "once") } as Intent;
+    expect((await bridge.enqueue(intent)).ok).toBe(true);
+    await flush();
+    // the same operation sent again is answered with its own receipt and runs nothing
+    expect(await bridge.enqueue(intent)).toMatchObject({ ok: true, value: { operationId: intent.operationId } });
+    await flush(POLL_MS);
+    expect(w.requests).toHaveLength(1);
+    for (let i = 0; i < KEEP_RECEIPTS + 2; i++) await send(client, { kind: "draft", text: `d${i}` });
+    await flush(POLL_MS);
+    // an id the shell has let go of is refused as unknown, and never becomes a second answer
+    const old = await bridge.enqueue({ ...intent, seen: client.getSnapshot().snapshot!.identity, startDeadline: Date.now() + 5000 } as Intent);
+    expect(old).toMatchObject({ ok: true, value: { operationId: intent.operationId } });
+    await flush(POLL_MS);
+    expect(w.requests).toHaveLength(1);
+  });
+
+  it("carries a choice and a receipt and never a command or a who: the protocol refuses an answer with another field", () => {
+    const seen = { version: PROTOCOL_VERSION, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1, target: lane(), sequence: 1 };
+    const base = { kind: "intent", operationId: 1, startDeadline: 1, seen, action: { kind: "approval-response", itemId: "i", requestId: "r", renderReceipt: "t", presentationVersion: 1, choiceId: "once" } };
+    expect(decodeIntent(base).ok).toBe(true);
+    for (const extra of [{ by: PHONE }, { command: "rm -rf /" }, { choice: "once" }]) {
+      const result: Result<Intent> = decodeIntent({ ...base, action: { ...base.action, ...extra } });
+      expect(result, JSON.stringify(extra)).toEqual({ ok: false, reason: "malformed" });
+    }
+  });
+
+  it("answers nothing from a lane whose access offers no settlement, as before", async () => {
+    const w = world();
+    const { settle: _s, ask: _a, hold: _h, ...bare } = w.access;
+    const binding = await bindLaneOwner(shell.assigned, shell.bridgeFor("main"), bare);
+    await flush();
+    expect(kinds(shell.snapshot)).toEqual(["text", "text"]);
+    expect(askDisplay("buddy")).toBe("main");
+    binding.stop();
+  });
+});
