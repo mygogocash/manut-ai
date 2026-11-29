@@ -410,3 +410,63 @@
     min-height: 240px;
   }
 }
+
+/* Review controls stay beside the path and counts, with the code body's disclosure separate from the reading mark. */
+.lpane .dv-head {
+  height: auto;
+  min-height: 32px;
+  flex-wrap: wrap;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.lpane .pd-file-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.lpane .pd-viewed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lpane .pd-viewed input {
+  margin: 0;
+  accent-color: var(--aui-primary);
+}
+.lpane .pd-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--rad);
+}
+.lpane .pd-fold svg {
+  width: 12px;
+  height: 12px;
+}
+.lpane .pd-fold[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.lpane .pd-fold:hover {
+  background: var(--hov);
+}
+.lpane .pd-fold:focus-visible,
+.lpane .pd-viewed input:focus-visible {
+  outline: 2px solid var(--aui-border-strong);
+  outline-offset: 1px;
+}
+.lpane .pd-generated,
+.lpane .pd-read-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+.lpane .pd-read-failed .btn {
+  align-self: flex-start;
+}

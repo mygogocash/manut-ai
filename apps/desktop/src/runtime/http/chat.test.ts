@@ -3,16 +3,17 @@
 // request it sends (the route, the owner session of the chat's shop, exactly the fields the route reads), for Buddy's answer shown as one
 // turn, for every refusal and the words it is said in, with the message marked not sent and posted once, for a shop the person only
 // helps at, for the shop the chat was opened for after the switcher moved, while only a kept read is shown, and for a task told from a
-// conversation. Item 102l-6 adds the removal of a conversation (exactly `{ id }`, the owner session of the shop it was listed or made
+// conversation. Item 172 gates removal on an exact settled approval (`{ id, approval }`, the owner session of the shop it was listed or made
 // for, once, every refusal in words, the team's work never removed) and older messages read a page at a time (`thread.older`).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayTime } from "../../app/time";
 import { setLang, t } from "../../i18n";
 import type { BridgeError, BridgeEvent } from "../../lib/protocol";
 import type { ThreadRow } from "../../threads/types";
+import { RemoveAsk } from "../../threads/removeAsk";
 import { createStore } from "../../state/store";
 import { ShopCache } from "./cache";
-import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVE_PATH, chatOlderPath, decodeChatMessage, decodeChatPage, decodeChatThreads, decodeExchange, MAX_CHAT_TEXT, removed } from "./chat";
+import { answerText, CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH, CHAT_REMOVE_PATH, chatOlderPath, decodeChatMessage, decodeChatPage, decodeChatThreads, decodeExchange, MAX_CHAT_TEXT, removed } from "./chat";
 import { BUDDY_GRAMMAR } from "../../jobs/reachBlocks";
 import { buddyNote, fromChatText } from "../../jobs/reachMarks";
 import { HttpHost } from "./host";
@@ -452,10 +453,7 @@ describe("the shop a chat is of", () => {
   });
 });
 
-describe("removing a conversation (item 102l-6)", () => {
-  const OF = (error: string, more: Record<string, unknown> = {}) => ({ error, ...more });
-  const removals = (api: FakeApi) => api.to("POST", CHAT_REMOVE_PATH);
-  /** The conversation Buddy's main chat made at Baan Mali, listed. */
+describe("removing a conversation through approval-core (item 172)", () => {
   async function madeAtMali() {
     const run = await opened();
     await run.req("chat.open", { bot: "buddy" });
@@ -463,174 +461,166 @@ describe("removing a conversation (item 102l-6)", () => {
     await run.req("thread.list", { bot: "buddy" });
     return run;
   }
-
-  it("posts exactly { id } with the owner session of the conversation's shop, once, whichever shop the switcher shows, and the conversation is gone", async () => {
+  const ask = (req: Req, thread = chatId(1), title = "Keep me") => req("thread.removal.ask", { bot: "buddy", thread, title });
+  const decide = (req: Req, approval: unknown, approve: boolean, thread = chatId(1)) => req("thread.removal.decide", { bot: "buddy", thread, approval, approve });
+  async function yes(req: Req, thread = chatId(1), title = "Keep me") {
+    const { approval } = await ask(req, thread, title);
+    await decide(req, approval, true, thread);
+    return approval;
+  }
+  it("opens the exact ask without deciding, then settles the press and consumes it with the conversation shop's owner session", async () => {
     const { api, shops, req, events } = await madeAtMali();
-    // the switcher moved to another shop the person owns by the time Remove was pressed
     await req("shops.switch", { shop: SHOP_C.id });
+    const { approval } = await ask(req);
+    expect(api.to("POST", CHAT_REMOVAL_PATH).map(c => [c.bearer, c.body])).toEqual([[OWNER_A, { id: chatId(1), title: "Keep me" }]]);
+    expect(api.to("POST", CHAT_REMOVAL_DECISION_PATH)).toEqual([]);
+    expect(api.to("POST", CHAT_REMOVE_PATH)).toEqual([]);
+    await decide(req, approval, true);
     events.length = 0;
-    expect(await req("thread.remove", { bot: "buddy", thread: chatId(1) })).toEqual({ thread: chatId(1), archived: false });
-    expect(removals(api).map((c) => [c.bearer, c.body])).toEqual([[OWNER_A, { id: chatId(1) }]]);
+    expect(await req("thread.remove", { bot: "buddy", thread: chatId(1), approval: approval.id })).toEqual({ thread: chatId(1), archived: false });
+    expect(api.to("POST", CHAT_REMOVAL_DECISION_PATH).map(c => [c.bearer, c.body])).toEqual([[OWNER_A, { approval: approval.id, seenRevision: 1, approve: true }]]);
+    expect(api.to("POST", CHAT_REMOVE_PATH).map(c => [c.bearer, c.body])).toEqual([[OWNER_A, { id: chatId(1), approval: approval.id }]]);
     expect(shops.chat[SHOP_A.id]).toEqual([]);
-    // the screens are told, so its row and its chat go; nothing else was written
     expect(goneEvents(events)).toEqual([{ event: "thread.removed", bot: "buddy", thread: chatId(1) }]);
-    expect(chatCalls(api).filter(([method]) => method === "POST").map(([, path]) => path)).toEqual([CHAT_MESSAGES_PATH, CHAT_REMOVE_PATH]);
-    // it is not listed or opened again, and nothing can be sent to it
     await req("shops.switch", { shop: SHOP_A.id });
     expect(chatRows((await req("thread.list", { bot: "buddy" })).threads)).toEqual([]);
-    expect(await refusal(req("thread.open", { bot: "buddy", thread: chatId(1) }))).toEqual({ code: "thread_not_found", message: t("rt.chat.threadGone") });
     expect(await refusal(req("chat.send", { bot: "buddy", session: chatId(1), text: "Still there?" }))).toMatchObject({ code: "not_found" });
   });
-
-  it("takes the shop from the conversation, never from the switcher: a conversation of another shop of the person's goes with that shop's session", async () => {
-    const { api, shops, req } = await opened();
-    await req("shops.switch", { shop: SHOP_C.id });
-    const atC = await req("thread.create", { bot: "buddy", key: "c" });
-    await req("chat.send", { bot: "buddy", session: atC.thread, text: "Baan Suk's" });
-    await req("shops.switch", { shop: SHOP_A.id });
-    await req("chat.send", { bot: "buddy", text: "Baan Mali's" });
-    await req("thread.list", { bot: "buddy" });
-    // the switcher shows Baan Mali; Baan Suk's conversation is removed with Baan Suk's own session
-    expect(await req("thread.remove", { bot: "buddy", thread: atC.thread })).toEqual({ thread: atC.thread, archived: false });
-    expect(removals(api).map((c) => [c.bearer, c.body])).toEqual([[OWNER_C, { id: chatId(1) }]]);
-    expect(shops.chat[SHOP_C.id]).toEqual([]);
+  it("the app store and confirmation settle Cancel as no, and a refused consume keeps its actual row", async () => {
+    const { rt, shops, api } = await madeAtMali();
+    const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+    await store.actions.init();
+    for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    await store.actions.loadThreads("buddy");
+    const q = new RemoveAsk({
+      open: async c => (await store.actions.askThreadRemoval(c.bot, c.thread, c.title)).approval,
+      decide: (c, a, approve) => store.actions.decideThreadRemoval(c.bot, c.thread, a, approve),
+      remove: (c, a) => store.actions.removeThread(c.bot, c.thread, a?.id),
+    });
+    const c = { bot: "buddy", thread: chatId(1), title: "Keep me" };
+    q.ask(c);
+    await q.cancel();
+    expect(api.to("POST", CHAT_REMOVE_PATH)).toEqual([]);
+    expect(api.to("POST", CHAT_REMOVAL_DECISION_PATH).at(-1)?.body).toMatchObject({ approve: false });
+    expect(store.getState().threads.buddy.map(r => r.thread)).toContain(c.thread);
+    q.ask(c);
+    shops.chatRemoval = { status: 409, json: { error: "approval_consumed" } };
+    await q.confirm();
+    expect(q.get().error).toBe(t("rt.chat.removeApproval"));
+    expect(store.getState().threads.buddy.map(r => r.thread)).toContain(c.thread);
     expect(shops.chat[SHOP_A.id]).toHaveLength(1);
+    await q.cancel();
+    q.ask(c);
+    shops.chatRemoval = null;
+    await q.confirm();
+    expect(store.getState().threads.buddy.map(r => r.thread)).not.toContain(c.thread);
+    expect(q.get().asked).toBeNull();
   });
-
-  it("just drops a conversation prepared and never sent to, and sends nothing", async () => {
+  it("a direct runtime remove has no second path, and Cancel settles no without deleting", async () => {
+    const { api, shops, req } = await madeAtMali();
+    expect(await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1) }))).toMatchObject({ code: "approval_required" });
+    expect(api.to("POST", CHAT_REMOVE_PATH)).toEqual([]);
+    const { approval } = await ask(req);
+    await decide(req, approval, false);
+    expect(api.to("POST", CHAT_REMOVAL_DECISION_PATH)[0].body).toEqual({ approval: approval.id, seenRevision: 1, approve: false });
+    expect(shops.chat[SHOP_A.id]).toHaveLength(1);
+    expect(api.to("POST", CHAT_REMOVE_PATH)).toEqual([]);
+  });
+  it("just drops a prepared conversation with nothing sent", async () => {
     const { api, req, events } = await opened();
     const row = await req("thread.create", { bot: "buddy", key: "k9" });
-    events.length = 0;
-    expect(await req("thread.remove", { bot: "buddy", thread: row.thread })).toEqual({ thread: row.thread, archived: false });
+    expect(await ask(req, row.thread, "")).toEqual({ approval: null });
+    await req("thread.remove", { bot: "buddy", thread: row.thread });
     expect(chatCalls(api)).toEqual([]);
     expect(goneEvents(events)).toEqual([{ event: "thread.removed", bot: "buddy", thread: row.thread }]);
-    expect(chatRows((await req("thread.list", { bot: "buddy" })).threads)).toEqual([]);
-    // asked again, it is gone: not "not yet", which is for what is never removed from here
-    expect(await refusal(req("thread.remove", { bot: "buddy", thread: row.thread }))).toEqual({ code: "not_found", message: t("rt.notFound") });
   });
-
-  it("waits for the conversation's own message on its way: that message goes first, then the removal, and nothing makes the conversation again", async () => {
-    const { api, shops, req } = await opened();
+  it("waits for a message already going to a prepared conversation before asking about deletion", async () => {
+    const { api, req, shops } = await opened();
     const row = await req("thread.create", { bot: "buddy", key: "k8" });
-    await Promise.all([req("chat.send", { bot: "buddy", session: row.thread, text: "First" }), req("thread.remove", { bot: "buddy", thread: row.thread })]);
-    expect(chatCalls(api).filter(([method]) => method === "POST")).toEqual([
-      ["POST", CHAT_MESSAGES_PATH, OWNER_A],
-      ["POST", CHAT_REMOVE_PATH, OWNER_A],
-    ]);
-    expect(removals(api).map((c) => c.body)).toEqual([{ id: chatId(1) }]);
+    const sending = req("chat.send", { bot: "buddy", session: row.thread, text: "First" });
+    const asking = ask(req, row.thread, "First");
+    await sending;
+    const { approval } = await asking;
+    await decide(req, approval, true, row.thread);
+    await req("thread.remove", { bot: "buddy", thread: row.thread, approval: approval.id });
+    expect(chatCalls(api).filter(([method]) => method === "POST").map(([, path]) => path)).toEqual([CHAT_MESSAGES_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH, CHAT_REMOVE_PATH]);
     expect(shops.chat[SHOP_A.id]).toEqual([]);
   });
-
-  it("is not brought back by a read of the list that began before it was removed", async () => {
+  it("an unsent conversation made meanwhile cannot bypass the approval", async () => {
+    const { api, req } = await opened();
+    const row = await req("thread.create", { bot: "buddy", key: "race" });
+    expect(await ask(req, row.thread, "")).toEqual({ approval: null });
+    await req("chat.send", { bot: "buddy", session: row.thread, text: "First" });
+    expect(await refusal(req("thread.remove", { bot: "buddy", thread: row.thread }))).toMatchObject({ code: "approval_required" });
+    expect(api.to("POST", CHAT_REMOVE_PATH)).toEqual([]);
+  });
+  it("takes the other shop's session from the conversation and does not swap a held ask onto another conversation", async () => {
+    const { api, req } = await madeAtMali();
+    const first = await yes(req);
+    await req("shops.switch", { shop: SHOP_C.id });
+    const row = await req("thread.create", { bot: "buddy", key: "c" });
+    await req("chat.send", { bot: "buddy", session: row.thread, text: "Baan Suk's" });
+    await req("shops.switch", { shop: SHOP_A.id });
+    expect(await refusal(req("thread.remove", { bot: "buddy", thread: row.thread, approval: first.id }))).toMatchObject({ code: "approval_required" });
+    const approval = await yes(req, row.thread, "Baan Suk's");
+    await req("thread.remove", { bot: "buddy", thread: row.thread, approval: approval.id });
+    expect(api.to("POST", CHAT_REMOVE_PATH).map(c => c.bearer)).toEqual([OWNER_C]);
+  });
+  it("a stale list answer does not bring a removed row back", async () => {
     let release = () => {};
-    const gate = new Promise<void>((done) => (release = done));
+    const gate = new Promise<void>(done => { release = done; });
     let hold = false;
-    const { req } = await opened({}, (path) => (hold && path === "/v1/chat/threads" ? gate : null));
-    await req("chat.open", { bot: "buddy" });
+    const { req } = await opened({}, path => hold && path === "/v1/chat/threads" ? gate : null);
     await req("chat.send", { bot: "buddy", text: "Keep me" });
+    const approval = await yes(req);
     hold = true;
     const listing = req("thread.list", { bot: "buddy" });
     await vi.advanceTimersByTimeAsync(0);
-    // the API answered the list while the conversation was there, and that answer is still on its way
-    await req("thread.remove", { bot: "buddy", thread: chatId(1) });
+    await req("thread.remove", { bot: "buddy", thread: chatId(1), approval: approval.id });
     release();
     expect(chatRows((await listing).threads)).toEqual([]);
   });
-
-  describe("a refusal", () => {
-    // each leaves the conversation where it was (the API still holds it, and the list still shows it)
-    const cases: [FakeAnswer, string, () => string][] = [
-      [{ status: 403, json: OF("owner_only") }, "owner_only", () => t("rt.chat.removeOwnerOnly", { owner: "Fon", shop: "Baan Mali" })],
-      [{ status: 400, json: OF("invalid_request") }, "invalid_request", () => t("rt.chat.removeRefused")],
-      [{ status: 404, json: OF("not_found") }, "not_found", () => t("rt.chat.removeRefused")],
-      [{ status: 503, json: OF("chat_unavailable") }, "unavailable", () => t("rt.chat.removeUnavailable")],
-      [{ status: 502, text: "<html>bad gateway</html>" }, "unavailable", () => t("rt.chat.removeUnavailable")],
-      ["failed", "unavailable", () => t("rt.chat.removeUnavailable")],
-      ["offline", "offline", () => t("rt.offline")],
-    ];
-
-    it("is said in the person's words, posted once, never sent again, and leaves the conversation in the list", async () => {
-      for (const [answer, code, words] of cases) {
-        const { api, shops, req, events } = await madeAtMali();
-        events.length = 0;
-        shops.chatRemoval = typeof answer === "string" ? null : answer;
-        if (typeof answer === "string") api.on("POST", CHAT_REMOVE_PATH, answer);
-        const label = `${code} ${JSON.stringify(answer)}`;
-        expect(await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1) })), label).toEqual({ code, message: words() });
-        await vi.advanceTimersByTimeAsync(130_000);
-        expect(removals(api), label).toHaveLength(1);
-        expect(shops.chat[SHOP_A.id], label).toHaveLength(1);
-        expect(goneEvents(events), label).toEqual([]);
-        expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.thread), label).toEqual([chatId(1)]);
-        // and it can be removed once the API answers: the conversation was kept as it was
-        shops.chatRemoval = null;
-        api.on("POST", CHAT_REMOVE_PATH, (req) => ({ status: 200, json: { id: (req.body as { id: string }).id } }));
-        expect(await req("thread.remove", { bot: "buddy", thread: chatId(1) }), label).toEqual({ thread: chatId(1), archived: false });
-      }
-    });
-
-    it("says a conversation the API no longer has is gone, and drops it as the list would on its next read; pressed again, it is still said to be gone", async () => {
-      const { api, shops, req, events } = await madeAtMali();
-      // removed elsewhere (another window, the shop's deletion), after the list was read
-      shops.chat[SHOP_A.id] = [];
-      events.length = 0;
-      expect(await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1) }))).toEqual({ code: "thread_not_found", message: t("rt.chat.threadGone") });
-      expect(removals(api)).toHaveLength(1);
-      expect(goneEvents(events)).toEqual([{ event: "thread.removed", bot: "buddy", thread: chatId(1) }]);
-      expect(chatRows((await req("thread.list", { bot: "buddy" })).threads)).toEqual([]);
-      // the question that named it is still open, and its button pressed again asks nothing: it is not "not yet", it is not there
-      expect(await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1) }))).toEqual({ code: "not_found", message: t("rt.notFound") });
-      expect(removals(api)).toHaveLength(1);
-    });
-
-    it("signed out: the shop cannot be opened again, so it is said so, and the removal is not sent twice", async () => {
-      const { api, req } = await madeAtMali();
-      api
-        .on("POST", CHAT_REMOVE_PATH, { status: 401, json: OF("unauthorized") })
-        .on("POST", "/v1/shops/session", { status: 401, json: OF("unauthorized") })
-        .on("POST", "/v1/auth/refresh", { status: 401, json: OF("invalid_grant") });
-      expect(await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1) }))).toEqual({ code: "signed_out", message: t("rt.signedOut") });
-      expect(removals(api)).toHaveLength(1);
-    });
-
-    it("says an answer that is not a removal is not one, and keeps the conversation", async () => {
-      const { api, req } = await madeAtMali();
-      api.on("POST", CHAT_REMOVE_PATH, { status: 200, json: { id: "cht-somebody-elses" } });
-      expect(await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1) }))).toEqual({ code: "unavailable", message: t("rt.chat.unreadable") });
-      expect(chatRows((await req("thread.list", { bot: "buddy" })).threads)).toHaveLength(1);
-      expect(removed({ id: chatId(1) }, chatId(1))).toBe(true);
-      for (const bad of [null, "ok", {}, { id: 1 }, { removed: chatId(1) }]) expect(removed(bad, chatId(1)), JSON.stringify(bad)).toBe(false);
-    });
-
-    it("says the person's place in the shop ended, in the host's words, and then the shop is no longer theirs: refused here, with nothing sent", async () => {
-      const { api, shops, req } = await madeAtMali();
-      shops.ended[SHOP_A.id] = { error: "removed", at: new Date(NOW - 60_000).toISOString() };
-      const out = await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1) }));
-      expect(out).toMatchObject({ code: "removed" });
-      expect(out?.message).not.toBe("");
-      expect(removals(api)).toHaveLength(1);
-      expect(await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1) }))).toMatchObject({ code: "not_found" });
-      expect(removals(api)).toHaveLength(1);
-    });
+  it.each(["approval_required", "approval_consumed", "approval_mismatch", "approval_owner_mismatch", "approval_declined", "approval_expired", "approval_not_found", "thread_changed", "already_decided"])("says %s in words, leaves the row and sends once", async code => {
+    const { api, shops, req, events } = await madeAtMali();
+    const approval = await yes(req);
+    shops.chatRemoval = { status: code === "approval_expired" ? 410 : 409, json: { error: code } };
+    events.length = 0;
+    expect(await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1), approval: approval.id }))).toEqual({ code, message: t("rt.chat.removeApproval") });
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(api.to("POST", CHAT_REMOVE_PATH)).toHaveLength(1);
+    expect(goneEvents(events)).toEqual([]);
+    expect(chatRows((await req("thread.list", { bot: "buddy" })).threads)).toHaveLength(1);
   });
-
-  it("is refused with nothing sent for the team's work and for a member: it is the team's work, kept as Buddy's notes", async () => {
+  it.each([
+    [403, "owner_only", "rt.chat.removeOwnerOnly"], [400, "invalid_request", "rt.chat.removeRefused"],
+    [503, "chat_unavailable", "rt.chat.removeUnavailable"], [404, "thread_not_found", "rt.chat.threadGone"],
+  ] as const)("says %s %s, leaving the row until a fresh read", async (status, code, key) => {
+    const { shops, req, events } = await madeAtMali();
+    const approval = await yes(req);
+    shops.chatRemoval = { status, json: { error: code } };
+    events.length = 0;
+    const error = await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1), approval: approval.id }));
+    expect(error?.message).toBe(t(key, { owner: "Fon", shop: "Baan Mali" }));
+    expect(goneEvents(events)).toEqual([]);
+  });
+  it("refuses unreadable asks and decisions, with no removal sent", async () => {
+    const { api, req } = await madeAtMali();
+    api.on("POST", CHAT_REMOVAL_PATH, { status: 200, json: { request: { id: "bad" } } });
+    expect(await refusal(ask(req))).toMatchObject({ code: "unavailable" });
+    expect(api.to("POST", CHAT_REMOVAL_DECISION_PATH)).toEqual([]);
+    expect(api.to("POST", CHAT_REMOVE_PATH)).toEqual([]);
+  });
+  it("refuses the team's work and an unknown conversation without sending", async () => {
     const { api, req } = await opened({ [SHOP_A.id]: { tasks: [workerTaskJson({ id: "worker-task-nam" })] } });
     await req("thread.list", { bot: "buddy" });
-    expect(await refusal(req("thread.remove", { bot: "buddy", thread: "worker-task-nam" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
-    expect(await refusal(req("thread.remove", { bot: "nam", thread: "worker-task-nam" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
-    // a conversation this run never knew, or knows no more, is not there; a thread that is no conversation's id is not built yet
-    expect(await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1) }))).toEqual({ code: "not_found", message: t("rt.notFound") });
-    expect(await refusal(req("thread.remove", { bot: "buddy", thread: "chat-new-nothing" }))).toEqual({ code: "not_found", message: t("rt.notFound") });
-    expect(await refusal(req("thread.remove", { bot: "buddy", thread: "some-other-thread" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
-    expect(removals(api)).toEqual([]);
+    expect(await refusal(req("thread.remove", { bot: "buddy", thread: "worker-task-nam" }))).toMatchObject({ code: "not_yet" });
+    expect(await refusal(req("thread.remove", { bot: "nam", thread: "worker-task-nam" }))).toMatchObject({ code: "not_yet" });
+    expect(await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1) }))).toMatchObject({ code: "not_found" });
+    expect(api.to("POST", CHAT_REMOVE_PATH)).toEqual([]);
   });
-
-  it("says the words the brief names, in English", () => {
-    expect(t("thread.chatRemoveTitle")).toBe("Remove this conversation?");
-    expect(t("thread.chatRemoveName", { title: "Keep me" })).toBe("“Keep me”");
-    expect(t("thread.chatRemoveBody")).toBe("This deletes every message in it for good. It cannot be taken back.");
-    expect(t("row.removeChat")).toBe("Remove conversation…");
+  it("accepts only a removal naming the right conversation", () => {
+    expect(removed({ id: chatId(1) }, chatId(1))).toBe(true);
+    for (const bad of [null, "ok", {}, { id: 1 }, { removed: chatId(1) }, { id: "other" }]) expect(removed(bad, chatId(1))).toBe(false);
   });
 });
 

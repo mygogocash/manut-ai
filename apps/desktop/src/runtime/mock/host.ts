@@ -1058,6 +1058,9 @@ export class MockHost {
     },
     // Practice gives a thread whole, so it never says there are older messages and no screen asks.
     "thread.older": () => ({ messages: [], older: null }),
+    // Only Connected offers the irreversible removal confirmation. Practice keeps its restorable archive.
+    "thread.removal.ask": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "thread.removal.decide": () => { throw new OpError("not_yet", t("rt.notYet")); },
     "thread.remove": (p) => {
       const b = this.needBot(p);
       if (p.thread === `main-${b.name}`) throw new OpError("bad_request", "that is the main chat, not a thread");

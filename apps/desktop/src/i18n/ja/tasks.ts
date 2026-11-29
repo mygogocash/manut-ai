@@ -95,4 +95,10 @@ export const tasks: Record<keyof typeof en, string> = {
   "tasks.chip.conflict": "⚠ コンフリクト",
   "tasks.chip.waiting": "{age} 待ち",
   "tasks.scope.pulls": "プルリクエスト",
+  "tasks.lanes.agent": "Agent for these lanes",
+  "tasks.lanes.all": "Select all",
+  "tasks.lanes.select": "Select issue #{n}",
+  "tasks.lanes.start": "Start {n} lanes",
+  "tasks.lanes.counts": "{now} start now; {waiting} wait their turn.",
+  "tasks.lanes.emptyPrompt": "The issue template made an empty message. Edit it in Settings > Providers and try again.",
 };

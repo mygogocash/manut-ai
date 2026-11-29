@@ -14,10 +14,14 @@ import { MenuIcon } from "../ui/MenuIcon";
 import { RemoveAsk, type ConversationRef, type RemoveState } from "./removeAsk";
 
 /** The app's one question: its removal is the store's, which forgets the conversation's chat and row once the runtime has removed it. */
-export const removeAsk = new RemoveAsk((bot, thread) => getStore().actions.removeThread(bot, thread));
+export const removeAsk = new RemoveAsk({
+  open: async c => (await getStore().actions.askThreadRemoval(c.bot, c.thread, c.title)).approval,
+  decide: (c, approval, approve) => getStore().actions.decideThreadRemoval(c.bot, c.thread, approval, approve),
+  remove: (c, approval) => getStore().actions.removeThread(c.bot, c.thread, approval?.id),
+});
 
 /** Remove, as the last entry of a conversation's row menu, set apart by a line: for `useRowMenu`'s `extra`. It closes the menu and opens
- *  the question about `ref`, and sends nothing. */
+ *  the question about `ref`, opening its exact approval without choosing an answer. */
 export function removeEntry(ref: ConversationRef): (done: () => void) => ReactNode {
   return (done) => (
     <>
@@ -121,5 +125,5 @@ export function RemoveConversationView({ state, onCancel, onConfirm }: { state: 
 export function RemoveConversation() {
   const state = useSyncExternalStore(removeAsk.subscribe, removeAsk.get, removeAsk.get);
   if (!state.asked) return null;
-  return createPortal(<RemoveConversationView state={state} onCancel={() => removeAsk.cancel()} onConfirm={() => void removeAsk.confirm()} />, document.body);
+  return createPortal(<RemoveConversationView state={state} onCancel={() => void removeAsk.cancel()} onConfirm={() => void removeAsk.confirm()} />, document.body);
 }

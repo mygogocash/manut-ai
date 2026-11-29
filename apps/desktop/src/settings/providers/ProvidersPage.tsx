@@ -21,6 +21,7 @@ import { planName } from "../accounts/rules";
 import { reloadAccounts, useAccounts } from "../accounts/useAccounts";
 import { AccountsPage } from "../accounts/AccountsPage";
 import { YourAgents } from "../agents/AgentsPage";
+import { IssueTemplate } from "./IssueTemplate";
 import {
   checkForm,
   errorText,
@@ -146,10 +147,12 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
                     </span>
                   </span>
                 </button>
-                <Toggle on={!v.off} label={t("prov.switchOf", { agent: shownName(v) })} onChange={(on) => void toggle(v, on)} testId={`provider-switch-${v.id}`} />
+                {/* pi and OmO are offered nowhere whatever a switch says (item 170), so they have none */}
+                {asksFirst(v.id) && <Toggle on={!v.off} label={t("prov.switchOf", { agent: shownName(v) })} onChange={(on) => void toggle(v, on)} testId={`provider-switch-${v.id}`} />}
               </div>
               {/* the chosen agent's settings open under its own row, where the person pressed */}
               {open && view && (
+                <>
                 <ProviderDetail
                   key={view.id}
                   v={view}
@@ -160,6 +163,8 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
                     void getSessions().loadAgents();
                   }}
                 />
+                {view.mode === "chat" && asksFirst(view.id) && <IssueTemplate key={`template-${view.id}`} agent={view.id} />}
+                </>
               )}
             </Fragment>
           );
@@ -228,6 +233,24 @@ export function ProviderDetail({ v, version, signin, onSaved }: { v: ProviderVie
   }
 
   const status = statusLine(v, signin, planName);
+  // pi and OmO cannot ask before a tool runs, so the app starts them nowhere (item 170): a name, a path, arguments or variables
+  // would change nothing, so their settings are only the one line that says why, and no install line suggests them
+  if (!asksFirst(v.id)) {
+    return (
+      <div className="prov-detail" data-testid="provider-detail">
+        <div className="st-row prov-status">
+          <div className="st-k">
+            <b>{t("prov.status")}</b>
+            <span data-testid="provider-detail-status">{status.text}</span>
+            {v.found && <span className="prov-mono">{t("prov.foundAt", { path: v.found })}</span>}
+            <span className="prov-noasks" data-testid="provider-no-asks">
+              {t("prov.noAsks", { agent: name })}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <form
       className="prov-detail"
@@ -251,14 +274,8 @@ export function ProviderDetail({ v, version, signin, onSaved }: { v: ProviderVie
             // the App Store edition offers no install line (Guideline 2.4.5), and says why
             isAppStore() && <span data-testid="provider-install-store">{t("prov.installStore")}</span>
           )}
-          {/* its line says a chat tells; pi and OmO have no chat (item 139) */}
-          {v.signin || !asksFirst(v.id) ? null : v.found && <span className="prov-quiet">{t("prov.cannotTell")}</span>}
-          {/* pi and OmO cannot ask before a tool runs, so they run only as their own terminal (item 139): the status says why */}
-          {!asksFirst(v.id) && (
-            <span className="prov-noasks" data-testid="provider-no-asks">
-              {t("prov.noAsks", { agent: name })}
-            </span>
-          )}
+          {/* its line says a chat tells */}
+          {v.signin ? null : v.found && <span className="prov-quiet">{t("prov.cannotTell")}</span>}
         </div>
       </div>
       <Field id="name" label={t("prov.name")} hint={t("prov.nameHint", { agent: v.label })}>

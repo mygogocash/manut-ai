@@ -316,7 +316,9 @@ export interface Actions {
   /** Stop the thread when it runs, then archive it in Hermes (hidden, kept, restorable); on the connected runtime a conversation with
    *  Buddy is deleted for good with every message in it (item 102l-6), so a screen asks the person first (src/threads/removeAsk.ts).
    *  Rejects on refusal. */
-  removeThread(bot: string, thread: string): Promise<void>;
+  askThreadRemoval(bot: string, thread: string, title: string): Promise<ThreadOps["thread.removal.ask"]["result"]>;
+  decideThreadRemoval(bot: string, thread: string, approval: ThreadOps["thread.removal.decide"]["params"]["approval"], approve: boolean): Promise<void>;
+  removeThread(bot: string, thread: string, approval?: string): Promise<void>;
   /** A route card's answer: `send` sends the person's message to the card's thread (and adds a link line); `keep`
    *  only closes the card. */
   answerRoute(bot: string, id: string, choice: "send" | "keep"): Promise<void>;
@@ -1555,7 +1557,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (state.chats[key]?.older !== before) return;
       dispatch({ type: "chat.older", bot: key, messages: res.messages, older: res.older });
     },
-    async removeThread(bot, thread) {
+    askThreadRemoval: (bot, thread, title) => threadReq("thread.removal.ask", { bot, thread, title }),
+    async decideThreadRemoval(bot, thread, approval, approve) {
+      await threadReq("thread.removal.decide", { bot, thread, approval, approve });
+    },
+    async removeThread(bot, thread, approval) {
       const key = threadKey(bot, thread);
       // its held rows (and its chat) go first: the archive ends the thread's turn, and that turn's end must not
       // drain them to the archived session
@@ -1564,7 +1570,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       for (const [id, p] of held) if (p.bot === key) held.delete(id);
       dispatch({ type: "chat.forget", bot: key });
       try {
-        await threadReq("thread.remove", { bot, thread });
+        await threadReq("thread.remove", { bot, thread, ...(approval ? { approval } : {}) });
       } catch (e) {
         // not removed: the thread reads again, and what it held is back in its box, unsent
         goneThreads.delete(key);

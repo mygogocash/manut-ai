@@ -27,7 +27,7 @@ const memory = () => {
 const DEV = "/w/baanmali-preorder";
 const laneDir = (branch: string) => `/w/.manut/lanes/baanmali-preorder/${branch.slice(4)}`;
 
-// the agents as the shell lists them since item 139: pi and OmO only as their own terminal
+// the agents as the shell lists them since item 139: pi and OmO with their terminal mode, which since item 170 starts nothing
 const AGENTS: AgentInfo[] = [
   { id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" },
   { id: "omp", label: "oh-my-pi", mode: "chat", path: "/opt/homebrew/bin/omp" },
@@ -105,7 +105,7 @@ describe("a lane runs only on an agent that asks before it acts", () => {
     await tick();
     expect(starts).toEqual([]);
     expect(folders).toEqual([]);
-    expect(t("ss.noAskPath", { agent: "pi" })).toBe("pi does not ask before it runs a command or changes a file, so Manut AI runs it only in a terminal.");
+    expect(t("ss.noAskPath", { agent: "pi" })).toBe("pi does not ask before it runs a command or changes a file, so Manut AI does not start it.");
   });
 
   it("refuses them even from an older shell that still lists them as chats", async () => {
@@ -141,7 +141,7 @@ describe("a lane runs only on an agent that asks before it acts", () => {
     expect(askRefusal({ cwd: DEV, hasMessage: true, picks: [pick("claude"), pick("omp")], agents: AGENTS, groups: null })).toBeNull();
   });
 
-  it("gives an outside program no lane on them, and offers them only in a terminal", () => {
+  it("gives an outside program no lane on them, and offers them nowhere (item 170)", () => {
     expect(laneAgentNamed("oh-my-pi", AGENTS)).toEqual({ id: "omp", label: "oh-my-pi" });
     expect(laneAgentNamed(" Claude Code ", AGENTS)).toEqual({ id: "claude", label: "Claude Code" });
     for (const named of ["pi", "omo", "OmO"]) expect(laneAgentNamed(named, AGENTS), named).toBeNull();
@@ -149,8 +149,8 @@ describe("a lane runs only on an agent that asks before it acts", () => {
     expect(laneAgentNamed("pi", AGENTS.map((a) => ({ ...a, mode: "chat" as const })))).toBeNull();
     expect(chatAgents(AGENTS, []).map((a) => a.id)).toEqual(["claude", "omp"]);
     const term = terminalAgents(AGENTS, []);
-    expect([...term.shown, ...term.more].map((a) => a.id).sort()).toEqual(["claude", "omo", "omp", "pi"]);
-    for (const id of NO_ASKS) expect(opensAs(id, AGENTS), id).toEqual({ chat: false, terminal: true });
+    expect([...term.shown, ...term.more].map((a) => a.id).sort()).toEqual(["claude", "omp"]);
+    for (const id of NO_ASKS) expect(opensAs(id, AGENTS), id).toEqual({ chat: false, terminal: false });
     expect(NO_ASKS).toEqual(["pi", "omo"]);
   });
 });

@@ -23,13 +23,10 @@
 // - Buddy only talks: the only writes here are a message to Buddy and the removal of one of Buddy's own conversations. Nothing here
 //   starts, sends, posts, pays or decides anything of the shop's, and nothing else of the shop's is deleted; approvals still settle only
 //   through the decide route (CLAUDE.md).
-// - A removal (item 102l-6) goes with the owner session of the shop the conversation was listed or made for, exactly `{ id }`, once, and
-//   never with the shop the switcher shows by the time it is pressed: the person asked about a conversation of the shop they saw. It
-//   waits for the messages of that conversation already on their way, so a message sent just before is kept and then removed with the
-//   rest, never left to make the conversation again. A conversation not yet made (no message sent) is just dropped, with nothing sent.
-//   Any refusal leaves the conversation where it was, but for `thread_not_found`, which drops it as the next read of the list would.
-//   The screens ask the person first (src/threads/RemoveConversation.tsx): this module does not decide that, and cannot be asked twice
-//   for one conversation, since a removed one is no longer known here.
+// - Removal (item 172) uses the conversation's own shop session: opening asks with its id and displayed title, the
+//   confirmation's press settles yes or no, and only the matching settled yes can be consumed. An unsent conversation
+//   is dropped locally with nothing sent. Asking and consumption wait behind its messages. Refusals leave the row until
+//   a fresh read reconciles it. No automatic retry opens a new approval or settles a new yes.
 // - Older messages (item 102l-6) are read a page at a time with the owner session of the conversation's shop, from the cursor the
 //   screens hand back (the API's `next`, which `open` and each older page give), and nothing read is kept on disk.
 // - Nothing typed or answered is kept on disk or in the read of the shop kept for offline use: what this module holds (the
@@ -41,6 +38,8 @@
 //   gives the model both and keeps the words alone, so it names a new conversation by them and the export holds nothing of ours; the
 //   words have all of the 8,000 characters. Reading a conversation back draws a message sent on with its mark in front, from its
 //   `sentOnFrom`, and hides the reach block of an answer to a message that carried the note (`noted`), since its card was the place for it.
+import { decodeRequest, toKnownRequest } from "@manut/approval-core";
+import type { RemovalApproval } from "../../threads/types";
 import { dayTime } from "../../app/time";
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
@@ -58,7 +57,9 @@ export const CHAT_MESSAGES_PATH = "/v1/chat/messages";
 export const CHAT_THREADS_PATH = "/v1/chat/threads";
 /** One conversation and its newest messages (`GET`), oldest first. */
 export const chatThreadPath = (id: string) => `${CHAT_THREADS_PATH}/${encodeURIComponent(id)}`;
-/** Removes one conversation and every message in it, for good (`POST`, exactly `{ id }`). */
+/** Opens the exact approval, settles its answer, then consumes its yes (`POST`, exactly `{ id, approval }`). */
+export const CHAT_REMOVAL_PATH = "/v1/chat/threads/removal";
+export const CHAT_REMOVAL_DECISION_PATH = `${CHAT_REMOVAL_PATH}/decision`;
 export const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
 /** How many older messages a press of Show older reads: the API's own default page, written out so the request says it. */
 export const OLDER_PAGE = 50;
@@ -242,6 +243,7 @@ function characters(s: string): number {
 /** Buddy's chat over `link`: one per host. */
 export class BuddyChat {
   private main: MainChat | null = null;
+  private readonly removals = new Map<string, { approval: RemovalApproval; conv: Conversation; shop: ShopRow }>();
   /** Every conversation this run knows, by the id the screens call it. */
   private readonly convs = new Map<string, Conversation>();
   /** The id the screens call a conversation, by the API's id. */
@@ -281,6 +283,7 @@ export class BuddyChat {
 
   /** Forgets everything: the person signed out, or the host stopped. */
   forget(): void {
+    this.removals.clear();
     this.main = null;
     this.convs.clear();
     this.byApi.clear();
@@ -397,16 +400,48 @@ export class BuddyChat {
     return { messages: shownMessages(known.api, page.messages), older: page.next };
   }
 
-  /** `thread.remove` of a conversation: deletes it and every message in it for good, `POST /v1/chat/threads/remove` with exactly
-   *  `{ id }` and the owner session of the shop it was listed or made for (never the one the switcher shows by now), once, after the
-   *  messages of the conversation already on their way. The screens have asked the person first. A conversation not made yet is just
-   *  dropped, with nothing sent. A refusal is said in the person's words and leaves the conversation, but `thread_not_found`, which
-   *  drops it as the list would on its next read; both ways nothing is sent again from here. */
-  async remove(id: string): Promise<{ thread: string; archived: boolean }> {
+  /** Opens a request naming the displayed conversation. No answer is chosen until the confirmation's press. */
+  async askRemoval(id: string, title: string): Promise<{ approval: RemovalApproval | null }> {
     this.link.live();
     const conv = this.convs.get(id);
     if (!conv) throw new OpError("not_found", t("rt.notFound"));
-    return this.inTurn(conv, () => this.erase(conv));
+    return this.inTurn(conv, async () => {
+      const shop = this.owned(conv.shop, "rt.chat.removeOwnerOnly");
+      if (conv.api === null) return { approval: null };
+      const answer = await this.link.write(shop.id, CHAT_REMOVAL_PATH, { id: conv.api, title });
+      if (answer.kind !== "ok") throw this.refusal(answer, shop, "remove");
+      const wire = isObj(answer.json) ? decodeRequest(answer.json.request) : null;
+      const request = wire ? toKnownRequest(wire) : null;
+      const detail = request?.detail;
+      if (!request || !API_ID.test(request.id) || request.expiresAt === undefined || request.kind !== "command" || !isObj(detail) || detail.action !== "chat.thread.remove" ||
+          detail.tenant !== conv.shop || detail.threadId !== conv.api || detail.title !== title ||
+          !request.options.some(o => o.id === "remove" && o.effect === "approve") ||
+          !request.options.some(o => o.id === "keep" && o.effect === "decline")) throw new OpError("unavailable", t("rt.chat.unreadable"));
+      const approval = { id: request.id, revision: request.revision };
+      this.removals.set(approval.id, { approval, conv, shop });
+      return { approval };
+    });
+  }
+
+  async decideRemoval(id: string, approval: RemovalApproval, approve: boolean): Promise<{ settled: true }> {
+    this.link.live();
+    if (!isObj(approval) || typeof approval.id !== "string" || !Number.isSafeInteger(approval.revision)) throw new OpError("approval_mismatch", t("rt.chat.removeApproval"));
+    const held = this.removals.get(approval.id);
+    if (!held || held.conv.id !== id || held.approval.revision !== approval.revision) throw new OpError("approval_mismatch", t("rt.chat.removeApproval"));
+    const shop = this.owned(held.shop.id, "rt.chat.removeOwnerOnly");
+    const answer = await this.link.write(shop.id, CHAT_REMOVAL_DECISION_PATH, { approval: approval.id, seenRevision: approval.revision, approve });
+    if (answer.kind !== "ok") throw this.refusal(answer, shop, "remove");
+    const d = isObj(answer.json) ? answer.json.decision : null;
+    if (!isObj(d) || d.requestId !== approval.id || d.seenRevision !== approval.revision || d.optionId !== (approve ? "remove" : "keep") || d.role !== "owner") throw new OpError("unavailable", t("rt.chat.unreadable"));
+    if (!approve) this.removals.delete(approval.id);
+    return { settled: true };
+  }
+
+  async remove(id: string, approval?: string): Promise<{ thread: string; archived: boolean }> {
+    this.link.live();
+    const conv = this.convs.get(id);
+    if (!conv) throw new OpError("not_found", t("rt.notFound"));
+    return this.inTurn(conv, () => this.erase(conv, approval));
   }
 
   // ---- inside ------------------------------------------------------------------------------------------------------
@@ -478,13 +513,13 @@ export class BuddyChat {
 
   /** The removal itself, once the conversation's own messages are done: the shop is checked again (the person may have stopped owning it
    *  while the removal waited), then the conversation is deleted on the API, or just dropped when no message ever made it there. */
-  private async erase(conv: Conversation): Promise<{ thread: string; archived: boolean }> {
+  private async erase(conv: Conversation, approval?: string): Promise<{ thread: string; archived: boolean }> {
     const shop = this.owned(conv.shop, "rt.chat.removeOwnerOnly");
     if (conv.api !== null) {
-      const answer = await this.link.write(shop.id, CHAT_REMOVE_PATH, { id: conv.api });
+      if (!approval || this.removals.get(approval)?.conv !== conv) throw new OpError("approval_required", t("rt.chat.removeApproval"));
+      const answer = await this.link.write(shop.id, CHAT_REMOVE_PATH, { id: conv.api, approval });
       if (answer.kind !== "ok") {
-        // the API has no such conversation: it is gone, as the list would say on its next read
-        if (answer.kind === "refused" && answer.code === "thread_not_found") this.dismiss(conv);
+        // A refusal keeps the row. A later explicit read reconciles a conversation removed elsewhere.
         throw this.refusal(answer, shop, "remove");
       }
       if (!removed(answer.json, conv.api)) throw new OpError("unavailable", t("rt.chat.unreadable"));
@@ -496,6 +531,7 @@ export class BuddyChat {
   /** A conversation that is gone: no longer known here, never listed again by a read that began before it went, and the screens are
    *  told (`thread.removed`), so its row and its chat go from the store. */
   private dismiss(conv: Conversation): void {
+    for (const [id, held] of this.removals) if (held.conv === conv) this.removals.delete(id);
     if (conv.api !== null) this.gone.add(conv.api);
     this.drop(conv);
     this.link.emit({ event: "thread.removed", bot: TEAM, thread: conv.id });
@@ -540,6 +576,7 @@ export class BuddyChat {
     if (what === "remove") {
       // the removal route stays open with the chat switched off, so the chat's other refusals are not its own
       if (answer.code === "thread_not_found") return new OpError(answer.code, t("rt.chat.threadGone"));
+      if (answer.code.startsWith("approval_") || ["already_decided", "changed", "superseded", "not_offered", "thread_changed"].includes(answer.code)) return new OpError(answer.code, t("rt.chat.removeApproval"));
       if (answer.code === "owner_only") return new OpError(answer.code, t("rt.chat.removeOwnerOnly", { owner: shop.owner, shop: shop.name }));
       return new OpError(answer.code || "refused", t("rt.chat.removeRefused"));
     }

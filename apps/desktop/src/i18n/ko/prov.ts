@@ -39,7 +39,7 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.varRemove": "{name} 삭제",
   "prov.runsChat": "채팅이 실행하는 것",
   "prov.runsTerminal": "터미널이 실행하는 것",
-  "prov.noAsks": "{agent}는 명령을 실행하거나 파일을 바꾸기 전에 묻지 않아서 Manut AI는 채팅이나 레인으로 시작하지 않아요. 직접 입력하는 터미널에서는 계속 쓸 수 있어요.",
+  "prov.noAsks": "{agent}는 제공하지 않아요. 명령을 실행하거나 파일을 바꾸기 전에 묻지 않아서 Manut AI는 채팅, 레인, 터미널 어디에서도 시작하지 않아요.",
   "prov.save": "저장",
   "prov.cancel": "취소",
   "prov.saved": "저장됨",
@@ -66,4 +66,8 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.varKeep": "{what}의 저장된 값이 없어요. 다시 입력해 주세요.",
   "prov.why.varNone": "{agent}에는 환경 변수를 줄 수 없어요.",
   "prov.why.file": "Manut AI가 프로바이더 파일을 읽지 못해 그대로 두었어요.",
+  "prov.issueTemplate.title": "Issue prompt template",
+  "prov.issueTemplate.hint": "Used for Start in thread and Start lanes. Slots: {title}, {number}, {link}, {body}. Saved for this agent on this Mac. The result is masked before it is sent.",
+  "prov.issueTemplate.reset": "Use default template",
+  "prov.issueTemplate.failed": "The template could not be saved on this Mac. Try again.",
 };

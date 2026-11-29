@@ -2,17 +2,15 @@
 // requests that ask for my review, my own open pull requests, the open issues assigned to me and the last week's
 // mentions of me. Items needing action come first (CI failed, changes requested, merge conflict, then review requests
 // by how long they waited); the list groups by section or by repository. Keys: j / k move, Enter opens the drawer, o
-// opens the item in the browser, t starts a thread on it. Read-only (BOUNDARY rule 33): the only actions are Open in
+// opens the item in the browser, t opens its Start in thread drawer to choose a coding agent. Read-only (BOUNDARY rule 33): the only actions are Open in
 // browser, Start in thread and Open terminal here (a clone manut knows), all in the same drawer as "이 저장소".
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
 import { openExternal } from "../lib/openExternal";
-import { taskHost } from "./host";
 import { setGroup, setMeAccount, setMentionsOpen, useTasks } from "./state";
 import { accountState, chipsFor, detectAccounts, groupRows, readAccount, readMore, refreshMe, shownAccounts, useMeData, waitingSince, type Chip, type MeRow } from "./me";
-import { firstMessage, threadTitle } from "./message";
 import { Drawer, StateMark, ago } from "./TasksPage";
 import { ME_SECTIONS, accountId, type MeItem, type MeSection, type TaskItem } from "./types";
 import "./tasks.css";
@@ -100,17 +98,6 @@ export function MeView() {
   };
   const loginOf = (id: string) => id.slice(0, id.indexOf("@"));
 
-  const startThread = async (r: MeRow) => {
-    const local = s.bots.filter((b) => !b.host && b.status !== "offline");
-    const to = local.find((b) => b.name === s.selectedBot) ?? local[0];
-    if (!to) return;
-    const item = asTaskItem(r);
-    const d = await taskHost()
-      .view("github", r.repo, r.pr ? "prs" : "issues", r.number, r.account)
-      .catch(() => null);
-    await s.startTaskThread(to.name, threadTitle(item), firstMessage(d ?? { item, body: "" }));
-  };
-
   const focusRow = (n: number) => {
     const r = visible[Math.max(0, Math.min(visible.length - 1, n))];
     if (!r) return;
@@ -125,7 +112,7 @@ export function MeView() {
     // Enter on a row opens its drawer; on any other button (Show more, the mentions header) it presses that button
     else if (e.key === "Enter" && r && (e.target as HTMLElement).closest(".tk-me-row")) setSel(r);
     else if (e.key === "o" && r?.url) void openExternal(r.url);
-    else if (e.key === "t" && r) void startThread(r);
+    else if (e.key === "t" && r) setSel(r);
     else return;
     e.preventDefault();
   };

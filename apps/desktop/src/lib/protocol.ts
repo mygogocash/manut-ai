@@ -938,6 +938,10 @@ export interface DiffFile {
    *  no lines when it has none (a binary file, a diff too large to show, or the answer's budget ran out before it). */
   from?: string;
   note?: "binary" | "too_large" | "left_out";
+  /** Local identity of the full bounded diff, before its displayed lines are trimmed (laneFolder.ts). */
+  diffHash?: string;
+  /** Only when the existing diff answer already carries git's generated attribute. */
+  generated?: boolean;
 }
 
 /** One row of an agent's todo list. */

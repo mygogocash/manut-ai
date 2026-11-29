@@ -142,7 +142,9 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `thread.list` (Buddy) | every task as one of Buddy's threads, marked the team's work (`kind: "task"`), and beside them, for a shop the person owns, the shop's conversations with Buddy, marked conversations (`kind: "chat"`), read from `GET /v1/chat/threads` with that shop's owner session each time the list is asked for (Buddy's chat on Connected, below); newest activity first, and `needs` marks a task with a request waiting for an answer. History and Recent list them. A member has none: their work is their jobs. |
 | `thread.open` | a task: the task as Buddy's notes, what it is for, each action it asked for and how that settled, the draft a member wrote on it (saying nothing was sent), and where it stands now, in the app's language. A conversation: its newest 50 messages, oldest first, from `GET /v1/chat/threads/{id}` with the owner session of its shop, and `older`, the API's `next`, when it has older messages (`thread.older`, below); one made here and not sent to yet has none, and nothing is read for it |
 | `thread.older` (Buddy) | Show older, in a conversation (item 102l-6): the messages before the cursor `thread.open` or the last page gave, `GET /v1/chat/threads/{id}?before=<cursor>&limit=50` with the owner session of the conversation's shop, oldest first and drawn as `thread.open` draws them, with the cursor for the page before them (`older`, null at the first message). Refused: a cursor that is not a message id (`invalid_request`), a conversation this run does not know (`not_found`), one the API no longer has (`thread_not_found`), offline, and a page this version cannot read (`unavailable`: an answer whose `next` is no message id is not read as the end of the conversation) |
-| `thread.remove` (Buddy) | removes one of Buddy's conversations (item 102l-6): `POST /v1/chat/threads/remove` with exactly `{ id }` and the owner session of the shop the conversation was listed or made for, once, after the conversation's own messages already on their way; answers `{ thread, archived: false }` and tells the screens (`thread.removed`). One made here and not sent to yet is just dropped, with nothing sent. A task and a member are refused `not_yet`, and a conversation this run no longer knows (removed already, or the sign-in ended) `not_found` ("That is not in this shop any more."), with nothing sent. Refusals are in Buddy's chat on Connected, below |
+| `thread.removal.ask` (Buddy) | `{ bot, thread, title }` opens the exact server approval for the conversation and displayed title, with its shop's owner session; answers `{ approval: { id, revision } }`, or `{ approval: null }` for an unsent conversation, with nothing sent |
+| `thread.removal.decide` (Buddy) | `{ bot, thread, approval: { id, revision }, approve }` settles the same owner's yes/no through approval-core; called by the confirmation's press, never by opening the ask; answers `{ settled: true }` |
+| `thread.remove` (Buddy) | removes one of Buddy's conversations (item 102l-6): `POST /v1/chat/threads/remove` with exactly `{ id, approval }` after `thread.removal.ask` and `thread.removal.decide`, and the owner session of the shop the conversation was listed or made for, once, after the conversation's own messages already on their way; answers `{ thread, archived: false }` and tells the screens (`thread.removed`). One made here and not sent to yet is just dropped, with nothing sent. A task and a member are refused `not_yet`, and a conversation this run no longer knows (removed already, or the sign-in ended) `not_found` ("That is not in this shop any more."), with nothing sent. Refusals are in Buddy's chat on Connected, below |
 | `chat.send` (Buddy) | for a shop the person owns, one message to `POST /v1/chat/messages`, exactly `{ text }` for a new conversation or `{ thread, text }`, with the owner session of the shop the chat is of: Buddy's main chat is the shop it was opened for, a conversation the shop it was made or listed for, never the one the switcher shows by then. Buddy's answer is the turn's events, `turn.start`, `message`, `turn.end`, once the API answered. A refusal is refused in the person's words, so the store marks the message not sent with its reason; nothing is queued or sent again. A helper's shop is refused `owner_only` and a person in no shop `no_shop`, with nothing sent; a task (`task_thread`) and a member (`not_yet`) are said nothing |
 | `thread.create` (Buddy) | a conversation prepared here for the shop the switcher shows, with nothing sent (the API makes one only with its first message); the same `key` gives the same one. Refused as `chat.send` is for a helper's shop and a person in no shop; `not_yet` for a member |
 | `chat.open` (Buddy) | the attention items as notes ("A Linear issue was changed (ISS-9)"), then, as a runtime replays asks, one approval ask per request still open, oldest first, naming the exact action ("Send on LINE: “…”"). The answers offered are yes once and no. Needs you and Home show them. |
@@ -675,22 +677,18 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
   has no route that makes an empty one, and a model call needs a message), and the store asks for the conversation before the person
   has typed anything. Its first message makes it. It keeps the id the screens gave it (`chat-new-…`) for the rest of the run, and is
   listed by the API's id from the next start.
-- **Removal** (item 102l-6). `thread.remove` of a conversation deletes it and every message in it, for good (`archived: false`, where
-  Practice's threads are archived and can be restored). It posts exactly `{ id }` to `POST /v1/chat/threads/remove` with the owner session of
-  the shop the conversation was listed or made for, never the one the switcher shows by the time it is pressed, once. It goes after the
-  messages of that conversation already on their way (the same queue as its messages), so a message sent just before is kept and then
-  removed, and nothing makes the conversation again; the shop is checked again then, since the person may have stopped owning it. A
-  conversation made here and not sent to yet is just dropped, with nothing sent. A conversation removed is no longer known here, and a read
-  of the list that began before it was removed does not bring it back. A refusal is said in the person's words and leaves the conversation
-  where it was, but `thread_not_found` ("This conversation is not there any more."), which drops it as the list would on its next read; each
-  way `thread.removed` tells the screens when it is dropped, and nothing is sent again from here. `owner_only`: "Only Fon can remove
-  conversations at Baan Mali." (the API's 403, or a shop the person no longer owns, refused here with nothing sent), `unavailable`: "No reply
-  from the API, so it is not known whether this conversation was removed. Try again: if it is already gone, it leaves the list." (pressing
-  again is safe), any other refusal and a 200 that is not `{ id }`: "The API did not remove this conversation. It is still in the
-  list." / "This version of the app cannot read the API's answer.", offline and signed out in the runtime's own words, and a person whose
-  place in the shop ended in the host's words. While only a kept read is shown it answers `offline`, as every write does. The removal route
-  stays open with the chat switched off, so the chat's own refusals (`feature_disabled`, `consent_required`, `rate_limited`) are not its
-  own. No screen removes anything by itself: the row menu's Remove asks first (`docs/connected-chat.md`, "What 102l-6 built").
+- **Removal** (items 102l-6 and 172). The existing confirmation stays the person's one place to decide.
+  `thread.removal.ask` opens an exact server approval naming the conversation id, displayed title and shop, without deciding it.
+  `thread.removal.decide` sends the confirmation's yes or no with its revision. Only then can `thread.remove` consume its matching
+  settled yes with `{ id, approval }`, once, transactionally with deleting every message. All three steps use the conversation's
+  original shop session; asking and consuming wait behind messages already going to it. An unsent conversation is dropped locally.
+  Refusals stay in the question and leave the row for a fresh read to reconcile. Missing, mismatched, expired, declined or consumed
+  approvals say "This confirmation cannot remove this conversation. Cancel and choose Remove again." A lost response is uncertain;
+  the question never opens a new ask or sends a new yes automatically. A repeated consume uses the same id. Cancel, Escape and the
+  veil settle no, waiting for an opening answer if necessary; terminal/session-ended confirmations can be dismissed, transient
+  failures stay with their reason. The API rechecks the live owner session in the same transaction as consumption, so ownership
+  transfer cannot race the deletion. The steps stay available with chat switched off, and are refused while only a kept read is
+  shown. See `docs/pilot-api.md`, "Chat", and `docs/connected-chat.md`, "What 172 changed".
 - **What it keeps.** Nothing on disk: the read kept for offline use holds no chat, and the ids, titles and counts of the conversations
   this run knows are in memory only, and go at sign-out.
 - **Show older** (item 102l-6). A conversation with more than its newest 50 messages says so in `thread.open` (`older`: the API's `next`,
@@ -716,12 +714,12 @@ words in `src/threads/kind.ts`), the desktop's half of `docs/connected-chat.md`,
   block is left out). A conversation's name is the API's.
 - **Tests.** `chat.test.ts` (each op over the fake API: the session, the body, the turn, the conversation listed and opened, two at
   once, every refusal in words with one request and no turn, blank and too long, signed out, the store marking a refused message
-  "Not sent", offline, a helper's shop, a task told from a conversation, the shop after the switcher moved, removal (exactly `{ id }`, the
+  "Not sent", offline, a helper's shop, a task told from a conversation, the shop after the switcher moved, removal (exactly `{ id, approval }`, the
   shop it was listed for, queued behind its messages, every refusal, a stale list read, a prepared conversation, the team's work) and
   older messages (the pages, the cursor, the session, the refusals, nothing kept), and nothing kept),
   `src/threads/kind.test.ts` (the words), `src/threads/removeAsk.test.ts`, `RemoveConversation.test.tsx` and `ShowOlderMessages.test.ts`
   (the question and Show older), `src/state/chatOlder.test.ts` (the store's pages), and `ownerChatRoutes` in `testkit.ts`, which answers as
-  apps/api's chat does (pages by `before` and `limit`, removal by `{ id }`).
+  apps/api's chat does (pages by `before` and `limit`, removal by an exact settled approval).
 
 ## Older tasks
 

@@ -1,7 +1,7 @@
 // What a SESSIONS agent showed of its work inside one turn's activity line: a file edit's change (DiffView), its
 // todo list (PlanList) and its thinking (ThinkingText). The adapters send all three in one agent-neutral shape
 // (`tool.diff`, `plan`, `thinking.text`); an agent that sends none of them shows none of these.
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { DiffFile, PlanItem } from "../../lib/protocol";
 import { maskSecrets } from "../../lib/secrets";
 import { t, type Key } from "../../i18n";
@@ -55,8 +55,9 @@ function SplitCell({ r, side }: { r: DiffRow | undefined; side: "old" | "new" })
 }
 
 /** The lines of the numbered layouts. In the split layout a press on one side marks the body, so the other side is left out of
- *  what the drag selects (work.css): a selection of lines is of one file, never the two sides' words mixed. */
-function NumberedBody({ f, layout }: { f: DiffFile; layout: DiffLayout }) {
+ *  what the drag selects (work.css): a selection of lines is of one file, never the two sides' words mixed. Memoising keeps the lines
+ *  from being rebuilt when only a pane header's Viewed mark changes. */
+const NumberedBody = memo(function NumberedBody({ f, layout }: { f: DiffFile; layout: DiffLayout }) {
   const rows = rowsOf(f.lines);
   if (layout === "unified") {
     return (
@@ -89,11 +90,17 @@ function NumberedBody({ f, layout }: { f: DiffFile; layout: DiffLayout }) {
       )}
     </>
   );
+});
+
+/** Optional controls supplied by the lane pane, so the timeline keeps its existing header and bodies. */
+export interface DiffFileControls {
+  header: (file: DiffFile) => ReactNode;
+  collapsed: (file: DiffFile) => boolean;
 }
 
 /** One file's change: path and counts, then its lines in mono, capped in height with their own scroll. `numbered` draws the line
  *  numbers git's hunk headers give (the pane beside a lane does; the timeline's own diff has none, and draws as it always did). */
-function DiffFileView({ f, testId, layout, numbered }: { f: DiffFile; testId: string; layout: DiffLayout; numbered: boolean }) {
+function DiffFileView({ f, testId, layout, numbered, controls }: { f: DiffFile; testId: string; layout: DiffLayout; numbered: boolean; controls?: DiffFileControls }) {
   const split = numbered && layout === "split";
   const pick = (e: MouseEvent<HTMLDivElement>) => {
     const side = (e.target as HTMLElement).closest<HTMLElement>(".dv-l[data-side]")?.dataset.side ?? "";
@@ -114,23 +121,26 @@ function DiffFileView({ f, testId, layout, numbered }: { f: DiffFile; testId: st
         )}
         {f.added > 0 && <span className="dv-add">+{f.added}</span>}
         {f.removed > 0 && <span className="dv-del">−{f.removed}</span>}
+        {controls?.header(f)}
       </div>
-      <div className="dv-body" data-testid={`${testId}-body`} {...(split ? { "data-split": "", onMouseDown: pick } : {})}>
-        {numbered ? (
-          <NumberedBody f={f} layout={layout} />
-        ) : (
-          f.lines.map((l, i) => {
-            const k = l.startsWith("@@") ? "hunk" : l[0] === "+" ? "add" : l[0] === "-" ? "del" : "ctx";
-            return (
-              <div key={i} className={`dv-l ${k}`} data-kind={k}>
-                {k === "hunk" ? "⋯" : lineText(l.slice(1))}
-              </div>
-            );
-          })
-        )}
-        {f.note ? <div className="dv-l more">{t(NOTE[f.note])}</div> : null}
-        {f.more ? <div className="dv-l more">{t("diff.more", { n: f.more })}</div> : null}
-      </div>
+      {!controls?.collapsed(f) && (
+        <div className="dv-body" data-testid={`${testId}-body`} {...(split ? { "data-split": "", onMouseDown: pick } : {})}>
+          {numbered ? (
+            <NumberedBody f={f} layout={layout} />
+          ) : (
+            f.lines.map((l, i) => {
+              const k = l.startsWith("@@") ? "hunk" : l[0] === "+" ? "add" : l[0] === "-" ? "del" : "ctx";
+              return (
+                <div key={i} className={`dv-l ${k}`} data-kind={k}>
+                  {k === "hunk" ? "⋯" : lineText(l.slice(1))}
+                </div>
+              );
+            })
+          )}
+          {f.note ? <div className="dv-l more">{t(NOTE[f.note])}</div> : null}
+          {f.more ? <div className="dv-l more">{t("diff.more", { n: f.more })}</div> : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -141,7 +151,7 @@ function DiffFileView({ f, testId, layout, numbered }: { f: DiffFile; testId: st
  *  for a place that shows it without being opened by a click (the pane beside a lane). `numbered` and `layout` are the pane's
  *  review (item 146): line numbers, and the split layout, which has them always. `tall` lets a file take the height its lines
  *  need, for the one file shown by itself. */
-export function DiffView({ files, scroll = true, testId = "diff", layout = "unified", numbered = false, tall = false }: { files: DiffFile[]; scroll?: boolean; testId?: string; layout?: DiffLayout; numbered?: boolean; tall?: boolean }) {
+export function DiffView({ files, scroll = true, testId = "diff", layout = "unified", numbered = false, tall = false, controls }: { files: DiffFile[]; scroll?: boolean; testId?: string; layout?: DiffLayout; numbered?: boolean; tall?: boolean; controls?: DiffFileControls }) {
   const ref = useRef<HTMLDivElement>(null);
   // a block body: newer Chromium (WebView2) returns a Promise from scrollIntoView, which React would then call as
   // this effect's cleanup when the diff closes or its turn is taken back ("destroy is not a function", blank app)
@@ -151,7 +161,7 @@ export function DiffView({ files, scroll = true, testId = "diff", layout = "unif
   return (
     <div className={tall ? "dv tall" : "dv"} data-testid={`${testId}-view`} ref={ref}>
       {files.map((f, i) => (
-        <DiffFileView key={`${f.path}-${i}`} f={f} testId={testId} layout={layout} numbered={numbered || layout === "split"} />
+        <DiffFileView key={`${f.path}-${i}`} f={f} testId={testId} layout={layout} numbered={numbered || layout === "split"} controls={controls} />
       ))}
     </div>
   );
