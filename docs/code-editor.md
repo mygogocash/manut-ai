@@ -1329,7 +1329,9 @@ lane's own folder, says where it runs, and Open hands that address to the person
   of secret it is through `previewEnv` too, so a shop ID is all zeros whatever its line wrote. Its other variables (`PORT`) are
   left to the project. Nothing else of the app's environment reaches it. The view names the secrets that run on samples; no
   value is ever on the page.
-- **Its states.** Starting, until it prints an address of this computer (`@manut/dev-url`), its own listening port is discovered (item 155), or for a minute. Running at that
+- **Its states.** Starting, until it prints an address of this computer (`@manut/dev-url`), its own listening port is discovered
+  while it has printed no address at all (item 155), or for a minute. A printed address the app refuses blocks listener fallback
+  for that run, even after its line leaves the output tail. Running at that
   address, with Open and Stop. After a minute with no address: that it runs but has printed no address the app can open, with
   its last lines and Stop (an address printed later still counts). Stopping, then Stopped. Ended by itself, with its exit code
   and its last six lines, each through the app's masker. Could not start, with why in words: not a lane's folder, a command or a

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { portHints } from "../running/portHints";
 import type { Need } from "./preview";
 import type { PreviewEvent, PreviewHost } from "./previewHost";
-import type { PreviewProject } from "./previewRun";
+import { TAIL, type PreviewProject } from "./previewRun";
 import { applyPreviewPorts, previewDisplayRun, chatOfPreview, forgetPreview, openPreview, previewRecord, readPreview, resetPreviewRuns, setPreviewTestHooks, startPreview, stopPreview, type PreviewClock } from "./previewStore";
 
 const KEY = "agent:s1";
@@ -143,12 +143,15 @@ describe("Start", () => {
 
   it("frames a silent preview only from its own shell id, kind and folder, and drops a vanished listener", async () => {
     await startPreview(KEY, DIR, []);
+    host.emit!({ event: "lines", lines: ["Compiling the first build"] });
     const row = { kind: "preview" as const, session: 1, folder: DIR, ports: [3000], config: null, url: "http://localhost:3000/" };
     for (const other of [{ ...row, kind: "pty" as const }, { ...row, session: 2 }, { ...row, folder: DIR + "-other" }]) {
       applyPreviewPorts([other]);
       expect(previewDisplayRun(previewRecord(KEY)).url).toBeNull();
     }
     applyPreviewPorts([row]);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "running", url: row.url });
+    clock.move(host.startWait);
     expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "running", url: row.url });
     await openPreview(KEY);
     expect(host.calls.at(-1)).toEqual({ op: "open", url: row.url });
@@ -157,6 +160,38 @@ describe("Start", () => {
     applyPreviewPorts([row]);
     await stopPreview(KEY);
     expect(previewDisplayRun(previewRecord(KEY)).phase).toBe("stopping");
+  });
+
+  it.each([
+    "http://192.168.1.5:5173/",
+    "http://localhost.evil.example:5173/",
+    "http://localhost:65536/",
+  ])("never substitutes a listener for the refused printed address %s", async (url) => {
+    await startPreview(KEY, DIR, []);
+    host.emit!({ event: "lines", lines: [`Local: \u001b[36m${url}\u001b[39m`] });
+    applyPreviewPorts([{ kind: "preview", session: 1, folder: DIR, ports: [5173], config: null, url: "http://localhost:5173/" }]);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "starting", url: null });
+    clock.move(host.startWait);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "quiet", url: null });
+    await openPreview(KEY);
+    expect(host.ops()).toEqual(["read", "start"]);
+  });
+
+  it("remembers a refused address after its line leaves the tail, and resets that rule for a new run", async () => {
+    await startPreview(KEY, DIR, []);
+    host.emit!({ event: "lines", lines: ["Local: HTTP://192.168.1.5:5173/", ...Array.from({ length: TAIL }, () => "Still compiling")] });
+    expect(run().lines).toHaveLength(TAIL);
+    expect(run().lines.every(line => line === "Still compiling")).toBe(true);
+    const row = { kind: "preview" as const, session: 1, folder: DIR, ports: [5173], config: null, url: "http://localhost:5173/" };
+    applyPreviewPorts([row]);
+    clock.move(host.startWait);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "quiet", url: null });
+    host.emit!({ event: "lines", lines: ["Local: http://localhost:3000/"] });
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "running", url: "http://localhost:3000/" });
+    host.emit!({ event: "exit", code: null, stopped: true });
+    await startPreview(KEY, DIR, []);
+    applyPreviewPorts([{ ...row, session: 2 }]);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "running", url: row.url });
   });
 
   it("is Running at the address it prints, Open sends that address, and Stop ends it as Stopped", async () => {

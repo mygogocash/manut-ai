@@ -189,10 +189,10 @@ export async function openPreview(key: string): Promise<void> {
   }
 }
 
-/** Output remains the first address source. Discovery supplies only a silent preview's own listener. */
+/** Discovery supplies only an address-free preview's own listener, never a substitute for refused output. */
 export function previewDisplayRun(record: PreviewRecord): PreviewRun {
   const run = record.run;
-  return record.detectedUrl && !run.url && (run.phase === "starting" || run.phase === "quiet")
+  return record.detectedUrl && !run.url && !run.printedAddress && (run.phase === "starting" || run.phase === "quiet")
     ? { ...run, phase: "running", url: record.detectedUrl } : run;
 }
 
