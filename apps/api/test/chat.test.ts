@@ -1,4 +1,4 @@
-import type { Removal } from "../src/chat-removal";
+import type { Removal } from "../src/removal-approval";
 import type { ApprovalRequest } from "@manut/approval-core";
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

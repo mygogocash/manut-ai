@@ -26,7 +26,7 @@ import type { FactSource, ForgetResult, MemoryState, Refusal, Result } from "@ma
 import { actorOr, auditPutSync, type AuditAction, type AuditActor, type AuditOutcome } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { decideRemoval, forgetRemovalWords, openRemoval, removalKey, removalPermission, type RemovalDetail } from "./memory-removal";
+import { memoryRemoval } from "./removal-approval";
 import { OWNER_SESSION } from "./people";
 import { shopSessionWorks } from "./people-store";
 import { keyPages } from "./pilot-store";
@@ -177,7 +177,7 @@ function removal(storage: DurableObjectStorage, route: string, tenant: string, b
       if (typeof body.approval !== "string" || typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision)) {
         return { status: 400, body: { error: "invalid_request" } };
       }
-      return decideRemoval(kv, tenant, owner, body.approval, body.seenRevision as number, body.approve, now);
+      return memoryRemoval.decide(kv, tenant, owner, body.approval, body.seenRevision as number, body.approve, now);
     }
     if (typeof body.id !== "string" || body.id.length === 0 || body.id.length > MAX_ID) return { status: 400, body: { error: "invalid_request" } };
     if (route === "POST /memory/removal") {
@@ -185,19 +185,16 @@ function removal(storage: DurableObjectStorage, route: string, tenant: string, b
       const fact = readState(kv, tenant).facts.find(one => one.id === body.id);
       if (!fact) return { status: 404, body: { error: "not_found" } };
       if (fact.text !== body.text) return { status: 409, body: { error: "fact_changed" } };
-      return openRemoval(kv, owner, { action: "memory.forget", tenant, shopName: body.shopName, factId: fact.id, text: fact.text }, now);
+      return memoryRemoval.open(kv, owner, { tenant, shopName: body.shopName, factId: fact.id, text: fact.text }, now);
     }
     if (typeof body.approval !== "string") return { status: 400, body: { error: "invalid_request" } };
-    const permission = removalPermission(kv, tenant, owner, body.id, body.approval, now);
+    const permission = memoryRemoval.permission(kv, tenant, owner, body.id, body.approval, now);
     if (!permission.ok) return permission.answer;
     const fact = readState(kv, tenant).facts.find(one => one.id === body.id);
     if (!fact) return { status: 404, body: { error: "not_found" } };
-    if ((permission.stored.record.request.detail as RemovalDetail).text !== fact.text) return { status: 409, body: { error: "fact_changed" } };
+    if (permission.detail.text !== fact.text) return { status: 409, body: { error: "fact_changed" } };
     const result = applyWithin(kv, tenant, OPERATIONS["POST /memory/forget"]!, { id: body.id, text: undefined, source: undefined, nowMs: now }, actorOr(body.actor, SYSTEM));
-    if (result.status === 200) kv.put(removalKey(tenant, body.approval), {
-      ...permission.stored, record: { ...permission.stored.record, request: { ...permission.stored.record.request,
-        detail: { ...(permission.stored.record.request.detail as RemovalDetail), text: "" } } }, consumedAt: now,
-    });
+    if (result.status === 200) kv.put(memoryRemoval.key(tenant, body.approval), memoryRemoval.consumed(permission.stored, now));
     return result;
   });
   return json(answer.body, answer.status);
@@ -229,7 +226,7 @@ function applyWithin(kv: SyncKvStorage, tenant: string, operation: Operation, in
   const fact = "fact" in result ? result.fact : null;
   if (result.state !== before) {
     kv.put(key(tenant), result.state);
-    if (operation.action === "memory.forgotten") forgetRemovalWords(kv, tenant, input.id);
+    if (operation.action === "memory.forgotten") memoryRemoval.forgetWords(kv, tenant, input.id);
     // A proposal that waits for the owner says so, so the log shows what is waiting on whom.
     const outcome: AuditOutcome = operation.action === "memory.proposed" && fact?.status === "waiting" ? "awaiting_owner" : "ok";
     auditPutSync(kv, tenant, actor ? { actor, action: operation.action, subject: { factId: fact?.id ?? input.id }, outcome } : null,
