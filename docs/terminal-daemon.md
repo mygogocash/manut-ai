@@ -82,6 +82,58 @@ These decide whether the design stands. None can be checked from a shell: risks 
    (**to verify**, ad hoc and Developer ID).
 5. Whether the daemon's terminals reach `com.apple.trustd` (the trustd lesson below).
 
+**Spike 153a (29 Nov 2026).** Run on macOS 27.2.1 (build 26B131), Apple M3, by a Claude helper on the owner's Mac, in a
+scratch folder outside the repository that was deleted afterwards. Two ad hoc builds, A and B, of one small Rust program
+whose code differs by a compiled-in constant (cdhash `17b3a0ef...` and `8203fdaa...`), each wrapped as `Spike153a.app`
+(bundle id `ai.manut.spike153a`, `LSBackgroundOnly`, `codesign -s - --force`), running `NSApplication` with the
+prohibited activation policy (no Dock icon, no menu bar, no window code; no screen was captured), opened with `open -g`.
+The two steps it repeats are what the locked crates do (read in their source): `tauri-plugin-updater` 2.14.1 swaps the
+bundle with `renamex_np(RENAME_SWAP)` and the old bundle goes with its extraction folder, and `tauri` 2.12.7's
+`process::restart`, which the app's `relaunch()` reaches, runs `/usr/bin/open -n -g <bundle> --args ...` and then
+`exit(0)`.
+
+- **Risk 1, a child in its own session survives the app's end and a relaunch: yes.** Two seconds after it starts, the
+  app starts its own file as `child` in a new session (`setsid` in `pre_exec`, environment cleared, input empty, output
+  to a file), and the child appends a timestamp to a heartbeat file every second. Run twice: the app exits by itself,
+  and the app is ended by SIGTERM to its pid. Both times the child had its own session, was handed to launchd (parent
+  1) and kept writing: 30 lines in the 30 s with no app (largest gap 1.02 s), then 30 lines in the 30 s after
+  `open -n -g` (largest gap 1.01 s), under one pid, and the new instance saw it alive. launchd's job for the app
+  (`application.ai.manut.spike153a.*`, submitted by `runningboardd`, exit timeout 1 s) was gone as soon as the app
+  ended, and the child stayed. Meaning: keep the design (a process the app starts); the LaunchAgent fallback is not
+  needed on this macOS and 153d is not redrawn. Not run: a logout, a restart and a sleep (the design does not promise
+  them), and a notarized Developer ID build (only ad hoc was signed).
+- **Risk 2, a daemon whose bundle was swapped and deleted: it keeps running and starts programs, and `proc_pidpath`
+  stops naming it.** While the child ran from `run/Spike153a.app` (build A), `renamex_np(..., RENAME_SWAP)` swapped that
+  bundle with build B (rc 0) and the old bundle was then deleted. Before, `proc_pidpath` returned the executable's real
+  path (`/private/tmp/...`). Right after the swap, with the old bundle still there, it returned the old bundle's new
+  place. After the delete it fails with `ENOENT` (errno 2), seen from outside, from the child itself and from a build B
+  app started with `open -n -g`, for the whole 31 s watched. The child kept writing (30 lines in the 30 s after the
+  swap, largest gap 1.03 s, still build A's code), and `/bin/echo` started every second with `posix_spawn` and with
+  fork and exec worked every time, before and after (39 of 39 outputs each, 31 of them after). `lsof` keeps naming the
+  old file at its swapped place. `codesign -v +<pid>` printed nothing before and `host has no guest with the requested
+  attributes` after. Meaning: keep the design. The path cannot be the daemon's identity (as "Who may connect" already
+  says); the lock file's pid and start time, the held lock and the key proof must be, and the app must not check an old
+  daemon's code by pid after an update, since `SecCode` cannot find it.
+- **Risk 4, a keychain item made by one ad hoc build, read by the next: no, and no dialog.** Build A added a generic
+  password to the login keychain (service `ai.manut.spike153a`, a throwaway value): status 0. A read it back: 0
+  (control). Build B, signed again ad hoc so its cdhash differs, read it with `kSecUseAuthenticationUI` set to
+  `kSecUseAuthenticationUIFail` and with `SecKeychainSetUserInteractionAllowed(false)` as a second guard: status -25293
+  (`errSecAuthFailed`), no value. B could delete the item (0, no dialog). A deleted it (0), a read then said -25300 (not
+  found), and `security find-generic-password` said the same. Every call ran under a 10 s limit that was never reached.
+  Meaning: the next ad hoc build was refused, so "a keychain the app cannot read means no daemon" holds after every ad
+  hoc update, and a new key made by B could not reach a daemon A started with the old one, so a hand-over between two
+  ad hoc builds has to give that daemon up. Not run: the dictionary key alone without the legacy switch (so that a
+  dialog stayed impossible; the code above is for both together), a Developer ID build (no identity was used, so a
+  signed build's access list is still to verify), and a read by a program that is not ours (a dialog could not be
+  ruled out).
+- **Seen on the way, not asked.** The first try forked the child 2 ms after launch from a second thread while the main
+  thread was still starting AppKit. The forked child died before `exec` in libnotify's fork handler
+  (`_notify_fork_child`, an `_os_once` gate abort, `EXC_BREAKPOINT`) and `Command::spawn` still returned Ok, because
+  std reads an end of file on its exec-error pipe as a successful exec (`process/unix/unix.rs`). Of two launches without
+  the delay one died so; with a 2 s delay all four worked. For 153d: a `spawn()` that returned Ok does not show a
+  running daemon (the wait for the socket covers it), and where it can the start should avoid `fork`
+  (`POSIX_SPAWN_SETSID` is in this SDK's `sys/spawn.h`; not run).
+
 ## What is there today (read on 29 Nov 2026)
 
 - **Terminals live in the app's process.** `src-tauri/src/sessions.rs` holds each program on a pseudo-terminal made by
