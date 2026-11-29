@@ -6,6 +6,7 @@ import type { AgentId, SessionRec } from "./agents";
 import type { ChatEvent, SessionHost } from "./host";
 import { parseResume } from "../app/resume";
 import { getDraft, setDraft } from "../app/drafts";
+import { answerScriptCard, MockScriptHost, resetScriptCards, scriptCards, setScriptHost, type ScriptMockGlobals } from "../code/laneScripts";
 
 const UUID = "01a1cad5-b3bb-7f52-9de5-0bfc4cd293f4";
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
@@ -19,7 +20,7 @@ async function setup(agent: AgentId = "claude") {
   const chatStart = vi.fn(async (...[_a, _cwd, on, _r, _account, session]: Parameters<SessionHost["chatStart"]>) => { sinks.set(session!, on); return sinks.size; });
   const chatInput = vi.fn(async () => {});
   const laneForkWorktree = vi.fn(async () => made);
-  const host = { kind: "mock", reset: async () => {}, pruneFiles: async () => {}, agents: async () => [{ id: agent, label: agent, mode: "chat", path: "/stand-in" }], home: async () => "/w", branch: async () => "main", chatStart, chatInput, chatClose: async () => {}, laneForkWorktree,
+  const host = { kind: "mock", reset: async () => {}, pruneFiles: async () => {}, agents: async () => [{ id: agent, label: agent, mode: "chat", path: "/stand-in" }], home: async () => "/w", branch: async () => "main", chatStart, chatInput, chatClose: async () => {}, removeFiles: async () => {}, laneForkWorktree,
     laneWorktree: async () => ({ ...made, branch: "kit/first", base: "main", dir: "/lanes/first", worktree: "/lanes/first" }),
     pastMessages: vi.fn(async () => [{ role: "user", text: "First approach", ts: 1 }]),
   } as unknown as SessionHost;
@@ -125,4 +126,47 @@ test("a refused Codex copy offers Restart and retries the fork without sending",
   await t.ss.restart(id);
   expect(t.chatStart.mock.calls[0].slice(3)).toEqual([UUID, undefined, id, false, "ask", true]);
   expect(t.chatInput).not.toHaveBeenCalled();
+});
+
+// Item 145: the project's setup commands are asked for every new lane before its agent starts, and a copy is one. The stand-in
+// shell's script host reads the list for the copy's own folder.
+const withSetup = () => {
+  setScriptHost(new MockScriptHost({ __manutMockLaneScripts: { "/lanes/another-way": { source: ".manut/lane.json", setup: { commands: ["pnpm install"], hash: "setup-one", allowed: false, refused: null } } } } as ScriptMockGlobals));
+};
+test("the copy's agent waits for the project's setup card, and starts after Not now", async () => {
+  const t = await setup();
+  withSetup();
+  try {
+    const forked = t.ss.forkLane(t.id);
+    await vi.waitFor(() => expect(scriptCards()).toHaveLength(1));
+    expect(scriptCards()[0]).toMatchObject({ worktree: "/lanes/another-way", kind: "setup", phase: "waiting" });
+    expect(t.chatStart).not.toHaveBeenCalled();
+    answerScriptCard(scriptCards()[0].id, false);
+    const id = (await forked)!;
+    expect(t.chatStart).toHaveBeenCalledTimes(1);
+    expect(t.chatStart.mock.calls[0].slice(0, 4)).toEqual(["claude", "/lanes/another-way", expect.any(Function), UUID]);
+    expect(t.row(id).forkFrom).toBe(UUID);
+    expect(scriptCards()).toHaveLength(0);
+  } finally {
+    resetScriptCards();
+    setScriptHost(null);
+  }
+});
+
+test("closing the copy while its setup card waits starts no agent", async () => {
+  const t = await setup();
+  withSetup();
+  try {
+    const forked = t.ss.forkLane(t.id);
+    await vi.waitFor(() => expect(scriptCards()).toHaveLength(1));
+    const copy = t.ss.getState().list[0].id;
+    expect(copy).not.toBe(t.id);
+    t.ss.close(copy);
+    expect(await forked).toBe(copy);
+    expect(t.chatStart).not.toHaveBeenCalled();
+    expect(t.ss.getState().list.map(r => r.id)).toEqual([t.id]);
+  } finally {
+    resetScriptCards();
+    setScriptHost(null);
+  }
 });

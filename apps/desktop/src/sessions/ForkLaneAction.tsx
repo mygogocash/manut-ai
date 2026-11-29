@@ -22,9 +22,12 @@ export function ForkLaneAction({ id, menu = false, done, onError }: { id: string
         onClick={() => {
           setBusy(true);
           setError("");
-          void getSessions().forkLane(id).then(() => done?.()).catch((e: unknown) => {
+          // The menu closes at once: the copy's setup card (item 145) waits for the person's answer and must not sit under it.
+          // A refusal is said where the row keeps its own words (`onError`), which outlives the menu.
+          done?.();
+          void getSessions().forkLane(id).catch((e: unknown) => {
             const why = t("lane.fork.failed", { why: e instanceof Error ? e.message : String(e) });
-            if (onError) { onError(why); done?.(); }
+            if (onError) onError(why);
             else setError(why);
           }).finally(() => setBusy(false));
         }}

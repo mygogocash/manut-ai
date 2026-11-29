@@ -1520,6 +1520,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     openChat(id, "", history);
     store().dispatch({ type: "system.note", bot: `agent:${id}`, text: tr("lane.fork.note", { branch: made.branch, folder: made.dir }), now: Date.now() });
     store().actions.openSession(id);
+    // The project's setup commands (item 145) are asked for every new lane before its agent starts, and a copy is a new lane: its
+    // folder is a snapshot, so nothing git ignores (installed packages, built files) came along. Not now, a failed command or
+    // closing the lane (`withdrawLaneSetup`) still lets the copy start, or not, as for any other lane.
+    await requestLaneScripts(made.worktree, "setup");
     // Start the ordinary chat path with its copy request, without calling start/send or copying the old box.
     await ready();
     if (rec(id)) await startAgentChat(id);

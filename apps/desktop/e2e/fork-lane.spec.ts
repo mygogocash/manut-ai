@@ -74,3 +74,26 @@ test("the lane row menu offers the same copy, and a lane without an id offers ne
   await open(page, source);
   await expect(page.getByTestId("session-fork")).toHaveCount(0);
 });
+
+// Item 145: a project's setup commands are asked for every new lane before its agent starts, and a copy is a new lane.
+test("the copy asks for the project's setup commands before its agent starts; the row menu is gone while the card waits", async ({ page }) => {
+  const source = await startLane(page, "claude");
+  await expect.poll(async () => (await record(page, source)).agentSession).toBeTruthy();
+  // the project gets its list after the first lane started, so only the copy meets the card
+  await page.evaluate(root => {
+    (window as any).__manutMockLaneScripts = { [root]: { source: ".manut/lane.json", setup: { commands: ["pnpm install"], hash: "setup-one", refused: null } } };
+  }, ROOT);
+  const starts = async () => (await calls(page)).filter((c: any) => c.op === "chat.start");
+  const before = (await starts()).length;
+  await openCode(page);
+  await page.getByTestId(`lane-${source}`).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Try another way from here" }).click();
+  const card = page.locator('[data-testid="lane-script-card"][data-kind="setup"][data-phase="waiting"]');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("pnpm install");
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
+  expect(await starts()).toHaveLength(before);
+  await card.getByTestId("lane-script-no").click();
+  await expect.poll(async () => (await starts()).length).toBe(before + 1);
+  expect((await starts()).at(-1)).toMatchObject({ agent: "claude", fork: true, mode: "default" });
+});

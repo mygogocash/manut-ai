@@ -1745,7 +1745,9 @@ another's files or the developer's folder.
   a lane made from `main`), not the source's branch, so Put up for review can open its pull request into a branch the remote
   has and main-moved reads the project's branch; a helper lane's base stays its lead's branch, since its work goes back by
   landing. Its chat shows the earlier discussion and an empty box, leaving any unsent text in the source's box. Nothing is
-  sent until the person writes a message.
+  sent until the person writes a message. The project's setup commands (item 145) are asked for the copy's folder as for any
+  new lane, before its agent starts, since a snapshot holds nothing git ignores (installed packages included); the row menu
+  closes at the click so that card is never under it.
   Claude Code continues a copy with `--resume <id> --fork-session`; Codex's chat runs `app-server`, whose `thread/fork`
   accepts the source thread and the new working folder (checked against the installed 0.169.0 schema). `chat_start` with
   `fork` set is the ordinary start path with one difference: it ignores any mode the caller names and starts in the agent's
