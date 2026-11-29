@@ -3,7 +3,8 @@ import { pickMachine, type Candidate } from "@manut/remote-channel";
 import type { Machines } from "./machines";
 import type { MachineProject, WorkStart } from "./work";
 
-export interface ProjectChoice { key: string; host: string; project: MachineProject }
+/// `machine` is the name of the machine that offered it, so two projects with no identity, one on each machine, can be told apart.
+export interface ProjectChoice { key: string; host: string; project: MachineProject; machine: string | null }
 export interface ThreadOffer { host: string; project: string; name: string; room: number }
 export function projectChoices(machines: Machines): ProjectChoice[] {
   const seen = new Set<string>(), choices: ProjectChoice[] = [];
@@ -12,7 +13,7 @@ export function projectChoices(machines: Machines): ProjectChoice[] {
     if (view.phase !== "paired" || !entry.remote.may("start")) continue;
     for (const project of view.projects) {
       const key = project.identity ? JSON.stringify(project.identity) : JSON.stringify([entry.id, project.id]);
-      if (!seen.has(key)) { choices.push({ key, host: entry.id, project }); seen.add(key); }
+      if (!seen.has(key)) { choices.push({ key, host: entry.id, project, machine: view.machine?.status.name ?? null }); seen.add(key); }
     }
   }
   return choices;

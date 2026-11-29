@@ -70,7 +70,9 @@ export class Machines {
         const entry = this.entries.find((e) => e.remote === remote);
         if (entry) this.#entries.delete(entry.id);
         this.#drop(remote);
-        if (this.selected === entry?.id) this.selected = this.#entries.size === 1 ? this.entries[0]!.id : null;
+        if (this.selected === entry?.id) this.selected = null;
+        // The machine left alone opens as a browser with one machine always has, unless a pairing holds the page.
+        if (this.selected === null && !this.#pairing && this.#entries.size === 1) this.selected = this.entries[0]!.id;
         if (!this.#entries.size) { void this.#backend.push?.unsubscribe().catch(() => undefined); this.pairAnother(); }
       }
       this.#emit();

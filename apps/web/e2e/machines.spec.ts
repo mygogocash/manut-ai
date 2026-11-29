@@ -21,3 +21,33 @@ test("Your machines starts on the machine named in its chip and messages that co
   await expect(page.getByRole("button", { name: "Forget this machine", exact: true })).toHaveCount(2);
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
 });
+
+// The two-column layout is CSS, so only a real engine can say it holds (jsdom reads no stylesheet). At a laptop's width the
+// machine list is on the left and the opened machine on the right; on a phone they share one column, as the page always has.
+test.describe("on a laptop's width", () => {
+  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
+  test("the machine list is on the left and the opened machine's chats are on the right", async ({ page }) => {
+    await page.goto("/app/?demo=machines#mac");
+    const list = page.getByRole("complementary", { name: "Paired machines" });
+    await list.getByRole("button", { name: /Practice Mac mini/ }).click();
+    const chat = page.getByRole("button", { name: /Shop launch plan/ });
+    await expect(chat).toBeVisible();
+    const [side, main] = [await list.boundingBox(), await chat.boundingBox()];
+    expect(side && main).toBeTruthy();
+    expect(side!.x + side!.width).toBeLessThanOrEqual(main!.x);
+    // Side by side, so the first chat starts near the list's top and not below the whole list.
+    expect(main!.y).toBeLessThan(side!.y + side!.height);
+  });
+});
+
+test("on a phone the machine list and the opened machine share one column", async ({ page }) => {
+  await page.goto("/app/?demo=machines#mac");
+  const list = page.getByRole("complementary", { name: "Paired machines" });
+  await list.getByRole("button", { name: /Practice Mac mini/ }).click();
+  const chat = page.getByRole("button", { name: /Shop launch plan/ });
+  await expect(chat).toBeVisible();
+  const [side, main] = [await list.boundingBox(), await chat.boundingBox()];
+  expect(side && main).toBeTruthy();
+  expect(main!.y).toBeGreaterThanOrEqual(side!.y + side!.height);
+  expect(main!.x).toBeLessThan(side!.x + side!.width);
+});

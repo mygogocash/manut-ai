@@ -53,7 +53,7 @@ it("honors a named machine even when full; missing project identity, offline, na
   s.state.get("one")!.ready = true; s.state.get("one")!.disk = "critical"; await s.refresh();
   expect(threadOffer(s.machines, s.choice(), "claude", "freest")).toBeNull();
   s.state.get("one")!.disk = "ok"; s.state.get("one")!.grant = { ...WORK, level: "answer" }; await s.refresh();
-  expect(threadOffer(s.machines, { key: "old", host: "one", project: { id: "project-one", name: "Shop", identity: { remote: "github.com/test/shop", first: "same-root" } } }, "claude", "freest")).toBeNull();
+  expect(threadOffer(s.machines, { key: "old", host: "one", machine: "one", project: { id: "project-one", name: "Shop", identity: { remote: "github.com/test/shop", first: "same-root" } } }, "claude", "freest")).toBeNull();
   s.machines.setOnline(false);
   expect(threadOffer(s.machines, s.choice(), "claude", "freest")).toBeNull();
   s.machines.dispose();

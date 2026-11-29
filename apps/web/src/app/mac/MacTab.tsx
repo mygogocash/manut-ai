@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Machines } from "./machines";
 import { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./MachineWork";
 import "./machines.css";
@@ -92,7 +92,15 @@ export function MacTab({ s, backend, practice = null, opened = null, scanner, no
   s: AppStrings; backend: MacBackend; practice?: PracticeBackend | null; opened?: OpenedLink | null; scanner?: Scanner; now?: () => number;
 }) {
   const machines = useMachines(backend), m = s.mac;
-  const [newThread, setNewThread] = useState(false), [revokeAll, setRevokeAll] = useState(false);
+  const [newThread, setNewThread] = useState(false), [revokeAll, setRevokeAll] = useState(false), [revokeAsked, setRevokeAsked] = useState<{ asked: number; missed: number } | null>(null);
+  // A pairing link the page was opened with, while machines are already paired, starts that pairing beside them: the code
+  // form then shows it. With no machine paired the tab already opens on the code form.
+  const ready = machines?.ready === true, taken = useRef<OpenedLink | null>(null);
+  useEffect(() => {
+    if (!machines || !ready || !opened || taken.current === opened) return;
+    taken.current = opened;
+    if (machines.entries.length > 0) { setNewThread(false); machines.pairAnother(); }
+  }, [machines, ready, opened]);
   if (!machines?.ready) return <Loading label={m.checking} />;
   const remote = machines.current;
   const view = remote?.view;
@@ -106,7 +114,15 @@ export function MacTab({ s, backend, practice = null, opened = null, scanner, no
       {canStart && <button type="button" className="btn dark" style={TAP} onClick={() => setNewThread(true)}>{m.newThread}</button>}
       {entries.some((e) => e.remote.may("revoke", {}, true)) && <button type="button" className="btn" style={TAP} onClick={() => setRevokeAll(!revokeAll)}>{m.revokeEverywhere}</button>}
     </div>}
-    {revokeAll && <section className="box" style={CARD}><p>{m.revokeEverywhereBody}</p><button type="button" className="btn" style={TAP} onClick={() => { setRevokeAll(false); for (const e of entries) if (e.remote.deviceId) void e.remote.revoke(e.remote.deviceId); }}>{m.revokeConfirm}</button></section>}
+    {revokeAll && <section className="box" style={CARD}><p style={{ margin: 0 }}>{m.revokeEverywhereBody}</p><div><button type="button" className="btn" style={TAP} onClick={() => {
+      // One revoke of this browser's own record to each machine that is reachable now, which needs no passkey (108c). A
+      // machine that closes the session as it removes this browser answers nothing, so the words say who was asked.
+      const asked = entries.filter((e) => e.remote.deviceId && e.remote.may("revoke", {}, true));
+      setRevokeAll(false);
+      setRevokeAsked({ asked: asked.length, missed: entries.length - asked.length });
+      for (const e of asked) void e.remote.revoke(e.remote.deviceId!);
+    }}>{m.revokeEverywhereConfirm}</button></div></section>}
+    {revokeAsked && <p role="status" style={{ margin: 0 }}>{m.revokeEverywhereAsked(revokeAsked.asked, revokeAsked.missed)}</p>}
     <div className={entries.length ? "machines-layout" : ""}>
       {entries.length > 0 && <aside aria-label={m.machineList} className="machines-list"><ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
         {entries.map((e, i) => {
@@ -116,16 +132,17 @@ export function MacTab({ s, backend, practice = null, opened = null, scanner, no
           return <li className="box" key={e.id} style={{ padding: 8 }}>
             <button type="button" className="rowl machine-row" style={{ width: "100%", textAlign: "left" }} aria-pressed={machines.selected === e.id} onClick={() => { setNewThread(false); machines.select(e.id); }}>
               <strong>{status?.name ?? m.machineNumber(i + 1)}</strong>
-              <span className="hint">{paired?.link === "live" ? m.online : seen ? m.lastSeen(whenText(s, new Date(seen).toISOString(), now())) : m.notSeen}</span>
-              {paired && !paired.cleared && <span className="hint">{m.machineLoad(status?.working ?? paired.chats?.filter((c) => c.state === "working").length ?? 0, status?.waiting ?? 0, paired.chats?.filter((c) => c.state === "needs_you").length ?? 0)}</span>}
+              <span className="hint" style={{ margin: 0 }}>{paired?.link === "live" ? m.online : paired?.link === "connecting" && paired.down === null ? m.rowConnecting : seen ? m.lastSeen(whenText(s, new Date(seen).toISOString(), now())) : m.notSeen}</span>
+              {paired && !paired.cleared && <span className="hint" style={{ margin: 0 }}>{m.machineLoad(status?.working ?? paired.chats?.filter((c) => c.state === "working").length ?? 0, status?.waiting ?? 0, paired.chats?.filter((c) => c.state === "needs_you").length ?? 0)}</span>}
             </button>
-            {(machines.selected !== e.id || newThread) && paired && <><MachineActions m={m} remote={e.remote} /><Forget m={m} remote={e.remote} forgetting={paired.forgetting} /></>}
+            {(machines.selected !== e.id || newThread) && paired && <MachineActions m={m} remote={e.remote} forget={<Forget m={m} remote={e.remote} forgetting={paired.forgetting} />} />}
           </li>;
         })}
       </ul></aside>}
       <div className="machine-content">
         {newThread ? <NewThread m={m} machines={machines} close={() => setNewThread(false)} />
-          : remote && view ? <SingleMachine key={machines.selected ?? "pairing"} s={s} remote={remote} view={view} practice={practice} opened={opened} {...(scanner ? { scanner } : {})} now={now} /> : null}
+          : remote && view ? <SingleMachine key={machines.selected ?? "pairing"} s={s} remote={remote} view={view} practice={practice} opened={opened} {...(scanner ? { scanner } : {})} now={now} />
+          : entries.length > 0 ? <p className="hint" style={{ margin: 0 }}>{m.chooseMachine}</p> : null}
       </div>
     </div>
     {entries.length > 0 && !newThread && !(view?.phase === "paired" && view.open) && <Notify m={m} notify={machines.notify} remote={machines} />}
@@ -137,7 +154,7 @@ function SingleMachine({ s, remote, view, practice, opened, scanner, now }: {
   const m = s.mac;
   if (view.phase === "checking") return <Loading label={m.checking} />;
   switch (view.phase) {
-    case "unavailable": return <><Notice icon={<CloudOffIcon />} title={m.unavailableTitle} body={m.unavailableBody} /><Forget m={m} remote={remote} forgetting={false} /></>;
+    case "unavailable": return <><Notice icon={<CloudOffIcon />} title={m.unavailableTitle} body={m.unavailableBody} /><div className="chips"><Forget m={m} remote={remote} forgetting={false} /></div></>;
     case "unpaired": return <>
       {practice && <p className="banner info" role="note">{m.practice}</p>}
       {view.failed ? <section className="box" style={CARD}><h2>{m.failedTitle}</h2><p role="alert">{m.failed[view.failed]}</p><button type="button" className="btn" style={TAP} onClick={() => remote.again()}>{m.startAgain}</button></section>
@@ -147,8 +164,7 @@ function SingleMachine({ s, remote, view, practice, opened, scanner, now }: {
     case "paired": return <>
       <Paired s={s} view={view} remote={remote} now={now} />
       <OperationNote m={m} operation={view.operation} />
-      <MachineActions m={m} remote={remote} />
-      <Forget m={m} remote={remote} forgetting={view.forgetting} />
+      <MachineActions m={m} remote={remote} forget={<Forget m={m} remote={remote} forgetting={view.forgetting} />} />
     </>;
   }
 }
@@ -868,21 +884,22 @@ function SettledAsk({ m, ask, note }: { m: MacStrings; ask: AskView; note: AskNo
 }
 
 /// Forget this Mac, said twice: what it removes, and that the Mac keeps listing this phone until it is unpaired there.
-function Forget({ m, remote, forgetting, open = false }: { m: MacStrings; remote: MacRemote; forgetting: boolean; open?: boolean }) {
+function Forget({ m, remote, forgetting }: { m: MacStrings; remote: MacRemote; forgetting: boolean }) {
   const [asking, setAsking] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Each machine in the list can have its panel open at once, so each names its own heading.
+  const titleId = useId();
   if (!asking) {
     return (
-      <div style={{ marginTop: open ? 0 : 8 }}>
-        <button type="button" className={open ? "btn dark" : "btn"} style={TAP} onClick={() => setAsking(true)}>
-          {m.forget}
-        </button>
-      </div>
+      <button type="button" className="btn" style={TAP} onClick={() => setAsking(true)}>
+        {m.forget}
+      </button>
     );
   }
+  // In a wrapping row of buttons its panel takes the whole row; alone, the width is the page's.
   return (
-    <section className="box" style={CARD} aria-labelledby="mac-forget-title">
-      <h2 id="mac-forget-title" style={H2}>
+    <section className="box" style={{ ...CARD, flex: "1 1 100%" }} aria-labelledby={titleId}>
+      <h2 id={titleId} style={H2}>
         {m.forgetTitle}
       </h2>
       <p style={{ margin: 0 }}>{m.forgetBody}</p>

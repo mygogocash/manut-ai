@@ -142,11 +142,17 @@ export type MacStrings = {
   chooseProject: string;
   revokeEverywhere: string;
   revokeEverywhereBody: string;
+  revokeEverywhereConfirm: string;
+  revokeEverywhereAsked: (asked: number, missed: number) => string;
   online: string;
+  rowConnecting: string;
+  chooseMachine: string;
+  chipAgent: string;
   notSeen: string;
   loadFailed: string;
   machineNumber: (n: number) => string;
   freestNamed: (name: string) => string;
+  projectOn: (project: string, machine: string) => string;
   lastSeen: (when: string) => string;
   machineLoad: (working: number, waiting: number, asks: number) => string;
   showPicture: (name: string) => string;
@@ -493,12 +499,19 @@ export const en: AppStrings = {
     actionUnknown: "The machine did not confirm the result. Check its chats before trying again.",
     chooseProject: "Choose a project",
     revokeEverywhere: "Revoke this browser everywhere",
-    revokeEverywhereBody: "Remove this browser from every connected machine? Offline machines must be revoked when they return.",
+    revokeEverywhereBody: "Remove this browser from every connected machine? A machine that is offline still lists it until you revoke it there.",
+    revokeEverywhereConfirm: "Revoke on every connected machine",
+    revokeEverywhereAsked: (asked, missed) =>
+      `Asked ${asked === 1 ? "1 machine" : `${asked} machines`} to remove this browser.${missed > 0 ? ` ${missed === 1 ? "1 machine was" : `${missed} machines were`} not connected and still ${missed === 1 ? "lists" : "list"} it.` : ""}`,
     online: "Online",
+    rowConnecting: "Connecting",
+    chooseMachine: "Choose a machine to see its chats.",
+    chipAgent: "Choose an agent to see which machine takes this thread.",
     notSeen: "Not seen in this tab yet",
     loadFailed: "The paired machines could not be read. Try opening this tab again.",
     machineNumber: (n) => `Machine ${n}`,
     freestNamed: (name) => `Freest: ${name}`,
+    projectOn: (project, machine) => `${project} (on ${machine})`,
     lastSeen: (when) => `Last seen ${when}`,
     machineLoad: (working, waiting, asks) => `${working} working, ${waiting} waiting, ${asks} need you`,
     showPicture: (name) => `Show picture: ${name}`,
