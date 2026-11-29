@@ -1,14 +1,13 @@
-// This emulator is deliberately separate from local terminals: no disk history, agent input, links or clipboard addon.
+// This emulator is deliberately separate from local terminals: no disk history, agent input, link or clipboard addon, and
+// what a machine prints goes into the screen only (R13). Its text is kept in memory, and goes when the terminal closes.
 import { useEffect, useRef, useState } from "react";
 import type { MachineTerminal, MacRemote } from "@manut/machine-client";
-import type { Terminal } from "@xterm/xterm";
 import { loadXterm } from "../sessions/terminals";
+import { readTermSettings } from "../sessions/term/settings";
+import { termFont } from "../sessions/term/look";
+import { termTheme } from "../sessions/term/themes";
+import { NO_LINKS, TYPED_BACKLOG, refuseTerminalClipboard, typedSlices } from "./terminalIo";
 import { t } from "../i18n";
-
-/** Consume OSC 52, including clipboard queries, before xterm's default handler can see it. */
-export function refuseTerminalClipboard(term: Pick<Terminal, "parser">): { dispose(): void } {
-  return term.parser.registerOscHandler(52, () => true);
-}
 
 export function TerminalScreen({ terminal }: { terminal: MachineTerminal }) {
   const node = useRef<HTMLDivElement>(null);
@@ -18,11 +17,16 @@ export function TerminalScreen({ terminal }: { terminal: MachineTerminal }) {
     let destroy: (() => void) | null = null;
     void loadXterm().then(([{ Terminal }, { FitAddon }]) => {
       if (stopped || !node.current) return;
-      const term = new Terminal({ scrollback: 5_000, allowProposedApi: false });
+      // The person's own terminal look (colours, font), read and never written; the limits are this terminal's own.
+      const look = readTermSettings();
+      const term = new Terminal({
+        scrollback: 5_000, allowProposedApi: false, linkHandler: NO_LINKS, fontFamily: termFont(look.fontFamily), fontSize: look.fontSize,
+        theme: termTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark", look),
+      });
       const fit = new FitAddon();
-      // The OSC handler must be installed before the first replay byte is parsed.
-      const clipboard = refuseTerminalClipboard(term);
       term.loadAddon(fit); term.open(node.current);
+      // Installed after every addon and before the first replayed byte is parsed.
+      const clipboard = refuseTerminalClipboard(term);
       term.write(terminal.buffer.bytes());
       const off = terminal.subscribe((bytes) => {
         if (bytes) term.write(bytes);
@@ -32,11 +36,11 @@ export function TerminalScreen({ terminal }: { terminal: MachineTerminal }) {
       let writing = Promise.resolve();
       const input = term.onData((data) => {
         // A large paste is bounded and ordered, with no agent or saved-input route.
-        if (terminal.closed || pending + data.length > 64 * 1024) return;
+        if (terminal.closed || pending + data.length > TYPED_BACKLOG) return;
         pending += data.length;
         writing = writing.then(async () => {
-          for (let at = 0; at < data.length; at += 4096) if (!await terminal.input(data.slice(at, at + 4096))) break;
-        }).finally(() => { pending -= data.length; });
+          for (const slice of typedSlices(data)) if (!await terminal.input(slice)) break;
+        }).catch(() => undefined).finally(() => { pending -= data.length; });
       });
       const resize = () => { fit.fit(); void terminal.resize(term.cols, term.rows); };
       const observer = new ResizeObserver(resize); observer.observe(node.current); resize();
@@ -55,6 +59,10 @@ export function MachineTerminalPanel({ remote, name }: { remote: MacRemote; name
   const [terminal, setTerminal] = useState<MachineTerminal | null>(null);
   const [project, setProject] = useState("");
   const [failed, setFailed] = useState(false);
+  // An opening answered after this card went (Settings left, or the machine forgotten) has no screen to show it on, so the
+  // terminal it made is closed rather than left open on the machine.
+  const here = useRef(true);
+  useEffect(() => () => { here.current = false; }, []);
   const view = remote.view;
   const allowed = remote.may("term_open");
   useEffect(() => {
@@ -64,10 +72,14 @@ export function MachineTerminalPanel({ remote, name }: { remote: MacRemote; name
   if (!allowed && !terminal) return null;
   return <section className="rm-card" aria-label={t("machines.terminal.title", { machine: name })}>
     <p>{t("machines.terminal.title", { machine: name })}</p>
-    <span className="help">{t("machines.terminal.help")}</span>
+    <span className="help">{t("machines.terminal.help", { machine: name })}</span>
     {!terminal ? <form onSubmit={(e) => {
       e.preventDefault(); setFailed(false);
-      void remote.openTerminal(project || null).then((term) => { if (term) setTerminal(term); else setFailed(true); });
+      void remote.openTerminal(project || null).then((term) => {
+        if (!here.current) void term?.close();
+        else if (term) setTerminal(term);
+        else setFailed(true);
+      });
     }}>
       <label>{t("machines.terminal.folder")} <select className="input" value={project} onChange={(e) => setProject(e.target.value)} disabled={busy}>
         <option value="">{t("machines.terminal.home")}</option>

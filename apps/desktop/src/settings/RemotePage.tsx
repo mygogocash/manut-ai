@@ -331,8 +331,9 @@ export function RemoteView(props: RemoteViewProps) {
                     onChange={(level) => props.onLevel?.(phone.id, level as Level)}
                     testId="remote-level"
                   />
-                  {grant.level === "work" && <Toggle on={grant.terminal} label={t("machines.terminal.permission", { name: phone.name })} onChange={(on) => props.onTerminal?.(phone.id, on)} testId="remote-terminal" />}
-                  {grant.level === "work" && <Toggle on={grant.manage} label={t("machines.manage.permission", { name: phone.name })} onChange={(on) => props.onManage?.(phone.id, on)} testId="remote-manage" />}
+                  {/* Each permission is named beside its switch: Terminal gives a shell on this Mac, so it must not be a bare switch. */}
+                  {grant.level === "work" && <span className="rm-perm"><span className="help">{t("machines.terminal.short")}</span><Toggle on={grant.terminal} label={t("machines.terminal.permission", { name: phone.name })} onChange={(on) => props.onTerminal?.(phone.id, on)} testId="remote-terminal" /></span>}
+                  {grant.level === "work" && <span className="rm-perm"><span className="help">{t("machines.manage.short")}</span><Toggle on={grant.manage} label={t("machines.manage.permission", { name: phone.name })} onChange={(on) => props.onManage?.(phone.id, on)} testId="remote-manage" /></span>}
                   <button type="button" className="btn" onClick={() => props.onUnpair(phone.id)} data-testid="remote-unpair">
                     {t("rm.unpair")}
                   </button>
@@ -352,6 +353,11 @@ export function RemoteView(props: RemoteViewProps) {
       {snapshot.phones.length > 0 && (
         <div className="st-note" data-testid="remote-levels-note">
           {t("rm.levels")}
+        </div>
+      )}
+      {snapshot.phones.some((phone) => (phone.pendingGrant ?? phone.grant).level === "work") && (
+        <div className="st-note" data-testid="remote-terminal-note">
+          {t("machines.terminal.note")}
         </div>
       )}
     </div>
