@@ -22,9 +22,6 @@ export function releaseLive(id: string): void {
   emit();
 }
 
-/** The live drawings, oldest first (for the tests). */
-export const liveNow = (): readonly string[] => live;
-
 const subscribe = (f: () => void) => {
   return subs.subscribe(f);
 };

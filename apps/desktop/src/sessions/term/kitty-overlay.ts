@@ -15,7 +15,7 @@
 import type { IBufferCell, IDisposable, Terminal } from "@xterm/xterm";
 import { PLACEHOLDER, PlaceholderStore, autoBox, decodeInPage, idFromColour, resolveRow, slice, type AddonView, type Decode } from "./kitty-placeholders";
 
-export const LAYER_CLASS = "xterm-kitty-placeholder-layer";
+const LAYER_CLASS = "xterm-kitty-placeholder-layer";
 const MARK = String.fromCodePoint(PLACEHOLDER);
 
 export interface Placeholders {

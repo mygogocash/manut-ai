@@ -41,7 +41,7 @@ const CLIS = [
 
 /** What a CLI's row says: missing (with where to get it and how to sign in), signed out (how to sign in), or its version and
  *  the accounts by name, the one the CLI uses now first. */
-export function cliLine(tool: SourceTool, cli: (typeof CLIS)[number]): string {
+function cliLine(tool: SourceTool, cli: (typeof CLIS)[number]): string {
   if (!tool.installed) return t("src.cli.missing", { program: cli.program, site: cli.site, login: cli.login });
   const version = tool.version ? t("src.version", { version: tool.version }) : t("src.versionUnknown");
   if (!tool.signedIn) return t("src.cli.signedOut", { program: cli.program, version, login: cli.login });

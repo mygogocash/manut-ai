@@ -117,7 +117,7 @@ export function fixedKeys(mac: boolean): FixedKey[] {
   ];
 }
 
-export interface SheetRow {
+interface SheetRow {
   readonly id: string;
   readonly label: string;
   /** the text of each key the row has, as Settings writes it; none for a key the person gave no key */

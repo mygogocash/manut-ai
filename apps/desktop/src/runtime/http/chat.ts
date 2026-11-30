@@ -54,15 +54,15 @@ import { TEAM } from "./view";
 /** A message to Buddy (`POST`, exactly `{ text }` for a new conversation or `{ thread, text }`). */
 export const CHAT_MESSAGES_PATH = "/v1/chat/messages";
 /** The shop's conversations (`GET`), newest written first, at most 50. */
-export const CHAT_THREADS_PATH = "/v1/chat/threads";
+const CHAT_THREADS_PATH = "/v1/chat/threads";
 /** One conversation and its newest messages (`GET`), oldest first. */
-export const chatThreadPath = (id: string) => `${CHAT_THREADS_PATH}/${encodeURIComponent(id)}`;
+const chatThreadPath = (id: string) => `${CHAT_THREADS_PATH}/${encodeURIComponent(id)}`;
 /** Opens the exact approval, settles its answer, then consumes its yes (`POST`, exactly `{ id, approval }`). */
 export const CHAT_REMOVAL_PATH = "/v1/chat/threads/removal";
 export const CHAT_REMOVAL_DECISION_PATH = `${CHAT_REMOVAL_PATH}/decision`;
 export const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
 /** How many older messages a press of Show older reads: the API's own default page, written out so the request says it. */
-export const OLDER_PAGE = 50;
+const OLDER_PAGE = 50;
 /** The page of a conversation's messages before `before` (a message id), `GET`, oldest first. */
 export const chatOlderPath = (id: string, before: string) => `${chatThreadPath(id)}?before=${encodeURIComponent(before)}&limit=${OLDER_PAGE}`;
 
@@ -112,7 +112,7 @@ const msOf = (v: unknown): number | null => {
 };
 const count = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
 
-export function decodeChatThread(v: unknown): ChatThreadView | null {
+function decodeChatThread(v: unknown): ChatThreadView | null {
   if (!isObj(v) || typeof v.id !== "string" || !API_ID.test(v.id) || typeof v.title !== "string") return null;
   const createdAt = msOf(v.createdAt);
   const updatedAt = msOf(v.updatedAt);

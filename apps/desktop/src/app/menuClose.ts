@@ -51,7 +51,7 @@ type Target = { kind: "split"; session: string } | { kind: "session"; session: s
 
 /** What Close Window closes, from where the keyboard is: a TERMINALS split pane, a TERMINALS session, a bottom-panel
  *  pane, or the window. */
-export function closeTarget(active: Element | null): Target {
+function closeTarget(active: Element | null): Target {
   const panel = active?.closest?.(".termpanel");
   if (panel) {
     const p = getTermPanel();
@@ -81,7 +81,7 @@ async function closeWindow(): Promise<void> {
 }
 
 /** The menu's Close Window was chosen (or ⌘W reached the menu). */
-export async function onMenuClose(): Promise<void> {
+async function onMenuClose(): Promise<void> {
   lastMenuClose = performance.now();
   if (wHeld && closedThisPress) return;
   if (wHeld) closedThisPress = true;

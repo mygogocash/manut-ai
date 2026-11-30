@@ -7,7 +7,7 @@ import { isAppStore } from "../appStore";
 import type { Timers } from "./link";
 
 export const UPDATE_WAIT_MS = 24 * 60 * 60_000;
-export const UPDATE_POLL_MS = 1_000;
+const UPDATE_POLL_MS = 1_000;
 export interface UpdateActivity { turns: { id: string; title: string }[]; asks: number }
 export interface UpdateState { newest: string | null; state: "idle" | "waiting" | "installing" | "failed"; reason: string | null }
 export interface MachineUpdaterDeps {

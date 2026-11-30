@@ -138,7 +138,7 @@ export interface RunDeps {
 const NONE: readonly HelperRun[] = [];
 
 /** How often the budget's clock is read while a helper works. A stop may come up to this late, never early. */
-export const TICK_MS = 2_000;
+const TICK_MS = 2_000;
 
 /** What the runtime keeps of a running helper lane beside what the card shows. */
 interface Live {
@@ -622,5 +622,3 @@ export function createHelperRuns(deps: RunDeps) {
     budgetOf: (id: string): Budget | null => live.get(id)?.budget ?? null,
   };
 }
-
-export type HelperRuns = ReturnType<typeof createHelperRuns>;

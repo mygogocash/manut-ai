@@ -24,12 +24,12 @@ import { tenantCall, type TenantDataEnv } from "./tenant-data";
 import { readIndex } from "./workers";
 
 /// How many tasks a page looks at when the query does not say, and the most it may ask for.
-export const DEFAULT_TASKS = 25;
-export const MAX_TASKS = 25;
+const DEFAULT_TASKS = 25;
+const MAX_TASKS = 25;
 /// The longest cursor this route reads. Every cursor it gives is a task id, and those are far shorter.
 const MAX_CURSOR = 256;
 
-export type TaskPage = { tasks: ListedTask[]; next: string | null };
+type TaskPage = { tasks: ListedTask[]; next: string | null };
 
 function json(data: unknown, status = 200): Response {
   // A page holds customers' words and members' drafts, so no browser or proxy may keep a copy, as with the export.
@@ -40,7 +40,7 @@ function json(data: unknown, status = 200): Response {
 /// task can be in, or a cursor that cannot be one this route gave. Whether the cursor names a task of the list is known
 /// only once the index is read (`listTasks`). The caller has already refused a query that names the shop, the tenant or a
 /// role, which only the session decides.
-export function pageQuery(url: URL): { limit: number; cursor: string | null; state: string | null } | { error: string } {
+function pageQuery(url: URL): { limit: number; cursor: string | null; state: string | null } | { error: string } {
   const rawLimit = url.searchParams.get("limit");
   const limit = rawLimit === null ? DEFAULT_TASKS : /^\d{1,3}$/.test(rawLimit) ? Number(rawLimit) : NaN;
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_TASKS) return { error: "invalid_limit" };

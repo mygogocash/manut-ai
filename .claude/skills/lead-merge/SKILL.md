@@ -121,7 +121,9 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    what it waits on and by area, on the organization's project "Manut AI backlog"; `--dry-run` first if unsure). Commit, then push:
    `git push origin HEAD:pilot/week-1` from the lead's worktree. A run on `pilot/week-1` is never cancelled by the next
    push: one runs, the newest waits, and a run already waiting is replaced by a newer one, so quick merges are all
-   covered by the runs that finish (each measures from the last green commit).
+   covered by the runs that finish (each measures from the last green commit). Since 30 Nov 2026 a push to the pilot
+   branch is measured from the merged item's green head when that leaves fewer files (`.github/scripts/changed-areas.mjs`),
+   so a merge and its marked plan run only the docs' two short jobs instead of checking the item again.
 4. Start the next item.
 
 ## 4. Low-risk work merges itself (item 130)

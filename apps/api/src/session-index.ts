@@ -33,7 +33,7 @@ export const SWEEP_BATCH = 256;
 export const SWEEP_EVERY_SECONDS = 3600;
 /// How long a pass part way through waits before its next run: long enough to leave the object's requests room between
 /// runs, short enough that a pass over a hundred thousand sessions still finishes within the hour.
-export const SWEEP_PAUSE_SECONDS = 10;
+const SWEEP_PAUSE_SECONDS = 10;
 /// The absolute cap on a grant chain (auth-object.ts, `REFRESH_ABSOLUTE_TTL_SECONDS`): a grant older than this is
 /// refused at its next refresh, so the sweep may take it.
 const CHAIN_LIFETIME_SECONDS = 90 * 24 * 3600;

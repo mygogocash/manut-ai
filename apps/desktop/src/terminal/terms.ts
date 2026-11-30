@@ -337,14 +337,14 @@ onTermSettings(() => relookTerms());
 
 /** The folder name a panel shell's saved files go under (`~/.manut/session-files/<this>/`): `s0` and the shell's
  *  session id. A TERMINALS session's ids are `s1`, `s2`... (never a leading zero), so the two never share a folder. */
-export const filesId = (shellId: number): string => `s0${shellId}`;
+const filesId = (shellId: number): string => `s0${shellId}`;
 
 /** A file as a terminal's drop and paste hand it on. */
 export interface DroppedFile {
   name: string;
   read: () => Promise<Uint8Array>;
 }
-export const fileIn = (f: File): DroppedFile => ({ name: f.name || "pasted.png", read: async () => new Uint8Array(await f.arrayBuffer()) });
+const fileIn = (f: File): DroppedFile => ({ name: f.name || "pasted.png", read: async () => new Uint8Array(await f.arrayBuffer()) });
 export const isWindows = (): boolean => typeof navigator !== "undefined" && /^Win/.test(navigator.platform);
 
 /** A file dropped on `el`, or a picture pasted there, goes to `onFiles` (as a system terminal types a dropped file's

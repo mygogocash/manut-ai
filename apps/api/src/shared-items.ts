@@ -54,13 +54,13 @@ export const SHARED_LIMITS = {
   briefLength: 16_000,
 } as const;
 
-export type SharedReviewOutcome = "accepted" | "changesRequested";
+type SharedReviewOutcome = "accepted" | "changesRequested";
 
 const REVIEW_OUTCOMES: readonly string[] = ["accepted", "changesRequested"];
 
 /// One run's shared record as published and as read back, holding only the
 /// fields in the table above.
-export type SharedRunRecord = {
+type SharedRunRecord = {
   run: { id: string; state: string; deliverableNames: string[]; revisionNumbers: number[] };
   reviews: { revisionID: string; revisionNumber: number; outcome: SharedReviewOutcome; decidedAt: string }[];
   decisions: { instanceID: string; runID: string; title: string }[];

@@ -38,8 +38,8 @@ import type { ShopAnswer } from "./shops";
 import { RemovalRequests } from "./removal";
 import { isObj } from "../../lib/guards";
 
-export const ARTIFACTS_PATH = "/v1/artifacts";
-export const ARTIFACTS_REMOVE_PATH = "/v1/artifacts/remove";
+const ARTIFACTS_PATH = "/v1/artifacts";
+const ARTIFACTS_REMOVE_PATH = "/v1/artifacts/remove";
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const PUBLISHING: readonly Publishing[] = ["on", "feature_disabled", "artifact_origin_not_configured"];

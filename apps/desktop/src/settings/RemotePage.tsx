@@ -88,10 +88,10 @@ export interface RemoteViewProps {
 }
 
 /** The Tailscale sheet's points, in order. */
-export const TAILSCALE_CONSENT_POINTS: Key[] = ["rm.ts.consent.serve", "rm.ts.consent.who", "rm.ts.consent.tls", "rm.ts.consent.public"];
+const TAILSCALE_CONSENT_POINTS: Key[] = ["rm.ts.consent.serve", "rm.ts.consent.who", "rm.ts.consent.tls", "rm.ts.consent.public"];
 
 /** The Tailscale road's line: what it is doing, or why it cannot be turned on yet. */
-export function tailscaleHint(road: RemoteSnapshot["tailscale"], here: TailscaleState): string {
+function tailscaleHint(road: RemoteSnapshot["tailscale"], here: TailscaleState): string {
   if (road.state === "on") return t("rm.ts.on", { name: road.name, port: road.port });
   if (road.state === "starting") return t("rm.ts.starting");
   if (road.state === "failed") return t("rm.ts.failed", { why: road.why });

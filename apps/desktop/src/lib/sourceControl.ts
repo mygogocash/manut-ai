@@ -11,6 +11,7 @@
 // - Remove agent credits when merging: default OFF. Whose name goes in a merge's message is the person's call, and a co-author
 //   line is a credit someone wrote on purpose; the person who wants them out turns it on. It changes only the message the app
 //   proposes for its own merge (shown in the ask as sent), never a commit that exists (src-tauri/src/credits.rs).
+import { readStorage as read, writeStorage as write } from "./storage";
 import { useSyncExternalStore } from "react";
 import { MERGE_METHODS, type MergeMethod } from "../code/source";
 import { changes } from "./changes";
@@ -35,20 +36,6 @@ const PULLED_KEY = "manut.source.pulled";
  *  minutes, not item 73's hour: a branch an hour behind is one a person notices, and one fetch of one branch costs little. */
 export const PULL_EVERY_MS = 15 * 60 * 1000;
 
-function read(key: string): string | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function write(key: string, v: string): void {
-  try {
-    localStorage.setItem(key, v);
-  } catch {
-    /* no storage */
-  }
-}
 
 /** The saved settings; a value that is not usable is the default. */
 export function parseSource(text: string | null): SourceSettings {

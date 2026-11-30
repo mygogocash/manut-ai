@@ -428,7 +428,7 @@ function decodeTasks(entries: readonly unknown[], unreadable: unknown[]): ShopTa
 }
 
 /** The task list's path, and how many tasks a page of it holds: the most the API gives in one (apps/api task-list.ts). */
-export const TASK_LIST = "/v1/tasks";
+const TASK_LIST = "/v1/tasks";
 export const TASK_PAGE = 25;
 /** The tasks the screens show without being asked for more: the newest this many of the shop's, read as two pages of the
  *  list each time the shop is read. A shop with more shows its newest, and its screens offer Show older, which reads the next

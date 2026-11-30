@@ -34,7 +34,7 @@ import { Gathered, type GatheredInput } from "./GatheredBlock";
 import { lastAnswer, tally, answerState } from "./gathered";
 
 /** The tab that stands for the Gathered block where the columns are tabs. */
-export const GATHERED_TAB = "gathered";
+const GATHERED_TAB = "gathered";
 
 /** One column: a lane of the job as the view draws it. */
 export interface JobColumn {
@@ -84,7 +84,7 @@ export interface SideBySideProps {
 
 /** A lane's state as a tag: Working with the step and its time, else the words the Lanes band uses. It is the lane's one mark
  *  (code/laneMark.ts, item 167b), the same tone and words as the band's, the menu's and the header's. */
-export function StateTag({ c, now }: { c: Pick<JobColumn, "id" | "status" | "step" | "since" | "testing">; now: number }) {
+function StateTag({ c, now }: { c: Pick<JobColumn, "id" | "status" | "step" | "since" | "testing">; now: number }) {
   const mark = laneMarkOf(c.status);
   return (
     <span className={`tag ${mark.tone}`.trim()} data-testid={`jv-state-${c.id}`} data-status={c.status}>

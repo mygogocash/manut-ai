@@ -223,7 +223,7 @@ export interface ExportWords {
 
 
 /** A moment (ms) as its day on this computer, `YYYY-MM-DD`: how a range of dates and the file's day column write a day. */
-export function dayOf(ms: number): string {
+function dayOf(ms: number): string {
   const d = new Date(ms);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

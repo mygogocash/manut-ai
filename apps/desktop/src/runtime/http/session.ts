@@ -77,7 +77,7 @@ export interface StoredSession {
   shops?: Record<string, ShopSessionRecord>;
 }
 
-export type SignInFailure = "invalid_identity" | "not_configured" | "rate_limited" | "offline" | "unavailable" | "keychain";
+type SignInFailure = "invalid_identity" | "not_configured" | "rate_limited" | "offline" | "unavailable" | "keychain";
 
 export type SignInState =
   | { kind: "loading" }

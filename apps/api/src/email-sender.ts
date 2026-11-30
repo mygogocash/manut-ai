@@ -56,7 +56,7 @@ export function senderOf(env: SenderEnv): Sender | null {
 }
 
 /// Cloudflare Email Service through its Worker binding, with the call the docs page above names.
-export function cloudflareSender(binding: SendEmail, from: Sender): EmailSender {
+function cloudflareSender(binding: SendEmail, from: Sender): EmailSender {
   return {
     async send(email) {
       await binding.send({ to: email.to, from, subject: email.subject, text: email.text });

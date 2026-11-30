@@ -56,12 +56,12 @@ export type ArtifactEnv = PeopleEnv & {
 
 export type ArtifactFlags = () => Promise<{ artifactLinks: boolean; skillLinks: boolean }>;
 
-export const ARTIFACTS_PATH = "/v1/artifacts";
-export const ARTIFACTS_REMOVE_PATH = "/v1/artifacts/remove";
-export const ARTIFACTS_REMOVAL_PATH = "/v1/artifacts/removal";
-export const ARTIFACTS_REMOVAL_DECISION_PATH = `${ARTIFACTS_REMOVAL_PATH}/decision`;
+const ARTIFACTS_PATH = "/v1/artifacts";
+const ARTIFACTS_REMOVE_PATH = "/v1/artifacts/remove";
+const ARTIFACTS_REMOVAL_PATH = "/v1/artifacts/removal";
+const ARTIFACTS_REMOVAL_DECISION_PATH = `${ARTIFACTS_REMOVAL_PATH}/decision`;
 /// Where a link's page is read, on the artifact origin's host only.
-export const PUBLIC_PREFIX = "/a/";
+const PUBLIC_PREFIX = "/a/";
 
 /// The most a publish's body may be: the text at its cap, escaped as JSON at worst six characters for one, and the title.
 const MAX_BODY_BYTES = 6 * MAX_ARTIFACT_BYTES + 16 * 1024;
@@ -71,7 +71,7 @@ const LINK = /^\/a\/([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{32})(\.json)?$/;
 /// How long one Worker keeps its read of the switch for the public read: a busy page then reads it from the AuthObject at
 /// most twice a minute for each Worker instance, instead of on every visit, so a page many people open never slows anyone's
 /// sign-in. Turning the switch off therefore stops every link within 30 seconds.
-export const SWITCH_READ_MS = 30 * 1000;
+const SWITCH_READ_MS = 30 * 1000;
 
 /// What every answer on the artifact host carries, whatever it is. The page may show what it holds and its own inline styles
 /// and `data:` images, and nothing else: no script, no form, no frame, no request anywhere, and no origin of its own, so it
@@ -281,7 +281,7 @@ async function linksOn(flags: ArtifactFlags): Promise<{ artifactLinks: boolean; 
 
 /// An answer on the artifact host: `body` with its type, `PUBLIC_HEADERS`, and `extra`. Anything else the answer had, a
 /// cookie above all, is dropped.
-export function publicAnswer(body: string | null, status: number, type: string, extra: Record<string, string> = {}): Response {
+function publicAnswer(body: string | null, status: number, type: string, extra: Record<string, string> = {}): Response {
   return new Response(body, { status, headers: { ...PUBLIC_HEADERS, "content-type": type,
     "cache-control": status === 200 ? PAGE_CACHE : "no-store", ...extra } });
 }
@@ -361,7 +361,7 @@ export async function artifactPublicRoute(request: Request, url: URL, env: Pick<
 
 /// A bundle as one plain-text page a browser shows as it is: its title, what it holds and what a skill is, then every file
 /// under a line naming its skill, its path and its size. Plain text only, so nothing in a file can run or be drawn as a page.
-export function skillsListing(title: string, skills: readonly SkillEntry[]): string {
+function skillsListing(title: string, skills: readonly SkillEntry[]): string {
   const files = skills.reduce((n, skill) => n + skill.files.length, 0);
   const lines = [
     title,

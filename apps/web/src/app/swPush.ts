@@ -11,10 +11,10 @@
 /// The notification's title, and its only words.
 export const PUSH_TITLE = "Your Mac needs you";
 /// One notification at a time: a newer push replaces the one still shown, and alerts again.
-export const PUSH_TAG = "manut-mac";
+const PUSH_TAG = "manut-mac";
 /// Where opening it goes: the app's Your Mac tab.
 export const MAC_URL = "/app/#mac";
-export const PUSH_ICON = "/app/icons/icon-192.png";
+const PUSH_ICON = "/app/icons/icon-192.png";
 
 /// The options the notification is shown with: no body, no data, nothing from the push. No `badge`: Android draws it as a
 /// one-colour shape, and the app's opaque icon would show there as a plain square.

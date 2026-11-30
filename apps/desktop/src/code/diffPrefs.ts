@@ -16,7 +16,7 @@ export interface DiffPrefs {
 
 export const DIFF_DEFAULTS: DiffPrefs = { layout: "unified", one: false };
 
-export const DIFF_PREFS_KEY = "manut.pane.diff";
+const DIFF_PREFS_KEY = "manut.pane.diff";
 
 function read(): string | null {
   try {
@@ -43,7 +43,7 @@ let cache: { text: string; value: DiffPrefs } | null = null;
 // the choices as of this run: where storage cannot keep them (none, or full) they still hold until the app closes
 let held: DiffPrefs = DIFF_DEFAULTS;
 
-export function diffPrefs(): DiffPrefs {
+function diffPrefs(): DiffPrefs {
   const text = read();
   if (text === null) return held;
   if (!cache || cache.text !== text) cache = { text, value: parseDiffPrefs(text) };

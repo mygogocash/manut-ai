@@ -27,7 +27,7 @@ import { dayTime } from "../app/time";
 import { t } from "../i18n";
 
 /** The product's name, as notify-rules writes it for a notification that hides its details. The same in every language. */
-export const APP_NAME = "Manut AI";
+const APP_NAME = "Manut AI";
 /** The canvas's quiet hours: 22:00 to 08:00 (Asia/Bangkok, notify-rules' own default zone). */
 export const DEFAULT_QUIET: QuietHours = DEFAULT_QUIET_HOURS;
 

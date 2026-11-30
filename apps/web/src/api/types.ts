@@ -278,20 +278,20 @@ export type AuditQuery = { before?: string; limit?: number };
 /// What Buddy's team knows about a shop (docs/pilot-api.md, "Memory"). The facts, where each came from and the owner's
 /// say over them are `@manut/shop-memory`'s own shapes, so the console, the practice-mode fake and the API cannot
 /// disagree about them.
-export type { Fact, FactSource, FactStatus } from "@manut/shop-memory";
+export type { Fact, FactSource } from "@manut/shop-memory";
 
 /// Every fact the team holds for the shop, waiting ones included and oldest first, and how many texts it was told to
 /// forget. The fingerprints of those are never sent.
 export type Memory = { tenant: string; facts: Fact[]; forgottenCount: number };
 
 /// The owner's own fact, confirmed at once. `text` is 1 to 280 characters.
-export type NewFact = { tenant: string; text: string };
+type NewFact = { tenant: string; text: string };
 
 /// A fact the owner has a say over: "It's true" or Forget.
-export type FactRef = { tenant: string; id: string };
+type FactRef = { tenant: string; id: string };
 
 /// The owner's correction: new words for a fact.
-export type FactCorrection = { tenant: string; id: string; text: string };
+type FactCorrection = { tenant: string; id: string; text: string };
 
 /// The one account an invite or a helper is bound to (docs/pilot-api.md, "Helpers"): a LINE account id, compared exactly,
 /// or an email, compared without case.
@@ -299,7 +299,7 @@ export type Identity = { kind: "line"; id: string } | { kind: "email"; address: 
 
 /// `expired` is an invite never used in its 7 days. The API reads it from the clock, so a pending invite turns expired
 /// by itself.
-export type InviteStatus = "pending" | "used" | "revoked" | "expired";
+type InviteStatus = "pending" | "used" | "revoked" | "expired";
 
 export type InviteView = {
   id: string;
@@ -329,7 +329,7 @@ export type AwayView = { helperId: string; name: string; until: string; inForce:
 
 /// A note a helper passed on to the owner with a request they may not decide. `kind` is the request's approval-core kind;
 /// a kind this console does not know yet is shown as it is, so it is kept a string.
-export type PassedOnItem = { requestId: string; kind: string; by: string; name: string; note: string; at: string };
+type PassedOnItem = { requestId: string; kind: string; by: string; name: string; note: string; at: string };
 
 /// The account linked as a shop's owner (docs/several-shops.md), as the people list shows it: the link's id, which the audit
 /// log and the owner's decisions name; when the operator linked it; and how many devices have it signed in, one owner session
@@ -350,11 +350,11 @@ export type People = {
 };
 
 /// `name` is 1 to 80 characters once trimmed.
-export type NewInvite = { tenant: string; name: string; identity: Identity };
-export type InviteRef = { tenant: string; inviteId: string };
-export type HelperRef = { tenant: string; helperId: string };
+type NewInvite = { tenant: string; name: string; identity: Identity };
+type InviteRef = { tenant: string; inviteId: string };
+type HelperRef = { tenant: string; helperId: string };
 /// `until` is any time the API can read, in the future.
-export type NewAway = { tenant: string; helperId: string; until: string };
+type NewAway = { tenant: string; helperId: string; until: string };
 
 /// The invite as it now stands, and the link for the operator to copy: the API never sends it.
 export type CreatedInvite = { invite: InviteView; inviteUrl: string };
@@ -365,7 +365,7 @@ export type HelperRemoval = { removed: string; sessionsEnded: number; invitesRev
 
 /// The code the owner's app shows (`XXXX-XXXX`), as the operator typed it, and the shop it links the owner's account to. The
 /// API reads any case, with or without the dash or spaces, and O, I and L as 0, 1 and 1.
-export type NewOwnerLink = { tenant: string; code: string };
+type NewOwnerLink = { tenant: string; code: string };
 
 /// What linking answered: the link, which the people list then shows. The account itself is never named.
 export type LinkedOwner = { tenant: string; ownerAccount: { id: string; linkedAt: string } };
@@ -379,7 +379,7 @@ export type UnlinkedOwner = { tenant: string; unlinked: string; sessionsEnded: n
 export type EmailCodeSent = { sent: true; expiresIn: number; resendIn: number };
 
 /// `POST /v1/auth/exchange` with `provider: "email"`. `deviceId` is 1 to 128 characters; the code is six digits.
-export type EmailExchange = { email: string; code: string; deviceId: string };
+type EmailExchange = { email: string; code: string; deviceId: string };
 
 /// A signed-in session of the lifted auth, the same as Sign in with Apple's: the access token is sent as
 /// `Authorization: Bearer <accessToken>` and lasts `expiresIn` seconds (3600). `tenant` is the identity's own,
@@ -387,7 +387,7 @@ export type EmailExchange = { email: string; code: string; deviceId: string };
 export type EmailSignIn = { accessToken: string; refreshToken: string; csrf: string; expiresIn: number; tenant: string };
 
 /// A helper session for one shop (docs/people.md, "The helper's session"): `mhs1.` and the shop, 30 days, no refresh.
-export type HelperSession = { accessToken: string; expiresAt: string };
+type HelperSession = { accessToken: string; expiresAt: string };
 
 /// What a signed-in accept of an invite may hear (docs/pilot-api.md, "A helper's own routes"). Only `joined` and
 /// `wrong_account` name the shop, and `wrong_account` says only which kind of account the invite is for, never its value.
@@ -406,13 +406,13 @@ export type JoinAnswer =
 
 /// The two credentials an accept needs: the person's signed-in session, and the invite token from the link. The token
 /// travels only in the body, as `{ token }`, never in a URL.
-export type InviteAcceptance = { accessToken: string; inviteToken: string };
+type InviteAcceptance = { accessToken: string; inviteToken: string };
 
 /// The owner's web app (docs/web-app.md; docs/pilot-api.md, "The web app's session"). Its session lives in cookies the
 /// API sets and the page cannot read, so nothing here carries or answers a credential.
 
 /// A sign-in with a code sent by email, exactly as `POST /v1/web/sign-in` takes it.
-export type WebSignIn = { email: string; code: string };
+type WebSignIn = { email: string; code: string };
 
 /// One shop the signed-in person is in, as `POST /v1/web/shops` names it: its owner, the person's role there, the id their
 /// decisions there name (the linked account's or the helper's), and whether a session for it is ready.
@@ -444,7 +444,7 @@ export type WebAnswer = { status: number; body: unknown };
 export type ModelCapOverride = { capSatang: number; setAt: string; setBy: string | null };
 
 /// Where a shop's cap comes from: an operator's override for that shop, or the default every shop without one gets.
-export type ModelCapSource = "override" | "default";
+type ModelCapSource = "override" | "default";
 
 /// One model call as the meter records it (docs/model-gateway.md, "The metering record"). `at` is when its budget was
 /// reserved. `millisatang` is the exact cost in thousandths of a satang, and `satang` is that rounded up, for reading.
@@ -474,7 +474,7 @@ export type ModelCounts = { ok: number; failed: number; unreadable: number; aban
 export type ModelCrossing = { percent: number; at: string; capSatang: number; spentSatang: number; spentMillisatang: number };
 
 /// One shop on the list of shops near or at their caps: the highest threshold its month has reached, and each crossing.
-export type ModelAlertShop = { tenant: string; percent: number; crossings: ModelCrossing[] };
+type ModelAlertShop = { tenant: string; percent: number; crossings: ModelCrossing[] };
 
 /// `GET /v1/admin/model/alerts`: this Bangkok month's shops at their caps, then those near them, the latest to cross first
 /// within each, across all shops, read from one record. `truncated` is true when the month had more than one read lists.
@@ -561,8 +561,8 @@ export type Outpost = {
 
 /// Who may use a sign-in from now on: one or more of `SIGN_IN_MEMBERS`, no repeat, in the order they are sent.
 export type NewSignInMembers = { tenant: string; signInId: string; members: string[] };
-export type SignInRef = { tenant: string; signInId: string };
-export type OutpostRef = { tenant: string; outpostId: string };
+type SignInRef = { tenant: string; signInId: string };
+type OutpostRef = { tenant: string; outpostId: string };
 
 /// What removing a sign-in answers. The password is deleted with it, and a grant issued for it is refused at its redeem.
 export type SignInRemoval = { removed: true; signInId: string };
@@ -684,7 +684,7 @@ export const MAX_ROUTINES = 50;
 
 /// What a job is: a reply to a customer's message, a post about a topic, yesterday's sales summary, or a month of the books
 /// appended to the owner's Google Sheet once the owner approves its rows.
-export type WorkerJobKind = "reply" | "post" | "daily_summary" | "books_sheet";
+type WorkerJobKind = "reply" | "post" | "daily_summary" | "books_sheet";
 
 /// How a worker's job stands. `failed` carries the code the job ended with, which this console puts in words and shows as it
 /// is when it does not know the code yet. `handed_over` is a job passed on to a member who has not taken it up; a job passed

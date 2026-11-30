@@ -1,0 +1,502 @@
+[
+  {
+    "protocol": 1,
+    "message": {
+      "type": "challenge",
+      "side": "daemon",
+      "nonce": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "daemon_pid": 1234
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "proof",
+      "side": "client",
+      "mac": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ]
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "hello",
+      "protocols": [
+        1
+      ],
+      "role": "app"
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "hello-ack",
+      "protocol": 1,
+      "app_version": "0.1.1",
+      "daemon_pid": 1234,
+      "handover": true,
+      "trustd_healthy": true
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "open",
+      "request": {
+        "id": "s12-0123456789abcdef",
+        "kind": "terminal",
+        "label": "shell",
+        "folder": "/fixture/project",
+        "size": {
+          "rows": 24,
+          "cols": 80
+        },
+        "keep": true,
+        "meta": {
+          "run_key": "fixture-run",
+          "codex_home": null
+        },
+        "launch": {
+          "argv": [
+            "/bin/sh",
+            "-l"
+          ],
+          "env": {
+            "TERM": "xterm-256color"
+          }
+        }
+      }
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "open-ok",
+      "session": {
+        "version": 1,
+        "id": "s12-0123456789abcdef",
+        "kind": "terminal",
+        "label": "shell",
+        "folder": "/fixture/project",
+        "size": {
+          "rows": 24,
+          "cols": 80
+        },
+        "process": {
+          "pid": 1234,
+          "started": 987654321
+        },
+        "started_at_ms": 1796000000000,
+        "attached": false,
+        "keep": true,
+        "meta": {
+          "run_key": "fixture-run",
+          "codex_home": null
+        },
+        "status": {
+          "state": "running"
+        }
+      }
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "input",
+      "id": "s12-0123456789abcdef"
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "resize",
+      "id": "s12-0123456789abcdef",
+      "size": {
+        "rows": 40,
+        "cols": 120
+      }
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "close",
+      "id": "s12-0123456789abcdef",
+      "signal": "hangup"
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "list"
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "list-reply",
+      "sessions": [
+        {
+          "version": 1,
+          "id": "s12-0123456789abcdef",
+          "kind": "terminal",
+          "label": "shell",
+          "folder": "/fixture/project",
+          "size": {
+            "rows": 24,
+            "cols": 80
+          },
+          "process": {
+            "pid": 1234,
+            "started": 987654321
+          },
+          "started_at_ms": 1796000000000,
+          "attached": false,
+          "keep": true,
+          "meta": {
+            "run_key": "fixture-run",
+            "codex_home": null
+          },
+          "status": {
+            "state": "running"
+          }
+        },
+        {
+          "version": 1,
+          "id": "panel-3-fedcba9876543210",
+          "kind": "lane",
+          "label": "codex",
+          "folder": "/fixture/project",
+          "size": {
+            "rows": 24,
+            "cols": 80
+          },
+          "process": {
+            "pid": 1234,
+            "started": 987654321
+          },
+          "started_at_ms": 1796000000000,
+          "attached": false,
+          "keep": true,
+          "meta": {
+            "run_key": "fixture-run",
+            "codex_home": null
+          },
+          "status": {
+            "state": "running"
+          }
+        },
+        {
+          "version": 1,
+          "id": "s13-1111111111111111",
+          "kind": "terminal",
+          "label": "shell",
+          "folder": "/fixture/project",
+          "size": {
+            "rows": 24,
+            "cols": 80
+          },
+          "process": {
+            "pid": 1234,
+            "started": 987654321
+          },
+          "started_at_ms": 1796000000000,
+          "attached": false,
+          "keep": true,
+          "meta": {
+            "run_key": "fixture-run",
+            "codex_home": null
+          },
+          "status": {
+            "state": "exited",
+            "code": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "attach",
+      "id": "s12-0123456789abcdef",
+      "replay": true
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "detach",
+      "id": "s12-0123456789abcdef"
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "output",
+      "id": "s12-0123456789abcdef",
+      "stream": "output"
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "replay_end",
+      "id": "s12-0123456789abcdef",
+      "dropped": 10,
+      "complete": false,
+      "modes": {
+        "version": 1,
+        "bytes": []
+      }
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "exit",
+      "id": "s12-0123456789abcdef",
+      "code": null
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "closed",
+      "id": "s12-0123456789abcdef"
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "error",
+      "code": "refused"
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "shutdown"
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "prepare_handover",
+      "token": [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4
+      ]
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "takeover",
+      "token": [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4
+      ]
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "manifest",
+      "chunk": {
+        "index": 0,
+        "parts": 3,
+        "manifest": {
+          "version": 1,
+          "sessions": [
+            {
+              "session": {
+                "version": 1,
+                "id": "s12-0123456789abcdef",
+                "kind": "terminal",
+                "label": "shell",
+                "folder": "/fixture/project",
+                "size": {
+                  "rows": 24,
+                  "cols": 80
+                },
+                "process": {
+                  "pid": 1234,
+                  "started": 987654321
+                },
+                "started_at_ms": 1796000000000,
+                "attached": false,
+                "keep": true,
+                "meta": {
+                  "run_key": "fixture-run",
+                  "codex_home": null
+                },
+                "status": {
+                  "state": "running"
+                }
+              },
+              "modes": {
+                "version": 1,
+                "bytes": []
+              },
+              "retained": {
+                "output_bytes": 4,
+                "stderr_bytes": 0,
+                "dropped": 10,
+                "complete": false
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "retained",
+      "id": "s12-0123456789abcdef",
+      "stream": "output",
+      "offset": 0
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "descriptors",
+      "entries": [
+        {
+          "id": "s12-0123456789abcdef",
+          "slot": "master"
+        },
+        {
+          "id": "panel-3-fedcba9876543210",
+          "slot": "stdin"
+        },
+        {
+          "id": "panel-3-fedcba9876543210",
+          "slot": "stdout"
+        },
+        {
+          "id": "panel-3-fedcba9876543210",
+          "slot": "stderr"
+        }
+      ]
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "adopted"
+    }
+  }
+]

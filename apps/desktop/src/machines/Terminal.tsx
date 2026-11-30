@@ -9,7 +9,7 @@ import { termTheme } from "../sessions/term/themes";
 import { NO_LINKS, TYPED_BACKLOG, refuseTerminalClipboard, typedSlices } from "./terminalIo";
 import { t } from "../i18n";
 
-export function TerminalScreen({ terminal }: { terminal: MachineTerminal }) {
+function TerminalScreen({ terminal }: { terminal: MachineTerminal }) {
   const node = useRef<HTMLDivElement>(null);
   const [closed, setClosed] = useState(terminal.closed);
   useEffect(() => {

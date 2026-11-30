@@ -19,7 +19,7 @@ import { REPORT_MAX } from "./helperReports";
 import { MAX_ROUNDS, type Ended, type FailureKind, type HelperReport, type Landing, type LandedFile, type Rounds } from "./rules";
 
 /** One helper of a saved round. No `ended`: it was still out when the app closed; `waited`: it was still waiting to start. */
-export interface SavedHelper {
+interface SavedHelper {
   readonly index: number;
   readonly title: string;
   readonly ended?: Ended;
@@ -32,7 +32,7 @@ export interface SavedHelper {
   readonly waited?: boolean;
 }
 
-export interface SavedRound {
+interface SavedRound {
   readonly id: string;
   readonly helpers: readonly SavedHelper[];
   readonly dropped: { readonly breaker: number; readonly person: number };

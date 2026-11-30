@@ -38,7 +38,7 @@ export interface ILinkSuffix {
   suffix: ILinkPartialRange;
 }
 
-export interface ILinkPartialRange {
+interface ILinkPartialRange {
   index: number;
   text: string;
 }
@@ -217,21 +217,6 @@ export function getLinkSuffix(link: string): ILinkSuffix | null {
   return toLinkSuffix(linkSuffixRegexEol.value.exec(link));
 }
 
-/**
- * Decode URL-encoded characters in a path.
- * Common encodings: %3A -> :, %20 -> space, %2F -> /
- */
-export function decodeUrlEncodedPath(path: string): string {
-  try {
-    if (path.includes("%")) {
-      return decodeURIComponent(path);
-    }
-    return path;
-  } catch {
-    // If decoding fails (malformed %), return original path
-    return path;
-  }
-}
 
 /**
  * Get the current operating system.
@@ -252,7 +237,7 @@ export function getCurrentOS(): OperatingSystem {
   return OperatingSystem.Linux;
 }
 
-export function toLinkSuffix(
+function toLinkSuffix(
   match: RegExpExecArray | null,
 ): ILinkSuffix | null {
   const groups = match?.groups;
@@ -465,7 +450,7 @@ const unixLocalLinkClause = `(?:(?:${RegexPathConstants.PathPrefix}|(?:${RegexPa
  * A regex clause that matches the start of an absolute path on Windows, such as: `C:`, `c:`,
  * `file:///c:` (uri) and `\\?\C:` (UNC path).
  */
-export const winDrivePrefix = "(?:\\\\\\\\\\?\\\\|file:\\/\\/\\/)?[a-zA-Z]:";
+const winDrivePrefix = "(?:\\\\\\\\\\?\\\\|file:\\/\\/\\/)?[a-zA-Z]:";
 
 /**
  * A regex that matches Windows paths, such as `\\?\c:\foo`, `c:\foo`, `~\foo`, `.\foo`, `..\foo`

@@ -1,15 +1,4 @@
-import {
-  decodeRecord,
-  encodeRecord,
-  encodeStanding,
-  InMemoryApprovalStore,
-  requestStanding,
-  type ApprovalKind,
-  type ApprovalOption,
-  type ApprovalRecord,
-  type DecideResult,
-  type Role,
-} from "@manut/approval-core";
+import { decodeRecord, encodeRecord, encodeStanding, InMemoryApprovalStore, requestStanding, type ApprovalKind, type ApprovalOption, type DecideResult, type Role } from "@manut/approval-core";
 import type { WebAnswer, WebApprovalsState, WebDecision, WebShop } from "./types";
 
 /// The owner's web app in practice mode (src/app; docs/web-app.md): the shops a practice sign-in is in, and each shop's
@@ -214,4 +203,3 @@ function order(entry: unknown): number {
 }
 
 /// The record a practice request holds now, for tests.
-export type PracticeRecord = ApprovalRecord;

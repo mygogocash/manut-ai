@@ -71,8 +71,8 @@ import type { Timers } from "./link";
 
 /** The original phone requests and 108c's Work requests. Later phases add handlers for the other table entries. */
 export const REQUESTS = ["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
-export type RequestName = (typeof REQUESTS)[number];
-export const MANAGE_REQUESTS = ["update", "report", "pair_code", "pair_allow", "set_level"] as const;
+type RequestName = (typeof REQUESTS)[number];
+const MANAGE_REQUESTS = ["update", "report", "pair_code", "pair_allow", "set_level"] as const;
 /** The fields each step of a move may carry, besides `t` and `id`. A name or step outside this table, and a field outside its step's
  *  set, refuses the request whole. The passkey's words are `[name, payload]` over the first fields of `open`, in this order. */
 const MOVE_FIELDS: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> = new Map([
@@ -102,7 +102,7 @@ export interface ChatSources {
 }
 
 /** What serving needs of the paired phones: each one's passkey, what it may do, and a place to note it was seen. */
-export interface PhoneRecords {
+interface PhoneRecords {
   has(id: string): boolean;
   passkey(id: string): StoredPasskey | undefined;
   /** The level its own record holds; undefined when there is no record this Mac can read, which is refused everything. */

@@ -37,7 +37,7 @@ export interface Bot {
 }
 
 /** Where a bot on another computer lives: the peer manut's shell links over `ssh`. */
-export interface BotHost {
+interface BotHost {
   kind: "ssh";
   peer: string;
   label: string;
@@ -45,7 +45,7 @@ export interface BotHost {
 }
 
 /** What a forwarded peer has, for the confirm card (`peers.probe`: its hello and bots.list only). */
-export interface PeerProbe {
+interface PeerProbe {
   version: string;
   hermes: { home: string; version: string };
   bots: { name: string; display_name: string; model: string; provider: string; status: BotStatus }[];
@@ -54,7 +54,7 @@ export interface PeerProbe {
 /** When a plugin change takes effect for the bot, from Hermes' own answer. live: its next conversation. reload: the
  *  bot's gateway did not reload; one press asks it again (`plugins.reload`). restart: only a restart of
  *  `restart_bot` (the host gateway, unless the bot runs its own) loads it. */
-export interface PluginLoad {
+interface PluginLoad {
   load?: "live" | "reload" | "restart";
   restart_bot?: string;
 }
@@ -122,7 +122,7 @@ export interface Msg {
 }
 
 /** The automation whose delivered result a Bot Chat answer replies to: its name and when it came in (unix s). */
-export interface WatchTag {
+interface WatchTag {
   name: string;
   ts: number;
 }
@@ -579,7 +579,7 @@ export interface MediaFile {
 
 export type AccountCli = "claude" | "codex" | "pi" | "omp" | "grok" | "gemini";
 /** login = nobody is signed in there (yet). */
-export type AccountState = "active" | "ready" | "limited" | "login";
+type AccountState = "active" | "ready" | "limited" | "login";
 
 export interface Account {
   /** "default" = the CLI's own home on this computer; otherwise the manut folder name. Never a token. */
@@ -612,7 +612,7 @@ export interface AccountGroup {
   also?: { name: string; accounts: number };
 }
 
-export type UsageState = "ok" | "near" | "limited" | "stale" | "connected";
+type UsageState = "ok" | "near" | "limited" | "stale" | "connected";
 
 export interface UsageWindow {
   /** "5 hours", "Weekly", "2d"… */
@@ -689,20 +689,10 @@ export type Op = keyof OpMap;
 export type OpParams<K extends Op> = OpMap[K]["params"];
 export type OpResult<K extends Op> = OpMap[K]["result"];
 
-export interface RequestFrame {
-  id: string;
-  op: string;
-  [param: string]: unknown;
-}
-
 export interface BridgeError {
   code: string;
   message: string;
 }
-
-export type ReplyFrame =
-  | { id: string; ok: true; result: unknown }
-  | { id: string; ok: false; error: BridgeError };
 
 // ---- events ---------------------------------------------------------------------------------
 
@@ -952,9 +942,6 @@ export interface PlanItem {
 
 export type EventName = BridgeEvent["event"];
 export type EventOf<K extends EventName> = Extract<BridgeEvent, { event: K }>;
-
-/** Platforms that are NOT "elsewhere": the bot's own front-ends. */
-export const LOCAL_SOURCES = ["tui", "cli", "local", "desktop", "acp", "api_server", "manut"] as const;
 
 export function isBridgeError(x: unknown): x is BridgeError {
   return typeof x === "object" && x !== null && typeof (x as BridgeError).code === "string";

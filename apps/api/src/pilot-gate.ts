@@ -60,7 +60,7 @@ export type GateShopInput = {
 
 /// "not_yet" until day 14 has an answer: before day 14 always, and on day 14 until a decision in its window arrives
 /// or the day ends.
-export type ActiveOnDay14 = "yes" | "no" | "not_yet";
+type ActiveOnDay14 = "yes" | "no" | "not_yet";
 
 export type GateShop = {
   tenant: string;
@@ -90,9 +90,9 @@ export type GateShop = {
 
 /// One of the gate's two shares. `percent` is rounded down, so a share never shows a line it has not reached, and is
 /// null while no shop is counted. `met` compares the exact counts, never the rounded percent.
-export type GateMeasure = { count: number; percent: number | null; thresholdPercent: number; met: boolean };
+type GateMeasure = { count: number; percent: number | null; thresholdPercent: number; met: boolean };
 
-export type GateStatus = "not_enough_data" | "on_track" | "below_line";
+type GateStatus = "not_enough_data" | "on_track" | "below_line";
 
 export type PilotGate = {
   asOf: string;

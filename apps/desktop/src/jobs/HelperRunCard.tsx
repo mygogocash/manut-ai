@@ -25,7 +25,7 @@ import { getHost } from "../sessions/host";
 import { endingOf, type Ending } from "./rules";
 
 /** A row's state as the card says it. */
-export type RowState = "waiting" | "starting" | "working" | "asking" | "idle" | "stopping" | "dropped" | Ending;
+type RowState = "waiting" | "starting" | "working" | "asking" | "idle" | "stopping" | "dropped" | Ending;
 
 /** One row of the card, from props alone. */
 export interface RunRow {

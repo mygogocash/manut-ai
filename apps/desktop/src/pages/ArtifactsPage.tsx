@@ -49,7 +49,7 @@ export type SkillPick =
   | { step: "refused"; lines: string[]; leftOut: string[] };
 
 /** What the bundle ask needs beside the ask: its record of files looked at, the file open, and the dot-files left out. */
-export interface SkillsReview {
+interface SkillsReview {
   review: Pick<FileReview, "opened" | "lookedAtAll" | "done"> | null;
   shown: string | null;
   leftOut: string[];

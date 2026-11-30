@@ -23,7 +23,7 @@ export interface GitView {
 }
 
 /** One path's two diffs, as git printed them (the shell masked every key in them first). */
-export interface SideText {
+interface SideText {
   path: string;
   theirs: string;
   ours: string;
@@ -40,7 +40,7 @@ export interface Moved {
 export const MAX_ASKED = 10;
 
 /** The lines of one side's diff drawn at most, per file: the rest is counted (`more`). */
-export const DIFF_LINES = 120;
+const DIFF_LINES = 120;
 
 /** The paths both lists hold, once each, in name order. A path matches whole and in its own letter case. */
 export function bothSides(ours: readonly string[], theirs: readonly string[]): string[] {

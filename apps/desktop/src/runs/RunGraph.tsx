@@ -26,11 +26,11 @@ export interface BotModel {
 
 /** The drawing's type, in the app's own font: a title in 13px medium, every other line in 12px, on 18px lines.
  *  runs.css sets the same two on `.bx-title` and `.bv`. */
-export const FONT = { title: "500 13px var(--font)", text: "400 12px var(--font)" };
+const FONT = { title: "500 13px var(--font)", text: "400 12px var(--font)" };
 /** The panel shows this many rows of a long frontier before "Show all". */
-export const PANEL_CAP_ROWS = 8;
+const PANEL_CAP_ROWS = 8;
 /** The Dependencies list shows this many rows (one per node that waits) before "Show all". */
-export const DEPS_CAP = 12;
+const DEPS_CAP = 12;
 const STAGGER = 60;
 const MAX_ENTRANCE = 900;
 const DRAG_PX = 4;
@@ -46,7 +46,7 @@ const FULL_STRETCH = 1.25;
 const widths = new Map<string, number>();
 let probe: HTMLSpanElement | null = null;
 /** A text's width in the drawing's font, measured where it is drawn (estimated without a DOM). */
-export const measureText: Measure = (text, font) => {
+const measureText: Measure = (text, font) => {
   if (typeof document === "undefined") return estimate(text, font);
   const key = `${font}\n${text}`;
   let w = widths.get(key);
@@ -95,7 +95,7 @@ const ICONS: Record<StatusIcon | "repair", ReactNode> = {
 };
 /** A node's status as a 12px line icon (a check, a dot, a ring…), in the state's colour. The word beside it says
  *  the same, so the icon itself is hidden from a screen reader unless it carries a label of its own. */
-export function StatusGlyph({ icon, label }: { icon: StatusIcon | "repair"; label?: string }) {
+function StatusGlyph({ icon, label }: { icon: StatusIcon | "repair"; label?: string }) {
   return (
     <svg className="bx-ic" data-icon={icon} viewBox="0 0 24 24" width={GEOMETRY.icon} height={GEOMETRY.icon} fill="none" stroke="currentColor" strokeWidth={icon === "repair" ? 2 : 2.6} strokeLinecap="round" strokeLinejoin="round" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       {ICONS[icon]}
@@ -125,7 +125,7 @@ export function NodeMark({ mark }: { mark: Mark | null }) {
 
 /** The PR a node opened, at the end of its status line: GitHub's state mark in GitHub's colour, then "#2746" in the
  *  muted text colour. A click opens the PR's page in the browser and never selects the node or starts a drag. */
-export function NodePrMark({ pr }: { pr: NodePr }) {
+function NodePrMark({ pr }: { pr: NodePr }) {
   const url = prLink(pr);
   const state = prState(pr);
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();

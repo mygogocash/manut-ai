@@ -10,8 +10,7 @@ import { effortTick } from "../../sound";
 
 /** The track's height, and so how far the first and last stops sit in from its ends (GoSpark's `trackHeight`). */
 export const TRACK_H = 34;
-/** The knob's size (GoSpark's `thumbSize`): larger than the track, so it reads as the thing to take hold of. */
-export const KNOB = 42;
+
 const INSET = TRACK_H / 2;
 
 /** A level's name as the card's title and the chip say it: GoSpark's `effortTitle`, the agent's own word with a

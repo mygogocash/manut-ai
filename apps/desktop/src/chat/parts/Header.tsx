@@ -3,11 +3,9 @@ import { useStore } from "../../state/store";
 import { slots } from "../../features";
 import { Avatar } from "../../ui";
 import { keyedProps, useKeyShown } from "../../app/keyHints";
-import { reasoningLabel } from "../model/levels";
+
 import { t } from "../../i18n";
 import { PanelButton } from "./PanelButton";
-
-export { reasoningLabel };
 
 /** Header: avatar + name (toggles Details), the places chip slot, and on the right the right panel's button. No model
  *  and no other company's mark here (item 85f, docs/design-audit.md finding 7): the model and its effort are in the

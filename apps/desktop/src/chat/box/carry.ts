@@ -34,7 +34,7 @@ export const QUOTE_MAX = 3_000;
 /** The most notes one message carries. */
 export const NOTES_MAX = 8;
 /** The longest a note's own words may be. */
-export const NOTE_MAX = 500;
+const NOTE_MAX = 500;
 /** The most chats' context one message carries. */
 export const THREADS_MAX = 3;
 

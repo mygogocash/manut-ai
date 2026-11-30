@@ -4,11 +4,11 @@
 import { maskSecrets } from "../lib/secrets";
 import { withoutEscapes } from "@manut/dev-url";
 
-export const PORT_CONFIG_MAX = 64 * 1024;
-export const PORT_LABEL_MAX = 120;
+const PORT_CONFIG_MAX = 64 * 1024;
+const PORT_LABEL_MAX = 120;
 export const portLabel = (label: string): string => maskSecrets(withoutEscapes(label).replace(/[\p{Cc}\p{Cf}]/gu, "")).trim().slice(0, PORT_LABEL_MAX);
 
-export interface StaticPortLabel {
+interface StaticPortLabel {
 	port: number;
 	label: string;
 }

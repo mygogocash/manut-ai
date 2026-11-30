@@ -381,7 +381,7 @@ export function OnboardingView({ flow, lang, team, onEvent, onLang, onEnd }: Onb
 }
 
 /** The members Your team introduces, from the runtime's listed team (practiceTeam finds them by name). */
-export function teamIntros(bots: readonly { name: string; display_name: string; description: string }[]): TeamIntro[] {
+function teamIntros(bots: readonly { name: string; display_name: string; description: string }[]): TeamIntro[] {
   return practiceTeam(bots).map(({ bot, role }) => ({ name: bot.name, displayName: bot.display_name, description: bot.description, role }));
 }
 

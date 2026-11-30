@@ -8,7 +8,7 @@ import { bundleWords, refusal } from "../runtime/http/artifacts";
 import { actsAloneSkills, bundleBytes, isScript, MAX_SKILLS, secretFiles, skillsPlanRefusal, type ReadSkill, type SkillsPlan } from "../runtime/skillBundle";
 import type { AgentConfig } from "../settings/mcp/agentConfig";
 
-export { dayText };
+
 
 /** Where the page stands, from what this Mac knows before it sends anything, then from what the runtime said:
  *  - `switched_off`: Settings › Artifacts › Allow publishing public artifact links is off, so nothing is read or sent;
@@ -91,7 +91,7 @@ export function ownSkills(configs: readonly AgentConfig[]): OwnSkill[] {
 }
 
 /** A bundle's title from its skills' names: the names, or "N skills" when they do not fit on one line. */
-export function bundleTitle(names: readonly string[]): string {
+function bundleTitle(names: readonly string[]): string {
   const joined = names.join(", ");
   return joined.length <= 120 ? joined : t("skl.titleMany", { n: names.length });
 }

@@ -173,7 +173,7 @@ function RepoAccountChip({ accounts, using, picked }: { accounts: ChosenAccount[
   );
 }
 
-export function openShellAt(folder: string | null) {
+function openShellAt(folder: string | null) {
   setTerminalCwd(folder);
   addTerminalTab();
 }

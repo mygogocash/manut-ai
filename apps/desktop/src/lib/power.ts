@@ -4,6 +4,7 @@
 // - "Keep the computer awake while agents work" (default on): while a TERMINALS agent printed in the last few seconds
 //   or a bot turn runs, the page says busy; the shell holds an idle-sleep assertion until a minute after it says idle.
 //   Only edges go to the shell (busy at once, idle after a quiet spell), never one call per output.
+import { readStorage as read, writeStorage as write } from "./storage";
 import { t } from "../i18n";
 import { createWakeWatch, WAKE_TICK_MS } from "./wake";
 import { inTauri } from "./tauri";
@@ -13,20 +14,6 @@ const CLOSE_KEY = "manut.window.close";
 const AWAKE_KEY = "manut.awake";
 const HIDDEN_NOTED_KEY = "manut.window.hiddenNoted";
 
-function read(key: string): string | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function write(key: string, v: string): void {
-  try {
-    localStorage.setItem(key, v);
-  } catch {
-    /* no storage */
-  }
-}
 
 
 /** The window's close hides manut to the tray (on unless the person chose Quit). */
@@ -39,7 +26,7 @@ export const awakeEnabled = (): boolean => machineEnabled() || awakePreference()
 const trayLabels = () => ({ open: t("tray.open"), quit: t("tray.quit"), machineLabel: t("tray.machine") });
 
 /** Tell the shell whether the close hides the window (and the tray's labels). The mock records it. */
-export async function sendWindowPrefs(): Promise<void> {
+async function sendWindowPrefs(): Promise<void> {
   const prefs = { hide: closeHides(), awake: awakePreference(), ...trayLabels() };
   if (!inTauri()) {
     (window as unknown as { __manutWindowPrefs?: typeof prefs[] }).__manutWindowPrefs ??= [];
@@ -58,7 +45,7 @@ export function setCloseHides(on: boolean): void {
 // ---- busy edges ------------------------------------------------------------------------------
 
 /** Idle is sent only after this long without work (a pause between two outputs is not an edge). */
-export const QUIET_MS = 5_000;
+const QUIET_MS = 5_000;
 
 /** Turns a busy/idle reading taken now and then into edges: busy at once, idle once it held for `quietMs`. Pure:
  *  the caller passes the clock. */
@@ -91,7 +78,7 @@ export function createEdges(send: (busy: boolean) => void, quietMs = QUIET_MS) {
 }
 
 /** An agent printed this recently: it is working. */
-export const WORK_MS = 5_000;
+const WORK_MS = 5_000;
 
 /** Whether anything works now: a TERMINALS agent (its own or one started in a Shell) printed within `workMs`, or
  *  reports progress, or a bot turn runs. */

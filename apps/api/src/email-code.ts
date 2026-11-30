@@ -135,7 +135,7 @@ export function codeSource(value: string | null | undefined): string | null {
 
 /// One code sent: when, and where it was asked from, as the source's tag for this address
 /// (approval-link.ts, `macCodeSource`), never the source itself.
-export type Send = { at: number; from: string };
+type Send = { at: number; from: string };
 
 /// The one record kept per address. Times are seconds since the epoch, as the auth object's sessions count them.
 export type CodeRecord = {

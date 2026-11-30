@@ -25,7 +25,7 @@ export interface CodeBackend {
   signInWithCode(email: string, code: string): Promise<CodeTry>;
 }
 
-export type EmailStep = "email" | "code" | "done";
+type EmailStep = "email" | "code" | "done";
 
 /** What the line under the boxes says: the last answer, as data, so the words are the screen's and the rules are tested
  *  without them. */

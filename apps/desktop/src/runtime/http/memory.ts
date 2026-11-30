@@ -32,11 +32,11 @@ import { RemovalRequests } from "./removal";
 import { isObj } from "../../lib/guards";
 
 /** The shop's facts: `GET` lists them. */
-export const MEMORY_PATH = "/v1/memory";
-export const REMEMBER_PATH = "/v1/memory/remember";
-export const CONFIRM_PATH = "/v1/memory/confirm";
-export const CORRECT_PATH = "/v1/memory/correct";
-export const FORGET_PATH = "/v1/memory/forget";
+const MEMORY_PATH = "/v1/memory";
+const REMEMBER_PATH = "/v1/memory/remember";
+const CONFIRM_PATH = "/v1/memory/confirm";
+const CORRECT_PATH = "/v1/memory/correct";
+const FORGET_PATH = "/v1/memory/forget";
 
 /** A time or a count from the API: a finite number, else null. */
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -102,7 +102,7 @@ const REFUSED: Record<string, () => string> = {
   full: () => t("memory.refuse.full", { max: MAX_FACTS }),
 };
 
-export const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("rt.change.refused")))());
+const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("rt.change.refused")))());
 
 /** A shop that is not one of the person's, or a read of one the API has no record of: not in this shop, whatever it was. */
 const shopGone = (): OpError => new OpError("not_found", t("rt.notFound"));

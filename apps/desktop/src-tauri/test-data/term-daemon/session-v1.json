@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "s12-0123456789abcdef",
+  "kind": "terminal",
+  "label": "shell",
+  "folder": "/fixture/project",
+  "size": {
+    "rows": 24,
+    "cols": 80
+  },
+  "process": {
+    "pid": 1234,
+    "started": 987654321
+  },
+  "started_at_ms": 1796000000000,
+  "attached": false,
+  "keep": true,
+  "meta": {
+    "run_key": "fixture-run",
+    "codex_home": null
+  },
+  "status": {
+    "state": "running"
+  }
+}

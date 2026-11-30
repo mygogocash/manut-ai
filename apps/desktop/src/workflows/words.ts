@@ -47,13 +47,13 @@ export const standingWords = (s: Exclude<Standing, "allowed">): string => t(`wf.
 export const refusedWords = (r: RunRefusal): string => (r === "off" || r === "running" || r === "unreadable" ? t(`wf.refused.${r}` as Key) : t(`wf.why.${r}` as Key));
 
 /** "Done", "Failed", "Skipped", ... */
-export const stateWords = (r: Pick<RunRec, "state">): string => t(`wf.state.${r.state}` as Key);
+const stateWords = (r: Pick<RunRec, "state">): string => t(`wf.state.${r.state}` as Key);
 
 /** Why a run ended as it did, or was skipped; empty for one that is done or still going. */
-export const whyWords = (r: Pick<RunRec, "why">): string => (r.why ? t(`wf.why.${r.why}` as Key) : "");
+const whyWords = (r: Pick<RunRec, "why">): string => (r.why ? t(`wf.why.${r.why}` as Key) : "");
 
 /** When a run started, or was due: the date and the 24-hour time, on this computer's clock. */
-export const atWords = (ms: number): string =>
+const atWords = (ms: number): string =>
   new Intl.DateTimeFormat(lang() === "en" ? "en-GB" : locale(), { timeZone: computerZone() ?? undefined, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
 
 /** One run of the history: "25 Nov, 02:00 · Done · step 3 of 3", "... · Skipped · The app was not open." */
