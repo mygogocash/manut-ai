@@ -9,7 +9,8 @@ import { machineUpdateHeld } from "../remote/updateGate";
 // (its state, its close, its notifier) is read through a function, so it is always the current one.
 import { createPortHintReader, portHints } from "../running/portHints";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
-import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, programEnded } from "./term/engine";
+import { afterOpen, bracketedPaste, CELLS_EVENT, gpuComing, isParked, live, onVisible, PARKING_EVENT, PICTURE_EVENT, programEnded } from "./term/engine";
+import { TermOwner } from "./termOwner";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
 import { onShellReturn } from "./shellReturn";
 import { enterName } from "../app/keyHints";
@@ -34,7 +35,7 @@ import { t as tr } from "../i18n";
 import type { SessionNote } from "../lib/notify";
 import { ranElsewhere, revealFolder as openFolderGroup, setFolderGone } from "./folders";
 import { errText } from "./sessionErrors";
-import { SAID_MAX, OUT_MARK_MS, RESIZE_SETTLE_MS, utf8, newConversationId, TERM_CONTINUES, CODEX_ID_FIRST_MS, CODEX_ID_EVERY_MS } from "./sessionPure";
+import { SAID_MAX, OUT_MARK_MS, utf8, newConversationId, TERM_CONTINUES, CODEX_ID_FIRST_MS, CODEX_ID_EVERY_MS } from "./sessionPure";
 import type { SessionsState, Term, TermIo } from "./sessionTypes";
 
 export type Xterm = [typeof import("@xterm/xterm"), typeof import("@xterm/addon-fit")];
@@ -78,6 +79,15 @@ export function createTerminals(d: TerminalsDeps) {
 
   /** The app theme in force, as the terminal views last reported it. */
   let look: "dark" | "light" = "dark";
+
+  /** The owner of each terminal's program: its output and credit, its replies and the person's input, its size (termOwner.ts).
+   *  Made when first asked for, so a record built by hand in a test has one too. */
+  const owners = new WeakMap<Term, TermOwner>();
+  const ownerOf = (t: Term): TermOwner => {
+    let o = owners.get(t);
+    if (!o) owners.set(t, (o = new TermOwner(t)));
+    return o;
+  };
 
   /** How many times session `id`'s terminal was started again (Restart): the view keys its terminal on it. */
   const termRuns = new Map<string, number>();
@@ -127,12 +137,13 @@ export function createTerminals(d: TerminalsDeps) {
   const startTerm = async (id: string, t: Term) => {
     const r = rec(id);
     if (!r) return;
+    const owner = ownerOf(t);
     // pi and OmO cannot ask before a tool runs, so no terminal of theirs reaches the host, whichever path mounted it (item
     // 170): the row ends with the reason, and the shell refuses them too where every start passes (`launch_with`)
     if (!asksFirst(r.agent)) {
       t.closed = true;
       const why = tr("ss.noAskPath", { agent: agentDef(r.agent).label });
-      feed(t.term, `\x1b[2m[${why}]\x1b[0m\r\n`);
+      void owner.print(`\x1b[2m[${why}]\x1b[0m\r\n`);
       patchRec(id, { status: "exited", exitCode: null, paused: undefined });
       return;
     }
@@ -182,7 +193,7 @@ export function createTerminals(d: TerminalsDeps) {
     if (!ofChat && histBack.delete(id)) {
       const back = await restoredText(host, id);
       if (t.run !== run) return;
-      if (back) feed(t.term, back);
+      if (back) void owner.print(back);
     }
     if (!ofChat && !histOf.has(id)) {
       const h = trackHistory(host, id, () => (terms.get(id) === t && !isParked(t.raw) ? t.term : null));
@@ -193,16 +204,16 @@ export function createTerminals(d: TerminalsDeps) {
     if (gone) {
       // ended as a CLI that could not continue it ends (termEnd), keeping its conversation for Restart
       t.closed = true;
-      feed(t.term, `\x1b[2m[${tr("ss.convGone", { agent: agentDef(r.agent).label })}]\x1b[0m\r\n`);
+      void owner.print(`\x1b[2m[${tr("ss.convGone", { agent: agentDef(r.agent).label })}]\x1b[0m\r\n`);
       patchRec(id, { status: "exited", exitCode: null, resumeFailed: true });
       tellEnd(id, "ended", { code: null });
       return;
     }
     const { cols, rows } = t.term;
     let marked = 0;
-    // this program's pty id once known, and what was drawn of its output before that
-    let pty: number | null = null;
-    let owed = 0;
+    // this program's side of the owner: what it prints is parsed by the terminal and then acknowledged once, to this program
+    // only (a replaced one is gone), and what is parsed before its pty id is known is owed until it is
+    const port = owner.forRun(run, io);
     // the TERMINALS card's second line: the last line on its screen with text, read a moment after output stops
     // flowing in (once per OUT_MARK_MS at most), from the terminal itself
     let lineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -234,24 +245,19 @@ export function createTerminals(d: TerminalsDeps) {
     const readPortHint = createPortHintReader(() => portHints.emit());
     const onData = (d: Uint8Array | string) => {
       if (t.run === run) readPortHint(d);
-      // every message is acknowledged once the terminal has taken it, in order: the shell reads the program
-      // no further ahead of the page than its credit allows (to this program only: a replaced one is gone)
-      const bytes = typeof d === "string" ? utf8.encode(d).length : d.byteLength;
       if (t.run === run) t.heard = true;
       if (again) {
         // only the end of a large message can be the end of the output
         const text = typeof d === "string" ? d.slice(-SAID_MAX) : sayText.decode(d.byteLength > SAID_MAX ? d.subarray(d.byteLength - SAID_MAX) : d, { stream: true });
         if (!drew && !t.keyedHeard) {
-          drawn += bytes;
+          drawn += typeof d === "string" ? utf8.encode(d).length : d.byteLength;
           drew = drawn > UI_BYTES || setsUpScreen(said.slice(-16) + text); // a sequence split between two messages
         }
         said = (said + text).slice(-SAID_MAX);
       }
-      feed(t.term, d, () => {
-        if (t.run !== run) return;
-        if (pty === null) owed += bytes;
-        else io.ack(pty, bytes);
-      });
+      // every message is acknowledged once the terminal has taken it, in order: the shell reads the program no further ahead of
+      // the page than its credit allows (the owner does it)
+      void port.output(d);
       histOf.get(id)?.touch();
       // the TERMINALS row's spinner and age: when output last flowed (throttled)
       const now = Date.now();
@@ -285,7 +291,7 @@ export function createTerminals(d: TerminalsDeps) {
         // an agent CLI the shell of this app started has ended, maybe killed in the middle of its screen: the input modes it
         // died with (mouse, keys encoded, bracketed paste, the alternate screen) go back before the terminal goes on, as its
         // login shell or as it is (term/engine-reclaim.ts). A Shell row's own end reclaims nothing.
-        programEnded(t.term, t.el, { agent: !shell });
+        programEnded(t.term, t.el, { agent: !shell, write: (escapes) => void owner.print(escapes) });
         const label = agentDef(r.agent).label;
         // the look missed a conversation Claude Code has (it refused the id as a new one): continue it, once
         if (again && sessionId && !t.keyedHeard && idInUse(said, sessionId)) {
@@ -298,7 +304,7 @@ export function createTerminals(d: TerminalsDeps) {
         const end = termEnd({ ofChat, shell, keyed: shell ? t.keyed : t.keyedHeard, code, resumed: again, drew, refused: again && !!r.agentSession && refusedResume(said, r.agentSession), ms: Date.now() - began });
         if (end === "shell") {
           // the CLI ended: the same terminal goes on as the person's login shell in that folder
-          feed(t.term, `\r\n\x1b[2m${code ? tr("ss.backToShellExit", { agent: label, code }) : tr("ss.backToShell", { agent: label })}\x1b[0m\r\n`);
+          void owner.print(`\r\n\x1b[2m${code ? tr("ss.backToShellExit", { agent: label, code }) : tr("ss.backToShell", { agent: label })}\x1b[0m\r\n`);
           patchRec(id, { agent: SHELL, open: undefined, account: undefined, agentSession: undefined, agentTitle: undefined, used: undefined, startedAs: undefined, fgAgent: null, status: "starting", exitCode: null, error: undefined });
           void startTerm(id, t);
           return;
@@ -312,8 +318,8 @@ export function createTerminals(d: TerminalsDeps) {
           patchRec(id, { status: "exited", exitCode: code, ...(again ? { resumeFailed: true } : {}) });
           tellEnd(id, "ended", { code });
         }
-        feed(t.term, `\r\n\x1b[2m[${code ? tr("ss.termEndedExit", { agent: label, code }) : tr("ss.termEnded", { agent: label })}]\x1b[0m\r\n`);
-        if (shell && !ofChat) feed(t.term, `${tr("ss.shellReturn", { key: enterName(isMacHere()) })}\r\n`);
+        void owner.print(`\r\n\x1b[2m[${code ? tr("ss.termEndedExit", { agent: label, code }) : tr("ss.termEnded", { agent: label })}]\x1b[0m\r\n`);
+        if (shell && !ofChat) void owner.print(`${tr("ss.shellReturn", { key: enterName(isMacHere()) })}\r\n`);
       };
       // a Shell row is the person's login shell (the bottom panel's `shell_start`: only a folder and a size go out)
       // this computer's name first, so the program's first OSC 7 already counts as local
@@ -325,7 +331,7 @@ export function createTerminals(d: TerminalsDeps) {
         hostId = got.id;
         if (got.missing && t.run === run) {
           // the shell it was made with is gone from this computer: the default one runs, and the row says so once
-          feed(t.term, `\x1b[33m${tr("term.shellMissing", { shell: got.missing })}\x1b[0m\r\n`);
+          void owner.print(`\x1b[33m${tr("term.shellMissing", { shell: got.missing })}\x1b[0m\r\n`);
           patchRec(id, { shell: undefined });
         }
         // the folder it was asked to start in is gone (the host starts it in home, `shell_cwd`): the row is listed
@@ -334,7 +340,7 @@ export function createTerminals(d: TerminalsDeps) {
         const at = ranElsewhere(r.cwd, got.cwd);
         if (t.run === run && rec(id)) {
           if (at) {
-            feed(t.term, `\x1b[33m${tr("term.folderGoneRan", { folder: r.cwd, at })}\x1b[0m\r\n`);
+            void owner.print(`\x1b[33m${tr("term.folderGoneRan", { folder: r.cwd, at })}\x1b[0m\r\n`);
             patchRec(id, { cwd: at });
           }
           if (r.cwd) setFolderGone(r.cwd, !!at);
@@ -351,7 +357,7 @@ export function createTerminals(d: TerminalsDeps) {
         return;
       }
       t.hostId = hostId;
-      pty = hostId;
+      port.known(hostId);
       // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`)
       fgOff.get(id)?.();
       fgOff.set(id, onSessionFg(hostId, (agent) => setSessionFg(id, agent)));
@@ -361,8 +367,7 @@ export function createTerminals(d: TerminalsDeps) {
         return;
       }
       if (sessionId) patchRec(id, { agentSession: sessionId });
-      if (owed) io.ack(hostId, owed);
-      owed = 0;
+      port.release();
       // the program started at this size; one that changed while it started is sent now
       t.told = { cols, rows };
       t.reflowed = false; // nothing was drawn by the program yet: no screen of its to redraw
@@ -387,7 +392,7 @@ export function createTerminals(d: TerminalsDeps) {
         patchRec(id, { status: "failed", error });
         tellEnd(id, "failed", { error });
       }
-      feed(t.term, `\x1b[31m${error}\x1b[0m\r\n`);
+      void owner.print(`\x1b[31m${error}\x1b[0m\r\n`);
     }
   };
 
@@ -401,30 +406,8 @@ export function createTerminals(d: TerminalsDeps) {
     if (r && !r.used && TERM_CONTINUES.includes(r.agent)) patchRec(id, { used: true });
   };
 
-  /** Tell the program its terminal's size, if it is not the one it was last told. */
-  const tellSize = (t: Term) => {
-    t.settle = null;
-    if (t.hostId === null || t.closed) return;
-    const { cols, rows } = t.term;
-    const same = t.told?.cols === cols && t.told.rows === rows;
-    const reflowed = t.reflowed;
-    t.reflowed = false;
-    if (same && !reflowed) return;
-    t.told = { cols, rows };
-    const hostId = t.hostId;
-    // Back at the size the program knows after xterm changed it and back (a show re-fits in the DOM renderer's cells,
-    // then in the GPU's): xterm reflowed and trimmed its screen, the program saw no change and would never redraw it,
-    // and a pty resize to the size it has sends no SIGWINCH. One size off and then the real one does, in that order.
-    if (same) {
-      void t.io
-        .resize(hostId, cols + 1, rows)
-        .catch(() => undefined)
-        .then(() => t.io.resize(hostId, cols, rows))
-        .catch(() => undefined);
-      return;
-    }
-    void t.io.resize(hostId, cols, rows).catch(() => undefined);
-  };
+  /** Tell the program its terminal's size, if it is not the one it was last told (the owner, which holds the size). */
+  const tellSize = (t: Term) => ownerOf(t).tellSize();
 
   const disposeTerm = (id: string) => {
     const t = terms.get(id);
@@ -438,8 +421,10 @@ export function createTerminals(d: TerminalsDeps) {
     statusOff.delete(id);
     fgOff.get(id)?.();
     fgOff.delete(id);
-    if (t.hostId !== null && !t.closed) void t.io.close(t.hostId).catch(() => undefined);
-    t.closed = true;
+    // the one place a program is closed: showing or hiding the terminal never does
+    const owner = ownerOf(t);
+    owner.stopProgram();
+    owner.dispose();
     if (t.settle !== null) clearTimeout(t.settle);
     const wasParked = isParked(t.raw);
     t.undo();
@@ -516,9 +501,11 @@ export function createTerminals(d: TerminalsDeps) {
       // a program's queries also go out through onData and are not input
       // (keys while nothing runs there, or while its row waits to be undone, reach no program and do not count)
       el.addEventListener(TERM_INPUT_EVENT, () => {
-        if (tt.hostId === null || tt.closed || tt.held) return;
+        if (!ownerOf(tt).accepts()) return;
         pressed(id, tt);
       });
+      // a picture placed in it: a copy of its screen elsewhere would drift, so its owner ends that display (termOwner.ts)
+      el.addEventListener(PICTURE_EVENT, () => ownerOf(tt).pictureAdded());
       // a parked terminal made again: the same options and handlers, at the size it had, where it was
       tt.remake = ({ cols, rows }) => {
         const s = readTermSettings();
@@ -533,20 +520,13 @@ export function createTerminals(d: TerminalsDeps) {
         return next.term;
       };
       const wire = (term: Terminal) => {
-        term.onData((d) => {
-          if (tt.hostId === null || tt.closed || tt.held) return;
-          void tt.io.write(tt.hostId, d).catch(() => undefined);
-        });
+        // what the terminal sends its program (the person's keys, paste and its own replies to queries) and its size
+        // changing go to the owner, which holds the gates and the one place the program is told a size
+        ownerOf(tt).watch(term);
         // the title the program sets (OSC 0/2): the TERMINALS card's second line until it prints a line
         term.onTitleChange((title) => {
           const v = title.replace(/\s+/g, " ").trim().slice(0, LAST_LINE_MAX) || undefined;
           if (rec(id)) termActs.patch(id, { oscTitle: v });
-        });
-        term.onResize(() => {
-          tt.reflowed = true;
-          // the size it ends on is sent, once (a drag gives one size per frame)
-          if (tt.settle !== null) clearTimeout(tt.settle);
-          tt.settle = setTimeout(() => tellSize(tt), RESIZE_SETTLE_MS);
         });
         // The program rang the terminal's bell, as agents do when they wait for the person. manut reads nothing the
         // program prints: the bell is the one thing a terminal tells it. The row says so and a notification goes
@@ -592,6 +572,8 @@ export function createTerminals(d: TerminalsDeps) {
     applyLook(tt.term, theme, settings);
     const refit = () => {
       if (!tt.el.isConnected || tt.el.clientWidth === 0) return;
+      // another display holds the terminal's size: the page does not fit it meanwhile
+      if (!ownerOf(tt).mayFit()) return;
       // shown again with the GPU renderer on its way: fitted in the standard renderer's cells now, it is fitted again
       // in the GPU's, and the screen is reflowed twice. The engine's CELLS_EVENT fits it once, when they are known.
       if (!fresh && gpuComing(tt.raw)) return;
@@ -664,9 +646,9 @@ export function createTerminals(d: TerminalsDeps) {
   /** Type text at session `id`'s terminal prompt, as if the person had (a dropped file's path). */
   const typeAt = async (id: string, text: string) => {
     const t = terms.get(id);
-    if (!t || t.hostId === null || t.closed || t.held) return;
+    if (!t || !ownerOf(t).accepts()) return;
     pressed(id, t);
-    await t.io.write(t.hostId, text);
+    await ownerOf(t).write(text);
     t.term.focus();
   };
 
@@ -677,12 +659,12 @@ export function createTerminals(d: TerminalsDeps) {
    *  cleaned before and here). Nothing else calls this. */
   const typeAllowed = async (id: string, prompt: string) => {
     const t = terms.get(id);
-    if (!t || t.hostId === null || t.closed || t.held) return false;
+    if (!t || !ownerOf(t).accepts()) return false;
     // eslint-disable-next-line no-control-regex
     const text = prompt.replace(/\r\n/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "");
     if (!text.trim()) return false;
     const bracketed = bracketedPaste(t.raw);
-    await t.io.write(t.hostId, bracketed ? `\x1b[200~${text}\x1b[201~\r` : `${text.replace(/\n/g, "\r")}\r`);
+    await ownerOf(t).write(bracketed ? `\x1b[200~${text}\x1b[201~\r` : `${text.replace(/\n/g, "\r")}\r`);
     return true;
   };
 
@@ -697,7 +679,7 @@ export function createTerminals(d: TerminalsDeps) {
       try {
         paths.push(shellQuote(await host.saveFile(id, f.name, await f.read()), windows));
       } catch (e) {
-        if (t) feed(t.term, `\r\n\x1b[31m${tr("att.failed", { name: f.name, error: errText(e) })}\x1b[0m\r\n`);
+        if (t) void ownerOf(t).print(`\r\n\x1b[31m${tr("att.failed", { name: f.name, error: errText(e) })}\x1b[0m\r\n`);
         return;
       }
     }

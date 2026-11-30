@@ -2,12 +2,15 @@ import { ImageAddon } from "@xterm/addon-image";
 import type { IBuffer, IBufferCell, Terminal } from "@xterm/xterm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImeInput } from "../sessions/term/engine-ime";
-import { attachImages, detachImages, drawsImages } from "../sessions/term/engine-image";
+import { attachImages, detachImages, drawsImages, holdsPicture } from "../sessions/term/engine-image";
 import { carriedOf, innerOf } from "../sessions/term/park";
 import { TRANSFER_LIMITS, TerminalTransfer, TransferPresentation, terminalInput, transferTerminal, type TransferFrame } from "./terminalTransfer";
 
 const cleanups: (() => void)[] = [];
-afterEach(() => { for (const dispose of cleanups.splice(0).reverse()) dispose(); });
+afterEach(() => {
+  for (const dispose of cleanups.splice(0).reverse()) dispose();
+  vi.unstubAllGlobals();
+});
 
 function setup() {
   const term = transferTerminal();
@@ -124,15 +127,47 @@ describe("unsupported states stay in main without replacing the canonical engine
     expect(term.buffer.active.getLine(0)!.translateToString(true)).toBe("😀");
   });
 
-  it("refuses an image-enabled engine, including empty stores, rather than losing its pixels", async () => {
-    const { term, owner, effects } = setup();
-    expect(attachImages(term, ImageAddon)).toBe(true);
-    expect(drawsImages(term)).toBe(true);
-    await owner.output("picture-capable terminal");
+  it("refuses an engine that holds a picture rather than losing its pixels, and accepts it again once the picture scrolled out", async () => {
+    vi.stubGlobal("window", globalThis); // the add-on reads window.ImageBitmap when it drops a picture
+    const { term, owner, view, effects } = setup();
+    let addon: ImageAddon | null = null;
+    class Probe extends ImageAddon {
+      constructor(o?: ConstructorParameters<typeof ImageAddon>[0]) {
+        super(o);
+        addon = this;
+      }
+    }
+    expect(attachImages(term, Probe)).toBe(true);
+    // A picture is handed to the add-on's own store as a size: decoding one needs a canvas. Its tiles, end marker and
+    // eviction from the scrollback are the real add-on's.
+    const store = (addon as unknown as { _storage: { addImage(img: { width: number; height: number }, o: object): number } })._storage;
+    await owner.output("before\r\n");
+    store.addImage({ width: 14, height: 28 }, { scrolling: true, layer: "top", zIndex: 0, cursorPos: "vt340" });
+    expect(holdsPicture(term)).toBe(true);
     expect(await owner.capture()).toEqual({ supported: false, reason: "images" });
     expect(owner.active).toBe("main");
     expect(drawsImages(term)).toBe(true);
     expect(effects.input).not.toHaveBeenCalled();
+    await owner.output("later\r\n".repeat(300));
+    expect(holdsPicture(term)).toBe(false);
+    expect((await owner.capture()).supported).toBe(true);
+    await drain(owner, view);
+    expect(screen(view.term)).toEqual(screen(term));
+  });
+
+  it("moves an engine with pictures on and none placed, as every default terminal is", async () => {
+    const { term, owner, view } = setup();
+    expect(attachImages(term, ImageAddon)).toBe(true);
+    expect(drawsImages(term)).toBe(true);
+    await owner.output("picture-capable terminal\x1b[?2004hready");
+    expect(holdsPicture(term)).toBe(false);
+    expect((await owner.capture()).supported).toBe(true);
+    await drain(owner, view);
+    expect(screen(view.term)).toEqual(screen(term));
+    expect(drawsImages(term)).toBe(true);
+    await owner.output("\r\nmore");
+    await drain(owner, view);
+    expect(screen(view.term)).toEqual(screen(term));
   });
 
   it("fails closed for an explicitly enabled Win32 input extension", async () => {
