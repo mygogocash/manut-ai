@@ -14,7 +14,7 @@ import { type MachineChat, machineChats } from "./view";
 /** The dot's tone for a chat's state: the lane marks' own (a turn running, an ask waiting, nothing). */
 const TONE: Record<MachineChat["state"], "run" | "warn" | ""> = { working: "run", needs_you: "warn", done: "" };
 
-export function machineWords(chat: Pick<MachineChat, "machine">): string {
+function machineWords(chat: Pick<MachineChat, "machine">): string {
   return chat.machine || t("machines.aMachine");
 }
 

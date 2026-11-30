@@ -20,7 +20,7 @@
 
 /** The socket's route, the route that mints its ticket, the one protocol the API answers, and the protocol entry that
  *  carries the ticket. */
-export const FEED_PATH = "/v1/feed";
+const FEED_PATH = "/v1/feed";
 export const FEED_TICKET_PATH = "/v1/feed/ticket";
 export const FEED_PROTOCOL = "manut-feed.v1";
 export const TICKET_PROTOCOL = "manut-ticket.";

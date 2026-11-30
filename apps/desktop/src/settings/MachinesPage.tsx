@@ -19,7 +19,7 @@ import { OperationFeedback } from "../machines/MachineChat";
 import { Row } from "./DevRow";
 
 /** Why the page shows no machines at all. */
-export type Availability = "ok" | "practice" | "window" | "reading" | "failed";
+type Availability = "ok" | "practice" | "window" | "reading" | "failed";
 
 /** The pairing card's state: the code form, a failed pairing, or the step a pairing is at. */
 export type PairingView =
@@ -59,7 +59,7 @@ const FAILED_WORDS: Record<PairFailure, Key> = {
 };
 
 /** The words of a machine's state line: where the connection stands, and why it is not there when it is not. */
-export function stateWords(m: Pick<MachineSummary, "state" | "down">): string {
+function stateWords(m: Pick<MachineSummary, "state" | "down">): string {
   switch (m.state) {
     case "live":
       return t("machines.state.live");
@@ -75,7 +75,7 @@ export function stateWords(m: Pick<MachineSummary, "state" | "down">): string {
 }
 
 /** What the machine is doing for the person: the chats working and the chats that need an answer. */
-export function countsWords(m: Pick<MachineSummary, "working" | "needsYou">): string {
+function countsWords(m: Pick<MachineSummary, "working" | "needsYou">): string {
   return [m.working > 0 ? t("machines.working", { n: m.working }) : "", m.needsYou > 0 ? t("machines.needs", { n: m.needsYou }) : ""].filter(Boolean).join(", ");
 }
 

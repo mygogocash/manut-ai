@@ -81,8 +81,8 @@ export interface LinkEvents {
 
 /** The relay's own messages and limits (docs/relay-protocol-v1.md; `apps/api/src/relay-object.ts`). */
 export const PING_MS = 50_000;
-export const RETRY_FIRST_MS = 1_000;
-export const RETRY_MAX_MS = 60_000;
+const RETRY_FIRST_MS = 1_000;
+const RETRY_MAX_MS = 60_000;
 /** How often a Mac whose relay is switched off, or out of today's budget, tries again. */
 export const OFF_RETRY_MS = 15 * 60_000;
 /** A Mac socket that is not through its hello within this is closed by the relay (`RelayObject.authTimeoutMs`); the

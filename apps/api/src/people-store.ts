@@ -58,11 +58,11 @@ const SYSTEM: AuditActor = { kind: "system" };
 
 /// The shop's owner in the rules' state, one id whatever they act through: the shop's own session, its owner's link, or
 /// an owner session of the account the operator linked (`ownerAccount` below; docs/people.md, "Who is deciding").
-export const OWNER_ID = "owner";
+const OWNER_ID = "owner";
 
 /// One helper session: whose it is, which of their sessions in the rules' state, when it runs out, and when it was
 /// ended by the helper's removal.
-export type HelperSession = { sessionId: string; helperId: string; expiresAt: number; endedAt?: number };
+type HelperSession = { sessionId: string; helperId: string; expiresAt: number; endedAt?: number };
 
 /// The account the shop's owner signs in with, linked by the operator (docs/several-shops.md): the link's id, which the
 /// audit log and the owner's decisions name; the verified provider subject the account signs in as (`apple:<sub>`, the
@@ -70,20 +70,20 @@ export type HelperSession = { sessionId: string; helperId: string; expiresAt: nu
 export type OwnerAccount = { id: string; subject: string; linkedAt: number };
 
 /// One owner shop session: the linked account it belongs to, when it runs out, and when unlinking ended it.
-export type OwnerSession = { sessionId: string; accountId: string; expiresAt: number; endedAt?: number };
+type OwnerSession = { sessionId: string; accountId: string; expiresAt: number; endedAt?: number };
 
 /// The linked account's own deletion of the shop, while it runs: the account, by its link's id, and the owner confirmation
 /// (pilot-store.ts) it decides.
-export type DeletionClaim = { accountId: string; confirmationId: string };
+type DeletionClaim = { accountId: string; confirmationId: string };
 
 /// One sign-in a helper made: the id of the session it opened, whose it is, and when, by the object's own clock.
-export type HelperSignIn = { sessionId: string; helperId: string; at: number };
+type HelperSignIn = { sessionId: string; helperId: string; at: number };
 
 /// How long a sign-in is listed: as long as a session lasts (`HELPER_SESSION_TTL_MS`, people.ts, which a test keeps equal),
 /// since what the owner is told is that a session was opened that could still be open.
-export const SIGN_IN_LISTED_MS = 30 * 24 * 3600 * 1000;
+const SIGN_IN_LISTED_MS = 30 * 24 * 3600 * 1000;
 /// The most sign-ins the record keeps, the newest ones, so a helper who signs in over and over cannot grow it.
-export const MAX_SIGN_INS = 50;
+const MAX_SIGN_INS = 50;
 /// The most owner sessions the linked account has open at once, one for each device, as a helper's are capped
 /// (`rules.MAX_HELPER_SESSIONS`): opening one more ends the oldest, so the owner's own sign-ins never grow the record either.
 export const MAX_OWNER_SESSIONS = rules.MAX_HELPER_SESSIONS;
@@ -310,7 +310,7 @@ function entry(actor: unknown, fallback: AuditActor, action: AuditAction, subjec
 }
 
 /// The longest name the owner may give a helper, in characters after outer spaces are trimmed.
-export const MAX_NAME = 80;
+const MAX_NAME = 80;
 
 /// A name as a person reads it: no outer spaces, 1 to 80 characters, and no control characters, so a name can never
 /// break a line in the console or a log.

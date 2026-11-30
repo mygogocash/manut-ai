@@ -94,7 +94,7 @@ export function issueOf(report: string, app: string): { title: string; body: str
 /** The address of the repository's new-issue page with the title and body filled in. `repo` is `owner/name`, read from the
  *  updater's own address (`repoOf`), never typed here. GitHub reads long text in the address, but a very long one is refused, so
  *  the body is cut to `BODY_MAX` characters with a line saying so. */
-export const BODY_MAX = 6000;
+const BODY_MAX = 6000;
 export function issueUrl(repo: string, issue: { title: string; body: string }): string {
   const body = issue.body.length > BODY_MAX ? `${issue.body.slice(0, BODY_MAX)}\n\n[cut: the rest of the report was copied, not sent]` : issue.body;
   return `https://github.com/${repo}/issues/new?title=${encodeURIComponent(issue.title)}&body=${encodeURIComponent(body)}`;

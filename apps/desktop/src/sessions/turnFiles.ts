@@ -12,7 +12,7 @@ export interface TurnTaken {
 
 /** One file a rewind would put back: `changed` goes back as it was, `back` was removed and comes back, `gone` was
  *  made since and goes. */
-export interface TurnChange {
+interface TurnChange {
   path: string;
   change: "changed" | "back" | "gone";
 }

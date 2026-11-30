@@ -27,7 +27,7 @@ const STATE_KEY = {
 } as const;
 
 /** The first words of a goal, cut at a word near `n` characters. */
-export function fewWords(goal: string, n = 60): string {
+function fewWords(goal: string, n = 60): string {
   const s = goal.replace(/\s+/g, " ").trim();
   if (s.length <= n) return s;
   const cut = s.slice(0, n);

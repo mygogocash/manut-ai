@@ -57,7 +57,7 @@ import { readRoutines } from "./routine-setup";
 import { memberOn } from "./routine-store";
 import { credStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 
-export const WORKER_MEMBERS = ["nam", "pim", "ton"] as const;
+const WORKER_MEMBERS = ["nam", "pim", "ton"] as const;
 export type WorkerMember = (typeof WORKER_MEMBERS)[number];
 
 /// What an operator asks a member to do. A reply names a customer's message the shop already holds, so the draft can
@@ -104,13 +104,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function isWorkerMember(value: unknown): value is WorkerMember {
+function isWorkerMember(value: unknown): value is WorkerMember {
   return typeof value === "string" && (WORKER_MEMBERS as readonly string[]).includes(value);
 }
 
 /// The job an operator asked for, or null for anything else: an unknown kind, a field the kind does not have, a
 /// blank or overlong topic, a missing message id.
-export function parseJob(value: unknown): WorkerJob | null {
+function parseJob(value: unknown): WorkerJob | null {
   if (!isRecord(value)) return null;
   const only = (...keys: string[]) => Object.keys(value).every((key) => keys.includes(key));
   switch (value.kind) {
@@ -531,7 +531,7 @@ async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: 
 /// sweep will give it (`deadline` or `silent`). `awaiting_owner` is a worker that asked and stopped for the owner.
 /// `handed_over` is a job passed on to a member who has not taken it up. A job that was passed on and taken up shows the
 /// member who took it up, and `passedFrom`, and its ending is theirs.
-export type WorkerJobEnding =
+type WorkerJobEnding =
   | { state: "running" }
   | { state: "done" }
   | { state: "failed"; reason: string }
@@ -554,7 +554,7 @@ export type WorkerJobEntry = {
   costSatang?: number;
 };
 
-export type WorkerJobsPage = { tenant: string; jobs: WorkerJobEntry[]; next: string | null };
+type WorkerJobsPage = { tenant: string; jobs: WorkerJobEntry[]; next: string | null };
 
 /// Jobs one page reads when the caller does not say, and the most it may ask for. Each job is one read of its task
 /// object, and one request may make only so many calls to other objects, so the bound stays well inside it.

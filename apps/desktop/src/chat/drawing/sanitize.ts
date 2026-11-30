@@ -35,7 +35,7 @@ interface Pass {
 /** The most a drawing may draw beyond the elements it writes out, each `<use>`, marker, pattern, mask, clip, filter and
  *  SVG picture drawn where it is named, along every chain of them. Past it the card says the drawing is too large to draw.
  *  The written elements themselves are bounded by the size cap; what multiplies them is bounded here. */
-export const DRAWN_MAX_EXTRA = 5_000;
+const DRAWN_MAX_EXTRA = 5_000;
 
 /** Something the count cannot read: the drawing is not shown. */
 class Unreadable extends Error {}

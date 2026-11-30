@@ -220,7 +220,7 @@ function ConfirmFor({ remote }: { remote: MacRemote }) {
   ) : null;
 }
 
-export function MoveProjectForm({ machines, folder, close, moves = localMoves() }: { machines: Machines | null; folder: string; close(): void; moves?: MachineMoves | null }) {
+function MoveProjectForm({ machines, folder, close, moves = localMoves() }: { machines: Machines | null; folder: string; close(): void; moves?: MachineMoves | null }) {
   const session = useRef(crypto.randomUUID());
   const [phase, setPhase] = useState<MovePhase>({ at: "reading" });
   const [picks, setPicks] = useState<string[] | null>(null);

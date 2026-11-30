@@ -15,19 +15,13 @@ async function withBridge<T>(fn: (b: RuntimeAdapter) => Promise<T>): Promise<T> 
   }
 }
 
-/** bots.list -> store. Returns the fresh list. */
-export async function refreshBots(store: Store): Promise<Bot[]> {
-  const { bots } = await withBridge((b) => b.request("bots.list", {}));
-  store.dispatch({ type: "bots", bots });
-  return bots;
-}
 
 /**
  * Attach a profile's gateway with one harmless read (`models.options`, which the bridge serves only after
  * attaching), then re-read bots.list. A profile that still cannot start replies `bot_offline`; the list is
  * re-read anyway so the row shows the bridge's view. Returns the bot as the bridge now reports it.
  */
-export async function connectProfile(store: Store, name: string): Promise<Bot | undefined> {
+async function connectProfile(store: Store, name: string): Promise<Bot | undefined> {
   return withBridge(async (b) => {
     let err: unknown = null;
     try {

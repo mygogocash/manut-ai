@@ -20,7 +20,7 @@ export function panelMax(windowW: number, sideW: number): number {
 }
 
 /** app.css: `@media (max-width: 1099px)` turns the panel into an overlay. */
-export const OVERLAY_BELOW = 1100;
+const OVERLAY_BELOW = 1100;
 const OVERLAY_GAP = 300;
 
 export function clampPanel(w: number, windowW: number, sideW: number): number {

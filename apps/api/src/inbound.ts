@@ -41,7 +41,7 @@ export type AttentionItem = {
 export const INBOUND_TIMESTAMP_TOLERANCE_MS = 60_000;
 
 /// Same ceiling as every other body the Worker accepts.
-export const MAX_INBOUND_BODY_BYTES = 256 * 1024;
+const MAX_INBOUND_BODY_BYTES = 256 * 1024;
 
 /// The event kinds that may become an item: issue changes only. An issue
 /// payload names its project, which is what the grant is checked against;

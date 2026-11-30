@@ -71,7 +71,7 @@ const W = 260;
 const height = (rows: number) => rows * 34 + 10;
 
 /** Where a menu of `rows` rows opens for a pointer or a button at (`x`, `y`): inside the window. */
-export function menuAt(x: number, y: number, rows = 5): { x: number; y: number } {
+function menuAt(x: number, y: number, rows = 5): { x: number; y: number } {
   return { x: Math.max(6, Math.min(x, window.innerWidth - W - 6)), y: Math.max(6, Math.min(y, window.innerHeight - height(rows) - 6)) };
 }
 

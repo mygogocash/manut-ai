@@ -40,7 +40,7 @@ import { useDesignPreview } from "./useDesignPreview";
 import { isLive, previewSecrets } from "./previewRun";
 import { openPreview, previewDisplayRun, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
 
-export type { PaneView } from "./paneState";
+
 const VIEWS: readonly PaneView[] = ["diff", "preview", "tests", "files"];
 
 export interface LanePaneProps {

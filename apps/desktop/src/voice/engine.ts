@@ -54,7 +54,7 @@ const mockOn = () => typeof window !== "undefined" && !!(window as unknown as Mo
 export const voiceOffered = (): boolean => (inTauri() && isMacPlatform()) || mockOn();
 
 /** How long the page waits for the end after `stop` before it calls the recognition over itself. */
-export const STOP_GRACE_MS = 4_000;
+const STOP_GRACE_MS = 4_000;
 
 interface HeardPayload {
   id: number;
@@ -68,7 +68,7 @@ interface EndedPayload {
 
 /** The shell's listening. Events are taken from before the start, so none is missed between the shell's answer and the
  *  page reading it, and each is matched to the recognition's id. */
-export function tauriEars(): Ears {
+function tauriEars(): Ears {
   return {
     async status(lang) {
       const { invoke } = await import("@tauri-apps/api/core");
@@ -128,7 +128,7 @@ export function tauriEars(): Ears {
 }
 
 /** Reading aloud with the web view's speechSynthesis: each answer as short utterances, one after another. */
-export function webMouth(): Mouth | null {
+function webMouth(): Mouth | null {
   const ss = typeof window !== "undefined" ? window.speechSynthesis : undefined;
   if (!ss || typeof SpeechSynthesisUtterance === "undefined") return null;
   let run = 0;
@@ -168,7 +168,7 @@ export function webMouth(): Mouth | null {
 }
 
 /** The browser stand-in's record and controls (e2e). */
-export interface VoiceMock {
+interface VoiceMock {
   calls: string[];
   spoken: string[];
   status: HearStatus | null;

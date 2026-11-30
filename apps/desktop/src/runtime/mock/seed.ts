@@ -18,7 +18,7 @@ export interface BotSeed {
   reasoning: string;
 }
 
-export const DEMO_PROVIDER = "demo";
+const DEMO_PROVIDER = "demo";
 
 export const BOT_SEED: readonly BotSeed[] = [
   // Buddy's model is whatever answers it, the person's own coding agent (host.ts reads it from buddy.ts), never a demo one

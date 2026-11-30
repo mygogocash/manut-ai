@@ -80,11 +80,11 @@ export const ACTIVITY_KINDS = ["msg", "money", "post", "code", "signin", "settin
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 /** `drafted`: a member wrote something for the owner to read in the app, and nothing left it. */
-export type ActivityStatus = "sent" | "checked" | "posted" | "used" | "changed" | "needs_you" | "drafted";
+type ActivityStatus = "sent" | "checked" | "posted" | "used" | "changed" | "needs_you" | "drafted";
 
 /** The words an event holds: a customer's message (private, hidden until the owner shows it and kept out of exports
  *  unless they choose it) or the shop's own post (public, so shown). */
-export interface ActivityText {
+interface ActivityText {
   body: string;
   private: boolean;
 }

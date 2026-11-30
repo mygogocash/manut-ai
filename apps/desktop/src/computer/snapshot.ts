@@ -41,7 +41,7 @@ export interface AppSnapshot {
 }
 
 /** Why nothing was read. */
-export type NothingWhy = "own" | "noFront" | "noWindow" | "locked" | "unread";
+type NothingWhy = "own" | "noFront" | "noWindow" | "locked" | "unread";
 
 /** What a press of the key took. */
 export type Taken =
@@ -269,7 +269,7 @@ export interface SnapShell {
 }
 
 /** The browser stand-in's state, the keys it treats as another app's, and each change asked of it (e2e). */
-export interface SnapMock {
+interface SnapMock {
   state: SnapState;
   taken: string[];
   sets: { on: boolean; keys: string; picture: boolean }[];

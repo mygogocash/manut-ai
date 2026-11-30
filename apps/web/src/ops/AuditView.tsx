@@ -23,7 +23,7 @@ import {
 /// read the page shows the ids and says nothing, because the log itself is what it is for.
 
 /// Entries each page asks for: the API's own default.
-export const AUDIT_PAGE_SIZE = 50;
+const AUDIT_PAGE_SIZE = 50;
 
 type Older = { tenant: string; entries: AuditEntry[]; next: string | null };
 

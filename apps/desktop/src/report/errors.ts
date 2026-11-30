@@ -20,7 +20,7 @@ const kept: KeptError[] = [];
 const listeners = changes();
 
 /** The first line of `text`, masked and cut. Nothing else of the message is kept. */
-export function oneLine(text: string): string {
+function oneLine(text: string): string {
   const first = text.split(/\r?\n/).find((l) => l.trim() !== "") ?? "";
   const clean = maskSecrets(first.trim());
   return clean.length > LINE_MAX ? `${clean.slice(0, LINE_MAX - 1)}…` : clean;

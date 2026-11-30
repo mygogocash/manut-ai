@@ -70,7 +70,7 @@ export function machineSummaries(machines: Machines | null): MachineSummary[] {
 
 const ORDER: Record<ChatState, number> = { needs_you: 0, working: 1, done: 2 };
 /** The newest finished chats a machine shows in a short list; one that asks or works is always shown. */
-export const DONE_SHOWN = 3;
+const DONE_SHOWN = 3;
 
 /** The chats of every machine that is connected, those that ask first, then those that work, then the newest finished ones
  *  (at most `DONE_SHOWN` a machine), each marked with its machine. A machine that is not connected shows none: what was

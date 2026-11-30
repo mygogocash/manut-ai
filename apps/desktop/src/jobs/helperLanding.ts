@@ -325,5 +325,3 @@ export function createHelperLandings(d: LandingDeps) {
     stop: stopTicking,
   };
 }
-
-export type HelperLandings = ReturnType<typeof createHelperLandings>;

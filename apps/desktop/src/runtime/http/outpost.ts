@@ -23,7 +23,7 @@ import type { ApiSession } from "./session";
  *  - `running`, or `stopped` by the owner;
  *  - `refused`: the API no longer takes its credential (an operator removed it, or gave it a new one);
  *  - `idle`: registered, but not running, because nobody who owns the shop is here. */
-export type OutpostState = "unavailable" | "unregistered" | "elsewhere" | "running" | "stopped" | "refused" | "idle";
+type OutpostState = "unavailable" | "unregistered" | "elsewhere" | "running" | "stopped" | "refused" | "idle";
 
 export interface OutpostView {
   state: OutpostState;

@@ -546,7 +546,7 @@ async function answerOf(sent: Promise<Response>): Promise<WebAnswer> {
 
 /// The shops of a `POST /v1/web/shops` answer, read field by field: an entry this build cannot read (a role it does not
 /// know above all) is left out, since nothing here could act for it, and nothing else an entry held is kept.
-export function webShopsOf(body: unknown): WebShop[] {
+function webShopsOf(body: unknown): WebShop[] {
   const entries = isRecord(body) && Array.isArray(body.shops) ? body.shops : [];
   const seen = new Set<string>();
   const shops: WebShop[] = [];

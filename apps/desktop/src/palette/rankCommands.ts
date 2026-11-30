@@ -14,7 +14,7 @@ const ALL_TOKENS = 40;
 
 type Searchable = Pick<Command, "title" | "keywords">;
 
-export interface SearchableText {
+interface SearchableText {
   title: string;
   keywords?: string[];
 }
@@ -36,7 +36,7 @@ function hasWordPrefix(wordList: string[], prefix: string): boolean {
  * tokens at word starts), never character subsequences: "po" must not hit
  * "Toggle theme" via "ap-p-earance col-o-r". Ties keep provider order.
  */
-export function scoreText(entry: SearchableText, rawQuery: string): number {
+function scoreText(entry: SearchableText, rawQuery: string): number {
   const query = normalize(rawQuery);
   if (!query) return 1;
 

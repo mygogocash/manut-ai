@@ -36,7 +36,7 @@ import { markFor } from "../ui/ModelIcon";
 import { modelName } from "./format";
 
 export const BOX_MIN = 120; // a box is never narrower: three to a row in the 460px panel
-export const BOX_COMFORT = 176; // when a frontier wraps anyway, its boxes aim for this width
+const BOX_COMFORT = 176; // when a frontier wraps anyway, its boxes aim for this width
 export const BOX_MAX = 248; // and a box is never wider: a longer title takes its second line
 export const BOX_OPEN = 140; // boxes are not narrowed under this to open the spaces between them for passing lines
 /** The least a duration counts when a box is measured, so a ticking clock never resizes the boxes. */
@@ -85,7 +85,7 @@ export const GEOMETRY = {
 };
 const G = GEOMETRY;
 
-export type Tone = "done" | "running" | "out" | "failed" | "repaired" | "retry" | "waiting" | "off";
+type Tone = "done" | "running" | "out" | "failed" | "repaired" | "retry" | "waiting" | "off";
 
 // ---- text ----
 
@@ -238,7 +238,7 @@ export function statusOf(n: RunNode, run: Pick<AgentRun, "kind" | "nodes">): Sta
 }
 export const durationOf = (n: RunNode, nowS: number) => (n.started === undefined ? "" : lengthOf(n.started, n.ended, nowS));
 /** "1.2k": a token count in at most four characters and a unit. */
-export function compactCount(value: number): string {
+function compactCount(value: number): string {
   for (const [size, suffix] of [
     [1e12, "T"],
     [1e9, "B"],
@@ -389,7 +389,7 @@ export function boxText(
 
 // ---- frontiers ----
 
-export interface EdgeRec {
+interface EdgeRec {
   from: string;
   to: string;
   /** "dep": a dependency; "repair": from a failed node to the node added to repair it. */
@@ -616,7 +616,7 @@ export interface Rect {
   w: number;
   h: number;
 }
-export interface BoxAt extends Rect {
+interface BoxAt extends Rect {
   id: string;
   frontier: number;
   /** The row it is drawn on: a frontier is one row, or several when it wraps. */
@@ -625,7 +625,7 @@ export interface BoxAt extends Rect {
   index: number;
 }
 /** The edges out of the parents that lead to exactly these children, drawn as one tree of lines. */
-export interface Net {
+interface Net {
   key: string;
   parents: string[];
   children: string[];

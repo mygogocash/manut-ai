@@ -32,7 +32,7 @@ const OPERATION_PROVIDERS: Readonly<Record<string, string>> = {
 /// A provider fault the broker classifies: permanent failures settle the
 /// action as failed, ambiguous ones as unknown. Unknown never retries
 /// blindly: the next dispatch finds it and refuses, so a human decides.
-export class ProviderFault extends Error {
+class ProviderFault extends Error {
   readonly permanent: boolean;
 
   constructor(message: string, permanent: boolean) {
@@ -41,7 +41,7 @@ export class ProviderFault extends Error {
   }
 }
 
-export type LinearIssueReceipt = {
+type LinearIssueReceipt = {
   id: string;
   identifier: string;
   title: string;
@@ -53,7 +53,7 @@ export type LinearIssueReceipt = {
 /// in an approved test project. Title and description come from the approved
 /// proposal alone; the project is the proposal's target, already checked
 /// against its declared scope at propose time.
-export async function createLinearIssue(
+async function createLinearIssue(
   fetchImpl: FetchImpl,
   token: string,
   input: { projectId: string; title: string; description?: string | undefined },

@@ -8,7 +8,7 @@ import { getHost } from "../sessions/host";
 import type { LaneRemote, ReadsLaneRemote } from "./laneRemote";
 
 /** How often a lane's remote is read again while the page stays open. */
-export const SYNC_POLL_MS = 60_000;
+const SYNC_POLL_MS = 60_000;
 
 /** The lane `worktree`'s counts against its remote, or null before the first read and on a host that cannot read a folder. */
 export function useLaneRemote(worktree: string | null, mark: string, host: Partial<ReadsLaneRemote> = getHost()): LaneRemote | null {

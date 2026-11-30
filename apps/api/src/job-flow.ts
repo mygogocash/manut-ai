@@ -102,25 +102,25 @@ export type PortAnswer<T> = { ok: true; value: T } | { ok: false; error: string;
 
 /// An external write a worker wants to make: what, where, and with what. Which connection carries it, under which
 /// grant revision, and until when the owner may answer are the control plane's to set.
-export type ProposedAction = { operationType: string; targetResourceId: string; payload: Record<string, unknown> };
+type ProposedAction = { operationType: string; targetResourceId: string; payload: Record<string, unknown> };
 
-export type AskAnswer = { requestId: string; kind: ApprovalKind; revision: number; expiresAt: string };
+type AskAnswer = { requestId: string; kind: ApprovalKind; revision: number; expiresAt: string };
 
 /// What asking to submit through a browser came to (browser-writes.ts): a request raised for the owner, naming the exact
 /// write; or, while the site is in practice mode, a draft of the write and no request.
-export type SubmitAsked =
+type SubmitAsked =
   | ({ outcome: "asked" } & AskAnswer)
   | { outcome: "draft_only"; kind: ApprovalKind; draft: DraftJSON };
 
 /// What asking to append a month of the books to the owner's Google Sheet came to (books-sheet.ts): a request raised for
 /// the owner, naming the sheet, the month and the exact rows; or, while the Google connection is in practice mode, a
 /// draft of the append and no request.
-export type BooksAsked =
+type BooksAsked =
   | ({ outcome: "asked" } & AskAnswer)
   | { outcome: "draft_only"; kind: ApprovalKind; draft: DraftJSON };
 
 /// A write that is another member's job is refused naming whose it is, so the worker can pass it on.
-export type NotMyJob = { ok: false; error: "not_my_job"; member: string };
+type NotMyJob = { ok: false; error: "not_my_job"; member: string };
 
 /// What a worker wrote for the owner to read, as it hands it to `draft`. The task object keeps it with the attempt
 /// that wrote it and the time (task-object.ts, `DraftJSON`).
@@ -128,7 +128,7 @@ export type NewDraft = Omit<DraftJSON, "attemptId" | "at">;
 
 /// How a request a worker asked stands: approval-core's standing, which way it was decided once it was, and where
 /// the action stands with the broker.
-export type RequestOutcome = {
+type RequestOutcome = {
   standing: Standing["state"];
   reason: string;
   approved?: boolean;

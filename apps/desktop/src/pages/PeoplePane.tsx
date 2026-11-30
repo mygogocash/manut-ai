@@ -571,7 +571,7 @@ const COPIED_MS = 1400;
 /** The page's state and handlers, read when the page is shown and again when the switcher shows another shop. `shop` is the shop the
  *  switcher shows (null while the person is in none) and `row` its entry in their list. Null on a runtime that is not this
  *  computer's own or the API (the loopback bridge of the Playwright suite): a helper's name or LINE ID is never sent there. */
-export function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
+function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
   const offered = peopleOffered();
   const client = useRef<RuntimeAdapter | null>(null);
   const viewing = useRef<string | null>(shop);

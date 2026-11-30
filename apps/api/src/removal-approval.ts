@@ -2,7 +2,7 @@
 /// Each kind keeps its existing storage namespace and displayed detail while sharing approval-core's transitions.
 import { decideTransition, openTransition, type ApprovalRecord } from "@manut/approval-core";
 
-export const REMOVAL_TTL_MS = 10 * 60 * 1000;
+const REMOVAL_TTL_MS = 10 * 60 * 1000;
 type RemovalDetails = {
   chat: { action: "chat.thread.remove"; threadId: string; title: string };
   artifact: { action: "artifact.remove"; artifactId: string; title: string };

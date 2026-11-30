@@ -53,10 +53,10 @@ export const VSCODE_MAP: readonly { token: ThemeToken; keys: readonly string[] }
   { token: "--aui-primary", keys: ["button.background"] },
   { token: "--aui-on-primary", keys: ["button.foreground"] },
 ];
-export const VSCODE_BACKGROUND = ["editor.background", "sideBar.background", "panel.background"] as const;
+const VSCODE_BACKGROUND = ["editor.background", "sideBar.background", "panel.background"] as const;
 
 /** The terminal's slots and the keys VS Code keeps them under. */
-export const VSCODE_TERM_MAP: readonly { slot: keyof TermColors; keys: readonly string[] }[] = [
+const VSCODE_TERM_MAP: readonly { slot: keyof TermColors; keys: readonly string[] }[] = [
   { slot: "foreground", keys: ["terminal.foreground"] },
   { slot: "cursor", keys: ["terminalCursor.foreground"] },
   { slot: "cursorAccent", keys: ["terminalCursor.background"] },

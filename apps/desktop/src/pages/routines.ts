@@ -80,11 +80,11 @@ export function nameLine(row: Pick<RoutineRow, "name" | "asksFirst">): string {
 /** The kinds of work the form offers. Payment work is parked, and nothing is deleted on a schedule, so a routine that pays or
  *  deletes is not offered, though the package would make one (asking first). */
 export const FORM_ACTIONS = ["brief", "draft", "reply", "send"] as const;
-export type FormAction = (typeof FORM_ACTIONS)[number];
+type FormAction = (typeof FORM_ACTIONS)[number];
 
 /** The five times the canvas names. */
 export const FORM_WHENS = ["daily", "weekly", "monthly", "window", "stock"] as const;
-export type FormWhen = (typeof FORM_WHENS)[number];
+type FormWhen = (typeof FORM_WHENS)[number];
 
 /** What the owner has chosen and typed, as the fields hold it: text, until the package says it makes a routine. Every kind of
  *  time keeps its own fields, so switching back and forth does not lose what was entered. */

@@ -53,7 +53,7 @@ interface Said {
 }
 
 /** The words for a request that could not be read. */
-export function refusalWords(r: HelperRefusal): string {
+function refusalWords(r: HelperRefusal): string {
   switch (r.why) {
     case "key":
       return tr("helpers.why.key", { key: r.key });
@@ -235,5 +235,3 @@ export function createLeadLanes(deps: LeadDeps) {
     },
   };
 }
-
-export type LeadLanes = ReturnType<typeof createLeadLanes>;

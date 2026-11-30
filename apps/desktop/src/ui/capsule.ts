@@ -18,8 +18,8 @@ export const CAPSULE_STATES: readonly CapsuleState[] = ["thinking", "reading", "
 
 /** The grid is 3 rows by 5 columns of round dots. A dot is numbered 1 to 15 along the rows (1 is top left, 5 top right, 15 bottom right),
  *  as the stylesheet's `:nth-child` counts them. */
-export const CAPSULE_COLS = 5;
-export const CAPSULE_ROWS = 3;
+const CAPSULE_COLS = 5;
+const CAPSULE_ROWS = 3;
 export const CAPSULE_DOT_COUNT = CAPSULE_COLS * CAPSULE_ROWS;
 
 /** How many steps a loop is cut into: each lit dot starts a twelfth of the Pulse's 1.6 s after the one before it, so a light travels

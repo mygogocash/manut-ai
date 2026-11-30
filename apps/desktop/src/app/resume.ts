@@ -96,7 +96,7 @@ export interface SavedSession {
   helperRounds?: SavedRounds;
 }
 
-export interface SavedLane {
+interface SavedLane {
   name: string;
   base: string;
   /** Where its agent works, and the worktree that holds it: both, or neither (a lane made before lanes had folders). */

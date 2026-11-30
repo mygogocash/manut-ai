@@ -109,7 +109,7 @@ export interface Keyring {
  *  kept for the pairing door, so pairing never fails on the relay's limit. */
 export const MAX_PHONES = 7;
 /** The longest phone name kept, in characters. */
-export const MAX_NAME = 64;
+const MAX_NAME = 64;
 
 const B64_43 = /^[A-Za-z0-9_-]{43}$/;
 const HEX_64 = /^[0-9a-f]{64}$/;

@@ -1,8 +1,8 @@
 import type { LaneRow } from "./Lanes";
 import { bucketLanes } from "./switcherCycle";
 
-export const BOARD_COLUMNS = ["needs", "unseen", "working", "checked", "review", "merged", "removed"] as const;
-export type BoardColumn = typeof BOARD_COLUMNS[number];
+const BOARD_COLUMNS = ["needs", "unseen", "working", "checked", "review", "merged", "removed"] as const;
+type BoardColumn = typeof BOARD_COLUMNS[number];
 export interface BoardGroup { column: BoardColumn; rows: LaneRow[] }
 
 /** The switcher's priority and recency stay authoritative; only its resting lanes split by request state. */

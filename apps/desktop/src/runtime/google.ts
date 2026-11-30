@@ -87,7 +87,7 @@ export function bangkokMonth(ms: number): string {
 }
 
 /** The month `n` months before `month`. */
-export function monthsBefore(month: string, n: number): string {
+function monthsBefore(month: string, n: number): string {
   const [year, number] = month.split("-").map(Number) as [number, number];
   const at = year * 12 + (number - 1) - n;
   return `${Math.floor(at / 12)}-${String((at % 12) + 1).padStart(2, "0")}`;

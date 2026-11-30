@@ -18,7 +18,7 @@ import { dayText } from "./memory";
 export { monthLabel, rowsText };
 
 /** The latest send of `month` to the sheet; the list is newest first. */
-export const sentOf = (sheet: BooksSheet | null, month: string): SentMonth | null => sheet?.sent.find((s) => s.month === month) ?? null;
+const sentOf = (sheet: BooksSheet | null, month: string): SentMonth | null => sheet?.sent.find((s) => s.month === month) ?? null;
 
 // ---- how the row is said ------------------------------------------------------------------------------------------------
 
@@ -95,7 +95,7 @@ export function againText(o: MonthOption, nowMs: number): string {
 // ---- the questions ------------------------------------------------------------------------------------------------------
 
 /** The one question open in the row. Nothing is changed until the owner answers it. */
-export type GoogleAsk =
+type GoogleAsk =
   /** the month picker, with the month chosen */
   | { kind: "send"; month: string }
   /** the chosen month was sent before: asking again adds its rows again, so the owner is asked first */

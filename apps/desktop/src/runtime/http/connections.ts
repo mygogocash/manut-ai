@@ -66,7 +66,7 @@ const member = (v: unknown): v is string => text(v, 128);
 /** One sign-in of the API's list (`SignIn` in docs/pilot-api.md), or null when this build cannot read it whole. The account's
  *  name and the sites' addresses come along, for Remove's question and Change's fields: the API answers them to the owner,
  *  and the tab keeps them in its own state only. */
-export function decodeSignIn(v: unknown): VaultSignIn | null {
+function decodeSignIn(v: unknown): VaultSignIn | null {
   if (!isObj(v) || !text(v.id, 256) || typeof v.site !== "string" || !Array.isArray(v.members) || !v.members.every(member)) return null;
   if (v.state !== "working" && v.state !== "broken") return null;
   if (!text(v.username, MAX_USERNAME) || !Array.isArray(v.origins) || v.origins.length === 0 || !v.origins.every(isOrigin)) return null;
@@ -93,7 +93,7 @@ export function decodeSignIn(v: unknown): VaultSignIn | null {
 }
 
 /** One outpost of the API's list (`Outpost` in docs/pilot-api.md), or null when this build cannot read it whole. */
-export function decodeOutpost(v: unknown): ShopOutpost | null {
+function decodeOutpost(v: unknown): ShopOutpost | null {
   if (!isObj(v) || !text(v.id, 256) || typeof v.name !== "string" || (v.kind !== "this_mac" && v.kind !== "cloud")) return null;
   const lastSeenAt = seconds(v.lastHeartbeatAt);
   const createdAt = seconds(v.createdAt);
@@ -127,7 +127,7 @@ const REFUSED: Record<string, () => string> = {
   no_shop: () => t("conn.err.noShop"),
 };
 
-export const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("conn.err.failed")))());
+const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("conn.err.failed")))());
 
 /** What the Connections ops need of the host: which shop the switcher shows, the owner's session for a shop, and the host's
  *  word on a shop the person's place in ended. host.ts gives these. */

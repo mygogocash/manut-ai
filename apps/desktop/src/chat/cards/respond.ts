@@ -60,7 +60,7 @@ export async function respond(store: { getState(): Pick<AppState, "chats" | "las
 // ---- one settlement at a time ---------------------------------------------------------------
 
 /** Why a settlement was turned away with nothing sent, or refused by the runtime with the ask still waiting. */
-export type Refused =
+type Refused =
   /** this app cannot answer the ask (a kind or a state it does not know) */
   | "outdated"
   /** the choice is not one the ask offers */
@@ -90,7 +90,7 @@ export type Settlement =
   | { readonly kind: "unknown"; readonly words: string };
 
 /** Where a press was made, for the checks only that surface needs. Absent for the app's own code (Kit's dial). */
-export type From = "card" | "home" | "notification" | "phone" | "window";
+type From = "card" | "home" | "notification" | "phone" | "window";
 
 export interface SettleOptions {
   readonly from?: From;
@@ -121,7 +121,7 @@ const bookOf = (store: Pick<Store, "actions">): Map<string, Pending> => {
 };
 
 /** An ask's identity: the chat it was asked in and the request the runtime knows it by, written so no two pairs can run together. */
-export const askKey = (bot: string, requestId: string): string => JSON.stringify([bot, requestId]);
+const askKey = (bot: string, requestId: string): string => JSON.stringify([bot, requestId]);
 
 const elsewhere = (how: "decided" | "ended" | "gone", words: string, who: { choice?: ApprovalChoice; by?: string } = {}): Settlement => ({
   kind: "elsewhere",

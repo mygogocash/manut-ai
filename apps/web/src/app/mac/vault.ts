@@ -4,7 +4,7 @@
 /// (`@manut/machine-client`, `src/vault.ts`), which the desktop's own vault uses too.
 import { MAX_SPENT, type PairedMac, type PhoneVault, isPaired, pairedRecord } from "@manut/machine-client";
 
-export { type PairedMac, type PhoneVault, type Road, MAX_SPENT, memoryVault } from "@manut/machine-client";
+export { type PairedMac, type PhoneVault, memoryVault } from "@manut/machine-client";
 
 const DB = "manut-mac";
 const STORE = "kept";

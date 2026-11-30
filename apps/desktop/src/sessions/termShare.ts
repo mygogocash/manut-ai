@@ -52,7 +52,7 @@ export interface PendingRequest extends ShareRequest {
 }
 
 /** How long "Resume and send" waits for the session's program to run and print, and how often it looks. */
-export const RESUME_WAIT_MS = 20_000;
+const RESUME_WAIT_MS = 20_000;
 const RESUME_LOOK_MS = 100;
 /** After the program's first output, a moment for it to turn on what it asks for (bracketed paste) first. */
 const RESUME_SETTLE_MS = 300;
@@ -268,7 +268,7 @@ export function getTermShare(): TermShare {
 }
 
 /** How often manut looks in the inboxes and rewrites changed status files. */
-export const SHARE_POLL_MS = 1500;
+const SHARE_POLL_MS = 1500;
 
 let started = false;
 /** Once per page load: after the session list came back, remove the files of sessions that are gone, then keep the

@@ -17,7 +17,7 @@ const sourceHighlight = HighlightStyle.define(defaultHighlightStyle.specs.map((s
   color: style.color === "#940" || style.color === "#404740" ? "var(--muted)" : style.color === "#f00" ? "var(--danger)" : style.color === "#a11" || style.color === "#164" ? "var(--ok)" : "var(--accent)",
 } : {}) })));
 
-export function fileLanguage(path: string): Extension {
+function fileLanguage(path: string): Extension {
   const ext = path.split(".").at(-1)?.toLowerCase();
   if (ext && ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"].includes(ext)) return javascript({ typescript: ["ts", "tsx", "mts", "cts"].includes(ext), jsx: ext === "jsx" || ext === "tsx" });
   if (ext === "json") return json();

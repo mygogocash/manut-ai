@@ -3,7 +3,7 @@
 // not the copy with the extra field, so a caller compares what it passed in.
 import { agentsAtOnce } from "../jobs/rules";
 import { pickMachine as pick, type Candidate as SharedCandidate, type ProjectIdentity } from "@manut/remote-channel";
-export type { Preference } from "@manut/remote-channel";
+
 export interface Candidate extends Omit<SharedCandidate, "atOnce"> { memory: number | null }
 export function pickMachine(machines: readonly Candidate[], project: ProjectIdentity, agent: string): { machine: Candidate; room: number } | null {
   const adapted = machines.map((machine) => ({ machine, shared: { ...machine, atOnce: agentsAtOnce(machine.memory) } }));

@@ -122,7 +122,7 @@ function stateShop(state: string): string | null {
   return shop !== null && isValidTenant(shop) ? shop : null;
 }
 
-export function isGoogleRoute(pathname: string): boolean {
+function isGoogleRoute(pathname: string): boolean {
   return pathname === "/v1/google" || pathname.startsWith("/v1/google/");
 }
 
@@ -162,10 +162,10 @@ export async function googleRoute(request: Request, url: URL, env: GoogleRouteEn
 
 /// One month sent to the sheet, as the owner's app shows it: never the rows. An append whose answer was never learnt, or
 /// that is still on its way, reads as `unknown`.
-export type AppendedMonth = { month: string; at: string; rows: number; outcome: "confirmed" | "unknown" };
+type AppendedMonth = { month: string; at: string; rows: number; outcome: "confirmed" | "unknown" };
 
 /// What the owner's app shows about the shop's Google connection. `appended` is what was sent to the sheet, newest first.
-export type GoogleStatus = {
+type GoogleStatus = {
   connected: boolean;
   connection: null | {
     id: string;

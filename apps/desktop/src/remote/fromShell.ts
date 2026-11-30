@@ -14,7 +14,7 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 }
 
 /** The document the shell gave, when it is one this build reads; the shell has already checked every field. */
-export function readKeyDoc(text: string | null): KeyDoc | null {
+function readKeyDoc(text: string | null): KeyDoc | null {
   if (!text) return null;
   try {
     const doc = JSON.parse(text) as KeyDoc;

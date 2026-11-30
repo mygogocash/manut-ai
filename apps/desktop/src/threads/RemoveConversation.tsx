@@ -14,7 +14,7 @@ import { MenuIcon } from "../ui/MenuIcon";
 import { RemoveAsk, type ConversationRef, type RemoveState } from "./removeAsk";
 
 /** The app's one question: its removal is the store's, which forgets the conversation's chat and row once the runtime has removed it. */
-export const removeAsk = new RemoveAsk({
+const removeAsk = new RemoveAsk({
   open: async c => (await getStore().actions.askThreadRemoval(c.bot, c.thread, c.title)).approval,
   decide: (c, approval, approve) => getStore().actions.decideThreadRemoval(c.bot, c.thread, approval, approve),
   remove: (c, approval) => getStore().actions.removeThread(c.bot, c.thread, approval?.id),

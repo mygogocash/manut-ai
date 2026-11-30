@@ -35,8 +35,8 @@ export interface PullDiff extends LaneFolder { tooLarge: boolean }
 export type RepairKind = "checks" | "comments";
 
 export const NO_COMMENTS: PullComments = { threads: [], comments: [], more: false };
-export const MAX_FINDINGS = 12;
-export const FIELD_MAX_LENGTH = 800;
+const MAX_FINDINGS = 12;
+const FIELD_MAX_LENGTH = 800;
 
 /** Mask before cutting: a cut key may no longer match the shared secret patterns. */
 const field = (value: string): string => {

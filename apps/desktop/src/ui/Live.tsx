@@ -59,39 +59,3 @@ export function LiveRing({
     </span>
   );
 }
-
-/** Three dots that pulse in turn (the board's Pulse). `size` is the dot diameter in px. */
-export function TypingDots({ size = 6, testId }: { size?: number; testId?: string }) {
-  return (
-    <span className="ui-typing" data-testid={testId} aria-hidden style={{ ["--dot" as string]: `${size}px` }}>
-      <i />
-      <i />
-      <i />
-    </span>
-  );
-}
-
-/** One line of text; a new text rises in from below while the old one leaves upward, quicker (one step of the board's
- *  Roll, ui.css). `text` keys the change; `children`, when given, is how that text renders (e.g. with the command in
- *  a code span). */
-export function Ticker({ text, children }: { text: string; children?: ReactNode }) {
-  const node = children ?? text;
-  const [cur, setCur] = useState({ text, node, k: 0 });
-  const [prev, setPrev] = useState<{ node: ReactNode; k: number } | null>(null);
-  if (text !== cur.text) {
-    setPrev({ node: cur.node, k: cur.k });
-    setCur({ text, node, k: cur.k + 1 });
-  }
-  return (
-    <span className="ui-tick">
-      {prev && (
-        <span key={`p${prev.k}`} className="ui-tick-t out" aria-hidden onAnimationEnd={() => setPrev(null)}>
-          {prev.node}
-        </span>
-      )}
-      <span key={`c${cur.k}`} className={`ui-tick-t${cur.k > 0 ? " in" : ""}`} data-testid="tick-text">
-        {cur.node}
-      </span>
-    </span>
-  );
-}
