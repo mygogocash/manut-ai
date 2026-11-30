@@ -40,6 +40,8 @@ async function opened(
   fetchWith?: (api: any) => (url: string, init: any) => Promise<unknown>,
   settings: Record<string, string> = {},
   now = NOW,
+  /** a chat whose asks another window holds, from before the first one arrives (windows/askDisplay.ts) */
+  hold?: string,
 ) {
   vi.resetModules();
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
@@ -48,6 +50,7 @@ async function opened(
   vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] });
   const kit = await import("../runtime/http/testkit");
   const { createStore, notifySessionEvent } = await import("../state/store");
+  if (hold) (await import("../windows/askDisplay")).holdAsks(hold);
   const { HttpHost } = await import("../runtime/http/host");
   const { HttpRuntime } = await import("../runtime/http");
   const { ApiSession } = await import("../runtime/http/session");
@@ -128,6 +131,23 @@ describe("which asks a notification may approve", () => {
     await opened({ approvals: [await ofKind("reply")], tasks: [] });
     await shown(1);
     expect(h.sent[0]).toMatchObject({ title: "Buddy needs you", body: "Send on LINE: “about reply”" });
+  });
+
+  it("offers no Approve for a request of a lane whose asks another window holds, and answers nothing when Approve is reported anyway", async () => {
+    const { api, store } = await opened({ approvals: [await ofKind("reply")], tasks: [] }, undefined, {}, NOW, "buddy");
+    await shown(1);
+    // the card and its buttons are in the other window: a notification is one of them, so it carries Look first and no Approve
+    expect(String(h.sent[0].actionTypeId)).toContain("look_first");
+    expect(String(h.sent[0].actionTypeId)).not.toContain("approve");
+    await press("approve", lastId());
+    expect(api.to("POST", "/v1/approvals/req-reply/decision")).toEqual([]);
+    // and the code behind it, reached by any other road, sends nothing either: it brings the app forward on the card instead
+    const { approveFromNotification } = await import("../state/store");
+    await approveFromNotification(store, "buddy", "req-reply@1");
+    await settled();
+    expect(api.to("POST", "/v1/approvals/req-reply/decision")).toEqual([]);
+    expect(card(store, "req-reply@1")?.resolved).toBeUndefined();
+    expect(h.front).toContain("focus");
   });
 
   it("offers no Approve while details are hidden, and says only how many requests wait", async () => {

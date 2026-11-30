@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore, selectAsks, type AppState, type ApprovalItem, type Store } from "../state/store";
 import { MockHost, MockRuntime } from "../runtime/mock";
+import { settleApproval } from "../chat/cards/respond";
 import { fromStore, sourceOf, storeActions } from "./fromStore";
 
 const PHONE = "0B5C2D11-7E4A-4F0B-9C3D-2A1B3C4D5E6F";
@@ -50,6 +51,20 @@ describe("the store as a phone sees it", () => {
     await storeActions(store).decline(ask.bot, item.request_id, PHONE);
     expect((store.getState().chats[ask.bot]!.items.find((i) => i.id === item.id) as ApprovalItem).resolved).toBe("once");
     expect(fromStore(store).get(ask.bot)!.items.find((i) => i.kind === "approval" && i.id === item.request_id)).toMatchObject({ open: false, resolved: "once" });
+  });
+
+  it("tells a phone whose answer lost to the card's what the ask came to, with one request, and the card hears the phone when it wins", async () => {
+    vi.useFakeTimers();
+    const { store, ask, item } = await waitingApproval();
+    const reached = vi.spyOn(store.actions, "respondApproval");
+    const card = settleApproval(store, ask.bot, item, "deny", undefined, { from: "card" });
+    const phone = storeActions(store).allowOnce(ask.bot, item.request_id, PHONE);
+    expect(await card).toBeNull();
+    // not null: its answer was not taken, and the words are the ask's own, with who won
+    expect(await phone).toBe("Denied");
+    expect(reached).toHaveBeenCalledTimes(1);
+    expect(store.getState().chats[ask.bot]!.items.find((i) => i.id === item.id)).toMatchObject({ resolved: "deny" });
+    expect((store.getState().chats[ask.bot]!.items.find((i) => i.id === item.id) as ApprovalItem).decidedBy).toBeUndefined();
   });
 
   it("maps No, an answer and Stop to the store's own actions for that chat, and nothing else", async () => {

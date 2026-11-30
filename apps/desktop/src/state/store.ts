@@ -186,14 +186,16 @@ export function notifySessionEvent(ev: BridgeEvent, state: AppState, store?: Pic
   // Approve is offered only to a request the card itself can answer, and the system reads it only for a message or a reply
   // (notify-rules): what it does is the card's Allow once. A lane shown in a window of its own has its ask's buttons there, and
   // a notification is one of them (item 163e): it offers no Approve, and its click opens that window's card.
+  const held = askDisplay(note.bot) !== "main";
+  const shown: typeof note = held && note.ask?.canApprove ? { ...note, ask: { ...note.ask, canApprove: false } } : note;
   const approve =
-    ev.event === "approval.request" && note.ask?.canApprove && askDisplay(note.bot) === "main"
+    ev.event === "approval.request" && shown.ask?.canApprove
       ? () => {
           const target = app();
           return target ? approveFromNotification(target, note.bot, ev.request_id) : undefined;
         }
       : undefined;
-  noteGate.offer(note.bot, empty ? "empty" : asks ? "ask" : "plain", () => void showNote(note, open, ev.event === "message" && !!ev.watch, approve));
+  noteGate.offer(note.bot, empty ? "empty" : asks ? "ask" : "plain", () => void showNote(shown, open, ev.event === "message" && !!ev.watch, approve));
 }
 
 /** Shows Settings › People for `shop`: the shop's own page of who can use Manut AI for it, which is where a helper's new device

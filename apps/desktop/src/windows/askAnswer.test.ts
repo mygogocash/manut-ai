@@ -382,7 +382,7 @@ describe("a lane's ask in its own window", () => {
     const id = await send(client, answer(askOf(client), "once"));
     expect(kinds(shell.snapshot)).toEqual(["text", "ask:pending"]);
     // the phone presses while the window's answer is on its way: it waits, and hears that this is not its answer
-    const phone = settleApprovalOutcome(w.store, "buddy", w.access.ask!(lane("lane-1"), "approval-r1")!.item, "deny", PHONE, { from: "phone" });
+    const phone = settleApprovalOutcome(w.store, "buddy", w.access.ask!({ kind: "lane", laneId: "lane-1" }, "approval-r1")!.item, "deny", PHONE, { from: "phone" });
     expect(w.requests).toHaveLength(1);
     w.release();
     expect(await phone).toMatchObject({ kind: "elsewhere", how: "decided", choice: "once" });
