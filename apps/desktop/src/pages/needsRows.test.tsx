@@ -9,6 +9,7 @@ import { setLang } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
 import { createStore, selectAsks } from "../state/store";
+import { holdAsks, resetAskDisplay } from "../windows/askDisplay";
 import { NeedsView, needRows, terminalNeedRows, type NeedRow } from "./NeedsPage";
 import type { SessionRec } from "../sessions/agents";
 
@@ -100,6 +101,36 @@ describe("the rows built from the store", () => {
     expect(r.asked).toMatch(/^\d{2}:\d{2}$/);
     const html = renderToString(<NeedsView rows={[r]} />);
     expect(words(html)).toContain(`Nam · Sales chat · Waiting since ${r.asked}`);
+  });
+});
+
+describe("an ask whose lane is shown in a window of its own", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetAskDisplay();
+  });
+
+  it("is still one summary here, with Look first and no control that settles it, so the ask is listed once and answered where its card is", async () => {
+    vi.useFakeTimers();
+    setLang("en");
+    const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+    await store.actions.selectBot("nam");
+    const sent = store.actions.send("/approve");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await sent;
+    const here = needRows(store.getSnapshot(), Date.now());
+    const release = holdAsks("nam");
+    const away = needRows(store.getSnapshot(), Date.now());
+    // the same one row, with the same words: the ask neither appears twice nor disappears from the list that counts it
+    expect(away).toHaveLength(1);
+    expect(away.map((r) => [r.key, r.title, r.action, r.kind])).toEqual(here.map((r) => [r.key, r.title, r.action, r.kind]));
+    const html = renderToString(<NeedsView rows={away} />);
+    expect(words(html)).toContain(APPROVAL_SEED.title);
+    expect(byId(NeedsView({ rows: away }), "needs-row")).toHaveLength(1);
+    expect(html).not.toContain("Approve</button>");
+    expect(html).not.toMatch(/data-choice/);
+    release();
   });
 });
 

@@ -5,12 +5,14 @@ import { clearDrafts, getDraft } from "../app/drafts";
 import { resetLanes } from "../code/laneStore";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createSessions } from "../sessions/sessions";
-import { createStore, type BridgeLike } from "../state/store";
+import { settleApproval } from "../chat/cards/respond";
+import { createStore, type ApprovalItem, type BridgeLike } from "../state/store";
+import { askDisplay, resetAskDisplay } from "./askDisplay";
 import { ownerLaneAccess } from "./owner";
 import { bindLaneOwner } from "./laneOwner";
 import { assignedTo, FakeShell, lane } from "./testkit";
 import { createViewClient } from "./viewClient";
-import type { Intent } from "./protocol";
+import type { Intent, ViewItem } from "./protocol";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const DEV = "/w/baanmali-preorder";
@@ -48,7 +50,7 @@ async function setup() {
     return id;
   };
   const sent = (chat: number) => inputs.filter((i) => i.chat === chat).map((i) => i.input);
-  return { store, sessions, start, inputs, sent, access: ownerLaneAccess(store, sessions) };
+  return { store, sessions, start, inputs, sent, sinks, access: ownerLaneAccess(store, sessions) };
 }
 
 beforeEach(() => {
@@ -57,6 +59,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  resetAskDisplay();
 });
 
 describe("reading a lane by its id", () => {
@@ -201,5 +204,92 @@ describe("a second window over the real lane", () => {
     expect(now.view.kind === "lane" && now.view.items.map((i) => (i.kind === "text" ? i.text : "")).includes("from the second window")).toBe(true);
     binding.stop();
     client.stop();
+  });
+});
+
+describe("answering a lane's ask from its window", () => {
+  // a change inside the project's own folder: at the lowest level Kit's dial leaves it to the person
+  const ask = { event: "approval.request", request_id: "r1", title: `Allow Edit to change ${DEV}/src/a.ts?`, command: "", choices: ["deny", "once"], tool: { kind: "edit", name: "Edit", paths: [`${DEV}/src/a.ts`], cwd: DEV } } as never;
+  const approves = (t: Awaited<ReturnType<typeof setup>>) => t.inputs.filter((i) => i.input.kind === "approve");
+
+  async function windowOf(t: Awaited<ReturnType<typeof setup>>, id: string) {
+    const shell = new FakeShell(assignedTo(lane(id)));
+    const binding = await bindLaneOwner(shell.assigned, shell.bridgeFor("main"), t.access);
+    await vi.advanceTimersByTimeAsync(0);
+    const client = createViewClient(shell.assigned, shell.bridgeFor("secondary"));
+    await client.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    const row = () => {
+      const v = client.getSnapshot().snapshot!.view;
+      return (v.kind === "lane" ? v.items.find((i): i is Extract<ViewItem, { kind: "ask" }> => i.kind === "ask") : undefined)!;
+    };
+    let op = 0;
+    const answer = async (choiceId: string, over: Partial<ReturnType<typeof row>> = {}) => {
+      const r = { ...row(), ...over };
+      const intent = { kind: "intent", operationId: ++op, startDeadline: Date.now() + 5000, seen: client.getSnapshot().snapshot!.identity, action: { kind: "approval-response", itemId: r.itemId, requestId: r.requestId, renderReceipt: r.renderReceipt, presentationVersion: r.presentationVersion, choiceId } } as Intent;
+      expect((await client.send(intent)).ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(3000);
+      return shell.receiptOf(intent.operationId);
+    };
+    return { shell, binding, client, row, answer };
+  }
+
+  it("is the card's own answer to the lane's agent, once, and the card in main then has no buttons to press", async () => {
+    vi.useFakeTimers();
+    const t = await setup();
+    const a = await t.start("Fix A");
+    [...t.sinks.values()][0](ask);
+    const key = t.sessions.chatKey(a)!;
+    const w = await windowOf(t, a);
+    expect(w.row()).toMatchObject({ requestId: "r1", state: "open", title: `Allow Edit to change ${DEV}/src/a.ts?`, options: [{ id: "deny" }, { id: "once" }] });
+    expect(askDisplay(key)).toBe("elsewhere");
+    // main's card, Home and a notification may not settle it while the window holds it
+    const item = t.store.getState().chats[key].items.find((i): i is ApprovalItem => i.kind === "approval")!;
+    for (const from of ["card", "home", "notification"] as const) expect(await settleApproval(t.store, key, item, "once", undefined, { from }), from).toBe("Answer this in the other window");
+    expect(approves(t)).toEqual([]);
+    expect(await w.answer("once")).toMatchObject({ state: "accepted", reason: "completed" });
+    expect(approves(t)).toHaveLength(1);
+    expect(approves(t)[0]).toMatchObject({ chat: 1, input: { kind: "approve", request_id: "r1", choice: "once" } });
+    expect((t.store.getState().chats[key].items.find((i) => i.kind === "approval") as ApprovalItem).resolved).toBe("once");
+    expect(w.row()).toMatchObject({ state: "settled", options: [{ id: "once" }] });
+    w.binding.stop();
+    expect(askDisplay(key)).toBe("main");
+  });
+
+  it("lets one request through when the phone and the window answer the same ask, whoever is first", async () => {
+    vi.useFakeTimers();
+    const t = await setup();
+    const a = await t.start("Fix A");
+    [...t.sinks.values()][0](ask);
+    const key = t.sessions.chatKey(a)!;
+    const w = await windowOf(t, a);
+    const item = t.store.getState().chats[key].items.find((i): i is ApprovalItem => i.kind === "approval")!;
+    // the phone's answer is on its way when the window's arrives
+    const phone = settleApproval(t.store, key, item, "deny", "0B5C2D11-7E4A-4F0B-9C3D-2A1B3C4D5E6F", { from: "phone" });
+    const receipt = await w.answer("once");
+    expect(await phone).toBeNull();
+    expect(approves(t)).toHaveLength(1);
+    expect(approves(t)[0].input).toMatchObject({ choice: "deny" });
+    expect(receipt?.state).toBe("refused");
+    const settled = t.store.getState().chats[key].items.find((i) => i.kind === "approval") as ApprovalItem;
+    expect(settled).toMatchObject({ resolved: "deny", decidedBy: "0B5C2D11-7E4A-4F0B-9C3D-2A1B3C4D5E6F" });
+    w.binding.stop();
+  });
+
+  it("sends nothing when the lane's ask was settled in main before the window's answer was read", async () => {
+    vi.useFakeTimers();
+    const t = await setup();
+    const a = await t.start("Fix A");
+    [...t.sinks.values()][0](ask);
+    const key = t.sessions.chatKey(a)!;
+    const w = await windowOf(t, a);
+    // settled by the app's own code (Kit's dial) while the window still shows it open
+    const item = t.store.getState().chats[key].items.find((i): i is ApprovalItem => i.kind === "approval")!;
+    expect(await settleApproval(t.store, key, item, "deny")).toBeNull();
+    const receipt = await w.answer("once");
+    expect(receipt?.state).toBe("refused");
+    expect(approves(t)).toHaveLength(1);
+    expect(approves(t)[0].input).toMatchObject({ choice: "deny" });
+    w.binding.stop();
   });
 });
