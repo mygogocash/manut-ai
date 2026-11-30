@@ -8,6 +8,8 @@ one file per item beside `archive.md`, which holds every decision made before; i
 
 The owner moved to another machine. Everything is on GitHub: `pilot/week-1` holds every merge and these docs, and each item in
 flight is pushed to its own branch with nothing left uncommitted (`docs/briefs/README.md` lists them with their briefs).
+`docs/backlog.md` lists everything left in one place, grouped: in flight, ready to build, waiting on another item, waiting
+on the owner, later and parked (regenerate it after marking the plan).
 
 - Merged since 29 Nov: #70, 108e, 108f, 108h, 108i, 163 to 163e, 153a's spike note, a lane-scripts test fix.
 - In flight, none reviewed yet: 163f (`feat/second-window`), 163i (`refactor/terminal-owner`), 153b (`feat/daemon-protocol`),
