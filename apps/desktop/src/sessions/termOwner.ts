@@ -59,8 +59,9 @@ export interface OwnerHooks {
   /** Bytes from a display went to the program: the person's (`user`) or the terminal's own replies (`reply`). The sessions
    *  store marks a row used from here. */
   input?(data: string, origin: "user" | "reply"): void;
-  /** The serialize add-on's constructor, as the engine loads it. Only a test replaces it (a chunk that would not load). */
-  serialize?(): Promise<typeof SerializeAddon>;
+  /** The serialize add-on's constructor, as the engine loads it. Only a test replaces it (a chunk that would not load). A
+   *  plain function, not a method: the owner calls it on its own, with no `this`. */
+  serialize?: () => Promise<typeof SerializeAddon>;
 }
 
 /** One run of the terminal's program, as far as its output goes. */

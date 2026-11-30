@@ -196,4 +196,19 @@ describe("holdsPicture", () => {
     expect(holdsPicture(t)).toBe(false);
     t.dispose();
   });
+
+  it("counts a store it cannot read as holding a picture, never as free, so such a terminal is never copied", () => {
+    const t = small();
+    attachImages(t, Probe);
+    const addon = Probe.taken!;
+    expect(holdsPicture(t)).toBe(false);
+    // The add-on's store stops answering (another add-on version, say). Not knowing must keep the terminal in main: a copy
+    // that turned out to have a picture would lose it. Only this instance's getter fails, after the attach has read it.
+    Object.defineProperty(addon, "storageUsage", { configurable: true, get: () => { throw new Error("unreadable"); } });
+    expect(holdsPicture(t)).toBe(true);
+    // the prototype's getter again, so disposing reads a working store
+    delete (addon as { storageUsage?: number }).storageUsage;
+    expect(holdsPicture(t)).toBe(false);
+    t.dispose();
+  });
 });
