@@ -32,7 +32,7 @@ export function splitPaneOf(active: Element | null, selected: string | null): st
   return active.closest('[data-testid="split-pane"]')?.getAttribute("data-session") || selected;
 }
 
-export const SPLITS_KEY = "manut.splits";
+const SPLITS_KEY = "manut.splits";
 const MAX_GROUPS = 20;
 const ID = /^s(\d{1,9})$/;
 
@@ -165,10 +165,6 @@ const subscribe = (fn: () => void) => {
 export const getSplit = (): SplitState => state;
 export const useSplit = (): SplitState => useSyncExternalStore(subscribe, getSplit, getSplit);
 
-/** Tests: start from nothing. */
-export function resetSplit(): void {
-  setSplit({ groups: [] });
-}
 
 /** What a pane key does to the split holding `id` (the focused pane). `focus` is where the keyboard goes next, null
  *  when it stays; `took` is false when the key means nothing here (no split, or the edge) and should go on. */

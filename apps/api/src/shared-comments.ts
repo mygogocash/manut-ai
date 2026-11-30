@@ -29,7 +29,7 @@ export const MAX_COMMENTS_PER_RUN = 500;
 /// teammate**. Only people comment through the cloud today: an AI teammate's
 /// output review travels in the run's shared record instead, so it can never
 /// be read as a person's comment or approval.
-export type CommentAuthorKind = "person";
+type CommentAuthorKind = "person";
 
 /// One comment as stored and as read back. `memberId` is the commenter's
 /// verified tenant id, the same opaque Apple subject that keys the company's

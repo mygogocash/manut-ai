@@ -124,7 +124,7 @@ export const ownIds = (body: string) => (el: { dataset: DOMStringMap; innerHTML:
 };
 
 /** The size of a monogram's letter in a tile of `size`: about two thirds of it, as a capital stands in the set's box. */
-export const monoFont = (size: number) => Math.round(size * 0.625);
+const monoFont = (size: number) => Math.round(size * 0.625);
 
 export function AgentIcon({
   id,

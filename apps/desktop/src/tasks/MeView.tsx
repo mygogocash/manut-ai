@@ -23,7 +23,7 @@ export function AccountDot({ color }: { color: string }) {
 }
 
 /** A "나" row as the drawer's item. */
-export const asTaskItem = (r: MeItem): TaskItem => ({ number: r.number, title: r.title, state: r.state, url: r.url, labels: r.labels, author: r.author, created: r.created, updated: r.updated, checks: null });
+const asTaskItem = (r: MeItem): TaskItem => ({ number: r.number, title: r.title, state: r.state, url: r.url, labels: r.labels, author: r.author, created: r.created, updated: r.updated, checks: null });
 
 const rowKey = (r: MeRow) => `${r.account}|${r.repo}#${r.number}|${r.section}`;
 

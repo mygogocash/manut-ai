@@ -122,7 +122,7 @@ export function KeySheetView(p: KeySheetViewProps) {
 }
 
 /** Tab stays inside the sheet: from its last control to its first, and back (the palette keeps the focus in its one field). */
-export function trapTab(e: ReactKeyboardEvent<HTMLElement>): void {
+function trapTab(e: ReactKeyboardEvent<HTMLElement>): void {
   const items = [...e.currentTarget.querySelectorAll<HTMLElement>("input, button:not([disabled])")];
   if (!items.length) return e.preventDefault();
   const first = items[0]!;

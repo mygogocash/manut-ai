@@ -11,7 +11,7 @@
 import { useCallback, useRef } from "react";
 
 /** The rows that are shown whole or not at all: a bot's own row, a thread row, a folder header, a terminal row. */
-export const CUT_ROWS = ".bot-w > .bot, .th-row, .tg-h, .ss-row, .bot-list > :not(.bot-w):not(.tg)";
+const CUT_ROWS = ".bot-w > .bot, .th-row, .tg-h, .ss-row, .bot-list > :not(.bot-w):not(.tg)";
 /** The band kept free at a cut bottom edge for the chevron (sessions.css draws it there). */
 export const CUE_PX = 14;
 
@@ -41,10 +41,10 @@ export function cutBelow(bottom: number, rows: readonly { top: number; bottom: n
 }
 
 /** A row that heads others below it (an open folder's header, a bot row over its threads): never the last one shown. */
-export const isHead = (r: Element) =>
+const isHead = (r: Element) =>
   (r.matches(".tg-h") && !r.closest(".tg")?.matches(".shut")) || (r.matches(".bot-w > .bot") && !!r.parentElement?.querySelector(".th-tree"));
 
-export function edgeOf(el: { scrollTop: number; clientHeight: number; scrollHeight: number }): "above" | "below" | "both" | null {
+function edgeOf(el: { scrollTop: number; clientHeight: number; scrollHeight: number }): "above" | "below" | "both" | null {
   const above = el.scrollTop > 1;
   const below = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
   return above && below ? "both" : above ? "above" : below ? "below" : null;

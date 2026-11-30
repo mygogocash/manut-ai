@@ -80,7 +80,7 @@ export function sessionAccountSuffix(groups: AccountGroup[] | null, agent: Agent
   return `as ${name}`;
 }
 
-export { openNewSessionMenu } from "./newMenu";
+import "./newMenu";
 
 /** "New folder…" (the TERMINALS background menu and a folder header's menu): the native folder dialog, opened at the
  *  last folder used, else home. Its own New Folder button makes a new one; manut makes none. The folder picked is
@@ -165,14 +165,14 @@ const ROW_CLEAR = 2;
 /** Opened above its row, the menu keeps at least this much air under the row above it: a band of the sidebar's own
  *  colour (`.ss-pop.ui-pop-top::before`, the same height) covers what lies there. Sidebar rows stand 2px apart, so the
  *  air reaches into the next row's empty top padding, which the band hides; no row shows half. */
-export const MENU_AIR = 6;
+const MENU_AIR = 6;
 
 /** Where the + menu goes, how tall it may be in all (`max`) and, opened above its row, how tall the band of air over
  *  it is (`air`). It opens under its row when the whole list fits above the sidebar's bottom rows (Automations,
  *  Plugins, Settings, You), else on the side with more room. A list that fits whole above its row is never cut: the
  *  sidebar row its top edge would cross is hidden whole by the band instead. A list that does not fit scrolls
  *  inside, and its edge stops on a row boundary. Either way no row shows half. */
-export function fitMenu(
+function fitMenu(
   anchor: { top: number; bottom: number },
   natural: number,
   gap: number,
@@ -1282,7 +1282,7 @@ function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: nu
 
 /** The row's status glyph, 12px: an amber arc spinning while output flows (static under reduced motion), the bell's
  *  warning triangle, a green outlined check on exit 0, a red x on a non-zero exit; nothing when idle. */
-export function TermStatusGlyph({ status }: { status: TermStatus }) {
+function TermStatusGlyph({ status }: { status: TermStatus }) {
   const label = status === "busy" ? t("term.st.busy") : status === "bell" ? t("ss.mark.bell") : status === "ok" ? t("ss.at.done") : status === "err" ? t("ss.mark.error") : "";
   return (
     <span className={`tst${status ? ` ${status}` : ""}`} data-testid="term-status" data-status={status ?? "idle"} role={status ? "img" : undefined} aria-label={label || undefined} title={label || undefined}>

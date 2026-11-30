@@ -66,7 +66,7 @@ type Helping = { shop: string; name: string; helper: string };
 /// What the app gets when the deletion finished. `shops` are the shops deleted with it and `left` the ones the person no
 /// longer helps at, each by its name, for the line that says it is done. `apple` is only for an account made with Sign in
 /// with Apple.
-export type AccountDeleted = {
+type AccountDeleted = {
   deleted: true;
   shops: { id: string; name: string }[];
   left: { id: string; name: string }[];

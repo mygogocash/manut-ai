@@ -51,7 +51,7 @@ import { keyPages, sortableId } from "./pilot-store";
 
 /// The most threads a shop keeps, and messages a thread keeps, the owner's and Buddy's both counted.
 export const MAX_THREADS = 50;
-export const MAX_THREAD_MESSAGES = 1_000;
+const MAX_THREAD_MESSAGES = 1_000;
 /// The most messages a shop may send Buddy in any hour: the abuse limit. The gateway's monthly cap is the money limit.
 export const MESSAGES_PER_HOUR = 60;
 export const HOUR_MS = 60 * 60 * 1000;
@@ -63,7 +63,7 @@ export const MAX_ANSWER_CHARS = 32_000;
 /// The messages `admit` hands back for the model's context, the newest. The prompt keeps as many of them as its limit allows.
 const HISTORY_READ = 100;
 /// A page of a thread's messages: the default and the most.
-export const PAGE_DEFAULT = 50;
+const PAGE_DEFAULT = 50;
 export const PAGE_MAX = 200;
 /// A thread's title: its first message's first words, on one line.
 const TITLE_CHARS = 60;
@@ -86,7 +86,7 @@ export const THREAD_ID = /^cht-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
 export const MESSAGE_ID = /^m([1-9][0-9]{0,5})$/;
 
 export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number };
-export type MessageRecord = {
+type MessageRecord = {
   id: string;
   from: "owner" | "buddy";
   text: string;
@@ -135,12 +135,12 @@ function isTime(value: unknown): value is number {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-export function threadView(thread: ThreadRecord): ThreadView {
+function threadView(thread: ThreadRecord): ThreadView {
   return { id: thread.id, title: thread.title, createdAt: iso(thread.createdAt), updatedAt: iso(thread.updatedAt),
     messageCount: thread.count };
 }
 
-export function messageView(message: MessageRecord): MessageView {
+function messageView(message: MessageRecord): MessageView {
   return { id: message.id, from: message.from, text: message.text, at: iso(message.at),
     ...(message.stopReason !== undefined ? { stopReason: message.stopReason } : {}),
     ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),

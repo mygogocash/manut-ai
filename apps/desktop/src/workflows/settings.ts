@@ -61,7 +61,7 @@ export function setWorkflowSettings(patch: Partial<WorkflowSettings>): void {
   listeners.emit();
 }
 
-export function onWorkflowSettings(l: () => void): () => void {
+function onWorkflowSettings(l: () => void): () => void {
   return listeners.subscribe(l);
 }
 

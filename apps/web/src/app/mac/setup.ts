@@ -18,7 +18,7 @@ export type OpenedLink = { readonly link: string; readonly installed: boolean };
 
 /// Whether this page runs as the app on the Home Screen. On an iPhone a link opened from the camera or a message lands
 /// in Safari, whose storage the installed app does not share, so a pairing made there would be lost to it.
-export function runsInstalled(): boolean {
+function runsInstalled(): boolean {
   if (typeof window === "undefined") return false;
   const standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
   return standalone || (typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches);

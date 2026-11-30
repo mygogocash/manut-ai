@@ -33,14 +33,14 @@ export interface UpdateHost {
 
 const MIN = 60 * 1000;
 /** After a good check the next one is this far away, unless the person comes back to the window first. */
-export const CHECK_EVERY_MS = 6 * 60 * MIN;
+const CHECK_EVERY_MS = 6 * 60 * MIN;
 /** Coming back to the window asks again only when the last good check is at least this old. */
-export const FRESH_MS = 30 * MIN;
+const FRESH_MS = 30 * MIN;
 /** A failed check is tried again after this long, then twice as long each time, and never later than an hour. */
-export const RETRY_FIRST_MS = 2 * MIN;
-export const RETRY_MAX_MS = 60 * MIN;
+const RETRY_FIRST_MS = 2 * MIN;
+const RETRY_MAX_MS = 60 * MIN;
 /** While checks fail, coming back to the window asks again once the last try is this old. */
-export const RETRY_GAP_MS = MIN;
+const RETRY_GAP_MS = MIN;
 /** A check gives up after this long, so one request that never answers cannot hold back every later check. */
 export const CHECK_TIMEOUT_MS = 30 * 1000;
 

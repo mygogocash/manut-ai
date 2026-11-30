@@ -41,7 +41,7 @@ type QueuedNotice = CapNotice & { sent: boolean; retryAt: number | null };
 /// How long after a failed send the object's alarm sends a notice again.
 export const NOTICE_RETRY_MS = 60 * 1000;
 /// The most rows one read lists, far more than the pilot's shops. A month with more says so (`truncated`).
-export const MAX_LISTED_ALERTS = 500;
+const MAX_LISTED_ALERTS = 500;
 const MAX_BODY_BYTES = 4 * 1024;
 /// Passes one send makes over the queue: a notice queued while another was on its way goes in the next pass.
 const SEND_PASSES = 3;
@@ -132,7 +132,7 @@ export async function sendCapNotices(storage: DurableObjectStorage, env: Pick<Te
 }
 
 /// Whether `value` is a crossing as the meter writes one.
-export function isCapCrossing(value: unknown): value is CapCrossing {
+function isCapCrossing(value: unknown): value is CapCrossing {
   if (!isRecord(value)) return false;
   const { percent, at, capSatang, spentMillisatang } = value;
   return (CAP_THRESHOLDS as readonly unknown[]).includes(percent) &&

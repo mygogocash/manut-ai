@@ -25,7 +25,7 @@ export interface HistoryHost {
   historyClear(): Promise<void>;
 }
 
-export const historyOn = (): boolean => readTermSettings().keepHistory;
+const historyOn = (): boolean => readTermSettings().keepHistory;
 
 /** `text` drawn dim: faint from the start and again after every colour change (a reset would end it). */
 export function dimmed(text: string): string {

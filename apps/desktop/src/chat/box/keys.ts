@@ -28,7 +28,7 @@ export const AFTER_SEND_KEY = "manut.box.afterSend";
 export const FOLLOW_UP_KEY = "manut.box.followUp";
 
 /** Opening the chat is what Enter on Home has always done. */
-export const AFTER_SEND_DEFAULT: AfterSend = "open";
+const AFTER_SEND_DEFAULT: AfterSend = "open";
 /** Where a chat box is: a team member's chat and its threads, or a coding chat. */
 export type BoxKind = "member" | "code";
 /** What a message typed during an answer did in each kind of chat before there was a choice, and still does until the person
@@ -106,7 +106,7 @@ export const usePickedFollowUp = (): FollowUp | null => useSyncExternalStore(sub
 
 export type KeyLike = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean } };
 
-export const onMac = (): boolean => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const onMac = (): boolean => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** The app's Cmd: Command on a Mac, Ctrl elsewhere, alone (no Shift or Option with it). */
 const cmd = (e: KeyLike, mac: boolean) => (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey;

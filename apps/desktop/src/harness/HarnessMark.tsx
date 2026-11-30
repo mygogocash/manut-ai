@@ -5,7 +5,7 @@
 import type { CSSProperties } from "react";
 import { AgentIcon } from "../ui/AgentIcon";
 import { ModelIcon } from "../ui/ModelIcon";
-import { t } from "../i18n";
+
 import { harness, harnessOf, type HarnessFacts, type HarnessId } from "./registry";
 import "./harness.css";
 
@@ -35,32 +35,6 @@ export function HarnessFace({ facts, size = 28 }: { facts: HarnessFacts; size?: 
       {who.harness === "hermes" && who.modelMark && (
         <span className="hn-model" data-testid="harness-model-mark" style={{ width: small, height: small }}>
           <ModelIcon model={facts.model ?? undefined} provider={facts.provider ?? undefined} size={small - 2} />
-        </span>
-      )}
-    </span>
-  );
-}
-
-/** Everyone working on a thread, one mark each (distinct harnesses), "+N" past `max` (no "+N" with `more={false}`:
- *  the rest are named in the tooltip only). */
-export function HarnessStack({ items, max = 3, size = 14, more: showMore = true }: { items: HarnessFacts[]; max?: number; size?: number; more?: boolean }) {
-  const ids: HarnessId[] = [];
-  for (const f of items) {
-    const id = harnessOf(f).harness;
-    if (!ids.includes(id)) ids.push(id);
-  }
-  if (!ids.length) return null;
-  const shown = ids.slice(0, max);
-  const more = ids.length - shown.length;
-  const label = ids.map((id) => harness(id).label).join(", ");
-  return (
-    <span className="hn-stack" data-testid="harness-stack" aria-label={t("harness.working", { who: label })} title={label}>
-      {shown.map((id) => (
-        <HarnessMark key={id} id={id} size={size} />
-      ))}
-      {more > 0 && showMore && (
-        <span className="hn-more" data-testid="harness-more">
-          +{more}
         </span>
       )}
     </span>

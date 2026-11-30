@@ -23,7 +23,7 @@ import { Row } from "../DevRow";
 import "../../threadsMcp/threadsMcp.css";
 
 /** The server's name in a program's settings (`threads_mcp::SERVER`). */
-export const SERVER = "manut-threads";
+const SERVER = "manut-threads";
 
 /** `s` as one word for a POSIX shell: in single quotes, so nothing in it is expanded. */
 const quoted = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;

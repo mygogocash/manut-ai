@@ -12,7 +12,7 @@ import { helperNameOf, MAX_HELPER_NAME } from "./people";
 
 /** The three shop templates (`@manut/shop-templates`), by the ids the API takes. The page names each in the person's
  *  language; the API applies the template's team, routines (each paused) and first-week questions. */
-export const SHOP_TEMPLATE_IDS = ["handmade", "fashion", "food"] as const;
+const SHOP_TEMPLATE_IDS = ["handmade", "fashion", "food"] as const;
 export type ShopTemplateId = (typeof SHOP_TEMPLATE_IDS)[number];
 
 export const isShopTemplateId = (v: unknown): v is ShopTemplateId => typeof v === "string" && (SHOP_TEMPLATE_IDS as readonly string[]).includes(v);

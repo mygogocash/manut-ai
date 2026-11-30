@@ -1,0 +1,42 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // Entry and project patterns are workspace-relative. Keep public package exports and platform entry exports intact.
+  // https://knip.dev/reference/configuration and https://knip.dev/features/monorepos-and-workspaces
+  "ignoreIssues": {
+    // Approval internals require their own review under merge-risk.mjs; dictionaries are outside item 179.
+    "apps/api/src/approval*.ts": ["exports", "types"],
+    "apps/web/src/**/strings.ts": ["exports"]
+  },
+  "workspaces": {
+    ".": {
+      // The composite browser action runs Playwright from the calling app, which declares it.
+      "ignoreBinaries": ["playwright"],
+      "entry": [".github/scripts/**/*.{js,mjs,ts}", ".claude/skills/*/scripts/**/*.{js,mjs,ts}"],
+      "project": [".github/scripts/**/*.{js,mjs,ts}", ".claude/skills/*/scripts/**/*.{js,mjs,ts}"]
+    },
+    "packages/*": {
+      "entry": ["src/index.ts", "**/*.{test,spec}.{ts,tsx}"],
+      "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"]
+    },
+    "apps/desktop": {
+      // Apple's icon tool is provided by macOS, not by a JavaScript dependency.
+      "ignoreBinaries": ["iconutil"],
+      // Vite's page and the module loaded through a script URL, plus every browser spec, mock bridge and helper page.
+      "entry": ["src/main.tsx", "src/windows/browserStart.ts", "src/**/*.test.{ts,tsx}", "e2e/**/*.{ts,tsx,mjs}", "scripts/*.mjs"],
+      "project": ["src/**/*.{ts,tsx}", "e2e/**/*.{ts,tsx,mjs}", "scripts/*.mjs"],
+      // Browser specs import modules by Vite's absolute /src URL inside page.evaluate.
+      "paths": { "/src/*": ["./src/*"] }
+    },
+    "apps/web": {
+      // The landing page, installed app and separately built service worker are three independent Vite entries.
+      "entry": ["src/main.tsx", "src/app/main.tsx", "src/app/sw.ts", "test/**/*.test.{ts,tsx}", "e2e/**/*.ts", "scripts/*.mjs"],
+      "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}", "e2e/**/*.ts", "scripts/*.mjs"]
+    },
+    "apps/api": {
+      // Wrangler's primary Worker, pages Worker and workerd test entry must all contribute their module graphs.
+      "entry": ["src/index.ts", "src/pages.ts", "test/**/*.test.ts", "scripts/*.mjs"],
+      "project": ["src/**/*.ts", "test/**/*.ts", "scripts/*.mjs"],
+      "wrangler": { "config": ["wrangler.jsonc", "wrangler.web.jsonc", "wrangler.test.json"] }
+    }
+  }
+}

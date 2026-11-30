@@ -16,13 +16,13 @@ export const TICK_MS = 30_000;
 /** How late a time may be read and still run: a tick that came a little late (a busy page, a throttled timer) still runs it. */
 export const GRACE_MS = 2 * 60_000;
 /** The most due times one look reads for one workflow, so a long-closed app does not walk years of days. */
-export const DUE_MAX = 400;
+const DUE_MAX = 400;
 
 /** The zone a workflow's time is in: its own, else this computer's, else UTC. */
 export const zoneOf = (wf: Pick<Workflow, "timeZone">): string => wf.timeZone ?? computerZone() ?? "UTC";
 
 /** The workflow's schedule as a routine, for routine-rules' clock; null without one. */
-export function routineOf(wf: Workflow): Routine | null {
+function routineOf(wf: Workflow): Routine | null {
   if (!wf.schedule) return null;
   return { id: wf.file, name: wf.name, action: "brief", timeZone: zoneOf(wf), trigger: wf.schedule, asksFirst: false };
 }

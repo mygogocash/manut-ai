@@ -69,8 +69,6 @@ export type McpCard =
       cwd: string;
     });
 
-/** The let-in card (103b's name for it). */
-export type LetInCard = Extract<McpCard, { kind: "letIn" }>;
 
 export interface McpSnapshot {
   list: readonly ReachEntry[];

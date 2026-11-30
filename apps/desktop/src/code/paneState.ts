@@ -8,7 +8,7 @@ export interface PaneState {
   readonly hidden: boolean;
   readonly views: Readonly<Record<string, PaneView>>;
 }
-export const PANE_KEY = "manut.lane.pane";
+const PANE_KEY = "manut.lane.pane";
 export const PANE_MIN = 240;
 export const PANE_MAX = 880;
 export const clampPaneWidth = (w: number) => Math.round(Math.min(PANE_MAX, Math.max(PANE_MIN, Number.isFinite(w) ? w : PANE_MIN)));

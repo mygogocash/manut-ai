@@ -27,9 +27,9 @@ export class TauriPortHost implements PortHost {
     catch (e) { if (/unsupported|not found/i.test(String(e))) return null; throw e; }
   }
 }
-export interface MockPortControl { rows: PortRow[]; reads: number; set(rows: PortRow[]): void }
+interface MockPortControl { rows: PortRow[]; reads: number; set(rows: PortRow[]): void }
 type Globals = { __manutMockPorts?: MockPortControl };
-export class MockPortHost implements PortHost {
+class MockPortHost implements PortHost {
   readonly control: MockPortControl;
   onChange = () => {};
   constructor(g: Globals = globalThis as Globals) {
@@ -109,7 +109,7 @@ export function createPortFeed(host: PortHost, o: FeedOptions = {}, receive: (ro
   };
 }
 let singleton: ReturnType<typeof createPortFeed> | null = null;
-export function getPortFeed() {
+function getPortFeed() {
   if (!singleton) {
     const host = inTauri() ? new TauriPortHost() : new MockPortHost();
     const feed = singleton = createPortFeed(host, {}, applyPreviewPorts);

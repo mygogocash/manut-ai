@@ -17,9 +17,7 @@ import { onlyOwnerWords } from "../../lib/shops";
 import type { Answer } from "./session";
 import { isObj } from "../../lib/guards";
 
-/** Who the API names when the shop's own session decided (apps/api approvals.ts) and when the owner's link did (pilot.ts). */
-export const OWNER_SESSION = "owner-session";
-export const OWNER_LINK = "owner-link";
+const OWNER_LINK = "owner-link";
 
 /** How an ask's card closes when its request is over, as the protocol's `prompt.expired` says it: the reason, which the
  *  card has a word for, and, when there are any, the API's own words for it. */

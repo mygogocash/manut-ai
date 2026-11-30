@@ -9,7 +9,7 @@ import { getComputerShell } from "./computer";
 import { noticeText, showNotice, useSnapshotNotice, type Notice } from "./snapshot";
 import "./snapshot.css";
 
-export function SnapshotNoticeView({ notice, onOpen, onClose }: { notice: Notice; onOpen: () => void; onClose: () => void }) {
+function SnapshotNoticeView({ notice, onOpen, onClose }: { notice: Notice; onOpen: () => void; onClose: () => void }) {
   return (
     <div className="snap-notice" role="status" aria-label={t("snap.notice")} data-testid="snap-notice" data-kind={notice.kind}>
       <span className="snap-notice-t">{noticeText(notice)}</span>

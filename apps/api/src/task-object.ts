@@ -32,7 +32,7 @@ import { isPrunableAction, isPrunableAttempt } from "./retention";
 import { listingOf, MAX_LISTED_ATTEMPTS } from "./task-listing";
 import type { TenantDataEnv } from "./tenant-data";
 
-export type TaskCriterionJSON = {
+type TaskCriterionJSON = {
   id: string;
   text: string;
   satisfied: boolean;
@@ -562,7 +562,7 @@ type Settled =
 /// approval-core reads a missing attempt as unknown and lets a stamped request through, but here it is known that
 /// nothing runs, so a request asked in an attempt that has ended must be refused as `attempt_ended`. Attempt ids are
 /// UUIDs, so no attempt can ever be called this.
-export const NO_ATTEMPT = "none";
+const NO_ATTEMPT = "none";
 
 /// The most one agent event may take, serialized. The task's log keeps its last MAX_EVENTS entries in one stored
 /// value, which may not pass 2 MB; at this size a full log stays well inside it.

@@ -172,7 +172,7 @@ const MOCK_ACP: readonly AcpRow[] = mockAcpAgents;
 const PROMPT = "\x1b[2m›\x1b[0m ";
 
 /** One step of a mock terminal's output: a message handed to the terminal (`feed`), or its acknowledgement. */
-export interface MockFlow {
+interface MockFlow {
   op: "feed" | "ack";
   id: number;
   bytes: number;
@@ -361,7 +361,7 @@ export type MockGlobals = MockTurnGlobals & {
 };
 
 /** What the mock keeps for one agent on Settings › Providers, as the shell's file does. */
-export interface MockProvider {
+interface MockProvider {
   off?: boolean;
   name?: string;
   path?: string;

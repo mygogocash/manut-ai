@@ -22,7 +22,7 @@ import { isObj } from "../../lib/guards";
 export const SHEETS_APPEND = "google.sheets.append";
 
 /** The totals, as text from integer satang with their counts (`BooksDetail.totals`). VAT is a VAT-registered shop's only. */
-export interface BooksTotals {
+interface BooksTotals {
   sales: string;
   salesCount: number;
   refunds: string;
@@ -57,7 +57,7 @@ export interface OwnerBooks {
 }
 
 /** What a helper's request holds: that it waits for the owner, for which month and which sheet's title. */
-export interface HelperBooks {
+interface HelperBooks {
   operationType: typeof SHEETS_APPEND;
   ownerOnly: true;
   month: string;

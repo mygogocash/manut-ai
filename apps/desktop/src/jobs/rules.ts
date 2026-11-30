@@ -371,7 +371,7 @@ export interface Waiting<B> {
   readonly queuedAt: number;
 }
 
-export interface Round {
+interface Round {
   readonly id: string;
   /** helpers started and not back yet, by index */
   readonly out: readonly number[];

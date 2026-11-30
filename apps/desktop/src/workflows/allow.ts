@@ -9,7 +9,7 @@
 import type { Workflow } from "./file";
 
 /** What the person allowed for one file. */
-export interface Allowance {
+interface Allowance {
   /** SHA-256 of the file's exact text the person looked at, lowercase hex. */
   digest: string;
   /** The project folder's real path when they allowed it. */
@@ -21,9 +21,9 @@ export interface Allowance {
 /** Allowances by file name. */
 export type Allowances = Record<string, Allowance>;
 
-export const ALLOW_KEY = "manut.workflows.allowed";
+const ALLOW_KEY = "manut.workflows.allowed";
 /** At most this many files keep an allowance; the oldest goes first. The folder lists at most 100 files. */
-export const ALLOWED_MAX = 200;
+const ALLOWED_MAX = 200;
 
 /** Where a workflow stands: allowed and unchanged since, never allowed (a new file, a renamed one, one that took over another's
  *  name), or changed since the person allowed it. */
@@ -34,7 +34,7 @@ const plainFile = (f: string) => f.length <= 100 && /^[A-Za-z0-9][A-Za-z0-9._-]*
 const isDigest = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 
 /** The saved allowances; anything that is not exactly an allowance is left out, so it allows nothing. */
-export function parseAllowances(text: string | null): Allowances {
+function parseAllowances(text: string | null): Allowances {
   const out: Allowances = {};
   let v: unknown;
   try {
@@ -60,7 +60,7 @@ export function standingOf(wf: Pick<Workflow, "file" | "digest">, allowed: Allow
 }
 
 /** `allowed` held to ALLOWED_MAX, the newest kept. */
-export function boundAllowances(allowed: Allowances): Allowances {
+function boundAllowances(allowed: Allowances): Allowances {
   const list = Object.entries(allowed);
   if (list.length <= ALLOWED_MAX) return allowed;
   return Object.fromEntries(list.sort((a, b) => b[1].at - a[1].at).slice(0, ALLOWED_MAX));

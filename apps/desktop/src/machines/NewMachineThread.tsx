@@ -41,7 +41,7 @@ async function folderIdentity(folder: string | null): Promise<{ remote: string; 
 }
 
 /** What the chip says: the machine named, "Freest: " before the name of the freest, and a word when it has no room. */
-export function chipWords(machines: Machines, offer: ReturnType<typeof threadOffer>, target: string, agent: string): string {
+function chipWords(machines: Machines, offer: ReturnType<typeof threadOffer>, target: string, agent: string): string {
   if (!offer) return t(agent === "" ? "machines.new.chipAgent" : "machines.new.noMachine");
   const name = offer.name.trim() || t("machines.unnamed");
   const named = target === "freest" ? t("machines.chip.freestNamed", { name }) : name;

@@ -290,7 +290,7 @@ export interface Budget {
 
 /** "฿186 of ฿300", the canvas's `.planp` in the menu's foot. Anything that is not two whole, non-negative amounts draws
  *  nothing rather than a guess. */
-export function BudgetPill({ budget }: { budget: Budget }) {
+function BudgetPill({ budget }: { budget: Budget }) {
   const ok = (n: number) => Number.isSafeInteger(n) && n >= 0;
   if (!ok(budget.spentSatang) || !ok(budget.capSatang)) return null;
   const words = { spent: satangText(budget.spentSatang), cap: satangText(budget.capSatang) };

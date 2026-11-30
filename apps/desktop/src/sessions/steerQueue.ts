@@ -140,5 +140,3 @@ export function createSteerQueue(d: SteerQueueDeps) {
     },
   };
 }
-
-export type SteerQueue = ReturnType<typeof createSteerQueue>;

@@ -84,9 +84,9 @@ import { folderGroups, getFolderPrefs, orderFolders, pathKey } from "./folders";
 import { broughtBackNote, REWINDS, rewoundNote, TurnBook, turnTitle } from "./rewind";
 import { NO_RULES, signedOutSaid, errText } from "./sessionErrors";
 import { accountFor, TERM_REOPENS, termComesBack } from "./sessionPure";
-export { ACCOUNT_CLI, accountFor, RESIZE_SETTLE_MS, newConversationId } from "./sessionPure";
+export { ACCOUNT_CLI, accountFor } from "./sessionPure";
 import { readRecent, readTitles, titleKey, TITLED, readOpens } from "./sessionBooks";
-export { NO_RULES, signedOutSaid } from "./sessionErrors";
+import "./sessionErrors";
 import type { ModelOption, SessionsState, AgentLive, Term, ChatProc } from "./sessionTypes";
 export type { ModelOption, SessionsState, AgentLive } from "./sessionTypes";
 

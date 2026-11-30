@@ -19,7 +19,7 @@ import type { HelperRow } from "./helperAsks";
 import type { ReachKind } from "./reachBlocks";
 
 /** What each card offers: its one yes, and its no. approval-core has no standing yes, so neither does a card. */
-export const REACH_OPTIONS: Record<ReachKind, readonly ApprovalOption[]> = {
+const REACH_OPTIONS: Record<ReachKind, readonly ApprovalOption[]> = {
   read: [
     { id: "read", label: "let kit read", effect: "approve" },
     { id: "no", label: "no", effect: "decline" },
@@ -35,7 +35,7 @@ export const REACH_OPTIONS: Record<ReachKind, readonly ApprovalOption[]> = {
 };
 
 /** Who decides on this Mac, as approval-core records it. */
-export const DECIDED_BY = "this-mac";
+const DECIDED_BY = "this-mac";
 
 /** The chat a read or send card names, as the list and the reader had it when the card opened. */
 export interface ReachTarget {
@@ -78,7 +78,7 @@ export type ReachAsk = {
 );
 
 /** What each of Buddy's cards offers on Connected (item 102l-3): the same one yes and one no, in Buddy's words. */
-export const BUDDY_OPTIONS: Record<ReachKind, readonly ApprovalOption[]> = {
+const BUDDY_OPTIONS: Record<ReachKind, readonly ApprovalOption[]> = {
   read: [
     { id: "read", label: "let buddy read", effect: "approve" },
     { id: "no", label: "no", effect: "decline" },
@@ -94,7 +94,7 @@ export const BUDDY_OPTIONS: Record<ReachKind, readonly ApprovalOption[]> = {
 };
 
 /** Who decides one of Buddy's cards, as approval-core records it: the shop's owner, on this computer. */
-export const BUDDY_DECIDED_BY = "shop-owner";
+const BUDDY_DECIDED_BY = "shop-owner";
 
 /** One of Buddy's cards on Connected (item 102l-3): what Buddy asked of another of the shop's conversations, exactly as the person is
  *  shown it, kept as approval-core's `detail`. `buddy` tells it from a coding chat's card. */

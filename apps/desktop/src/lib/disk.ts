@@ -25,7 +25,7 @@ export interface DiskState {
 
 /** Settings › General's choices in GB; 0 = off. */
 export const DISK_WARN_CHOICES = [5, 10, 20, 50, 0] as const;
-export const DISK_WARN_DEFAULT = 20;
+const DISK_WARN_DEFAULT = 20;
 const KEY = "manut.diskWarn";
 
 export function diskWarn(): number {

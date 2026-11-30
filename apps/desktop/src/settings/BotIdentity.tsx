@@ -13,7 +13,7 @@ const SIDE = 256;
 const KINDS = ["image/png", "image/jpeg", "image/webp"];
 
 /** Center-crop to a square and scale to 256px PNG, so any photo fits Hermes' 2 MB cap and reads round. */
-export async function squarePicture(file: Blob): Promise<string> {
+async function squarePicture(file: Blob): Promise<string> {
   if (!KINDS.includes(file.type)) throw new Error(t("id.picKinds"));
   const url = URL.createObjectURL(file);
   try {
@@ -227,7 +227,7 @@ export function NameEditor({ bot }: { bot: Bot }) {
 const SOURCE: Record<string, string> = { slack: "Slack", discord: "Discord", cron: "Cron", telegram: "Telegram" };
 export const placeName = (src: string) => SOURCE[src] ?? src.charAt(0).toUpperCase() + src.slice(1);
 
-export function sinceLabel(ts: number | null): string {
+function sinceLabel(ts: number | null): string {
   if (!ts) return "—";
   const d = new Date(ts * 1000);
   return d.toLocaleDateString(lang(), { month: "short", day: "numeric", year: "numeric" });

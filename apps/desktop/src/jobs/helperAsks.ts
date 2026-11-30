@@ -13,13 +13,13 @@ import type { HelperBrief } from "./helperBlocks";
 import { ROUND_MAX } from "./rules";
 
 /** What the card offers: Start helpers, or Not now. approval-core has no standing yes, so neither does the card. */
-export const HELPERS_OPTIONS: readonly ApprovalOption[] = [
+const HELPERS_OPTIONS: readonly ApprovalOption[] = [
   { id: "start", label: "start helpers", effect: "approve" },
   { id: "notNow", label: "not now", effect: "decline" },
 ];
 
 /** Who decides on this Mac, as approval-core records it. */
-export const DECIDED_BY = "this-mac";
+const DECIDED_BY = "this-mac";
 
 /** Why a named agent will not start, as the card says it. Item 102h checks again when it starts each helper lane (signed in, its
  *  account's limit); the card says only what the app already knows from the agents it found on this Mac. */

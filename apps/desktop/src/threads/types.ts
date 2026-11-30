@@ -128,9 +128,6 @@ export function hideSplitBlocks(text: string): string {
 /** Store key of a thread's chat: the same `fold:<bot>:<id>` the bridge's `session`-tagged events land under. */
 export const threadKey = (bot: string, thread: string) => `fold:${bot}:${thread}`;
 
-/** How many thread rows a bot shows before "Show N more". */
-export const THREADS_SHOWN = 5;
-
 /** A title for a thread Hermes has not named yet: the first words of the first message (the bridge does the same). */
 export const firstWords = (text: string, n = 40) => {
   const one = text.split(/\s+/).filter(Boolean).join(" ");

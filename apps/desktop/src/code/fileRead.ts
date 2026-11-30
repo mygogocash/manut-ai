@@ -3,7 +3,7 @@ import { maskSecrets } from "@manut/mask-secrets";
 import { compareItemsByFuzzyScore, prepareQuery, scoreItemFuzzy, type FuzzyScorerCache, type IItemAccessor } from "./fuzzy-scorer";
 
 export interface LaneFiles { paths: string[]; cut: boolean }
-export interface FileHit { path: string; row: number; text: string }
+interface FileHit { path: string; row: number; text: string }
 export interface FileSearch { hits: FileHit[]; cut: boolean }
 export interface FileView { path: string; kind: "text" | "markdown" | "image" | "binary"; content: string; cut: boolean; hash?: string; tracked?: boolean }
 export interface FileSaved { status: "saved" | "conflict"; hash: string }

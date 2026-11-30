@@ -111,7 +111,7 @@ const systemTimers: Timers = {
 
 /** The relying party a phone's passkey is bound to: the exact host of the API origin, whose `/app/` the phone runs, so a
  *  passkey made on dev never answers in production (docs/remote-access.md, "Domain"). */
-export function relyingParty(origin: string): RelyingParty {
+function relyingParty(origin: string): RelyingParty {
   const url = new URL(origin);
   return { id: url.hostname, origin: `${url.protocol}//${url.host}` };
 }

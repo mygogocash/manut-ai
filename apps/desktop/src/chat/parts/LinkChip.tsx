@@ -61,7 +61,7 @@ function usePlaces(needed: boolean): LinkPlaces {
 }
 
 /** The label with a channel name swapped in when the bot knows the channel. */
-export function placedLabel(info: LinkInfo, p: LinkPlaces): string {
+function placedLabel(info: LinkInfo, p: LinkPlaces): string {
   if (info.service === "slack" && info.meta.channel) {
     const name = p.slack[info.meta.channel];
     if (name) return info.kind === "thread" ? t("lk.thread", { name }) : name;
@@ -152,7 +152,7 @@ export function withLinks(text: string, key = "l"): ReactNode[] {
 const BLOCK_FIRST = 10;
 
 /** The state of `url` when it is the node's own pull request (same repo and number) and GitHub said it. */
-export function prStateFor(url: string, pr: NodePr | undefined): PrState | undefined {
+function prStateFor(url: string, pr: NodePr | undefined): PrState | undefined {
   if (!pr?.state || !pr.repo) return undefined;
   const info = classifyLink(url);
   if (info?.kind !== "pr") return undefined;

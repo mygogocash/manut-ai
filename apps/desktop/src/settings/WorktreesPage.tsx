@@ -19,7 +19,7 @@ import { prefixProblem, setWorktreeSettings, useWorktreeSettings, WORKTREE_DEFAU
 import { Row } from "./DevRow";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 
-export const DEFAULT_LANES_FOLDER = "~/.manut/lanes";
+const DEFAULT_LANES_FOLDER = "~/.manut/lanes";
 
 export interface WorktreesViewProps {
   saved: WorktreeSettings;

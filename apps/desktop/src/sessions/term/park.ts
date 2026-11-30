@@ -84,7 +84,7 @@ interface BufferExtra {
 /** The Kitty keyboard protocol's state (xterm 6.1 `coreService.kittyKeyboard`): the flags in force, each screen's
  *  flags while the other is shown, and each screen's stack of pushed flags (`CSI > flags u`), so a program that
  *  pushed modes inside each other pops back to the outer one (`CSI < u`) after its terminal was parked. */
-export interface KittyState {
+interface KittyState {
   flags: number;
   mainFlags: number;
   altFlags: number;

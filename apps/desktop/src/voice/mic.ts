@@ -86,5 +86,3 @@ export function createMic(d: MicDeps) {
     cancel,
   };
 }
-
-export type Mic = ReturnType<typeof createMic>;

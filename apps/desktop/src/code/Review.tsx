@@ -535,7 +535,7 @@ export function flowProps(flow: ReviewFlow, suggest: boolean): Omit<ReviewViewPr
   };
 }
 
-export interface ReviewProps {
+interface ReviewProps {
   /** The lane's own folder (its worktree) and its title. */
   worktree: string;
   title: string;
@@ -544,7 +544,7 @@ export interface ReviewProps {
 }
 
 /** The panel of one lane: closed with its link, a draft or a method, or an ask, and what the last answer did. */
-export function Review({ worktree, title, pull = null }: ReviewProps) {
+function Review({ worktree, title, pull = null }: ReviewProps) {
   const flow = useReviewFlow(worktree, title, pull);
   const words = useTitleModel();
   if (!flow.can) return null;

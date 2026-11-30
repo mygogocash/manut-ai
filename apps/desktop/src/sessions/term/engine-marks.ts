@@ -132,13 +132,13 @@ function onMark(term: Terminal, s: State, data: string): void {
 
 /** The prompts terminal `term` was told of, oldest first: the buffer line each starts on and its command's exit
  *  code (null: not finished, or it said none). */
-export function promptMarks(term: Terminal): { line: number; exit: number | null }[] {
+function promptMarks(term: Terminal): { line: number; exit: number | null }[] {
   return (states.get(term)?.marks ?? []).filter((m) => !m.marker.isDisposed && m.marker.line >= 0).map((m) => ({ line: m.marker.line, exit: m.exit }));
 }
 
 /** Move `term`'s view to the previous (-1) or next (+1) prompt. False when it has no prompt marks (the key is then
  *  left to the terminal). */
-export function jumpToPrompt(term: Terminal, dir: -1 | 1): boolean {
+function jumpToPrompt(term: Terminal, dir: -1 | 1): boolean {
   const s = states.get(term);
   const b = term.buffer.active;
   const lines = promptMarks(term).map((m) => m.line);
@@ -164,9 +164,9 @@ const PREV = new Set(["ArrowUp", "PageUp"]);
 const NEXT = new Set(["ArrowDown", "PageDown"]);
 
 /** Sent (bubbling) on a terminal's element when its shell reports a folder that counts (OSC 7): `detail` is the path. */
-export const CWD_EVENT = "manut-term-cwd";
+const CWD_EVENT = "manut-term-cwd";
 /** Sent (bubbling) on a terminal's element when its program reports progress (OSC 9;4): `detail` is busy or done. */
-export const PROGRESS_EVENT = "manut-term-progress";
+const PROGRESS_EVENT = "manut-term-progress";
 
 /** The three escapes for one terminal (called once it is open, again for one made again after parking; `el` holds
  *  it and outlives a remake, so its owner listens there). Returns what undoes it. */

@@ -8,9 +8,9 @@ import { lang, locale, t } from "../../i18n";
 import { programBase, whyText } from "../../sessions/custom";
 
 /** Where an entry stands (acp_registry.rs `State`). */
-export type RegistryState = "offered" | "there" | "yours" | "quarantine" | "platform" | "env" | "start" | "bin" | "refused";
+type RegistryState = "offered" | "there" | "yours" | "quarantine" | "platform" | "env" | "start" | "bin" | "refused";
 /** How an offered entry is installed by the person: an npm package, a uv tool, or an archive they download. */
-export type RegistryVia = "npx" | "uvx" | "binary" | "";
+type RegistryVia = "npx" | "uvx" | "binary" | "";
 
 /** One registry entry as listed (acp_registry.rs `Offer`). */
 export interface RegistryOffer {

@@ -5,7 +5,7 @@ import { isObj } from "../lib/guards";
 // nothing, never as a guess.
 
 /** One account a CLI is signed in to: its name, its host when it is not the usual one ("" for github.com and gitlab.com). */
-export interface SourceAccount {
+interface SourceAccount {
   name: string;
   host: string;
   active: boolean;

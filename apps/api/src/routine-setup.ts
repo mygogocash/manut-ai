@@ -32,7 +32,7 @@ import { memberOn, type RoutineRun, type RoutineState, type StoredRoutine, type 
 import { scheduleStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 import type { WorkerMember } from "./workers";
 
-export const WORKERS: readonly WorkerMember[] = ["nam", "pim", "ton"];
+const WORKERS: readonly WorkerMember[] = ["nam", "pim", "ton"];
 
 /// The kinds of routine each worker's job can carry out, from what each can draft (workers.ts): Nam drafts replies to
 /// customers; Pim drafts posts, which sending later asks for; Ton drafts the owner's summaries and the books, which is
@@ -77,17 +77,18 @@ export type RoutineInput = {
   member?: unknown;
 };
 
+// @public The web routine contract tests read this union by name from the raw source.
 export type BuildRefusal = RoutineRefusal | "unknown_member" | "wrong_member" | "invalid_request";
 export type BuildResult = { ok: true; routine: StoredRoutine } | { ok: false; error: BuildRefusal };
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-export function isWorkerMember(value: unknown): value is WorkerMember {
+function isWorkerMember(value: unknown): value is WorkerMember {
   return typeof value === "string" && (WORKERS as readonly string[]).includes(value);
 }
 
 /// Who runs a routine when nobody said: Nam for a reply, Ton for everything else (a brief or a draft is Ton's first).
-export function defaultMember(action: ActionKind): WorkerMember {
+function defaultMember(action: ActionKind): WorkerMember {
   return action === "reply" ? "nam" : "ton";
 }
 
@@ -115,7 +116,7 @@ export function buildRoutine(input: RoutineInput, options: { nowMs: number; paus
 }
 
 /// The routine-rules routine a stored one is, for the package's functions.
-export function rulesOf(routine: StoredRoutine): Routine {
+function rulesOf(routine: StoredRoutine): Routine {
   return { id: routine.id, name: routine.name, action: routine.action, timeZone: routine.timeZone,
     trigger: routine.trigger, asksFirst: routine.asksFirst };
 }
@@ -233,7 +234,7 @@ const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frid
 /// The trigger a template's words describe: the forms `describeTrigger` writes, read back. "When a size drops under 3"
 /// is read as stock below 3: until a stock feed exists neither runs, and the routine's name keeps what it is for.
 /// Null for words in any other form, and routine-rules checks the rest (a time that is not one, a day out of range).
-export function triggerOf(words: string): Trigger | null {
+function triggerOf(words: string): Trigger | null {
   const time = "(\\d{2}:\\d{2})";
   let match: RegExpExecArray | null;
   if ((match = new RegExp(`^Every day at ${time}$`).exec(words))) return { kind: "daily", at: match[1]! };
@@ -271,7 +272,7 @@ function memberOf(kind: RoutineKind, does: string): WorkerMember {
 }
 
 /// A template's routines as this shop's, each paused until the owner turns it on, so nothing runs by surprise.
-export function templateRoutines(template: ShopTemplate, nowMs: number):
+function templateRoutines(template: ShopTemplate, nowMs: number):
   { ok: true; routines: StoredRoutine[] } | { ok: false; error: BuildRefusal } {
   const routines: StoredRoutine[] = [];
   for (const routine of template.routines) {

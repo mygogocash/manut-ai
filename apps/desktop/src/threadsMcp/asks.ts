@@ -12,7 +12,7 @@ import { InMemoryApprovalStore, type ApprovalOption, type DecideResult } from "@
 export type McpAskKind = "read" | "send" | "open";
 
 /** What each card offers: its one yes, and its no. */
-export const MCP_OPTIONS: Record<McpAskKind, readonly ApprovalOption[]> = {
+const MCP_OPTIONS: Record<McpAskKind, readonly ApprovalOption[]> = {
   read: [
     { id: "read", label: "let it read", effect: "approve" },
     { id: "no", label: "no", effect: "decline" },
@@ -28,7 +28,7 @@ export const MCP_OPTIONS: Record<McpAskKind, readonly ApprovalOption[]> = {
 };
 
 /** Who decides on this Mac, as approval-core records it (102k's own). */
-export const DECIDED_BY = "this-mac";
+const DECIDED_BY = "this-mac";
 
 let store = new InMemoryApprovalStore();
 
