@@ -6,6 +6,9 @@
 the app, a Tauri window, a daemon or a real PTY. It keeps one canonical, unopened xterm alive and feeds
 it through `sessions/term/engine.ts:feed`. A presentation xterm receives copied screen/output frames.
 Neither capture, refusal nor return creates, restarts or closes a program, or sends repaint keys.
+Since item 163i the canonical side is `sessions/termOwner.ts`, which every session terminal uses (see "Item 163i: the owner
+of a session terminal" below), and the stand-in is a thin shell that runs that owner over a fake program, so these tests
+prove the real code. The presentation side is still connected to no window (that is 163j).
 
 The proof uses the installed xterm `6.1.0-beta.338`, SerializeAddon `0.15.0-beta.332` and
 UnicodeGraphemesAddon `0.5.0-beta.332`. Both sides enable Kitty keys and Unicode `15-graphemes`.
@@ -52,7 +55,7 @@ Readiness requires that generation, the last delivered sequence, the current can
 an empty display queue to agree. Stale, premature or duplicate receipts cannot enable input or add
 PTY credit. Closing returns input to main and invalidates late receipts.
 
-Only canonical processing calls the credit callback, once per PTY message with its UTF-8 byte count,
+Only canonical processing credits a program, once per PTY message with its UTF-8 byte count,
 including empty messages. Display replay never calls credit or history. The presentation does not
 call `afterOpen`, install history, bell, clipboard or link handlers, or get host callbacks. Stdin is
 disabled while replay is parsed; parser replies emitted while interactive are also filtered out.
@@ -108,3 +111,34 @@ A terminal holds a picture only once a program placed one and while the scrollba
 
 Pictures off holds none: a terminal without the add-on swallows picture sequences exactly as a copy of it would. A read
 that fails counts as held. Nothing here turns images off, clears a picture or sends a key.
+
+A picture can also arrive after a move. A copy has no image add-on, so a sixel in the output frames would be swallowed
+there while the canonical add-on advances its cursor, and the two screens would drift. The engine therefore tells the owner
+each time a picture is placed (`PICTURE_EVENT` on the terminal's element: the add-on keeps a new picture, or a Kitty
+virtual placement's command is taken). With a display connected the owner drops its generation, which needs a fresh
+snapshot, and that snapshot is refused with `images`, so the terminal comes back to main. Placing a picture is the one
+thing that ends a display without anything having gone wrong.
+
+## Item 163i: the owner of a session terminal
+
+`sessions/termOwner.ts` holds everything a session terminal's program is given or told, apart from where the terminal is
+shown. `sessions/terminals.ts` makes one `TermOwner` per terminal record (lazily, so a record built by hand in a test has
+one) and uses it for each of these; the xterm drawn on the page is the main window's display of it, and a copy of its screen
+in another window would be a second display.
+
+| What | Where in the owner | Rule |
+| --- | --- | --- |
+| The program's output and its credit | `forRun(run, io).output`, `known`, `release` | Each message goes into the canonical xterm and is acknowledged once, with its UTF-8 size, in the xterm's write callback, in order, to its own run only. A replaced run's output is drawn and never acknowledged to its successor. What is parsed before the host names the program is owed and acknowledged together by `release`. A display never calls any of this. |
+| Text the app draws (a notice that a program ended, an error, the modes taken back after an agent died) | `print` | Parsed like output but no credit. Every canonical write goes through the owner, so a display gets it as a frame. |
+| The replies and the person's input | `watch`, `accepts`, `write`, `user` | A program takes input only while it runs and its row is not waiting to be undone (`hostId`, `closed`, `held`): one gate for the xterm's `onData`, a dropped file's path and a bot prompt the person allowed. The xterm's own replies always go. The person's bytes go from the page only while the page is `active`, and from a display only while it is. xterm's `onUserInput` tells the two apart. An xterm without it passes every byte as before and is never offered a display (`input provenance`). |
+| The size | `tellSize`, `resize`, `mayFit`, `userResize` | One place tells the program a size, after a drag settles (32 ms), with the redraw nudge when xterm reflowed and came back. A display's size is applied after the messages before it and tells the program at once. The page does not fit the terminal while another display holds it. A fit that changed the size under a connected display ends that display's generation. |
+| Closing | `stopProgram` | The one place a program is closed. Showing, hiding, capturing or closing a display never calls it, and the owner has no way to start a program: the sessions store asks the host, and tells the run its id. |
+
+With no display connected, which is every terminal today, a message goes into the xterm in the tick it arrives, exactly as
+before. Only `capture` and `resize` are ordered points: each waits for an empty write behind everything already given to
+the xterm, runs, and meanwhile the messages after it wait in the owner's queue instead of the xterm. That is the whole of
+163a's "capture between two messages", without a promise hop for every message of the program in the common case.
+
+What this item does not do, and 163j must: move a terminal to another window; keep a terminal with a connected display from
+parking in main (parking keeps no pending wrap, which the display may still have); mark a row used from a display's input
+(the `input` hook is there for it); explain a refusal in words.

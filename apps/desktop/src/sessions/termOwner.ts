@@ -59,6 +59,8 @@ export interface OwnerHooks {
   /** Bytes from a display went to the program: the person's (`user`) or the terminal's own replies (`reply`). The sessions
    *  store marks a row used from here. */
   input?(data: string, origin: "user" | "reply"): void;
+  /** The serialize add-on's constructor, as the engine loads it. Only a test replaces it (a chunk that would not load). */
+  serialize?(): Promise<typeof SerializeAddon>;
 }
 
 /** One run of the terminal's program, as far as its output goes. */
@@ -172,7 +174,8 @@ export class TermOwner {
         // an empty write is behind everything the xterm was given, so its callback says those were parsed; what comes
         // after waits in the queue, outside the xterm, until this point has run
         const parsed = new Promise<void>((done) => feed(this.t.term, "", done));
-        // a point that cannot be prepared still runs (and says so): the terminal's output never waits on it for ever
+        // a point that cannot be prepared (a chunk that would not load) still runs and says so: the terminal's output never
+        // waits on it for ever
         const go = () => {
           op.state = "ready";
           this.pump();
@@ -191,8 +194,7 @@ export class TermOwner {
       this.queue.push({
         kind: "barrier",
         state: "idle",
-        // a chunk that would not load must not wedge the terminal's output: the point runs and says it could not
-        prepare: prepare.catch(() => undefined),
+        prepare,
         run: () => {
           try {
             resolve(run());
@@ -347,7 +349,7 @@ export class TermOwner {
     this.invalidate();
     const generation = this.generation;
     let Serialize: typeof SerializeAddon | undefined;
-    const prepare = loadSerialize().then((ctor) => void (Serialize = ctor));
+    const prepare = (this.hooks.serialize ?? loadSerialize)().then((ctor) => void (Serialize = ctor));
     return this.ordered<Capture>(
       () => {
         if (!this.connected || this.generation !== generation) return { supported: false, reason: "superseded" };
