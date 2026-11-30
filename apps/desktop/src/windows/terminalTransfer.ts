@@ -3,7 +3,7 @@ import { Terminal, type IDisposable } from "@xterm/xterm";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { feed } from "../sessions/term/engine";
-import { drawsImages } from "../sessions/term/engine-image";
+import { holdsPicture } from "../sessions/term/engine-image";
 import { cannotPark, carriedOf, extras, innerOf, putCarried, type Carried } from "../sessions/term/park";
 
 const utf8 = new TextEncoder();
@@ -119,8 +119,9 @@ export class TerminalTransfer {
       if (!inner || !carried) return fail("unknown engine state");
       const reason = cannotPark(inner);
       if (reason) return fail(reason);
-      // Parking drops image pixels and pending wrap. A live transfer cannot silently lose either.
-      if (drawsImages(this.canonical)) return fail("images");
+      // Parking drops image pixels and pending wrap. A live transfer cannot silently lose either. Pictures on with none
+      // placed (the default) lose nothing, so only a picture still held in the scrollback refuses (item 163i).
+      if (holdsPicture(this.canonical)) return fail("images");
       const buffers = [this.canonical.buffer.normal, this.canonical.buffer.alternate];
       if (buffers.some((buffer) => buffer.cursorX >= this.canonical.cols)) return fail("pending wrap");
       // A continuation at the scrollback cap has no preceding row for SerializeAddon to wrap from.

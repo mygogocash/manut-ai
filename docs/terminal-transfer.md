@@ -34,7 +34,7 @@ the cases below, not arbitrary xterm state or pixel-identical browser rendering.
 | Kitty keyboard protocol | Yes | Flags and nested stacks in both screens survive transfer, stack pops and return to normal. |
 | Bracketed paste and tested application modes | Yes | DECSET 2004, application cursor/keypad, insert, reverse-wrap, focus and wrap modes match. A presentation paste is bracketed and reaches the owner once as user input. |
 | Graphemes | Yes, for parsed characters | Combining marks, CJK, Hangul, a ZWJ family, a skin-tone sequence and a flag have matching cells and widths. |
-| Images: sixel, iTerm2, Kitty and virtual placements | Unsupported | Any engine with the real image add-on attached is refused, even with an empty store. SerializeAddon plus extras does not carry image pixels; the original add-on remains attached. No image rendering is claimed. |
+| Images: sixel, iTerm2, Kitty and virtual placements | Yes while none is held; unsupported once one is | SerializeAddon plus extras does not carry image pixels, so a picture a program placed and the scrollback still holds returns `images` (`engine-image.ts:holdsPicture`). Pictures on with none placed, which every default terminal is, move whole. A picture that scrolled out no longer counts: the add-on drops each picture when its last row is trimmed. The original add-on stays attached; no image rendering is claimed. Item 163i, below. |
 | Partial escape sequence | Unsupported at that boundary | An incomplete CSI returns `mid sequence`. Main consumes the remainder into the same parser and produces `helloRED`. |
 | Partial UTF-8 or UTF-16 character | Unsupported at that boundary | A split emoji returns `mid sequence`; its remainder completes the original parser's character. |
 | Resize while capture is in flight | Resnapshot required | Canonical resize and the stand-in PTY resize callback precede the new screen sequence. Old generation receipts cannot enable input; a fresh snapshot matches at 42 by 9. |
@@ -82,13 +82,29 @@ its screen, detach its images or synthesize a key to obtain a convenient snapsho
 may naturally finish on later output; any later move is a fresh capture. A slow display needs a fresh
 snapshot or Return to main. No UI or translated explanation is added in this proof.
 
-Show images currently defaults to on (`sessions/term/settings.ts`). The conservative image guard thus
-also excludes a default image-enabled terminal with no pictures yet. Do not silently switch images
-off to make detachment available. Later terminal integration must preserve this refusal or prove a
-less restrictive image-state boundary first.
+Show images defaults to on (`sessions/term/settings.ts`). 163a refused every terminal with the image add-on
+attached, so no default terminal could move. Item 163i draws the finer boundary below. Do not silently switch images
+off to make detachment available.
 
 `src/windows/terminalTransfer.test.ts` is the proof. Nearby `park`, input, IME and image tests remain
 the engine regression coverage. The mutation check temporarily let `delivered` grant PTY credit;
 the once-per-message credit test failed, and the mutation was removed. This is not proof of Tauri
 transport, hidden-window responsiveness, live PTY delivery, browser pixels or real image transfer.
 Those require the later items; terminal detachment remains unavailable in this branch.
+
+## Item 163i: the image boundary
+
+A terminal holds a picture only once a program placed one and while the scrollback still has it. `holdsPicture`
+(`sessions/term/engine-image.ts`) answers true when any of these is so:
+
+- The image add-on keeps a decoded picture (sixel, iTerm2 inline images, Kitty pictures placed at the cursor). The add-on
+  registers an end marker on the last row each picture covers and drops the picture when xterm trims that row, so storage
+  reads empty again once it scrolled out. A picture fully overwritten by text is dropped only with its row, so it is still
+  held until then: a refusal that was not needed, never a picture lost.
+- A Kitty virtual picture (Unicode placeholders) is kept in the placeholder store. The program may print its placeholders at
+  any time with no command, so a kept picture holds even before any cell shows it.
+- A placeholder cell (U+10EEEE) is on either screen or in the scrollback while the overlay is on. A copy would show the glyph
+  where the overlay blanked it.
+
+Pictures off holds none: a terminal without the add-on swallows picture sequences exactly as a copy of it would. A read
+that fails counts as held. Nothing here turns images off, clears a picture or sends a key.

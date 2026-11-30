@@ -27,9 +27,21 @@ export interface Placeholders {
   dispose(): void;
 }
 
+/** Whether any row of `term`'s two screens, the scrollback included, holds a placeholder cell. Read only (nothing is drawn);
+ *  its cost is every row's text, so a caller asks it when a picture's presence matters (a terminal moving to another window),
+ *  not on each frame. */
+export function placeholdersIn(term: Terminal): boolean {
+  for (const buf of [term.buffer.normal, term.buffer.alternate]) {
+    for (let y = 0; y < buf.length; y++) if (buf.getLine(y)?.translateToString(false).includes(MARK)) return true;
+  }
+  return false;
+}
+
 /** Starts taking virtual placements in `term` and painting their placeholders. Register AFTER the image add-on, so
- *  this handler is asked first (xterm asks the newest first) and the add-on still gets every other Kitty command. */
-export function attachPlaceholders(term: Terminal, decode: Decode = decodeInPage, addon?: AddonView, wasSeen = false): Placeholders {
+ *  this handler is asked first (xterm asks the newest first) and the add-on still gets every other Kitty command.
+ *  `onPlaced` runs, inside the parse, each time a virtual placement's command is taken (its pictures may still be
+ *  decoding), which is when a picture the program is about to print as placeholders became possible. */
+export function attachPlaceholders(term: Terminal, decode: Decode = decodeInPage, addon?: AddonView, wasSeen = false, onPlaced?: () => void): Placeholders {
   let frame = 0;
   let canvas: HTMLCanvasElement | null = null;
   let painted = false; // the canvas holds something
@@ -172,7 +184,10 @@ export function attachPlaceholders(term: Terminal, decode: Decode = decodeInPage
   const subs: IDisposable[] = [
     term.parser.registerApcHandler({ final: "G" }, (data) => {
       const mine = store.handle(data);
-      if (mine) seen = true; // also one refused: its placeholder cells still must not show the glyph
+      if (mine) {
+        seen = true; // also one refused: its placeholder cells still must not show the glyph
+        onPlaced?.();
+      }
       return mine;
     }),
     // in the frame xterm just drew, so the overlay never shows the previous screen
