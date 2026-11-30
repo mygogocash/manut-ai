@@ -14,15 +14,15 @@ import type { BotReady, ModelOptions } from "../../lib/protocol";
 import { getStore } from "../../state/store";
 
 /** The providers whose own sign-in the block opens (src-tauri hermes_auth.rs SIGN_IN). */
-export const SIGN_IN = ["openai-codex", "nous"] as const;
+const SIGN_IN = ["openai-codex", "nous"] as const;
 export type SignIn = (typeof SIGN_IN)[number];
-export const isSignIn = (p: string): p is SignIn => (SIGN_IN as readonly string[]).includes(p);
+const isSignIn = (p: string): p is SignIn => (SIGN_IN as readonly string[]).includes(p);
 
 export const POLL_MS = 3_000;
 export const WAIT_MS = 10 * 60_000;
 
 /** checking: asked, no answer yet (nothing shows). ready: the bot can answer. not: it cannot (the block shows). */
-export type ReadyStatus = "checking" | "ready" | "not";
+type ReadyStatus = "checking" | "ready" | "not";
 
 export interface BotReadyState {
   status: ReadyStatus;
@@ -177,10 +177,10 @@ export function createReady(deps: ReadyDeps) {
   };
 }
 
-export type Ready = ReturnType<typeof createReady>;
+type Ready = ReturnType<typeof createReady>;
 
 let single: Ready | null = null;
-export function getReady(): Ready {
+function getReady(): Ready {
   if (!single) {
     const store = getStore();
     const r = createReady({

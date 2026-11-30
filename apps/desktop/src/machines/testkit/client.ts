@@ -10,7 +10,7 @@ export const HOST = "H".repeat(43);
 export const DEVICE = "12345678-1234-1234-1234-123456789ABC";
 export const OTHER = "87654321-4321-4321-4321-CBA987654321";
 export const ORIGIN = "https://dev.manut.xyz";
-export const CHAT: ChatView = {
+const CHAT: ChatView = {
   chat: "agent:one", title: "Check the shop", state: "needs_you", step: null,
   messages: [{ id: "m1", role: "assistant", text: "https://example.test stays text", ts: 1 }],
   asks: [

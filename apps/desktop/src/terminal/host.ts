@@ -8,7 +8,7 @@ import { mockPtyOut, nextMockPty } from "../sessions/fg";
 import { setThisHost } from "../sessions/term/engine-marks";
 import { inTauri } from "../lib/tauri";
 
-export interface ShellStarted {
+interface ShellStarted {
   id: number;
   /** the folder the shell started in: the one asked for when it exists, else home */
   cwd: string;

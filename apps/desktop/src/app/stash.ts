@@ -27,7 +27,7 @@ export const UNDO_MS = 10_000;
 const MAX_TEXT = 20_000;
 
 /** One file of a draft: its saved copy's path, and what the box needs to show it again. */
-export interface DraftFile {
+interface DraftFile {
   name: string;
   size: number;
   kind: OutFile["kind"];
@@ -224,7 +224,7 @@ export function takeDraft(id: string): Stashed | null {
 }
 
 /** Hand a taken draft's files to chat `key`'s box; the box reads them with `filesOf` when it shows. */
-export function handFiles(key: string, e: Stashed): void {
+function handFiles(key: string, e: Stashed): void {
   if (e.files.length) handed.set(key, e);
 }
 

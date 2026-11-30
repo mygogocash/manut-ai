@@ -150,7 +150,7 @@ function keysAre(value: Record<string, unknown>, keys: readonly string[]): boole
   return present.length === keys.length && present.every((key) => keys.includes(key));
 }
 
-export function isSubmitAction(value: unknown): value is SubmitAction {
+function isSubmitAction(value: unknown): value is SubmitAction {
   return typeof value === "string" && (SUBMIT_ACTIONS as readonly string[]).includes(value);
 }
 
@@ -190,7 +190,7 @@ export function submitWriteOf(value: unknown): SubmitWrite | "unknown_action" | 
 }
 
 /// The write a stored proposal's payload holds, with the site's name, or null when it does not read as one.
-export function submitPayloadOf(payload: unknown): SubmitPayload | null {
+function submitPayloadOf(payload: unknown): SubmitPayload | null {
   if (!isRecord(payload) || typeof payload.site !== "string") return null;
   const { site, ...rest } = payload;
   const write = submitWriteOf(rest);
@@ -221,7 +221,7 @@ const NOTHING_SUBMITTED: ReadonlySet<string> = new Set(["page_unavailable", "sel
   "grant_refused", "submit_refused", "not_run", "navigation_refused"]);
 
 /// How a write settles from its step's report, as the broker settles a provider's answer.
-export function submitSettlement(outcome: "done" | "failed", code: string | null): "confirmed" | "failed" | "unknown" {
+function submitSettlement(outcome: "done" | "failed", code: string | null): "confirmed" | "failed" | "unknown" {
   if (outcome === "done") return "confirmed";
   return code !== null && NOTHING_SUBMITTED.has(code) ? "failed" : "unknown";
 }

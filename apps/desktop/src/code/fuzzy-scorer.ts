@@ -814,7 +814,7 @@ function fallbackCompare<T>(
 // #region Query normalizer
 // ---------------------------------------------------------------------------
 
-export interface IPreparedQueryPiece {
+interface IPreparedQueryPiece {
 	original: string;
 	originalLowercase: string;
 	pathNormalized: string;

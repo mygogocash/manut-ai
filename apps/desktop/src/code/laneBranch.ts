@@ -32,7 +32,7 @@ export function isLaneBranch(name: string): boolean {
 }
 
 /** A branch returned by git, including an existing branch outside Kit's naming convention. */
-export function isBranch(name: string): boolean {
+function isBranch(name: string): boolean {
   return !!name && !name.startsWith("-") && name !== "HEAD" && !name.endsWith(".") && !name.includes("..") && !name.includes("@{")
     && !/[\x00-\x20\x7f~^:?*\[\\]/.test(name) && name.split("/").every((p) => !!p && !p.startsWith(".") && !p.endsWith(".lock"));
 }

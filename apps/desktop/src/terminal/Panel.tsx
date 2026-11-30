@@ -30,9 +30,9 @@ import { panelPaneKey } from "./panelKeys";
 import { keysRecording } from "../app/keys";
 
 /** The thread view's hook (re-exported from ./state, which loads no terminal code): the open thread's folder. */
-export { setTerminalCwd } from "./state";
+import "./state";
 
-export const PANEL_H_KEY = "manut.termpanel.h";
+const PANEL_H_KEY = "manut.termpanel.h";
 export const PANEL_H_DEFAULT = 260;
 export const PANEL_H_MIN = 120;
 /** what the view above keeps at the least */

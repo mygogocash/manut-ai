@@ -10,7 +10,7 @@ import type { TaskHost } from "./host";
 import { mapStackLayer, walkInferredChain, type PullRequestStack, type StackPullRequestNode } from "./stack/pull-request-stack";
 export interface StackSnapshot { nodes: StackPullRequestNode[]; defaultBranch: string; methods: string[] }
 export interface StackRequest { repo: string; numbers: number[]; method: string }
-export interface StackLayer { number: number; node: string; head: string; branch: string; base: string; method: string; queue: boolean }
+interface StackLayer { number: number; node: string; head: string; branch: string; base: string; method: string; queue: boolean }
 export interface StackAsk { id: string; repo: string; layers: StackLayer[] }
 export interface StackDone { outcome: "done" | "declined" | "refused" | "queued"; completed: number[]; stopped: number | null; error: string }
 export type StackHost = Pick<TaskHost, "pullStackRead" | "pullStackAsk" | "pullStackSettle" | "pullStackWithdraw">;
@@ -46,7 +46,7 @@ export function stackWords(error: string): string {
 /** A repository with more than 100 open requests, or an answer past the cap, cannot be read as a stack at all and no second read
  *  changes that, so a request's detail says nothing about it. Any other failure offers Read again. */
 export function stackReadFailed(error: string | null): boolean { return !!error && !/\bstack_(incomplete|too_large)\b/.test(error); }
-export function restackPrompt(repo: string, stack: PullRequestStack): string {
+function restackPrompt(repo: string, stack: PullRequestStack): string {
   const lines = [t("prs.stack.prompt", { repo: maskSecrets(repo) }), t("prs.stack.untrusted")];
   for (const n of stack.layers) lines.push(t("prs.stack.promptLayer", { n: n.number, head: maskSecrets(n.headRefName), base: maskSecrets(n.baseRefName) }));
   lines.push(t("prs.stack.promptAsk"));

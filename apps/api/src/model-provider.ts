@@ -6,7 +6,7 @@
 
 import type { FetchImpl } from "./connectors/types";
 
-export type ChatMessage = { role: "user" | "assistant"; content: string };
+type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export type ChatRequest = {
   model: string;

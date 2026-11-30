@@ -9,7 +9,7 @@ import { t as tr, type Key } from "../../i18n";
 /** "Slack channel" in the current language. */
 const k = (svc: string, kind: Key) => tr("lk.svcKind", { svc, kind: tr(kind) });
 
-export type LinkService =
+type LinkService =
   | "github"
   | "slack"
   | "discord"

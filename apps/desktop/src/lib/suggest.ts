@@ -17,7 +17,7 @@ import { changes } from "./changes";
 export const SUGGEST_KEY = "manut.suggest";
 
 /** The agents that have an honest way to be asked for a suggestion. */
-export const SUGGEST_AGENTS: readonly string[] = ["claude"];
+const SUGGEST_AGENTS: readonly string[] = ["claude"];
 
 /** Whether a chat with `agent` can show suggestions (it has a way to be asked, whatever the setting). */
 export const suggestWorks = (agent: string): boolean => SUGGEST_AGENTS.includes(agent);

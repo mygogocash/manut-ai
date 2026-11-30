@@ -53,7 +53,7 @@ export interface MoveDeps {
   id?(): string;
 }
 
-export interface Why { ok: false; why: string }
+interface Why { ok: false; why: string }
 type Done<T> = ({ ok: true } & T) | Why;
 const no = (why: string): Why => ({ ok: false, why });
 

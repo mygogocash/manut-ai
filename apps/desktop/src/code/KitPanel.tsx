@@ -40,7 +40,7 @@ import { setCodeProject, shownProject, useCodeProject } from "./codeProject";
 import { NextStep } from "./NextStep";
 
 /** A session of this project whose changes hold a key. */
-export interface KeyNote {
+interface KeyNote {
   session: string;
   files: string[];
 }

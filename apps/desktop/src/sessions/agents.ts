@@ -173,7 +173,7 @@ export const isAgentId = (v: unknown): v is AgentId => typeof v === "string" && 
  *  `thread/resume`, OmO `--session`, DSH `--session-id` (DeepSeek Harness's own session), OpenCode
  *  `session/resume` (or `session/load`), Grok `session/resume` (item 101b: its ACP server offers it). pi and oh-my-pi
  *  start a new one. A generic ACP agent continues when its row says so ([`continues`]). */
-export const CONTINUES: readonly BuiltinId[] = ["claude", "codex", "omo", "dsh", "opencode", "grok"];
+const CONTINUES: readonly BuiltinId[] = ["claude", "codex", "omo", "dsh", "opencode", "grok"];
 
 /** Whether `agent`'s Restart (and a restart of manut) continues its conversation. */
 export const continues = (agent: AgentId): boolean => (isBuiltin(agent) ? CONTINUES.includes(agent) : !!acpRow(agent)?.continues);
@@ -340,7 +340,7 @@ export function sessionMode(agents: AgentInfo[] | null | undefined, rec: Pick<Se
 
 /** `draft` = a New session chat whose agent and folder can still change: nothing runs until its first message
  *  (or Start, for an agent that opens in its terminal). */
-export type SessionStatus = "draft" | "starting" | "running" | "exited" | "failed";
+type SessionStatus = "draft" | "starting" | "running" | "exited" | "failed";
 
 export interface SessionRec {
   /** A terminal run's hook observation, in memory only. A new process starts without it. */
@@ -446,7 +446,7 @@ export interface SessionRec {
 }
 
 /** What a helper lane's record names of its lead and its round (SessionRec `helperOf`). */
-export interface HelperOf {
+interface HelperOf {
   lead: string;
   job: string;
   round: string;

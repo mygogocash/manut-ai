@@ -29,7 +29,7 @@ export interface FindRequest {
 }
 
 /** The add-on stops counting here; the bar then says "more than". */
-export const FIND_LIMIT = 2000;
+const FIND_LIMIT = 2000;
 
 /** How a text is matched: letter case counts, and the text is a regular expression. */
 export interface FindOptions {

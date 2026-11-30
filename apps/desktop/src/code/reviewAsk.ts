@@ -14,13 +14,13 @@ import type { SessionHost } from "../sessions/host";
 import type { RepoAsk, ReviewAsk, ReviewDone } from "./source";
 
 /** What every ask offers: yes, this once, or no. approval-core has no standing yes, so neither does the ask. */
-export const REVIEW_OPTIONS: readonly ApprovalOption[] = [
+const REVIEW_OPTIONS: readonly ApprovalOption[] = [
   { id: "yes", label: "yes", effect: "approve" },
   { id: "no", label: "no", effect: "decline" },
 ];
 
 /** Who decides on this Mac, as approval-core records it. */
-export const DECIDED_BY = "this-mac";
+const DECIDED_BY = "this-mac";
 
 let store = new InMemoryApprovalStore();
 

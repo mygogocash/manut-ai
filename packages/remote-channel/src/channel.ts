@@ -24,13 +24,13 @@ import type { DirectionKeys, HandshakeKeys } from "./keys";
 /// message from a phone (`MAX_PAYLOAD_BYTES` in `apps/api/src/relay-object.ts`). The Mac's frames
 /// carry 4 more bytes, the stream number, which its socket adds outside this package.
 
-export const RECORD_TYPE = 0x30;
+const RECORD_TYPE = 0x30;
 const VERSION = 0x01;
 const TAG_BYTES = 16;
 /// The relay's largest payload in one binary message (relay protocol v1, section 9).
 export const MAX_FRAME_BYTES = 65_532;
 /// Type byte, flags byte and tag.
-export const RECORD_OVERHEAD = 1 + 1 + TAG_BYTES;
+const RECORD_OVERHEAD = 1 + 1 + TAG_BYTES;
 export const MAX_CHUNK_BYTES = MAX_FRAME_BYTES - RECORD_OVERHEAD;
 /// Records one key may seal in one direction. RFC 8446, section 5.5, gives AES-GCM a safety
 /// margin of about 2^-57 for 2^24.5 records of TLS's full size, 16 KiB. These records are up to

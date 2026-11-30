@@ -28,7 +28,7 @@ import { fileWhyWords, nextWords, refusedWords, runLine, standingWords, whenWord
 import { Icon } from "../ui/icons";
 
 /** How many runs each workflow shows; the rest stay kept, within the history's bounds. */
-export const HISTORY_SHOWN = 10;
+const HISTORY_SHOWN = 10;
 
 export interface WorkflowsViewProps {
   settings: WorkflowSettings;

@@ -13,7 +13,7 @@ export interface ShellFile {
 
 export type FolderState = "ok" | "missing" | "link" | "unreadable";
 
-export interface ShellFolder {
+interface ShellFolder {
   path: string;
   state: FolderState;
   files: ShellFile[];
@@ -54,7 +54,7 @@ export interface WorkflowsHost {
 const STATES: readonly FolderState[] = ["ok", "missing", "link", "unreadable"];
 
 /** The shell's answer, or an unreadable folder when any part of it is not what it should be. */
-export function readShellFolder(v: unknown): ShellFolder {
+function readShellFolder(v: unknown): ShellFolder {
   const o = (typeof v === "object" && v !== null ? v : {}) as Record<string, unknown>;
   const path = typeof o.path === "string" ? o.path : "";
   if (!STATES.includes(o.state as FolderState) || !Array.isArray(o.files)) return { path, state: "unreadable", files: [], more: 0 };

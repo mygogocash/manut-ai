@@ -122,5 +122,3 @@ export function createSentFiles(d: SentFilesDeps) {
     },
   };
 }
-
-export type SentFiles = ReturnType<typeof createSentFiles>;

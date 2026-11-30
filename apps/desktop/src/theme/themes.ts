@@ -22,7 +22,7 @@ import { contrast, isLight, mix, OPAQUE_HEX } from "./colour";
 import { TERM_CUSTOM_KEYS, type TermCustomKey } from "../sessions/term/settings";
 
 export type Kind = "dark" | "light";
-export const KINDS: readonly Kind[] = ["dark", "light"];
+const KINDS: readonly Kind[] = ["dark", "light"];
 
 /** The tokens a theme sets: the colour tokens of tokens.css's first layer that the screens are drawn with. The status
  *  colours (success, danger, warning and their grounds) and the team colours stay the kit's: they say what something is,
@@ -52,7 +52,7 @@ export type TermColors = Partial<Record<TermCustomKey, string>>;
 
 /** A theme of the person's own is picked by an id of this shape (it is what `manut.look`'s `palette` holds then). */
 export type ThemeId = `mine-${string}`;
-export const THEME_ID = /^mine-[a-z0-9]{4,24}$/;
+const THEME_ID = /^mine-[a-z0-9]{4,24}$/;
 export const isThemeId = (v: unknown): v is ThemeId => typeof v === "string" && THEME_ID.test(v);
 /** The brand's look, the built-in default. */
 export const BRAND_ID = "manut";
@@ -139,7 +139,7 @@ const DEPENDENTS: Partial<Record<ThemeToken, readonly ThemeToken[]>> = {
 export const BANDS = ["--main", "--side", "--aui-surface", "--aui-overlay", "--soft", "--aui-subtle", "--hov"] as const;
 export type Band = (typeof BANDS)[number];
 /** The board's rule for text. */
-export const TEXT_MIN = 4.5;
+const TEXT_MIN = 4.5;
 
 /** The second-line text a theme that has none gets: text moved toward the background as far as it can go while it still
  *  reads at 4.5 to 1 on every band (the brand's sits about 38 percent of the way). */

@@ -38,7 +38,7 @@ export interface GatheredFile {
 }
 
 /** The most files a card lists; the rest are counted. */
-export const FILES_LISTED = 8;
+const FILES_LISTED = 8;
 
 /** One lane as the block draws it. */
 export interface GatheredLane {
@@ -203,7 +203,7 @@ export function GatheredView({ lanes, onAnswer, onCompare, picker, note }: Gathe
 
 /** One lane's files and tests, read as the lane's pane reads them: the folder where the shell can read it, else what the chat's
  *  events said changed; the tests as the lane's record keeps them. */
-export function LaneFiles({ id, chatKey, dir }: { id: string; chatKey: string; dir: string | null }) {
+function LaneFiles({ id, chatKey, dir }: { id: string; chatKey: string; dir: string | null }) {
   useLanesVersion();
   const chat = useStore().chats[chatKey];
   const folder = useLaneFolder(dir, changeMark(chat));

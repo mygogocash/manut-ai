@@ -12,12 +12,12 @@ import type { SessionHost } from "../sessions/host";
 import { FileReview } from "./fileReview";
 import type { InstallAsk, InstallDone } from "./skillBundle";
 
-export const INSTALL_OPTIONS: readonly ApprovalOption[] = [
+const INSTALL_OPTIONS: readonly ApprovalOption[] = [
   { id: "yes", label: "yes", effect: "approve" },
   { id: "no", label: "no", effect: "decline" },
 ];
 
-export const DECIDED_BY = "this-mac";
+const DECIDED_BY = "this-mac";
 
 let store = new InMemoryApprovalStore();
 let reviews = new Map<string, FileReview>();

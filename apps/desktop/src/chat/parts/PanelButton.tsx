@@ -9,8 +9,8 @@ import { t } from "../../i18n";
 import { useBotRuns, useRunsPoll, workingCount } from "../../runs/live";
 
 /** Set once the person picks a panel tab themselves; until then the button opens on Plans. */
-export const PICKED_KEY = "manut.panelPicked";
-export const tabPicked = () => {
+const PICKED_KEY = "manut.panelPicked";
+const tabPicked = () => {
   try {
     return typeof localStorage !== "undefined" && localStorage.getItem(PICKED_KEY) === "1";
   } catch {

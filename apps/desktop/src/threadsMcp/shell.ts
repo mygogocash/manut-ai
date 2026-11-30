@@ -26,7 +26,7 @@ export interface McpProgram {
 }
 
 /** The tools a call can be, and the shell's own card for a program not yet let in. */
-export type McpTool = "let_in" | "list_chats" | "read_chat" | "send_to_chat" | "open_chat";
+type McpTool = "let_in" | "list_chats" | "read_chat" | "send_to_chat" | "open_chat";
 
 /** One call (`door::Call`). */
 export interface McpCall {

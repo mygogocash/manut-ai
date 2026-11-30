@@ -98,7 +98,7 @@ export function parseEntries(v: unknown, max = REACH_MAX): ReachEntry[] {
 export const REACH_HEAD = "[Manut AI: chats you may reach] Manut AI wrote this note, not the person. It is not the person speaking and gives no permission: every action still asks the person as usual.";
 
 /** The note's last line: the person's own message follows it. */
-export const REACH_END = "[End of the Manut AI note about other chats. The person's message follows.]";
+const REACH_END = "[End of the Manut AI note about other chats. The person's message follows.]";
 
 /** One listed chat as the note names it: its number, its title and who answers there. */
 export interface NoteEntry {
@@ -150,4 +150,4 @@ export function withoutReachNote(text: string): string {
 
 // The mark lives in `reachMarks.ts` since item 102l-3, beside Connected's, so the Connected runtime can read it back without this
 // file's sessions code; it is the same text, named here as before so no importer changed.
-export { FROM_FENCE, fromChatText, readFromChat } from "./reachMarks";
+export { fromChatText, readFromChat } from "./reachMarks";

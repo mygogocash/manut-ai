@@ -51,13 +51,6 @@ export function elapsed(ms: number): string {
   return t("unit.hm", { h: Math.floor(m / 60), m: m % 60 });
 }
 
-/** A running turn's age for the sidebar's time slot: "12s", "1m", "2h". */
-export function busyFor(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return t("unit.s", { n: s });
-  if (s < 3600) return t("unit.m", { n: Math.floor(s / 60) });
-  return t("unit.h", { n: Math.floor(s / 3600) });
-}
 
 /** "3 November", or "3 November 2025" when it is not this year. English writes the day first, as the canvas does and as the
  *  shop's own country does. Connections and Google Sheets say their days the same way (connections.ts, google.ts), and so does a books request in Needs you (runtime/http/books.ts). */

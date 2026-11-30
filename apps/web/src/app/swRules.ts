@@ -17,7 +17,7 @@ export const SHELL_URL = "/app/";
 export const OFFLINE_URL = "/app/offline.html";
 /// The cache's name. A new name, with the worker's code changed, starts a new cache and drops the old one.
 export const CACHE_NAME = "manut-app-shell-v1";
-export const CACHE_PREFIX = "manut-app-";
+const CACHE_PREFIX = "manut-app-";
 
 /// The app's own files besides its page and the build's: each is cached when the worker is installed.
 export const APP_FILES: readonly string[] = [

@@ -17,12 +17,12 @@ export const CODE_PREFS_KEY = "manut.code.preferences";
 export const VISIT_STEPS = ["project", "agent", "dial"] as const;
 export type VisitStep = (typeof VISIT_STEPS)[number];
 export type VisitStage = VisitStep | "done";
-export interface CodePreferences { project: string | null; agent: AgentId | null }
+interface CodePreferences { project: string | null; agent: AgentId | null }
 type Snapshot = CodePreferences & { stage: VisitStage };
 const listeners = changes();
 let cache: Snapshot | null = null;
 
-export function nextVisitStep(stage: VisitStage, all = false): VisitStage {
+function nextVisitStep(stage: VisitStage, all = false): VisitStage {
   return all || stage === "done" ? "done" : (VISIT_STEPS[VISIT_STEPS.indexOf(stage) + 1] ?? "done");
 }
 

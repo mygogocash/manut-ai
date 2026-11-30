@@ -21,6 +21,7 @@
 // own git config first, as the automatic pull does (src-tauri/src/lane.rs `make_with`, `unattended`), and makes nothing while it
 // names a program git would run or another address to fetch from: the run is kept as skipped (`config`, the setting as its
 // detail) and the card says it. Run now is the person's own press, and its lane is made as one they start from the chat box.
+import { readStorage as read } from "../lib/storage";
 import { useSyncExternalStore } from "react";
 import { chatAgents, offeredAgents, type AgentId } from "../sessions/agents";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
@@ -34,7 +35,7 @@ import { setWorkflowSettings, workflowSettings } from "./settings";
 import { getWorkflowsHost, readProjectCheck, type FolderState, type ProjectCheck, type ProjectWhy, type WorkflowsHost } from "./host";
 
 /** What a run needs of the sessions store: the very calls a person's own lane goes through. */
-export type WorkflowSessions = Pick<SessionsStore, "getState" | "subscribe" | "loadAgents" | "startWorkflowLane" | "send" | "chatKey" | "onChatEvent">;
+type WorkflowSessions = Pick<SessionsStore, "getState" | "subscribe" | "loadAgents" | "startWorkflowLane" | "send" | "chatKey" | "onChatEvent">;
 
 /** A run going now. `steps` are the workflow's as it started, so a file changed meanwhile does not change a run half done. */
 export interface LiveRun {
@@ -74,13 +75,6 @@ const RUNS_KEY = "manut.workflows.runs";
 const CLOCK_KEY = "manut.workflows.clock";
 const SEEN_KEY = "manut.workflows.seen";
 
-function read(key: string): string | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
 function write(key: string, v: string): void {
   try {
     localStorage.setItem(key, v);

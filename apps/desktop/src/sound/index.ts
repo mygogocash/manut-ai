@@ -4,8 +4,8 @@ import { sounds } from "./player";
 import type { ToneId } from "./tones";
 import type { TooltipCue } from "./recipes";
 
-export { allowsSound, silencedCount, setGateForTests, FAKE_AUDIO_FLAG } from "./gate";
-export { createPlayer, sharedAudio, type Player, type PlayerDeps } from "./player";
+export { silencedCount, setGateForTests } from "./gate";
+export { sharedAudio } from "./player";
 export { TONES, TONE_LABEL, type ToneId } from "./tones";
 export * from "./prefs";
 

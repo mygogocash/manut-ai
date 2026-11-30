@@ -29,7 +29,7 @@ export interface ElLike {
 }
 
 /** Where a piece of a run's text lives: the text node, and the run's characters `start` to `end` that it holds. */
-export interface Seg {
+interface Seg {
   node: TextLike;
   start: number;
   end: number;

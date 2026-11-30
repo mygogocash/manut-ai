@@ -114,7 +114,7 @@ const REFUSED: Record<string, () => string> = {
   shop_not_found: () => t("google.err.notFound"),
 };
 
-export const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("google.err.failed")))());
+const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("google.err.failed")))());
 
 type Handlers = { [K in keyof GoogleOps]: (p: GoogleOps[K]["params"]) => Promise<GoogleOps[K]["result"]> };
 

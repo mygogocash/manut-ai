@@ -17,6 +17,7 @@ import {
 } from "@manut/machine-client";
 import { MachineTelemetry, MachineManagement, UpdateAll } from "./Management";
 import { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./MachineWork";
+import { MachineTerminalPanel } from "./Terminal";
 import "./machines.css";
 import { BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon } from "../../ui/marks";
 import { Loading, Notice, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../../ui/owner";
@@ -180,6 +181,7 @@ function SingleMachine({ s, remote, view, practice, opened, scanner, now }: {
     case "pairing": return <PairingCard m={m} step={view.step} practice={practice} />;
     case "paired": return <>
       <Paired s={s} view={view} remote={remote} now={now} />
+      <MachineTerminalPanel m={m} remote={remote} name={view.machine?.status.name ?? m.machine} />
       <OperationNote m={m} operation={view.operation} />
       <MachineActions m={m} remote={remote} forget={<Forget m={m} remote={remote} forgetting={view.forgetting} />} />
     </>;

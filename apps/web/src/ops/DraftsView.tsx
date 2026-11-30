@@ -25,7 +25,7 @@ import {
 /// Audit page does.
 
 /// Jobs each page asks for: the API's own default. Each job shows its draft in full, so a page is long enough already.
-export const DRAFTS_PAGE_SIZE = 10;
+const DRAFTS_PAGE_SIZE = 10;
 
 type Older = { tenant: string; jobs: WorkerJobEntry[]; next: string | null };
 

@@ -13,7 +13,7 @@ import type { ActionProposalJSON, AttemptJSON, DraftJSON, TaskDocJSON, TaskEvent
 export const MAX_LISTED_ATTEMPTS = 200;
 
 /// One run of a task as the list gives it: how it stands and when it must report by.
-export type ListedAttempt = Pick<AttemptJSON, "id" | "executorId" | "status" | "outcome" | "reason" | "finishedAt" |
+type ListedAttempt = Pick<AttemptJSON, "id" | "executorId" | "status" | "outcome" | "reason" | "finishedAt" |
   "deadline" | "leaseUntil">;
 
 /// One task as the list gives it. `events` is the part of its log the lists read (`listsRead`), oldest first, and
@@ -35,7 +35,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /// each run's claim (the only order runs have, and when each began), and what a run reported that the lists show, a
 /// handoff note (whom it passed the job to) and a spend report (its model, tokens and cost). The desktop and the
 /// operator's jobs list (workers.ts `jobOf`) read these and nothing else of the log.
-export function listsRead(event: TaskEventJSON): boolean {
+function listsRead(event: TaskEventJSON): boolean {
   if (event.kind === "created" || /^attempt:claim:/.test(event.via ?? "")) return true;
   return event.kind === "agent" && isRecord(event.event) &&
     (event.event.type === "handoffNote" || event.event.type === "spend");

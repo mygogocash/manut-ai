@@ -4,7 +4,7 @@
 /// tap, since Safari refuses a passkey prompt the person did not start.
 import { PasskeyCancelled, PasskeyFailed, type Passkeys } from "@manut/machine-client";
 
-export { PasskeyCancelled, PasskeyFailed, type Assertion, type PasskeyCreate, type PasskeyGet, type Passkeys, type Registration } from "@manut/machine-client";
+export { PasskeyCancelled, type Passkeys } from "@manut/machine-client";
 
 const bytes = (buffer: ArrayBuffer | ArrayBufferView): Uint8Array =>
   buffer instanceof ArrayBuffer ? new Uint8Array(buffer.slice(0)) : new Uint8Array(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));

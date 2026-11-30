@@ -16,7 +16,7 @@ import "../cards/cards.css";
 import "./carry.css";
 
 /** Where text may be noted: an answer's text, or what a lane's pane marks as a source. */
-export const NOTE_SOURCES = ".msg.a .b, [data-note-source]";
+const NOTE_SOURCES = ".msg.a .b, [data-note-source]";
 
 /** ⌘⇧N on a Mac, Ctrl+Shift+N elsewhere: by where the key stands, so a non-Latin layout has it too. */
 export const isNoteKey = (e: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }, mac: boolean): boolean =>
@@ -34,7 +34,7 @@ interface Picked {
 }
 
 /** The selection now, when it lies inside one source within `root`; null otherwise. */
-export function pickedIn(root: HTMLElement | null, sel: Selection | null): Picked | null {
+function pickedIn(root: HTMLElement | null, sel: Selection | null): Picked | null {
   if (!root || !sel || sel.isCollapsed || !sel.rangeCount) return null;
   const range = sel.getRangeAt(0);
   const node = range.commonAncestorContainer;

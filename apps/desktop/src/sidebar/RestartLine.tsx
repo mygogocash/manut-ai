@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { getRestarts, useRestart } from "./restart";
 
 /** "3m", "40s", "1h 5m": how long a unit has run. */
-export function runFor(secs: number): string {
+function runFor(secs: number): string {
   if (secs < 60) return `${secs}s`;
   const m = Math.floor(secs / 60);
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
@@ -15,7 +15,7 @@ export function runFor(secs: number): string {
 /** One live unit in two parts: whose it is and what it is in plain words, with its name when Hermes gave one (this
  *  part may be cut), and how long it has run (never cut: it is what a person weighs before Restart anyway). A line
  *  Hermes sent that the bridge could not read is "something else", still with whose it is when Hermes named it. */
-export function workParts(u: WorkUnit, who?: string): { what: string; time: string | null } {
+function workParts(u: WorkUnit, who?: string): { what: string; time: string | null } {
   const time = u.secs == null ? null : runFor(u.secs);
   if (u.kind === "work") return { what: who ? t("rs.w.otherOf", { bot: who }) : t("rs.w.other"), time };
   const what =
@@ -27,14 +27,14 @@ export function workParts(u: WorkUnit, who?: string): { what: string; time: stri
 }
 
 /** The same unit as one line, for its tooltip. */
-export function workLine(u: WorkUnit, who?: string): string {
+function workLine(u: WorkUnit, who?: string): string {
   const p = workParts(u, who);
   return p.time ? `${p.what}, ${p.time}` : p.what;
 }
 
 /** What a refused restart lists: one row per unit; the units Hermes said nothing readable about (no owner, no time)
  *  share one honest row at the end, "1 more thing is running", or "Hermes did not say what." when they are all. */
-export function workRows(work: WorkUnit[], who: (u: WorkUnit) => string | undefined): { what: string; time: string | null; title: string }[] {
+function workRows(work: WorkUnit[], who: (u: WorkUnit) => string | undefined): { what: string; time: string | null; title: string }[] {
   const blank = (u: WorkUnit) => u.kind === "work" && u.secs == null && !who(u);
   const rows = work.filter((u) => !blank(u)).map((u) => ({ ...workParts(u, who(u)), title: workLine(u, who(u)) }));
   const n = work.length - rows.length;

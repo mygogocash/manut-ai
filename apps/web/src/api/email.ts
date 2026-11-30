@@ -3,7 +3,7 @@
 /// two apps share no code, so a change to a rule there is made here as well.
 
 /// The longest address an email can be (RFC 5321's path limit).
-export const EMAIL_MAX = 254;
+const EMAIL_MAX = 254;
 /// One `@` between two parts that hold no spaces: the shape `@manut/people-rules` accepts.
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
 

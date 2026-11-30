@@ -3,11 +3,11 @@
 // one adapter, never a new view. Read-only: nothing here retries, settles or cancels a run.
 import { t as tr, type Key } from "../i18n";
 
-export type RunKind = "dag" | "delegate" | "claude-task" | "codex-sub" | "session";
+type RunKind = "dag" | "delegate" | "claude-task" | "codex-sub" | "session";
 export type RunState = "running" | "done" | "failed" | "cancelled";
-export type NodeState = "waiting" | "running" | "done" | "failed" | "blocked" | "parked" | "cancelled";
+type NodeState = "waiting" | "running" | "done" | "failed" | "blocked" | "parked" | "cancelled";
 
-export interface RunAttempt {
+interface RunAttempt {
   n: number;
   /** The settled outcome as the source wrote it (`accepted`, `failed`, `retry`, …), or "open" while out. */
   outcome: string;

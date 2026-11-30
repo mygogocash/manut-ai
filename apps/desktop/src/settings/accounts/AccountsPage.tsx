@@ -81,7 +81,7 @@ export function AccountsPage({ embedded = false }: { embedded?: boolean }) {
 }
 
 /** The one switch for counting use outside Manut AI (item 106; the Code page's plans show it). Off until turned on. */
-export function OutsideUseSwitch() {
+function OutsideUseSwitch() {
   const [on, setOn] = useState(() => outsideUseOn());
   return (
     <div className="acc-outside" data-testid="outside-row">

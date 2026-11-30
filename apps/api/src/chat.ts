@@ -58,13 +58,13 @@ export type ChatOptions = { provider?: ModelProvider; now?: () => number };
 /// Buddy's model on the API: the gateway's cheapest (docs/model-gateway.md, "The price table").
 export const CHAT_MODEL = "claude-haiku-5-5";
 /// A chat answer is a few short sentences; this is room for a long one, and what the gateway holds for it.
-export const CHAT_MAX_OUTPUT_TOKENS = 1_024;
+const CHAT_MAX_OUTPUT_TOKENS = 1_024;
 
-export const CHAT_MESSAGES_PATH = "/v1/chat/messages";
-export const CHAT_THREADS_PATH = "/v1/chat/threads";
-export const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
-export const CHAT_REMOVAL_PATH = "/v1/chat/threads/removal";
-export const CHAT_REMOVAL_DECISION_PATH = `${CHAT_REMOVAL_PATH}/decision`;
+const CHAT_MESSAGES_PATH = "/v1/chat/messages";
+const CHAT_THREADS_PATH = "/v1/chat/threads";
+const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
+const CHAT_REMOVAL_PATH = "/v1/chat/threads/removal";
+const CHAT_REMOVAL_DECISION_PATH = `${CHAT_REMOVAL_PATH}/decision`;
 const THREAD_PATH = /^\/v1\/chat\/threads\/([^/]+)$/;
 /// The words are at most MAX_TEXT_CHARS characters, a note at most NOTE_MAX_CHARS and a title MAX_FROM_CHARS, and JSON can
 /// write one character as six bytes: 8,000, 2,000 and 120 of them come to 60,720 bytes, so the three fit with the rest.

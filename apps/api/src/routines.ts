@@ -318,7 +318,7 @@ async function answerQuestion(env: RoutineEnv, tenant: string, body: Record<stri
 
 /// The switches a run reads: the same rule as index.ts's `featureFlags`, a dynamic record over the environment's
 /// default, for the three this needs. The clocks run inside the schedule object, where index.ts is not.
-export type RunFlags = { officeCloud: boolean; officeRoutines: boolean; officeExternalWrites: boolean };
+type RunFlags = { officeCloud: boolean; officeRoutines: boolean; officeExternalWrites: boolean };
 
 async function runFlags(env: RoutineEnv): Promise<RunFlags> {
   const defaults: RunFlags = {

@@ -22,7 +22,7 @@ let pending: { start?: NewMenuStart } | null = null;
 
 let shellsAsked: Promise<ShellInfo[]> | null = null;
 /** The shells a Shell row may run here (the shell's `shells_available`, default first); [] when it cannot say. */
-export function loadShells(): Promise<ShellInfo[]> {
+function loadShells(): Promise<ShellInfo[]> {
   return (shellsAsked ??= getShellHost()
     .shells()
     .then((l) => (Array.isArray(l) ? l : []))

@@ -80,7 +80,7 @@ function Frame({ doc, title, ratio, fill }: { doc: string; title: string; ratio:
 
 /** The card: the app's own band ("Drawn by <name>", Open larger), the line that says what the box is, and the box, or a
  *  still card with Show when it is not live, or why it cannot be shown. */
-export function DrawingCard({ code, by }: { code: string; by: string }) {
+function DrawingCard({ code, by }: { code: string; by: string }) {
   const id = useId();
   const title = t("dw.title", { name: by });
   const prepared = useMemo(() => prepareDrawing(code, { reduceMotion: prefersReducedMotion() }), [code]);

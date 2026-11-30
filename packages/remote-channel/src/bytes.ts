@@ -50,7 +50,7 @@ export function lengthPrefixed(text: string): Bytes {
   return concatBytes(u16(bytes.length), bytes);
 }
 
-export function u16(value: number): Bytes {
+function u16(value: number): Bytes {
   const out = new Uint8Array(2);
   new DataView(out.buffer).setUint16(0, value);
   return out;

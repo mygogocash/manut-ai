@@ -12,7 +12,7 @@ import { titlesFor, type TitleModel } from "../lib/titleModel";
 import type { TitleRequest, TitleWords } from "./host";
 
 /** The most characters of one message that go into the material (the shell cuts the whole again). */
-export const MESSAGE_MAX = 2_500;
+const MESSAGE_MAX = 2_500;
 
 type Msg = { role: "user" | "assistant"; text: string };
 type Rec = { agent: string; view?: string; title?: string; modelTitle?: string };

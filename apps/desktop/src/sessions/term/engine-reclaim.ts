@@ -104,8 +104,10 @@ function keysOff(term: Terminal): string {
 /** The program that was in terminal `term` has ended: write the escapes that turn off what it left on. Nothing is
  *  written when it left nothing (a clean exit turned its modes off itself), and once the first write has been read a
  *  second call writes nothing, since the first one turned them off. Call it once everything the program printed has
- *  been read (engine.ts `programEnded`), so its own last escapes count. Returns what it wrote, for a test. */
-export function takeBackModes(term: Terminal, el: HTMLElement): string {
+ *  been read (engine.ts `programEnded`), so its own last escapes count. `write` puts them in the terminal (by default
+ *  straight into `term`; the owner of a session terminal passes its own, which also tells a display of it). Returns what it
+ *  wrote, for a test. */
+export function takeBackModes(term: Terminal, el: HTMLElement, write: (escapes: string) => void = (escapes) => term.write(escapes)): string {
   const s = shared.get(el);
   if (!s) return "";
   s.reclaimer.noteShellReady();
@@ -115,6 +117,6 @@ export function takeBackModes(term: Terminal, el: HTMLElement): string {
   // the escapes that turned them off on the alternate one go once more on the main one. They do nothing there when the
   // program never turned the protocol on, and the program that did is gone.
   if (term.buffer.active.type === "alternate" && s.alt1049) out += "\x1b[?1049l" + KITTY_KEYBOARD_DISARM_SEQUENCE;
-  if (out) term.write(out);
+  if (out) write(out);
   return out;
 }

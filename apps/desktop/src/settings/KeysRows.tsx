@@ -14,7 +14,7 @@ import { onKeysFocus, takeKeysFocus } from "./keysFocus";
 import { useKeys } from "../app/keyHints";
 import { ACTION_WORDS } from "../app/keyList";
 
-export { ACTION_WORDS };
+
 
 export interface KeysRowsViewProps {
   readonly keys: Keys;

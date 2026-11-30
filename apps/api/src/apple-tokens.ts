@@ -62,7 +62,7 @@ export type AppleRestConfig = {
 };
 
 /// Apple's own host; a test Worker may name a stand-in under `.test` instead.
-export const APPLE_ORIGIN = "https://appleid.apple.com";
+const APPLE_ORIGIN = "https://appleid.apple.com";
 /// How long one call to Apple may take before it counts as unanswered.
 const TIMEOUT_MS = 15_000;
 /// How long a client secret this file signs is good for. Apple allows up to six months; each call signs its own.
@@ -121,7 +121,7 @@ function base64url(bytes: Uint8Array | string): string {
 
 /// A client secret for one call, as "Creating a client secret" describes it. WebCrypto's ECDSA signature is the two
 /// 32-byte numbers side by side, which is the form a JWT's ES256 signature takes. Null when the key cannot sign.
-export async function clientSecret(config: AppleRestConfig, nowSeconds = Math.floor(Date.now() / 1_000)):
+async function clientSecret(config: AppleRestConfig, nowSeconds = Math.floor(Date.now() / 1_000)):
   Promise<string | null> {
   try {
     const key = await crypto.subtle.importKey("pkcs8", config.key, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);

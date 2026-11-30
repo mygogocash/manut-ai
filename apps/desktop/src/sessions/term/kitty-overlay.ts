@@ -15,7 +15,7 @@
 import type { IBufferCell, IDisposable, Terminal } from "@xterm/xterm";
 import { PLACEHOLDER, PlaceholderStore, autoBox, decodeInPage, idFromColour, resolveRow, slice, type AddonView, type Decode } from "./kitty-placeholders";
 
-export const LAYER_CLASS = "xterm-kitty-placeholder-layer";
+const LAYER_CLASS = "xterm-kitty-placeholder-layer";
 const MARK = String.fromCodePoint(PLACEHOLDER);
 
 export interface Placeholders {
@@ -27,9 +27,21 @@ export interface Placeholders {
   dispose(): void;
 }
 
+/** Whether any row of `term`'s two screens, the scrollback included, holds a placeholder cell. Read only (nothing is drawn);
+ *  its cost is every row's text, so a caller asks it when a picture's presence matters (a terminal moving to another window),
+ *  not on each frame. */
+export function placeholdersIn(term: Terminal): boolean {
+  for (const buf of [term.buffer.normal, term.buffer.alternate]) {
+    for (let y = 0; y < buf.length; y++) if (buf.getLine(y)?.translateToString(false).includes(MARK)) return true;
+  }
+  return false;
+}
+
 /** Starts taking virtual placements in `term` and painting their placeholders. Register AFTER the image add-on, so
- *  this handler is asked first (xterm asks the newest first) and the add-on still gets every other Kitty command. */
-export function attachPlaceholders(term: Terminal, decode: Decode = decodeInPage, addon?: AddonView, wasSeen = false): Placeholders {
+ *  this handler is asked first (xterm asks the newest first) and the add-on still gets every other Kitty command.
+ *  `onPlaced` runs each time a virtual placement's command is taken (inside the parse, its picture may still be decoding)
+ *  and again when the store keeps a picture: the moments a program could start printing placeholders. */
+export function attachPlaceholders(term: Terminal, decode: Decode = decodeInPage, addon?: AddonView, wasSeen = false, onPlaced?: () => void): Placeholders {
   let frame = 0;
   let canvas: HTMLCanvasElement | null = null;
   let painted = false; // the canvas holds something
@@ -46,6 +58,8 @@ export function attachPlaceholders(term: Terminal, decode: Decode = decodeInPage
     () => {
       seen = true;
       schedule();
+      // a picture the store now keeps is one more a program can print placeholders for, with no command to say when
+      if (store.images.size) onPlaced?.();
     },
     undefined,
     addon,
@@ -172,7 +186,10 @@ export function attachPlaceholders(term: Terminal, decode: Decode = decodeInPage
   const subs: IDisposable[] = [
     term.parser.registerApcHandler({ final: "G" }, (data) => {
       const mine = store.handle(data);
-      if (mine) seen = true; // also one refused: its placeholder cells still must not show the glyph
+      if (mine) {
+        seen = true; // also one refused: its placeholder cells still must not show the glyph
+        onPlaced?.();
+      }
       return mine;
     }),
     // in the frame xterm just drew, so the overlay never shows the previous screen

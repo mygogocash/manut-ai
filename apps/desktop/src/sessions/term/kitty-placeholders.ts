@@ -67,7 +67,7 @@ export interface VirtualImage {
 }
 
 /** Kitty's `k=v,k=v` control keys. */
-export function parseControl(s: string): Map<string, string> {
+function parseControl(s: string): Map<string, string> {
   const m = new Map<string, string>();
   for (const kv of s.split(",")) {
     const i = kv.indexOf("=");
@@ -407,7 +407,7 @@ export interface Cell {
 }
 
 /** The marks after a U+10EEEE in a cell's text: row, column, id high byte (-1 when absent). */
-export function marks(chars: string): [number, number, number] {
+function marks(chars: string): [number, number, number] {
   const cps = [...chars].map((c) => c.codePointAt(0)!);
   const at = (i: number) => (cps[i] === undefined ? -1 : diacriticIndex(cps[i]));
   return [at(1), at(2), at(3)];
