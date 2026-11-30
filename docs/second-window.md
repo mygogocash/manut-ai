@@ -198,8 +198,9 @@ main, and in a dev build it is started by a script element of the page (`windows
 that event until main's start-up has run; a built page and a page with a shell always ask first. A hash or query string is never read. A shell stand-in in a test must therefore answer `windows_bootstrap`; the ten
 Playwright stubs of the shell do, with main's registration.
 
-A secondary's graph is `secondary.ts`, `viewClient.ts`, `bridge.ts`, `protocol.ts` and `types.ts`, and `secondary.test.ts` fails
-on any other module in it. The view client listens for hints before its first read, reads on each hint, on focus, on coming
+A secondary's graph was five modules in 163d (`secondary.ts`, `viewClient.ts`, `bridge.ts`, `protocol.ts` and `types.ts`); 163f adds the
+screens (`secondaryModel.ts`, `secondaryPage.tsx`, `SecondaryView.tsx`), React, the four dictionaries and five stylesheets, and
+`secondary.test.ts` lists exactly those and fails on any other module in it. The view client listens for hints before its first read, reads on each hint, on focus, on coming
 back online and every second, takes only full shell snapshots, and sends only 163b intents. Main binds one lane with
 `windows/owner.ts` (`bindOwnerLane`, which 163g will call with the registration that 163f's `windows_open_secondary` returns for the
 window it makes; nothing calls either yet). `laneOwner.ts` publishes that lane through `windows_publish`, at most every 100 ms for a changing lane,
