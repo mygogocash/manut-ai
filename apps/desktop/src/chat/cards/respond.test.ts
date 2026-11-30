@@ -38,14 +38,19 @@ describe("settling an approval", () => {
     expect(store.getState().chats.nam.items.some((i) => i.kind === "assistant" && i.text === APPROVAL_SEED.done("once"))).toBe(true);
   });
 
-  it("settles once: a second answer is refused by the runtime, and the first one stands", async () => {
+  it("settles once: a second answer is refused, and the first one stands", async () => {
     vi.useFakeTimers();
     const { store, ask, item } = await waitingApproval();
     expect(await settleApproval(store, ask.bot, item, "once")).toBeNull();
-    await settleApproval(store, ask.bot, item, "deny");
+    // the entry stops it before the runtime and says the ask was settled: not an error, and not this caller's answer
+    expect(await settleApproval(store, ask.bot, item, "deny")).toBe("Allowed once");
     const after = store.getState().chats.nam.items.find((i) => i.id === item.id) as ApprovalItem;
     expect(after.resolved).toBe("once");
+    expect(store.getState().lastError).toBeNull();
+    // the runtime stays the final judge: asked directly for a second answer, it refuses it and says why
+    expect(await store.actions.respondApproval(item.request_id, "deny", ask.bot)).toMatchObject({ ok: false, code: "not_found" });
     expect(store.getState().lastError).toMatch(/no pending approval/);
+    expect((store.getState().chats.nam.items.find((i) => i.id === item.id) as ApprovalItem).resolved).toBe("once");
   });
 
   it("says why when the runtime does not take the answer, and leaves the card open", async () => {

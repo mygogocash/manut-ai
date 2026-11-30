@@ -62,4 +62,6 @@ export const card = {
   "card.passNote": "A note for {owner}",
   "card.passSend": "Send to {owner}",
   "card.passCancel": "Cancel",
+  // an ask whose lane is shown in its own window: its buttons are there, not here (item 163e)
+  "card.heldElsewhere": "Answer this in the other window",
 };

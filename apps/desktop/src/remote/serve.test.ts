@@ -398,6 +398,23 @@ describe("Allow once", () => {
     expect(await s.allow(PHONE, { chat: "buddy", ask: "req-1", revision: 1 })).toMatchObject({ reason: "not_taken" });
     expect(await s.send(PHONE, { t: "stop", chat: "buddy" })).toMatchObject({ reason: "not_taken" });
   });
+
+  it("tells a phone that lost to another surface that the ask is closed, never done for an answer that was not its own", async () => {
+    const s = await setup();
+    // the Mac's card, a notification or another window settled the ask while this answer waited its turn, and the entry says so
+    const settleFirst = (chat: string, ask: string) => s.chats.update(chat, (items) => items.map((i) => (i.kind !== "message" && i.id === ask ? ({ ...i, resolved: "deny", open: false } as typeof i) : i)));
+    s.chats.actions.allowOnce = async (chat, ask) => (settleFirst(chat, ask), "Denied");
+    expect(await s.allow(PHONE, { chat: "buddy", ask: "req-1", revision: 1 })).toMatchObject({ t: "refused", reason: "ask_closed" });
+  });
+
+  it("tells a No that lost the same way that the ask is closed", async () => {
+    const s = await setup();
+    s.chats.actions.decline = async (chat, ask) => {
+      s.chats.update(chat, (items) => items.map((i) => (i.kind !== "message" && i.id === ask ? ({ ...i, resolved: "once", open: false } as typeof i) : i)));
+      return "Allowed once";
+    };
+    expect(await s.send(PHONE, { t: "reply", chat: "buddy", ask: "req-1", revision: 1, no: true })).toMatchObject({ t: "refused", reason: "ask_closed" });
+  });
 });
 
 describe("No and Stop", () => {

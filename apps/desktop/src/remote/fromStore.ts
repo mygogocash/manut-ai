@@ -1,7 +1,9 @@
 // The store as a paired phone reaches it: its chats reduced to what project.ts shows (fromStore), and the four things a
 // phone may have done (storeActions), each through the store's own action that the Mac's buttons use. Allow once and No
 // go through `settleApproval` (chat/cards/respond.ts), exactly as the ask card's buttons do, with the phone's device id as
-// who decided, so approval-core's rule that an ask settles once holds for the phone as for the Mac. An answer goes
+// who decided, so approval-core's rule that an ask settles once holds for the phone as for the Mac. That entry also lets one
+// answer at a time through for an ask: a phone that presses while the Mac's card, a notification or another window is answering
+// the same ask waits and hears what became of it (item 163e). An answer goes
 // through `respondClarify`, and Stop through `interrupt`, for that chat.
 import { settleApproval, respond } from "../chat/cards/respond";
 import type { ClarifyAnswers } from "../lib/protocol";
@@ -96,11 +98,11 @@ export function storeActions(store: Pick<Store, "getState" | "actions">): MacAct
   return {
     allowOnce: async (chat, ask, by) => {
       const item = approvalItem(store, chat, ask);
-      return item ? settleApproval(store, chat, item, "once", by) : "gone";
+      return item ? settleApproval(store, chat, item, "once", by, { from: "phone" }) : "gone";
     },
     decline: async (chat, ask, by) => {
       const item = approvalItem(store, chat, ask);
-      return item ? settleApproval(store, chat, item, "deny", by) : "gone";
+      return item ? settleApproval(store, chat, item, "deny", by, { from: "phone" }) : "gone";
     },
     answer: async (chat, ask, answer) => {
       const item = store.getState().chats[chat]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ask);
