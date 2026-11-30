@@ -425,7 +425,7 @@ it is its own permission, off for every connection until the person gives it, an
 it. On the client a terminal from afar does not let a program write to the clipboard.
 
 The browser page needs a terminal emulator; the desktop has `@xterm/xterm`, and adding it to `apps/web` is the owner's
-to allow.
+to allow (the owner allowed it on 30 Nov 2026: item 108k).
 
 **What 108f built** (29 Nov 2026, built switched off like the rest of 108: a connection has no Terminal until the person
 gives it at the machine).
@@ -1021,7 +1021,7 @@ Pushes ("A machine needs you", with no content) are 78d's, unchanged except for 
 
 ## Open questions for the owner
 
-1. **A road on the local network.** Recommended: yes, narrowly and last (108j): desktop to machine only, never the
+1. **A road on the local network.** Answered yes on 30 Nov 2026, as recommended. Recommended: yes, narrowly and last (108j): desktop to machine only, never the
    browser page, off on each machine with its own consent, private addresses only, never announced. Tailscale stays the
    recommended road.
 2. **A counted tunnel, and the relay's cost.** Recommended: still no counted tunnel. The relay carries machines as it

@@ -4,6 +4,25 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (30 Nov 2026, 09:00): continue on another machine
+
+The owner moved to another machine. Everything is on GitHub: `pilot/week-1` holds every merge and these docs, and each item in
+flight is pushed to its own branch with nothing left uncommitted (`docs/briefs/README.md` lists them with their briefs).
+`docs/backlog.md` lists everything left in one place, grouped: in flight, ready to build, waiting on another item, waiting
+on the owner, later and parked (regenerate it after marking the plan).
+
+- Merged since 29 Nov: #70, 108e, 108f, 108h, 108i, 163 to 163e, 153a's spike note, a lane-scripts test fix.
+- In flight, none reviewed yet: 163f (`feat/second-window`), 163i (`refactor/terminal-owner`), 153b (`feat/daemon-protocol`),
+  108k (`feat/web-terminal`, built). Each helper was stopped on purpose so this Mac does not push to them again.
+- Next after those: 163g and 163h; 153c and 153d once 153b merges; 108g (pictures of a machine's preview; WKWebView's own
+  snapshot may need no Screen Recording, to verify); 108j last of 108.
+- The owner's answers of 30 Nov are in `docs/decisions/2026-11-30-owner-answers.md`. Building is on Codex (both accounts
+  answered at 08:30); the lead reviews every branch and merges with `.claude/skills/lead-merge/`. The keychain question is
+  in the backlog as 153k.
+- The Codex runner is `.claude/skills/lead-merge/scripts/codex-run.sh <worktree> <brief> <name> [codex home]` (the
+  workspace-write sandbox: it cannot commit, run Playwright or open an app, so the lead commits its work). Only on the old Mac:
+  older briefs in `/tmp/lead-cc/` and the lead's Claude memory notes.
+
 ## What this is
 
 Manut AI: one desktop app for Thai shop owners who are not technical. A chat with Buddy, an AI team (Nam sales
@@ -479,6 +498,8 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    30 Nov (CI 46329844533). Building: 108i. Next: 163f (the second window itself), then 163g and 163h.
    108i merged on 30 Nov (moving a project; CI on its re-merged head). Building: 163f. Left of 108: 108g (pictures of a
    machine's preview; a Screen Recording question for the owner) and 108j (the local road, the owner's).
+   On 30 Nov the owner answered: 153 all recommended, yes to 108j, yes to xterm in apps/web (108k), and the Codex
+   credits had reset, so building went back to Codex at 08:30 (`docs/decisions/2026-11-30-owner-answers.md`).
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
@@ -762,6 +783,8 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
   each with a recommendation in its "Open questions" section (quit behaviour, lanes mid-turn, a time limit for kept sessions,
   previews, keep-awake, 108's update rule, a switch before signed builds, exact screen restore, platforms, the helper's name).
   Only the scratch spike (153a) goes ahead before the owner's word.
+  ANSWERED 30 Nov: all ten as recommended; the spike ran (153a), and 153b to 153i go ahead. 153j still needs the owner: the
+  organization's Team ID and a real hand-over across two signed builds.
 
 - The iOS app (item 111e, from the design pass in `docs/ios-design.md`, 29 Nov): keep the installed web app through the pilot
   (recommended), or make a store app now with Tauri 2's iOS target, the business's developer account, iOS 17 and up, and
@@ -782,6 +805,7 @@ Every switch that turns a built part on, and what each needs from the owner, is 
   devices, pairing from afar, when updates install, agents reaching other machines, and the consent words). On the
   owner's goal of 27 Nov the phases are built on the recommended answers, switched off; say if any answer should differ.
   The consent words, a second Mac, a real phone and any new dependency stay the owner's.
+  ANSWERED 30 Nov: yes to the local road (108j, as recommended) and yes to `@xterm/xterm` in apps/web (new item 108k).
 - **Confirm the console behind Access:** open https://dev.manut.xyz/ops, log in with the emailed code, and
   paste the operator key (`security find-generic-password -s manut-dev-operator-key -w | pbcopy`). The shop
   list should load. That proves the admin gate gets `ctx.access` on the deployed front door.
