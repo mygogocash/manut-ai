@@ -165,7 +165,7 @@ describe("item 177: deterministic command differential fuzzer", () => {
     const lines = [
       // an argument that reads as zsh's own option comes after the script's name, so it is only data too
       "-c", payload, `echo $(${payload})`, `echo \`${payload}\``, `cat <(${payload})`, `cat >(${payload})`, `cat =(${payload})`,
-      `echo $((x[$(${payload})] += 1))`, `echo \${(e):-\$(${payload})}`, `echo \${(P):-\$(${payload})}`,
+      `echo $((x[$(${payload})] += 1))`, `echo \${(e):-$(${payload})}`, `echo \${(P):-$(${payload})}`,
       `echo %n %s %b '$(touch ${marker})'`, `echo >${marker}`, `f() { ${payload}; }; f`,
       `cat <<END\n$(${payload})\nEND`, `echo $HOME * \${(e)ARGS} \${(z)ARGS}`, `echo \${(%):-%F{red}}`,
     ];
