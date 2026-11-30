@@ -12,6 +12,7 @@ const pageRoot = () => (typeof document === "undefined" ? null : document.getEle
 export async function startSecondary(role: Registration, bridge: WindowBridge = shellBridge, root: HTMLElement | null = pageRoot()) {
   if (role.role !== "secondary") throw new Error("secondary_required");
   const client = createViewClient(assignment(role), bridge);
+  // The screens last as long as the page does, so nothing keeps the unmount this returns.
   if (root) mountSecondary(root, client);
   await client.connect();
   return client;

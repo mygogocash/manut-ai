@@ -1,7 +1,8 @@
 // How the page starts in a desktop window (item 163d, src/windows/bootstrap.ts), with the real module graph over a stood-in shell:
 // the shell names the window, and only a window named main runs the start-up, whose first act is to stop everything an earlier
 // load of the page left running. A shell that fails, or names a role the page does not know, gets no start-up at all, and a page
-// with no shell is the ordinary single window whatever its address says.
+// with no shell is the ordinary single window whatever its address says. A window named secondary draws the minimal screens of
+// item 163f (loading, disconnected, failed, and the lane's title once main has answered) and calls nothing but the window commands.
 import { expect, test, type Page } from "@playwright/test";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
@@ -23,30 +24,43 @@ test.use({
 });
 
 type Answer = "main" | "secondary" | "refused" | "nothing" | "owner";
+/** What a secondary's read of its view is answered with: the words the shell uses (`snapshot_required` until main has published,
+ *  `not_available` when it cannot answer, `stale_display` when the window's assignment is no longer the current one), or a snapshot. */
+type Reading = "required" | "unavailable" | "stale" | "ready";
 
-/** The desktop shell stood in the page. `windows_bootstrap` answers as `answer` says, every other command answers null, and each
- *  command is kept, in order, on `window.__commands`. */
-async function shell(page: Page, answer: Answer) {
-  await page.addInitScript((how) => {
+/** The desktop shell stood in the page. `windows_bootstrap` answers as `answer` says, `windows_snapshot` as `reading` says, every
+ *  other command answers null, and each command is kept, in order, on `window.__commands`. */
+async function shell(page: Page, answer: Answer, reading: Reading = "required") {
+  await page.addInitScript(([how, read]) => {
     const w = window as unknown as { __MANUT_IN_PROCESS__: boolean; __commands: string[]; __TAURI_INTERNALS__: unknown };
     w.__MANUT_IN_PROCESS__ = true;
     w.__commands = [];
     let n = 0;
     const main = { label: "main", role: "main", target: null, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 };
+    const secondary = { label: "secondary", role: "secondary", target: { kind: "lane", laneId: "lane-1" }, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
+    const snapshot = {
+      kind: "snapshot",
+      identity: { version: 1, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2, target: secondary.target, sequence: 1 },
+      view: { kind: "lane", title: "Fix the cart", draft: "", offset: 0, hasMore: false, items: [] },
+    };
     w.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
       transformCallback: () => ++n,
       invoke: async (cmd: string) => {
         w.__commands.push(cmd);
+        if (cmd === "windows_snapshot") {
+          if (read === "ready") return snapshot;
+          throw read === "unavailable" ? "not_available" : read === "stale" ? "stale_display" : "snapshot_required";
+        }
         if (cmd !== "windows_bootstrap") return null;
         if (how === "refused") throw "not_available";
         if (how === "nothing") return null;
         if (how === "owner") return { ...main, label: "owner", role: "owner" };
-        if (how === "secondary") return { label: "secondary", role: "secondary", target: { kind: "lane", laneId: "lane-1" }, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
+        if (how === "secondary") return secondary;
         return main;
       },
     };
-  }, answer);
+  }, [answer, reading] as const);
 }
 /** The page has loaded everything it is going to and a moment has passed since. */
 async function settled(page: Page) {
@@ -86,6 +100,8 @@ for (const answer of ["refused", "nothing", "owner"] as const) {
   });
 }
 
+const screen = (page: Page) => page.getByTestId("second-window");
+
 test("a window the shell names secondary runs no start-up: no reset, no store, only the commands that read its own view", async ({ page }) => {
   await shell(page, "secondary");
   await page.goto("/");
@@ -95,8 +111,61 @@ test("a window the shell names secondary runs no start-up: no reset, no store, o
   expect(seen[0]).toBe("windows_bootstrap");
   // the event module's own listener registration is the only other call, and it is the shell's, not the app's
   expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "plugin:event|listen"]));
-  await expect(page.locator("#root")).toBeEmpty();
-  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
+  // it drew its own screen and not the app: no page, no theme palette from the owner's start-up (the theme attribute is its own)
+  await expect(page.getByTestId("page-home")).toHaveCount(0);
+  await expect(page.locator("#root > *")).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.dataset.palette)).toBeUndefined();
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toMatch(/^(dark|light)$/);
+});
+
+test("a secondary says it is loading while main has published nothing, then that main is not answering once ten seconds have passed", async ({ page }) => {
+  await page.clock.install();
+  await shell(page, "secondary", "required");
+  await page.goto("/");
+  await expect(screen(page)).toHaveAttribute("data-screen", "loading");
+  await expect(screen(page)).toContainText("Getting this view ready");
+  await expect(screen(page).getByRole("status")).toContainText("The main window is sending it");
+  await page.clock.runFor(9_000);
+  await expect(screen(page)).toHaveAttribute("data-screen", "loading");
+  await page.clock.runFor(2_000);
+  await expect(screen(page)).toHaveAttribute("data-screen", "disconnected");
+  await expect(screen(page)).toContainText("Waiting for the main window");
+  // it kept reading the whole time, and it called nothing else
+  const seen = await commands(page);
+  expect(seen.filter((c) => c === "windows_snapshot").length).toBeGreaterThan(5);
+  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "plugin:event|listen"]));
+});
+
+test("a secondary says at once that it cannot reach main when the shell cannot answer", async ({ page }) => {
+  await shell(page, "secondary", "unavailable");
+  await page.goto("/");
+  await expect(screen(page)).toHaveAttribute("data-screen", "disconnected");
+  await expect(screen(page).getByRole("status")).toContainText("cannot reach the main window right now");
+});
+
+test("a secondary says its view cannot be shown when the shell says its assignment is no longer the current one", async ({ page }) => {
+  await shell(page, "secondary", "stale");
+  await page.goto("/");
+  await expect(screen(page)).toHaveAttribute("data-screen", "failed");
+  await expect(screen(page).getByRole("alert")).toContainText("Close this window and try again from the main window.");
+  // nothing to press: the window's own close button is the way out
+  await expect(page.locator("button, a, input")).toHaveCount(0);
+});
+
+test("a secondary shows the lane's title as text once main has answered, and has no button", async ({ page }) => {
+  await shell(page, "secondary", "ready");
+  await page.goto("/");
+  await expect(screen(page)).toHaveAttribute("data-screen", "ready");
+  await expect(screen(page).getByRole("heading", { level: 1 })).toHaveText("Fix the cart");
+  await expect(page.locator("button, a, input")).toHaveCount(0);
+});
+
+test("a secondary speaks the language the person chose in the main window", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("manut.lang", "ja"));
+  await shell(page, "secondary", "required");
+  await page.goto("/");
+  await expect(screen(page)).toContainText("表示を準備しています");
+  expect(await page.evaluate(() => document.documentElement.lang)).toBe("ja");
 });
 
 test("a page with no shell is the one window whatever its address says", async ({ page }) => {

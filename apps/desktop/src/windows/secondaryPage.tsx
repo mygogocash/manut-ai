@@ -1,5 +1,6 @@
 import "../theme/fonts.css";
 import "../theme/tokens.css";
+import "../theme/contrast.css";
 import "../theme/base.css";
 import "./secondary.css";
 import { createRoot } from "react-dom/client";

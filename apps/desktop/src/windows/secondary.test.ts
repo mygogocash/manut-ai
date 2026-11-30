@@ -173,6 +173,22 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     }
   });
 
+  it("ends its screen and stops listening to the client when the page is done with them", async () => {
+    light(null);
+    const { mountSecondary } = await import("./secondaryPage");
+    const listeners = new Set<() => void>();
+    const stop = mountSecondary(root as unknown as HTMLElement, {
+      getSnapshot: () => ({ snapshot: null, ready: false, reason: "snapshot_required" }),
+      subscribe: (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
+    });
+    expect(seen.rendered).toHaveLength(1);
+    expect(listeners.size).toBe(1);
+    stop();
+    expect(listeners.size).toBe(0);
+    expect(seen.unmounted).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("draws nothing for a page with no element to draw into, and still reads", async () => {
     light(null);
     page.document = { documentElement: html, getElementById: () => null };
@@ -253,7 +269,7 @@ describe("what a window's entry can reach", () => {
       "windows/viewClient.ts",
     ]);
     expect(packages).toEqual(["@tauri-apps/api/core", "@tauri-apps/api/event", "react", "react-dom/client"]);
-    expect(styles).toEqual(["theme/base.css", "theme/fonts.css", "theme/tokens.css", "windows/secondary.css"]);
+    expect(styles).toEqual(["theme/base.css", "theme/contrast.css", "theme/fonts.css", "theme/tokens.css", "windows/secondary.css"]);
   });
 
   it("is, for the bootstrap before the shell has answered, the shell commands and the question whether this is a shell", () => {
