@@ -573,6 +573,8 @@ Linux's `.deb`; relaxing item 108's update rule.
 
 ## Open questions for the owner
 
+**Answered on 30 Nov 2026: all ten as recommended** (`docs/decisions/2026-11-30-owner-answers.md`).
+
 1. **Quit.** When the person quits with things running: ask, keep, or stop? *Recommend:* ask (a card, with the line that
    asks still wait for them), a setting to make it Keep or Stop for good; an update never asks and always keeps.
 2. **The first release's reach.** Are lanes mid-turn kept, or only idle lanes and terminals? *Recommend:* mid-turn lanes are

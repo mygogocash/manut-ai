@@ -14,6 +14,7 @@ pairing. `liveBackend` (`src/live.ts`) builds one from those.
 | `pair.ts`, `decision.ts` | Pairing as a device of its own, and the answers a passkey signs |
 | `wire.ts`, `work.ts` | What a machine sends, each read as `unknown` and kept only if it has the shape |
 | `remote.ts` | One machine's state: its chats, an open chat, the grant it holds, each action sent only at the level that covers it |
+| `move.ts` | Moving a project (item 108i): the plan a machine lists and the digest both passkeys are bound to, the limits, and `runMove`, which carries the chunks from one machine to another |
 | `machines.ts`, `threads.ts` | The list of machines, and New thread's machine chip (Freest or a machine picked, shown before Start) |
 | `notify.ts` | The push interface (the browser's only; the desktop has none) |
 | `terminal.ts` | A terminal from a machine (item 108f): the scrollback (5,000 lines and 8 MiB, in memory only), `MachineTerminal` (what one terminal sends, and how it ends and erases itself) and the one check on output (base64url, at most 16 KiB). The emulator is the app's: the desktop draws it, and the web half waits for the owner |

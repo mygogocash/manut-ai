@@ -18,8 +18,14 @@ export interface NewMachineThread {
   readonly folder: string | null;
 }
 
+/** Move to another machine (item 108i): the folder of this Mac's project the person chose it for. */
+export interface MoveProjectStart {
+  readonly folder: string;
+}
+
 let chat: OpenMachineChat | null = null;
 let thread: NewMachineThread | null = null;
+let move: MoveProjectStart | null = null;
 const listeners = changes();
 let version = 0;
 
@@ -31,6 +37,7 @@ const emit = () => {
 export function openMachineChat(open: OpenMachineChat): void {
   chat = { host: open.host, chat: open.chat };
   thread = null;
+  move = null;
   emit();
 }
 
@@ -43,12 +50,26 @@ export function closeMachineChat(): void {
 export function openNewMachineThread(start: NewMachineThread): void {
   thread = { ...start };
   chat = null;
+  move = null;
   emit();
 }
 
 export function closeNewMachineThread(): void {
   if (!thread) return;
   thread = null;
+  emit();
+}
+
+export function openMoveProject(start: MoveProjectStart): void {
+  move = { folder: start.folder };
+  chat = null;
+  thread = null;
+  emit();
+}
+
+export function closeMoveProject(): void {
+  if (!move) return;
+  move = null;
   emit();
 }
 
@@ -64,9 +85,15 @@ export function useNewMachineThread(): NewMachineThread | null {
   return thread;
 }
 
+export function useMoveProject(): MoveProjectStart | null {
+  useSyncExternalStore(subscribe, () => version, () => version);
+  return move;
+}
+
 /** For tests. */
 export function resetMachineSheetsForTests(): void {
   chat = null;
   thread = null;
+  move = null;
   version = 0;
 }

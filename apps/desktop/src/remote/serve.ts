@@ -64,14 +64,22 @@ import { type Grant, type Rule, STAYS_ON_MACHINE, covers, ruleFor, isGrant, mayG
 import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatEvents, chatRow } from "./project";
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 import type { MachineManagement, ManageDevices } from "./manage";
-import { TERMINAL_PART } from "@manut/machine-client";
+import { MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, type MovePart, type MoveRoad } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
+import type { MachineMoves } from "./moves";
 import type { Timers } from "./link";
 
 /** The original phone requests and 108c's Work requests. Later phases add handlers for the other table entries. */
 export const REQUESTS = ["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
 export type RequestName = (typeof REQUESTS)[number];
 export const MANAGE_REQUESTS = ["update", "report", "pair_code", "pair_allow", "set_level"] as const;
+/** The fields each step of a move may carry, besides `t` and `id`. A name or step outside this table, and a field outside its step's
+ *  set, refuses the request whole. The passkey's words are `[name, payload]` over the first fields of `open`, in this order. */
+const MOVE_FIELDS: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> = new Map([
+  ["move_list", new Map([["", ["project", "branches"]]])],
+  ["move_out", new Map([["open", ["step", "project", "branches", "digest", "passkey"]], ["read", ["step", "move", "part", "index", "offset"]], ["end", ["step", "move"]]])],
+  ["move_in", new Map([["open", ["step", "digest", "folder", "passkey"]], ["plan", ["step", "move", "plan", "bundle"]], ["write", ["step", "move", "part", "index", "offset", "data"]], ["finish", ["step", "move"]], ["end", ["step", "move"]]])],
+]);
 
 /** Why a request was refused. `stays_on_mac` and `unknown_request` name a request the phone may never make; `level`
  *  one its level does not cover; the rest say why this one was not done; and every `DecisionChallenges.verify` refusal
@@ -119,6 +127,11 @@ export interface ServeDeps {
   notify?(deviceId: string, endpoint: string | null): Refusal | null;
   readonly work?: MachineWork;
   readonly terminals?: MachineTerminals;
+  /** Moving a project, as the source and as the target (item 108i, moves.ts). Without it the three `move_` requests are not served. */
+  readonly moves?: MachineMoves;
+  /** The road a channel came by, so a move over the relay is held to the relay's smaller limit; null when it is not known, which
+   *  counts as the relay. */
+  road?(device: string, session: string): "relay" | "door" | null;
   /** The host's existing Unpair path closes every road and forgets authority before awaiting the keychain. */
   revoke?(deviceId: string): Promise<void>;
   readonly manage?: MachineManagement;
@@ -182,7 +195,7 @@ export class Server {
   }
 
   get requests(): readonly string[] {
-    return [...REQUESTS, ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
+    return [...REQUESTS, ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
@@ -207,6 +220,7 @@ export class Server {
     if (rule === null) return refuse("unknown_request");
     const allowed = this.#covered(deviceId, rule);
     if (allowed !== null) return refuse(allowed);
+    if ((MOVE_REQUESTS as readonly string[]).includes(name)) return this.#move(deviceId, sessionId, id, name, request, refuse, rule);
     if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
     switch (name as RequestName) {
       case "list":
@@ -376,10 +390,113 @@ export class Server {
     }
   }
 
+  /** Moving a project (item 108i; docs/multi-machine.md, part 10 and rule R12). Three names, each with a fixed set of fields for each of
+   *  its steps; a field outside the set refuses the request whole, as it does for every other. Only the two requests that begin a
+   *  move ask for a passkey, each bound to a digest of the list shown (and, for the target, to the folder): `move_out`'s `open` at
+   *  the source, `move_in`'s `open` at the target. Everything after one names the move this machine made for this device and this
+   *  channel, and reads or writes only what the plan names; a move is nobody's else, and an unknown one is `no_move`. Every step is
+   *  checked against this connection's Work on this channel, and again by `moves.ts` after anything it awaited. */
+  async #move(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
+    const moves = this.#deps.moves;
+    if (!moves) return refuse("not_offered");
+    const step = name === "move_list" ? "" : request.step;
+    // Maps, not objects: a step is a word the client chose, and `constructor` or `__proto__` must be no step at all.
+    const fields = typeof step === "string" ? MOVE_FIELDS.get(name)?.get(step) : undefined;
+    if (!fields || Object.keys(request).some((key) => key !== "t" && key !== "id" && !fields.includes(key))) return refuse("malformed");
+    // Every field the step names is there and has its shape, but the passkey (read by the one that checks it) and `move_list`'s
+    // optional branches. What a field means is judged by moves.ts and the shell; this only says what it is.
+    const isCount = (v: unknown): boolean => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+    const shape: Record<string, (v: unknown) => boolean> = {
+      project: (v) => text(v) !== null,
+      folder: (v) => text(v) !== null,
+      move: (v) => typeof v === "string" && MOVE_ID.test(v),
+      branches: (v) => Array.isArray(v) && v.length <= MOVE_BRANCHES_MAX && v.every((b) => branchName(b)) && (name !== "move_out" || v.length > 0),
+      part: (v) => MOVE_PARTS.includes(v as MovePart),
+      index: isCount,
+      offset: isCount,
+      digest: isDigest,
+      data: chunkText,
+      plan: (v) => v !== null && typeof v === "object" && !Array.isArray(v),
+      bundle: (v) => v !== null && typeof v === "object" && !Array.isArray(v),
+    };
+    for (const key of fields) {
+      if (key === "passkey" || key === "step") continue;
+      const value = request[key];
+      if (value === undefined ? !(key === "branches" && name === "move_list") : !shape[key]?.(value)) return refuse("malformed");
+    }
+    const project = text(request.project) ?? "";
+    const folder = text(request.folder) ?? "";
+    const branches = Array.isArray(request.branches) ? (request.branches as string[]) : undefined;
+    const part = request.part as MovePart;
+    const sessionKey = JSON.stringify([device, sessionId]);
+    let session = this.#workSessions.get(sessionKey);
+    if (!session) { session = { device, last: null }; this.#workSessions.set(sessionKey, session); }
+    const current = session;
+    // Asked again after every wait: the person can narrow this connection, or the channel can end, at any of them.
+    const may = () => (this.#workSessions.get(sessionKey) === current ? this.#mayAct(device, rule) : "unknown_device");
+    const denied = may();
+    if (denied) return refuse(denied);
+    const road: MoveRoad | null = this.#deps.road?.(device, sessionId) ?? null;
+    try {
+      if (name === "move_list") {
+        const listed = await moves.list(project, branches, may);
+        return listed.ok ? [{ t: "move_list", id, list: listed.list }] : refuse(listed.why);
+      }
+      if (step === "open") {
+        const digest = request.digest as string;
+        // What the machine can refuse before the person is asked to touch anything (a list that changed, a folder that exists, a
+        // move too large for the road) is refused here, so a refusal never costs a touch.
+        const why = name === "move_out" ? await moves.checkOut(project, branches ?? [], digest, road, may) : await moves.checkIn(digest, folder, may);
+        if (why) return refuse(why);
+        const payload = name === "move_out" ? { step: "open", project, branches, digest } : { step: "open", digest, folder };
+        const perform = async (): Promise<Message[]> => {
+          if (name === "move_out") {
+            const opened = await moves.openOut(device, sessionId, project, branches ?? [], digest, road, may);
+            return opened.ok ? [{ t: "done", id, move: opened.move, bundle: opened.bundle }] : refuse(opened.why);
+          }
+          const opened = await moves.openIn(device, sessionId, digest, folder, may);
+          return opened.ok ? [{ t: "done", id, move: opened.move }] : refuse(opened.why);
+        };
+        // The exact request and the channel session are signed, so an assertion can authorize neither another list nor another
+        // folder, and none can be carried to another connection or another reconnect.
+        const optionId = await answerOption(JSON.stringify([name, payload]));
+        const bound = { chat: "machine-work", askId: sessionKey, revision: 1, optionId };
+        if (request.passkey !== undefined) return await this.#oneAtATime(device, async () => {
+          const refused = await this.#checkPasskey(device, bound, request.passkey);
+          if (refused) return refuse(refused);
+          return perform();
+        });
+        const issued = await this.#deps.challenges.issue({ deviceId: device, requestId: askBinding(bound.chat, bound.askId), revision: 1, optionId }, this.#deps.now());
+        return [{ t: "challenge", id, binding: askBinding(bound.chat, bound.askId), revision: 1, option: optionId, nonce: toBase64Url(issued.nonce), expiresAt: issued.expiresAt }];
+      }
+      const moveId = request.move as string;
+      if (name === "move_out") {
+        if (step === "end") { moves.end(device, sessionId, moveId, "out"); return [{ t: "done", id }]; }
+        const read = await moves.readOut(device, sessionId, moveId, part, request.index as number, request.offset as number, may);
+        return read.ok ? [{ t: "move_data", id, part, index: request.index, offset: request.offset, data: read.data, total: read.total }] : refuse(read.why);
+      }
+      if (step === "end") { moves.end(device, sessionId, moveId, "in"); return [{ t: "done", id }]; }
+      if (step === "plan") {
+        const planned = await moves.planIn(device, sessionId, moveId, request.plan, request.bundle, road, may);
+        return planned.ok ? [{ t: "done", id }] : refuse(planned.why);
+      }
+      if (step === "write") {
+        const wrote = await moves.writeIn(device, sessionId, moveId, part, request.index as number, request.offset as number, request.data as string, may);
+        return wrote.ok ? [{ t: "done", id }] : refuse(wrote.why);
+      }
+      const finished = await moves.finishIn(device, sessionId, moveId, may);
+      return finished.ok ? [{ t: "done", id, moved: { name: finished.name } }] : refuse(finished.why);
+    } catch {
+      // Only fixed codes cross the channel; an OS or agent error may contain a path, a command or a credential.
+      return refuse("not_taken");
+    }
+  }
+
   /** A channel's Work authorization never survives its close, even when this device has another road open. */
   endSession(device: string, session: string): void {
     const key = JSON.stringify([device, session]);
     this.#deps.terminals?.endSession(device, session);
+    this.#deps.moves?.endSession(device, session);
     this.#workSessions.delete(key);
     const watch = this.#statusWatches.get(key);
     if (watch?.timer !== null && watch?.timer !== undefined) this.#deps.timers?.clear(watch.timer);
@@ -700,6 +817,7 @@ export class Server {
    *  an ask that changed while it was away at the revision it saw before. */
   left(deviceId: string): void {
     this.#deps.terminals?.endSession(deviceId);
+    this.#deps.moves?.endSession(deviceId);
     for (const watch of this.#statusWatches.values()) if (watch.device === deviceId) this.endSession(deviceId, watch.session);
     for (const [key, session] of this.#workSessions) if (session.device === deviceId) this.#workSessions.delete(key);
     for (const [chat, watched] of this.#watched) {
@@ -716,6 +834,7 @@ export class Server {
   clear(): void {
     this.#closed = true;
     this.#deps.terminals?.clear();
+    this.#deps.moves?.clear();
     this.#watched.clear();
     this.#journal.clear();
     this.#decisionChains.clear();

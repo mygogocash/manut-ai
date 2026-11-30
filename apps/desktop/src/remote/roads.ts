@@ -108,6 +108,12 @@ export class Roads {
     return this.#roads.has(name);
   }
 
+  /** The road the host's `stream` came by, or null for a stream this has not got (item 108i: a move over the relay is held to the
+   *  relay's smaller limit, and the machine asks which road a channel is on rather than take anyone's word for it). */
+  roadOf(stream: number): RoadName | null {
+    return this.#remote.get(stream)?.road ?? null;
+  }
+
   start(): void {
     for (const r of this.#roads.values()) r.start();
   }

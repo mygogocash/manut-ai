@@ -40,6 +40,7 @@ mod machine;
 mod machine_keys;
 mod machine_passkey;
 mod machine_project;
+mod move_project;
 mod omp_asks;
 mod outside_use;
 mod past_chats;
@@ -1489,6 +1490,71 @@ async fn machine_project(cwd: String) -> Result<Option<machine_project::Identity
     tauri::async_runtime::spawn_blocking(move || machine_project::read(&home, std::path::Path::new(&cwd))).await.map_err(|_| "unread".to_string())
 }
 
+/// Moving a project to another machine (item 108i, move_project.rs). Each reads or writes only what that module's rules allow: the
+/// source is only read, the target's folder must not exist yet, and the one thing removed is the move's own staging folder.
+/// What would go from the project at `cwd`, for the branches picked.
+#[tauri::command]
+async fn move_scan(cwd: String, picked: Vec<String>) -> Result<move_project::Scan, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::scan(&home, std::path::Path::new(&cwd), &picked)).await.map_err(|e| e.to_string())?
+}
+
+/// Reads the project again and makes the bundle and the patch in a staging folder of the app's own; `limit` is the most bytes the bundle may be.
+#[tauri::command]
+async fn move_pack(cwd: String, picked: Vec<String>, limit: u64) -> Result<move_project::Packed, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::pack(&home, std::path::Path::new(&cwd), &picked, limit)).await.map_err(|e| e.to_string())?
+}
+
+/// One chunk (base64url) of a part of a packed move, named by the plan's own part and index.
+#[tauri::command]
+async fn move_read(staging: String, part: String, index: usize, offset: u64) -> Result<move_project::Chunk, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::read(&home, &staging, &part, index, offset)).await.map_err(|e| e.to_string())?
+}
+
+/// Whether a folder may be the new project's: it must not exist, and lies one level below a folder in the person's home.
+#[tauri::command]
+async fn move_folder(folder: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::check_folder(&home, &folder).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
+}
+
+/// A staging folder for the move this machine is about to receive.
+#[tauri::command]
+async fn move_begin() -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::begin(&home)).await.map_err(|e| e.to_string())?
+}
+
+/// Keeps the plan the person's passkeys were bound to, with the bundle's size and hash, or refuses it whole.
+#[tauri::command]
+async fn move_plan(staging: String, plan: move_project::Plan, bundle: move_project::BundleInfo) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::plan(&home, &staging, &plan, &bundle)).await.map_err(|e| e.to_string())?
+}
+
+/// Appends one chunk (base64url) to a part of the move being received.
+#[tauri::command]
+async fn move_write(staging: String, part: String, index: usize, offset: u64, data: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::write(&home, &staging, &part, index, offset, &data)).await.map_err(|e| e.to_string())?
+}
+
+/// Builds the project from what arrived and puts it in the new folder, or builds nothing.
+#[tauri::command]
+async fn move_finish(staging: String, folder: String) -> Result<move_project::Moved, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::finish(&home, &staging, &folder)).await.map_err(|e| e.to_string())?
+}
+
+/// Takes away one staging folder of the move's own, and nothing else.
+#[tauri::command]
+async fn move_forget(staging: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || move_project::forget(&home, &staging)).await.map_err(|e| e.to_string())?
+}
+
 /// Removes a lane's working folder the app made, and its branch when asked, once what is there is what the person saw
 /// (`ask`: the changed files and the commits they said may go; lane.rs). Refuses anything the app did not make.
 #[tauri::command]
@@ -2396,6 +2462,15 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_take_back,
         machine_memory,
         machine_project,
+        move_scan,
+        move_pack,
+        move_read,
+        move_folder,
+        move_begin,
+        move_plan,
+        move_write,
+        move_finish,
+        move_forget,
         lane_list,
         lane_projects,
         lane_remove,

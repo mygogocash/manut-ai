@@ -42,6 +42,7 @@ import { Projector, askBinding } from "./project";
 import { type PushStore, PushPlan, memoryPushStore } from "./push";
 import { type ChatSources, type MacActions, Server } from "./serve";
 import type { MachineTerminals, RemoteTerminalRow } from "./terminals";
+import type { MachineMoves } from "./moves";
 import type { MachineWork } from "./work";
 import type { MachineManagement } from "./manage";
 import { machineText } from "./manage";
@@ -57,6 +58,7 @@ export interface RemoteMacDeps {
   readonly actions: MacActions;
   readonly work?: MachineWork;
   readonly terminals?: MachineTerminals;
+  readonly moves?: MachineMoves;
   readonly manage?: MachineManagement;
   now(): number;
   readonly timers?: Timers;
@@ -298,6 +300,12 @@ export class RemoteMac {
         pairAllow: async (digits, grant, may) => !may() && (await this.#pairing?.typeCode(digits, grant, may)) === true,
       },
       timers: this.#timers,
+      // A move over the relay is held to the relay's limit: the machine reads the road its own roads table says, never the client.
+      moves: this.#deps.moves,
+      road: (_device, session) => {
+        const road = this.#link?.roadOf(Number(session));
+        return road === "door" ? "door" : road === "relay" ? "relay" : null;
+      },
       pushSession: (device, session, message) => {
         const stream = Number(session), s = this.#streams.get(stream);
         if (s?.state.kind === "open" && s.state.deviceId === device) return this.#send(stream, s, message);

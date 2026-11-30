@@ -26,6 +26,7 @@ import { MachineTerminal, terminalBytes } from "./terminal";
 import { answerOption, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
+import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
 import type { PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type Passkeys } from "./passkeys";
@@ -528,10 +529,10 @@ export class MacRemote {
     if (this.#view.phase === "paired" && !this.#link) void this.#connect();
   }
 
-  async #ask(message: Message): Promise<Message | null> {
+  async #ask(message: Message, ms?: number): Promise<Message | null> {
     const link = this.#link;
     if (!link) return null;
-    const answer = await link.request(message);
+    const answer = await link.request(message, ms);
     if (this.#link !== link || this.#disposed) return null;
     if (answer) this.#confirmed();
     return answer;
@@ -885,8 +886,19 @@ export class MacRemote {
     if (answer?.t === "done") await this.#readMachine();
     return answer;
   }
+  /// Moving a project (item 108i, move.ts). `moveOpen` is the request that asks for a passkey, so it goes through the one path every
+  /// such request takes; `moveAsk` carries the rest, which name a move this machine made after one and need none. Neither sends a
+  /// name but the three of the request table, and neither while this connection may not (Work, and the machine serves it).
+  async moveOpen(name: "move_out" | "move_in", payload: Message): Promise<Message | null> {
+    return this.#operate(name, payload, false, MOVE_SLOW_MS);
+  }
+  async moveAsk(message: Message, ms?: number): Promise<Message | null> {
+    return typeof message.t === "string" && (MOVE_REQUESTS as readonly string[]).includes(message.t) && this.may(message.t, message) ? this.#ask(message, ms) : null;
+  }
   clearOperation(): void { this.#operationGeneration += 1; this.#pendingOperation?.(); this.#pendingOperation = null; this.#paired((v) => ({ ...v, operation: { busy: false, note: null, confirm: null } })); }
-  async #operate(name: string, payload: Message, own = false): Promise<Message | null> {
+  /// `ms` is how long the answer to the request that does the thing (the one with the passkey) may take, for the few that
+  /// work a whole project (a move's bundle, item 108i); the challenge before it is always asked within the usual time.
+  async #operate(name: string, payload: Message, own = false, ms?: number): Promise<Message | null> {
     const view = this.#view, mac = this.#mac, link = this.#link;
     if (!mac || !link || view.phase !== "paired" || view.operation.busy || view.operation.confirm || !this.may(name, payload, own)) return null;
     const info = view.machine;
@@ -921,9 +933,9 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "term_open", "revoke", "update", "pair_code", "pair_allow", "set_level"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
-        return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }));
+        return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms));
       } catch (error) {
         if (!current()) return finish(null);
         if (!(error instanceof PasskeyCancelled)) { state({ busy: false, note: "passkey_failed", confirm: null }); return null; }

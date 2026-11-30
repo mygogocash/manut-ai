@@ -475,8 +475,12 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    163d merged at 23:12 (CI 46281372396). Every Playwright spec whose stubbed shell answers `invoke` must now answer
    `windows_bootstrap` too, or the page does not start. Building: 108i. Next: 163e (an ask's one window and single-flight
    settlement), when a helper slot frees.
-   The Claude limit stopped both helpers from about 23:40 to 02:50; they were resumed at 06:46. 163e merged at 07:51 on
+   The Claude limit stopped both helpers late on 29 Nov until 02:50; they were resumed at 06:46. 163e merged at 07:51 on
    30 Nov (CI 46329844533). Building: 108i. Next: 163f (the second window itself), then 163g and 163h.
+   108i merged on 30 Nov (moving a project; CI on its re-merged head). Building: 163f. Left of 108: 108g (pictures of a
+   machine's preview; a Screen Recording question for the owner) and 108j (the local road, the owner's).
+   On 30 Nov the owner answered: 153 all recommended, yes to 108j, yes to xterm in apps/web (108k), and the Codex
+   credits had reset, so building went back to Codex at 08:30 (`docs/decisions/2026-11-30-owner-answers.md`).
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
@@ -760,6 +764,8 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
   each with a recommendation in its "Open questions" section (quit behaviour, lanes mid-turn, a time limit for kept sessions,
   previews, keep-awake, 108's update rule, a switch before signed builds, exact screen restore, platforms, the helper's name).
   Only the scratch spike (153a) goes ahead before the owner's word.
+  ANSWERED 30 Nov: all ten as recommended; the spike ran (153a), and 153b to 153i go ahead. 153j still needs the owner: the
+  organization's Team ID and a real hand-over across two signed builds.
 
 - The iOS app (item 111e, from the design pass in `docs/ios-design.md`, 29 Nov): keep the installed web app through the pilot
   (recommended), or make a store app now with Tauri 2's iOS target, the business's developer account, iOS 17 and up, and
@@ -780,6 +786,7 @@ Every switch that turns a built part on, and what each needs from the owner, is 
   devices, pairing from afar, when updates install, agents reaching other machines, and the consent words). On the
   owner's goal of 27 Nov the phases are built on the recommended answers, switched off; say if any answer should differ.
   The consent words, a second Mac, a real phone and any new dependency stay the owner's.
+  ANSWERED 30 Nov: yes to the local road (108j, as recommended) and yes to `@xterm/xterm` in apps/web (new item 108k).
 - **Confirm the console behind Access:** open https://dev.manut.xyz/ops, log in with the emailed code, and
   paste the operator key (`security find-generic-password -s manut-dev-operator-key -w | pbcopy`). The shop
   list should load. That proves the admin gate gets `ctx.access` on the deployed front door.

@@ -425,7 +425,7 @@ it is its own permission, off for every connection until the person gives it, an
 it. On the client a terminal from afar does not let a program write to the clipboard.
 
 The browser page needs a terminal emulator; the desktop has `@xterm/xterm`, and adding it to `apps/web` is the owner's
-to allow.
+to allow (the owner allowed it on 30 Nov 2026: item 108k).
 
 **What 108f built** (29 Nov 2026, built switched off like the rest of 108: a connection has no Terminal until the person
 gives it at the machine).
@@ -637,6 +637,65 @@ With Work on both.
 
 A thread does not move with it: Continue on another machine starts a new lane there with item 97's context text,
 which the person reads first, as Continue with does for another agent.
+
+#### What 108i built (30 Nov 2026, switched off with the rest of 108)
+
+- **The shell** (`src-tauri/src/move_project.rs`, nine `move_*` commands; the only code that reads or writes a project's files). It
+  lists, packs and reads on the source, and builds on the target. Every git call is item 114's runner (`Git::automatic`: no hook, no
+  file monitor, no prompt, no `ext::`, no submodule, no housekeeping, no LFS download), and a repository whose own config names a
+  program git would run is not read (`config_risk`). The bundle is made from the picked `refs/heads` names alone, so no app ref
+  (`refs/manut/...`), tag or remote-tracking branch goes, and a bundle has no place for `.git/config` or `.git/hooks`. The patch is
+  `git diff HEAD --binary --no-renames`, cut into one part per file, and a file's part is held when the shared masker
+  (`tasks::mask_secrets`, the twin of `packages/mask-secrets`) finds a key in its added lines (or in its name), or when it is too
+  large to read whole (4 MiB). The new files are `git ls-files --others --exclude-standard`, so an ignored file is never listed, never
+  read, and refused again on the target by the cloned project's own `.gitignore`. A nested repository (a lane's folder inside the
+  project is one), a link and anything not a plain file are named and left out, and a project that is itself a lane's folder is
+  refused. The remote's address keeps its scheme, host, port and path and loses its user, password, query and fragment (an ssh
+  address loses its user too). Committed history is the repository itself and is not read for keys; binary content is not either.
+- **The list and the digest** (`packages/machine-client/src/move.ts`). The plan is the branches (name and tip), the current branch,
+  the remote, the patch (bytes, sha256 and each file's bytes), each new file (path, bytes, sha256, executable bit), what was held and
+  what was left out, and whether there are submodules. Its digest is the SHA-256, in hex, of `JSON.stringify([1, name, current,
+  [[branch, tip]...], remote, [patchBytes, patchSha, [[path, bytes]...]], [[path, bytes, sha, exec 0|1]...], [[path, why, in]...],
+  [[path, why]...], submodules 0|1])`, computed from the list the person was shown and never taken from a machine. The bundle's
+  content is bound by its tips (a commit id hashes its history), the patch and each file by their sha256.
+- **The wire.** Three names, each step with a fixed set of fields (anything else refuses the request whole): `move_list`
+  (`project`, optional `branches`); `move_out` with `step` `open` (`project`, `branches`, `digest`, `passkey`), `read` (`move`,
+  `part`, `index`, `offset`) and `end`; `move_in` with `open` (`digest`, `folder`, `passkey`), `plan` (`move`, `plan`, `bundle`),
+  `write` (`move`, `part`, `index`, `offset`, `data`), `finish` and `end`. Only the two `open` steps ask for a passkey, bound to
+  `[name, payload]` where the payload holds the digest (and, for the target, the folder as typed); the other steps name the move this
+  machine made for this device and this channel, as a terminal's input does, and every one is checked against Work again. The source
+  reads the project again before it asks and again after the passkey (`changed`), and again when the bundle is made; the target
+  refuses a plan that does not hash to the digest its passkey was bound to. A move is dropped after ten idle minutes, when its channel
+  closes or its device leaves, and a machine holds at most two. A project is named by the id `projects` listed (and `projects` now
+  lists the folders the person added to the Code page, so a moved project can start lanes); the target folder is a path, written from
+  `~/`, which that machine reads as its own user's.
+- **Limits.** A chunk is at most 2 MiB (2,796,203 characters as base64url, which no machine or client sees decoded), pulled from the
+  source and pushed to the target one at a time. Over the relay a move is at most 256 MiB, checked when listed, when the bundle is
+  made (the shell is told what the road has left), when the plan arrives and on every chunk; the machine reads the road from its own
+  roads table. On the tailnet's door, or on this Mac, the most a plan may declare is 4 GiB. A part is exactly the size its plan gave it,
+  at the offset it has reached.
+- **The target.** It builds in a staging folder of the app's own (`~/.manut/moves/m<32 hex>`) and moves the finished project into a
+  folder that is made once, exclusively: `git init --template=`, HEAD named for the current branch, one `git fetch` from the bundle of
+  exactly the picked branches (no remote-tracking branch, so nothing says a commit is pushed when it is not), each tip compared with
+  the plan's, the files checked out, `git apply --binary` for the patch (git refuses a path inside `.git` and one beyond a link), the
+  new files written last, each only where nothing is, through no link, and the remote added. Nothing is deleted on either side: the
+  source is only read, the folder must not exist, and the one thing removed is the move's own staging folder, by a call that refuses
+  any other name and any link (a staging folder a day old is swept).
+- **The desktop.** A project's menu on the Code page offers Move to another machine when this Mac can read its own project and a
+  paired machine gives it Work. The sheet shows the list (branches, changes, new files, remote, size, what was held and left out) and
+  sends exactly that list. This Mac is the source and its own yes is the press of Move, so it makes no passkey; the machine it moves
+  to asks for one. The shared client also moves from one machine to another, carrying the chunks (tested against two real servers);
+  the desktop offers no screen for that yet, and the browser page has none.
+- **Tests.** The shell's (22, in `move_project.rs`) run real git on temporary projects: a planted `.env`, a credential in
+  `.git/config`, hooks, a lane folder, app refs and links never go, a key holds a file back and names it, a folder that exists or lies
+  outside the home is refused, a patch into `.git` or through a link is refused, and the source is byte for byte what it was. The
+  machine's (`remote/moves.test.ts`) cover Work at every step, the two passkeys bound to the digest, a changed list refused, the
+  limits, ownership, expiry and the whole move through the shared client. Mutants killed: listing new files without
+  `--exclude-standard`, skipping the target's ignore check, and six on the digest (the passkey words without it, no compare at the
+  source before the prompt, after it, or after the bundle, no hash of the plan at the target, the folder out of the target's words).
+- **Not checked:** a real second Mac, the relay's behaviour under a 256 MiB move (the relay's own budget is 1 GiB a day for each
+  machine), the passkey sheet in a real window, a project with Git LFS (its files arrive as pointers) or submodules (not carried), and
+  `git` older than 2.31 (the size estimate falls back to the repository's whole pack size).
 
 ### 11. Permissions for each connection
 
@@ -962,7 +1021,7 @@ Pushes ("A machine needs you", with no content) are 78d's, unchanged except for 
 
 ## Open questions for the owner
 
-1. **A road on the local network.** Recommended: yes, narrowly and last (108j): desktop to machine only, never the
+1. **A road on the local network.** Answered yes on 30 Nov 2026, as recommended. Recommended: yes, narrowly and last (108j): desktop to machine only, never the
    browser page, off on each machine with its own consent, private addresses only, never announced. Tailscale stays the
    recommended road.
 2. **A counted tunnel, and the relay's cost.** Recommended: still no counted tunnel. The relay carries machines as it
