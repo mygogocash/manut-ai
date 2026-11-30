@@ -16,6 +16,8 @@ import { localPushStore } from "./push";
 import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
 import type { DoorEvent, DoorShell } from "./door";
+import { MachineViews } from "./views";
+import { previewViewHost } from "./viewsShell";
 import { MachineTerminals } from "./terminals";
 import { getShellHost } from "../terminal/host";
 import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
@@ -161,6 +163,7 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       connect: pageSocket,
       probe: origin ? healthProbe(origin) : async () => "unknown",
       terminals,
+      ...(inTauri() ? { views: new MachineViews(previewViewHost(), { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) }) } : {}),
       ...(localMoves() ? { moves: localMoves()! } : {}),
       chats: fromStore(store),
       actions: storeActions(store),

@@ -23,6 +23,7 @@
 ///   missed a change, or a browser that renewed its subscription, catches up. Turned off, or Forget this Mac, ends the
 ///   subscription.
 import { MachineTerminal, terminalBytes } from "./terminal";
+import { MachinePreview, PREVIEW_ID } from "./preview";
 import { answerOption, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
@@ -201,6 +202,9 @@ export function noteFor(reason: unknown): AskNote {
 const TERMINAL_ID = /^[a-f0-9-]{36}$/i;
 
 export class MacRemote {
+  readonly #previews = new Map<string, MachinePreview>();
+  #openingPreview = false;
+  #previewGeneration = 0;
   readonly #terminals = new Map<string, MachineTerminal>();
   #openingTerminal = false;
   readonly #earlyTerminals = new Map<string, MachineTerminal>();
@@ -455,6 +459,7 @@ export class MacRemote {
   /// relay refuses it from then on) says so, and dials only once a minute: the relay also forgets a Mac it has not seen
   /// for 30 days, and that Mac registers its phones again when it comes back.
   #down(why: DownWhy): void {
+    this.#clearPreviews();
     this.#clearTerminals();
     if (this.#view.phase !== "paired") return;
     this.#operationGeneration += 1;
@@ -507,6 +512,7 @@ export class MacRemote {
     const wasVisible = this.#visible;
     this.#visible = visible;
     if (!visible) {
+      this.#clearPreviews(true);
       if (this.#listTimer !== null) this.#backend.timers.clear(this.#listTimer);
       this.#listTimer = null;
       return;
@@ -632,6 +638,7 @@ export class MacRemote {
       const machine = readMachine(message);
       if (machine && !mayRequest(machine, "projects")) this.#projectsRead = false;
       if (machine && !mayRequest(machine, "term_input")) this.#clearTerminals();
+      if (machine && !mayRequest(machine, "view_input")) this.#clearPreviews();
       if (machine) this.#paired((v) => ({ ...v, machine, projects: mayRequest(machine, "projects") ? v.projects : [] }));
       return;
     }
@@ -800,6 +807,7 @@ export class MacRemote {
     }
     const machine = readMachine(answer);
     if (!machine) return;
+    if (!mayRequest(machine, "view_input")) this.#clearPreviews();
     this.#paired((v) => ({ ...v, machine, projects: mayRequest(machine, "projects") ? v.projects : [] }));
     if (!this.may("projects")) this.#projectsRead = false;
     if (this.may("projects") && !this.#projectsRead) {
@@ -810,6 +818,40 @@ export class MacRemote {
   }
 
   async refreshProjects(): Promise<void> { this.#projectsRead = false; await this.#readMachine(); }
+
+  #clearPreviews(tell = false): void {
+    this.#previewGeneration++;
+    for (const p of this.#previews.values()) {
+      if (tell) void p.close().catch(() => undefined); else p.ended();
+    }
+    this.#previews.clear();
+  }
+  async openPreview(port: number): Promise<MachinePreview | null> {
+    if (!this.#visible || this.#openingPreview || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+    this.#openingPreview = true;
+    const link = this.#link, generation = this.#previewGeneration;
+    try {
+      const answer = await this.#operate("view_open", { port });
+      if (answer?.t !== "done" || typeof answer.view !== "string" || !PREVIEW_ID.test(answer.view)) return null;
+      const id = answer.view;
+      if (this.#link !== link || !this.#visible || generation !== this.#previewGeneration || !this.may("view_input")) {
+        if (link && this.#link === link) await this.#ask({ t: "view_close", view: id });
+        return null;
+      }
+      const p = new MachinePreview(id, async (name, fields) => {
+        if (!link || link !== this.#link || !this.may(name)) return null;
+        if (name === "view_close") {
+          this.#previews.delete(id);
+          return this.#ask({ t: name, view: id });
+        }
+        if (!this.#visible || p.closed) return null;
+        const action = fields.action as { kind?: string; held?: boolean } | undefined;
+        if (action?.kind === "picture" || action?.kind === "control" && action.held === false) return this.#ask({ t: name, view: id, ...fields });
+        return this.#operate(name, { view: id, ...fields });
+      });
+      this.#previews.set(id, p); return p;
+    } finally { this.#openingPreview = false; }
+  }
 
   #earlyTerminal(id: string): MachineTerminal {
     let term = this.#earlyTerminals.get(id);
@@ -933,7 +975,7 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms));
       } catch (error) {
@@ -1000,6 +1042,7 @@ export class MacRemote {
   }
 
   #stopAll(): void {
+    this.#clearPreviews(true);
     this.#clearTerminals();
     this.#operationGeneration += 1;
     this.#pendingOperation?.(); this.#pendingOperation = null;

@@ -41,6 +41,7 @@ import { Roads } from "./roads";
 import { Projector, askBinding } from "./project";
 import { type PushStore, PushPlan, memoryPushStore } from "./push";
 import { type ChatSources, type MacActions, Server } from "./serve";
+import type { MachineViews } from "./views";
 import type { MachineTerminals, RemoteTerminalRow } from "./terminals";
 import type { MachineMoves } from "./moves";
 import type { MachineWork } from "./work";
@@ -58,6 +59,7 @@ export interface RemoteMacDeps {
   readonly actions: MacActions;
   readonly work?: MachineWork;
   readonly terminals?: MachineTerminals;
+  readonly views?: MachineViews;
   readonly moves?: MachineMoves;
   readonly manage?: MachineManagement;
   now(): number;
@@ -281,6 +283,7 @@ export class RemoteMac {
           pairing: pairing.phase === "showing" ? { phase: pairing.phase, link: pairing.link, expiresAt: pairing.expiresAt } : { phase: pairing.phase } };
       } } : undefined,
       terminals: this.#deps.terminals,
+      views: this.#deps.views,
       revoke: (deviceId) => this.unpair(deviceId),
       manage: this.#deps.manage,
       devices: {

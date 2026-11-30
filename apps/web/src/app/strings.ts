@@ -193,7 +193,26 @@ export const machineManagementWords = {
   "machines.manage.pair.failed": "Pairing ended; request a new code"
 };
 
+// The preview from a machine (item 108g). The machine's own window title is the desktop's words, in its language, so none of
+// that is here: only what this page says about the picture it shows.
+export const previewWords = {
+  "open": "View preview",
+  "port": "Preview port on the machine",
+  "failed": "The preview could not open. Check that its preview server is running on this machine.",
+  "unavailable": "The machine could not take a preview picture. Close this view and try again after updating the machine.",
+  "idle": "The preview closed after 15 minutes without use. Open it again to keep looking.",
+  "loading": "Waiting for a preview picture...",
+  "picture": "Preview picture from the machine",
+  "take": "Take control",
+  "held": "You are holding control. Click the picture or send typing.",
+  "hold": "Hold Take control while clicking or sending typing. Release to stop.",
+  "text": "Typing for the preview",
+  "send": "Send typing",
+  "close": "Close preview"
+};
+
 export type MacStrings = {
+  preview: typeof previewWords;
   management: typeof machineManagementWords;
   title: string;
   pairMachine: string;
@@ -553,6 +572,7 @@ export const en: AppStrings = {
   backOnline: "Back online. Reading what waits for you again.",
 
   mac: {
+    preview: previewWords,
     management: machineManagementWords,
     title: "Your machines",
     pairMachine: "Pair a machine",

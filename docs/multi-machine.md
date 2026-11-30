@@ -505,6 +505,57 @@ window at most once a second while the client shows it, and when it changes. Cli
 while the person holds Take control, and the window shows that someone is in control. The page's own scripts run on the
 machine; nothing of it runs in the client's origin. How the shell takes the window's picture is read in 108g.
 
+#### What 108g built (30 Nov 2026)
+
+- **The isolated window.** `apps/desktop/src-tauri/src/preview_view.rs` copies the outpost's window boundary, with the
+  label `preview-view`: no capability names it, the shell's caller guard refuses it even if a secondary-window registry
+  names it, pop-ups are denied, and navigation is confined to the exact preview origin. The window is incognito, has no
+  inspector, and does not take focus. An opening supplies only a port. The shell builds the localhost address itself,
+  from the live `Previews` roots and `running::lane_ports`; a chat's or terminal's listener never qualifies. It checks the
+  port again at navigation, picture, control and input, and closes when that preview disappears. One preview window is allowed per machine; another opening is refused as busy. A newly created window waits for its first page load instead of treating its initial blank address as an escape.
+- **How a picture is taken.** The locked sources were read: Tauri 2.12.7's `with_webview` and
+  `PlatformWebview::inner`, wry 0.57.1's native webview handle, and objc2-web-kit 0.3.2's generated `WKWebView.rs`.
+  The binding is `takeSnapshotWithConfiguration_completionHandler`. Its typed wrapper needs the disabled
+  `WKSnapshotConfiguration` feature, but its exact Objective-C selector accepts a null configuration. The existing
+  `objc2::msg_send!` calls `takeSnapshotWithConfiguration:completionHandler:` with that default, through this preview's
+  own WKWebView on the main thread. No new crate or feature is needed. `preview_view/mac.rs` reads the returned
+  `NSImage`'s TIFF representation in the callback, copies only bytes to the worker, then uses ImageIO to bound the pixels
+  and encode PNG in memory. ImageIO declarations and option keys were read in the installed SDK headers; the encoder
+  reuses `computer/mac.rs`'s ImageIO pattern, without any of that module's capture or input paths. A snapshot has a
+  five-second timeout and a late callback is discarded. Sources are limited to 64 MiB and 64 million pixels. This is
+  WKWebView's own content, not the screen: it needs no Screen Recording permission. No screen capture, Accessibility
+  permission, System Settings, or permission-request path was added or called. On other operating systems the small
+  `Snapshot` trait explicitly reports `snapshot_unavailable`, and the client closes with an unavailable message.
+- **The picture boundary.** Native pacing uses a monotonic clock, prevents overlapping captures, and leaves at least
+  one second between a completed capture and the next. Only changed raster bytes and dimensions produce a new picture.
+  The machine's bounded scaler loop reduces pictures above 4 MiB or 4,096 pixels on either side and refuses a producer
+  that cannot shrink them. PNG, JPEG and WebP signatures are checked; SVG is refused. `remote/views.ts` independently
+  checks the raster, cap and dimensions, and sends a stable frame UUID in 32 KiB base64url chunks. The shared client's
+  `MachinePreview` verifies every chunk's frame, offset, size, type and dimensions, then the complete raster signature.
+  The native ImageIO encoder and scaler run headlessly against a synthetic PNG fixture; the webview producer is a stand-in in tests because this brief forbids opening a window.
+- **Work and Take control.** The existing shared permission table and session passkey path now serve `view_open`,
+  `view_input` and `view_close`. Payloads have exact field lists; no URL, hostname, script, title or shell choice crosses
+  this boundary. The passkey binds the port or action, the device and the channel. Work is checked before a challenge,
+  after asynchronous work and at every action. Views belong to one device on one channel. Looking at pictures never
+  renews the fifteen-minute Work grace; opening and control or input do. Only a held Take control reaches the native
+  window's input route, which checks its own held state too and shows a translated control title. Release stops local
+  input immediately; pending input is checked again. Click coordinates are normalized to this window, and typing is at
+  most 4,096 UTF-8 bytes, passed as JSON values to that webview alone, never as OS input.
+- **The two clients.** The desktop coding chat and the browser coding chat offer View preview at Work, with a port
+  field, an image, a held Take control button and typing. They poll only while their screen is showing, one second after
+  the previous poll completes, and render only a memory Blob URL in an `img`, never an iframe, HTML, SVG or a remote page.
+  Each replacement revokes the old URL. Closing, hiding, switching chats or unmounting erases it and closes the view;
+  a late opening is closed too, and the desktop keys its sheet by machine so identical chat ids cannot reuse another machine's picture. A session ending, Unpair, narrowing Work or switching sharing off closes on the machine.
+  A fifteen-second viewer lease closes even when the final close request is lost. Nothing of a picture goes to a vault,
+  local storage, a journal or a file. Desktop words are in English, Japanese, Korean and Chinese dictionaries; the web
+  app currently has only its English dictionary.
+- **Proof and limits.** Tests cover Work, exact passkey words, malformed input, other devices and channels, Take control,
+  rate and changed content, raster and size limits, stable chunking, a late opening/capture, release during pending
+  input, and every closing path. The outpost's capability test includes this window; caller tests use Tauri's mock
+  runtime. Port and control gates are mutation checked and restored. No app or browser was started, no window opened,
+  and no permission prompt was attempted. The real WKWebView snapshot, input fidelity on real pages, visual layout and
+  a second machine remain for the lead and owner.
+
 ### 8. The machines page
 
 On the client (the browser page and the desktop), one row per machine:
@@ -1063,7 +1114,7 @@ a workflow the person allowed, and never opens a terminal, moves a project or up
 - How a login item is best made for this app (Tauri's autostart plugin or macOS's own service), and how a hidden start
   with no Dock icon is set in Tauri 2; read in 108a.
 - Whether passkeys work in the desktop's web view; read in 108e.
-- How the shell takes a picture of a webview window; read in 108g.
+- 108g read and implemented the locked native snapshot selector without adding a feature, and tested ImageIO encoding/scaling headlessly. The actual WKWebView callback and visual/input behavior need a real-window check by the lead or owner (part 7).
 - How iCloud Keychain shows several passkeys for one site, one per machine paired.
 - The relay's real cost with terminals and pictures; 78's figures counted only a phone watching.
 - What `tailscale serve` does with a WebSocket on port 47100 on a real tailnet (78f's open check).

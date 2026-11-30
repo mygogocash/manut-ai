@@ -55,6 +55,7 @@ mod power;
 mod run_as_machine;
 mod review;
 mod preview;
+mod preview_view;
 mod pulls;
 mod pull_review;
 mod pull_replies;
@@ -2240,6 +2241,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             tray::window_event(window, event);
             outpost::window_event(window, event);
+            preview_view::window_event(window, event);
         })
         // Custom commands need a caller allowlist in addition to Tauri's plugin and origin checks.
         .invoke_handler(move |invoke| app_invoke(invoke, commands))
@@ -2247,6 +2249,7 @@ pub fn run() {
             // Build the configured main window once, with only the credential-free picker added to all frames.
             design_mode::main_window(app)?;
             app.manage(outpost::Outposts::new(app.handle().clone()));
+            app.manage(Arc::new(preview_view::Views::new(app.handle().clone())));
             app.manage(Arc::new(tasks::Tasks::default()));
             app.manage(Arc::new(gh_me::Me::default()));
             // the asks that push a lane and open or merge its pull request, each settled once (review.rs)
@@ -2341,6 +2344,7 @@ pub fn run() {
             remote_door::shutdown();
             // this Mac's outpost stops, and its window closes
             outpost::shutdown(handle);
+            preview_view::shutdown(handle);
             if let Some(power) = handle.try_state::<power::Power>() {
                 power.quit();
             }
@@ -2364,7 +2368,7 @@ const MAIN: &str = "main";
 
 fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl FnOnce(tauri::ipc::Invoke<R>) -> bool) -> bool {
     let caller = invoke.message.webview_ref();
-    let allowed = !outpost::is_outpost_webview(caller.label()) && (caller.label() == MAIN || caller.try_state::<windows::Windows>()
+    let allowed = !outpost::is_outpost_webview(caller.label()) && caller.label() != preview_view::LABEL && (caller.label() == MAIN || caller.try_state::<windows::Windows>()
         .is_some_and(|state| state.allows(caller.label(), invoke.message.command())));
     if !allowed {
         invoke.resolver.reject("not allowed");
@@ -2387,6 +2391,11 @@ fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 /// Every command the page may call (`invoke_handler` in `run` refuses them all to the outpost's window).
 fn commands(invoke: tauri::ipc::Invoke) -> bool {
     let answer: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        preview_view::preview_view_open,
+        preview_view::preview_view_picture,
+        preview_view::preview_view_control,
+        preview_view::preview_view_input,
+        preview_view::preview_view_close,
         windows::windows_bootstrap,
         windows::windows_publish,
         windows::windows_snapshot,
@@ -2862,7 +2871,7 @@ mod tests {
             }))
             .build(tauri::generate_context!(test = true)).unwrap();
         let names = command_names();
-        for label in ["main", "secondary", "outpost", "unknown", "main-forged"] {
+        for label in ["main", "secondary", "outpost", super::preview_view::LABEL, "unknown", "main-forged"] {
             let view = tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
             for name in &names {
                 let result = tauri::test::get_ipc_response(&view, InvokeRequest {
@@ -2897,7 +2906,7 @@ mod tests {
         }
         app.state::<super::windows::Windows>().0.lock().unwrap().register_secondary(
             super::windows::Target::Lane { lane_id: "lane-a".into() }).unwrap();
-        for label in ["main", "secondary", "outpost", "unknown"] {
+        for label in ["main", "secondary", "outpost", super::preview_view::LABEL, "unknown"] {
             let view = tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
             for name in names.iter().map(String::as_str).chain(["future_raw_command"]) {
                 let response = tauri::test::get_ipc_response(&view, InvokeRequest {

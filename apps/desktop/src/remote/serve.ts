@@ -65,6 +65,8 @@ import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 import type { MachineManagement, ManageDevices } from "./manage";
 import { MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, type MovePart, type MoveRoad } from "@manut/machine-client";
+import { MachineViews, VIEW_REQUESTS, viewAction } from "./views";
+import type { ViewAction } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
 import type { MachineMoves } from "./moves";
 import type { Timers } from "./link";
@@ -127,6 +129,7 @@ export interface ServeDeps {
   notify?(deviceId: string, endpoint: string | null): Refusal | null;
   readonly work?: MachineWork;
   readonly terminals?: MachineTerminals;
+  readonly views?: MachineViews;
   /** Moving a project, as the source and as the target (item 108i, moves.ts). Without it the three `move_` requests are not served. */
   readonly moves?: MachineMoves;
   /** The road a channel came by, so a move over the relay is held to the relay's smaller limit; null when it is not known, which
@@ -195,7 +198,7 @@ export class Server {
   }
 
   get requests(): readonly string[] {
-    return [...REQUESTS, ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
+    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
@@ -221,7 +224,7 @@ export class Server {
     const allowed = this.#covered(deviceId, rule);
     if (allowed !== null) return refuse(allowed);
     if ((MOVE_REQUESTS as readonly string[]).includes(name)) return this.#move(deviceId, sessionId, id, name, request, refuse, rule);
-    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
+    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -243,6 +246,7 @@ export class Server {
 
   async #work(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
     const fields: Record<string, string[]> = {
+      view_open: ["port", "passkey"], view_input: ["view", "action", "passkey"], view_close: ["view", "passkey"],
       term_open: ["project", "cols", "rows", "passkey"], term_input: ["terminal", "data"], term_resize: ["terminal", "cols", "rows"], term_close: ["terminal"],
       status: [], projects: [], start: ["project", "agent", "model", "effort", "title", "message", "passkey"],
       send: ["chat", "message", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
@@ -250,9 +254,20 @@ export class Server {
     };
     if (Object.keys(request).some((key) => !["t", "id", ...(fields[name] ?? [])].includes(key))) return refuse("malformed");
     const work = this.#deps.work;
-    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
-    let payload: TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
-    if (name === "term_open") {
+    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
+    let payload: { port: number } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
+    if (name === "view_open") {
+      if (typeof request.port !== "number" || !Number.isInteger(request.port) || request.port < 1 || request.port > 65535) return refuse("malformed");
+      payload = { port: request.port };
+    } else if (name === "view_input" || name === "view_close") {
+      const view = text(request.view, 64);
+      if (!view) return refuse("malformed");
+      if (name === "view_input") {
+        const action = viewAction(request.action);
+        if (!action) return refuse("malformed");
+        payload = { view, action };
+      } else payload = { view };
+    } else if (name === "term_open") {
       if (!(request.project === null || text(request.project, 128)) || !terminalSize(request.cols, request.rows)) return refuse("malformed");
       payload = { project: request.project as string | null, cols: request.cols as number, rows: request.rows as number };
     } else if ((TERMINAL_REQUESTS as readonly string[]).includes(name)) {
@@ -307,6 +322,23 @@ export class Server {
     const perform = async (): Promise<Message[]> => {
       const denied = may();
       if (denied) return refuse(denied);
+      if ((VIEW_REQUESTS as readonly string[]).includes(name)) {
+        const views = this.#deps.views;
+        if (!views) return refuse("not_offered");
+        if (name === "view_open") {
+          const view = await views.open(device, sessionId, (payload as { port: number }).port, may);
+          current.last = this.#deps.now();
+          return [{ t: "done", id, view }];
+        }
+        const p = payload as { view: string; action: ViewAction };
+        const result = name === "view_input" ? await views.action(device, sessionId, p.view, p.action)
+          : await views.closeOwned(device, sessionId, p.view) ? {} : null;
+        if (may()) return refuse("level");
+        if (result === null) return refuse("not_taken");
+        // Looking at a page does not extend permission to act. Real input and opening renew Work's session grace.
+        if (name === "view_open" || name === "view_input" && p.action.kind !== "picture") current.last = this.#deps.now();
+        return [{ t: "done", id, ...result }];
+      }
       if ((TERMINAL_REQUESTS as readonly string[]).includes(name)) {
         const terms = this.#deps.terminals;
         if (!terms || !this.#deps.pushSession) return refuse("not_offered");
@@ -496,6 +528,7 @@ export class Server {
   endSession(device: string, session: string): void {
     const key = JSON.stringify([device, session]);
     this.#deps.terminals?.endSession(device, session);
+    this.#deps.views?.endSession(device, session);
     this.#deps.moves?.endSession(device, session);
     this.#workSessions.delete(key);
     const watch = this.#statusWatches.get(key);
@@ -520,6 +553,7 @@ export class Server {
   /** Coalesce changed rows per channel, preserving its own binding and omitting the pairing code from other grants. */
   publishStatus(): void {
     this.#deps.terminals?.enforce();
+    this.#deps.views?.enforce();
     if (this.#closed || !this.#deps.work || !this.#deps.pushSession) return;
     for (const [key, watch] of this.#statusWatches) {
       if (watch.reading || watch.timer !== null) continue;
@@ -817,6 +851,7 @@ export class Server {
    *  an ask that changed while it was away at the revision it saw before. */
   left(deviceId: string): void {
     this.#deps.terminals?.endSession(deviceId);
+    this.#deps.views?.endSession(deviceId);
     this.#deps.moves?.endSession(deviceId);
     for (const watch of this.#statusWatches.values()) if (watch.device === deviceId) this.endSession(deviceId, watch.session);
     for (const [key, session] of this.#workSessions) if (session.device === deviceId) this.#workSessions.delete(key);
@@ -834,6 +869,7 @@ export class Server {
   clear(): void {
     this.#closed = true;
     this.#deps.terminals?.clear();
+    this.#deps.views?.clear();
     this.#deps.moves?.clear();
     this.#watched.clear();
     this.#journal.clear();
