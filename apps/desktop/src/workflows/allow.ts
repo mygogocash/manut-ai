@@ -33,8 +33,9 @@ export type Standing = "allowed" | "not_allowed" | "changed";
 const plainFile = (f: string) => f.length <= 100 && /^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(f);
 const isDigest = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 
-/** The saved allowances; anything that is not exactly an allowance is left out, so it allows nothing. */
-function parseAllowances(text: string | null): Allowances {
+/** The saved allowances; anything that is not exactly an allowance is left out, so it allows nothing. Exported for item
+ *  178's property test, which feeds it every kind of damaged allowance; item 179 had found no reader before that test. */
+export function parseAllowances(text: string | null): Allowances {
   const out: Allowances = {};
   let v: unknown;
   try {
