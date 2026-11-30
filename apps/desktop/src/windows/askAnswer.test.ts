@@ -337,9 +337,12 @@ describe("a lane's ask in its own window", () => {
     const client = await view();
     const row = askOf(client);
     // revised in the store, and not yet published: the receipt is still the one main published last, and what the ask shows is not
+    const published = shell.published.length;
     w.edit({ command: "pnpm test && rm -rf build/" });
     const before = await send(client, answer(row, "once"));
     expect(finalOf(before)).toEqual({ state: "refused", reason: "stale_sequence" });
+    // refused on the receipt's own check, before anything was awaited: no pending card was shown for an answer that never went
+    expect(shell.published.slice(published).flatMap((snap) => kinds(snap))).not.toContain("ask:pending");
     // published: the new presentation has the next version and receipt, and the old one opens nothing
     w.emit();
     await flush(PUBLISH_MS);

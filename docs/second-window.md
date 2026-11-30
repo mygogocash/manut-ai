@@ -207,12 +207,52 @@ and takes the secondary's request from `windows_drain` before it publishes newer
 the person saw. It carries out `draft`, `send` and `interrupt` through the existing paths with the lane's id (the draft
 store by chat key, `sessions.send`, the lane's chat route) and refuses every other action with no effect until its own item.
 The scope (runtime and shop) is read again right before each effect. An outcome it cannot know is completed once as `unknown`
-and held, never run again. No ask is answered from a secondary yet: an ask is text in the view, in the words its card uses, with
-no buttons (163e).
+and held, never run again. An ask is text in the view, in the words its card uses, until 163e (below) gives an approval a receipt and its choices.
 
 `laneProjection.ts` builds the view: the newest unbroken run of rows that fits one snapshot, text only, with another shop's asks,
 raw tool data, choices and every row kind with no words left out. An ask over its cap refuses the whole view and is never cut.
 Reloading main, losing a publish's answer after the shell took it, and a changed epoch are 163m's.
+
+### Asks settled once, implemented in 163e
+
+The one settlement entry is `settleApproval` (`chat/cards/respond.ts`), which the card, Home's Approve, Approve on a notification, the
+paired phone, Kit's dial and a lane's window all reach. `settleApprovalOutcome` is the same call returning what became of the ask:
+`accepted` (the runtime took this caller's choice), `elsewhere` (someone else settled it, it ended, or it is gone), `refused` (nothing
+taken, the ask still waits) or `unknown` (no reply came, or the call failed after it began); `settleApproval` is that as the one line
+every caller read before, null only for `accepted`. Before the first await it judges the ask against the store's own item (open, not
+outdated, the choice offered, the shop the caller saw, what the caller saw, and for the card, Home and a notification that the lane's
+asks are not held by another window) and reserves `(chat, request)` in a book kept per store. A second choice waits and hears the
+real outcome; a refused first lets the second's own choice have its turn; a first whose reply never came tells the second it is
+unknown. `respondApproval` answers `{ ok, code }` so the entry can read the runtime's own word. It stays the only caller of the
+store's route to the runtime, and `chat/cards/settleOnce.test.ts` pins that no file of `windows/` holds an approval store, a ledger,
+`approval.respond` or `chat_input`.
+
+`windows/askDisplay.ts` says which surface holds a lane's live buttons. `bindOwnerLane` takes them from main before the first live
+ask is published (`LaneAccess.hold`) and gives them back after `stop()` has cleared the binding's receipts. The card in main shows
+"Answer this in the other window" in place of its buttons, Home's Approve is not drawn for the lane (its Needs you row stays),
+a notification for the lane has Look first and no Approve, and Needs you keeps its one summary. Not done: Look first and
+`jumpToAsk` focusing the window that holds the lane (163g, 163l), and a question's answer from a window (below).
+
+`windows/askReceipts.ts` is main's record of what it published. `projectLane` takes an `AskStamper`: an open approval that a window
+can answer (no shop, not outdated, not for passing on, Deny or Allow once offered) is an `ask` row with the card's title, the whole
+of what it asks, `Deny` then `Allow once` in the card's words, a receipt and a presentation version, `open` or, while an answer is on
+its way, `pending`; a settled one is a row whose one option is the choice taken, in the card's settled words, with a receipt that
+opens nothing (`settled`). Every other ask is words as in 163d, and a title the protocol cannot carry as a title goes whole under
+the card's plain one, never cut. The version counts up each time what the ask shows changes (its words, choices, shop or scope), as
+the phone's `Projector` does; the receipt is an unguessable token kept only once the shell took the snapshot. An answer
+(`approval-response`) carries the receipt, the item, the request, the version and an offered `choiceId`, never a command or a `by`
+(the decoder refuses another field). Main refuses it before any await unless the receipt is the one published last for that ask and
+what the ask shows now is what it showed then (`stale_sequence`), the shop is the current one (`stale_scope`), the generations are
+current (`stale_display`, `stale_owner`, by 163d's check) and the ask is open and still offers the choice (`not_available` when it
+was settled elsewhere, ended, replaced or removed). It publishes `pending`, judges again, and calls the entry with `from: "window"`.
+An outcome the entry cannot know is completed once as `unknown`, holds the shell's one active slot, and is read again on every pass:
+it ends as `refused` (`not_available`) once the store shows the ask settled, ended or gone, or still waiting after `RECONCILE_MS`.
+It never ends as `accepted`; only the runtime's own word is that.
+
+Differences from this design, and what is left: the window offers Deny and Allow once only (Allow for the session and Always allow
+in this project stay on the card in main, which saves a rule); a question (`clarification-response`) is still refused with no effect
+and its answer does not go through the book, since the protocol's `choiceId` plus `text` cannot carry an interview; the receipt is a
+token and a counted version, not a signature. Reloading main with a receipt out, and a changed epoch, are 163m's.
 
 ### Terminal display transfer needs proof first
 
