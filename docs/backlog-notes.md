@@ -125,7 +125,8 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 
 - The real bug history is about 20 `fix/` branches and the security reads (items 41, 42, 86 to 92, 112 to 120 and 141), each
   finding confirmed by a failing test first. The job is to turn those examples into properties.
-- fast-check is not in the repository, and adding it as a dev dependency is the owner's call. Without it: hand-written
+- fast-check was not in the repository, and adding it as a dev dependency was the owner's call: the owner allowed it on
+  30 Nov 2026 (`docs/decisions/2026-11-30-owner-answers.md`). Without it: hand-written
   generators, as `packages/approval-core/test/model-check.test.ts` does (an exhaustive small world, 1.2 million steps in about
   a second, seven seeded bugs caught).
 - Good first targets: Kit's dial (with 177), `packages/mask-secrets` (no secret survives masking, for any string),
