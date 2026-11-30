@@ -4,6 +4,21 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (30 Nov 2026, 09:00): continue on another machine
+
+The owner moved to another machine. Everything is on GitHub: `pilot/week-1` holds every merge and these docs, and each item in
+flight is pushed to its own branch with nothing left uncommitted (`docs/briefs/README.md` lists them with their briefs).
+
+- Merged since 29 Nov: #70, 108e, 108f, 108h, 108i, 163 to 163e, 153a's spike note, a lane-scripts test fix.
+- In flight, none reviewed yet: 163f (`feat/second-window`), 163i (`refactor/terminal-owner`), 153b (`feat/daemon-protocol`),
+  108k (`feat/web-terminal`, built). Each helper was stopped on purpose so this Mac does not push to them again.
+- Next after those: 163g and 163h; 153c and 153d once 153b merges; 108g (pictures of a machine's preview; WKWebView's own
+  snapshot may need no Screen Recording, to verify); 108j last of 108.
+- The owner's answers of 30 Nov are in `docs/decisions/2026-11-30-owner-answers.md`. Building is on Codex (both accounts
+  answered at 08:30); the lead reviews every branch and merges with `.claude/skills/lead-merge/`. The keychain question is
+  in the backlog as 153k.
+- Only on the old Mac: `/tmp/lead-cc/` (the Codex runner and older briefs) and the lead's Claude memory notes.
+
 ## What this is
 
 Manut AI: one desktop app for Thai shop owners who are not technical. A chat with Buddy, an AI team (Nam sales
