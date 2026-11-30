@@ -134,7 +134,9 @@ const keys = {
     `routine-run:${enc(tenant)}:${routineId}:${Math.floor(instantMs / 1000).toString(36).padStart(9, "0")}`,
 };
 
-function emptyState(): RoutineState {
+/// A shop's routines before anything is kept. Exported for item 178's property test, which builds the authority history
+/// from it; item 179 had found no reader of the export before that test existed.
+export function emptyState(): RoutineState {
   return { team: { paused: false, since: null, members: null }, routines: [], questions: [] };
 }
 
