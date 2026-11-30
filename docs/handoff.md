@@ -17,7 +17,9 @@ flight is pushed to its own branch with nothing left uncommitted (`docs/briefs/R
 - The owner's answers of 30 Nov are in `docs/decisions/2026-11-30-owner-answers.md`. Building is on Codex (both accounts
   answered at 08:30); the lead reviews every branch and merges with `.claude/skills/lead-merge/`. The keychain question is
   in the backlog as 153k.
-- Only on the old Mac: `/tmp/lead-cc/` (the Codex runner and older briefs) and the lead's Claude memory notes.
+- The Codex runner is `.claude/skills/lead-merge/scripts/codex-run.sh <worktree> <brief> <name> [codex home]` (the
+  workspace-write sandbox: it cannot commit, run Playwright or open an app, so the lead commits its work). Only on the old Mac:
+  older briefs in `/tmp/lead-cc/` and the lead's Claude memory notes.
 
 ## What this is
 
