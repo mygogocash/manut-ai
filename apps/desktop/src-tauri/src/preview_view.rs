@@ -16,7 +16,7 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent};
 
 #[cfg(target_os = "macos")]
 mod mac;
-use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, State, Url, WebviewUrl, WebviewWindowBuilder};
 
 /// This fixed label has no capability and is refused explicitly by the shell's caller guard.
 pub const LABEL: &str = "preview-view";
@@ -70,6 +70,18 @@ fn page_ready(loaded: bool, current: Option<&Url>, expected: &Url) -> Result<boo
     if current.is_some_and(|url| navigation_allowed(url, expected)) { return Ok(loaded); }
     if !loaded && current.is_none_or(|url| url.as_str() == "about:blank") { return Ok(false); }
     Err(())
+}
+
+/// The hook the window asks before every navigation, its own and its frames': `navigation_ok` for this preview's port.
+fn navigation_hook(expected: Url, previews: Arc<dyn PreviewPorts>, port: u16) -> impl Fn(&Url) -> bool + Send + 'static {
+    move |url| navigation_ok(url, &expected, || previews.owns(port))
+}
+
+/// What the window's page-load hook records: a page counts as loaded only once it has finished on the exact origin, and the
+/// wait for it starts again with each load that begins.
+fn page_loaded(ready: &AtomicBool, waiting_since: &Mutex<Instant>, event: PageLoadEvent, url: &Url, expected: &Url) {
+    if event == PageLoadEvent::Started { *waiting_since.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); }
+    ready.store(event == PageLoadEvent::Finished && navigation_allowed(url, expected), Ordering::Release);
 }
 
 /// What a look at the window finds.
@@ -232,7 +244,7 @@ impl Views {
         Ok(id)
     }
 
-    fn open(&self, app: &AppHandle, previews: &Arc<dyn PreviewPorts>, port: u16, title: String, control_title: String) -> Result<Opened, String> {
+    fn open<R: Runtime>(&self, app: &AppHandle<R>, previews: &Arc<dyn PreviewPorts>, port: u16, title: String, control_title: String) -> Result<Opened, String> {
         let id = self.prepare(previews.as_ref(), port, title.clone(), control_title)?;
         let (ready, waiting_since) = {
             let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
@@ -246,12 +258,9 @@ impl Views {
         let result = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(target))
             .title(title).inner_size(WIDTH as f64, HEIGHT as f64).max_inner_size(2048.0, 1536.0).focused(false).visible(true)
             .incognito(true).devtools(false)
-            .on_navigation(move |url| navigation_ok(url, &expected, || watched.owns(port)))
+            .on_navigation(navigation_hook(expected, watched, port))
             .on_new_window(|_, _| NewWindowResponse::Deny)
-            .on_page_load(move |_, payload| {
-                if payload.event() == PageLoadEvent::Started { *waiting_since.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); }
-                ready.store(payload.event() == PageLoadEvent::Finished && navigation_allowed(payload.url(), &load_origin), Ordering::Release);
-            })
+            .on_page_load(move |_, payload| page_loaded(&ready, &waiting_since, payload.event(), payload.url(), &load_origin))
             .build();
         if result.is_err() || !previews.owns(port) {
             let _ = self.close(app, &id);
@@ -262,7 +271,7 @@ impl Views {
 
     /// Whether the page is loaded and showing, and an error when the window has to go: the preview ended, the page left its
     /// origin, or it did not load in time. A window that has to go is closed here, before the caller hears of it.
-    fn check(&self, app: &AppHandle, previews: &dyn PreviewPorts, id: &str) -> Result<bool, String> {
+    fn check<R: Runtime>(&self, app: &AppHandle<R>, previews: &dyn PreviewPorts, id: &str) -> Result<bool, String> {
         let (port, ready, waited_too_long) = {
             let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
             let view = live.as_ref().filter(|v| v.id == id).ok_or("no_view")?;
@@ -278,7 +287,7 @@ impl Views {
         }
     }
 
-    fn picture(&self, app: &AppHandle, previews: &dyn PreviewPorts, id: &str) -> Result<Option<Picture>, String> {
+    fn picture<R: Runtime>(&self, app: &AppHandle<R>, previews: &dyn PreviewPorts, id: &str) -> Result<Option<Picture>, String> {
         if !self.check(app, previews, id)? { return Ok(None); }
         self.capture(id, || self.born.elapsed().as_millis() as u64, || self.check(app, previews, id))
     }
@@ -306,14 +315,14 @@ impl Views {
         Ok(view.frames.changed(raster))
     }
 
-    fn control(&self, app: &AppHandle, previews: &dyn PreviewPorts, id: &str, held: bool) -> Result<(), String> {
+    fn control<R: Runtime>(&self, app: &AppHandle<R>, previews: &dyn PreviewPorts, id: &str, held: bool) -> Result<(), String> {
         let loaded = self.check(app, previews, id)?;
         let window = app.get_webview_window(LABEL).ok_or("no_view")?;
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
         set_control(live.as_mut(), id, held, loaded, |title| window.set_title(title).map_err(|e| e.to_string()))
     }
 
-    fn input(self: &Arc<Self>, app: &AppHandle, previews: &dyn PreviewPorts, id: &str, input: Input) -> Result<bool, String> {
+    fn input<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>, previews: &dyn PreviewPorts, id: &str, input: Input) -> Result<bool, String> {
         input.validate()?;
         if !self.check(app, previews, id)? { return Err("loading".into()); }
         let source = input.script()?;
@@ -337,7 +346,7 @@ impl Views {
         }
     }
 
-    fn close(&self, app: &AppHandle, id: &str) -> Result<(), String> {
+    fn close<R: Runtime>(&self, app: &AppHandle<R>, id: &str) -> Result<(), String> {
         let held = |live: &Option<Live>| live.as_ref().is_some_and(|v| v.id == id);
         if !held(&self.live.lock().unwrap_or_else(|e| e.into_inner())) { return Err("no_view".into()); }
         let window = app.get_webview_window(LABEL);
@@ -469,10 +478,14 @@ mod tests {
         assert_eq!(views.prepare(previews.as_ref(), 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
         assert!(views.live.lock().unwrap().is_none());
     }
-    /// Ports a test says this machine's previews listen on.
-    struct Listening(Vec<u16>);
+    /// Ports a test says this machine's previews listen on, which it can change under a live view.
+    struct Listening(Mutex<Vec<u16>>);
+    impl Listening {
+        fn on(ports: &[u16]) -> Self { Self(Mutex::new(ports.to_vec())) }
+        fn stop(&self) { self.0.lock().unwrap().clear(); }
+    }
     impl PreviewPorts for Listening {
-        fn owns(&self, port: u16) -> bool { self.0.contains(&port) }
+        fn owns(&self, port: u16) -> bool { self.0.lock().unwrap().contains(&port) }
     }
     fn live(port: u16) -> Live {
         Live { id: "preview-1".into(), port, title: "Preview".into(), control_title: "Taking control".into(), held: false, frames: Frames::default(),
@@ -481,7 +494,7 @@ mod tests {
     #[test]
     fn the_one_slot_is_reserved_only_for_a_port_a_preview_owns() {
         let views = Views::default();
-        let (none, some) = (Listening(vec![]), Listening(vec![5173]));
+        let (none, some) = (Listening::on(&[]), Listening::on(&[5173]));
         for (ports, port) in [(&none, 5173), (&some, 5174), (&some, 0)] {
             assert_eq!(views.prepare(ports, port, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"), "{port}");
             assert!(views.live.lock().unwrap().is_none());
@@ -597,7 +610,7 @@ mod tests {
     fn viewing() -> (Views, Arc<Scripted>) {
         let source = Arc::new(Scripted::default());
         let views = Views { snapshot: Box::new(Shared(source.clone())), ..Views::default() };
-        views.prepare(&Listening(vec![5173]), 5173, "Preview".into(), "Taking control".into()).unwrap();
+        views.prepare(&Listening::on(&[5173]), 5173, "Preview".into(), "Taking control".into()).unwrap();
         (views, source)
     }
     fn id_of(views: &Views) -> String { views.live.lock().unwrap().as_ref().unwrap().id.clone() }
@@ -755,5 +768,148 @@ mod tests {
         input.validate().unwrap();
         assert!(input.script().unwrap().contains("\\\";window.secret='bad';//\\n"));
         assert!(serde_json::from_str::<Input>(r#"{"kind":"click","x":0,"y":0,"script":"bad"}"#).is_err());
+    }
+    #[test]
+    fn a_window_is_built_only_for_an_owned_port_and_only_one_at_a_time() {
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let views = Views::default();
+        let none: Arc<dyn PreviewPorts> = Arc::new(Listening::on(&[]));
+        let owned: Arc<dyn PreviewPorts> = Arc::new(Listening::on(&[5173]));
+        assert_eq!(views.open(&handle, &none, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
+        assert!(handle.get_webview_window(LABEL).is_none() && views.live.lock().unwrap().is_none());
+        let opened = views.open(&handle, &owned, 5173, "Preview".into(), "Taking control".into()).unwrap();
+        assert_eq!((opened.width, opened.height), (WIDTH, HEIGHT));
+        assert!(handle.get_webview_window(LABEL).is_some());
+        assert_eq!(views.live.lock().unwrap().as_ref().map(|v| v.id.clone()), Some(opened.view.clone()));
+        // The window has no capability and says nothing of the app: it shows only the exact preview origin.
+        assert_eq!(handle.get_webview_window(LABEL).unwrap().url().unwrap(), origin(5173));
+        assert_eq!(views.open(&handle, &owned, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("busy"));
+    }
+    #[test]
+    fn a_preview_that_ends_while_its_window_is_being_built_leaves_no_window_for_the_view() {
+        // The port is owned when the opening is checked and gone by the time the window is there.
+        struct EndsAfterOne(AtomicUsize);
+        impl PreviewPorts for EndsAfterOne {
+            fn owns(&self, _: u16) -> bool { self.0.fetch_add(1, Ordering::Relaxed) == 0 }
+        }
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let views = Views::default();
+        let ports: Arc<dyn PreviewPorts> = Arc::new(EndsAfterOne(AtomicUsize::new(0)));
+        assert_eq!(views.open(&handle, &ports, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
+    }
+    #[test]
+    fn a_look_closes_a_view_whose_preview_ended_or_whose_page_left_its_origin() {
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let views = Views::default();
+        let ports = Arc::new(Listening::on(&[5173]));
+        let dynamic: Arc<dyn PreviewPorts> = ports.clone();
+        let id = views.open(&handle, &dynamic, 5173, "Preview".into(), "Taking control".into()).unwrap().view;
+        // Nothing has finished loading yet, which is not an error.
+        assert_eq!(views.check(&handle, ports.as_ref(), &id), Ok(false));
+        views.live.lock().unwrap().as_ref().unwrap().ready.store(true, Ordering::Release);
+        assert_eq!(views.check(&handle, ports.as_ref(), &id), Ok(true));
+        assert_eq!(views.check(&handle, ports.as_ref(), "preview-9").err().as_deref(), Some("no_view"));
+        // The page leaves the exact origin.
+        let window = handle.get_webview_window(LABEL).unwrap();
+        window.navigate("http://localhost:5174/".parse().unwrap()).unwrap();
+        assert_eq!(views.check(&handle, ports.as_ref(), &id).err().as_deref(), Some("no_preview"));
+        window.navigate(origin(5173)).unwrap();
+        assert_eq!(views.check(&handle, ports.as_ref(), &id), Ok(true));
+        // The preview ends: the next look refuses, and so does every use of the view.
+        ports.stop();
+        assert_eq!(views.check(&handle, ports.as_ref(), &id).err().as_deref(), Some("no_preview"));
+        assert_eq!(views.control(&handle, ports.as_ref(), &id, true).err().as_deref(), Some("no_preview"));
+        assert!(!views.live.lock().unwrap().as_ref().unwrap().held);
+        assert_eq!(views.picture(&handle, ports.as_ref(), &id).err().as_deref(), Some("no_preview"));
+    }
+    #[test]
+    fn input_reaches_the_window_only_between_a_take_control_and_its_release() {
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let views = Arc::new(Views::default());
+        let ports = Arc::new(Listening::on(&[5173]));
+        let dynamic: Arc<dyn PreviewPorts> = ports.clone();
+        let id = views.open(&handle, &dynamic, 5173, "Preview".into(), "Taking control".into()).unwrap().view;
+        let click = || Input::Click { x: 0.5, y: 0.5 };
+        let held = || views.live.lock().unwrap().as_ref().unwrap().held;
+        // A page that has not finished loading can neither be armed nor typed into.
+        assert_eq!(views.control(&handle, ports.as_ref(), &id, true).err().as_deref(), Some("loading"));
+        assert!(!held());
+        assert_eq!(views.input(&handle, ports.as_ref(), &id, click()).err().as_deref(), Some("loading"));
+        views.live.lock().unwrap().as_ref().unwrap().ready.store(true, Ordering::Release);
+        // Loaded but not held: dropped, and said to be.
+        assert_eq!(views.input(&handle, ports.as_ref(), &id, click()), Ok(false));
+        assert_eq!(views.input(&handle, ports.as_ref(), &id, Input::Text { text: "hello".into() }), Ok(false));
+        // Held: delivered. Released: dropped again.
+        views.control(&handle, ports.as_ref(), &id, true).unwrap();
+        assert!(held());
+        assert_eq!(views.input(&handle, ports.as_ref(), &id, click()), Ok(true));
+        assert_eq!(views.input(&handle, ports.as_ref(), &id, Input::Text { text: "hello".into() }), Ok(true));
+        views.control(&handle, ports.as_ref(), &id, false).unwrap();
+        assert!(!held());
+        assert_eq!(views.input(&handle, ports.as_ref(), &id, click()), Ok(false));
+        // Not this view's name, and what is not an input at all, never get as far as the window.
+        assert_eq!(views.input(&handle, ports.as_ref(), "preview-9", click()).err().as_deref(), Some("no_view"));
+        assert_eq!(views.control(&handle, ports.as_ref(), "preview-9", true).err().as_deref(), Some("no_view"));
+        assert_eq!(views.input(&handle, ports.as_ref(), &id, Input::Click { x: 1.5, y: 0.5 }).err().as_deref(), Some("malformed"));
+        // A page that left its origin during the hold stops receiving input, and the hold goes with the window.
+        views.control(&handle, ports.as_ref(), &id, true).unwrap();
+        handle.get_webview_window(LABEL).unwrap().navigate("http://localhost:5174/".parse().unwrap()).unwrap();
+        assert_eq!(views.input(&handle, ports.as_ref(), &id, click()).err().as_deref(), Some("no_preview"));
+    }
+    #[test]
+    fn a_picture_is_taken_only_of_a_loaded_page_and_a_view_is_closed_by_its_own_name() {
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let source = Arc::new(Scripted::default());
+        let views = Views { snapshot: Box::new(Shared(source.clone())), ..Views::default() };
+        let ports = Arc::new(Listening::on(&[5173]));
+        let dynamic: Arc<dyn PreviewPorts> = ports.clone();
+        let id = views.open(&handle, &dynamic, 5173, "Preview".into(), "Taking control".into()).unwrap().view;
+        // Still loading: no snapshot is asked for.
+        assert!(views.picture(&handle, ports.as_ref(), &id).unwrap().is_none());
+        assert_eq!(source.takes.load(Ordering::Relaxed), 0);
+        views.live.lock().unwrap().as_ref().unwrap().ready.store(true, Ordering::Release);
+        *source.next.lock().unwrap() = Some(Ok(png(32)));
+        assert!(views.picture(&handle, ports.as_ref(), &id).unwrap().is_some());
+        assert_eq!(source.takes.load(Ordering::Relaxed), 1);
+        // Closing by another view's name changes nothing; by its own, the window is asked to go.
+        assert_eq!(views.close(&handle, "preview-9").err().as_deref(), Some("no_view"));
+        assert!(views.live.lock().unwrap().is_some());
+        views.close(&handle, &id).unwrap();
+        // Tauri destroys a window asynchronously, so its slot is freed by the window's own event, not here: a new opening
+        // in between is refused as busy instead of losing its slot to that late event.
+        assert!(views.live.lock().unwrap().is_some());
+        assert_eq!(views.open(&handle, &dynamic, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("busy"));
+    }
+    #[test]
+    fn a_view_that_never_got_a_window_frees_its_slot_when_closed() {
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let views = Views::default();
+        let id = views.prepare(&Listening::on(&[5173]), 5173, "Preview".into(), "Taking control".into()).unwrap();
+        assert!(handle.get_webview_window(LABEL).is_none());
+        assert_eq!(views.close(&handle, "preview-9").err().as_deref(), Some("no_view"));
+        assert!(views.live.lock().unwrap().is_some());
+        views.close(&handle, &id).unwrap();
+        assert!(views.live.lock().unwrap().is_none());
+        assert_eq!(views.close(&handle, &id).err().as_deref(), Some("no_view"));
+    }
+    #[test]
+    fn the_navigation_hook_asks_the_preview_and_the_load_hook_needs_a_finished_page_on_the_origin() {
+        let (none, owned): (Arc<dyn PreviewPorts>, Arc<dyn PreviewPorts>) = (Arc::new(Listening::on(&[])), Arc::new(Listening::on(&[5173])));
+        let ends = navigation_hook(origin(5173), none, 5173);
+        let stands = navigation_hook(origin(5173), owned, 5173);
+        let page: Url = "http://localhost:5173/a?b=c".parse().unwrap();
+        assert!(stands(&page) && !ends(&page));
+        assert!(!stands(&"http://localhost:5174/".parse().unwrap()) && !stands(&"https://example.com/".parse().unwrap()));
+        let (ready, waiting) = (AtomicBool::new(false), Mutex::new(Instant::now() - Duration::from_secs(30)));
+        page_loaded(&ready, &waiting, PageLoadEvent::Started, &page, &origin(5173));
+        assert!(!ready.load(Ordering::Acquire) && waiting.lock().unwrap().elapsed() < Duration::from_secs(5));
+        page_loaded(&ready, &waiting, PageLoadEvent::Finished, &page, &origin(5173));
+        assert!(ready.load(Ordering::Acquire));
+        // A page that finished somewhere else, or one that begins again, is not ready.
+        page_loaded(&ready, &waiting, PageLoadEvent::Finished, &"http://localhost:5174/".parse().unwrap(), &origin(5173));
+        assert!(!ready.load(Ordering::Acquire));
+        page_loaded(&ready, &waiting, PageLoadEvent::Finished, &page, &origin(5173));
+        page_loaded(&ready, &waiting, PageLoadEvent::Started, &page, &origin(5173));
+        assert!(!ready.load(Ordering::Acquire));
     }
 }
