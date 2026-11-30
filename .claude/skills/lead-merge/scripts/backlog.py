@@ -60,7 +60,9 @@ def left_of(text: str) -> str:
     return short(m.group(1), 200) if m else ""
 
 
-def build() -> str:
+def classify():
+    """Every row of the plan, sorted into what it waits on. `github-backlog.py` reads the same groups, so the file and
+    the GitHub issues never disagree. Returns (groups, every row, the ids that are done)."""
     all_rows = list(rows())
     status = {r["id"]: r["status"] for r in all_rows}
     done = {i for i, s in status.items() if s.startswith("done")}
@@ -98,6 +100,11 @@ def build() -> str:
                 groups["ready"].append(r)
     for g in groups.values():
         g.sort(key=lambda r: key(r["id"]))
+    return groups, all_rows, done
+
+
+def build() -> str:
+    groups, _, _ = classify()
 
     def table(head, lines):
         return "\n".join([head, "| " + " | ".join("---" for _ in head.strip("| ").split(" | ")) + " |", *lines]) + "\n"
@@ -109,7 +116,8 @@ def build() -> str:
         "Everything left in [`plan.md`](plan.md), grouped by what it waits on. This file is written by",
         "`.claude/skills/lead-merge/scripts/backlog.py`: edit and mark the plan, then run the script, never this file by hand.",
         "An item's row in the plan and the design document it names are its spec; `docs/briefs/` holds the lead's brief for",
-        "an item in flight.",
+        "an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the",
+        "project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.",
         "",
         f"In flight {n['started']}, ready to build {n['ready']}, waiting on another item {n['waiting']}, waiting on the owner "
         f"{n['owner']}, later {n['later']}, parked {n['parked']}.",
