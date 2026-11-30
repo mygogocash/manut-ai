@@ -309,7 +309,8 @@ cannot read means no daemon and terminals in the app, as today. The proof: each 
 answers with `HMAC-SHA256(key, label || daemon nonce || client nonce || daemon pid)`, the label naming its side, compared
 in constant time (`subtle` is in the tree). `hmac` is not in `Cargo.lock`: 153b writes RFC 2104 over `sha2` with RFC 4231's
 vectors, or the owner allows `hmac`. The key is never sent. (**To verify** the item's access list for the next build, ad
-hoc or signed, risk 4.)
+hoc or signed, risk 4.) The owner, 30 Nov, "ignore the keychain": the key stays here, the ad hoc limit is accepted (an
+update between ad hoc builds gives the daemon up and falls back to Resume), and no item waits on the access list.
 
 ### What it holds
 

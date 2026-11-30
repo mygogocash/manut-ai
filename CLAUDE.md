@@ -4,6 +4,7 @@ One app for Thai shop owners who are not technical: a chat with Buddy, an AI tea
 before anything public, costly or irreversible, and a code editor. Write the product name as "Manut AI".
 
 Read `README.md` for the layout and commands, `docs/plan.md` for where things stand and the task queue,
+`docs/backlog.md` for everything left, grouped by what it waits on (written from the plan by a script),
 `docs/pilot-api.md` for the backend and web contract, and `docs/decisions/` for every decision so far (`archive.md` up
 to 26 Nov 2026, then one file per item; its `README.md` says how to add one). The plan is the implementation plan doc
 (https://claude.ai/artifact/UBrAFtxwR159AM2rxbLTMr); the screen spec is the design canvas
