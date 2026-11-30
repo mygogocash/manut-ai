@@ -39,8 +39,8 @@ export function placeholdersIn(term: Terminal): boolean {
 
 /** Starts taking virtual placements in `term` and painting their placeholders. Register AFTER the image add-on, so
  *  this handler is asked first (xterm asks the newest first) and the add-on still gets every other Kitty command.
- *  `onPlaced` runs, inside the parse, each time a virtual placement's command is taken (its pictures may still be
- *  decoding), which is when a picture the program is about to print as placeholders became possible. */
+ *  `onPlaced` runs each time a virtual placement's command is taken (inside the parse, its picture may still be decoding)
+ *  and again when the store keeps a picture: the moments a program could start printing placeholders. */
 export function attachPlaceholders(term: Terminal, decode: Decode = decodeInPage, addon?: AddonView, wasSeen = false, onPlaced?: () => void): Placeholders {
   let frame = 0;
   let canvas: HTMLCanvasElement | null = null;
@@ -58,6 +58,8 @@ export function attachPlaceholders(term: Terminal, decode: Decode = decodeInPage
     () => {
       seen = true;
       schedule();
+      // a picture the store now keeps is one more a program can print placeholders for, with no command to say when
+      if (store.images.size) onPlaced?.();
     },
     undefined,
     addon,
