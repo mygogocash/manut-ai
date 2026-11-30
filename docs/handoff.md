@@ -475,8 +475,10 @@ for Apple silicon and Intel, with Manut AI's own mark as its icon.
    163d merged at 23:12 (CI 46281372396). Every Playwright spec whose stubbed shell answers `invoke` must now answer
    `windows_bootstrap` too, or the page does not start. Building: 108i. Next: 163e (an ask's one window and single-flight
    settlement), when a helper slot frees.
-   The Claude limit stopped both helpers from about 23:40 to 02:50; they were resumed at 06:46. 163e merged at 07:51 on
+   The Claude limit stopped both helpers late on 29 Nov until 02:50; they were resumed at 06:46. 163e merged at 07:51 on
    30 Nov (CI 46329844533). Building: 108i. Next: 163f (the second window itself), then 163g and 163h.
+   108i merged on 30 Nov (moving a project; CI on its re-merged head). Building: 163f. Left of 108: 108g (pictures of a
+   machine's preview; a Screen Recording question for the owner) and 108j (the local road, the owner's).
    The dev relay is on with its push key pair as dev secrets, deployed to dev 27 Nov; the owner's try on an iPhone is left.
    Two Rust tests that raced under load (the MCP relay's round trip, the Grok account check) now wait for their answers, and
    the 16 hook-dependency warnings `pnpm lint` found are settled. Fonts stay 99, the owner's. From 27 Nov the owner asked for English first: new words are English, copied into ja, ko and zh. Needs the owner from 101b: Grok signed in and `permission_mode = "ask"`
