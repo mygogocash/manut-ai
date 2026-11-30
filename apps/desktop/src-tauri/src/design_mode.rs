@@ -25,8 +25,9 @@ fn app_window<R: Runtime, M: Manager<R>>(manager: &M, config: &WindowConfig) -> 
 }
 
 /// The answer to a page's own request for another window (`window.open`, a link with a target): none, whatever address it names.
-/// Left to wry, the answer depends on the system (macOS and Linux open nothing, Windows opens WebView2's own popup), and a window
-/// made that way would be one of the shell's that no capability, navigation guard or caller check has judged.
+/// Locked wry 0.57.1 already opens nothing without a handler on macOS (src/wkwebview/class/wry_web_view_ui_delegate.rs:178) and on
+/// Windows (src/webview2/mod.rs:862), and leaves Linux to WebKitGTK, but that is a dependency's default. Written here, the refusal
+/// holds across an upgrade, and no window that no capability, navigation guard or caller check has judged can appear.
 fn refuse_new_window<R: Runtime>(_url: &tauri::Url) -> NewWindowResponse<R> {
     NewWindowResponse::Deny
 }
@@ -161,6 +162,19 @@ mod tests {
             assert_eq!(template.label, "main");
             assert_eq!((template.width, template.height), (1280.0, 820.0));
         }
+    }
+
+    #[test]
+    fn a_secondary_is_visible_when_asked_though_a_machine_hid_main_in_the_config() {
+        // `run_as_machine::prepare_start` edits main's `visible` before the app is built, on a Mac that starts hidden
+        let app = tauri::test::mock_builder()
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        let mut hidden = main_config(&app).clone();
+        hidden.visible = false;
+        assert!(secondary_config(&hidden, true).visible);
+        assert!(!secondary_config(&hidden, false).visible);
+        assert!(!hidden.visible, "the template is not touched");
     }
 
     #[test]

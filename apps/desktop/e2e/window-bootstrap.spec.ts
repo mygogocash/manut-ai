@@ -119,7 +119,10 @@ test("a window the shell names secondary runs no start-up: no reset, no store, o
 });
 
 test("a secondary says it is loading while main has published nothing, then that main is not answering once ten seconds have passed", async ({ page }) => {
-  await page.clock.install();
+  // The page's clock is held from the start, so only what the test runs for passes: the ten seconds are `runFor`'s, not the time the
+  // browser took to draw.
+  await page.clock.install({ time: new Date("2026-11-30T09:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-11-30T09:00:01Z"));
   await shell(page, "secondary", "required");
   await page.goto("/");
   await expect(screen(page)).toHaveAttribute("data-screen", "loading");

@@ -125,15 +125,18 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     delete page.document;
     vi.unstubAllGlobals();
   });
+  /** Storage as main leaves it by the time a second window can exist (it has saved the language, as the dictionaries' first-run save does
+   *  at its own start, and the person's theme when they chose one), with every write noted: a write caught inside the page would not fail
+   *  a test by throwing. */
+  const writes: string[] = [];
   const light = (saved: string | null, systemLight = false) => {
+    writes.length = 0;
+    const kept: Record<string, string | null> = { "manut.theme": saved, "manut.lang": "en", "manut.onboarded": "1" };
     vi.stubGlobal("localStorage", {
-      getItem: (key: string) => (key === "manut.theme" ? saved : null),
-      setItem: () => {
-        throw new Error("the secondary wrote to storage");
-      },
-      removeItem: () => {
-        throw new Error("the secondary wrote to storage");
-      },
+      getItem: (key: string) => kept[key] ?? null,
+      setItem: (key: string) => void writes.push(`set ${key}`),
+      removeItem: (key: string) => void writes.push(`remove ${key}`),
+      clear: () => void writes.push("clear"),
     });
     page.window = { ...page.window, matchMedia: () => ({ matches: systemLight }) };
   };
@@ -148,6 +151,7 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     expect(drawnInto).toBe(root);
     expect(element.props.model.getSnapshot()).toEqual({ kind: "loading" });
     expect(seen.evaluated).toEqual([]);
+    expect(writes).toEqual([]);
   });
 
   it("says main is not answering once it has heard nothing for the patience, though it keeps reading", async () => {
@@ -170,6 +174,7 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
       const { startSecondary } = await import("./secondary");
       await startSecondary({ label: "secondary", role: "secondary", target: { kind: "lane", laneId: "lane-1" }, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 });
       expect(html.dataset.theme, `${saved} ${systemLight}`).toBe(expected);
+      expect(writes, `${saved} ${systemLight}`).toEqual([]);
     }
   });
 

@@ -2782,6 +2782,23 @@ mod tests {
         assert!(guard.on_navigation(outpost.as_ref(), &url("https://example.com/")));
     }
 
+    /// The guard, the window-event hook and the command that makes the secondary only work if `run` installs them; a mock runtime
+    /// builds none of `run`, so its source is read.
+    #[test]
+    fn run_installs_the_guard_the_hook_and_the_command_and_builds_main_through_the_one_builder() {
+        assert!(command_names().iter().any(|n| n == "windows_open_secondary"));
+        // main's to call: the caller guard gives a registered secondary only the bridge, and this is not on it
+        assert!(!super::windows::BRIDGE_COMMANDS.contains(&"windows_open_secondary"));
+        let source = include_str!("lib.rs");
+        let run = &source[source.find("pub fn run()").unwrap()..source.find("const MAIN: &str").unwrap()];
+        assert_eq!(run.matches(".plugin(app_window_guard())").count(), 1);
+        assert_eq!(run.matches("windows::window_event(window, event);").count(), 1);
+        assert_eq!(run.matches("design_mode::main_window(app)?;").count(), 1);
+        assert_eq!(run.matches(".invoke_handler(move |invoke| app_invoke(invoke, commands))").count(), 1);
+        // no window of the app is built here: `setup` makes main through the one builder, and the secondary has its own command
+        assert!(!run.contains("WebviewWindowBuilder"));
+    }
+
     #[test]
     fn the_navigation_guard_names_the_apps_two_windows_exactly() {
         for app_window in ["main", "secondary"] {
@@ -2878,9 +2895,16 @@ mod tests {
             })
         };
         let refused = |view, cmd: &str| call(view, cmd).expect_err(cmd).to_string().contains("not allowed");
+        // Anything but Tauri's own refusal means the capability let the call through: a call with no arguments, or to a plugin this mock
+        // does not hold, may fail after that, but not as "not allowed".
+        let granted = |view, cmd: &str| call(view, cmd).map(|_| true).unwrap_or_else(|e| !e.to_string().contains("not allowed"));
         // what the capability does grant reaches both app windows alike
         for view in [&main, &secondary] {
             assert!(call(view, "plugin:app|version").is_ok(), "{}", view.label());
+            for cmd in ["plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
+                "plugin:event|listen", "plugin:event|emit", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
+                assert!(granted(view, cmd), "{}: {cmd}", view.label());
+            }
         }
         // Window creation, closing and destruction, other plugins' commands and anything the file never named: refused to both.
         // A page cannot make a window, so a window of the shell's own making only ever comes from the Rust side.
