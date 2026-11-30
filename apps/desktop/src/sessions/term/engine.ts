@@ -143,6 +143,11 @@ export const CELLS_EVENT = "manut-term-cells";
  *  it was about to read from the screen now, as reading it after the park would make the terminal again. */
 export const PARKING_EVENT = "manut-term-parking";
 
+/** Sent on a terminal's element each time a picture is placed in it (the image add-on keeps a new one, or a Kitty virtual
+ *  placement's command is taken). Its owner (sessions/termOwner.ts) ends a display of it elsewhere: a copy of the screen has
+ *  no image add-on, so it would drift from the terminal from then on. */
+export const PICTURE_EVENT = "manut-term-picture";
+
 function cellsChanged(s: State): void {
   if (!s.gone && s.shown) s.el.dispatchEvent(new Event(CELLS_EVENT));
 }
@@ -233,7 +238,7 @@ function images(s: State, on: boolean, placeholdersSeen = false): void {
   if (!on) return detachImages(s.term);
   void loadImages().then(
     (Ctor) => {
-      if (!s.gone && s.images) attachImages(s.term, Ctor, placeholdersSeen);
+      if (!s.gone && s.images) attachImages(s.term, Ctor, placeholdersSeen, () => s.el.dispatchEvent(new Event(PICTURE_EVENT)));
     },
     () => undefined, // the chunk would not load: no pictures
   );
@@ -426,9 +431,10 @@ export function live(term: Terminal): Terminal {
  *  once, so the line its owner writes next (that the program ended) is drawn on the screen it goes back to and not on the
  *  alternate one it leaves, and again when what the program printed has been read, in case its own last escapes were
  *  still waiting. A shell, or any program that is not an agent, reclaims nothing: the modes in it are its own. */
-export function programEnded(term: Terminal, el: HTMLElement, o: { agent: boolean }): void {
+export function programEnded(term: Terminal, el: HTMLElement, o: { agent: boolean; write?: (escapes: string) => void }): void {
   if (!o.agent) return;
-  const back = () => void takeBackModes(live(term), el);
+  // `write` is how the escapes reach the terminal: its owner passes its own, so a display of the terminal gets them too
+  const back = () => void takeBackModes(live(term), el, o.write);
   back();
   feed(term, "", back);
 }
@@ -449,7 +455,8 @@ export function bracketedPaste(term: Terminal): boolean {
 const utf8 = new TextEncoder();
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 let serializeLoad: Promise<typeof import("@xterm/addon-serialize").SerializeAddon> | null = null;
-const loadSerialize = () =>
+/** The serialize add-on's chunk, once. The engine parks with it, and the owner of a terminal copies its screen with it. */
+export const loadSerialize = () =>
   (serializeLoad ??= import("@xterm/addon-serialize").then(
     (m) => m.SerializeAddon,
     (e) => {

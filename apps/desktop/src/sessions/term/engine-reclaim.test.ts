@@ -1,7 +1,7 @@
 // The reclaimer's xterm side (engine-reclaim.ts) on a real xterm 6: what a program that dies with its input modes on
 // leaves, and that it is given back once, only for an agent, and not when the program turned them off itself.
 import { Terminal } from "@xterm/xterm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { attachReclaim, takeBackModes } from "./engine-reclaim";
 import { programEnded } from "./engine";
 import { KITTY_KEYBOARD_DISARM_SEQUENCE } from "./leaked-input-modes";
@@ -27,6 +27,21 @@ describe("what a killed agent leaves, and what is given back", () => {
     expect(on(t)).toEqual({ kitty: false, mouse: false, focus: false, paste: false, keys: false });
     // Paradev's three first, in its order, then the two xterm shows on
     expect(wrote).toBe(`${KITTY_KEYBOARD_DISARM_SEQUENCE}\x1b[?1003l\x1b[?1004l\x1b[?2004l\x1b[?1l`);
+  });
+
+  it("writes through the function it is given, so the terminal's owner can tell a display of it, and not into the terminal itself", async () => {
+    const t = make();
+    const e = el();
+    attachReclaim(t, e);
+    await flush(t, ARMED);
+    const direct = vi.spyOn(t, "write");
+    const sent: string[] = [];
+    const wrote = takeBackModes(t, e, (escapes) => sent.push(escapes));
+    expect(sent).toEqual([wrote]);
+    expect(direct).not.toHaveBeenCalled();
+    await flush(t);
+    // nothing reached the terminal, so its modes are still on
+    expect(on(t).mouse).toBe(true);
   });
 
   it("writes nothing when the program turned its modes off itself (a clean exit)", async () => {
@@ -188,6 +203,20 @@ describe("programEnded: only an agent's end gives modes back", () => {
     const lines = Array.from({ length: 4 }, (_, y) => b.getLine(y)?.translateToString(true) ?? "");
     expect(lines.join("|")).toContain("[Codex ended]");
     expect(lines.join("|")).toContain("$ codex");
+  });
+
+  it("hands the escapes to the writer it is given, which is how the terminal's owner passes them on to a display", async () => {
+    const t = make();
+    const e = el();
+    attachReclaim(t, e);
+    await flush(t, ARMED);
+    const sent: string[] = [];
+    programEnded(t, e, { agent: true, write: (escapes) => (sent.push(escapes), t.write(escapes)) });
+    await flush(t);
+    await flush(t);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("\x1b[?2004l");
+    expect(on(t)).toEqual({ kitty: false, mouse: false, focus: false, paste: false, keys: false });
   });
 
   it("a Shell row's end, or any program that is not an agent, gives nothing back", async () => {
