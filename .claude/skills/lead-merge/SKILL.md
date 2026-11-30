@@ -114,7 +114,11 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    a detached head, and is checked again right before the merge: still on that branch and clean (item 173). Without `--ci`
    (when CI is down) it trusts the gate and pushes the branch itself.
 3. Mark `docs/plan.md` (the row to `done`, with one line on what merged and what is still open) and `docs/handoff.md`
-   (the running list, the Merged list, anything the owner must do). Commit, then push:
+   (the running list, the Merged list, anything the owner must do), then refresh the backlog:
+   `python3 .claude/skills/lead-merge/scripts/backlog.py` writes `docs/backlog.md` from the plan (`--check` exits 1 when it is
+   stale; never edit it by hand), and bring the GitHub issues in step: `python3
+   .claude/skills/lead-merge/scripts/github-backlog.py --project 20` (one issue per item, `[id]` in its title, labelled by
+   what it waits on and by area, on the organization's project "Manut AI backlog"; `--dry-run` first if unsure). Commit, then push:
    `git push origin HEAD:pilot/week-1` from the lead's worktree. A run on `pilot/week-1` is never cancelled by the next
    push: one runs, the newest waits, and a run already waiting is replaced by a newer one, so quick merges are all
    covered by the runs that finish (each measures from the last green commit).

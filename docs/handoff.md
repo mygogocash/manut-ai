@@ -4,6 +4,31 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (30 Nov 2026, 23:00): six lines at once on the new Mac
+
+The owner moved to a Mac with 18 cores and 64 GB (an M5 Max) and asked to use all of it and every AI account to go as fast
+as possible, and to be asked whenever something is a bottleneck. Everything is on GitHub: `pilot/week-1` holds every merge and
+these docs, each item in flight is on its own branch, and `docs/briefs/README.md` lists them with their briefs.
+`docs/backlog.md` lists everything left (regenerate it after marking the plan).
+
+- Merged since 29 Nov: #70, 108e, 108f, 108h, 108i, 163 to 163e, 153a's spike note, a lane-scripts test fix, 163i.
+- In flight, six at once: Codex on 177 (`test/command-fuzzer`), 178 (`test/property-tests`), 179 (`refactor/dead-code`) and
+  the rest of 153b (`feat/daemon-protocol`), one ChatGPT account each; Claude Sonnet helpers on 163f (`feat/second-window`:
+  its 21 Rust failures, its spec) and on 108k (`feat/web-terminal`: two of its own phone specs failed in CI run
+  46337560579, which Codex could not run). The lead reviews each and merges.
+- Next: 163j once 163f merges (163i is in); 153c and 153d once 153b merges; 108g and 108j on the next free account.
+- This Mac, set up on 30 Nov with the owner's yes: Rust stable by rustup (cargo 1.100.1, on PATH through `~/.zshenv`); pnpm
+  12.23's native binary linked, so `pnpm` and Paradev's install step work; Playwright's Chromium installed. Codex is
+  Paradev's (`~/.paradev/bin/codex`), and four Codex homes are signed in (`~/.codex`, `~/.codex-info-gogocash-co`,
+  `~/.codex-personal`, `~/.codex-sub1`). The repository's `codex-run.sh` still names the old Mac's `/opt/homebrew/bin/codex`;
+  this Mac runs a copy that finds Paradev's codex and adds only folders that exist (`/tmp/lead-cc/codex-run.sh`). Each Rust
+  item builds in its own target folder (`~/Library/Caches/manut-ai-cargo-target-<item>`), so two cargo runs no longer queue.
+- The owner allowed fast-check as a dev dependency for 178 (30 Nov). The owner's answers of 30 Nov are in
+  `docs/decisions/2026-11-30-owner-answers.md`. Building is on Codex; Claude helpers only where Codex cannot (a browser spec).
+- CodeRabbit reviews every pull request (30 Nov): treat its comments as a reviewer's (fix what is right, answer in the thread
+  what is not); never change its settings or add a `.coderabbit.yaml` without asking Fronk; a review skipped for a seat goes to
+  Fronk. It is not a merge gate: item branches still merge through the lead without a pull request.
+
 ## What this is
 
 Manut AI: one desktop app for Thai shop owners who are not technical. A chat with Buddy, an AI team (Nam sales

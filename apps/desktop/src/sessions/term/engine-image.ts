@@ -9,7 +9,7 @@
 // prints are drawn.
 import type { IImageAddonOptions, ImageAddon } from "@xterm/addon-image";
 import type { Terminal } from "@xterm/xterm";
-import { attachPlaceholders, type Placeholders } from "./kitty-overlay";
+import { attachPlaceholders, placeholdersIn, type Placeholders } from "./kitty-overlay";
 import type { Transmitted } from "./kitty-placeholders";
 
 /** Decoded pictures one terminal keeps, in MB (Orca's figure); past it the oldest are dropped. */
@@ -70,8 +70,10 @@ function addonTransmitted(addon: ImageAddon, id: number): Transmitted | undefine
   return { data: t.data, width: Number(t.width) || 0, height: Number(t.height) || 0, format: t.format, compression: t.compression };
 }
 
-/** Draws pictures in `term` from now on. False when the add-on would not start (the terminal keeps going without). */
-export function attachImages(term: Terminal, Ctor: ImageCtor, placeholdersSeen = false): boolean {
+/** Draws pictures in `term` from now on. False when the add-on would not start (the terminal keeps going without).
+ *  `onPlaced` runs each time a picture is placed from then on: the add-on keeps a new one, or a Kitty virtual placement's
+ *  command is taken (`holdsPicture` says whether one is still there). */
+export function attachImages(term: Terminal, Ctor: ImageCtor, placeholdersSeen = false, onPlaced?: () => void): boolean {
   if (addons.has(term)) return true;
   let addon: ImageAddon | null = null;
   const windowOptions = { ...term.options.windowOptions };
@@ -81,13 +83,14 @@ export function attachImages(term: Terminal, Ctor: ImageCtor, placeholdersSeen =
     term.options.windowOptions = { ...windowOptions };
     addon = new Ctor(imageOptions());
     term.loadAddon(addon);
+    if (onPlaced) addon.onImageAdded(onPlaced); // the add-on's own emitter goes with the add-on
     // Kitty Unicode placeholders (virtual placements, U=1), which the add-on does not draw: registered after it, so
     // its handler is asked first and passes every other Kitty command on to the add-on. Both share one budget: the
     // virtual store leaves room for the add-on's pictures, and drops its oldest when the add-on adds one
     let virtual: Placeholders | null = null;
     try {
       const a = addon;
-      virtual = attachPlaceholders(term, undefined, { used: () => addonBytes(a), transmitted: (id) => addonTransmitted(a, id) }, placeholdersSeen);
+      virtual = attachPlaceholders(term, undefined, { used: () => addonBytes(a), transmitted: (id) => addonTransmitted(a, id) }, placeholdersSeen, onPlaced);
       const v = virtual;
       v.subs.push(a.onImageAdded(() => v.store.fit()));
       // the add-on also grows its store without adding a picture: it keeps a rescaled copy beside each picture it
@@ -133,6 +136,29 @@ export function detachImages(term: Terminal): void {
 
 /** Whether `term` draws pictures now. */
 export const drawsImages = (term: Terminal): boolean => addons.has(term);
+
+/** Whether a picture a program placed in `term` is still held, which is what a screen copy cannot carry: pixels are not in
+ *  the serialized text, so a copy would show blank cells (or the placeholder glyph) where the picture is. Pictures turned on
+ *  with none placed (the default) hold nothing, so such a terminal may be copied; and a picture that scrolled out of the
+ *  scrollback is no longer held, because the add-on drops each picture when the last row it covers is trimmed (its end
+ *  marker disposes), so its storage then reads empty again.
+ *
+ *  Held means one of: the add-on keeps a decoded picture (sixel, iTerm2, Kitty placed at the cursor); a Kitty virtual picture
+ *  is kept (the program may print its placeholders at any time, with no command to tell us); or a placeholder cell is on
+ *  either screen or in the scrollback while the overlay is on. Pictures off holds none: a terminal without the add-on
+ *  swallows picture sequences exactly as a copy of it would. A read that fails counts as held, never as free. */
+export function holdsPicture(term: Terminal): boolean {
+  const a = addons.get(term);
+  if (!a) return false;
+  try {
+    if (addonBytes(a.addon) > 0) return true;
+    const v = a.virtual;
+    if (!v?.seen) return false;
+    return v.store.images.size > 0 || placeholdersIn(term);
+  } catch {
+    return true;
+  }
+}
 
 /** What `term`'s pictures take now (bytes), 0 with none or with the add-on off. e2e reads it. */
 export function imageBytes(term: Terminal): number {
