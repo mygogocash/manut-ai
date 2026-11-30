@@ -2237,10 +2237,12 @@ pub fn run() {
             }
         })
         // the window's close hides it while Settings › General says so (tray.rs); a main window that is really gone
-        // stops this Mac's outpost and closes its window, so the app can end (outpost/mod.rs)
+        // stops this Mac's outpost and closes its window, so the app can end (outpost/mod.rs); a second window that is gone
+        // loses its registration with the shell (windows.rs)
         .on_window_event(|window, event| {
             tray::window_event(window, event);
             outpost::window_event(window, event);
+            windows::window_event(window, event);
         })
         // Custom commands need a caller allowlist in addition to Tauri's plugin and origin checks.
         .invoke_handler(move |invoke| app_invoke(invoke, commands))
@@ -2377,11 +2379,12 @@ fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl F
 /// The app's window loads only its own pages, empty frames and pages on this computer's addresses (preview.rs
 /// `app_window_may_load`): the frame beside a lane shows a preview's page there, and a link in that page to another site, or
 /// anything that would take the window away from the app, is cancelled. The shell's second look at what the frame shows,
-/// after the page's own (src/code/previewFrame.ts) and beside the CSP's `frame-src`, which WebKit applies first. Only the
-/// main window: the outpost's has its own guard (outpost/browser.rs), which is asked before this one.
+/// after the page's own (src/code/previewFrame.ts) and beside the CSP's `frame-src`, which WebKit applies first. Both of the
+/// app's own windows, main and the fixed secondary (`windows::is_app_window`, by label and not by the registry, so a revoked
+/// secondary is held to it as well); the outpost's has its own guard (outpost/browser.rs), which is asked before this one.
 fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("app-window")
-        .on_navigation(|webview, url| webview.label() != MAIN || preview::app_window_may_load(url.as_str()))
+        .on_navigation(|webview, url| !windows::is_app_window(webview.label()) || preview::app_window_may_load(url.as_str()))
         .build()
 }
 
@@ -2397,6 +2400,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         windows::windows_receipt,
         windows::windows_forget,
         windows::windows_focus,
+        windows::windows_open_secondary,
         open_external,
         account_env,
         account_clis,
@@ -2832,21 +2836,167 @@ mod tests {
     }
 
     #[test]
-    fn the_app_window_guard_cancels_another_site_in_the_main_window_and_leaves_the_outpost_to_its_own() {
+    fn the_app_window_guard_cancels_another_site_in_both_app_windows_and_leaves_the_outpost_to_its_own() {
         use tauri::plugin::Plugin;
         let (app, main, _) = mock_app();
+        let secondary = tauri::WebviewWindowBuilder::new(&app, super::windows::SECONDARY, Default::default()).build().unwrap();
         let outpost = tauri::WebviewWindowBuilder::new(&app, "outpost", Default::default()).build().unwrap();
         assert!(crate::outpost::is_outpost_webview(outpost.label()));
         let mut guard = super::app_window_guard::<tauri::test::MockRuntime>();
         let url = |u: &str| tauri::Url::parse(u).unwrap();
-        for ok in ["tauri://localhost", "http://localhost:5173/checkout", "about:blank"] {
-            assert!(guard.on_navigation(main.as_ref(), &url(ok)), "{ok}");
-        }
-        for bad in ["https://example.com/", "http://192.168.1.5:5173/", "tauri://evil.example/", "file:///etc/passwd"] {
-            assert!(!guard.on_navigation(main.as_ref(), &url(bad)), "{bad}");
+        // Both windows are held to the same rule, by their label: the secondary has no registration in this app, and is held all the same.
+        for window in [&main, &secondary] {
+            for ok in ["tauri://localhost", "http://localhost:5173/checkout", "about:blank"] {
+                assert!(guard.on_navigation(window.as_ref(), &url(ok)), "{}: {ok}", window.label());
+            }
+            for bad in ["https://example.com/", "http://192.168.1.5:5173/", "tauri://evil.example/", "file:///etc/passwd", "manut://terminal/1",
+                "http://localhost.evil.example/", "tauri://localhost.evil.example/"] {
+                assert!(!guard.on_navigation(window.as_ref(), &url(bad)), "{}: {bad}", window.label());
+            }
         }
         // the outpost's window shows the shop's sites: its own guard decides, and this one lets it be
         assert!(guard.on_navigation(outpost.as_ref(), &url("https://example.com/")));
+    }
+
+    /// The guard, the window-event hook and the command that makes the secondary only work if `run` installs them; a mock runtime
+    /// builds none of `run`, so its source is read.
+    #[test]
+    fn run_installs_the_guard_the_hook_and_the_command_and_builds_main_through_the_one_builder() {
+        assert!(command_names().iter().any(|n| n == "windows_open_secondary"));
+        // main's to call: the caller guard gives a registered secondary only the bridge, and this is not on it
+        assert!(!super::windows::BRIDGE_COMMANDS.contains(&"windows_open_secondary"));
+        let source = include_str!("lib.rs");
+        let run = &source[source.find("pub fn run()").unwrap()..source.find("const MAIN: &str").unwrap()];
+        assert_eq!(run.matches(".plugin(app_window_guard())").count(), 1);
+        assert_eq!(run.matches("windows::window_event(window, event);").count(), 1);
+        assert_eq!(run.matches("design_mode::main_window(app)?;").count(), 1);
+        assert_eq!(run.matches(".invoke_handler(move |invoke| app_invoke(invoke, commands))").count(), 1);
+        // no window of the app is built here: `setup` makes main through the one builder, and the secondary has its own command
+        assert!(!run.contains("WebviewWindowBuilder"));
+    }
+
+    #[test]
+    fn the_navigation_guard_names_the_apps_two_windows_exactly() {
+        for app_window in ["main", "secondary"] {
+            assert!(super::windows::is_app_window(app_window), "{app_window}");
+        }
+        for other in ["outpost", "unknown", "secondary-2", "main-forged", "Secondary", "MAIN", "main ", ""] {
+            assert!(!super::windows::is_app_window(other), "{other:?}");
+        }
+        assert_eq!(super::windows::SECONDARY, "secondary");
+    }
+
+    /// The page's grant: one capability file, naming exactly the app's two windows, with the permissions it had before the second
+    /// window existed. A permission added for either window, a third label, a pattern, a `webviews` or `remote` key or a second
+    /// capability file fails here, so a grant for the secondary is a deliberate change of this list and not a side effect.
+    #[test]
+    fn the_one_capability_names_exactly_main_and_secondary_and_keeps_its_permissions() {
+        use serde_json::json;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let files: Vec<_> = std::fs::read_dir(root.join("capabilities")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(files, ["default.json"]);
+        let capability: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("capabilities/default.json")).unwrap()).unwrap();
+        let keys: std::collections::BTreeSet<&str> = capability.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, std::collections::BTreeSet::from(["identifier", "permissions", "windows"]));
+        assert_eq!(capability["identifier"], "default");
+        assert_eq!(capability["windows"], json!(["main", "secondary"]));
+        // The nine permissions the file held before item 163f, in their order: no `*`, no window creation, no shell or file system.
+        assert_eq!(capability["permissions"], json!([
+            "core:default", "notification:default", "dialog:allow-open", "process:allow-restart", "updater:default",
+            "core:window:allow-set-badge-count", "core:window:allow-unminimize", "core:window:allow-show", "core:window:allow-set-focus",
+        ]));
+        // Nothing in tauri.conf.json adds a capability of its own either.
+        let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("tauri.conf.json")).unwrap()).unwrap();
+        assert!(config["app"]["security"].get("capabilities").is_none());
+        assert!(config["app"].get("withGlobalTauri").is_none());
+    }
+
+    /// The content policies, as they were committed before the second window: the new window serves the same local assets through
+    /// Tauri, so it receives the same injection and no source, connection or framing exception is added for it.
+    #[test]
+    fn the_content_policies_are_the_committed_ones() {
+        use serde_json::json;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("tauri.conf.json")).unwrap()).unwrap();
+        assert_eq!(config["app"]["security"], json!({
+            "csp": {
+                "default-src": "'self'",
+                "script-src": "'self' 'wasm-unsafe-eval'",
+                "style-src": "'self' 'unsafe-inline'",
+                "img-src": "'self' data: blob:",
+                "media-src": "'self' data: blob:",
+                "font-src": "'self' data:",
+                "connect-src": "'self' ipc: http://ipc.localhost data: blob: wss://manut.xyz wss://*.manut.xyz wss://*.ts.net:47100",
+                "worker-src": "'self' blob:",
+                "frame-src": "http://localhost:* https://localhost:*",
+                "object-src": "'none'",
+                "base-uri": "'self'",
+                "form-action": "'none'"
+            },
+            "devCsp": {
+                "default-src": "'self'",
+                "script-src": "'self' 'unsafe-inline' 'wasm-unsafe-eval' http://localhost:5207",
+                "style-src": "'self' 'unsafe-inline' http://localhost:5207",
+                "img-src": "'self' data: blob: http://localhost:5207",
+                "media-src": "'self' data: blob:",
+                "font-src": "'self' data: http://localhost:5207",
+                "connect-src": "'self' ipc: http://ipc.localhost data: blob: http://localhost:5207 ws://localhost:5207 ws://127.0.0.1:* wss://manut.xyz wss://*.manut.xyz wss://*.ts.net:47100",
+                "worker-src": "'self' blob:",
+                "frame-src": "http://localhost:* https://localhost:*",
+                "object-src": "'none'",
+                "base-uri": "'self'",
+                "form-action": "'none'"
+            },
+            "dangerousDisableAssetCspModification": ["style-src"]
+        }));
+        // the one configured window is main, which is made in setup and not by the config; a second window is never configured
+        assert_eq!(config["app"]["windows"].as_array().unwrap().len(), 1);
+        assert_eq!(config["app"]["windows"][0]["create"], false);
+        assert!(config["app"]["windows"][0].get("label").is_none());
+        assert!(config["app"]["windows"][0].get("url").is_none());
+    }
+
+    #[test]
+    fn neither_app_window_can_make_a_window_from_javascript_and_no_other_label_has_a_grant() {
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::webview::InvokeRequest;
+        let (app, main, _ran) = mock_app();
+        let secondary = tauri::WebviewWindowBuilder::new(&app, "secondary", Default::default()).build().unwrap();
+        let unknown = tauri::WebviewWindowBuilder::new(&app, "unknown", Default::default()).build().unwrap();
+        let outpost = tauri::WebviewWindowBuilder::new(&app, "outpost", Default::default()).build().unwrap();
+        let call = |view: &tauri::WebviewWindow<tauri::test::MockRuntime>, cmd: &str| {
+            tauri::test::get_ipc_response(view, InvokeRequest {
+                cmd: cmd.into(), callback: CallbackFn(0), error: CallbackFn(1), url: "tauri://localhost".parse().unwrap(),
+                body: InvokeBody::default(), headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            })
+        };
+        let refused = |view, cmd: &str| call(view, cmd).expect_err(cmd).to_string().contains("not allowed");
+        // Anything but Tauri's own refusal means the capability let the call through: a call with no arguments, or to a plugin this mock
+        // does not hold, may fail after that, but not as "not allowed".
+        let granted = |view, cmd: &str| call(view, cmd).map(|_| true).unwrap_or_else(|e| !e.to_string().contains("not allowed"));
+        // what the capability does grant reaches both app windows alike
+        for view in [&main, &secondary] {
+            assert!(call(view, "plugin:app|version").is_ok(), "{}", view.label());
+            for cmd in ["plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
+                "plugin:event|listen", "plugin:event|emit", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
+                assert!(granted(view, cmd), "{}: {cmd}", view.label());
+            }
+        }
+        // Window creation, closing and destruction, other plugins' commands and anything the file never named: refused to both.
+        // A page cannot make a window, so a window of the shell's own making only ever comes from the Rust side.
+        for view in [&main, &secondary] {
+            for cmd in ["plugin:webview|create_webview_window", "plugin:webview|create_webview", "plugin:window|create", "plugin:window|close",
+                "plugin:window|destroy", "plugin:webview|webview_close", "plugin:opener|open_url", "plugin:fs|read_file", "plugin:shell|open",
+                "plugin:global-shortcut|register", "plugin:process|exit", "plugin:path|not_a_command"] {
+                assert!(refused(view, cmd), "{}: {cmd}", view.label());
+            }
+        }
+        // A label the file does not name has no grant at all, not even what both app windows have.
+        for view in [&unknown, &outpost] {
+            for cmd in ["plugin:app|version", "plugin:window|show", "plugin:event|listen", "plugin:webview|create_webview_window"] {
+                assert!(refused(view, cmd), "{}: {cmd}", view.label());
+            }
+        }
     }
 
     #[test]

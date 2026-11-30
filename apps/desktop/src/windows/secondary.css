@@ -1,0 +1,24 @@
+/* A second window's minimal screens (item 163f, SecondaryView.tsx): one centred message in the app's own tokens, text only, with no
+   move and nothing to press. The lane view that replaces it is 163g's. */
+.second {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 32px;
+  text-align: center;
+  color: var(--body);
+  background: var(--bg);
+}
+.second-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.second-note {
+  max-width: 44ch;
+  color: var(--muted);
+}
