@@ -1756,6 +1756,9 @@ mod tests {
         let secondary = app
             .get_webview_window(SECONDARY)
             .expect("the secondary was made");
+        // Its entry is main's, whatever address the body named: the page chose a target and nothing else.
+        assert_eq!(secondary.url().unwrap(), main.url().unwrap());
+        assert_ne!(secondary.url().unwrap().host_str(), Some("example.com"));
         // Registered before the window existed: the registry already held it when the secondary's webview was made, and not before.
         assert_eq!(
             *seen.lock().unwrap(),

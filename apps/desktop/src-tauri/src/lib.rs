@@ -2986,7 +2986,7 @@ mod tests {
         for view in [&main, &secondary] {
             for cmd in ["plugin:webview|create_webview_window", "plugin:webview|create_webview", "plugin:window|create", "plugin:window|close",
                 "plugin:window|destroy", "plugin:webview|webview_close", "plugin:opener|open_url", "plugin:fs|read_file", "plugin:shell|open",
-                "plugin:global-shortcut|register", "plugin:process|exit", "plugin:path|resolve_directory_to_the_moon"] {
+                "plugin:global-shortcut|register", "plugin:process|exit", "plugin:path|not_a_command"] {
                 assert!(refused(view, cmd), "{}: {cmd}", view.label());
             }
         }
