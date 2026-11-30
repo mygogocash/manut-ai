@@ -468,8 +468,7 @@ gives it at the machine).
   machine's own projects, Open (with the passkey sheet) and Close, in an `@xterm/xterm` with no addon: a program's request
   to write or read the clipboard (OSC 52) is consumed before it is parsed, a link it prints (OSC 8) is shown and never
   followed, and typing goes out in slices of at most 4,096 characters with at most 64 KiB waiting.
-- *The web half waits for the owner.* The page has no terminal: `@xterm/xterm` in `apps/web` is a dependency, and adding it
-  is the owner's to allow. The shared client already carries the requests, so the page needs only an emulator and a card.
+- *The web half.* The owner allowed the dependency on 30 Nov 2026; 108k's card is described below.
 - *Tests.* `terminals.test.ts` (every named field, each level, a passkey each opening and for its words, the folder rule, the
   15-minute idle on a stand-in clock, the channel's end, narrowing during each await, the scrollback, the pace, and the
   journal), `terminalsHost.test.ts` (through the real `RemoteMac` and a fake relay), `apps/api/test/remote-mac.test.ts` (a
@@ -490,6 +489,40 @@ gives it at the machine).
   a real xterm exercises), a test was added for each, and every file was restored. Not checked
   here: a real shell started by the Rust side from a remote request, the real passkey sheet, and a second Mac; the Rust
   shell start is the terminal panel's own, unchanged.
+
+**What 108k built** (30 Nov 2026, still behind the same machine sharing switch).
+
+- The browser's selected machine now has a Terminal card, beside its chats. Only a live connection with Work and
+  Terminal, on a machine that serves `term_open`, sees it. Start in offers Home folder and that machine's own projects.
+  Open uses `MacRemote.openTerminal`, including the browser's existing passkey flow and its Confirm retry after a
+  cancelled prompt. Every opening asks again, even just after another opening or a Work request.
+- The card loads `@xterm/xterm` **6.1.0-beta.338** and `@xterm/addon-fit` **0.12.0-beta.334**, exactly the desktop's
+  versions. Fit follows the card's width and height on a phone. No clipboard, link, image, serialization or GPU addon is
+  loaded. `APP_POLICY` is unchanged: the emulator's DOM renderer uses the inline styles it already allows.
+- `packages/machine-client/src/terminalIo.ts` now holds the desktop's OSC 52 refusal, inert OSC 8 link handler, 4,096
+  character input slices and 64 KiB waiting-input cap. The desktop re-exports these same helpers. The package has no
+  xterm dependency: its clipboard helper takes only the parser surface it needs. The browser installs the refusal after
+  Fit and before replay, so a program's clipboard write and read are consumed even if an earlier addon handles them.
+  A paste over the remaining cap is dropped whole; accepted slices remain ordered and never split a surrogate pair.
+- The shared client's 5,000-line and 8 MiB replay stays in memory only. The screen resets the emulator's own buffer,
+  disposes it, and removes its DOM when the machine closes it. Permission withdrawal, a dropped session, Close, changing
+  machines and leaving the page end it too. The card owns the shell's lifetime, so React StrictMode can restart the
+  renderer's effect without closing a newly opened shell. An opening answered after its card went away closes at once.
+  Input failures end the terminal rather than silently losing subsequent typing.
+- Open, Close and the existing passkey Confirm use `OWNER_TAP` for a 44px target. The web app currently serves English
+  only; its terminal words reuse the desktop's English where the actions match.
+- Tests: `apps/web/test/machineTerminal.test.tsx` drives the card with the real emulator parser and shared client,
+  with only rendering and sizing stood in; `machineWork.test.ts` drives the real machine server and passkey verifier
+  with a stand-in shell. They cover permission, fresh passkeys and cancellation, replay and live OSC 52 refusal,
+  inert links, paste bounds, machine close, StrictMode, late openings, memory erasure and no terminal storage writes.
+  `apps/web/e2e/machine-terminal.spec.ts` adds the phone states, actual fitting, typing, paste and link clicks over the
+  real emulator and client. Those specs are for CI: this helper's sandbox cannot launch browsers, so phone appearance,
+  the deployed content policy, a real passkey sheet and a real remote shell remain for the lead or owner to check.
+- Mutation checks killed four mutants with the assertions for their rules: the shared OSC 52 handler returning false;
+  the web renderer omitting that handler; the web card treating permission as always present; and the shared client's
+  permission check treating Terminal as granted. The first two reached the test's earlier clipboard handler, the third
+  showed the card to all three forbidden grants, and the fourth made `may("term_open")` true without Terminal. Each source
+  file was restored before the final suites.
 
 ### 7. The browser and pictures from that machine
 

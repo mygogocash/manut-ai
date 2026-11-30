@@ -194,6 +194,17 @@ export const machineManagementWords = {
 };
 
 export type MacStrings = {
+  terminalTitle: (machine: string) => string;
+  terminalHelp: (machine: string) => string;
+  terminalOpen: string;
+  terminalOpening: string;
+  terminalClose: string;
+  terminalClosed: string;
+  terminalFailed: string;
+  terminalInputFailed: string;
+  terminalFolder: string;
+  terminalHome: string;
+  terminalInput: string;
   management: typeof machineManagementWords;
   title: string;
   pairMachine: string;
@@ -553,6 +564,17 @@ export const en: AppStrings = {
   backOnline: "Back online. Reading what waits for you again.",
 
   mac: {
+    terminalTitle: (machine) => `Terminal on ${machine}`,
+    terminalHelp: (machine) => `What you type here runs on ${machine}, as if you sat at it. It closes after 15 minutes without typing, and when the connection drops.`,
+    terminalOpen: "Open a terminal",
+    terminalOpening: "Opening terminal",
+    terminalClose: "Close terminal",
+    terminalClosed: "Terminal closed. Open again with your passkey.",
+    terminalFailed: "The terminal could not open. Try again.",
+    terminalInputFailed: "Your typing could not be sent. Close the terminal and open it again.",
+    terminalFolder: "Start in",
+    terminalHome: "Home folder",
+    terminalInput: "Type in terminal",
     management: machineManagementWords,
     title: "Your machines",
     pairMachine: "Pair a machine",
