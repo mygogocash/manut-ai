@@ -4,30 +4,40 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
-## Now (30 Nov 2026, 23:00): six lines at once on the new Mac
+## Now (30 Nov 2026, midnight): six lines at once on the new Mac
 
 The owner moved to a Mac with 18 cores and 64 GB (an M5 Max) and asked to use all of it and every AI account to go as fast
-as possible, and to be asked whenever something is a bottleneck. Everything is on GitHub: `pilot/week-1` holds every merge and
-these docs, each item in flight is on its own branch, and `docs/briefs/README.md` lists them with their briefs.
-`docs/backlog.md` lists everything left (regenerate it after marking the plan).
+as possible, to be asked whenever something is a bottleneck, and (later that night) to run every command without asking.
+Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each item in flight is on its own branch, and
+`docs/briefs/README.md` lists them with their briefs. `docs/backlog.md` lists everything left.
 
-- Merged since 29 Nov: #70, 108e, 108f, 108h, 108i, 163 to 163e, 153a's spike note, a lane-scripts test fix, 163i.
-- In flight, six at once: Codex on 177 (`test/command-fuzzer`), 178 (`test/property-tests`), 179 (`refactor/dead-code`) and
-  the rest of 153b (`feat/daemon-protocol`), one ChatGPT account each; Claude Sonnet helpers on 163f (`feat/second-window`:
-  its 21 Rust failures, its spec) and on 108k (`feat/web-terminal`: two of its own phone specs failed in CI run
-  46337560579, which Codex could not run). The lead reviews each and merges.
-- Next: 163j once 163f merges (163i is in); 153c and 153d once 153b merges; 108g and 108j on the next free account.
+- Merged since 29 Nov: #70, 108e, 108f, 108h, 108i, 163 to 163e, 153a's spike note, a lane-scripts test fix, 163i, and train
+  13 (153b, 108k, 178, 179, and CI measuring a merge from its green item).
+- In flight: Claude helpers on 163f (`feat/second-window`), 177 (`test/command-fuzzer`: OpenAI's filter stopped Codex),
+  108j (`feat/local-road`) and 108g (`feat/preview-pictures`: two Codex accounts ran out of credits); Codex on 153c
+  (`feat/daemon-modes`) and 153d (`feat/daemon-door`). `chore/codex-runner` (the runner made portable) waits for the next
+  train. The lead reviews each and merges in trains.
+- Next: 163j once 163f merges; 153e once 153c and 153d merge.
+- CI since train 13: a push to the pilot branch is measured from the nearest green commit it holds (the merged item's or
+  train's head), so a merge and its marked plan run only the docs' short jobs (`docs/decisions/2026-11-30-ci-green-trees.md`).
+  Merge trains check several items with one run (lead-merge skill); a train is where items that met are fixed (train 13
+  found two exports 179 removed and 178's tests import).
 - This Mac, set up on 30 Nov with the owner's yes: Rust stable by rustup (cargo 1.100.1, on PATH through `~/.zshenv`); pnpm
-  12.23's native binary linked, so `pnpm` and Paradev's install step work; Playwright's Chromium installed. Codex is
-  Paradev's (`~/.paradev/bin/codex`), and four Codex homes are signed in (`~/.codex`, `~/.codex-info-gogocash-co`,
-  `~/.codex-personal`, `~/.codex-sub1`). The repository's `codex-run.sh` still names the old Mac's `/opt/homebrew/bin/codex`;
-  this Mac runs a copy that finds Paradev's codex and adds only folders that exist (`/tmp/lead-cc/codex-run.sh`). Each Rust
-  item builds in its own target folder (`~/Library/Caches/manut-ai-cargo-target-<item>`), so two cargo runs no longer queue.
+  12.23's native binary linked, so `pnpm` and Paradev's install step work; Playwright's Chromium and WebKit installed.
+  Codex is Paradev's (`~/.paradev/bin/codex`) with four signed-in homes, two of them out of credits on 30 Nov. Each Rust item
+  builds in its own target folder (`~/Library/Caches/manut-ai-cargo-target-<item>`). Permission prompts are off through the
+  Paradev worktree's `.claude/settings.local.json` (the committed deny rules still hold).
+- Codex's sandbox: about 24 keychain and system Rust tests fail inside it and pass in CI; launchd's 256 open files are too few
+  for the API suite (the runner raises it); OpenAI's filter stops work that looks like attack tooling (177's fuzzer), which
+  then goes to a Claude helper, unless the owner applies for OpenAI's Daybreak access.
 - The owner allowed fast-check as a dev dependency for 178 (30 Nov). The owner's answers of 30 Nov are in
-  `docs/decisions/2026-11-30-owner-answers.md`. Building is on Codex; Claude helpers only where Codex cannot (a browser spec).
+  `docs/decisions/2026-11-30-owner-answers.md`. Building is on Codex; Claude helpers where Codex cannot (a browser spec, the
+  filter, no credits).
 - CodeRabbit reviews every pull request (30 Nov): treat its comments as a reviewer's (fix what is right, answer in the thread
   what is not); never change its settings or add a `.coderabbit.yaml` without asking Fronk; a review skipped for a seat goes to
   Fronk. It is not a merge gate: item branches still merge through the lead without a pull request.
+- Seen and left for later: an uncaught `rows.filter is not a function` logged by the API suite from `shops-store.ts`'s wipe
+  path (`dropShopRows`), older than these items; the suite passes. `pnpm lint`'s four errors are item 167h's test file.
 
 ## What this is
 
