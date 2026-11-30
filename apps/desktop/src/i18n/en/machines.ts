@@ -265,4 +265,7 @@ export const machines = {
   "machines.terminal.short": "Terminal",
   "machines.manage.short": "Manage",
   "machines.terminal.note": "Terminal, for a connection at Work, lets it open a login shell on this Mac, as if someone sat at it, each time with its passkey. It closes after 15 minutes without typing, and you can close it here at any time.",
+  // Moving a project (item 108i): what the sheet says the passkey is for.
+  "machines.touch.move_out": "copy a project from {machine} to another machine",
+  "machines.touch.move_in": "copy a project onto {machine}",
 };

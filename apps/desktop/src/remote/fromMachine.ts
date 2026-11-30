@@ -10,6 +10,7 @@ import { asksFirst, folderName, sessionMode, type AgentId } from "../sessions/ag
 import type { SessionsStore } from "../sessions/sessions";
 import type { SessionHost } from "../sessions/host";
 import { askOpen, askFrom, type Store } from "../state/store";
+import { addedFolders, getFolderPrefs } from "../sessions/folders";
 import { machineText } from "./manage";
 import { pendingMachineInputs } from "./updateGate";
 import type { MachineStatus } from "./work";
@@ -84,6 +85,8 @@ export function knownMachineProjects(d: Pick<MachineDeps, "sessions" | "host">) 
     ...d.sessions.getState().list.map((r) => r.cwd),
     ...d.sessions.getState().recent.map((r) => r.cwd),
     ...await d.host.laneProjects?.() ?? [],
+    // A folder the person added to the Code page (a new project, or one a move made) is known to the app, and so is offered.
+    ...addedFolders(getFolderPrefs()),
   ])].filter(Boolean).slice(0, 200);
   const knownProjects = async () => Promise.all((await folders()).map(async (cwd) => ({
     id: toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(cwd)))),

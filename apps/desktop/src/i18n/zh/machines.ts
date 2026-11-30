@@ -267,4 +267,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.terminal.short": "Terminal",
   "machines.manage.short": "Manage",
   "machines.terminal.note": "为 Work 连接开启 Terminal 后，它可以在这台 Mac 上打开登录 shell，就像有人坐在这台 Mac 前一样，每次打开都需要通行密钥。15 分钟没有输入会自动关闭，你也可以随时在这里关闭。",
+  // Moving a project (item 108i): what the sheet says the passkey is for.
+  "machines.touch.move_out": "将 {machine} 上的项目复制到另一台机器",
+  "machines.touch.move_in": "将项目复制到 {machine}",
 };

@@ -267,4 +267,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.terminal.short": "Terminal",
   "machines.manage.short": "Manage",
   "machines.terminal.note": "Work 연결에 Terminal을 허용하면 그 연결은 이 Mac에서 로그인 셸을 열 수 있습니다. 누군가 이 Mac 앞에 앉아 있는 것과 같은 일을 할 수 있으며, 열 때마다 패스키가 필요합니다. 15분 동안 입력이 없으면 자동으로 닫히고, 여기에서 언제든 닫을 수도 있습니다.",
+  // Moving a project (item 108i): what the sheet says the passkey is for.
+  "machines.touch.move_out": "{machine}의 프로젝트를 다른 머신으로 복사",
+  "machines.touch.move_in": "{machine}에 프로젝트 복사",
 };

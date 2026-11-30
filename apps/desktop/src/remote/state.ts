@@ -19,6 +19,7 @@ import type { DoorEvent, DoorShell } from "./door";
 import { MachineTerminals } from "./terminals";
 import { getShellHost } from "../terminal/host";
 import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
+import { localMoves } from "./localMoves";
 import { MachineUpdater, machineUpdateHost } from "./update";
 import { reserveMachineUpdate } from "./updateGate";
 import { holdResumeForMachineUpdate } from "../app/resumeBoot";
@@ -160,6 +161,7 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       connect: pageSocket,
       probe: origin ? healthProbe(origin) : async () => "unknown",
       terminals,
+      ...(localMoves() ? { moves: localMoves()! } : {}),
       chats: fromStore(store),
       actions: storeActions(store),
       manage: {

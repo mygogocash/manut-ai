@@ -12,6 +12,7 @@ import { TestAuthenticator, TestPhone } from "./phone";
 import { FakeRelay } from "./relay";
 import type { MachineWork } from "../work";
 import type { MachineTerminals } from "../terminals";
+import type { MachineMoves } from "../moves";
 
 export const ORIGIN = "https://dev.manut.xyz";
 export const RP: RelyingParty = { id: "dev.manut.xyz", origin: ORIGIN };
@@ -24,7 +25,7 @@ export async function waitFor(check: () => boolean, rounds = 400): Promise<void>
   throw new Error("waited too long");
 }
 
-export function macHarness(options: { origin?: string | null; door?: DoorShell; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals } = {}) {
+export function macHarness(options: { origin?: string | null; door?: DoorShell; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals; moves?: MachineMoves } = {}) {
   const relay = new FakeRelay();
   const clock = new ManualClock();
   const keyring = memoryKeyring();
@@ -43,6 +44,7 @@ export function macHarness(options: { origin?: string | null; door?: DoorShell; 
     actions: chats.actions,
     work: options.work,
     ...(options.terminals ? { terminals: options.terminals } : {}),
+    ...(options.moves ? { moves: options.moves } : {}),
     now: () => clock.now,
     timers: clock,
     pushes,
