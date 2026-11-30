@@ -21,11 +21,11 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
         outer_pad[i] ^= block[i];
     }
     let mut inner = Sha256::new();
-    inner.update(&*inner_pad);
+    inner.update(inner_pad.as_slice());
     inner.update(message);
     let mut inner_digest: [u8; 32] = inner.finalize().into();
     let mut outer = Sha256::new();
-    outer.update(&*outer_pad);
+    outer.update(outer_pad.as_slice());
     outer.update(inner_digest);
     inner_digest.zeroize();
     outer.finalize().into()

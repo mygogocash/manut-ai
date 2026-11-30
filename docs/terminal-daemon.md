@@ -1,7 +1,8 @@
 # Terminals and lanes that live through a quit and an update (item 153)
 
 The design for plan item 153 (`docs/plan.md`; `docs/paradev-parity.md`, "Terminals"), drafted on 29 Nov 2026 for the lead
-to decide. Nothing in it is built. The phases at the end are written as plan rows, 153a to 153j, proposed. The calls
+to decide. The protocol and pure state (153b) are built; the process and app integration remain planned. The phases at
+the end are written as plan rows, 153a to 153j. The calls
 drafted here are in `docs/decisions/153-terminal-daemon.md`; the questions only the owner can answer are at the end, each
 with a recommendation. Every claim about macOS or Tauri that could not be checked is marked **to verify**, and "What was
 checked, and what was not" lists both kinds.
@@ -474,7 +475,9 @@ released layout must add its own golden fixture and preserve the previous layout
 
 Golden v1 messages, records and a binary frame are in `src-tauri/test-data/term-daemon/`. Tests exercise strict decoding,
 cut/grown frames, bounds, wrong keys, replay/reflection and versions. The local mutation recipe and actual results are
-recorded in `decisions/153b-daemon-protocol.md`.
+recorded in `decisions/153b-daemon-protocol.md`. On 30 Nov 2026, all 23 module tests passed on the Mac after five mutants
+were killed and their edits restored. Clippy reports no module warnings; the whole Rust and Clippy gates still fail
+outside this module, as recorded there.
 
 - **The shell.** `Sessions` and `ChatSessions` gain a second backend, a client of the daemon, behind the same methods the
   Tauri commands call today; the page's calls and names do not change. The local backend stays for what is not kept, for
