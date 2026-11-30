@@ -516,13 +516,20 @@ gives it at the machine).
   with a stand-in shell. They cover permission, fresh passkeys and cancellation, replay and live OSC 52 refusal,
   inert links, paste bounds, machine close, StrictMode, late openings, memory erasure and no terminal storage writes.
   `apps/web/e2e/machine-terminal.spec.ts` adds the phone states, actual fitting, typing, paste and link clicks over the
-  real emulator and client. Those specs are for CI: this helper's sandbox cannot launch browsers, so phone appearance,
-  the deployed content policy, a real passkey sheet and a real remote shell remain for the lead or owner to check.
+  real emulator and client, on all four phone projects (two Chromium, two WebKit). Its stand-in machine names each
+  terminal anew, as the real one does, and records `confirm()` beside `window.open`, so a click that reached xterm's own
+  link handler fails the spec. What only a real phone, the deployed content policy, a real passkey sheet and a real
+  remote shell can show remains for the lead or owner to check.
 - Mutation checks killed four mutants with the assertions for their rules: the shared OSC 52 handler returning false;
   the web renderer omitting that handler; the web card treating permission as always present; and the shared client's
   permission check treating Terminal as granted. The first two reached the test's earlier clipboard handler, the third
   showed the card to all three forbidden grants, and the fourth made `may("term_open")` true without Terminal. Each source
   file was restored before the final suites.
+- The phone spec was then mutation-checked on Pixel 8 (Chromium). It kills the card without its link handler, a handler
+  that writes the clipboard from OSC 52, permission treated as always present, a Close button without `OWNER_TAP` (34px),
+  an uncapped paste, and a machine close that is ignored. It does not see two changes that only the unit tests kill
+  (each run): the clipboard refusal left out altogether, which changes nothing in a page with no clipboard addon, and
+  the emulator not reset before it is disposed, which the spec has no handle on.
 
 ### 7. The browser and pictures from that machine
 

@@ -22,7 +22,12 @@ export interface Probe {
   narrow(): void;
   leave(): void;
 }
-const state = new URLSearchParams(location.search).get("state"), ID = "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f";
+const state = new URLSearchParams(location.search).get("state");
+// The machine names every terminal with a UUID of its own (apps/desktop/src/remote/terminals.ts), so a terminal opened after
+// another was closed is never the same name. A stand-in that reused one name would have the client hand the new terminal's
+// output to the closed one, which drops it: the second opening would show nothing and the spec would blame the card.
+let opened = 0, ID = "";
+const nextId = () => `0b5c2d11-7e4a-4f0b-9c3d-${String(++opened).padStart(12, "0")}`;
 const probe: Probe = { sent: [], signed: 0, terminal: null, clipboard: [], popups: [],
   print: (text) => link.onEvent?.({ t: "term_output", terminal: ID, data: toBase64Url(new TextEncoder().encode(text)) }),
   end: () => link.onEvent?.({ t: "term_closed", terminal: ID, reason: "machine" }),
@@ -33,6 +38,9 @@ const probe: Probe = { sent: [], signed: 0, terminal: null, clipboard: [], popup
 const record = (name: string) => () => { probe.clipboard.push(name); return Promise.resolve(""); };
 Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: record("writeText"), readText: record("readText"), write: record("write"), read: record("read") } });
 window.open = (url) => { probe.popups.push(String(url)); return null; };
+// xterm's own link handler asks with confirm() before it opens anything, and Playwright dismisses a dialog nobody listens
+// to, so without this a click that reached that handler would open nothing and still look refused.
+window.confirm = () => { probe.popups.push("confirm"); return false; };
 
 let grant: Grant = { level: state === "watch" ? "watch" : "work", terminal: state !== "denied", manage: false };
 let link!: MacLink;
@@ -56,6 +64,7 @@ const backend: MacBackend = { vault, relay: async () => "on", timers: systemTime
         if (state === "failed") return { t: "refused", reason: "level" };
         if (!request.passkey) return { t: "challenge", binding: "phone-test", revision: 1, nonce: toBase64Url(new Uint8Array(32).fill(3)), expiresAt: Date.now() + 60_000,
           option: await answerOption(JSON.stringify(["term_open", { project: request.project, cols: request.cols, rows: request.rows }])) };
+        ID = nextId();
         probe.print("earlier output\r\n$ ");
         return { t: "done", terminal: ID };
       }

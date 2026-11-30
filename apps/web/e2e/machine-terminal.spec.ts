@@ -82,7 +82,9 @@ test("refuses a program's clipboard sequences and link clicks, then closes when 
   const link = page.locator(".xterm-rows").getByText("printed link"); await expect(link).toBeVisible();
   const box = (await link.boundingBox())!;
   await page.mouse.move(box.x + 8, box.y + box.height / 2);
-  await expect(page.locator(".xterm")).toHaveClass(/xterm-cursor-pointer/);
+  // xterm's link layer listens on, and marks, the screen element inside .xterm (xterm.css pairs the pointer cursor with
+  // `.xterm .xterm-cursor-pointer`), so the printed link is seen as a link here and still never followed below.
+  await expect(page.locator(".xterm-screen")).toHaveClass(/xterm-cursor-pointer/);
   await page.mouse.click(box.x + 8, box.y + box.height / 2);
   expect(await probe(page)).toMatchObject({ clipboard: [], popups: [], storage: 0 });
   await page.evaluate(() => (window as unknown as { __terminal: Probe }).__terminal.narrow());
