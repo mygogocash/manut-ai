@@ -116,8 +116,10 @@ A picture can also arrive after a move. A copy has no image add-on, so a sixel i
 there while the canonical add-on advances its cursor, and the two screens would drift. The engine therefore tells the owner
 each time a picture is placed (`PICTURE_EVENT` on the terminal's element: the add-on keeps a new picture, or a Kitty
 virtual placement's command is taken). With a display connected the owner drops its generation, which needs a fresh
-snapshot, and that snapshot is refused with `images`, so the terminal comes back to main. Placing a picture is the one
-thing that ends a display without anything having gone wrong.
+snapshot, and that snapshot is refused with `images`, so the terminal comes back to main. A picture is the only thing the
+owner watches for once a display is up: the other states the matrix refuses at capture time (mouse tracking, a scroll
+region, origin mode) are not checked again while it is, so a program that turns one on in the other window keeps its
+screen but not that state's input.
 
 ## Item 163i: the owner of a session terminal
 
@@ -141,4 +143,5 @@ the xterm, runs, and meanwhile the messages after it wait in the owner's queue i
 
 What this item does not do, and 163j must: move a terminal to another window; keep a terminal with a connected display from
 parking in main (parking keeps no pending wrap, which the display may still have); mark a row used from a display's input
-(the `input` hook is there for it); explain a refusal in words.
+(the `input` hook is there for it); decide what a display does when a program enters a state the matrix refuses after it
+connected; explain a refusal in words.
