@@ -396,9 +396,12 @@ def project_sync(wanted, by_id, done, checks):
     items += [(by_id[item]["url"], DONE_OPTION) for item in done if item in by_id]
     if checks:
         items.append((checks["url"], GROUPS["owner"][2]))
+    # The project's own Status too, so its default board reads right: in flight is In Progress, done is Done.
+    status = {GROUPS["started"][2]: "In Progress", DONE_OPTION: "Done"}
     for url, option in items:
         gh("project", "item-add", PROJECT, "--owner", ORG, "--url", url)
         gh("project", "item-edit", PROJECT, "--owner", ORG, "--url", url, "--field", "Backlog", "--value", option)
+        gh("project", "item-edit", PROJECT, "--owner", ORG, "--url", url, "--field", "Status", "--value", status.get(option, "Todo"))
     print(f"project {PROJECT}: {len(items)} items placed")
 
 
