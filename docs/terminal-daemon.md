@@ -1,7 +1,8 @@
 # Terminals and lanes that live through a quit and an update (item 153)
 
 The design for plan item 153 (`docs/plan.md`; `docs/paradev-parity.md`, "Terminals"), drafted on 29 Nov 2026 for the lead
-to decide. Nothing in it is built. The phases at the end are written as plan rows, 153a to 153j, proposed. The calls
+to decide. The protocol and pure state (153b) are built; the process and app integration remain planned. The phases at
+the end are written as plan rows, 153a to 153j. The calls
 drafted here are in `docs/decisions/153-terminal-daemon.md`; the questions only the owner can answer are at the end, each
 with a recommendation. Every claim about macOS or Tauri that could not be checked is marked **to verify**, and "What was
 checked, and what was not" lists both kinds.
@@ -431,6 +432,53 @@ each release; S reads the last two. A golden manifest for each release is a test
 the previous release's fixture.
 
 ## How the app changes
+
+### What 153b built
+
+`src-tauri/src/term_daemon/` contains only pure Rust: framing, typed messages, mutual proof, bounded histories and
+versioned session/manifest records. It opens nothing and changes no running terminal. The owner approved proceeding
+on 30 Nov (`decisions/2026-11-30-owner-answers.md`). The process and its authentication gate remain 153d's work.
+
+The v1 wire layout is big-endian: `total` counts everything after its own word (including the JSON-length word), while
+the 1 MiB cap counts both words. `frame_length` checks that cap from the first four bytes before a reader allocates.
+`frame::decode` borrows exactly one frame; `messages::decode` then strictly reads
+`{"protocol":1,"message":{"type":"...",...}}`. Unknown types, fields, nested fields and versions are refused. Only
+`input`, `output` and `retained` carry a raw tail. The pinned message set for rule S1 is:
+
+`challenge`, `proof`, `hello`, `hello-ack`, `open`, `open-ok`, `input`, `resize`, `close`, `list`, `list-reply`, `attach`,
+`detach`, `output`, `replay_end`, `exit`, `closed`, `error`, `shutdown`, `prepare_handover`, `takeover`, `manifest`,
+`retained`, `descriptors`, `adopted`. A successor names its role in `hello` and supplies its token in `takeover`.
+Descriptor entries name each session and slot in ancillary descriptor order, at most 64 per frame. No message names an
+approval. Callers must gate every operation on authenticated state, then enforce attachment and role in 153d/153g.
+
+The proof transcript is the ASCII label `manut-term-daemon-v1:daemon` or `manut-term-daemon-v1:client`, including one
+final NUL, followed by the daemon nonce (16 bytes), client nonce (16 bytes) and checked daemon pid (`u32`, big-endian).
+Both directions must finish; a failed or repeated verification permanently refuses that handshake. The caller supplies
+fresh independent random nonces and the pid checked against the kernel and held lock. The implementation follows
+[RFC 2104](https://www.rfc-editor.org/rfc/rfc2104.html#section-2), with all seven SHA-256 vectors from
+[RFC 4231](https://www.rfc-editor.org/rfc/rfc4231.html#section-4), using the direct `sha2` dependency, now 0.11.2
+(0.10.9 is transitive). No dependency or lockfile changes. The fixed 32-byte XOR/OR comparison uses optimisation barriers;
+there is no new `subtle` dependency. Its source guard pins its use and absence of early exit, but is not a compiler-level
+timing proof. Keys, temporary pads, outgoing message buffers, launch arguments/environment and handover tokens are wiped
+on drop where owned; hash implementation internals and caller-owned incoming buffers are not covered by that claim.
+153d must wipe incoming frames and must never log these values.
+
+Terminal/stderr/tombstone rings retain the newest raw bytes with a dropped count. Lane stdout retains a bounded prefix
+atomically and stops retention permanently on overflow; detached backpressure remains the process's responsibility.
+153c owns terminal line cuts, attribute resets and the mode scanner. Modes travel as independently versioned opaque bytes
+(8 KiB cap), whose payload 153c defines. Indexed manifest chunks carry one session each (one empty chunk for no sessions),
+so even 64 maximum-size records fit the frame limit. Pure reassembly refuses missing, repeated, reordered or inconsistent
+chunks and duplicate session ids. Manifests describe each stream's retained length; `retained` frames carry its bytes by
+session, stream and offset, so 16 MiB histories do not require an oversized frame. 153g must also verify complete, ordered
+byte and descriptor delivery before `adopted`. Only v1 exists today; there is no fictitious v0 reader. A second
+released layout must add its own golden fixture and preserve the previous layout reader. Metadata permits only
+`run_key` and `codex_home`, at most 1 KiB encoded, and records contain no launch plan or environment.
+
+Golden v1 messages, records and a binary frame are in `src-tauri/test-data/term-daemon/`. Tests exercise strict decoding,
+cut/grown frames, bounds, wrong keys, replay/reflection and versions. The local mutation recipe and actual results are
+recorded in `decisions/153b-daemon-protocol.md`. On 30 Nov 2026, all 23 module tests passed on the Mac after five mutants
+were killed and their edits restored. Clippy reports no module warnings; the whole Rust and Clippy gates still fail
+outside this module, as recorded there.
 
 - **The shell.** `Sessions` and `ChatSessions` gain a second backend, a client of the daemon, behind the same methods the
   Tauri commands call today; the page's calls and names do not change. The local backend stays for what is not kept, for
