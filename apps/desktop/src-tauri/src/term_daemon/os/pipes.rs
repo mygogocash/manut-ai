@@ -38,7 +38,8 @@ impl Pipes {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|e| refused_at("spawn", Some(e)))?;
         let input = File::from(OwnedFd::from(child.stdin.take().ok_or_else(refused)?));
         let output = File::from(OwnedFd::from(child.stdout.take().ok_or_else(refused)?));
         let error = File::from(OwnedFd::from(child.stderr.take().ok_or_else(refused)?));
