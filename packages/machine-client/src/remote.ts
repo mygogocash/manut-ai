@@ -24,7 +24,7 @@
 ///   subscription.
 import { MachineTerminal, terminalBytes } from "./terminal";
 import { MachinePreview, PREVIEW_ID } from "./preview";
-import { SIM_ACTIONS, SIM_ID, readSimListing, type SimAction, type SimListing } from "./simulators";
+import { SIM_ACTIONS, SIM_ID, SIM_LIST_MS, SIM_POWER_MS, readSimListing, type SimAction, type SimListing } from "./simulators";
 import { answerOption, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
@@ -839,25 +839,26 @@ export class MacRemote {
    *  device. The machine opens it only on one of its own simulators that is on. */
   async openSimulator(id: string): Promise<MachinePreview | null> {
     if (!SIM_ID.test(id)) return null;
-    return this.#openView({ simulator: id });
+    return this.#openView({ simulator: id }, SIM_LIST_MS);
   }
   /** The machine's phone simulators (item 110), or null when it has none to offer or this connection lacks Work. */
   async listSimulators(): Promise<SimListing | null> {
     if (!this.may("sim_list")) return null;
-    const answer = await this.#ask({ t: "sim_list" });
+    const answer = await this.#ask({ t: "sim_list" }, SIM_LIST_MS);
     return answer?.t === "simulators" ? readSimListing(answer.simulators) : null;
   }
   /** Starts or shuts down one of the machine's simulators, with Work's passkey; erasing one stays on the machine. */
   async powerSimulator(id: string, action: SimAction): Promise<Message | null> {
     if (!SIM_ID.test(id) || !SIM_ACTIONS.includes(action)) return null;
-    return this.#operate("sim_power", { simulator: id, action });
+    // Both legs wait as long: within Work's session grace the first request is the one that acts.
+    return this.#operate("sim_power", { simulator: id, action }, false, SIM_POWER_MS, SIM_POWER_MS);
   }
-  async #openView(target: { port: number } | { simulator: string }): Promise<MachinePreview | null> {
+  async #openView(target: { port: number } | { simulator: string }, ms?: number): Promise<MachinePreview | null> {
     if (!this.#visible || this.#openingPreview) return null;
     this.#openingPreview = true;
     const link = this.#link, generation = this.#previewGeneration;
     try {
-      const answer = await this.#operate("view_open", target);
+      const answer = await this.#operate("view_open", target, false, ms, ms);
       if (answer?.t !== "done" || typeof answer.view !== "string" || !PREVIEW_ID.test(answer.view)) return null;
       const id = answer.view;
       if (this.#link !== link || !this.#visible || generation !== this.#previewGeneration || !this.may("view_input")) {
@@ -966,7 +967,9 @@ export class MacRemote {
   clearOperation(): void { this.#operationGeneration += 1; this.#pendingOperation?.(); this.#pendingOperation = null; this.#paired((v) => ({ ...v, operation: { busy: false, note: null, confirm: null } })); }
   /// `ms` is how long the answer to the request that does the thing (the one with the passkey) may take, for the few that
   /// work a whole project (a move's bundle, item 108i); the challenge before it is always asked within the usual time.
-  async #operate(name: string, payload: Message, own = false, ms?: number): Promise<Message | null> {
+  /** `ms` bounds the request that carries the passkey's answer; `firstMs` the first request, which within Work's session
+   *  grace is the one that acts (simulators, item 110), so a slow act there does not end the session at the default. */
+  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number): Promise<Message | null> {
     const view = this.#view, mac = this.#mac, link = this.#link;
     if (!mac || !link || view.phase !== "paired" || view.operation.busy || view.operation.confirm || !this.may(name, payload, own)) return null;
     const info = view.machine;
@@ -988,7 +991,7 @@ export class MacRemote {
       if (generation === this.#operationGeneration && this.#link === link) state({ busy: false, note: answer?.t === "done" || answer?.t === "pair_code" ? "done" : !answer ? "no_answer" : noteFor(answer.reason), confirm: null });
       return answer;
     };
-    const first = await this.#ask(request);
+    const first = await this.#ask(request, firstMs);
     if (!current()) return finish(null);
     if (first?.t !== "challenge") return finish(first);
     const option = await answerOption(JSON.stringify(name === "update" ? [name, payload, expectedVersion] : [name, payload]));

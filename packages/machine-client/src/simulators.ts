@@ -16,12 +16,21 @@ export type SimAction = "boot" | "shutdown";
  *  `udid_ok` and `avd_ok`), so an id is never a word `simctl` reads as many devices, nor one of the emulator's options. */
 export const SIM_ID = /^(?:ios:[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|android:[A-Za-z0-9][A-Za-z0-9._-]{0,99})$/;
 export const SIM_ACTIONS: readonly SimAction[] = ["boot", "shutdown"];
+/** How long a client waits for `sim_list`, and for a simulator's view to open (which lists first): the shell's listing
+ *  is at most three commands of 10 seconds and a 3-second console look for each of at most 16 emulators. A request that
+ *  outlasts its deadline ends the whole session, so it must outlast the machine's own limits. */
+export const SIM_LIST_MS = 90_000;
+/** How long a client waits for `sim_power`: a listing, then a cold iPhone boot of up to 180 seconds, or a shut down that
+ *  waits up to a minute for adb to list a device it is starting. */
+export const SIM_POWER_MS = 5 * 60_000;
 const POWERS: readonly SimPower[] = ["off", "starting", "on", "stopping", "busy"];
 const TOOLS: readonly SimTool[] = ["missing", "ready", "failed"];
 
 type Message = Record<string, unknown>;
 const record = (raw: unknown): Message | null => (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Message) : null);
-const shown = (s: unknown, max: number): string | null => (typeof s === "string" && s.length > 0 && s.length <= max && !/\p{Cc}/u.test(s) ? s : null);
+/** A name as the machine gives it: at most `max` characters counted as the shell counts them (Unicode code points, not
+ *  JavaScript's UTF-16 units, so a name of letters outside the basic plane is not dropped), with no control character. */
+const shown = (s: unknown, max: number): string | null => (typeof s === "string" && s.length > 0 && [...s].length <= max && !/\p{Cc}/u.test(s) ? s : null);
 
 export function readSimDevice(raw: unknown): SimDevice | null {
   const r = record(raw);

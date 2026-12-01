@@ -27,11 +27,12 @@ const TO_A_PHONE = [
 ];
 
 describe("a command that installs on a real phone or sends an app to a store", () => {
-  it.each(TO_A_PHONE)("%s goes live and says so", (line) => {
+  it.each(TO_A_PHONE)("%s goes live and says what it does", (line) => {
     const c = read(line);
     expect(c.action).toBe("live");
     expect(c.rule).toBeNull();
-    if (!line.startsWith("pnpm")) expect(c.say).toEqual({ key: "kit.say.phone" });
+    // taking an app off a phone says it removes; the rest say they install or send to a store
+    if (!line.startsWith("pnpm")) expect(c.say).toEqual({ key: /uninstall/.test(line) ? "kit.say.phoneRemove" : "kit.say.phone" });
   });
 
   it("asks at every level of the dial, and never offers Always allow", () => {

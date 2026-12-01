@@ -37,7 +37,8 @@ async function standIn(page: Page, found = { ios: true, android: true }) {
       stop: async (id: string) => { calls.push(["stop", id]); device(id).state = "off"; },
       erase: async (id: string) => { calls.push(["erase", id]); },
       picture: async (id: string) => picture(id),
-      input: async (id: string, input: unknown) => { calls.push(["input", id, input]); },
+      // a typing takes a moment, as adb's does, so a second press can come while the first is on its way
+      input: async (id: string, input: unknown) => { calls.push(["input", id, input]); await new Promise((r) => setTimeout(r, 300)); },
     };
   }, { found, IPHONE, PIXEL });
 }
@@ -83,8 +84,14 @@ test("the band lists, starts, shows a screen, taps and types on Android, and era
   await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(195);
   await image.click({ position: { x: 10, y: 10 } });
   await pixel.getByLabel("Type into it").fill("hello world 100%sure");
+  // a second press while the first is on its way types nothing twice, and words typed meanwhile stay in the box
   await pixel.getByRole("button", { name: "Send", exact: true }).click();
+  await pixel.getByLabel("Type into it").press("Enter");
+  await pixel.getByLabel("Type into it").fill("next words");
   await expect.poll(async () => JSON.stringify(await calls(page))).toContain('"text":"hello world 100%sure"');
+  await expect(pixel.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+  expect(JSON.stringify(await calls(page)).split('"text":"hello world 100%sure"').length - 1).toBe(1);
+  await expect(pixel.getByLabel("Type into it")).toHaveValue("next words");
   const sent = (await calls(page)) as [string, string, { kind: string; x?: number; y?: number }][];
   const tap = sent.find(([what, , input]) => what === "input" && input.kind === "click")!;
   expect(tap[1]).toBe(PIXEL);

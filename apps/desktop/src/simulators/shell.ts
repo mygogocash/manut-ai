@@ -64,27 +64,30 @@ export function refusal(error: unknown): string {
   return /^[a-z_]{1,32}$/.test(word) ? word : "not_taken";
 }
 
-type Globals = { __manutSimulators?: Partial<SimulatorShell> };
-const standIn = (): Partial<SimulatorShell> | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Globals).__manutSimulators);
+/** The browser's stand-in answers as the shell does, on the wire (a picture as `{mime, data, width, height}`), and every
+ *  answer is read again by the same readers as the shell's. */
+export type SimulatorStandIn = { [K in keyof SimulatorShell]?: (...args: Parameters<SimulatorShell[K]>) => Promise<unknown> };
+type Globals = { __manutSimulators?: SimulatorStandIn };
+const standIn = (): SimulatorStandIn | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Globals).__manutSimulators);
 
 /** The shell, the browser's stand-in, or null where there is neither (the web demo), which shows no band at all. */
 export function simulatorShell(): SimulatorShell | null {
   const mock = standIn();
   if (!inTauri()) {
     if (!mock) return null;
-    const need = <K extends keyof SimulatorShell>(k: K): NonNullable<SimulatorShell[K]> => {
-      const f = mock[k];
-      if (typeof f !== "function") return (async () => { throw new Error("not_taken"); }) as unknown as NonNullable<SimulatorShell[K]>;
-      return f.bind(mock) as NonNullable<SimulatorShell[K]>;
+    const call = async (k: keyof SimulatorShell, ...args: unknown[]): Promise<unknown> => {
+      const f = mock[k] as ((...a: unknown[]) => Promise<unknown>) | undefined;
+      if (typeof f !== "function") throw new Error("not_taken");
+      return f.apply(mock, args);
     };
     return {
-      found: async () => readFound(await need("found")()),
-      list: async () => readListing(await need("list")()),
-      start: (id) => need("start")(id),
-      stop: (id) => need("stop")(id),
-      erase: (id) => need("erase")(id),
-      picture: async (id) => readPicture(await need("picture")(id)),
-      input: (id, input) => need("input")(id, input),
+      found: async () => readFound(await call("found")),
+      list: async () => readListing(await call("list")),
+      start: async (id) => { await call("start", id); },
+      stop: async (id) => { await call("stop", id); },
+      erase: async (id) => { await call("erase", id); },
+      picture: async (id) => readPicture(await call("picture", id)),
+      input: async (id, input) => { await call("input", id, input); },
     };
   }
   const invoke = async <T>(command: string, args?: Record<string, unknown>): Promise<T> => {

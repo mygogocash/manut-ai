@@ -21,6 +21,8 @@ const ADB_FLAGS = new Set(["-a", "-d", "-e", "--exit-on-write-error"]);
 const ADB_APPS = new Set(["install", "install-multiple", "install-multi-package", "uninstall"]);
 
 const onPhone = (): Verdict => v("live", say("kit.say.phone"));
+/** Taking an app off a phone goes live too, and says it removes rather than installs. */
+const offPhone = (): Verdict => v("live", say("kit.say.phoneRemove"));
 
 /** The words that are not options, the values of `valued` options stepped over. */
 function plain(words: string[], valued: ReadonlySet<string>): string[] {
@@ -36,7 +38,8 @@ function plain(words: string[], valued: ReadonlySet<string>): string[] {
 /** `devicectl device install app ...` and `devicectl device uninstall app ...`: a real device's apps. */
 function devicectl(words: string[]): Verdict | null {
   const [group, action] = plain(words.slice(1), DEVICECTL_VALUE);
-  return group === "device" && (action === "install" || action === "uninstall") ? onPhone() : null;
+  if (group !== "device") return null;
+  return action === "install" ? onPhone() : action === "uninstall" ? offPhone() : null;
 }
 
 /** altool uploads an app or an asset pack to App Store Connect; `--validate-app` sends the app to Apple to check it. */
@@ -66,7 +69,8 @@ export function phoneTool(name: string, words: string[]): Verdict | null {
       if (ADB_VALUE.has(words[i]!)) i++;
       else if (!ADB_FLAGS.has(words[i]!)) return null;
     }
-    return ADB_APPS.has(words[i] ?? "") ? onPhone() : null;
+    const command = words[i] ?? "";
+    return command === "uninstall" ? offPhone() : ADB_APPS.has(command) ? onPhone() : null;
   }
   return null;
 }

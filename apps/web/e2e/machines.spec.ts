@@ -120,7 +120,7 @@ test("a machine's phone simulators list, start with a passkey, and show an iPhon
   await card.getByTestId("machine-simulator").first().getByRole("button", { name: "Show screen", exact: true }).click();
   const image = card.getByRole("img");
   await expect(image).toHaveAttribute("src", /^blob:/);
-  expect(await image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
   await expect(card.getByRole("button", { name: "Take control" })).toHaveCount(0);
   await expect(card.getByText("An iPhone simulator shows its screen only.", { exact: false })).toBeVisible();
   await card.screenshot({ path: info.outputPath("simulators-screen.png") });

@@ -7,7 +7,7 @@ import { Machines } from "../src/machines";
 import { MachinePreview } from "../src/preview";
 import type { MacBackend } from "../src/remote";
 import type { MacLink, Message } from "../src/session";
-import { SIM_ID, readSimDevice, readSimListing, simTakesInput, simTypable } from "../src/simulators";
+import { SIM_ID, SIM_LIST_MS, SIM_POWER_MS, readSimDevice, readSimListing, simTakesInput, simTypable } from "../src/simulators";
 import { memoryVault } from "../src/vault";
 import { ManualClock, StandInPasskeys, settle } from "./kit";
 
@@ -28,6 +28,9 @@ describe("reading a listing", () => {
     expect(readSimDevice({ ...LISTING.devices[0], name: "a\u0000b" })).toBeNull();
     expect(readSimDevice({ ...LISTING.devices[0], state: "on fire" })).toBeNull();
     expect(readSimDevice({ ...LISTING.devices[0], system: "x".repeat(41) })).toBeNull();
+    // a name is counted in characters as the shell counts them, not in UTF-16 units
+    expect(readSimDevice({ ...LISTING.devices[0], name: "\u{1D49C}".repeat(100) })?.name).toBe("\u{1D49C}".repeat(100));
+    expect(readSimDevice({ ...LISTING.devices[0], name: "\u{1D49C}".repeat(101) })).toBeNull();
     expect(readSimListing({ ios: "ready", android: "unknown", devices: "many" })).toEqual({ ios: "ready", android: "failed", devices: [] });
     expect(readSimListing({ devices: Array.from({ length: 300 }, () => LISTING.devices[0]) }).devices).toHaveLength(200);
   });
@@ -45,7 +48,7 @@ describe("reading a listing", () => {
 });
 
 async function setup(requests = ["list", "status", "view_open", "view_input", "view_close", "sim_list", "sim_power"]) {
-  const vault = memoryVault(), clock = new ManualClock(), passkeys = new StandInPasskeys(), sent: Message[] = [];
+  const vault = memoryVault(), clock = new ManualClock(), passkeys = new StandInPasskeys(), sent: Message[] = [], waits: [unknown, number | undefined][] = [];
   const state = { grant: { level: "work", terminal: false, manage: false } as Grant };
   const status = (): Message => ({ t: "status", grant: state.grant, requests, binding: "channel:one",
     status: { name: "one", atOnce: 2, working: 0, waiting: 0, disk: { level: "ok", free: 100 }, agents: [] } });
@@ -53,8 +56,8 @@ async function setup(requests = ["list", "status", "view_open", "view_input", "v
   let link!: MacLink;
   const challenge = async (words: unknown) => ({ t: "challenge", binding: "channel:one", revision: 1, nonce: toBase64Url(new Uint8Array(32).fill(5)), expiresAt: clock.now + 60_000, option: await answerOption(JSON.stringify(words)) });
   const backend: MacBackend = { vault, timers: clock, now: () => clock.now, passkeys, relay: async () => "on", pair: async () => ({ ok: false, why: "bad_link" }), connect: async () => {
-    link = { onEvent: null, onEnd: null, close() {}, request: async (m) => {
-      sent.push(m);
+    link = { onEvent: null, onEnd: null, close() {}, request: async (m, ms) => {
+      sent.push(m); waits.push([m.t, ms]);
       if (m.t === "status") return status();
       if (m.t === "list") return { t: "chats", chats: [] };
       if (m.t === "sim_list") return { t: "simulators", simulators: LISTING };
@@ -65,7 +68,7 @@ async function setup(requests = ["list", "status", "view_open", "view_input", "v
     return { ok: true, link };
   } };
   const machines = new Machines(backend); await machines.start(); await settle();
-  return { machines, remote: machines.entries[0]!.remote, state, sent, passkeys, link: () => link, status };
+  return { machines, remote: machines.entries[0]!.remote, state, sent, waits, passkeys, link: () => link, status };
 }
 
 describe("on a machine", () => {
@@ -73,6 +76,7 @@ describe("on a machine", () => {
     const s = await setup();
     try {
       expect(await s.remote.listSimulators()).toEqual(LISTING);
+      expect(s.waits.find(([t]) => t === "sim_list")?.[1]).toBe(SIM_LIST_MS);
       s.state.grant = { level: "answer", terminal: false, manage: false }; s.link().onEvent?.(s.status()); await settle();
       const count = s.sent.length;
       expect(await s.remote.listSimulators()).toBeNull();
@@ -94,6 +98,8 @@ describe("on a machine", () => {
       expect(sent[0]).toEqual({ t: "sim_power", simulator: PIXEL, action: "boot" });
       expect(sent[1]).toMatchObject({ t: "sim_power", simulator: PIXEL, action: "boot", passkey: expect.any(Object) });
       expect(s.passkeys.signed).toHaveLength(1);
+      // both legs wait as long as a cold boot may take: within the session's grace the first is the one that acts
+      expect(s.waits.filter(([t]) => t === "sim_power").map(([, ms]) => ms)).toEqual([SIM_POWER_MS, SIM_POWER_MS]);
       const count = s.sent.length;
       expect(await s.remote.powerSimulator(PIXEL, "erase" as never)).toBeNull();
       expect(await s.remote.powerSimulator("ios:booted", "boot")).toBeNull();
@@ -107,6 +113,7 @@ describe("on a machine", () => {
       const p = await s.remote.openSimulator(IPHONE);
       expect(p).toBeInstanceOf(MachinePreview);
       expect(s.sent.filter((m) => m.t === "view_open")[0]).toEqual({ t: "view_open", simulator: IPHONE });
+      expect(s.waits.filter(([t]) => t === "view_open").map(([, ms]) => ms)).toEqual([SIM_LIST_MS, SIM_LIST_MS]);
       await p!.close();
       const count = s.sent.length;
       expect(await s.remote.openSimulator("android:-wipe-data")).toBeNull();

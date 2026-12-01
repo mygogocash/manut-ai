@@ -87,6 +87,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.thisMac": "在项目之外改动这台 Mac。",
   "kit.say.send": "向另一台电脑发送内容。",
   "kit.say.phone": "把应用安装到手机上，或把应用发送到商店。",
+  "kit.say.phoneRemove": "从手机上删除一个应用及其数据。",
   "kit.say.script": "运行项目的 {name} 脚本，该脚本未经事先检查。",
   "kit.say.unknown": "运行 {program}，该程序未经事先检查。",
   "kit.say.opaque": "运行一条无法事先读懂的命令。",

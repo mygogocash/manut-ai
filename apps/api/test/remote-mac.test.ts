@@ -372,6 +372,8 @@ describe("the Mac and a phone through the real relay", () => {
         const raw = new TextEncoder().encode(marker);
         for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
       }
+      // and not the picture whole as the machine encoded it, whose marker sits after the PNG's signature
+      expect(contains(frame, new TextEncoder().encode(toB64Url(picture))), "the encoded picture").toBe(false);
     }
   });
 

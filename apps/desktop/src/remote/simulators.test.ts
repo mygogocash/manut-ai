@@ -140,6 +140,10 @@ it("starts and stops through the shell, asking the level first, and says only th
   expect(shell.stop).toHaveBeenCalledWith(IPHONE);
   expect(await sims.power(PIXEL, "boot", () => "level")).toBe("level");
   expect(shell.start).toHaveBeenCalledTimes(1);
+  // a level narrowed while it started is said once it is done (what was done stands, and the server renews nothing)
+  let narrowed = false;
+  const slow = machineSimulators(shellStandIn({ start: async () => { narrowed = true; } }))!;
+  expect(await slow.power(PIXEL, "boot", () => (narrowed ? "level" : null))).toBe("level");
   const failing = machineSimulators(shellStandIn({ start: async () => { throw new Error("not_off"); }, stop: async () => { throw new Error("/Users/someone/secret path"); } }))!;
   expect(await failing.power(PIXEL, "boot", () => null)).toBe("not_off");
   expect(await failing.power(PIXEL, "shutdown", () => null)).toBe("not_taken");

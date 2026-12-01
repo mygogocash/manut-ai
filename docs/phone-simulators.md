@@ -79,7 +79,11 @@ Why each is as it is:
   `Shutting Down` stopping, and any other word is busy, which offers nothing.
 - **Android names** must be letters, digits, `.`, `_` and `-`, not starting with `-`, at most 100 characters, so a name
   can never be read as one of the emulator's options. Running is `adb devices`'s `device`; `offline` is starting; a
-  device this app started in the last three minutes that adb does not list yet is starting too.
+  device this app started in the last three minutes that adb does not list yet is starting too, until its emulator ends
+  (the app watches the process it started, so one that fails at once is off again at once).
+- **Never off on a guess.** Start and Erase (which wipes) are offered only for a device that is off, so off must be
+  known: when `adb devices` does not answer, Android's tool has failed and lists nothing; when an emulator runs whose
+  console does not say which device it is, every device it could be is busy until it does.
 - **No window, no sound, no camera, no telemetry.** `-no-window` keeps the emulator off the screen. `-no-audio` keeps it
   away from the Mac's microphone and speakers, and `-camera-back emulated -camera-front emulated` from its camera (a
   device can be set to use `webcam0`), so starting one never raises a macOS permission prompt. `-no-metrics` turns off its
@@ -99,13 +103,19 @@ Why each is as it is:
   (`androidShellWord`: a plain word as it is, any other in single quotes). `input text` takes one argument and types it
   with the virtual keyboard's key map, which has no key for a Thai letter or an emoji (the source has no fallback), so
   only printable ASCII is taken, and anything else is refused before anything runs. Within one argument it reads `%s`
-  as a space, so a text is split between a `%` and an `s` that follows it and each part typed in turn, and what the person
-  typed arrives exactly.
+  as a space, so a text is split between a `%` and an `s` that follows it, each part its own `input text`, all in one
+  `adb shell` call joined by `&&` (the device stops at the first that fails, and the typing is bounded as one), and what
+  the person typed arrives exactly. A text of more than eight parts is refused as too long. One input at a time for each
+  device, and none while it starts, shuts down or is erased.
 - **A serial is asked again before it is used.** A serial is an emulator's console port, which another device takes once
   this one stops (stopped from Android Studio, say). So the serial remembered from a listing is asked `avd name` before
-  every tap, typing and shut down, and before a picture once it is ten seconds old; one that names another device is
-  forgotten and the devices are listed again, so a tap never lands on a device other than the one shown.
-- **Shut down and erase.** `emu kill` is the emulator console's "Terminates the virtual device". `simctl erase` needs the
+  every picture, tap, typing and shut down; one that names another device is forgotten and the devices are listed again,
+  so nothing lands on, or is shown from, a device other than the one named. Between the answer and the command is a few
+  milliseconds; another emulator cannot take the port in that time, since the one that answered held it and an emulator
+  chooses its port only as it starts, seconds before its console listens.
+- **Shut down and erase.** `emu kill` is the emulator console's "Terminates the virtual device". It needs the console, so
+  Shut down on a device this app has just started waits up to a minute for adb to list it (in any state) before it kills
+  it, rather than leave it starting. `simctl erase` needs the
   device off, so Erase is offered only then. The emulator has no erase of its own without starting, so an Android Erase
   starts the device with `-wipe-data` ("reset the user data image"), which is why the button says it starts too.
 - **Started devices keep running** until Shut down, as one started from Xcode or Android Studio does: quitting the app
@@ -128,6 +138,10 @@ parts, owned by one device on one channel, closed by the 15-second viewer lease,
 level. A simulator view's host (`remote/viewsShell.ts`) checks that the device is listed and on when it opens, and its
 close stops only the pictures: the simulator keeps running. Take control and input go through the same held-control rules;
 an iPhone simulator refuses control (`unsupported`), which ends that view, so a phone offers no control there.
+
+A request that outlasts its deadline ends the phone's whole session, so the simulator requests wait as long as the Mac's
+own limits allow: `sim_list` and a simulator's `view_open` (which lists first) 90 seconds, `sim_power` five minutes (a
+cold boot may take three), both legs of each (within Work's session grace the first leg is the one that acts).
 
 Two requests are added to the shared table (`packages/remote-channel/src/levels.ts`):
 
@@ -156,7 +170,8 @@ The one promise holds: anything public, costly or irreversible asks first, throu
   `xcrun`, `adb` or `fastlane`, and asks for what it does not know); item 110 names them, so the card says what they do and
   no level or kept rule can ever let them go alone (`src/code/command/phone.ts`): `xcrun devicectl device install` and
   `device uninstall`, `xcrun altool --upload-app`, `--upload-package` and `--upload-asset-pack`, and `adb install`,
-  `install-multiple`, `install-multi-package` and `uninstall` go live (each read in its tool's own help on this Mac);
+  `install-multiple`, `install-multi-package` and `uninstall` go live (each read in its tool's own help on this Mac; an
+  uninstall's card says it removes an app, the rest that they install one or send it to a store);
   `xcrun altool --validate-app` and `xcrun notarytool submit`, which send the app to Apple without publishing it, are read
   as sending. `xcrun`'s own options before the tool's name (`--sdk`, `--toolchain`, `-v`, `-l`, `-n`, `-k`, `-r`) and
   adb's before its command (`-s`, `-t`, `-H`, `-P`, `-L`, `--one-device`, `-a`, `-d`, `-e`) are stepped over, as their

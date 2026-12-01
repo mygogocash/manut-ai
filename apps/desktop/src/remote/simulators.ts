@@ -32,7 +32,8 @@ export function machineSimulators(shell: SimulatorShell | null = simulatorShell(
         const word = refusal(error);
         return WORDS.has(word) ? word : "not_taken";
       }
-      return null;
+      // Asked again once it is done: a level narrowed meanwhile is said (and renews nothing), though what was done stands.
+      return may();
     },
   };
 }

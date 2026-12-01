@@ -210,6 +210,7 @@ function Screen({ shell, device }: { shell: SimulatorShell; device: Device }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
   const [note, setNote] = useState<Key | null>(null);
   const textId = useId();
   const taps = simTakesInput(device.id);
@@ -262,13 +263,18 @@ function Screen({ shell, device }: { shell: SimulatorShell; device: Device }) {
           className="sims-type"
           onSubmit={(e) => {
             e.preventDefault();
+            // One typing at a time: a second press while the first is on its way would type it twice.
+            if (sending) return;
             if (!typable(text)) { setNote("sims.ascii"); return; }
-            void send({ kind: "text", text }).then((ok) => { if (ok) setText(""); });
+            const sent = text;
+            setSending(true);
+            // What the person typed while it was on its way stays: only the words sent are cleared.
+            void send({ kind: "text", text: sent }).then((ok) => { if (ok) setText((now) => (now === sent ? "" : now)); }).finally(() => setSending(false));
           }}
         >
           <label htmlFor={textId}>{t("sims.text")}</label>
           <input id={textId} className="input" value={text} maxLength={4096} onChange={(e) => { setText(e.target.value); setNote(null); }} />
-          <button type="submit" className="btn" disabled={!text}>{t("sims.send")}</button>
+          <button type="submit" className="btn" disabled={!text || sending} aria-busy={sending || undefined}>{t("sims.send")}</button>
         </form>
       )}
       {note && <p className="sims-note" role="alert" data-tone="err">{t(note)}</p>}
