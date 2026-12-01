@@ -31,7 +31,7 @@ Run from this worktree with `CARGO_BUILD_JOBS=10` and `CARGO_TARGET_DIR="$HOME/L
 | `cargo test --locked` (whole, once) | 1,514 library tests passed (19 ignored), and every integration target passed (27, 25, 26, 35, 1, 1): 1,629 passed, 0 failed |
 | `rustfmt --check --edition 2021 --config skip_children=true` on the files 153e named, plus `page.rs` and `settings.rs` | clean |
 | `pnpm --config.verify-deps-before-run=false typecheck` | all workspace scripts pass |
-| `vitest run src/i18n src/settings src/app src/running src/sessions src/code/previewHost.test.ts` in `apps/desktop` | 171 files, 2,099 tests passed |
+| `vitest run src/i18n src/settings src/app src/running src/sessions src/code/previewHost.test.ts` in `apps/desktop`, then the whole desktop suite | 171 files, 2,099 tests passed; whole suite 612 files, 8,871 tests passed |
 | `playwright test e2e/term-daemon.spec.ts` (new, 14 tests) with `e2e/running`, `settings-column`, `settings-search`, `term-integrated`, `term-look`, `window-bootstrap`, `term-restore`, `resume`, `i18n-zh`, `terminals`, `term-exit` and `term-close-undo` | 125 passed, 16 skipped by their own conditions, 0 failed (the first run caught `settings-search.spec.ts`'s row count, which is why the helper's rows are not in the search index) |
 | `git diff --check` | clean |
 

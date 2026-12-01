@@ -836,6 +836,7 @@ mod tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_saved_file_is_private_replaced_whole_and_read_back_only_when_it_is_what_it_should_be() {
         use std::os::unix::fs::{symlink, PermissionsExt};
