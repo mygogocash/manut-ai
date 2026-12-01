@@ -567,6 +567,25 @@ describe("Answering a question", () => {
     expect(s.chats.done).toEqual([]);
   });
 
+  it("spends the challenge of an answer refused before its passkey is read, so the device's share stays free (108m)", async () => {
+    const s = await setup();
+    const asks = Array.from({ length: DECISION_DEVICE_LIMIT + 1 }, (_, n) => `q-${10 + n}`);
+    s.chats.update("buddy", (items) => [...items, ...asks.map((id, n) => ({ kind: "clarify" as const, id, ts: 10 + n, open: true, question: "When" }))]);
+    s.server.publish();
+    const close = (ask: string) => () => s.chats.update("buddy", (items) => items.map((i) => (i.kind === "clarify" && i.id === ask ? { ...i, open: false, answered: true } : i)));
+    const reword = (ask: string) => () => s.chats.update("buddy", (items) => items.map((i) => (i.kind === "clarify" && i.id === ask ? { ...i, question: "When, really" } : i)));
+    // As many answers as the device may hold challenges, each to a question closed or reworded while the person looked at
+    // Face ID: each is refused before its passkey is read, and spends its challenge all the same.
+    for (const [n, ask] of asks.slice(0, DECISION_DEVICE_LIMIT).entries()) {
+      const [change, why] = n % 2 === 0 ? [close(ask), "ask_closed"] : [reword(ask), "changed"];
+      expect(await s.answer(PHONE, { chat: "buddy", ask, revision: 1 }, { answer: "Friday" }, { before: change }), ask).toMatchObject({ reason: why });
+    }
+    expect(s.challenges.size).toBe(0);
+    // So the device's next ask is challenged, not refused as busy, and goes through.
+    expect(await s.answer(PHONE, { chat: "buddy", ask: asks.at(-1)!, revision: 1 }, { answer: "Friday" })).toMatchObject({ t: "done" });
+    expect(s.chats.done).toEqual([{ action: "answer", chat: "buddy", ask: asks.at(-1)!, by: PHONE, answer: "Friday" }]);
+  });
+
   it("stores the passkey's counter, and refuses one that did not move", async () => {
     const s = await setup();
     const phone = s.authenticators.get(PHONE)!;
@@ -803,6 +822,8 @@ describe("levels (item 108b)", () => {
     const answer = { challengeId: String(challenge.nonce), credentialId: toBase64Url(passkey.credentialId), clientDataJSON: toBase64Url(passkey.clientDataJSON), authenticatorData: toBase64Url(passkey.authenticatorData), signature: toBase64Url(passkey.signature) };
     expect(await s.send(PHONE, { t: "allow", chat: "buddy", ask: "req-1", revision: 1, option: "once", answer })).toMatchObject({ reason: "level" });
     expect(s.chats.done).toEqual([]);
+    // Refused before it was read, the answer still spent its challenge (108m): nothing of the phone's waits out its minute.
+    expect(s.challenges.size).toBe(0);
     // Given Answer again, it allows as before.
     s.levels.set(PHONE, DEFAULT_GRANT);
     expect(await s.allow(PHONE, { chat: "buddy", ask: "req-1", revision: 1 })).toMatchObject({ t: "done" });

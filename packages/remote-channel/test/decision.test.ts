@@ -167,6 +167,30 @@ describe("decision challenges", () => {
     expect((await vault.verify(answer, { deviceId: OTHER_DEVICE_ID, passkey: other.passkey, rp: RP, now: T0 + 1 })).ok).toBe(true);
   });
 
+  it("an answer refused before its check spends its own device's challenge, and frees its place in the share (item 108m)", async () => {
+    const vault = new DecisionChallenges();
+    const device = await newAuthenticator();
+    const held = [];
+    for (let i = 0; i < DECISION_DEVICE_LIMIT; i++) held.push(await vault.issue({ ...ALLOW, requestId: `req-${i}` }, T0));
+    const theirs = await vault.issue({ ...ALLOW, deviceId: OTHER_DEVICE_ID }, T0);
+    expect(await refusal(() => vault.issue({ ...ALLOW, requestId: "req-9" }, T0))).toBe("busy");
+    // Named by another device, or by no challenge that waits, nothing is spent.
+    expect(vault.spend(held[0]!.id, OTHER_DEVICE_ID)).toBe(false);
+    expect(vault.spend(theirs.id, DEVICE_ID)).toBe(false);
+    expect(vault.spend(toBase64Url(new Uint8Array(32).fill(4)), DEVICE_ID)).toBe(false);
+    expect(vault.size).toBe(DECISION_DEVICE_LIMIT + 1);
+    // By its own device, once: the place is free for the next ask, and the challenge answers nothing any more.
+    expect(vault.spend(held[0]!.id, DEVICE_ID)).toBe(true);
+    expect(vault.spend(held[0]!.id, DEVICE_ID)).toBe(false);
+    await vault.issue({ ...ALLOW, requestId: "req-9" }, T0 + 1);
+    const answer = { challengeId: held[0]!.id, requestId: "req-0", revision: ALLOW.revision, optionId: ALLOW.optionId, ...(await assertion(device, held[0]!.challenge)) };
+    expect(await vault.verify(answer, { deviceId: DEVICE_ID, passkey: device.passkey, rp: RP, now: T0 + 2 })).toEqual({ ok: false, refused: "unknown" });
+    // The other device's challenge still answers.
+    const other = await newAuthenticator(0xc5);
+    const theirAnswer = { challengeId: theirs.id, requestId: ALLOW.requestId, revision: ALLOW.revision, optionId: ALLOW.optionId, ...(await assertion(other, theirs.challenge)) };
+    expect((await vault.verify(theirAnswer, { deviceId: OTHER_DEVICE_ID, passkey: other.passkey, rp: RP, now: T0 + 2 })).ok).toBe(true);
+  });
+
   it("at most twenty-eight wait at once, the seven shares a Mac can pair; an expired one makes room", async () => {
     expect(DECISION_LIMIT).toBe(28);
     expect(DECISION_LIMIT % DECISION_DEVICE_LIMIT).toBe(0);

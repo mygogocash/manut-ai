@@ -185,6 +185,18 @@ export class DecisionChallenges {
     return dropped;
   }
 
+  /// Spends, unchecked, the challenge `challengeId` names when it waits for `deviceId`, and says
+  /// whether one did (item 108m). The Mac calls it for an answer it refuses before checking it (the
+  /// question closed or reworded while the person looked at Face ID, a list that changed), so that
+  /// answer spends its challenge as a checked one does and leaves nothing to wait out its minute in
+  /// the device's share. Another device's challenge is left as it is.
+  spend(challengeId: string, deviceId: string): boolean {
+    const entry = this.#entries.get(challengeId);
+    if (entry === undefined || entry.binding.deviceId !== deviceId) return false;
+    this.#entries.delete(challengeId);
+    return true;
+  }
+
   /// Checks one answer from the device whose session it arrived on. The challenge is spent before
   /// anything else is read and before anything awaits, so a second answer, even one sent at the
   /// same moment, finds nothing.
