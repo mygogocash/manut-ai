@@ -39,8 +39,10 @@ export class MachinePreview {
     if (!held) { this.#held = false; this.#changed(); }
     const result = await this.send("view_input", { action: { kind: "control", held } });
     if (this.#closed || turn !== this.#controlTurn) {
-      // A passkey can outlast the physical hold. Its successful reply renews Work's grace, so this compensating release
-      // can disarm the machine even if the earlier release met an expired grace period while the sheet was open.
+      // Taking control can wait behind a passkey sheet that outlasts the person's hold (they let go or pressed again, or the
+      // view ended, while it was open). A `done` means the machine armed the hold all the same, so a release goes after it to
+      // take it down. The release asks for no passkey (item 108l) and so goes through whatever state Work's 15 minutes are
+      // in; it does not renew them either.
       if (held && result?.t === "done") await this.send("view_input", { action: { kind: "control", held: false } });
       return false;
     }

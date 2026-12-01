@@ -882,11 +882,28 @@ per-click approval was added.
   it, and all of them died after one test was added for the one that survived (`prepare` recording the look that lets the
   first navigation through, which the opening's own later look had hidden): 14 for the address and its readers, 8 for the
   passkey rules and the client's reading of them, 5 for input without a hold, and 11 for the pixel gate, the walk, the
-  download hook and the manifest. The two Playwright specs that carry the preview ran headless and passed. The app was never
-  started and no window of it opened. Not checked here, for the lead and the owner: a real WKWebView on a preview listening
-  on `::1` beside another program on `127.0.0.1`, how a real dev server and page behave at `http://127.0.0.1:<port>/` or
-  `http://[::1]:<port>/` instead of `localhost` (a CORS allow-list, an OAuth redirect or a cookie that names `localhost`),
-  the navigation hook with real WebKit, and the real snapshot callback with the new pixel check.
+  download hook (since removed, see above) and the manifest. The two Playwright specs that carry the preview ran headless
+  and passed. The app was never started and no window of it opened. Not checked here, for the lead and the owner: a real
+  WKWebView on a preview listening on `::1` beside another program on `127.0.0.1`, how a real dev server and page behave at
+  `http://127.0.0.1:<port>/` or `http://[::1]:<port>/` instead of `localhost` (a CORS allow-list, an OAuth redirect or a
+  cookie that names `localhost`), the navigation hook with real WebKit, and the real snapshot callback with the new pixel
+  check.
+- **After the lead's review of this item (1 Dec).** Three more things. The download hook above is gone and the loading
+  refusal above is new, each with a test that fails without it; and the comment in `machine-client/src/preview.ts` on the
+  release that follows a Take control the person gave up (it still said that a release renews the 15 minutes) now says what
+  is true, that the release asks for no passkey and renews nothing. A comment cannot fail a test, so one was added that
+  holds what it says: a passkey sheet kept open while the person lets go, then the machine's `done`, then a release that
+  carries no passkey and opens no sheet. Tests: `preview_view.rs` stays at 40 (one test replaced: it reads the file for any
+  download hook and for the event that would answer one), `views.test.ts` 22 to 25 (a click and typing refused as loading
+  with the hold standing for the next input; no renewal of the 15 minutes; a view that ended meanwhile refused as not
+  taken), `preview.test.ts` of `machine-client` 15 to 17 (the client keeping its hold on loading; the release after a
+  gave-up Take control), and one more reason in the table of the Mac's refusals in `macRemote.test.ts`. Nine mutants, each
+  run alone against the tests that name it, all died: a download hook put back; in `views.ts` a loading rejection thrown as
+  before, loading said for a view that had ended, and loading dropping the machine's hold; in `serve.ts` loading renewing
+  the 15 minutes and loading answered as `not_taken`; in `preview.ts` the client dropping its hold on loading; in
+  `remote.ts` `noteFor` not knowing the word, and a release asking for a passkey like any act. Not checked here: that a real
+  WebKit answers a download action with no hook as wry's source says (read, not run), and a click on a real page while it
+  loads.
 
 ### 8. The machines page
 
