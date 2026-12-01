@@ -203,7 +203,7 @@ once, with a Copy button, held only in the page's state, and its request asks th
 no password: it says in one line that adding a sign-in and giving one a new password are the owner's, from their own app
 ("Vault sign-ins and outposts", below).
 
-The console's **Routines** page, last in its side menu, adds no route. Until an owner's account is linked a pilot shop's routines
+The console's **Routines** page, next to last in its side menu (Switches follows it), adds no route. Until an owner's account is linked a pilot shop's routines
 are the operator's, since its tenant is never a session ("Routines", below), and this is where they are read. For the shop
 chosen on the page it reads `GET /v1/admin/routines` once, since the team and the routines come in one answer, so a failure to
 read them is said once, where the routines would be, with its own Try again. It shows the team (on, or paused since when, and
@@ -236,6 +236,13 @@ is to blame for is said above the form and leaves the question open: `full` says
 `routines_unavailable`, or no answer at all, says the routine may or may not have been made (look at the list before making it
 again), and `clock_unavailable` says nothing was made. A routine that was made joins the list as the API answered it, in its own
 words, until the list is read again, which says what the API now keeps.
+
+The console's **Switches** page, last in its side menu (1 Dec 2026), adds no route: it is the control for `GET` and `PUT
+/v1/admin/flags`, which `docs/turning-on.md` names for every switch. It lists each switch as `GET` answers it, on or off, with its
+name in words, the API's name for it and one line on what turning it on lets happen. Turning one on or off asks first, in its row,
+saying what will happen (on: at once, for every shop on this API; off: what it allows stops at once, and nothing done is undone),
+and sends `PUT` naming that switch alone. One change runs at a time, and the switches are read again after every change, whether
+it went through or not, since `PUT` answers only the operator's own record and not what each switch now reads.
 
 The console's **Shops** page, first in its side menu, adds no route. It lists every pilot shop from routes in this table and
 reads them all at once, one request each: `GET /v1/admin/pilot/shops` for the rows, `GET /v1/admin/pilot/gate` for each
