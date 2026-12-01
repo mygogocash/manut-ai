@@ -1,0 +1,466 @@
+[
+  {
+    "action": "arm",
+    "mode": "focus",
+    "armed": true,
+    "snapshot": {
+      "sawMarker": false,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "ready",
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "arm",
+    "mode": "kitty",
+    "armed": true,
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": true,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "arm",
+    "mode": "mouse",
+    "armed": true,
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": true,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": true,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "ready",
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": true
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": true
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "arm",
+    "mode": "mouse",
+    "armed": true,
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": true
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": true,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "collect",
+    "disarm": "\u001b[<255u\u001b[=0;1u",
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": true,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "collect",
+    "disarm": "",
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": true,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "ready",
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": true
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "collect",
+    "disarm": "\u001b[?1003l",
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "arm",
+    "mode": "focus",
+    "armed": false,
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "arm",
+    "mode": "focus",
+    "armed": true,
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": false,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "ready",
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": true
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "action": "collect",
+    "disarm": "\u001b[?1004l",
+    "snapshot": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": false
+          }
+        ]
+      ]
+    }
+  }
+]

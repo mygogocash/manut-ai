@@ -501,6 +501,53 @@ outside this module, as recorded there.
 - **Two apps at once.** A restart through `open -n` can overlap the old and the new app. A session has at most one attached
   connection, and the last `attach` wins; the other is told it was taken.
 
+### What 153c built
+
+`term_daemon/modes.rs` and `scanner.rs` port Paradev's `TerminalModes`, its types and `ControlSequenceScanner` at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` (MIT, Copyright (c) 2025-2026 Superset Inc., credited in `CREDITS.md`, with
+the full notice in the desktop's third-party notices). All seven upstream tests retain their names in Rust snake_case.
+There is no separate scanner test in the supplied source. A new scanner table checks every possible two-chunk split,
+both continuously and through a serialized checkpoint, including UTF-8 continuations, C1 controls, string terminators
+and cancellation. Separate tests reject overlong controls. No upstream script or package was run.
+
+The v1 mode payload is strict camelCase JSON inside 153b's independently versioned `ModesSnapshot.bytes` (8 KiB cap).
+It carries the ten DEC modes, insert, mouse protocol/encoding, alternate-screen selection, Kitty flags and both bounded
+stacks, the unfinished parser/UTF-8 state and the optional reclaimer. `modes-v1.json` pins the complete shape and preamble;
+`reclaimer-trace.json` pins the same `kitty`, `mouse`, `focus`, `sawMarker`, `armed`, `shellOwned` and `pending` semantics
+as `leaked-input-modes.ts`, through checkpoints on both sides. Missing reclaimer state restores its upstream default.
+Manut AI additionally tracks DECSCUSR's cursor shape and blink, which `park.ts` also restores. `note_shell_ready` is the
+explicit program boundary for later integration; no shell hook is installed. The upstream OSC marker remains understood
+for compatibility, without producing an approval or any terminal input.
+
+`TerminalRing` wraps 153b's raw `Ring`: every byte reaches the mode scanner, including bytes that are immediately
+evicted. After overflow, only bytes starting immediately after a ground-state LF are exposed. Newlines in OSC, DCS or
+CSI cannot become cut points; a line longer than the capacity yields no replay until its next safe line ending. The
+unfinished last line is retained when its start fits, and a trailing unfinished control is carried verbatim. `dropped`
+counts the whole excluded prefix, including the extra line cut. Retained bytes and line-boundary bookkeeping are bounded;
+`replay()` prepends SGR reset, which is not counted as program output. Raw `Ring` still serves byte-oriented stderr and
+`LaneHistory` still preserves its protocol prefix. Terminal callers must choose `TerminalRing` in 153e.
+
+`sessions/term/daemon-attach.ts` is an uncalled page helper for 153f. It accepts decoded modes and ordered replay chunks,
+and a fresh xterm already at the recorded size with `attachReclaim` installed. It writes the preamble before replay,
+waits for each xterm write callback, then restores both Kitty stacks through `park.ts` and the reclaimer through
+`engine-reclaim.ts`. No escape is appended after replay, so live bytes can finish a partial control or UTF-8 character.
+The helper reads the current layout size, resizes xterm, then calls the existing backend resize with one fewer column
+and the real size; a one-column terminal uses two temporarily. The real-size call runs even if the nudge rejects.
+Live output must wait for the helper's promise. Xterm's `disableStdin` stays on during attach, suppressing automatic
+device/Kitty replies and focus reports as well as keyboard input, and its previous value is restored in `finally`.
+An unopened-xterm regression proved the query replay emitted replies before this guard; live queries answer again after
+attach. A replay performs no input write.
+
+The preamble preserves Paradev's exceptions: disabled DECOM is omitted because it homes the cursor; enabled synchronized
+output is omitted because it would suspend replay rendering. Alternate-screen entry and cursor shape are added for a
+fresh xterm whose ring lost those setters; the shape escapes reuse `park.ts`'s extras on the page. Raw replay is still an
+approximation, without an emulator, saved screen/cursor, scroll-region or charset snapshots. Full-screen repaint after
+the size nudge remains a real-app check for 153f. Nothing here opens a socket, starts a process, reads a keychain, adds a
+page command or turns on the daemon switch.
+
+The two restored mutation checks are **M1 forget split parser state** and **M2 expose the raw ring cut**. Exact commands,
+results and outside-module Rust failures are recorded in `decisions/153c-screens-modes.md`.
+
 ## Safety rules
 
 Each is pinned by a test that fails when the rule is broken, and each test is checked by removing the guard it names (the

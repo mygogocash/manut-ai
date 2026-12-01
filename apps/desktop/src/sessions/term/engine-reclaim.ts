@@ -16,7 +16,7 @@
 // takes over the terminal then draws on the screen it had before, with its scrollback; the last frame of the dead
 // program goes, as it would after a clean exit. Paradev does not leave the alternate screen.
 import type { IDisposable, Terminal } from "@xterm/xterm";
-import { createLeakedInputModeReclaimer, KITTY_KEYBOARD_DISARM_SEQUENCE, type LeakableInputMode, type LeakedInputModeReclaimer } from "./leaked-input-modes";
+import { createLeakedInputModeReclaimer, KITTY_KEYBOARD_DISARM_SEQUENCE, type LeakableInputMode, type LeakedInputModeReclaimer, type LeakedInputModeReclaimerSnapshot } from "./leaked-input-modes";
 
 interface Shared {
   reclaimer: LeakedInputModeReclaimer;
@@ -41,6 +41,11 @@ function sharedFor(el: object): Shared {
     shared.set(el, s);
   }
   return s;
+}
+
+/** Restore after replay has been parsed, so its old mode escapes cannot re-arm a pending reclaim. */
+export function restoreReclaim(el: HTMLElement, snapshot?: LeakedInputModeReclaimerSnapshot): void {
+  sharedFor(el).reclaimer = createLeakedInputModeReclaimer(snapshot);
 }
 
 /** The DEC private modes that count: mouse reporting at any level (9, 1000, 1002, 1003) and focus reporting (1004). */

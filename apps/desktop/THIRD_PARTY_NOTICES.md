@@ -288,6 +288,11 @@ below.
 
 ### Paradev (paradevai/paradev)
 
+Item 153c ports `packages/pty-daemon/src/TerminalModes/{TerminalModes,types,TerminalModes.test}.ts` and
+`TerminalModes/utils/ControlSequenceScanner/ControlSequenceScanner.ts` at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` into `src-tauri/src/term_daemon/{modes.rs,modes/tests.rs,scanner.rs}`.
+The notice below covers these ports too. See `CREDITS.md`.
+
 Item 167c lifts `commandPalette/core/rankCommands.ts` and its tests at `b0b0cdc6bd7eadf205a3fe8c45801affefbd89c5`
 into `src/palette/rankCommands.ts` and `rankCommands.test.ts`, adapting translated titles and Vitest. See `CREDITS.md`.
 

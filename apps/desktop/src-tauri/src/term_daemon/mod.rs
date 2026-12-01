@@ -1,11 +1,13 @@
-//! Item 153b's pure wire format and retained state. This module performs no I/O.
+//! Pure wire format, retained state and terminal modes. This module performs no I/O.
 #![forbid(unsafe_code)]
 
 pub mod frame;
 pub mod messages;
+pub mod modes;
 pub mod proof;
 pub mod records;
 pub mod ring;
+pub mod scanner;
 
 #[cfg(test)]
 mod tests;

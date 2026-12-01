@@ -2,11 +2,82 @@ use std::collections::VecDeque;
 
 use super::{records::LANE_HISTORY, Error};
 
-/// A raw-byte tail. 153c cuts terminal replay at a line and adds the attribute reset and modes.
+/// A raw-byte tail for stderr and other byte streams. Terminal output uses `TerminalRing`.
 pub struct Ring {
     bytes: VecDeque<u8>,
     capacity: usize,
     dropped: u64,
+}
+
+/// Terminal output keeps its modes even when their escapes leave the bounded byte ring.
+pub struct TerminalRing {
+    ring: Ring,
+    modes: super::modes::TerminalModes,
+    line_starts: VecDeque<u64>,
+}
+
+impl TerminalRing {
+    pub fn new(capacity: usize) -> Result<Self, Error> {
+        if capacity > super::records::TERMINAL_HISTORY {
+            return Err(Error::TooLarge);
+        }
+        Ok(Self {
+            ring: Ring::new(capacity)?,
+            modes: super::modes::TerminalModes::default(),
+            line_starts: VecDeque::new(),
+        })
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) {
+        let before = self.ring.dropped().saturating_add(self.ring.len() as u64);
+        self.ring.push(bytes);
+        let floor = self.ring.dropped();
+        while self.line_starts.front().is_some_and(|start| *start < floor) {
+            self.line_starts.pop_front();
+        }
+        for (i, byte) in bytes.iter().enumerate() {
+            let line_end = *byte == b'\n' && self.modes.is_ground();
+            self.modes.feed(std::slice::from_ref(byte));
+            let next = before.saturating_add(i as u64).saturating_add(1);
+            if line_end && next >= floor {
+                self.line_starts.push_back(next);
+            }
+        }
+    }
+
+    fn start(&self) -> u64 {
+        if self.ring.dropped() == 0 {
+            return 0;
+        }
+        self.line_starts
+            .front()
+            .copied()
+            .unwrap_or_else(|| self.ring.dropped().saturating_add(self.ring.len() as u64))
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        let skip = (self.start() - self.ring.dropped()) as usize;
+        self.ring.bytes.iter().skip(skip).copied().collect()
+    }
+
+    /// An SGR reset prevents an attribute whose setter was evicted from colouring the whole replay.
+    pub fn replay(&self) -> Vec<u8> {
+        let mut bytes = b"\x1b[0m".to_vec();
+        bytes.extend(self.bytes());
+        bytes
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.start()
+    }
+    pub fn mode_snapshot(&self) -> super::modes::TerminalModesSnapshot {
+        self.modes.snapshot()
+    }
+
+    /// The existing agent-program boundary owns reclaim epochs; a raw shell's startup modes remain its own.
+    pub fn note_shell_ready(&mut self) {
+        self.modes.note_shell_ready();
+    }
 }
 
 impl Ring {
@@ -92,6 +163,70 @@ impl LaneHistory {
 mod tests {
     use super::super::records::{STDERR_HISTORY, TERMINAL_HISTORY, TOMBSTONE_HISTORY};
     use super::*;
+
+    #[test]
+    fn terminal_ring_cuts_at_a_line_and_counts_the_entire_discarded_prefix() {
+        let mut ring = TerminalRing::new(10).unwrap();
+        ring.push(b"old line\nabc\nlast");
+        assert_eq!(ring.bytes(), b"abc\nlast");
+        assert_eq!(ring.dropped(), 9);
+        ring.push(b" more than a ring");
+        assert!(ring.bytes().is_empty());
+        ring.push(b"\nnew");
+        assert_eq!(ring.bytes(), b"new");
+        assert_eq!(ring.dropped(), 35);
+    }
+
+    #[test]
+    fn terminal_ring_never_cuts_inside_controls_or_utf8_for_any_chunk_boundary() {
+        let cases: &[&[u8]] = &[
+            b"old\n\x1b]title\npretend\x07\r\nnew",
+            b"old\n\x1bPstring\npretend\x1b\\\r\nnew",
+            b"old\n\x1b^string\npretend\x1b\\\r\nnew",
+            b"old\n\x1b[123\n456m\r\nnew",
+            "old\n\x1b]title😀\npretend\x07\r\nnew".as_bytes(),
+        ];
+        for input in cases {
+            for chunk in 1..=input.len() {
+                let mut ring = TerminalRing::new(12).unwrap();
+                for bytes in input.chunks(chunk) {
+                    ring.push(bytes);
+                }
+                assert_eq!(ring.bytes(), b"new", "chunk {chunk}: {input:?}");
+                assert_eq!(ring.dropped(), (input.len() - 3) as u64);
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_ring_feeds_every_byte_even_when_nothing_is_retained() {
+        for cap in [0, 8] {
+            let mut ring = TerminalRing::new(cap).unwrap();
+            ring.push(b"\x1b[?200");
+            ring.push(b"4h\n");
+            ring.push(&vec![b'x'; 100]);
+            assert!(ring.mode_snapshot().is_enabled(2004));
+            assert!(ring.bytes().is_empty());
+            assert_eq!(ring.dropped(), 109);
+        }
+    }
+
+    #[test]
+    fn terminal_ring_keeps_uncut_prefix_partial_tail_and_exact_boundaries() {
+        let mut ring = TerminalRing::new(5).unwrap();
+        ring.push(b"a\nb\n");
+        assert_eq!(ring.replay(), b"\x1b[0ma\nb\n");
+        ring.push(b"c\nd");
+        assert_eq!(ring.bytes(), b"b\nc\nd");
+        assert_eq!(ring.dropped(), 2);
+        ring.push(b"\x1b[");
+        assert_eq!(ring.bytes(), b"c\nd\x1b[");
+        assert_eq!(
+            ring.mode_snapshot().parser.state,
+            super::super::scanner::State::Csi
+        );
+        assert!(TerminalRing::new(TERMINAL_HISTORY + 1).is_err());
+    }
 
     #[test]
     fn ring_keeps_newest_bytes_and_counts_every_discard() {
