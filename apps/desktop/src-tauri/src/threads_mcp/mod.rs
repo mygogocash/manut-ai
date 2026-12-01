@@ -101,25 +101,45 @@ pub enum PageEvent {
 /// the page is not ready and a call is answered so, and a channel that cannot be sent on (its page is gone) is no page either.
 #[derive(Default)]
 pub struct TauriPage {
-    channel: Mutex<Option<Channel<PageEvent>>>,
+    held: Mutex<Held>,
+}
+
+/// The page's channel, and how many it has been given (item 163n): a call is known by the number of the channel it went on, which is
+/// read under the same lock as the send, so a channel that is replaced or let go is never confused with the one after it.
+#[derive(Default)]
+struct Held {
+    channel: Option<Channel<PageEvent>>,
+    given: u64,
 }
 
 impl TauriPage {
-    /// The page listens on `channel` from now on, in place of any it gave before (a reloaded page gives a new one).
-    fn listen(&self, channel: Channel<PageEvent>) {
-        if let Ok(mut held) = self.channel.lock() {
-            *held = Some(channel);
-        }
+    /// The page listens on `channel` from now on, in place of any it gave before (a reloaded page gives a new one). The number of the
+    /// channel it replaced, if any: what was handed on that one is the door's to answer (`Door::page_left`).
+    fn listen(&self, channel: Channel<PageEvent>) -> Option<u64> {
+        let Ok(mut held) = self.held.lock() else { return None };
+        let replaced = held.channel.is_some().then_some(held.given);
+        held.given += 1;
+        held.channel = Some(channel);
+        replaced
     }
 
-    fn send(&self, event: PageEvent) -> bool {
-        let Ok(held) = self.channel.lock() else { return false };
-        held.as_ref().is_some_and(|channel| channel.send(event).is_ok())
+    /// Main's page started again (item 163n): the channel it gave went with it, though the window still holds a page, and until the new
+    /// page listens no call is handed on. The number of the channel let go, if there was one.
+    fn let_go(&self) -> Option<u64> {
+        let Ok(mut held) = self.held.lock() else { return None };
+        held.channel.take().map(|_| held.given)
+    }
+
+    /// The number of the channel `event` went on, or None when there is no channel or it could not be sent.
+    fn send(&self, event: PageEvent) -> Option<u64> {
+        let Ok(held) = self.held.lock() else { return None };
+        let channel = held.channel.as_ref()?;
+        channel.send(event).ok().map(|_| held.given)
     }
 }
 
 impl door::Page for TauriPage {
-    fn call(&self, call: &door::Call) -> bool {
+    fn call(&self, call: &door::Call) -> Option<u64> {
         self.send(PageEvent::Call(call.clone()))
     }
     fn gone(&self, id: &str) {
@@ -193,17 +213,31 @@ pub fn threads_mcp_set(on: bool) -> Result<Shown, String> {
 /// gives a registered secondary the bridge and no other), so the channel is always main's page's.
 #[tauri::command]
 pub fn threads_mcp_listen(on_event: Channel<PageEvent>) -> bool {
-    listen_on(STARTED.get().map(|s| &s.page), on_event)
+    listen_on(STARTED.get(), on_event)
 }
 
-/// The page's side given the channel, or false when the door has not started and there is no page to give it to.
-fn listen_on(page: Option<&Arc<TauriPage>>, on_event: Channel<PageEvent>) -> bool {
-    match page {
-        Some(page) => {
-            page.listen(on_event);
-            true
-        }
-        None => false,
+/// The page's side given the channel, or false when the door has not started and there is no page to give it to. A channel it replaces
+/// belonged to a page that is gone (item 163n): what was handed on it is answered as not shown.
+fn listen_on(started: Option<&Started>, on_event: Channel<PageEvent>) -> bool {
+    let Some(s) = started else { return false };
+    if let Some(replaced) = s.page.listen(on_event) {
+        s.door.page_left(replaced);
+    }
+    true
+}
+
+/// Main's page started again (item 163n: `windows_bootstrap`, which each page of main asks first, once). The channel the page before it
+/// gave is let go, so no call is handed into the new page, which never made it, and every call handed on it is answered as not shown at
+/// once instead of after the program's ten minutes. Nothing when the door has not started.
+pub fn page_restarted() {
+    if let Some(s) = STARTED.get() {
+        let_go(s);
+    }
+}
+
+fn let_go(s: &Started) {
+    if let Some(gone) = s.page.let_go() {
+        s.door.page_left(gone);
     }
 }
 
@@ -299,11 +333,11 @@ mod tests {
     #[test]
     fn a_call_reaches_the_page_on_the_channel_it_gave_and_nowhere_else() {
         let page = TauriPage::default();
-        assert!(!page.call(&a_call("tm-1")), "no page is listening");
+        assert_eq!(page.call(&a_call("tm-1")), None, "no page is listening");
         page.gone("tm-1");
         let (channel, heard, _) = page_end();
-        page.listen(channel);
-        assert!(page.call(&a_call("tm-2")));
+        assert_eq!(page.listen(channel), None, "it replaced no channel");
+        assert_eq!(page.call(&a_call("tm-2")), Some(1), "the page's first channel");
         page.gone("tm-2");
         let heard = heard.lock().unwrap();
         assert_eq!(heard.len(), 2, "what was sent before the page listened is not replayed");
@@ -323,14 +357,56 @@ mod tests {
         let page = TauriPage::default();
         let (first, first_heard, _) = page_end();
         let (second, second_heard, second_gone) = page_end();
-        page.listen(first);
-        page.listen(second);
-        assert!(page.call(&a_call("tm-1")));
+        assert_eq!(page.listen(first), None);
+        // the channel replaced is named, so what was handed on it can be answered (item 163n)
+        assert_eq!(page.listen(second), Some(1));
+        assert_eq!(page.call(&a_call("tm-1")), Some(2));
         assert_eq!((first_heard.lock().unwrap().len(), second_heard.lock().unwrap().len()), (0, 1));
         second_gone.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(!page.call(&a_call("tm-2")));
+        assert_eq!(page.call(&a_call("tm-2")), None);
         page.gone("tm-2");
         assert_eq!(second_heard.lock().unwrap().len(), 1);
+    }
+
+    /// Main's page started again (item 163n): the channel it gave is let go, so nothing more is handed into the page the window now
+    /// holds, which never made it; the channel is named once; and the new page's channel counts on from it, so a call is never taken
+    /// for one handed on a channel that is gone.
+    #[test]
+    fn a_page_that_starts_again_lets_go_of_the_channel_the_one_before_it_gave() {
+        let page = TauriPage::default();
+        assert_eq!(page.let_go(), None, "no page had listened");
+        let (first, first_heard, _) = page_end();
+        page.listen(first);
+        assert_eq!(page.call(&a_call("tm-1")), Some(1));
+        assert_eq!(page.let_go(), Some(1));
+        assert_eq!(page.let_go(), None, "let go once");
+        assert_eq!(page.call(&a_call("tm-2")), None, "no page listens until the new one does");
+        page.gone("tm-2");
+        assert_eq!(first_heard.lock().unwrap().len(), 1);
+        let (second, second_heard, _) = page_end();
+        assert_eq!(page.listen(second), None, "nothing was left to replace");
+        assert_eq!(page.call(&a_call("tm-3")), Some(2));
+        assert_eq!(second_heard.lock().unwrap().len(), 1);
+    }
+
+    /// No program answers to this: the command's tests never reach a call.
+    struct NoPeers;
+    impl crate::computer::hub::Peers for NoPeers {
+        fn program(&self, _caller: &crate::computer::hub::Caller) -> Option<PathBuf> {
+            None
+        }
+        fn own_program(&self) -> Option<PathBuf> {
+            None
+        }
+        fn parent(&self, _pid: i32) -> Option<i32> {
+            None
+        }
+    }
+
+    fn started(name: &str) -> Started {
+        let page = Arc::new(TauriPage::default());
+        let door = door::Door::new(&home(name).join("threads"), Arc::new(NoPeers), page.clone(), Box::new(|| true), 1, door::WAIT).unwrap();
+        Started { door: Arc::new(door), page }
     }
 
     /// The command that gives the page's channel stores it for the page that asked, and says no when the door has not started.
@@ -338,12 +414,16 @@ mod tests {
     fn the_command_keeps_the_channel_it_is_given_for_the_page_that_asked() {
         let (channel, heard, _) = page_end();
         assert!(!listen_on(None, channel), "no door, no page to give it to");
-        let page = Arc::new(TauriPage::default());
+        let s = started("command");
         let (channel, heard_by_page, _) = page_end();
-        assert!(listen_on(Some(&page), channel));
-        assert!(page.call(&a_call("tm-1")));
+        assert!(listen_on(Some(&s), channel));
+        assert_eq!(s.page.call(&a_call("tm-1")), Some(1));
         assert_eq!(heard_by_page.lock().unwrap().len(), 1);
         assert_eq!(heard.lock().unwrap().len(), 0, "a channel that was refused hears nothing");
+        // a later listen replaces it, and the channel let go on a start again is the newest one
+        let (channel, _, _) = page_end();
+        assert!(listen_on(Some(&s), channel));
+        assert_eq!(s.page.let_go(), Some(2));
     }
 
     /// The page's side holds no handle on the app, so it has no way to emit an event: nothing that listens for an event name, in any window,
