@@ -8,9 +8,11 @@
 // leaves the lane exactly where it was. Returning runs the other way: no further request is taken, what main already runs ends, the
 // window loses its right to anything and closes, and only then do the buttons and the box belong to main again. A return asked for twice
 // is one return. Nothing calls `openLaneInWindow` yet: no button, menu or key opens the window until item 163n.
+import { inTauri } from "../lib/tauri";
 import { shellBridge, type Registration, type WindowBridge } from "./bridge";
 import { shellDisplay, type DisplayShell } from "./displayShell";
 import { displayState, type DisplayStore, type Note } from "./displayState";
+import { setForwarder } from "./holder";
 import type { LaneAccess } from "./laneOwner";
 import { bindOwnerLane, ownerLaneAccess } from "./owner";
 import { sameTarget, type LaneTarget } from "./protocol";
@@ -51,12 +53,21 @@ interface DisplayDeps {
   now?(): number;
 }
 
+/** What a return does besides moving the lane. `focusMain` is for a return the person asked for (the button, the menu, the palette, the
+ *  window's own Return or ⌘W): main comes forward when the lane is back, so the person is where it is. A return nobody asked for (the
+ *  window closed, the shop changed, the lane went) leaves the keyboard where it is. */
+interface ReturnOptions {
+  readonly focusMain?: boolean;
+}
+
 export interface Display {
-  /** Moves lane `laneId` into the window. Refused with the lane untouched when the window cannot be made or does not come up. */
+  /** Moves lane `laneId` into the window. Refused with the lane untouched when the window cannot be made or does not come up. Asking for
+   *  the lane that is already there brings its window forward instead (docs/second-window.md: "Asking for the target already there
+   *  focuses it"), and moves and sends nothing. */
   open(laneId: string): Promise<OpenResult>;
   /** Gives the lane back to main, whichever way it was asked for: the button, the palette, the window's own Return, or a window that
    *  closed. Safe to ask twice and with nothing in the window; resolves when the lane is main's again. */
-  giveBack(note?: Note | null): Promise<void>;
+  giveBack(note?: Note | null, options?: ReturnOptions): Promise<void>;
   /** Stops saying why the lane came back. */
   dismissNote(): void;
 }
@@ -86,7 +97,7 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
   /** The lane is main's, and `why` is what the person is told when they did not ask for it. */
   function settle(why: Note | null, laneId: string | null) {
     clearNote();
-    store.set({ phase: "main", away: false, laneId: why ? laneId : null, note: why });
+    store.set({ phase: "main", away: false, laneId: why ? laneId : null, note: why, focused: false });
     if (!why) return;
     noteTimer = setTimeout(() => {
       noteTimer = undefined;
@@ -109,6 +120,8 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       try {
         const shown = await deps.shell.read();
         if (stopped) return;
+        // whether the person is in the window now: what main's notifications and sounds for the lane read (holder.ts `secondaryWatching`)
+        store.set({ focused: !!shown && shown.lifecycle === "ready" && shown.focused === true });
         if (!shown || shown.lifecycle !== "ready" || shown.displayGeneration !== made.displayGeneration || !sameTarget(shown.target, target)) void giveBack("closed");
         else if (deps.access.scope() !== scope) void giveBack("scope");
         else if (!deps.access.read(target)) void giveBack(null);
@@ -161,7 +174,7 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     }
     try {
       // Takes the lane's ask buttons from main and publishes the first snapshot, in that order (laneOwner.ts).
-      binding = await deps.bind(made, { requestReturn: () => void giveBack(null) });
+      binding = await deps.bind(made, { requestReturn: () => void giveBack(null, { focusMain: true }) });
     } catch {
       // the window exists and nothing holds the lane for it: it is closed again, and the lane never left
       binding = null;
@@ -175,8 +188,22 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     return { ok: true };
   }
 
+  /** The lane asked for is the one in the window, or on its way: its window comes forward. The shell says whether it held that window,
+   *  and the lane is busy where it is otherwise (a window that is gone is taken back by `watch`). */
+  async function again(laneId: string): Promise<OpenResult> {
+    let brought = false;
+    try {
+      brought = await deps.shell.focus({ kind: "lane", laneId });
+    } catch {
+      /* the shell did not answer: the lane is busy where it is */
+    }
+    return brought ? { ok: true } : { ok: false, reason: "busy" };
+  }
+
   function open(laneId: string): Promise<OpenResult> {
-    if (store.get().phase !== "main" || opening) return Promise.resolve({ ok: false, reason: "busy" });
+    const shown = store.get();
+    if ((shown.phase === "secondary" || shown.phase === "opening") && shown.laneId === laneId) return again(laneId);
+    if (shown.phase !== "main" || opening) return Promise.resolve({ ok: false, reason: "busy" });
     const run: Promise<OpenResult> = begin(laneId).finally(() => {
       if (opening === run) opening = null;
     });
@@ -197,7 +224,7 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     }
   }
 
-  function giveBack(note: Note | null = null): Promise<void> {
+  function giveBack(note: Note | null = null, options: ReturnOptions = {}): Promise<void> {
     if (returning) return returning;
     if (store.get().phase === "main" && !opening) return Promise.resolve();
     const run: Promise<void> = (async () => {
@@ -216,6 +243,14 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       held?.stop();
       binding = null;
       settle(note, laneId);
+      // 4. the person asked for the lane back: main comes forward, with the lane and its box main's again (item 163l)
+      if (options.focusMain) {
+        try {
+          await deps.shell.focusMain();
+        } catch {
+          /* the lane is back whether or not main could be brought forward */
+        }
+      }
     })().finally(() => {
       if (returning === run) returning = null;
     });
@@ -260,8 +295,19 @@ export function getDisplay(): Display {
 /** Moves a lane into the window. Nothing in the app calls it: the button, the menu entry and the key come with 163n's gate. */
 // @public Item 163g builds this entry on purpose; item 163n's button, menu entry and key call it.
 export const openLaneInWindow = (laneId: string): Promise<OpenResult> => getDisplay().open(laneId);
-/** The More menu's, the palette's and the placeholder's Return: the lane is main's again. */
-export const returnLaneToMain = (): Promise<void> => getDisplay().giveBack(null);
+/** The More menu's, the palette's and the placeholder's Return: the lane is main's again, and main comes forward. */
+export const returnLaneToMain = (): Promise<void> => getDisplay().giveBack(null, { focusMain: true });
+
+// What the places that take the person to a lane or a terminal use to bring the right window forward (holder.ts): the shell's own two
+// focus commands, through the stand-in a browser spec put in the page when there is one, and a page with no shell brings nothing.
+// Installed when this module loads, which is before any window can exist, since this module is what makes one.
+const reach = (): DisplayShell | null => standIn()?.shell ?? (inTauri() ? shellDisplay : null);
+setForwarder({
+  forward: async (target) => (await reach()?.focus(target)) === true,
+  main: async () => void (await reach()?.focusMain()),
+  held: async () => (await reach()?.read())?.lifecycle === "ready",
+  giveBack: () => getDisplay().giveBack("closed"),
+});
 
 /** For a browser spec: when it has put a stand-in for the shell in the page, the display is reachable from the page to drive it. The
  *  stand-in is set before any module loads, so this reads it once, as this module is loaded. A page with none has no handle. */

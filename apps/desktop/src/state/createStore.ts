@@ -70,6 +70,8 @@ import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
 import { reduce, type Action } from "./reducer";
 import { createNavigation } from "./navigation";
+import { askDisplay } from "../windows/askDisplay";
+import { bringChatForward, bringLaneForward, laneAway } from "../windows/holder";
 
 // ---- store ----------------------------------------------------------------------------------
 
@@ -1370,13 +1372,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       saveList(ROSTER_KEY, next.roster);
     },
     async jumpToAsk(bot, id) {
+      // A lane shown in the second window has its ask card there: that window comes forward, and main is neither moved nor marked to focus
+      // an ask its chat does not show. When that window cannot come forward the lane is given back first and the card is shown in main
+      // (item 163l, windows/holder.ts). Checked before anything awaits, so a lane main shows is jumped to as it always was.
+      if (askDisplay(bot) === "elsewhere" && (await bringChatForward(bot))) return;
       dispatch({ type: "ui.focusAsk", bot, id });
       // a SESSIONS chat's ask opens that session; a bot's opens the bot's chat
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();
       else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
     },
-    openSession: (id) => dispatch({ type: "ui.session", id }),
+    openSession(id) {
+      // Opening a lane that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
+      // only when the window cannot come forward (item 163l, windows/holder.ts). Any other session opens as it always did.
+      if (id && laneAway(id)) {
+        void bringLaneForward(id).then((forward) => {
+          if (!forward) dispatch({ type: "ui.session", id });
+        });
+        return;
+      }
+      dispatch({ type: "ui.session", id });
+    },
     folderOpen: (bot, cwd) => bridge.request("folder.open", { bot, cwd }),
     folderResume: (bot, cwd, stored) => bridge.request("folder.resume", { bot, cwd, stored }),
     async folderClose(bot, session) {

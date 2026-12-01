@@ -42,6 +42,9 @@ async function opened(
   now = NOW,
   /** a chat whose asks another window holds, from before the first one arrives (windows/askDisplay.ts) */
   hold?: string,
+  /** the second window as the display leaves it for a lane: the lane is in it, its asks are held there, whether the person is in it, and
+   *  what the shell does when asked to bring it forward (item 163l, windows/holder.ts) */
+  window?: { lane: string; focused?: boolean; forward: (target: unknown) => Promise<boolean>; giveBack?: () => Promise<void>; main?: () => Promise<void> },
 ) {
   vi.resetModules();
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
@@ -51,6 +54,11 @@ async function opened(
   const kit = await import("../runtime/http/testkit");
   const { createStore, notifySessionEvent } = await import("../state/store");
   if (hold) (await import("../windows/askDisplay")).holdAsks(hold);
+  if (window) {
+    (await import("../windows/askDisplay")).holdAsks("buddy");
+    (await import("../windows/displayState")).displayState.set({ phase: "secondary", laneId: window.lane, away: true, focused: window.focused ?? false });
+    (await import("../windows/holder")).setForwarder({ forward: window.forward, giveBack: window.giveBack ?? (async () => {}), main: window.main ?? (async () => {}), held: async () => true });
+  }
   const { HttpHost } = await import("../runtime/http/host");
   const { HttpRuntime } = await import("../runtime/http");
   const { ApiSession } = await import("../runtime/http/session");
@@ -293,6 +301,80 @@ describe("Approve on a notification", () => {
     expect(api.to("POST", "/v1/approvals/req-reply/decision")).toHaveLength(1);
     expect(h.front).toEqual(["unminimize", "show", "focus"]);
     expect(store.getState().ui.focusAsk).toMatchObject({ bot: "buddy", id: "approval-req-reply@1" });
+  });
+});
+
+// item 163l: a lane in the second window is taken to by bringing that window forward, one click moves one window, and nothing that happens in
+// the background (an ask arriving) brings a window forward or says what the person is already looking at
+describe("a lane the second window holds", () => {
+  const forwards: unknown[] = [];
+  const gave: string[] = [];
+  const window = (over: Partial<NonNullable<Parameters<typeof opened>[5]>> = {}) => ({
+    lane: "lane-1",
+    forward: async (target: unknown) => (forwards.push(target), true),
+    giveBack: async () => void gave.push("giveBack"),
+    ...over,
+  });
+  beforeEach(() => {
+    forwards.length = 0;
+    gave.length = 0;
+  });
+
+  it("is brought forward by Look first and by a click, and main is neither raised nor moved", async () => {
+    const { store } = await opened({ approvals: [await ofKind("reply")], tasks: [] }, undefined, {}, NOW, undefined, window());
+    await shown(1);
+    // the notification offers no Approve (163e) and one Look first
+    expect(String(h.sent[0].actionTypeId)).not.toContain("approve");
+    await press("look_first", lastId());
+    expect(forwards).toEqual([{ kind: "lane", laneId: "lane-1" }]);
+    expect(h.front).toEqual([]);
+    expect(store.getState().ui.focusAsk).toBeNull();
+    expect(store.getState().ui.view).not.toBe("session");
+    await press("tap", lastId());
+    expect(forwards).toHaveLength(2);
+    expect(h.front).toEqual([]);
+  });
+
+  it("brings main forward on the card after giving the lane back when its window cannot come forward", async () => {
+    const { store } = await opened({ approvals: [await ofKind("reply")], tasks: [] }, undefined, {}, NOW, undefined, window({ forward: async () => false }));
+    await shown(1);
+    await press("look_first", lastId());
+    // the lane is main's again before its card is shown (the real giveBack also ends the hold, which this stand-in does not)
+    expect(gave).toContain("giveBack");
+    expect(h.front).toEqual(["unminimize", "show", "focus"]);
+    expect(store.getState().ui.focusAsk).toMatchObject({ bot: "buddy", id: "approval-req-reply@1" });
+  });
+
+  it("is looked at, so nothing is said, while the person is in the window, and said once when they are not", async () => {
+    // in the window: the ask is on the card in front of them
+    await opened({ approvals: [await ofKind("reply")], tasks: [] }, undefined, {}, NOW, undefined, window({ focused: true }));
+    await settled();
+    expect(h.sent).toEqual([]);
+    h.sent.length = 0;
+    // not in it: one notification for the ask, one Look first, and still nothing brought forward by the ask arriving
+    await opened({ approvals: [await ofKind("reply")], tasks: [] }, undefined, {}, NOW, undefined, window({ focused: false }));
+    await shown(1);
+    await settled();
+    expect(h.sent).toHaveLength(1);
+    expect(forwards).toEqual([]);
+    expect(h.front).toEqual([]);
+  });
+
+  it("is reached by an ask arriving through no focus command at all, however many arrive", async () => {
+    let mainCalls = 0;
+    await opened({ approvals: [await ofKind("reply"), await ofKind("message"), await ofKind("money")], tasks: [] }, undefined, {}, NOW, undefined, window({ main: async () => void (mainCalls += 1) }));
+    await shown(3);
+    expect(forwards).toEqual([]);
+    expect(mainCalls).toBe(0);
+    expect(h.front).toEqual([]);
+  }, 30_000);
+
+  it("still raises main, as before, for a lane that is in main", async () => {
+    const { store } = await opened({ approvals: [await ofKind("money")], tasks: [] });
+    await shown(1);
+    await press("look_first", lastId());
+    expect(h.front).toEqual(["unminimize", "show", "focus"]);
+    expect(store.getState().ui.focusAsk).toMatchObject({ bot: "buddy", id: "approval-req-money@1" });
   });
 });
 

@@ -78,7 +78,7 @@ describe("giving the second window back from the main window", () => {
   it("closes it only while the shell holds it for that very terminal, never a lane's window or another terminal's", async () => {
     const { giveBackWindowOf } = await import("./owner");
     const closes: string[] = [];
-    const view = (target: Target) => ({ target, lifecycle: "ready" as const, displayGeneration: 1, viewed: true });
+    const view = (target: Target) => ({ target, lifecycle: "ready" as const, displayGeneration: 1, viewed: true, focused: false });
     const shell = (held: ReturnType<typeof view> | null) => ({ read: async () => held, close: async () => void closes.push(JSON.stringify(held?.target)) });
     const mine: Target = { kind: "session-terminal", sessionId: "s1" };
     await giveBackWindowOf(shell(view({ kind: "lane", laneId: "s1" })), mine);

@@ -8,7 +8,7 @@ import { displayState } from "./displayState";
 import { LaneDisplayNote, MovedLane, ReturnLaneAction } from "./MovedLane";
 
 const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
-const reset = () => displayState.set({ phase: "main", laneId: null, away: false, note: null });
+const reset = () => displayState.set({ phase: "main", laneId: null, away: false, note: null, focused: false });
 beforeEach(() => {
   setLang("en");
   reset();
@@ -23,20 +23,36 @@ describe("the placeholder where the lane's chat and box were", () => {
     expect(markup).toContain("This lane is open in its own window");
     expect(markup).toContain("Nothing was stopped, and anything you type there comes back with it.");
     expect(markup).toContain("Bring this lane back to this window");
-    expect(markup.match(/<button/g)).toHaveLength(1);
+    // Show its window (item 163l) brings the window forward and moves nothing; Return brings the lane back
+    expect(markup).toContain('data-testid="session-moved-show"');
+    expect(markup).toContain("Show its window");
+    expect(markup.match(/<button/g)).toHaveLength(2);
     expect(markup).not.toMatch(/<(textarea|input)\b/);
     expect(markup).not.toContain("disabled");
   });
 
   it("says when the window is being made and when the lane is being brought back, and offers Return only until it is going", () => {
     displayState.set({ phase: "opening", laneId: "lane-1", away: true });
-    expect(renderToStaticMarkup(<MovedLane />)).toContain("Opening this lane in its own window");
-    expect(renderToStaticMarkup(<MovedLane />)).not.toContain("disabled");
+    const opening = renderToStaticMarkup(<MovedLane />);
+    expect(opening).toContain("Opening this lane in its own window");
+    // Return is there while the window comes up; there is no window to show yet
+    expect(opening.match(/disabled=""/g)).toHaveLength(1);
+    expect(opening).toMatch(/data-testid="session-moved-show"[^>]*|disabled=""[^>]*data-testid="session-moved-show"/);
     displayState.set({ phase: "returning" });
     const going = renderToStaticMarkup(<MovedLane />);
     expect(going).toContain("Bringing this lane back");
-    expect(going).toContain('disabled=""');
+    expect(going.match(/disabled=""/g)).toHaveLength(2);
     expect(going).toContain('data-phase="returning"');
+  });
+
+  it("offers to show the window only while the lane is in it, and says nothing is asked of it by that", () => {
+    displayState.set({ phase: "secondary", laneId: "lane-1", away: true });
+    const button = renderToStaticMarkup(<MovedLane />).match(/<button[^>]*data-testid="session-moved-show"[^>]*>/)![0];
+    expect(button).not.toContain("disabled");
+    for (const phase of ["opening", "returning"] as const) {
+      displayState.set({ phase });
+      expect(renderToStaticMarkup(<MovedLane />).match(/<button[^>]*data-testid="session-moved-show"[^>]*>/)![0], phase).toContain("disabled");
+    }
   });
 
   it("reads in every language, each with its own words and not English's", () => {
@@ -44,7 +60,7 @@ describe("the placeholder where the lane's chat and box were", () => {
     for (const lang of LANGS) {
       setLang(lang);
       const markup = renderToStaticMarkup(<MovedLane />);
-      for (const key of ["second.movedTitle", "second.movedNote", "second.returnHere"] as const) {
+      for (const key of ["second.movedTitle", "second.movedNote", "second.returnHere", "second.showWindow"] as const) {
         expect(markup, `${lang} ${key}`).toContain(escaped(DICT[lang][key]));
         if (lang !== "en") expect(DICT[lang][key], `${lang} ${key}`).not.toBe(DICT.en[key]);
       }
