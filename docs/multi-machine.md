@@ -361,8 +361,9 @@ The local road, desktop to machine, off until a person turns it on under its own
   oldest of the group that holds the most places, so a device with up to six addresses (an IPv4 one and several in the
   /64) that fills all 8 and goes on opening sockets never evicts a paired desktop's one waiting socket. That takes eight
   addresses holding one place each: a device with seven or more, opening a socket on each before the desktop says its
-  hello one round trip after its upgrade, which costs the desktop the local road and leaves it the others. A device that
-  says nothing for three minutes is closed, and a `ping` counts as saying something.
+  hello one round trip after its upgrade, which costs the desktop the local road and leaves it the others (108m, in part 7
+  below: a pool whose every address holds one now refuses a ninth instead, so no socket alone at its address is evicted).
+  A device that says nothing for three minutes is closed, and a `ping` counts as saying something.
 - **What it carries, and what it holds for a peer that stops reading (after the lead's second review, 1 Dec).** A message
   of any size crosses whole both ways: a project move's 2 MiB chunk is about 43 frames and the channel's largest message
   65. The door's queue for a device is counted in bytes, at most four of the largest messages (about 17 MB), so no
@@ -830,7 +831,7 @@ per-click approval was added.
   keeps the address and port it opened on: every look and every navigation finds a preview still listening there, or the
   window goes. What this does not close: a preview on a wildcard can still be shadowed by another program binding a
   loopback address of the same port, which only a look at other programs' sockets could tell, and the walk reads nothing
-  but the previews' own trees.
+  but the previews' own trees (108m below closes it).
 - **Reading, letting go and closing never ask.** `viewQuiet` (`remote/views.ts`) says which view requests may never issue a
   challenge. A close and a release of control are done whenever they come, with whatever passkey they carry or lack, so a
   refusal can no longer leave the native hold up until the viewer's lease ran out; and a release no longer renews the 15
@@ -904,6 +905,76 @@ per-click approval was added.
   `remote.ts` `noteFor` not knowing the word, and a release asking for a passkey like any act. Not checked here: that a real
   WebKit answers a download action with no hook as wry's source says (read, not run), and a click on a real page while it
   loads.
+
+#### What 108m changed (1 Dec 2026)
+
+Three points the lead's reviews of 108j and 108l left, in what lets another machine's preview and the local road reach a
+machine. Each is closed with a test that fails without it.
+
+- **Another program on the preview's loaded address keeps the window shut.** A preview that listens on a wildcard (`::`,
+  as Next.js and Express do) is loaded at `[::1]`. On macOS another program the same user runs can bind exactly `::1` with
+  the same port beside the wildcard (SO_REUSEADDR, which Node's libuv sets on every server, lets it), and the kernel then
+  hands it every connection to that address, since a socket on an exact address is chosen before a wildcard; each look
+  and navigation still found the preview listening, because only the preview's own sockets were read (108l above named
+  this as what it did not close). Each look now also reads, after the previews' own sockets, every socket listening on the
+  port on the machine (`running::listening_on`), and the gate (`alone_at` in `preview_view.rs`) refuses when one that is
+  not the preview's would take or share the loaded address's connections: one on exactly that address, or, when the
+  preview reaches it only by a wildcard, one on the same wildcard (two sockets that both set SO_REUSEPORT share). Another
+  program's wildcard is never chosen before a preview's own exact socket, so it refuses nothing. A socket is the preview's
+  only when the previews' own read found that very socket by the kernel's name for it, which every `Listener` now
+  carries: the inode on Linux, and on macOS `soi_so` from `proc_pidfdinfo` (offset 160 of `socket_fdinfo`, from `offsetof`
+  on the SDK's structure), which XNU's `fill_socketinfo` writes as a keyed hash of the socket's kernel address, the same
+  whichever process is asked. The opening, every look and so what the navigation hook believes (`Standing`) all hold to
+  it, and a window already open is closed at the next look, about a second later while anyone watches.
+- **How every listener is read.** Linux reads `/proc/net/tcp` and `tcp6`, which list every socket on the machine, and a row
+  it cannot read refuses the whole table. macOS has such a list, `net.inet.tcp.pcblist_n` (and `pcblist64`), but on macOS
+  27.2.1 it gives a program without Apple's private `com.apple.private.network.statistics` entitlement, which `netstat`
+  holds, its own sockets only: a probe outside any sandbox got 3 records of the 364 its header counted. A gate built on it
+  would pass every test whose sockets are all its own and never see another program's. So macOS reads every process this
+  user runs instead (`proc_listpids` for the effective user, then each one's descriptors and sockets, as the previews' own
+  are read). A program of another user cannot bind over a socket of this user's: XNU's `in_pcbbind` and `in6_pcbbind`
+  refuse a non-root binder when a wildcard lookup finds a socket of a different user, and root can do anything here
+  anyway. The read took about 3 ms for 1,475 sockets in 689 processes on this Mac. It is bounded (8,192 processes, 32,768
+  sockets, 262,144 descriptors in one process, 16 MiB a Linux table) and fails closed: past a bound, on a list that may
+  have been cut short (one that fills the room it was given), or on a process of this user's that refuses to be read, the
+  read is refused whole and the window with it. A process that has ended or waits to be reaped (`ESRCH`; a zombie answers
+  so) and a descriptor closed or replaced since its process was read (`EBADF`, `ENOTSOCK`) hold nothing and are skipped.
+  The read runs with the looks, off the main thread, and only for a port one of the previews listens on; the navigation
+  hook still asks only the newest look.
+- **One device's challenges refuse that device and no other.** Every ask that needs a passkey (Allow, an answer, Start, a
+  move) takes a decision challenge, and an unanswered one waits out its minute, so one device that asked and never
+  answered filled the 16 and refused every other device's Allow and Start. A device now holds at most 4 at once
+  (`DECISION_DEVICE_LIMIT` in `packages/remote-channel/src/decision.ts`), and all of them together 28 (`DECISION_LIMIT`,
+  which was 16): the seven devices a Mac pairs at most, at four each, so a full share is refused to its device and to no
+  other. Two a device inside the 16 was tried first and refused a sequence the serve tests already had: a second step
+  refused before its passkey is read (a question reworded or closed while the person looked at Face ID, a move whose list
+  changed) leaves its challenge to wait out its minute, as a cancelled passkey sheet does, so four leaves room for three of
+  those and the one being answered.
+- **A socket alone at its address is never evicted from the local door.** A device holding seven addresses or more could
+  make every group of the waiting pool hold one place, and a full pool then gave up the oldest of all, so the device
+  evicted a paired desktop's waiting socket by opening sockets until the desktop's was the oldest. A full pool now gives up
+  a socket only from the group that holds the most places, and only when that group holds two or more; when every address
+  holds one, the new socket is refused. No address holds more than its 4, as before. What that costs: eight addresses
+  holding one silent socket each keep a ninth out until one ends, so a device that keeps eight addresses' sockets open
+  keeps a desktop off the local road while it does, where seven could evict it before; either costs that road only, and
+  the desktop goes by the tailnet or the relay. A desktop that dialled two of the machine's addresses from one of its own
+  can lose one of the two, never both. The tailnet's door, whose every peer is 127.0.0.1, gives up its oldest as before.
+- **Proof and limits.** Rust: `running.rs` 43 to 47 tests (the whole table's parser; the macOS read's rules and its bounds
+  over a stand-in table, on any unix; and a real one, in which a child process holds a second socket on the test's own
+  address and port, found by the read of every listener and named apart from the test's), `preview_view.rs` 40 to 42 (the
+  gate's rule, and a window kept shut and then closed when another program stands on `::1`) and `remote_door.rs` 43 to 44
+  (a device with forty addresses at a waiting desktop; the twelve-address case now refuses the ninth and later rather than
+  evict), and the lane row's test, which now says one socket held by two processes is one listener and two sockets on one
+  address are two. TypeScript: `decision.test.ts` 15 to 16 (a device's share; the 28 filled by seven shares), and
+  `serve.test.ts`'s sixteen-challenge test made the end-to-end one: a phone holds its four and is refused twenty more while
+  the other phone's Allow is settled, and `MAX_PHONES` times the share fits in the total. Fifteen mutants, each run alone
+  against the tests that name it, all died: the gate ignoring other sockets, naming a socket by address and port alone,
+  counting a wildcard against an exact socket, a failed read saying yes, the opening skipping the read, the macOS read
+  seeing this process only (as `pcblist_n` does), a process that will not be read skipped, a read past its bound cut short,
+  and the socket's name not read; no device share, a share one larger, every device's challenges counted as one's, the
+  share counted before the expired are cleared, and the total back at 16; and a full pool evicting a socket alone at its
+  address. Not checked here: a real dev server and a real intruder before a real WKWebView, and the Linux reads, which only
+  CI's Linux runner runs (their parsers' tests run on any unix).
 
 ### 8. The machines page
 
@@ -1321,9 +1392,11 @@ seconds, bound to the device, the request, its revision and the choice) and acts
 desktop's key, answers it with the person's touch: for Allow once and every answer, as today; for each terminal opened
 (the choice names the folder); for the first Work request of a session and the first after 15 minutes without one; for a
 move, on each side (the choice is a digest of the list shown); for an update (the version); and for approving a device,
-changing a level and revoking another device. No and Stop need none: they only hold back. *Tests:* each of those
-without a valid answer is refused; a terminal's challenge answered for an Allow is refused; a Work challenge older than
-15 minutes is refused; No and Stop pass without one. [108c, 108f, 108h, 108i]
+changing a level and revoking another device. No and Stop need none: they only hold back. A device holds at most four
+challenges at once and all devices together 28, seven shares, so one that asks and never answers is refused itself and
+refuses no other device (108m). *Tests:* each of those without a valid answer is refused; a terminal's challenge
+answered for an Allow is refused; a Work challenge older than 15 minutes is refused; No and Stop pass without one; a
+phone at its full share is refused while the other phone's Allow is settled. [108c, 108f, 108h, 108i, 108m]
 
 **R7. A lost or stolen device opens little, and is shut out from anywhere.** Without the device's own unlock at each act
 (R6), an unlocked device with the page open can watch, say No and Stop, and nothing else. An open terminal closes after
@@ -1347,8 +1420,9 @@ relay. 78f's door listens on 127.0.0.1 only, reached through `tailscale serve`, 
 door (108j) exists only while its own switch is on, binds only to the machine's private addresses (10.0.0.0/8,
 172.16.0.0/12, 192.168.0.0/16, fd00::/8 and link-local, never a tunnel's), on one fixed port, answers nothing but its own
 hello within 10 seconds, holds at most 8 sockets before a hello and 4 from any one address (a home network's IPv6 /64
-is every device's on it, so it is no one peer's), evicting from the address that holds the most, takes a socket only from a
-private address, closes a silent device after three minutes, and is never announced on the network. Its hello carries a
+is every device's on it, so it is no one peer's), evicting from the address that holds the most and never a socket alone
+at its address (108m), takes a socket only from a private address, closes a silent device after three minutes, and is
+never announced on the network. Its hello carries a
 proof made from the device's token and never the token, which would cross the network in the clear; the door takes it
 within two minutes of its clock and never again in the app's run, even after the road is turned off and on
 (`docs/relay-protocol-v1.md`, section 4, "The local road's hello", which also says what that does not give). The browser
@@ -1381,11 +1455,14 @@ move over the relay is refused with its reason. [108i]
 
 **R13. What comes from a machine is shown, never run, on the client.** A picture is PNG, JPEG or WebP, decoded as an
 image; SVG is refused. A lane's preview runs on the machine, in a window with no app commands, only on ports that
-machine's previews opened, and reaches the client as pictures; input reaches it only while the person holds Take
+machine's previews opened and only while no other program's socket would take the connections to the address it is
+loaded at (108m), and reaches the client as pictures; input reaches it only while the person holds Take
 control. Links in a chat's text stay plain text (78c). A terminal's output goes into the terminal only, and a program's
 request to write the clipboard is refused. *Tests:* an SVG picture is refused; `view_open` naming a port the machine's
-previews did not open is refused; the preview window has no capability (the outpost's capability test extended); input
-without Take control is dropped; a clipboard sequence in a terminal's output does not reach the clipboard. [108f, 108g]
+previews did not open is refused; a window is refused, and an open one closed, while another program listens on its
+loaded address and port; the preview window has no capability (the outpost's capability test extended); input
+without Take control is dropped; a clipboard sequence in a terminal's output does not reach the clipboard. [108f, 108g,
+108m]
 
 ## The threat model
 
