@@ -858,8 +858,14 @@ per-click approval was added.
   `not_taken` for both, so the grace is renewed only by input that was delivered. `MachinePreview` drops its local hold
   when the machine refuses a click or typing, unless the person pressed Take control or let go again since; no answer and a
   challenge say nothing about the hold.
-- **Downloads are refused by name.** With no hook wry cancels every download today; the window now has a hook that answers
-  no, so a file a remote page offers cannot land on the machine's disk if a later wry changes its default.
+- **Downloads are refused by having no hook.** 108l first gave the window a download hook that answered no, in case a later
+  wry changed what it does with none. The lead's review found that the hook made it worse. wry 0.57.1
+  (`wkwebview/navigation.rs`) answers a download action `Download` whenever a hook exists, before the hook's own answer is
+  read and without asking the navigation hook, so an `<a download href>` on the page (or a Take control click on one) made
+  WebKit request any address, on the shop's network or off it, which 108g's window never did; wry cancelled it only once the
+  response had arrived. The window has no download hook now: wry answers `Cancel` before any request is made and installs no
+  download delegate. The refusal rests on wry's default, and a test fails if `preview_view.rs` gives the window a hook; an
+  upgrade of wry should read `navigation_policy` again.
 - **The manifest names `NSImage`**, and `NSImageRep` for the pixel check, rather than lean on the features tauri and tao
   turn on. `NSImageRep` is the one feature this adds to the build; no crate is added and `Cargo.lock` does not change.
 - **The two stand-in machines** (the desktop spec's and the web demo's pretend Mac) answer as the real one now does.
