@@ -96,6 +96,11 @@ describe("the local road is made only by its own switch (R9)", () => {
     await settle();
     expect(door.calls.at(-1)).toBe("off");
     expect(h.remote.snapshot()).toMatchObject({ local: { state: "off" }, link: "ready" });
+    // the host holds no road for it any more: a device paired afterwards is told to the relay and never to the shell's door
+    const before = door.calls.length;
+    await pairPhone(h);
+    await settle();
+    expect(door.calls).toHaveLength(before);
   });
 
   it("says when the door did not start, and closes whatever the shell may have half made", async () => {
