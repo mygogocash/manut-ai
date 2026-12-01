@@ -595,3 +595,22 @@ fn an_input_that_cannot_reach_the_daemon_leaves_the_lane_without_history_and_sho
     assert!(!home.0.join("sent").exists());
     chats.close_all();
 }
+
+/// 153h review: an input whose write could pass the lane's limit is refused before the adapter takes it, as its tape entry is,
+/// so the lane stays live and its next message goes. Two pictures of 3 MiB, sent inline by Claude Code, pass 8 MiB in base64.
+#[test]
+fn an_oversize_input_is_refused_before_the_adapter_takes_it_and_the_lane_stays_live() {
+    let home = Scratch::new("oversize");
+    let (chats, client) = connected();
+    let id = spawn(&chats, &client, &home.0, "s10", STANDIN_START, Arc::new(Mutex::new(vec![])));
+    home.wait("ready");
+    let picture = |n: u8| crate::agent_chat::Picture { path: format!("/h/.manut/session-files/s10/{n}.png"), mime: "image/png".into(), data: "A".repeat(LANE_INPUT_MAX / 2 + 1) };
+    let big = Input::Send { text: "look".into(), images: vec![picture(1), picture(2)], id: String::new() };
+    assert_eq!(chats.input(id, big).unwrap_err(), "lane input is too large for the terminal helper");
+    thread::sleep(Duration::from_millis(150));
+    assert!(!home.0.join("sent").exists(), "nothing reached the agent");
+    // the adapter is as it was: the lane is live, and the next message is the one the agent takes
+    chats.input(id, Input::send("small")).unwrap();
+    home.wait("sent");
+    chats.close_all();
+}

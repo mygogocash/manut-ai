@@ -520,6 +520,24 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
     }
 }
 
+/// The most an input's write to agent `agent` can hold, known before the adapter takes the input: its text as JSON escapes it
+/// and, for Claude Code, which sends a picture inline, each picture's base64 (Codex reads the saved copy itself, by its path),
+/// with room for the line around them and anything the adapter writes with it.
+fn write_bound(agent: &str, input: &Input) -> usize {
+    const ROOM: usize = 64 * 1024;
+    let escaped = |text: &str| serde_json::to_string(text).map_or(usize::MAX, |s| s.len());
+    let body = match input {
+        Input::Send { text, images, .. } => images.iter().fold(escaped(text), |n, p| {
+            let inline = if agent == "claude" { p.data.len().saturating_add(p.mime.len()) } else { 0 };
+            n.saturating_add(escaped(&p.path)).saturating_add(inline)
+        }),
+        Input::Steer { text, .. } => escaped(text),
+        Input::Clarify { answer, .. } => serde_json::to_string(answer).map_or(usize::MAX, |s| s.len()),
+        _ => 0,
+    };
+    body.saturating_add(ROOM)
+}
+
 /// The refusal of a start for a session whose lane the helper may keep, when the helper cannot be asked: the page keeps the
 /// row paused, with its flag, and says so (`daemon.kept.unreachable`).
 pub(crate) const KEPT_UNREACHABLE: &str = "kept lane unreachable";
@@ -776,8 +794,11 @@ impl ChatSessions {
             Ok(b) => b,
             Err(e) => return Some(Err(e.to_string())),
         };
-        // Refused before the adapter changes, so a message that cannot travel leaves the lane exactly as it was.
-        if tape.len() > crate::term_daemon::client::LANE_TAPE_MAX {
+        // Refused before the adapter changes, so a message that cannot travel leaves the lane exactly as it was: its entry, and
+        // what its write to the agent can hold at most (153h review), against the limits `lane_input` checks.
+        if tape.len() > crate::term_daemon::client::LANE_TAPE_MAX
+            || write_bound(&remote.record.label, &input).saturating_add(tape.len()) > crate::term_daemon::client::LANE_INPUT_MAX
+        {
             return Some(Err("lane input is too large for the terminal helper".into()));
         }
         let step = match state.adapter.on_input(input) {
