@@ -1,0 +1,19 @@
+You are a Claude helper (Opus) building plan item 163m of Manut AI for the lead (Claude Opus). Read `.claude/skills/helper/SKILL.md` (your standing rules) and `CLAUDE.md` in your worktree first, then read only what you need.
+
+Worktree: /Users/kunanonjarat/.t3/worktrees/manut-ai/cc-item163m-window-lifecycle (branch `feat/window-lifecycle`, made from `pilot/week-1` after 163l merged; dependencies installed). Run every command from it, with absolute paths or `git -C`; never run git in another folder.
+
+Row 163m in `docs/plan.md` is your spec: main hide and quit, owner loss and reload, and shop or runtime switch, for the second window, keeping the tray's and the outpost's shutdown and every buffer the owner holds. No window restore. Done when: every close, focus and scope transition in `docs/second-window.md`, pending effects and unsaved buffers are kept or settled exactly once, there is no owner election and no orphan secondary; the feature stays off until 163n.
+
+What earlier items left for you, by their own words (read each): `docs/decisions/163d-window-bootstrap.md` (a main page that reloads while the shell holds a started operation, or a publish whose answer is lost after the shell took it), `docs/second-window.md` (reloading main with a receipt out, a changed epoch, the mailbox's one slot, returning the lane; search it for "163m"), `docs/decisions/163h-lane-pane.md` and `163j-terminal-display.md`, and 163g's review ("a main reload leaves the window Ready with undrained intents"). The decisions of 163g to 163l, 163o and 153f (the quit card, Command+Q through the app's own exit, `ExitRequested`) are the ground you build on; keep each of their rules. Item 163o (the second window's review follow-ups) may still be in flight beside you on `feat/window-review-fixes`: keep to the lifecycle, and merge `origin/pilot/week-1` again at the end.
+
+The safety rules that apply: approvals settle once, through `packages/approval-core` (a reload never answers or re-asks); no work a person did is lost (a draft, an unsaved file buffer, a running terminal or lane); one owner at every moment. Nothing opens the second window yet, so everything is reached from tests and specs.
+
+## Tests
+
+Each transition with a test that fails without it, in the style of 163g to 163l's tests; mutation-check the reload and the shop switch, and name the mutants. Run the desktop unit suite, the type check (`pnpm --config.verify-deps-before-run=false typecheck`), the Playwright specs you add or change (`MANUT_E2E_WORKERS=4`), and whole Rust suites with `CARGO_TARGET_DIR=$HOME/Library/Caches/manut-ai-cargo-target-163m CARGO_BUILD_JOBS=8 cargo test --locked -- --skip keychain` if you touch the shell (the keychain tests are CI's).
+
+## Finish
+
+Small commits (message in a file from `mktemp -d`, `git commit -F <file>`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`), rows in a new `docs/decisions/163m-window-lifecycle.md` (By "Claude Opus, for the lead") and the 163m section of `docs/second-window.md`, `git fetch origin && git merge --no-edit origin/pilot/week-1`, push with `git push -u origin feat/window-lifecycle`, and wait for CI with `.claude/skills/lead-merge/scripts/ci-wait.sh feat/window-lifecycle "$(git rev-parse HEAD)"` (the full SHA; if gh asks, export `GH_TOKEN=$(gh auth token --user KunanonJ)`). A red job is yours. Never start the app or open its window, never capture the screen, never trigger a macOS permission prompt. Never push to `main` or `pilot/week-1`, never merge into them, never force. Do not touch `docs/plan.md`, `docs/handoff.md`, `docs/backlog*.md` or `docs/briefs/`.
+
+End with your report (under 300 words): each transition and its test, the mutants, the commands with counts, the CI run and its result, and what the lead should read closely.
