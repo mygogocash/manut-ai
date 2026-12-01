@@ -2,6 +2,7 @@
 // wired to the sessions store's owner of the terminal and to the shell's one command that makes the window, and to nothing else.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionsStore } from "../sessions/sessions";
+import type { Target } from "./protocol";
 import { ownerRig } from "./termkit";
 
 const { calls, answer } = vi.hoisted(() => ({ calls: [] as [string, unknown][], answer: { open: "reject" as "reject" } }));
@@ -70,5 +71,21 @@ describe("moving a session terminal from the main window", () => {
     const { ownerTerminalMover } = await import("./owner");
     const sessions = { terminalOwner: () => null } as unknown as SessionsStore;
     expect(ownerTerminalMover(sessions)).toBe(ownerTerminalMover(sessions));
+  });
+});
+
+describe("giving the second window back from the main window", () => {
+  it("closes it only while the shell holds it for that very terminal, never a lane's window or another terminal's", async () => {
+    const { giveBackWindowOf } = await import("./owner");
+    const closes: string[] = [];
+    const view = (target: Target) => ({ target, lifecycle: "ready" as const, displayGeneration: 1, viewed: true });
+    const shell = (held: ReturnType<typeof view> | null) => ({ read: async () => held, close: async () => void closes.push(JSON.stringify(held?.target)) });
+    const mine: Target = { kind: "session-terminal", sessionId: "s1" };
+    await giveBackWindowOf(shell(view({ kind: "lane", laneId: "s1" })), mine);
+    await giveBackWindowOf(shell(view({ kind: "session-terminal", sessionId: "s2" })), mine);
+    await giveBackWindowOf(shell(null), mine);
+    expect(closes).toEqual([]);
+    await giveBackWindowOf(shell(view(mine)), mine);
+    expect(closes).toEqual([JSON.stringify(mine)]);
   });
 });

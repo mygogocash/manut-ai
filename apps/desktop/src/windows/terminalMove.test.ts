@@ -15,7 +15,7 @@ import { createTerminalDisplay } from "./terminalDisplay";
 import { createTerminalMover, type MoveDeps, type Placement } from "./terminalMove";
 import { ownerRig, rowsOf, until } from "./termkit";
 import { explainRefusal, whyWords } from "./terminalWords";
-import type { Target } from "./protocol";
+import { sameTarget, type Target } from "./protocol";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -34,6 +34,9 @@ function rig(ids = ["a"], options: { windowFails?: boolean; bindFails?: boolean 
   const rigs = new Map(ids.map((id) => [id, ownerRig()]));
   const shells = new Map<string, FakeShell>();
   const opened: Target[] = [];
+  const closed: Target[] = [];
+  // as the real shell (`register_secondary`): one window is registered at a time, and another is refused until it is given back
+  let held: Target | null = null;
   const displays: ReturnType<typeof createTerminalDisplay>[] = [];
   const bound: string[] = [];
   const deps: MoveDeps = {
@@ -41,6 +44,8 @@ function rig(ids = ["a"], options: { windowFails?: boolean; bindFails?: boolean 
     open: async (t) => {
       opened.push(t);
       if (options.windowFails) throw new Error("could not make a window");
+      if (held) throw new Error("a window is registered already");
+      held = t;
       const id = t.kind === "session-terminal" ? t.sessionId : "";
       const shell = new FakeShell(assignedTo(t));
       shells.set(id, shell);
@@ -53,6 +58,10 @@ function rig(ids = ["a"], options: { windowFails?: boolean; bindFails?: boolean 
         client.stop();
       });
       return { label: "secondary", role: "secondary", target: t, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 } satisfies Registration;
+    },
+    close: async (t) => {
+      closed.push(t);
+      if (held && sameTarget(held, t)) held = null;
     },
     bind: async (role, owner, bindOptions) => {
       if (options.bindFails) throw new Error("could not bind");
@@ -68,7 +77,7 @@ function rig(ids = ["a"], options: { windowFails?: boolean; bindFails?: boolean 
     void mover.back();
     for (const r of rigs.values()) r.dispose();
   });
-  return { mover, rigs, opened, displays, bound, shells, placements, r: (id = "a") => rigs.get(id)! };
+  return { mover, rigs, opened, closed, displays, bound, shells, placements, r: (id = "a") => rigs.get(id)! };
 }
 
 describe("a terminal whose copy is overtaken", () => {
@@ -112,6 +121,22 @@ describe("a terminal that can move", () => {
     // and back again, which is a new window and a new display
     expect(await h.mover.show("a")).toEqual({ ok: true });
     expect(h.opened).toHaveLength(2);
+  });
+
+  it("gives its window back when the terminal goes back, and one the terminal's own Return left open before the next, so a window can be made again", async () => {
+    const h = rig(["a", "b"]);
+    await h.mover.show("a");
+    await until(() => h.displays[0].getSnapshot().kind === "live", "the first window");
+    await h.mover.back();
+    expect(h.closed).toEqual([target("a")]);
+    // the window's own Return: the terminal comes back and its window stays to say so, until another is asked for
+    expect(await h.mover.show("b")).toEqual({ ok: true });
+    await until(() => h.displays[1].getSnapshot().kind === "live", "the second window");
+    h.displays[1].giveBack();
+    await until(() => h.mover.placement() === "main", "b to come back");
+    expect(await h.mover.show("b")).toEqual({ ok: true });
+    expect(h.closed).toEqual([target("a"), target("b")]);
+    expect(h.opened).toEqual([target("a"), target("b"), target("b")]);
   });
 
   it("sends the first terminal back before it shows another, and the first stays running", async () => {
@@ -199,6 +224,7 @@ describe("a terminal that cannot move", () => {
     const mover = createTerminalMover({
       owner: () => r.owner,
       open: async (t) => ({ label: "secondary", role: "secondary", target: t, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 }) satisfies Registration,
+      close: async () => undefined,
       bind: async (_role, owner, options) => {
         bindings++;
         // the window closed at once: the display is over before the binding is handed back, and the terminal is the page's again

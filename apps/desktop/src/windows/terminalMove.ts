@@ -27,6 +27,9 @@ export interface MoveDeps {
   owner(sessionId: string): TermOwner | null;
   /** Makes the second window for the target, registered first (windows_open_secondary); rejects when it could not. */
   open(target: Target): Promise<Registration>;
+  /** Gives back the window the shell holds for `target`, if it holds one (windows_close_secondary): revoked and closed, so the
+   *  next window can be made. Nothing for a window of another target, or none. */
+  close(target: Target): Promise<void>;
   /** Carries the owner's display to the window the registration names (terminalBinding.ts). */
   bind(role: Registration, owner: TermOwner, options: BindOptions): Promise<TerminalBinding>;
 }
@@ -45,6 +48,14 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
   let placement: Placement = "main";
   let session: string | null = null;
   let binding: TerminalBinding | null = null;
+  /** The window this mover made and has not given back: still registered with the shell while it shows why its terminal went back
+   *  (a Return of its own, a window that stopped answering), and the shell makes no other until it is given back. */
+  let lentWindow: Target | null = null;
+  const giveWindowBack = async (): Promise<void> => {
+    const window = lentWindow;
+    lentWindow = null;
+    if (window) await deps.close(window).catch(() => undefined);
+  };
   const listeners = new Set<() => void>();
   const move = (to: Placement, id: string | null = session) => {
     placement = to;
@@ -58,8 +69,9 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
   async function back(): Promise<void> {
     if (!binding || at() !== "secondary") return;
     move("returning");
-    // the binding's own end puts everything back (`onEnd` below); asking it to stop is the one thing this does
+    // the binding's own end puts everything back (`onEnd` below); then the window is given back, so another can be made (163j review)
     await binding.stop();
+    await giveWindowBack();
   }
 
   async function show(sessionId: string): Promise<Shown> {
@@ -69,6 +81,11 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
     if (at() !== "main") return refused("superseded", explainRefusal("superseded"));
     const owner = deps.owner(sessionId);
     if (!owner) return refused("closed", explainRefusal("closed"));
+    // a window of this mover's that still says why its terminal went back is given back first: the shell makes one at a time
+    if (lentWindow) {
+      await giveWindowBack();
+      if (at() !== "main") return refused("superseded", explainRefusal("superseded"));
+    }
     move("opening", sessionId);
     // Can the screen be copied at all? Asked before any window exists, so a terminal that cannot move makes no window and is left as
     // it was. A copy that can be made is kept by the owner for the display, which reuses it if it is still the newest.
@@ -81,8 +98,10 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
       return refused(probe.reason, explainRefusal(probe.reason));
     }
     let role: Registration;
+    const target: Target = { kind: "session-terminal", sessionId };
     try {
-      role = await deps.open({ kind: "session-terminal", sessionId });
+      role = await deps.open(target);
+      lentWindow = target;
     } catch {
       // no window was made: the owner takes back the keys and the size it was about to lend, and the program never knew
       owner.close();
@@ -101,6 +120,8 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
       owner.close();
       binding = null;
       move("main");
+      // a window was made for a display that never came: it is given back
+      await giveWindowBack();
       return refused("window", t("second.termNoWindow"));
     }
     // The display may already have ended while it was being bound (the window closed at once): the terminal is the main window's again
