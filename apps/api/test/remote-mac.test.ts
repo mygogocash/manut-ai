@@ -286,9 +286,10 @@ describe("the Mac and a phone through the real relay", () => {
     // The viewer's own name is not the shell's (the shell's never leaves the machine).
     expect(view).not.toBe("native-view");
 
-    // Typing is dropped until Take control is held; then it reaches the window, across the real relay.
+    // Typing is dropped until Take control is held, and said to be (item 108l: not_taken, never done); then it reaches the window,
+    // across the real relay.
     const type = { t: "view_input", view, action: { kind: "text", text: "private-typing-marker" } };
-    expect(await session.request(type)).toMatchObject({ t: "done" });
+    expect(await session.request(type)).toMatchObject({ t: "refused", reason: "not_taken" });
     expect(host.input).not.toHaveBeenCalled();
     expect(await session.request({ t: "view_input", view, action: { kind: "control", held: true } })).toMatchObject({ t: "done" });
     expect(await session.request(type)).toMatchObject({ t: "done" });
