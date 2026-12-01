@@ -135,6 +135,14 @@ export const RoutinesIcon = () => (
   </Icon>
 );
 
+/// A toggle switch, on: the capabilities an operator turns on and off for every shop.
+export const SwitchesIcon = () => (
+  <Icon>
+    <rect x="1.75" y="4.75" width="12.5" height="6.5" rx="3.25" />
+    <circle cx="11" cy="8" r="1.75" />
+  </Icon>
+);
+
 /// A coin with a baht-like B: what the AI team spends on language models.
 export const SpendIcon = () => (
   <Icon>

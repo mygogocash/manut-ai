@@ -131,6 +131,12 @@
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
+/* a box whose words the window may not change (item 163o: the draft holds a key main hid): it reads as a copy, not as a field to type in */
+.lane-input[readonly] {
+  color: var(--muted);
+  background: transparent;
+  cursor: default;
+}
 .lane-box-foot {
   display: flex;
   align-items: center;

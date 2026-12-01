@@ -137,6 +137,8 @@ type LaneAction =
   | { readonly kind: "file-edit"; readonly bufferId: string; readonly bufferVersion: number; readonly offset: number; readonly totalBytes: number; readonly text: string }
   | { readonly kind: "file-save"; readonly bufferId: string; readonly bufferVersion: number; readonly conflict: "check" | "overwrite" }
   | { readonly kind: "file-reload"; readonly bufferId: string; readonly bufferVersion: number }
+  | { readonly kind: "file-close"; readonly bufferId: string; readonly bufferVersion: number }
+  | { readonly kind: "file-discard"; readonly bufferId: string; readonly bufferVersion: number }
   | { readonly kind: "preview-reload"; readonly resourceId: string }
   | (AskReference & { readonly kind: "approval-response"; readonly choiceId: string })
   | (AskReference & { readonly kind: "clarification-response"; readonly choiceId: string; readonly text: string });

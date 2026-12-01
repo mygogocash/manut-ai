@@ -12,6 +12,7 @@ import {
   type EmailCodeSent,
   type EmailSignIn,
   type Fact,
+  type FeatureFlags,
   type HelperRemoval,
   type Identity,
   type InboundMessage,
@@ -195,6 +196,11 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
         body: input,
         admin: true,
       }),
+    getFlags: () => request<FeatureFlags>({ method: "GET", path: "/v1/admin/flags", admin: true }),
+    setFlag: async (flag, on) => {
+      await request<unknown>({ method: "PUT", path: "/v1/admin/flags", body: { [flag]: on }, admin: true });
+      return request<FeatureFlags>({ method: "GET", path: "/v1/admin/flags", admin: true });
+    },
     listMessages: async (tenant) =>
       (
         await request<{ messages: InboundMessage[] }>({
@@ -646,6 +652,7 @@ function errorFrom(response: Response, parsed: unknown): ApiError {
     ...(typeof record.setting === "string" && record.setting ? { setting: record.setting } : {}),
     ...(retryAfter !== undefined ? { retryAfter } : {}),
     ...(triesLeft !== undefined ? { triesLeft } : {}),
+    ...(typeof record.feature === "string" && record.feature ? { feature: record.feature } : {}),
   });
 }
 

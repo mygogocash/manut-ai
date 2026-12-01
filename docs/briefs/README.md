@@ -11,7 +11,5 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 
 | Item | Branch | Brief | State (1 Dec 2026, evening) |
 | --- | --- | --- | --- |
-| 108m, three network points the reviews left | `feat/network-hardening` | `108m-opus.md` | A Claude Opus helper on `sub2` |
-| 163l, menus, focus and keys for the second window | `feat/window-focus` | `163l-sonnet.md` | A Claude Sonnet helper on `sub3`, begun beside 163k |
-| 163o, the second window's review follow-ups | `feat/window-review-fixes` | `163o-sonnet.md` | A Claude Sonnet helper on `sub2` |
-| 153l, the daemon's startup under load | `fix/daemon-startup` | `153l-opus.md` | A Claude Opus helper on `sub4` |
+| 153m, the daemon's open under load | `fix/daemon-tombstones` | `153m-opus.md` | A Claude Opus helper on `sub4` |
+| 163m, the second window's lifecycle | `feat/window-lifecycle` | `163m-opus.md` | A Claude Opus helper on `sub2` |

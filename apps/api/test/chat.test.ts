@@ -17,6 +17,7 @@ import {
   auditEntries,
   bindings,
   call,
+  emailSignIn,
   forgetTodaysMakes,
   joinHelper,
   linkedOwner,
@@ -242,6 +243,30 @@ describe("R1: the owner's session only, inside the shop's cap", () => {
     await gatewayUntouched(person.tenant);
     expect((await send<{ threads: Thread[] }>(owner.headers, "GET", "/v1/chat/threads")).body.threads.map((one) =>
       one.messageCount)).toEqual([2]);
+  });
+
+  it("answers an owner who signed in by email, linked with a code, once their own session gives consent", async () => {
+    // Cohort A's owners sign in with a code sent by email (the owner's decision of 1 Dec 2026), so this is the pilot's
+    // path end to end: the email sign-in, its link code, the operator's link, the owner session, consent from that
+    // session, and Buddy's chat through the gateway.
+    const shop = await setupShop("Baan Fah");
+    const person = await emailSignIn(`cohort-a-${crypto.randomUUID()}@example.org`);
+    expect(person.tenant).toMatch(/^email:[0-9a-f]{64}$/);
+    const owner = await linkedOwner(shop, person);
+    // Before the shop's consent, a message is refused before the gateway is asked.
+    expect(await message(owner.headers, { text: "สวัสดีค่ะ" })).toMatchObject({ status: 403,
+      body: { error: "consent_required" } });
+    await gatewayUntouched(shop.tenant);
+    // The owner's own session gives it (`PUT /v1/consent/cloud`): the route a consent screen in the app would call.
+    expect(await send(owner.headers, "PUT", "/v1/consent/cloud", { enabled: true })).toMatchObject({ status: 200,
+      body: { cloudWork: true } });
+    const answered = await message(owner.headers, { text: "สวัสดีค่ะ" });
+    expect(answered.status).toBe(200);
+    expect(answered.body.answer).toMatchObject({ from: "buddy", stopReason: "end_turn" });
+    expect((await usage(shop.tenant)).counts).toMatchObject({ ok: 1, refused: 0 });
+    // Dev's deployed Worker has no key yet: for this owner, the key is the one thing between them and a real answer.
+    expect(await message(owner.headers, { text: "สวัสดีค่ะ" }, bindings)).toMatchObject({ status: 503,
+      body: { error: "not_configured", setting: "ANTHROPIC_API_KEY" } });
   });
 
   it("answers the gateway's own refusals with their codes, and keeps nothing for them", async () => {
