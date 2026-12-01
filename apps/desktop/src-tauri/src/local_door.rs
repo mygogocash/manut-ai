@@ -352,7 +352,7 @@ mod tests {
             }
         }
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert!(crate::remote_door::rebind(addr).is_ok(), "the port is free again");
+        assert!(crate::remote_door::nothing_listens(addr), "the door still accepts connections after the switch went off");
     }
 
     /// R9 says the door is never announced: no Bonjour, no mDNS, no broadcast. The shell's code for the road has no way to

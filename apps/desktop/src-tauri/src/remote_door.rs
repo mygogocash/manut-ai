@@ -661,21 +661,24 @@ impl Door {
     }
 }
 
-/// Binds `addr` again after a door that held it has let go, for a test, waiting up to five seconds for the port. A refused
-/// bind is not always a door that kept its listener. On a busy machine another test may have forked a child that has not yet
-/// run its exec: the child holds a copy of every descriptor of this process, a listener's too, until then. And this Mac
-/// hands ephemeral ports out one after another, so a machine busy with other programs sweeps its whole range in seconds and
-/// one of their client sockets can sit on a port a test has just freed. Both let go soon, while a door that really keeps its
-/// listener keeps it for good, so a bind that still fails after five seconds is the failure the tests look for.
+/// Whether nothing accepts a connection at `addr` any more, for a test of a door that has let go of its port, waiting up to
+/// five seconds for that. A connection that is still accepted is not always a door that kept its listener: on a busy machine
+/// another test may have forked a child that has not yet run its exec, and until then the child holds a copy of every
+/// descriptor of this process, a listener's too. A door that really keeps its listener keeps it for good, so a connection
+/// still accepted after five seconds is the failure the tests look for. This asks for what the door promises (nothing
+/// listens) and not for a bind of the same port, which can be refused for reasons that are no fault of the door: another
+/// program's socket may sit on the freed port, and macOS hands ephemeral ports out in sequence.
 #[cfg(test)]
-pub(crate) fn rebind(addr: SocketAddr) -> std::io::Result<TcpListener> {
+pub(crate) fn nothing_listens(addr: SocketAddr) -> bool {
     let until = Instant::now() + Duration::from_secs(5);
     loop {
-        match TcpListener::bind(addr) {
-            Ok(listener) => return Ok(listener),
-            Err(e) if Instant::now() >= until => return Err(e),
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_err() {
+            return true;
         }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -1066,7 +1069,7 @@ mod tests {
         // the page hears the device's stream end once, and the port is free again
         assert!(until(|| heard.all().iter().any(|l| l.starts_with("close "))));
         assert_eq!(heard.all().iter().filter(|l| l.starts_with("close ")).count(), 1);
-        assert!(rebind(addr).is_ok(), "the port is free again");
+        assert!(nothing_listens(addr), "the door still accepts connections after the switch went off");
     }
 
     #[test]
@@ -1184,8 +1187,11 @@ mod tests {
         assert_eq!(next(&mut ws), "close 4413");
     }
 
-    /// `Door::start` on a port a test freed a moment ago, tried again for five seconds while the bind is refused as in use (see
-    /// `rebind`).
+    /// `Door::start` on a port a test freed a moment ago, tried again for five seconds while the bind is refused as in use.
+    /// Another program's socket may sit on the freed port (macOS hands ephemeral ports out in sequence, so a loaded machine
+    /// can land on one), and a child that another test forked may hold a copy of the old listener until its exec. Both let
+    /// go soon, while a replaced door that kept its listener would keep it for good, so a bind still refused after five
+    /// seconds fails the test, which is the property it is there for.
     fn start_when_free(addr: SocketAddr) -> Result<Door, String> {
         let until = Instant::now() + Duration::from_secs(5);
         loop {
