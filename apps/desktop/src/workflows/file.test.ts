@@ -155,6 +155,32 @@ describe("a workflow file", () => {
     expect(why({ ...good, schedule: { kind: "monthly", day: 31, at: "09:00" } })).toEqual(["day", undefined]);
   });
 
+  it("reads the webhook that may start it, one of the two events an address takes, and refuses any other (item 109)", () => {
+    for (const webhook of ["github.pull_request.opened", "stripe.payment_intent.succeeded"]) {
+      const r = read({ ...good, webhook });
+      expect("workflow" in r && r.workflow.webhook).toBe(webhook);
+    }
+    const { schedule: _s, ...manual } = good;
+    expect("workflow" in read({ ...manual, webhook: "github.pull_request.opened" })).toBe(true);
+    for (const webhook of ["github.pull_request.closed", "github", "stripe.charge.succeeded", "", 1, null, ["github.pull_request.opened"], { on: "github.pull_request.opened" }]) {
+      expect(why({ ...good, webhook })).toEqual(["webhook", undefined]);
+    }
+    // a file without one is started by no webhook
+    const r = read(good);
+    expect("workflow" in r && "webhook" in r.workflow).toBe(false);
+  });
+
+  it("holds the webhook to the allowed text: adding, dropping or changing it changes the digest (items 91 and 109)", () => {
+    const digest = (o: unknown) => {
+      const r = read(o);
+      return "workflow" in r ? r.workflow.digest : null;
+    };
+    const none = digest(good);
+    const pr = digest({ ...good, webhook: "github.pull_request.opened" });
+    const pay = digest({ ...good, webhook: "stripe.payment_intent.succeeded" });
+    expect(new Set([none, pr, pay]).size).toBe(3);
+  });
+
   it("refuses a zone this computer does not know", () => {
     expect(why({ ...good, timeZone: "Mars/Olympus" })).toEqual(["zone", undefined]);
     expect(why({ ...good, timeZone: "" })).toEqual(["zone", undefined]);

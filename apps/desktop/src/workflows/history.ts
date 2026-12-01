@@ -3,6 +3,7 @@
 // RUNS_KEPT runs that did something, and its newest skipped runs up to Settings › Workflows' "Skipped runs kept" (T3 Code's
 // Labs setting of the same name). A run still going is never dropped. A record that cannot be read is left out, never an error.
 import { maskSecrets } from "../lib/secrets";
+import { isHookEvent, type HookEvent } from "./hooks";
 import type { ProjectWhy } from "./host";
 import type { SkipWhy } from "./schedule";
 
@@ -48,7 +49,11 @@ export type BlockWhy =
   | "no_lane"
   /** item 114: the run started with nobody there, and the project's own git config names a program for git to run or another
    *  address to fetch from (the setting is the run's `detail`), so no lane was made and nothing ran */
-  | "config";
+  | "config"
+  /** item 109: a webhook's delivery came for a workflow whose allowed file does not start on that event */
+  | "event"
+  /** item 109: a webhook's delivery came for a workflow whose file is not in the folder, or is not a workflow now */
+  | "unreadable";
 
 export type RunState = "running" | "done" | "failed" | "stopped" | "skipped";
 
@@ -58,7 +63,10 @@ export interface RunRec {
   file: string;
   /** its name when it ran */
   name: string;
-  by: "person" | "schedule";
+  /** who started it: a person's press, the clock, or a webhook's delivery (item 109) */
+  by: "person" | "schedule" | "webhook";
+  /** item 109: the event of the delivery that started it, or that was kept as skipped */
+  event?: HookEvent;
   /** when it started, or (skipped) when it was due; ms */
   at: number;
   /** the time it was due, for a run the schedule started or skipped */
@@ -77,7 +85,8 @@ export interface RunRec {
 }
 
 const STATES: readonly RunState[] = ["running", "done", "failed", "stopped", "skipped"];
-const WHYS: readonly string[] = ["agent", "start", "send", "turn", "ended", "interrupted", "person", "off", "closed_lane", "app_closed", "closed", "asleep", "busy", "not_allowed", "changed", "missing", "link", "too_broad", "app_folder", "not_repo", "no_git", "unchecked", "moved", "no_lane", "config"];
+const WHYS: readonly string[] = ["agent", "start", "send", "turn", "ended", "interrupted", "person", "off", "closed_lane", "app_closed", "closed", "asleep", "busy", "not_allowed", "changed", "missing", "link", "too_broad", "app_folder", "not_repo", "no_git", "unchecked", "moved", "no_lane", "config", "event", "unreadable"];
+const BY: readonly string[] = ["person", "schedule", "webhook"];
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const short = (v: unknown, max: number): string | undefined => (typeof v === "string" && v && v.length <= max ? v : undefined);
 
@@ -94,9 +103,10 @@ function parseRun(v: unknown): RunRec | null {
   const id = short(o.id, 64);
   const file = short(o.file, 100);
   const name = short(o.name, 200);
-  if (!id || !file || !name || (o.by !== "person" && o.by !== "schedule") || !num(o.at) || !num(o.steps) || !num(o.reached)) return null;
+  if (!id || !file || !name || !BY.includes(o.by as string) || !num(o.at) || !num(o.steps) || !num(o.reached)) return null;
   if (!STATES.includes(o.state as RunState)) return null;
-  const r: RunRec = { id, file, name, by: o.by, at: o.at, steps: o.steps, reached: o.reached, state: o.state as RunState };
+  const r: RunRec = { id, file, name, by: o.by as RunRec["by"], at: o.at, steps: o.steps, reached: o.reached, state: o.state as RunState };
+  if (r.by === "webhook" && isHookEvent(o.event)) r.event = o.event;
   if (num(o.due)) r.due = o.due;
   if (typeof o.why === "string" && WHYS.includes(o.why)) r.why = o.why as RunRec["why"];
   const detail = short(o.detail, DETAIL_MAX + 1);
