@@ -50,6 +50,8 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
       seen("quiesce");
       await over.quiesce?.();
     },
+    // item 163m: an operation that has not ended when the wait for it is over is given up as unknown
+    abandon: async () => void seen("abandon"),
     stop: () => seen("stop"),
   };
   const display = createDisplay(
@@ -271,7 +273,7 @@ describe("returning", () => {
     expect(r.log.filter((l) => l.startsWith("close"))).toHaveLength(1);
   });
 
-  it("does not wait for an effect that does not end, past RETURN_WAIT_MS, and then goes on", async () => {
+  it("does not wait for an effect that does not end, past RETURN_WAIT_MS, and then goes on, giving it up as unknown before the window is given back", async () => {
     const r = rig({ quiesce: () => new Promise(() => {}) });
     await r.display.open("lane-1");
     r.view();
@@ -283,7 +285,9 @@ describe("returning", () => {
     expect(r.log).toEqual(["quiesce [returning away]"]);
     await flush(2);
     await back;
-    expect(r.log).toEqual(["quiesce [returning away]", "close [returning away]", "stop [returning away]"]);
+    // Item 163m: the operation is given up as unknown before the window is given back, which is when the shell lets go of its one slot,
+    // so a call that never answers does not refuse every later window. It is never cancelled, and an effect that did end is not given up.
+    expect(r.log).toEqual(["quiesce [returning away]", "abandon [returning away]", "close [returning away]", "stop [returning away]"]);
     expect(r.store.get().phase).toBe("main");
   });
 
@@ -428,5 +432,64 @@ describe("whether the person is in the window", () => {
     await flush(WATCH_MS);
     await back.display.giveBack();
     expect(back.store.get()).toMatchObject({ phase: "main", focused: false });
+  });
+});
+
+// Item 163m (docs/second-window.md "Runtime changes, sign-out or shop switch"): before the person's own switch of shop, the lane comes back
+// under the shop it was moved under, and the switch learns whether anything the window asked for was still running.
+describe("a switch of shop", () => {
+  async function inWindow(over: Parameters<typeof rig>[0] = {}) {
+    const r = rig(over);
+    await r.display.open("lane-1");
+    r.view();
+    await flush(FAST_MS);
+    r.log.length = 0;
+    return r;
+  }
+
+  it("may go on at once with nothing in the window, and the shell is asked nothing", async () => {
+    const r = rig();
+    expect(await r.display.beforeScopeChange()).toBe(true);
+    expect(r.log).toEqual([]);
+  });
+
+  it("brings the lane back first, saying why, and may go on once what main ran for the window has ended", async () => {
+    let finish!: () => void;
+    const r = await inWindow({ quiesce: () => new Promise<void>((resolve) => (finish = resolve)) });
+    let answer: boolean | undefined;
+    void r.display.beforeScopeChange().then((ok) => (answer = ok));
+    await flush(RETURN_WAIT_MS / 2);
+    // the switch waits while the window's last operation is still being carried out
+    expect(answer).toBeUndefined();
+    expect(r.store.get().phase).toBe("returning");
+    finish();
+    await flush();
+    expect(answer).toBe(true);
+    expect(r.log).toEqual(["quiesce [returning away]", "close [returning away]", "stop [returning away]"]);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false, note: "scope", laneId: "lane-1" });
+    // and nobody asked main to come forward: the person is where they made the switch
+    expect(r.log.filter((l) => l.startsWith("focusMain"))).toEqual([]);
+  });
+
+  it("says the switch should wait when what main ran for the window has not ended, and still gives the lane back, that operation given up", async () => {
+    const r = await inWindow({ quiesce: () => new Promise<void>(() => {}) });
+    const asked = r.display.beforeScopeChange();
+    await flush(RETURN_WAIT_MS);
+    expect(await asked).toBe(false);
+    expect(r.log).toEqual(["quiesce [returning away]", "abandon [returning away]", "close [returning away]", "stop [returning away]"]);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false, note: "scope" });
+    // the lane is main's now, so the switch asked again may go on at once
+    expect(await r.display.beforeScopeChange()).toBe(true);
+  });
+
+  it("is the return already under way when one has begun, and gets that return's answer", async () => {
+    const r = await inWindow({ quiesce: () => new Promise<void>(() => {}) });
+    const back = r.display.giveBack("closed");
+    const asked = r.display.beforeScopeChange();
+    await flush(RETURN_WAIT_MS);
+    await back;
+    expect(await asked).toBe(false);
+    expect(r.log.filter((l) => l.startsWith("close"))).toHaveLength(1);
+    expect(r.store.get().note).toBe("closed");
   });
 });

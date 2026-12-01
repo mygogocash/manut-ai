@@ -1,4 +1,4 @@
-import type { ActiveOnDay14, GateMeasure, GateShop, GateStatus, PilotGate, SubscriptionPayment } from "./types";
+import type { ActiveOnDay14, GateLeftOut, GateMeasure, GateShop, GateStatus, PilotGate, SubscriptionPayment } from "./types";
 
 /// The Phase 1 gate's rules for practice mode, the same as the API's (`apps/api/src/pilot-gate.ts`, and
 /// docs/pilot-api.md, "The pilot gate"), so the console shows in practice what it shows against the real backend.
@@ -35,6 +35,9 @@ export type GateShopInput = {
   selfServe?: boolean;
   addedToCohort?: boolean;
 };
+
+/// A shop whose owner said yes to deleting it, as the deletion record keeps it after the shop is gone.
+export type GateDeletionInput = { tenant: string; name: string; confirmedAt: string; deletedAt?: string };
 
 function paidOf(payments: SubscriptionPayment[]): { paidAt?: string; paidSatang: number } {
   const ordered = [...payments].sort(
@@ -84,8 +87,11 @@ function gateShop(input: GateShopInput, nowMs: number): GateShop {
   };
 }
 
-export function pilotGate(inputs: GateShopInput[], nowMs: number): PilotGate {
-  const shops = inputs.map((input) => gateShop(input, nowMs));
+/// As the API: a shop whose owner said yes to deleting it has no row and is not counted from that yes, whether or not
+/// its deletion finished, and is named in `leftOut` with why, oldest yes first.
+export function pilotGate(inputs: GateShopInput[], nowMs: number, deletions: GateDeletionInput[]): PilotGate {
+  const leaving = new Set(deletions.map((deletion) => deletion.tenant));
+  const shops = inputs.filter((input) => !leaving.has(input.tenant)).map((input) => gateShop(input, nowMs));
   // A shop its owner made is listed and left out of the counts until an operator adds it, as the API does.
   const counted = shops.filter((shop) => shop.inCohort !== false && shop.trialEnded);
   const measure = (count: number, thresholdPercent: number): GateMeasure => ({
@@ -98,10 +104,15 @@ export function pilotGate(inputs: GateShopInput[], nowMs: number): PilotGate {
   const active = measure(counted.filter((shop) => shop.activeOnDay14 === "yes").length, ACTIVE_THRESHOLD_PERCENT);
   const status: GateStatus =
     counted.length === 0 ? "not_enough_data" : paid.met && active.met ? "on_track" : "below_line";
+  const leftOut = [...deletions]
+    .sort((a, b) => Date.parse(a.confirmedAt) - Date.parse(b.confirmedAt) || (a.tenant < b.tenant ? -1 : a.tenant > b.tenant ? 1 : 0))
+    .map(({ tenant, name, confirmedAt, deletedAt }): GateLeftOut =>
+      ({ tenant, name, reason: "deletion_confirmed", confirmedAt, ...(deletedAt ? { deletedAt } : {}) }));
   return {
     asOf: new Date(nowMs).toISOString(),
     rules: { trialDays: TRIAL_DAYS, priceSatang: SUBSCRIPTION_PRICE_SATANG, activeWindowDays: ACTIVE_WINDOW_DAYS },
     shops,
+    leftOut,
     cohort: { counted: counted.length, paid, active, status },
   };
 }

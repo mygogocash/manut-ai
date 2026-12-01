@@ -11,5 +11,5 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 
 | Item | Branch | Brief | State (1 Dec 2026, evening) |
 | --- | --- | --- | --- |
-| 153m, the daemon's open under load | `fix/daemon-tombstones` | `153m-opus.md` | A Claude Opus helper on `sub4` |
-| 163m, the second window's lifecycle | `feat/window-lifecycle` | `163m-opus.md` | A Claude Opus helper on `sub2` |
+| 163p, the second window's remaining review points | `feat/window-review-points` | `163p-sonnet.md` | A Claude Sonnet helper on `sub4` |
+| 108n, 108m's probe test isolated | `fix/probe-test` | `108n-sonnet.md` | A Claude Sonnet helper, queued for the next free account |

@@ -29,6 +29,7 @@ import { modelAdminRoute } from "./model-gateway";
 import { ACCOUNT_DELETION_PATH, accountRoute } from "./account-deletion";
 import { peopleRoute, queryNamesSession } from "./people";
 import { timingSafeEqual } from "./timing-safe";
+import { ownerCardOnProposal, ownerLineRoute, OWNER_LINE_WEBHOOK, pruneOwnerLine, runMorningBriefs } from "./owner-line";
 import { pilotRoute } from "./pilot";
 import { routinesRoute } from "./routines";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
@@ -106,6 +107,9 @@ export interface Env {
   /// The shop's live feed (feed.ts; docs/turning-on.md). Like the others, the operator's dynamic record wins over it, and
   /// no environment sets it: the feed stays off until the owner says.
   SHOP_FEED?: string;
+  /// Owner messages on LINE (owner-line.ts): unset in every environment, so
+  /// nothing reaches an owner until the owner of Manut AI turns it on.
+  OWNER_LINE?: string;
   /// Linear webhook signing secret (`wrangler secret put
   /// LINEAR_WEBHOOK_SECRET`). Never in config; without it every delivery is
   /// refused as unsigned.
@@ -238,6 +242,8 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   }
   else if (request.method === "POST" && pathname === "/v1/inbound/linear") binding = env.LINEAR_INBOUND_LIMITER;
   else if (request.method === "POST" && pathname.startsWith("/v1/inbound/line/")) binding = env.LINE_INBOUND_LIMITER;
+  // Manut AI's own LINE webhook (owner-line.ts) shares the shops' limit: LINE delivers both.
+  else if (request.method === "POST" && pathname === OWNER_LINE_WEBHOOK) binding = env.LINE_INBOUND_LIMITER;
   // Keep the retired deletion route in its existing ingress bucket, shared with account deletion below. The route
   // itself returns 410 without reading a session or touching tenant data.
   else if (request.method === "DELETE" && pathname === "/v1/tenant/data") binding = env.TENANT_DELETE_LIMITER;
@@ -388,6 +394,11 @@ const ADMIN_METHODS = new Set([
   "GET /v1/admin/routines", "POST /v1/admin/routines", "POST /v1/admin/routines/pause", "POST /v1/admin/routines/resume",
   "POST /v1/admin/routines/remove", "POST /v1/admin/team/pause", "POST /v1/admin/team/resume",
   "GET /v1/admin/templates", "GET /v1/admin/questions", "POST /v1/admin/questions/answer",
+  // Owner messages on LINE (owner-line.ts): Manut AI's account, an owner's
+  // link code, unlinking, and retrying an owner's card.
+  "GET /v1/admin/pilot/owner-line", "POST /v1/admin/pilot/owner-line/account",
+  "POST /v1/admin/pilot/owner-line/link-codes", "POST /v1/admin/pilot/owner-line/unlink",
+  "POST /v1/admin/pilot/owner-line/cards",
 ]);
 
 /// Only platform-authenticated Access context is trusted, never a JWT header
@@ -434,6 +445,11 @@ export type FeatureFlags = {
   /// Buddy's chat on the owner's session (chat.ts, docs/pilot-api.md "Chat"): `POST /v1/chat/messages` answers 403
   /// `feature_disabled` until it is on, so no message makes a model call. Reading and deleting what was kept stay open.
   buddyChat: boolean;
+  /// Owner messages on LINE (owner-line.ts): Manut AI's webhook, link codes,
+  /// approval cards and the morning brief. Off until the owner gives the go
+  /// and Manut AI's LINE Official Account exists; while off, the webhook
+  /// answers 404 and nothing is sent.
+  ownerLine: boolean;
 };
 
 async function featureFlags(env: Env): Promise<FeatureFlags> {
@@ -447,6 +463,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
     artifactLinks: env.ARTIFACT_LINKS === "1",
     skillLinks: env.SKILL_LINKS === "1",
     buddyChat: env.BUDDY_CHAT === "1",
+    ownerLine: env.OWNER_LINE === "1",
   };
   try {
     const response = await authCall(env, "/flags");
@@ -468,6 +485,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
       artifactLinks: typeof dynamic.artifactLinks === "boolean" ? dynamic.artifactLinks : defaults.artifactLinks,
       skillLinks: typeof dynamic.skillLinks === "boolean" ? dynamic.skillLinks : defaults.skillLinks,
       buddyChat: typeof dynamic.buddyChat === "boolean" ? dynamic.buddyChat : defaults.buddyChat,
+      ownerLine: typeof dynamic.ownerLine === "boolean" ? dynamic.ownerLine : defaults.ownerLine,
     };
   } catch {
     return defaults;
@@ -840,11 +858,20 @@ export default {
       }
     }
 
+    // Owner messages on LINE (owner-line.ts): Manut AI's own webhook and its
+    // operator routes. They sit under the pilot's admin path, so they are
+    // answered first; the ingress limit and the admin gate already ran above.
+    const flags = () => featureFlags(env);
+    const owner = await ownerLineRoute(request, url, env, ctx, flags);
+    if (owner) return owner;
+
     // Manut AI pilot (pilot.ts): the LINE webhook, the owner's signed
     // approval link, and the operator console. Its ingress limits and the
     // admin gate already ran above; flags are read only by routes that need
-    // them.
-    const pilot = await pilotRoute(request, url, env, ctx, () => featureFlags(env));
+    // them. A proposed reply's card to its owner goes out after the answer.
+    const pilot = await pilotRoute(request, url, env, ctx, flags, {
+      replyProposed: (tenant, actionId) => ctx.waitUntil(ownerCardOnProposal(env, flags, tenant, actionId)),
+    });
     if (pilot) return pilot;
 
     // The model gateway's operator routes (model-gateway.ts). The admin gate
@@ -2422,5 +2449,17 @@ export default {
     }
 
     return json({ error: "not_found" }, 404);
+  },
+
+  /// The Worker's cron trigger (wrangler.jsonc, `0,30 1 * * *`): the owners'
+  /// morning brief on LINE at 08:00 Bangkok time, and a second run at 08:30
+  /// that retries what the first could not finish (owner-line.ts). A shop's brief is
+  /// claimed for its date before it is sent and carries a retry key made from
+  /// the shop and the date, so neither run, nor the platform running one
+  /// again, sends it twice. With `ownerLine` off it sends nothing; expired
+  /// codes and closed guess windows are dropped either way.
+  async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await pruneOwnerLine(env, Date.now());
+    await runMorningBriefs(env, () => featureFlags(env), controller.scheduledTime);
   },
 };

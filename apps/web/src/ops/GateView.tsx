@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
-import { ApiError, useApi, type GateMeasure, type GateShop, type NewSubscriptionPayment, type PilotGate,
+import { ApiError, useApi, type GateLeftOut, type GateMeasure, type GateShop, type NewSubscriptionPayment, type PilotGate,
   type SubscriptionPayment } from "../api";
 import { formatBaht, formatDate, formatStamp, parseBahtToSatang } from "../format";
 import { useLoad } from "./useLoad";
@@ -71,6 +71,7 @@ export function GateView({ onForget }: { onForget: () => void }) {
               />
             </div>
             <CohortTable gate={data} onChanged={gate.reload} />
+            {data.leftOut && data.leftOut.length > 0 ? <LeftOutList shops={data.leftOut} /> : null}
           </div>
           <aside className="side2" aria-label={gateWords.sideLabel}>
             {data.shops.length > 0 ? (
@@ -264,6 +265,43 @@ function ShopRow({ shop, rules, measuredAt, onChanged }: { shop: GateShop; rules
       </td>
       <td style={CELL}>{shop.lastDecisionAt ? formatStamp(shop.lastDecisionAt, measuredAt) : gateWords.noDecision}</td>
     </tr>
+  );
+}
+
+/// The shops the gate leaves out, each with why: from the moment its owner said yes to deleting its data, a shop has no
+/// row above and is not in either share, so a share that moved says why here (docs/pilot-api.md, "The pilot gate"). A
+/// deletion that has not finished is finished from the shop's own page, as anywhere else in the console.
+function LeftOutList({ shops }: { shops: GateLeftOut[] }) {
+  return (
+    <section aria-labelledby="gate-left-title" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div className="band">
+        <h2 id="gate-left-title" className="h2" style={{ fontSize: 13, color: "inherit" }}>
+          {gateWords.leftOutTitle}
+        </h2>
+        <span>{gateWords.leftOutNote(shops.length)}</span>
+      </div>
+      <p className="hint" style={{ padding: "0 10px", margin: 0 }}>
+        {gateWords.leftOutHint}
+      </p>
+      <ul aria-labelledby="gate-left-title" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {shops.map((shop) => (
+          <li key={shop.tenant} className="rowl"
+            style={{ flexWrap: "nowrap", alignItems: "flex-start", borderTop: "1px solid var(--line)" }}>
+            <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                <strong style={{ fontWeight: 500, overflowWrap: "anywhere" }}>{shop.name}</strong>
+                <span className={shop.deletedAt ? "tag" : "tag warn"}>
+                  {shop.deletedAt ? gateWords.leftOutDeleted(shop.deletedAt) : gateWords.leftOutDeleting}
+                </span>
+              </span>
+              <span className="mut" style={{ fontSize: 12.5 }}>
+                {gateWords.leftOutWhy(shop)}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
