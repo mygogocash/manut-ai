@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type GateShop, type PilotGate } from "../src/api";
+import { ApiError, isAwaitingOwner, type GateShop, type PilotGate } from "../src/api";
 import { createFakeApi } from "../src/api/fake";
 import { GateView } from "../src/ops/GateView";
 import { OpsConsole } from "../src/ops/OpsConsole";
@@ -75,6 +75,8 @@ describe("the Pilot gate view", () => {
       ["Som Tam Nua", "14 December", "Day 9 of 14", "Not yet", "Not yet", "09:00"],
       ["Kanom Jeen", "Not started", "Starts when LINE is connected", "Not yet", "Not yet", "None yet"],
     ]);
+    // No shop was left out (and an API from before shops were left out sends no list): nothing to name.
+    expect(screen.queryByRole("region", { name: "Left out of the count" })).toBeNull();
   });
 
   it("lists a shop its owner made in the app as not counted, past its day 14 and paid, and says when an operator added one", async () => {
@@ -114,10 +116,54 @@ describe("the Pilot gate view", () => {
     const ended = { name: "Khao Hom", trialStartedAt: "2026-12-07T03:00:00.000Z", decisions: ["2026-12-18T05:00:00.000Z"],
       subscriptionPayments: [] };
     const now = Date.parse("2027-01-10T03:00:00.000Z");
-    const left = pilotGate([{ tenant: "t1", ...ended }, { tenant: "t2", ...ended, selfServe: true }], now);
+    const left = pilotGate([{ tenant: "t1", ...ended }, { tenant: "t2", ...ended, selfServe: true }], now, []);
     expect(left.shops.map((one) => [one.selfServe, one.inCohort])).toEqual([[undefined, true], [true, false]]);
     expect(left.cohort.counted).toBe(1);
-    expect(pilotGate([{ tenant: "t2", ...ended, selfServe: true, addedToCohort: true }], now).cohort.counted).toBe(1);
+    expect(pilotGate([{ tenant: "t2", ...ended, selfServe: true, addedToCohort: true }], now, []).cohort.counted).toBe(1);
+  });
+
+  it("leaves a shop out from its owner's yes to deleting it and names it, in practice as on the API", async () => {
+    const { pilotGate } = await import("../src/api/gate");
+    const ended = { trialStartedAt: "2026-12-07T03:00:00.000Z", decisions: ["2026-12-18T05:00:00.000Z"],
+      subscriptionPayments: [] };
+    const now = Date.parse("2027-01-10T03:00:00.000Z");
+    const shops = [{ tenant: "t1", name: "Baan Mali", ...ended }, { tenant: "t2", name: "Sabai Tea", ...ended }];
+    expect(pilotGate(shops, now, []).cohort.counted).toBe(2);
+    // Sabai Tea is still being deleted, so its records are still read; Khao Hom's deletion finished and it is gone.
+    const gate = pilotGate(shops, now, [
+      { tenant: "t2", name: "Sabai Tea", confirmedAt: "2027-01-08T03:00:00.000Z" },
+      { tenant: "t3", name: "Khao Hom", confirmedAt: "2027-01-02T03:00:00.000Z", deletedAt: "2027-01-02T03:00:04.000Z" },
+    ]);
+    expect(gate.shops.map((one) => one.tenant)).toEqual(["t1"]);
+    expect(gate.cohort.counted).toBe(1);
+    expect(gate.leftOut).toEqual([
+      { tenant: "t3", name: "Khao Hom", reason: "deletion_confirmed", confirmedAt: "2027-01-02T03:00:00.000Z",
+        deletedAt: "2027-01-02T03:00:04.000Z" },
+      { tenant: "t2", name: "Sabai Tea", reason: "deletion_confirmed", confirmedAt: "2027-01-08T03:00:00.000Z" },
+    ]);
+  });
+
+  it("names each shop left out because its owner said yes to deleting it, and why, under the shops it counts", async () => {
+    const gate = gateOf([BAAN_MALI, SOM_TAM], { counted: 1, paid: measure(1, 100, 25, true), active: measure(1, 100, 50, true),
+      status: "on_track" });
+    renderGate({ ...gate, leftOut: [
+      { tenant: "t2", name: "Sabai Tea", reason: "deletion_confirmed", confirmedAt: "2026-12-12T08:00:00.000Z",
+        deletedAt: "2026-12-12T08:00:03.000Z" },
+      { tenant: "t7", name: "Khao Man Gai", reason: "deletion_confirmed", confirmedAt: "2026-12-21T02:00:00.000Z" },
+    ] });
+
+    const left = await screen.findByRole("region", { name: "Left out of the count" });
+    expect(within(left).getByText("2 shops")).toBeTruthy();
+    expect(within(left).getByText(
+      "A shop leaves the count once its owner says yes to deleting its data, even before the deletion finishes. The shares above do not include these shops.",
+    )).toBeTruthy();
+    const items = within(within(left).getByRole("list", { name: "Left out of the count" })).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Sabai TeaDeleted 12 DecemberIts owner said yes to deleting its data on 12 December.",
+      "Khao Man GaiDeletion not finishedIts owner said yes to deleting its data on 21 December.",
+    ]);
+    // They have no row among the shops counted.
+    expect(tableRows().map((row) => row[0])).toEqual(["Baan Mali", "Som Tam Nua"]);
   });
 
   it("says which share is under its line when the pilot is below the line", async () => {
@@ -235,6 +281,28 @@ describe("the Pilot gate in the console", () => {
     expect((await within(form).findByRole("alert")).textContent).toBe(
       "This slip is already recorded for Baan Mali. Nothing was recorded again.");
     expect(await api.listSubscriptionPayments("shop_baanmali")).toHaveLength(1);
+  });
+
+  it("leaves Baan Mali out once Fon says yes to deleting it and names it, never a deletion page's demo shop", async () => {
+    const { api } = await openGate();
+    expect(tableRows().map((row) => row[0])).toContain("Baan Mali");
+    const asked = await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Baan Mali" });
+    if (!isAwaitingOwner(asked)) throw new Error("expected Fon to be asked first");
+    const token = decodeURIComponent(asked.confirmUrl.split("/delete/")[1]!);
+    expect(await api.decideDeletion(token, true)).toMatchObject({ state: "deleted" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const left = await screen.findByRole("region", { name: "Left out of the count" });
+    expect(within(left).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Baan MaliDeleted 24 NovemberIts owner said yes to deleting its data on 24 November.",
+    ]);
+    expect(tableRows().map((row) => row[0])).not.toContain("Baan Mali");
+    // The deletion page's demo links are about copies of Khao Soi Nimman, a shop the console never lists.
+    expect(within(left).queryByText(/Khao Soi Nimman/)).toBeNull();
+    // Baan Mali was the one shop past its day 14, so nothing is counted now, and its payments are no longer offered.
+    expect(screen.getByText("Not enough data yet")).toBeTruthy();
+    const form = screen.getByRole("form", { name: "Record a subscription payment" });
+    expect((within(form).getByLabelText("Shop") as HTMLSelectElement).value).not.toBe("shop_baanmali");
   });
 
   it("shows each shop's own payments, and a shop in the side menu goes back to its messages", async () => {

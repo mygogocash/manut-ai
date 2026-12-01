@@ -14,6 +14,7 @@ import {
   type DeletedShop,
   type DeletionRequest,
   type FactSource,
+  type GateLeftOut,
   type GateStatus,
   type HelperRemoval,
   type Identity,
@@ -315,6 +316,21 @@ export const gateWords = {
   leaveItOut: "Leave it out",
   leaveItOutLabel: (shop: string) => `Leave ${shop} out of the pilot gate`,
   cohortFailed: (shop: string) => `${shop} could not be changed. Try again.`,
+
+  // Shops left out of the count, each with why (the owner's rule of 1 Dec 2026: a shop leaves the count once its owner
+  // says yes to deleting its data, before the deletion finishes, so a share that moved is never a mystery)
+  leftOutTitle: "Left out of the count",
+  leftOutNote: (count: number) => `${count} ${count === 1 ? "shop" : "shops"}`,
+  leftOutHint:
+    "A shop leaves the count once its owner says yes to deleting its data, even before the deletion finishes. The shares above do not include these shops.",
+  /// Why a shop is not counted. A reason this console has no words for yet is shown as the API's code, never dropped.
+  leftOutWhy: (shop: GateLeftOut) =>
+    shop.reason === "deletion_confirmed"
+      ? `Its owner said yes to deleting its data on ${formatDate(shop.confirmedAt)}.`
+      : `Left out: ${shop.reason as string}.`,
+  leftOutDeleted: (iso: string) => `Deleted ${formatDate(iso)}`,
+  /// The words the shop's own header uses for a deletion that stopped part way.
+  leftOutDeleting: "Deletion not finished",
 
   // Recording the shop's payment to Manut AI
   formTitle: "Record a subscription payment",

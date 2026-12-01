@@ -159,10 +159,24 @@ export type GateMeasure = { count: number; percent: number | null; thresholdPerc
 
 export type GateStatus = "not_enough_data" | "on_track" | "below_line";
 
+/// A shop the gate leaves out and names instead of counting, and why (docs/pilot-api.md, "The pilot gate"). The one reason
+/// is that its owner said yes to deleting its data, which takes it out of the count from that yes.
+export type GateLeftOut = {
+  tenant: string;
+  name: string;
+  reason: "deletion_confirmed";
+  /// When its owner said yes, which is when it left the count.
+  confirmedAt: string;
+  /// When its deletion finished; absent until the API's record of it says so.
+  deletedAt?: string;
+};
+
 export type PilotGate = {
   asOf: string;
   rules: { trialDays: number; priceSatang: number; activeWindowDays: number };
   shops: GateShop[];
+  /// Shops left out, oldest yes first. An API from before shops were left out this way sends none, which reads as none.
+  leftOut?: GateLeftOut[];
   cohort: { counted: number; paid: GateMeasure; active: GateMeasure; status: GateStatus };
 };
 
