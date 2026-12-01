@@ -599,32 +599,34 @@ machine; nothing of it runs in the client's origin. How the shell takes the wind
   app currently has only its English dictionary.
 - **Proof and limits.** Rust: `preview_view.rs` (33 tests, in Tauri's mock runtime and over stand-ins for the process
   table and the webview's snapshot) and the caller guard's three in `lib.rs`. They hold the port decision in layers
-  (`allowed_port`, `preview_roots`, `owns_from`, the opening, its recheck once the window is built, navigation, every look at
-  the window), the hold (`set_control`, `deliver`, and the real `input` through a window), the pace and changed content on a
-  clock the test sets, the 4 MiB and 4,096 pixel caps with a scaler that does not shrink, SVG under every label, the input
-  bounds, and the slot's life with its window; the ImageIO encoder and scaler run on a real PNG with no window, and a test
-  reads `mac.rs` for any screen-capture or permission call. TypeScript: `views.test.ts` (the machine's half over the real
-  `Server`: Work, the passkey's exact words, malformed fields, a refused port, other devices and channels, the hold, pace,
-  chunking, a late opening or capture, a lease that ran out during a capture, release during pending input, every closing
-  path), `viewsHost.test.ts` (the same over the real encrypted `RemoteMac`), `machine-client`'s `preview.test.ts`, the two
-  Preview components' tests, `apps/api/test/remote-mac.test.ts` (no picture or typing marker in any frame the real relay
-  carries), and two Playwright specs: `apps/desktop/e2e/machine-preview.spec.ts` (the app's own `MachineViews` with a
-  recorder for the window) and `apps/web/e2e/machines.spec.ts` (the web demo's pretend machine, in four phone-sized
-  browsers). Sixty-two mutants were each run alone against the tests that name them, and 61 fail them. Port check: twelve in
-  `preview_view.rs` (the kind filter or the port dropped, port 0 allowed, the opening or its recheck skipped, navigation
-  asking nobody or comparing only the host, a look or a view's check ignoring the preview's end, a failed look saying yes,
-  the roots not marked as previews, the shell's answer always yes) and four in `serve.ts` and `views.ts` (port 0, a
-  fractional port, an address field, a refused port opened anyway). Take control: eleven in the shell (input delivered
-  without the hold, after its sender gave up, to a loading page or another view's name; arming a loading page, or before
-  the title says so; release not releasing; the title never saying control) and eight in TypeScript (the machine's two
-  checks of the hold, release, the client's click, typing, local release and acknowledgement). The caller guard: four (the
-  preview's or the outpost's name dropped, the registry asked first or never). Also Work (Take control and opening at
-  Watch), SVG, the size caps, the pace, and every way a view closes. One survives, and is equivalent: the machine's early
-  return for input without a hold (`views.ts`), whose check the queued input repeats; with both gone the tests fail. A first
-  pass left one more alive (a picture that finished after the viewer's lease ran out was still sent); a test was added and it
-  died. Every file was restored. The app was never started and no window of it opened; headless browsers ran the two specs,
-  and no permission prompt was raised. Not checked here, for the lead and the owner: the real WKWebView snapshot callback,
-  how a real page answers the injected click and typing, the window's title and look on a real screen, and a second machine.
+  (`allowed_port`, `preview_roots`, `owns_from`, the opening, its recheck once the window is built, navigation, every
+  look at the window), the hold (`set_control`, `deliver`, and the real `input` through a window), the pace and changed
+  content on a clock the test sets, the 4 MiB and 4,096 pixel caps with a scaler that does not shrink, SVG under every
+  label, the input bounds, and the slot's life with its window; the ImageIO encoder and scaler run on a real PNG with no
+  window, and a test reads `mac.rs` for any screen-capture or permission call. TypeScript: `views.test.ts` (the
+  machine's half over the real `Server`: Work, the passkey's exact words, malformed fields, a refused port, other
+  devices and channels, the hold, pace, chunking, a late opening or capture, a lease that ran out during a capture,
+  release during pending input, every closing path), `viewsHost.test.ts` (the same over the real encrypted `RemoteMac`),
+  `machine-client`'s `preview.test.ts`, the two Preview components' tests, `apps/api/test/remote-mac.test.ts` (no
+  picture or typing marker in any frame the real relay carries), and two Playwright specs:
+  `apps/desktop/e2e/machine-preview.spec.ts` (the app's own `MachineViews` with a recorder for the window) and
+  `apps/web/e2e/machines.spec.ts` (the web demo's pretend machine, in four phone-sized browsers). Sixty-two mutants were
+  each run alone against the tests that name them, and 61 fail them. Port check: twelve in `preview_view.rs` (the kind
+  filter or the port dropped, port 0 allowed, the opening or its recheck skipped, navigation asking nobody or comparing
+  only the host, a look or a view's check ignoring the preview's end, a failed look saying yes, the roots not marked as
+  previews, the shell's answer always yes) and four in `serve.ts` and `views.ts` (port 0, a fractional port, an address
+  field, a refused port opened anyway). Take control: eleven in the shell (input delivered without the hold, after its
+  sender gave up, to a loading page or another view's name; arming a loading page, or before the title says so; release
+  not releasing; the title never saying control) and eight in TypeScript (the machine's early return and its queued
+  check of the hold, alone and together; release; the client's click, typing, local release and acknowledgement). The
+  caller guard: four (the preview's or the outpost's name dropped, the registry asked first or never). Also Work (Take
+  control and opening at Watch), SVG, the size caps, the pace, and every way a view closes. One survives, and is
+  equivalent: the machine's early return for input without a hold (`views.ts`), whose check the queued input repeats;
+  with both gone the tests fail. A first pass left one more alive (a picture that finished after the viewer's lease ran
+  out was still sent); a test was added and it died. Every file was restored. The app was never started and no window of
+  it opened; headless browsers ran the two specs, and no permission prompt was raised. Not checked here, for the lead
+  and the owner: the real WKWebView snapshot callback, how a real page answers the injected click and typing, the
+  window's title and look on a real screen, and a second machine.
 
 ### 8. The machines page
 
