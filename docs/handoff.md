@@ -4,7 +4,7 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
-## Now (1 Dec 2026, afternoon): trains 16 and 17 merged as one; train 18 being integrated
+## Now (1 Dec 2026, evening): trains 16 to 19 merged; 163k and 108m being built
 
 The owner moved to a Mac with 18 cores and 64 GB (an M5 Max) and asked to use all of it and every AI account to go as fast
 as possible, to be asked whenever something is a bottleneck, and (later that night) to run every command without asking.
@@ -18,17 +18,17 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   things 153h had already fixed, so train 17 carried it), 108j on its own after two rounds of
   fixes (the door token never on the wire; queues in bytes), the host key's Debug, 180 (CI's run time: eight
   Playwright shards and the macOS Rust tests in two halves; a run alone takes about 10 minutes, and it is 18 jobs, so
-  bursts queue), and train 18 (153f, 153i and 163j, with every finding of five reviews; 153f's Settings is the first
-  place a person can turn the terminal helper on).
-- In flight: train 19 (108l, the preview window hardened in two rounds, and the API suite's `rows.filter` fix), green
-  but for the S2 test; the S2 test's fix (`fix/door-proof-deadline`: the app waits 5 s for the daemon's proof, from its
-  connect, while the daemon keeps its 3 s from its accept; a deadline is a timeout, not a refusal), checked under load
-  before it goes. 163k next, then 163l to 163n.
-- Next: 163k once 163j merges, then 163l, 163m and 163n; before 163n opens the second window, the three points under 163n
-  in `docs/backlog-notes.md`. Every item gets the lead's review, a fresh read on another account, before it merges.
+  bursts queue), train 18 (153f, 153i and 163j, with every finding of five reviews; 153f's Settings is the first
+  place a person can turn the terminal helper on), and train 19 (108l, the API suite's `rows.filter` line, and the
+  daemon's proof deadline that failed the S2 test in most macOS runs).
+- In flight: 163k (the bottom panel's shells in the second window) on `sub4`, and 108m (three network points the
+  reviews of 108j and 108l left) on `sub2`.
+- Next: 163l, 163m and 163n after 163k; before 163n opens the second window, the three points under 163n in
+  `docs/backlog-notes.md`. Every item gets the lead's review, a fresh read on another account, before it merges.
 - Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
-  helpers run with `claude-run.sh` on `sub2`, `sub3` and `info`, never on Fronk's account (`~/.claude-fronk`; the owner, 1
-  Dec). Each reaches its five-hour limit after a few hours of Opus and leaves its work in the worktree, and a continuation
+  helpers run with `claude-run.sh` on `sub2` and `sub4`, never on Fronk's account (`~/.claude-fronk`; the owner, 1 Dec).
+  The `~/.claude-info` folder is signed in as `sub3`, so `info` and `sub3` share one five-hour limit, and since the evening
+  of 1 Dec the lead's own session runs there. Each reaches its five-hour limit after a few hours of Opus and leaves its work in the worktree, and a continuation
   brief picks it up after the reset. Accounts `sub1` and `sub9` belong to an organisation that has turned Claude Code off.
 - CI since train 13: a push to the pilot branch is measured from the nearest green commit it holds (the merged item's or
   train's head), so a merge and its marked plan run only the docs' short jobs (`docs/decisions/2026-11-30-ci-green-trees.md`).
@@ -943,11 +943,17 @@ Every switch that turns a built part on, and what each needs from the owner, is 
 
 ## Known flaky tests (they fail only under heavy load)
 
+- Rust `s9_failed_auth_newer_version_and_shutdown_busy_leave_kept_session_running` (`tests/terminal_daemon.rs`): once in
+  nine runs of the whole file with three copies side by side (1 Dec, the lead's check of the S2 fix, heavier than CI), a
+  daemon exited during its startup before its socket was ready (`Daemon::ready`, line 73). Not seen on CI. If it shows
+  there, read which startup step gave up (the lock, the trust probe, the bind) before changing a test.
 - Rust `s2_real_pty_detach_wait_attach_shows_one_ask_and_accepts_only_attached_app_input` (`tests/terminal_daemon.rs`,
   item 153e): `door::connect` was refused (`PermissionDenied`) twice on 1 Dec, in the lead's local gate of train 16 under
   heavy load and on CI's macOS runner (run 46601511007, attempt 2); it passed alone and on each retry. `connect` gives that
   one error for several checks (the peer's lookup, its uid and pid against the lock file, the socket's inode before and
-  after, the proof within three seconds), so which one trips under load is not known yet. If it fails again, find which.
+  after, the proof within three seconds). Found and fixed the same evening (train 19): the app's
+  three seconds for the daemon's proof started at its connect and the daemon's at its accept, which a loaded Mac
+  reaches later; the app now waits five, the daemon keeps its three, and a deadline reads as a timeout, not a refusal.
 - `apps/api` `test/authority-history.property.test.ts` (item 178): its first test took 6.1 s of vitest's 5 on CI (run
   46606864388); since c0612a50 each of the file's four tests has a minute.
 

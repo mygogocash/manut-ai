@@ -6,23 +6,23 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 1, ready to build 1, waiting on another item 3, waiting on the owner 12, later 6, parked 4.
+In flight 2, ready to build 0, waiting on another item 3, waiting on the owner 12, later 6, parked 4.
 
-## In flight (1)
+## In flight (2)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 108l | `feat/preview-hardening` | The preview window, hardened after the lead's review of 108g: the port gate holds the preview's own address, not only its port; reading a picture, letting go and closing ... | Sonnet |
+| 108m | `feat/network-hardening` | Three points the lead's reviews of 108j and 108l left: another program bound to `::1` with a preview's port takes its connections (read every listening socket and refuse ... | Opus |
+| 163k | `feat/panel-transport` | Apply the same terminal transport to bottom-panel shells in `terminal/terms.ts` and layout placeholders in `terminal/state.ts`. No new terminal backend. Done when: Panel ... | Sonnet |
 
-## Ready to build (1)
+## Ready to build (0)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 163k | Apply the same terminal transport to bottom-panel shells in `terminal/terms.ts` and layout placeholders in `terminal/state.ts`. No new terminal backend. Done when: Panel ... | Sonnet |
 
 ## Waiting on another item (3)
 

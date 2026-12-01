@@ -9,6 +9,7 @@ changed (what was left, why the first one stopped). Remove an item's briefs once
 Helpers run on another signed-in Claude account (Codex was retired by the owner on 1 Dec; a brief named `-codex` is history)
 with `claude-run.sh` beside it, each with its brief on standard input.
 
-| Item | Branch | Brief | State (1 Dec 2026, afternoon) |
+| Item | Branch | Brief | State (1 Dec 2026, evening) |
 | --- | --- | --- | --- |
-| 108l, the preview window hardened | `feat/preview-hardening` | `108l-sonnet.md` | A Claude Sonnet helper, from 108g's review |
+| 163k, the bottom panel's shells in the second window | `feat/panel-transport` | `163k-sonnet.md` | A Claude Sonnet helper on `sub4` |
+| 108m, three network points the reviews left | `feat/network-hardening` | `108m-opus.md` | A Claude Opus helper on `sub2` |
