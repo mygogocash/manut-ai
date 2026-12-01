@@ -743,6 +743,14 @@ mod tests {
         assert!(standing.holds(t0));
     }
     #[test]
+    fn the_slot_an_opening_takes_starts_with_the_look_that_found_its_preview() {
+        // The window's first navigation is decided while it is still being built, before `open` makes a look of its own, so the
+        // look that let the opening through is what that navigation is held to.
+        let views = Views::default();
+        views.prepare(&Listening::on(&[5173]), 5173, "Preview".into(), "Taking control".into()).unwrap();
+        assert!(views.live.lock().unwrap().as_ref().unwrap().standing.holds(Instant::now()));
+    }
+    #[test]
     fn a_new_window_is_believed_from_its_opening_and_every_look_renews_what_its_hook_believes() {
         let app = tauri::test::mock_app(); let handle = app.handle().clone();
         let views = Views::default();
