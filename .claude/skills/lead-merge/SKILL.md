@@ -89,9 +89,11 @@ Read its report for what it did NOT do or could not check, then:
    shows as flaky, not red. A test that fails only under load is in `docs/handoff.md`, "Known flaky tests".
 4. Several items ready together need not wait for each other: each was checked on its own push. Merge them one after
    another; each merge moves the lead's branch, so the next item merges it in, pushes and waits once more. A full run
-   took about 12 minutes on 26 Nov when runners were free (its longest shard is `panel-max.spec.ts` alone, about 8
-   minutes), and a docs-only push a few. When the organisation's 20 job places are taken (a burst of Dependabot pull
-   requests, each a full run, held one run queued for 30 minutes that day), a run waits for places.
+   takes about 10 minutes when runners are free (1 Dec, item 180: eight Playwright shards of 4.5 to 7.5 minutes, with
+   `panel-max` split in four; the macOS Rust tests in two halves, 4.5 minutes on an M2 Pro runner and 9 on an M1, now the
+   long pole), and a docs-only push a few. A full run is 18 jobs, so when the organisation's 20 job places are taken (a
+   burst of helpers' pushes, or of Dependabot pull requests, which held one run queued for 30 minutes on 26 Nov), a run
+   waits for places.
 
    Or send them as a **merge train** (first done 29 Nov 2026 with items 174, 167g, 171, 167f and 167k): make a worktree
    with `start-item.sh train<N> merge-train chore/merge-train-<N>`, merge each item's checked head into it with
