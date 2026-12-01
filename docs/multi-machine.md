@@ -940,8 +940,11 @@ machine. Each is closed with a test that fails without it.
   have been cut short (one that fills the room it was given), or on a process of this user's that refuses to be read, the
   read is refused whole and the window with it. A process that has ended or waits to be reaped (`ESRCH`; a zombie answers
   so) and a descriptor closed or replaced since its process was read (`EBADF`, `ENOTSOCK`) hold nothing and are skipped.
-  The read runs with the looks, off the main thread, and only for a port one of the previews listens on; the navigation
-  hook still asks only the newest look.
+  So is a process that refuses (`EPERM`) because it now runs as another user, which the read asks of the system
+  (`PROC_PIDT_SHORTBSDINFO`, given for any process): one that started a setuid program since the list was made, as `ps`,
+  `top` and `sudo` are on macOS and as dev tools run `ps` all the time, which would otherwise have closed an open window
+  now and then. The read runs with the looks, off the main thread, and only for a port one of the previews listens on;
+  the navigation hook still asks only the newest look.
 - **One device's challenges refuse that device and no other.** Every ask that needs a passkey (Allow, an answer, Start, a
   move) takes a decision challenge, and an unanswered one waits out its minute, so one device that asked and never
   answered filled the 16 and refused every other device's Allow and Start. A device now holds at most 4 at once
@@ -968,12 +971,13 @@ machine. Each is closed with a test that fails without it.
   evict), and the lane row's test, which now says one socket held by two processes is one listener and two sockets on one
   address are two. TypeScript: `decision.test.ts` 15 to 16 (a device's share; the 28 filled by seven shares), and
   `serve.test.ts`'s sixteen-challenge test made the end-to-end one: a phone holds its four and is refused twenty more while
-  the other phone's Allow is settled, and `MAX_PHONES` times the share fits in the total. Fifteen mutants, each run alone
+  the other phone's Allow is settled, and `MAX_PHONES` times the share fits in the total. Eighteen mutants, each run alone
   against the tests that name it, all died: the gate ignoring other sockets, naming a socket by address and port alone,
   counting a wildcard against an exact socket, a failed read saying yes, the opening skipping the read, the macOS read
   seeing this process only (as `pcblist_n` does), a process that will not be read skipped, a read past its bound cut short,
-  and the socket's name not read; no device share, a share one larger, every device's challenges counted as one's, the
-  share counted before the expired are cleared, and the total back at 16; and a full pool evicting a socket alone at its
+  the socket's name not read, a process that refuses always left out, and one that left this user, or a socket of one,
+  still refusing the read; no device share, a share one larger, every device's challenges counted as one's, the share
+  counted before the expired are cleared, and the total back at 16; and a full pool evicting a socket alone at its
   address. Not checked here: a real dev server and a real intruder before a real WKWebView, and the Linux reads, which only
   CI's Linux runner runs (their parsers' tests run on any unix).
 
