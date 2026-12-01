@@ -258,6 +258,7 @@ export function getDisplay(): Display {
 }
 
 /** Moves a lane into the window. Nothing in the app calls it: the button, the menu entry and the key come with 163n's gate. */
+// @public Item 163g builds this entry on purpose; item 163n's button, menu entry and key call it.
 export const openLaneInWindow = (laneId: string): Promise<OpenResult> => getDisplay().open(laneId);
 /** The More menu's, the palette's and the placeholder's Return: the lane is main's again. */
 export const returnLaneToMain = (): Promise<void> => getDisplay().giveBack(null);

@@ -294,6 +294,25 @@ describe("a message is sent once", () => {
     expect(actions.getState()).toMatchObject({ text: "", note: null });
   });
 
+  it("is one send when its intent is delivered again: the shell's ledger answers a replayed id with the receipt it holds, refuses the same id with other words, and never runs an old id", async () => {
+    const made: Intent[] = [];
+    const { actions, bridge } = await rig({}, (b) => ({ ...b, enqueue: async (i) => (made.push(i), b.enqueue(i)) }));
+    types(actions, "delivered twice");
+    await drive(actions.send());
+    const original = made.find((i) => i.action.kind === "send")!;
+    expect(effects.filter((e) => e.op === "send")).toHaveLength(1);
+    // the same intent, byte for byte, handed to the shell again, as a lost answer and a retry would: its own receipt, and nothing runs
+    const again = await bridge.enqueue(original);
+    expect(again).toMatchObject({ ok: true, value: { operationId: original.operationId, state: "accepted" } });
+    // the same id with other words is a conflict, and an id the shell has passed is unknown: neither is ever run
+    const other = await bridge.enqueue({ ...original, action: { kind: "send", text: "other words under the same id" } } as Intent);
+    expect(other).toMatchObject({ ok: true, value: { state: "refused", reason: "operation_conflict" } });
+    const old = await bridge.enqueue({ ...original, operationId: original.operationId - 1 } as Intent);
+    expect(old).toMatchObject({ ok: true, value: { state: "unknown", reason: "evicted" } });
+    await flush(POLL_MS * 3);
+    expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "delivered twice" }]);
+  });
+
   it("is one send of the words as they were when Send was pressed, whatever is typed while it goes", async () => {
     let release!: () => void;
     const { actions } = await rig({ sendResult: () => new Promise<boolean>((resolve) => (release = () => resolve(true))) });
