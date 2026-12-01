@@ -17,9 +17,12 @@
 #
 # How many runs fit at once: GitHub's Free plan runs 20 jobs at a time for the whole organisation, 5 of them on macOS
 # (GitHub's "Actions limits", job concurrency for standard hosted runners). A full run is 18 jobs at its widest, once
-# What changed is done: nine checks (one of them on macOS) and nine Playwright shards. So one full run fits, and a
-# second full run started at the same moment begins with 2 places and takes the rest as the first run's short jobs end,
-# a few minutes later. Most pushes are not full runs: a docs push is three jobs, and a push to the desktop app thirteen.
+# What changed is done: ten checks (two of them on macOS, the Rust tests' two halves) and eight Playwright shards. So one
+# full run fits, and a second full run started at the same moment begins with 2 places and takes the rest as the first
+# run's short jobs end, a minute or two later; two full runs' macOS halves fit at once, and a third run's wait. Most
+# pushes are not full runs: a docs push is three jobs, and a push to the desktop app twelve. Item 180 (1 Dec 2026) made
+# the long jobs shorter rather than fewer: a full run takes about as many runner minutes as before, in about half the
+# time when runners are free.
 name: CI
 
 on:
@@ -148,6 +151,11 @@ jobs:
     # One job for each engine, side by side: together they took 11 minutes in one job (26 Nov 2026), and each installs
     # only its own browser. Each job runs the projects whose names end in its engine, (Chromium) or (WebKit), and keeps
     # its own summary and artifacts.
+    #
+    # Four workers, one to each of the runner's CPUs. These tests are short page checks with motion turned off, against
+    # one shared dev server, so the CPUs were not full: on 1 Dec 2026 two workers ran the specs in 6m 2s (WebKit) and
+    # 5m 8s (Chromium), and four in 3m 18s and 2m 58s, each test 8 to 13 percent slower and none retried (item 180). The
+    # desktop's shards stay at three (their job says why).
     name: Web on phones (${{ matrix.engine }})
     needs: changes
     if: needs.changes.outputs.phones == 'true'
@@ -185,7 +193,7 @@ jobs:
         working-directory: apps/web
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/playwright-results-web-phones-${{ matrix.browser }}.json
-        run: pnpm exec playwright test --project="*(${{ matrix.engine }})" --forbid-only --workers=2 --retries=1 --reporter=list,json --global-timeout=1200000
+        run: pnpm exec playwright test --project="*(${{ matrix.engine }})" --forbid-only --workers=4 --retries=1 --reporter=list,json --global-timeout=1200000
       - name: Write the counts to the job summary
         if: ${{ !cancelled() }}
         run: node .github/scripts/playwright-summary.mjs --title "Web on phones (${{ matrix.engine }})" --note "Every demo state of the owner's two pages on this engine's two phone sizes, in light and dark and at larger text. A failing test fails the run. docs/phone-pass.md says what this covers and what only a real phone can." "$RUNNER_TEMP/playwright-results-web-phones-${{ matrix.browser }}.json"
@@ -221,10 +229,10 @@ jobs:
       - uses: ./.github/actions/setup-workspace
       - run: pnpm --filter @manut/desktop test
       # The release workflow's rules (it never publishes, and the app's updater is tied to it), the Playwright summary's
-      # counts, the spec timings, the lead's merge on CI and its automatic merge of low-risk work (the classifier and the two
-      # scripts, item 130): they read the workflows, the desktop's config and the
-      # lead-merge skill's scripts, so they run where a change to any of them does.
-      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs
+      # counts, the spec timings, the macOS Rust halves (each test in exactly one, item 180), the lead's merge on CI and
+      # its automatic merge of low-risk work (the classifier and the two scripts, item 130): they read the workflows, the
+      # desktop's config and the lead-merge skill's scripts, so they run where a change to any of them does.
+      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs
 
   packages:
     name: Package tests
@@ -244,15 +252,35 @@ jobs:
     # The desktop app's Rust side, on Linux and on macOS. Linux needs Tauri's system libraries; macOS has what
     # it needs. Neither needs the front end built: without the custom-protocol feature, Tauri compiles in dev
     # mode and points at devUrl instead of embedding ../dist.
-    name: Desktop Rust (${{ matrix.os }})
+    #
+    # On macOS the tests run as two halves side by side (item 180). In one job the macOS run took 7 to 12 minutes, at
+    # times the longest job of a run: the lib's 1,600 tests are about 21 minutes of work spread over the
+    # runner's 5 CPUs, three quarters of it in the lane modules, which drive git (run 46595231039, 1 Dec 2026). The
+    # first half runs every test whose name holds one of the words in MACOS_HALF (libtest's filters) and the second
+    # every test whose name holds none of them (--skip), so each test runs in exactly one half, and a test added
+    # anywhere still runs. Before running, each half counts libtest's own lists of both halves and fails unless together
+    # they are every test. The words balance the halves by each test's time: the first half also runs cargo check, and
+    # the second the integration tests, one of which waits a minute by design. Linux runs everything in one job.
+    name: Desktop Rust (${{ matrix.label }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - label: ubuntu-latest
+            os: ubuntu-latest
+            half: all
+          - label: macos-latest, 1 of 2
+            os: macos-latest
+            half: named
+          - label: macos-latest, 2 of 2
+            os: macos-latest
+            half: rest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      MACOS_HALF: "lane:: lane_files:: lane_diff:: lane_land:: lane_source::"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -274,23 +302,55 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> target
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/pilot/')) }}
-      # --locked fails when Cargo.lock no longer matches Cargo.toml, instead of quietly rewriting it.
+      # --locked fails when Cargo.lock no longer matches Cargo.toml, instead of quietly rewriting it. On macOS the first
+      # half checks, for both.
       - name: cargo check
+        if: matrix.half != 'rest'
         working-directory: apps/desktop/src-tauri
         run: cargo check --locked
       - name: cargo test
+        if: matrix.half == 'all'
         working-directory: apps/desktop/src-tauri
         run: cargo test --locked
+      # The tests build first, so a compile error is said here and not inside a count. The counts are of libtest's lists
+      # (--list prints each test as "name: test", the lib's, the integration tests' and the doc tests'), which apply
+      # the same filters and skips as the run.
+      - name: cargo test (half ${{ matrix.half == 'named' && '1' || '2' }} of 2)
+        if: matrix.half != 'all'
+        working-directory: apps/desktop/src-tauri
+        env:
+          HALF: ${{ matrix.half }}
+        run: |
+          read -ra words <<< "$MACOS_HALF"
+          skips=()
+          for word in "${words[@]}"; do skips+=(--skip "$word"); done
+          cargo test --locked --no-run
+          listed() { cargo test --locked -- --list "$@" | grep -c ': test$' || true; }
+          every=$(listed)
+          named=$(listed "${words[@]}")
+          rest=$(listed "${skips[@]}")
+          echo "$every tests: $named whose names hold one of $MACOS_HALF, and $rest whose names hold none."
+          if [ "$every" -eq 0 ] || [ $((named + rest)) -ne "$every" ]; then
+            echo "::error::The two halves are not every test once: $named and $rest of $every."
+            exit 1
+          fi
+          if [ "$named" -eq 0 ]; then echo "::warning::No test's name holds a word of MACOS_HALF, so the second half runs them all."; fi
+          if [ "$HALF" = named ]; then cargo test --locked -- "${words[@]}"; else cargo test --locked -- "${skips[@]}"; fi
 
   e2e:
-    # The desktop's Playwright suite (apps/desktop/e2e, about 210 spec files) as nine shards side by side. Each shard
-    # runs one worker against one mock bridge (apps/desktop/playwright.config.ts), so the suite's time is split, not
-    # shared. Playwright's own --shard splits by test count, and a few files are far longer than the rest: on 26 Nov
-    # 2026 its six shards took from 6 to 17 minutes. So each shard runs whole spec files chosen by their measured time
-    # (.github/scripts/e2e-shards.mjs, reading apps/desktop/e2e/timings.json), and the shards end within a minute of
-    # each other. One file, panel-max.spec.ts, takes nearly eight minutes alone, and no shard can be shorter than it:
-    # nine shards bring the others to about its time (7m 45s alone and 7m 47s for the longest of the rest, by the
-    # timings of 26 Nov 2026), and a tenth would shorten nothing. A failing test fails its shard and the run.
+    # The desktop's Playwright suite (apps/desktop/e2e, about 270 spec files) as eight shards side by side, each of three
+    # workers against stand-ins of their own (apps/desktop/playwright.config.ts). Playwright's own --shard splits by test
+    # count, and a few files are far longer than the rest: on 26 Nov 2026 its six shards took from 6 to 17 minutes. So
+    # each shard runs whole spec files chosen by their measured time (.github/scripts/e2e-shards.mjs, reading
+    # apps/desktop/e2e/timings.json). A failing test fails its shard and the run.
+    #
+    # Why eight of three (item 180, 1 Dec 2026). Almost all of a shard's time is its tests: checkout, install and the
+    # browser take under a minute and the stand-ins start in under ten seconds, so more shards is what shortens the run.
+    # The suite is about 100 minutes of tests; four shards ran 9 to 13 minutes, eight plan at about 4m 20s each (the
+    # longest file is now about 2m 30s, since panel-max's slide cases were split into four files). Three workers is the
+    # most a 4-CPU runner holds: each makes a test about a third slower than one alone would, and four made tests fail
+    # (item 133). Eight shards cost about the same runner minutes as four, plus a minute of setup each, and a full run
+    # is 18 jobs at its widest, within the organisation's 20.
     name: Desktop Playwright (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
@@ -306,7 +366,7 @@ jobs:
       # split takes the matrix's own size.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -360,9 +420,10 @@ jobs:
   e2e-summary:
     # The shards' counts added up in one summary, with the failing tests of every shard in one list, and the suite's
     # result: this job fails when any shard failed, was cancelled or left no report. It also writes the spec files'
-    # fresh times as the `e2e-timings` artifact, which the lead commits with .github/scripts/e2e-timings.mjs <run id>
-    # when the shards drift apart; nothing here writes to the repository. It does not run the suite, so it needs no
-    # workspace: only the scripts, the spec folder and Node, which the runner has.
+    # fresh times as the `e2e-timings` artifact. The lead commits new timings with .github/scripts/e2e-timings.mjs and
+    # three green runs' ids (each file takes the median of the three) when the shards drift apart or spec files have
+    # been added; nothing here writes to the repository. It does not run the suite, so it needs no workspace: only the
+    # scripts, the spec folder and Node, which the runner has.
     name: Desktop Playwright (all shards)
     needs: [changes, e2e]
     if: ${{ !cancelled() && needs.changes.outputs.e2e == 'true' }}
@@ -384,10 +445,10 @@ jobs:
           pattern: playwright-results-*
           path: ${{ runner.temp }}/playwright-results
           merge-multiple: true
-      # --strict fails the job on a failed test, an error outside the tests, an unreadable report, or fewer than nine
+      # --strict fails the job on a failed test, an error outside the tests, an unreadable report, or fewer than eight
       # shards' reports. A flaky test (one that passed on its retry) is counted and named but does not fail it.
       - name: Write the counts of all shards to the job summary
-        run: node .github/scripts/playwright-summary.mjs --title "Desktop Playwright, all shards" --shards 4 --strict "$RUNNER_TEMP/playwright-results"
+        run: node .github/scripts/playwright-summary.mjs --title "Desktop Playwright, all shards" --shards 8 --strict "$RUNNER_TEMP/playwright-results"
       # A shard can fail outside its tests (its install, a step before the suite) and still have left a report, so the
       # shards' own result is checked too.
       - name: Check every shard passed
