@@ -285,6 +285,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # What the runner has, in the log. macOS runners differ by far: on 1 Dec 2026 one (5 CPUs of an M2 Pro) built the
+      # tests in 42 s and ran the lib's in 253 s, and most others took about 2m 15s and 500 s (item 180), so a slow
+      # Rust job is first a question of which runner it had.
+      - name: Say what the runner has
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            echo "cpus $(sysctl -n hw.ncpu), $(( $(sysctl -n hw.memsize) / 1048576 )) MB of memory, $(sysctl -n machdep.cpu.brand_string)"
+          else
+            echo "cpus $(nproc), $(free -m | awk '/Mem:/ {print $2}') MB of memory"
+          fi
       - if: runner.os == 'Linux'
         uses: ./.github/actions/tauri-linux-deps
       # Both images ship rustup. No rust-toolchain file pins a version, so this takes the newest stable, which
