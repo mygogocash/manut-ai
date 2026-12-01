@@ -76,6 +76,11 @@ export type RelayEnd =
 
 /// How long the relay gives a socket to say `hello` is 10 seconds; the phone waits a little longer for `ready`.
 export const READY_MS = 12_000;
+/// The most frames a socket holds that nothing has asked for yet: before `ready`, where the relay and the doors send none,
+/// and after it until a reader takes them, which is the welcome and little more. Whatever sends more is no relay or door to
+/// wait on, and on the desktop's local road anyone at the address it dialled can say `ready` and send without end before
+/// any key is proved; so past this the socket ends (`lost`) rather than the page holding what it sends.
+export const EARLY_FRAMES_MAX = 64;
 /// The phone's own keepalive: shorter than the Mac's 50 seconds, because a phone's network drops idle sockets sooner.
 export const PING_MS = 30_000;
 
@@ -223,7 +228,15 @@ export class RelayPipe {
       if (waiter) {
         this.#timers.clear(waiter.timer);
         waiter.resolve(data);
-      } else this.#queue.push(data);
+      } else if (this.#queue.length < EARLY_FRAMES_MAX) this.#queue.push(data);
+      else {
+        this.#end(endOf(1006, null));
+        try {
+          this.#socket.close(1000, "closed");
+        } catch {
+          // Already closed.
+        }
+      }
     };
     this.#socket.onclose = (event) => this.#end(endOf(event.code, this.#host));
     this.#ping = this.#timers.set(() => this.#keepAlive(), PING_MS);
@@ -291,8 +304,16 @@ export function dialRelay(params: {
     socket.onmessage = (event) => {
       const data = event.data instanceof ArrayBuffer ? new Uint8Array(event.data) : event.data;
       if (data instanceof Uint8Array) {
-        // The relay forwards nothing before `ready`; a frame here would be the Mac's, so it waits its turn.
-        early.push(data);
+        // The relay forwards nothing before `ready`; a frame here would be the Mac's, so it waits its turn, within bounds.
+        if (early.length < EARLY_FRAMES_MAX) early.push(data);
+        else {
+          try {
+            socket.close(1000, "closed");
+          } catch {
+            // Already closed.
+          }
+          finish({ ok: false, end: { why: "lost" } });
+        }
         return;
       }
       if (typeof data !== "string" || data === "pong") return;
