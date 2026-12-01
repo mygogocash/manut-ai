@@ -907,6 +907,15 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
         );
         return;
     }
+    // The descriptors a child of this test process sees before the pool exists. On a person's Mac that is none, but CI's macOS
+    // runner hands its steps a few it did not mark close-on-exec (the same four, 131, 140, 143 and 146, in every test process
+    // of the run on 1 Dec 2026). The pool must add none to them, so each listing below is compared with this one.
+    let listing = || {
+        let output = Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"]).output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+    let baseline = listing();
     let temp = Temp::new();
     term_daemon::prepare_app_spawn();
     let pid = door::spawn(
@@ -928,11 +937,7 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
     // The prepared pipe pool is already closed on exec while unrelated app launchers run concurrently.
     std::thread::scope(|scope| {
         for _ in 0..4 {
-            scope.spawn(|| {
-                let output = Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"]).output().unwrap();
-                assert!(output.status.success());
-                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[]");
-            });
+            scope.spawn(|| assert_eq!(listing(), baseline, "the prepared pool reached an ordinary child"));
         }
     });
     let until = Instant::now() + Duration::from_secs(8);
