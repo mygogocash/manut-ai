@@ -123,11 +123,15 @@ describe("hints", () => {
     expect(wake.mock.calls[0]).toEqual([]);
   });
 
-  it("go to one named window with no payload, and a lost one is not an error", async () => {
-    shell.emitTo.mockResolvedValue(undefined);
+  // item 163o: the secondary's capability grants no event emit, so a hint is a command whose recipient and event the shell names, and
+  // the page never emits an event of its own
+  it("go by the shell's command to one named window with no payload, and a lost one is not an error", async () => {
+    shell.invoke.mockResolvedValue(undefined);
     await shellBridge.hint("secondary");
-    expect(shell.emitTo.mock.calls).toEqual([["secondary", "windows-changed"]]);
-    shell.emitTo.mockRejectedValueOnce(new Error("no such window"));
+    await shellBridge.hint("main");
+    expect(shell.invoke.mock.calls).toEqual([["windows_hint", { to: "secondary" }], ["windows_hint", { to: "main" }]]);
+    expect(shell.emitTo).not.toHaveBeenCalled();
+    shell.invoke.mockRejectedValueOnce("wrong_target");
     await expect(shellBridge.hint("main")).resolves.toBeUndefined();
   });
 });

@@ -345,7 +345,7 @@ test("calls nothing of the shell but the window commands, whatever it is asked t
   await page.getByTestId("second-return").click();
   await page.waitForTimeout(800);
   const used = new Set(await page.evaluate(() => (window as any).__shell.commands as string[]));
-  for (const command of used) expect(command === "plugin:event|emit_to" || command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
+  for (const command of used) expect(command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
   for (const owner of ["windows_publish", "windows_drain", "windows_complete", "windows_forget", "windows_open_secondary", "windows_close_secondary", "windows_display"]) expect(used.has(owner), owner).toBe(false);
 });
 

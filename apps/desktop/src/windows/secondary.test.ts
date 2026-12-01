@@ -364,6 +364,28 @@ describe("what a window's entry can reach", () => {
     expect(styles).toEqual(["sessions/term/fonts.css", "sessions/term/paste-guard.css", "theme/base.css", "theme/contrast.css", "theme/fonts.css", "theme/tokens.css", "windows/secondary.css"]);
   });
 
+  // item 163o: the second window's capability grants `listen` and `unlisten` and no event emit (src-tauri/capabilities/secondary.json, pinned
+  // in lib.rs), so a page of it that tried to emit would be refused at run time. This is the other half: nothing it can reach tries to.
+  it("names only `listen` of the event module, and no raw emit, in everything a secondary's page can reach", () => {
+    const { files } = reach("windows/secondary.ts");
+    const named: string[] = [];
+    for (const file of files.filter((f) => !f.startsWith("i18n/"))) {
+      const path = join(SRC, file);
+      const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true, path.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      const visit = (node: ts.Node) => {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "@tauri-apps/api/event") {
+          const bindings = node.importClause?.namedBindings;
+          if (!bindings || !ts.isNamedImports(bindings)) throw new Error(`${file} imports the event module in a way this check cannot read`);
+          for (const element of bindings.elements) if (!element.isTypeOnly) named.push(`${file}: ${(element.propertyName ?? element.name).text}`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      expect(readFileSync(path, "utf8"), file).not.toMatch(/plugin:event\|emit|__TAURI__|\.emitTo?\(/);
+    }
+    expect(named).toEqual(["windows/bridge.ts: listen"]);
+  });
+
   it("reaches no owner of anything from the second window's entry, by name, including the owner of a terminal", () => {
     const { files } = reach("windows/secondary.ts");
     // 163h's owner of the pane and 163g's commands of main about the window are owners too (merged in train 18)

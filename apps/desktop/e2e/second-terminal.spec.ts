@@ -300,7 +300,7 @@ test("calls nothing but the window commands, whatever happens", async ({ page })
   await publish(page, { t: "end", why: "returned" });
   await expect(screenOf(page)).toHaveAttribute("data-phase", "end");
   const seen = await commands(page);
-  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "plugin:event|listen", "plugin:event|emit_to"]));
+  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_hint", "plugin:event|listen"]));
   expect(seen[0]).toBe("windows_bootstrap");
   // and it drew its own screen and not the app
   await expect(page.getByTestId("page-home")).toHaveCount(0);

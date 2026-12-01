@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { emitTo, listen } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
 import { decodeTarget, isRefusal, PROTOCOL_VERSION, type Generation, type Intent, type Receipt, type Result, type Snapshot, type SnapshotIdentity, type Target } from "./protocol";
 
 // What `windows_bootstrap` says of the calling window (src-tauri/src/windows.rs `Registration`). Nothing in it comes from
@@ -84,10 +84,12 @@ export const shellBridge: WindowBridge = {
   listen: (wake) => listen("windows-changed", () => wake()),
   // A hint carries no data and no authority: an event does not say who sent it (docs/second-window.md). The windows read
   // their state through the commands above on a hint, on focus and on a slow timer, so a hint that is lost or that reaches
-  // the wrong window costs only time.
+  // the wrong window costs only time. It goes by command (item 163o): the shell names the event and sends it to the other window, so no
+  // page emits an event of its own, and the second window's capability grants none, which keeps a script bug there from putting
+  // `threads-mcp-call` or any other event of the app on the wire. `label` is the window to hint; the shell refuses any but the other one.
   hint: async (label) => {
     try {
-      await emitTo(label, "windows-changed");
+      await invoke("windows_hint", { to: label });
     } catch {
       // the timer recovers a hint that did not go
     }

@@ -166,7 +166,7 @@ test("asks main for a pane by its name, for a page by the text it was of, and fo
   for (const sent of await queued(page)) expect(JSON.stringify(sent.action)).not.toContain("src/a.ts");
   // and nothing else of the shell was used: the window commands, and the event the page listens for
   const used = new Set(await page.evaluate(() => (window as any).__shell.commands as string[]));
-  for (const command of used) expect(command === "plugin:event|emit_to" || command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
+  for (const command of used) expect(command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
 });
 
 test("edits a file in main's buffer: the words go to main as they are typed, once after a pause, and Save is one request for that buffer", async ({ page }) => {
@@ -192,7 +192,7 @@ test("edits a file in main's buffer: the words go to main as they are typed, onc
   await expect(page.getByTestId("second-file-status")).toHaveText("Saved.");
   // the file on disk is main's to write: the window used no command but the window's own
   const used = new Set(await page.evaluate(() => (window as any).__shell.commands as string[]));
-  for (const command of used) expect(command === "plugin:event|emit_to" || command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
+  for (const command of used) expect(command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
 });
 
 test("shows a save conflict main holds with three choices, none of which merges: keep editing asks nothing, load from disk and overwrite are each one request", async ({ page }) => {
@@ -296,7 +296,7 @@ test.describe("Design in the preview's frame, in this window", () => {
     await expect(page.getByTestId("lane-preview-page").locator("iframe")).toHaveCount(1);
     // the window used no command of the shell but its own
     const used = new Set(await page.evaluate(() => (window as any).__shell.commands as string[]));
-    for (const command of used) expect(command === "plugin:event|emit_to" || command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
+    for (const command of used) expect(command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
   });
 
   test("picks through the overlay and puts the note in the lane's box as words, unsent: a draft goes to main and no message does", async ({ page }) => {
