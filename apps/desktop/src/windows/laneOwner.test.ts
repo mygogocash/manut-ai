@@ -626,13 +626,18 @@ describe("ending what main runs for the window (item 163g)", () => {
     const t = setup();
     const binding = await ownerFor(t.access);
     const client = await viewOf();
-    // the pass's own telling fails once, and the display is then given back: no later pass will try again once the binding is let go
-    shell.failNext.set("complete", 2);
+    // the shell takes none of the passes' tellings while the request is carried out, so the outcome main holds is not told yet
+    shell.failNext.set("complete", 1_000_000);
     const id = await ask(client, { kind: "send", text: "once" });
     expect(finalOf(id)).toBeUndefined();
+    // and then the display is given back: the first telling of the end fails too, and no later pass will try once the binding is let go
+    shell.failNext.set("complete", 1);
     const ended = binding.quiesce();
-    await flush(POLL_MS * END_TELLS);
-    await ended;
+    let over = false;
+    void ended.then(() => (over = true));
+    // the display lets the binding go the moment the end is over, as `giveBack` does, so time passes here only while it waits: the timer
+    // that tells a live binding's shell again does not get to rescue a quiesce that gave up after one try
+    for (let waited = 0; waited < POLL_MS * 5 && !over; waited += 50) await flush(50);
     binding.stop();
     await flush(POLL_MS * 5);
     expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
