@@ -80,4 +80,13 @@ describe("a kept program the page has no row for", () => {
     expect(calls().filter((c) => c.op === "close")).toHaveLength(1);
     expect(await ss.stopKept(held(B))).toBe(false);
   });
+
+  it("is never one some app holds now: Open and Stop refuse a program that is attached or that this app holds", async () => {
+    const { ss, calls } = setup({ on: true, held: [held(A, { attached: true, local: 3 })] });
+    for (const h of [held(A, { attached: true, local: 3 }), held(A, { attached: true }), held(A, { local: 3 })]) {
+      expect(ss.openKept(h)).toBeNull();
+      expect(await ss.stopKept(h)).toBe(false);
+    }
+    expect(calls().filter((c) => c.op === "daemon.adopt" || c.op === "close")).toEqual([]);
+  });
 });

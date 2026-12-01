@@ -308,8 +308,12 @@ impl Client {
         // reply cannot pass a frame the helper wrote for this session before it saw the detach, so none of those old
         // live bytes can be taken for the start of the replay. (They are in the ring as well, so the replay holds them
         // once.)
-        if self.inner.sinks.lock().unwrap().contains_key(id) {
+        let taken = self.inner.sinks.lock().unwrap().get(id).cloned();
+        if let Some(old) = taken {
             self.detach(id)?;
+            // The terminal that held it (a page that reloaded, or the bottom panel's tab) is told that it ended, so it never freezes
+            // in silence: the program is the new terminal's now (item 153f).
+            (old.lock().unwrap())(crate::sessions::Output::Exit(None));
         }
         let record = self
             .list()?
@@ -940,6 +944,26 @@ mod tests {
         );
         let all = [again.replay.concat(), second.lock().unwrap().clone()].concat();
         consecutive(&numbers(&all), "second attach");
+        assert!(client.alive());
+        client.close(&a.id);
+    }
+
+    #[test]
+    fn a_terminal_whose_program_another_attach_takes_hears_that_it_ended() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let ends = Arc::new(Mutex::new(Vec::new()));
+        let heard = ends.clone();
+        let a = client
+            .open(request(1, "read end", true), move |o| {
+                if let crate::sessions::Output::Exit(code) = o {
+                    heard.lock().unwrap().push(code);
+                }
+            })
+            .unwrap();
+        let taken = client.attach_page(&a.id, |_| {}).unwrap();
+        assert_eq!(taken.record.id, a.id);
+        assert_eq!(*ends.lock().unwrap(), vec![None], "the old terminal hears one end, with no code");
         assert!(client.alive());
         client.close(&a.id);
     }

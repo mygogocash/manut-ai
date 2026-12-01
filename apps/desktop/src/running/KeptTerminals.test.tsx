@@ -19,6 +19,11 @@ describe("which kept programs are offered", () => {
     expect(keptToOffer(all, new Set(all.map((h) => h.id)))).toEqual([]);
   });
 
+  it("never one some app holds now, the bottom panel's shells and a row's terminal before its name is learned included", () => {
+    const all = [held(A, { attached: true, local: 4 }), held(B, { attached: true }), held(C, { local: 7 }), held(D)];
+    expect(keptToOffer(all, new Set()).map((h) => h.id)).toEqual([D]);
+  });
+
   it("only those of the project asked for, when one is", () => {
     const all = [held(A), held(B, { folder: "/w/other" })];
     expect(keptToOffer(all, new Set(), "/w/shop").map((h) => h.id)).toEqual([A]);

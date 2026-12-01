@@ -11,9 +11,11 @@ import { getSessions, useSessions } from "../sessions/sessions";
 import type { DaemonHeld } from "../sessions/term/daemon";
 import { useDaemon } from "../sessions/term/daemonFeed";
 
-/** The programs to offer: running, and not one the page has a row for, in the project's folder when one is asked for. */
+/** The programs to offer: running, held by no app now (a row's terminal, or the bottom panel's shell, which has no row), not one the
+ *  page has a row for or is stopping, and in the project's folder when one is asked for. Open or Stop on one some terminal holds would
+ *  take it from that terminal, or end a shell someone is typing in. */
 export function keptToOffer(held: readonly DaemonHeld[], known: ReadonlySet<string>, project?: string): DaemonHeld[] {
-  return held.filter((h) => h.running && !known.has(h.id) && (project === undefined || pathKey(h.folder) === pathKey(project)));
+  return held.filter((h) => h.running && !h.attached && h.local === null && !known.has(h.id) && (project === undefined || pathKey(h.folder) === pathKey(project)));
 }
 
 export interface KeptItem {

@@ -1777,7 +1777,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Open a kept program the page has no row for (its record was cleared) as a TERMINALS row: the row's terminal takes the
    *  program up, with its screen as it stands. Null when the program is not one the page can show (an agent it does not know). */
   const openKept = (held: DaemonHeld): string | null => {
-    if (!held.running || !isDaemonId(held.id) || keptIds().has(held.id)) return null;
+    // never a program some app holds now (a row's terminal, the bottom panel's shell): taking it would leave that terminal with nothing
+    if (!held.running || held.attached || held.local !== null || !isDaemonId(held.id) || keptIds().has(held.id)) return null;
     // only the person's shell or an agent the page offers: a name it does not know is left to the list's Stop
     const agent: AgentId | null = held.label === "shell" ? SHELL : isAgentId(held.label) && (isBuiltin(held.label) || !!acpRow(held.label)) && asksFirst(held.label) ? held.label : null;
     if (!agent || !host.daemonAdopt) return null;
@@ -1793,7 +1794,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Stop a kept program the page has no row for: only ever a press. It is taken up for a moment and then closed, as any
    *  terminal is, so the helper hangs it up and then kills it after a grace period. False when the helper no longer has it. */
   const stopKept = async (held: DaemonHeld): Promise<boolean> => {
-    if (!host.daemonAdopt) return false;
+    // never a program some app holds now: Stop must not end a shell someone is typing in
+    if (!host.daemonAdopt || held.attached || held.local !== null) return false;
     try {
       const a = await host.daemonAdopt(held.id, () => undefined, () => undefined);
       await host.close(a.id);
