@@ -934,11 +934,16 @@ machine. Each is closed with a test that fails without it.
   `bound_at` in `preview_view.rs`). macOS lets such a bind beside a wildcard and refuses it with EADDRINUSE while any socket
   of any user sits on exactly that address and port, however it is held (XNU's `in_pcbbind` and `in6_pcbbind`, whose last
   lookup is of the exact address alone), so EADDRINUSE, or any other failure, refuses the window. Probes bind one at a
-  time, since two at once would each find the other. A preview on exactly the address is not probed, since its own socket
-  is what a bind there finds, and Linux runs no probe: it refuses an exact bind beside a listening wildcard whoever asks,
-  unless both set SO_REUSEPORT, and its table lists every socket. The probe is asked first, as one bind against the read's
-  walk of every process. What it costs: a connection that begins in the microseconds a probe is bound finds it and waits
-  for its first resend.
+  time, since two at once would each find the other, and only a socket this process alone holds (`lone_socket`): a bound
+  socket that does not listen drops every new connection to its address, and macOS cannot make a socket close-on-exec as
+  it makes it, so a copy taken by a program started at that moment would keep the preview cut off at that address for the
+  program's life (the whole Rust suite, which starts git all the time, met it twice in one run). Each socket is made
+  close-on-exec and close-on-fork, after which no `fork` or `posix_spawn` gets it, and is used only if no other holder
+  took it first (`running::socket_shared`, from `PROC_FP_SHARED`); one that was taken is closed unbound. A preview on
+  exactly the address is not probed, since its own socket is what a bind there finds, and Linux runs no probe: it refuses
+  an exact bind beside a listening wildcard whoever asks, unless both set SO_REUSEPORT, and its table lists every socket.
+  The probe is asked first, as one bind against the read's walk of every process. What it costs: a connection that begins
+  in the microseconds a probe is bound finds it and waits for its first resend.
 - **How every listener is read.** Linux reads `/proc/net/tcp` and `tcp6`, which list every socket on the machine, and a row
   it cannot read refuses the whole table. macOS has such a list, `net.inet.tcp.pcblist_n` (and `pcblist64`), but on macOS
   27.2.1 it gives a program without Apple's private `com.apple.private.network.statistics` entitlement, which `netstat`
@@ -1011,27 +1016,30 @@ machine. Each is closed with a test that fails without it.
   counted before the expired are cleared, and the total back at 16; and a full pool evicting a socket alone at its
   address. Not checked here: a real dev server and a real intruder before a real WKWebView, and the Linux reads, which only
   CI's Linux runner runs (their parsers' tests run on any unix).
-- **Proof and limits, round two.** Rust: `preview_view` 48 to 52 tests (the gate with a socket no read can see, a probe
+- **Proof and limits, round two.** Rust: `preview_view` 48 to 53 tests (the gate with a socket no read can see, a probe
   that failed, and a preview on exactly its address never probed; and, against real sockets on the Mac's loopback, the
   probe in both families, beside a shadow that also sets SO_REUSEPORT, and for an address the Mac does not have; a shadow
   on exactly `::1` kept as a fileport by the test's own process, and one kept unread in an SCM_RIGHTS message by a `sleep`
-  child, each taking the connection to `[::1]` while the read of every listener misses it and the bind finds it; and eight
-  threads of probes that never find each other) and `remote_door` 44 to 45 (the old flood from forty addresses never
-  evicts a desktop in its hello, and a socket that waited the grace goes; a desktop refused while a device's sockets are
-  young gets in at exactly the grace and stays; the address holding the most gives up its oldest before an older lone
-  socket; staying full costs eight new sockets each grace, and seven let the desktop in). TypeScript: `decision.test.ts`
-  16 to 17 (`spend` frees its own device's place and no other's), `serve.test.ts` 37 to 38 (four answers refused as their
-  questions closed or changed leave the device's share free, and a fifth goes through; an Allow refused for a narrowed
-  level leaves nothing waiting) and `moves.test.ts` (a move refused for a changed list leaves nothing waiting).
-  Twenty-one mutants, each run alone against the tests that name it, all died: the gate ignoring the probe, probing a
-  preview on exactly its address, a failed probe saying nobody, the probe without SO_REUSEADDR, the probe with
-  SO_REUSEPORT, any failed bind counted free, probes not one at a time, the app's probe never binding, and the read
-  dropped for the probe alone; the pool with no grace, a pool that grows instead of refusing, the grace's edge read as
-  more than, no preference for the address holding the most, the newest old socket going first, the tailnet's door waiting
-  the grace, and no cap of four an address; a refused answer spending nothing, an Allow's answer looked for under
-  `passkey`, `spend` dropping another device's challenge, `spend` dropping nothing, and only a move's refusal spending. Not
-  checked here: a setuid child holding the socket (a test would need a setuid program of its own), and a real dev server
-  and intruder before a real WKWebView.
+  child, each taking the connection to `[::1]` while the read of every listener misses it and the bind finds it; eight
+  threads of probes that never find each other; and the probe's socket made close-on-exec and close-on-fork, another
+  holder seen while a duplicate or an inheriting program has it, and one another holder got first never used) and
+  `remote_door` 44 to 45 (the old flood from forty addresses never evicts a desktop in its hello, and a socket that
+  waited the grace goes; a desktop refused while a device's sockets are young gets in at exactly the grace and stays; the
+  address holding the most gives up its oldest before an older lone socket; staying full costs eight new sockets each
+  grace, and seven let the desktop in). TypeScript: `decision.test.ts` 16 to 17 (`spend` frees its own device's place and
+  no other's), `serve.test.ts` 37 to 38 (four answers refused as their questions closed or changed leave the device's
+  share free, and a fifth goes through; an Allow refused for a narrowed level leaves nothing waiting) and
+  `moves.test.ts` (a move refused for a changed list leaves nothing waiting). Twenty-five mutants, each run alone against
+  the tests that name it, all died: the gate ignoring the probe, probing a preview on exactly its address, a failed probe
+  saying nobody, the probe without SO_REUSEADDR, the probe with SO_REUSEPORT, any failed bind counted free, probes not
+  one at a time, the app's probe never binding, the read dropped for the probe alone, a socket another holder has used
+  anyway, the probe's socket not close-on-fork, and the shared check always saying no or reading the wrong field; the
+  pool with no grace, a pool that grows instead of refusing, the grace's edge read as more than, no preference for the
+  address holding the most, the newest old socket going first, the tailnet's door waiting the grace, and no cap of four an
+  address; a refused answer spending nothing, an Allow's answer looked for under `passkey`, `spend` dropping another
+  device's challenge, `spend` dropping nothing, and only a move's refusal spending. Not checked here: a setuid child
+  holding the socket (a test would need a setuid program of its own), and a real dev server and intruder before a real
+  WKWebView.
 
 ### 8. The machines page
 
