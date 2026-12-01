@@ -6,7 +6,9 @@ Decisions proposed for the lead are recorded in [the item ledger](decisions/163-
 
 ## What a person gets
 
-Choose **Open in its own window** from a lane's More menu, a TERMINALS row, or a bottom terminal pane.
+Choose **Open in its own window** from a lane's More menu, a TERMINALS row, or a bottom terminal pane. (Since item 163n these
+entries exist, with the lane's header button, the palette's row and a key the person sets, behind a switch that is off by default:
+Settings › Under the hood › Developer, turned on by the owner once [the checks on a Mac](second-window-checks.md) pass.)
 The same lane or terminal moves into an ordinary macOS window that can sit on another display. A lane
 keeps its chat, composer, branch, status and existing Diff, Preview, Tests and Files pane. A terminal
 keeps the running program and its screen. Opening a window never starts, resumes, approves or types
@@ -582,7 +584,8 @@ answered, and refused every later window meanwhile.
 **The person's switch of shop** gives the lane in the window back first (`switchShop` asks `holder.ts`'s `returnBeforeScopeChange`, which
 the display answers), under the shop it was moved under, with the words its window passed on and the note that says why; only then is the
 other shop asked for. When an operation the window asked for is still running as the wait ends, the switch is refused and the person told
-so (`second.switchWait`); the lane is main's all the same, and the next press switches. With no second window nothing changed. A shop the
+so (`second.switchWait`); the lane is main's all the same, and every press is refused while that operation still runs, for at most
+`SWITCH_HOLD_MS` (30 s) from when it was given up (item 163n; before it the next press switched, which "Try again in a moment" did not say). With no second window nothing changed. A shop the
 runtime changes by itself (a sign-out, a shop the person left) is answered as 163g answered it, within a second: main reads the scope
 again before every effect and every publish, so nothing is carried across in between. A terminal is not under a shop, and its window stays.
 
@@ -592,6 +595,65 @@ a change of scope revokes the registration through main's give-back, and the nex
 whose call never answers would hold the slot as a lane's send did, and is not given up. To verify in a built app (163n): that a reload of
 main, and a crash WebKit loads again, close the old window; that closing main with the Quit setting ends the app with the second window
 open; the menu bar while the app runs as a machine with the second window shown; and how often a hidden main's timers run.
+
+### The final pass, implemented in 163n
+
+Each piece has a test that fails without it; `docs/decisions/163n-window-final.md` has the calls, what is left and the mutants. Nothing
+was seen in a built app: the cases a person must see on a Mac are [a checklist](second-window-checks.md), every one of them to verify.
+
+**What opens the window, behind one switch.** `windows/secondWindowSetting.ts` is the switch (`manut.secondWindow`, kept on this computer,
+off unless it reads `on`), shown as Settings › Under the hood › Developer › **Lanes and terminals in their own window**. While it is off
+nothing a person sees changes. While it is on: the lane's header button and its More menu entry (`MovedLane.tsx` `OpenLaneAction`), the
+palette's row for the lane in view, a terminal's own menu for a TERMINALS terminal or a bottom-panel pane (`TermMenu.tsx`), and a key the
+person sets (`keys.ts` `open-window`), which has no default chord on any system, as the design's "no new default detach shortcut" asks,
+and whose row Settings, its search and the key sheet list only while the switch is on (`keyList.ts` `listedKeyActions`). They all go
+through `windows/openInWindow.ts`, which opens nothing while the switch is off whoever asks, and gives the one window up before it shows
+another target: a lane comes back with the words its window passed on, a terminal with its program running (the mover's `yieldWindow`),
+with main not brought forward, since the window about to be made takes the keyboard. A terminal that cannot move says why in the main
+window (`WindowNote.tsx`, the snapshot notice's look, a polite status). Turning the switch off leaves a lane in the window until it is
+returned; nothing offers the window again.
+
+**The leftovers of the reviews of 163m and 163p.** A pane that comes back by itself takes the keyboard only from the page body or a panel
+terminal's own textarea (`terminal/state.ts` `keyboardIsFree`), not from the panel's find bar, a script's fields or its buttons. A
+given-up operation is marked so only once the shell took its unknown, so when every telling failed its own late outcome still frees the
+slot (`laneOwner.ts` `abandon`). A refused switch of shop keeps its "Try again in a moment" for every press while the given-up operation
+runs, for at most 30 s (`display.ts` `SWITCH_HOLD_MS`, `lingering`). An open sent just before main reloads no longer leaves a blank,
+revoked window: once its window exists the shell checks the registration is still the ready one under the running owner, and closes the
+window and refuses when it is not (`windows.rs` `still_made`). After main's page starts again, the channel the page before it gave is let
+go: every program call handed on it is answered `NO_WINDOW` at once and never handed again (it waited ten minutes), and a snapshot
+pressed while main holds no channel is kept, the newest, for 30 s, and handed to the next listen (`threads_mcp`, `computer/snap.rs`).
+
+**The frame IPC probe.** `lib.rs`'s `frame_ipc_probe_the_second_windows_frames_reach_nothing_and_its_own_page_only_the_bridge` asks Tauri's
+own ACL, with the app's real capabilities and its caller guard, what a registered second window may reach: its own page reaches the twelve
+bridge commands and `plugin:event|listen` and nothing else; a framed or remote page (five origins) reaches nothing, the bridge and listen
+included, and nothing runs; a frame's channel fetch is refused; a revoked window's page reaches no bridge command. Events go further than
+the ACL: Tauri lets a listener with target `Any` hear every emit, `emit_to` included (2.12.7 `event/listener.rs` `match_any_or_filter`),
+and its event permission has no scope by name, so `windows.rs`'s `every_app_event_the_shell_emits_is_known_and_classed` pins every
+app-wide event the shell emits, each classed: a new one fails until it is judged. Five carry data a script bug in the second window's
+page could hear by listening for their names (`voice-heard`'s dictated words, `session-fg`, `term-link`, `disk-level`, `daemon-quit-ask`);
+none is read as a command or an answer, and the window's page listens for two names only (`secondary.test.ts`).
+
+**Packaged content policies.** The second window's page uses nothing the release policy refuses, read from every module it can reach
+and its stylesheets (`secondary.test.ts`): no code from a string, no markup written as text, no request but the shell's, no other site's
+address, style, font or image. The header each window is given in a release and a development build is the checklist's (7.1).
+
+**Bounds with main hidden.** A hidden WebKit page runs no animation frame and holds its timers to a coarse beat, and nothing of the app
+pauses the owner's work then (item 136 only stills drawn loops). With no frame and a one-second beat, a stalled window and 600 messages:
+the owner holds at most its transfer limits for the window, every message is parsed and acknowledged once, and the window catches up
+whole (`terminalWindow.test.ts`); and a window that never reads costs the shell one page, however much main publishes (`windows.rs`).
+
+**Focus, VoiceOver, input methods, Reduce Motion.** Focus is 163l's, unchanged, with the new entries asking through it. The lane view
+gives Chromium's accessibility tree a heading, a labelled conversation and box, named buttons and polite notes; an input method's Enter
+in its box sends nothing and the next Enter sends once; nothing in the window animates, with Reduce Motion on or off, since its stylesheets
+hold no animation or transition and the conversation follows its newest row without a smooth scroll (`lane-view.spec.ts`). The window's
+terminal blinks its cursor only if the person's terminal setting says so, as main's terminals do. VoiceOver, real input methods and
+the system's Reduce Motion are the checklist's (section 4).
+
+**Not done, on purpose.** A TERMINALS terminal shown in the window is still drawn in main with its keys refused (163j's list: no
+placeholder), its row does not bring its window forward, and it is not counted as looked at for notifications: each wants a leaf of the
+mover's placement for the store and the notification code to read, as `displayState.ts` is for a lane. Moving the window's hints to a
+channel would let the second window drop `listen` and hear no app event at all: a protocol change for a later item. The switch is not
+turned on by default here: that is the owner's call once the checks pass.
 
 ### Terminal display transfer needs proof first
 
@@ -707,7 +769,7 @@ and new asks alone do not steal the keyboard.
 | Main closes with Keep running, or run-as-machine | Preserve today's hide behavior and its one owner. Secondary can remain visible and usable. Tray/Dock Open brings main back; closing secondary afterwards still leaves the hidden owner running. |
 | Main closes with the Quit setting, tray Quit, app Quit or an allowed update restart | Explicitly exit the whole app, including secondary, through the existing shutdown path. Do not merely destroy main and let secondary keep Tauri alive. Outpost, remote door and process cleanup still run once; terminal/lane survival after a quit is item 153, not a promise here. |
 | Main reloads/crashes or its owner heartbeat is lost | Disable child mutations immediately on disconnect/lease expiry; no takeover. A new owner epoch invalidates old bridge requests and assignments. Secondary cannot run normal startup or reset the shell. After main recovers, return targets there using the existing resume/reset behavior; reconcile effects before any retry. A stuck native process may still need the person's normal Quit/reopen. |
-| Runtime changes, sign-out or shop switch | Freeze/revoke secondary, return its draft/edit buffers under their original scope, and invalidate its projections before switching. Refuse switching if an unsaved buffer cannot be retained or an in-flight effect cannot yet be reconciled. Never retarget an old approval or input to the new shop. |
+| Runtime changes, sign-out or shop switch | Freeze/revoke a lane's secondary, return its draft/edit buffers under their original scope, and invalidate its projections before switching. Refuse switching while an in-flight effect cannot yet be reconciled: an operation a return gave up holds every press while it runs, for at most `SWITCH_HOLD_MS` (30 s, item 163n), and nothing it does reaches the other shop either way. A terminal's window stays open across a switch: a terminal is not a shop's, and nothing in its view carries a shop (item 163m). Never retarget an old approval or input to the new shop. |
 | Target ends or is removed elsewhere | An ended terminal keeps its final screen. A genuinely removed target becomes an unavailable view with Return to main; it is not recreated. Window closure never invokes lane removal or filesystem cleanup. |
 | Relaunch | Restore main with today's resume behavior; all targets start assigned to main. Do not persist a second resume writer or replay saved intents. Extra-window bounds/restore can be added later after owner review. |
 
@@ -844,5 +906,6 @@ real agent message or run implementation tests. Remaining evidence belongs to th
   lane's return are covered by tests with the shell stood in (item 163g); that the real window closes when main gives the display back
   (`windows_close_secondary`), that the hint of its destruction reaches main, that its page is given its view first, an input method's Enter in
   the lane view's box, and the lane view in real WebKit are not, and are 163n's.
+- Every case a built app must show is now [the checklist](second-window-checks.md), to verify; item 163n ran none of them.
 - Memory/CPU with a high-output detached terminal, keyboard/IME/VoiceOver, Reduce Motion, multiple
   displays and their DPI; Windows/Linux behavior is unverified and must stay unadvertised until checked.
