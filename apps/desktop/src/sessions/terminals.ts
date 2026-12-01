@@ -534,7 +534,8 @@ export function createTerminals(d: TerminalsDeps) {
       let hostId: number;
       if (shell) {
         if (machineUpdateHeld()) throw new Error("updating");
-        const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell);
+        // a row's shell may be kept by the terminal helper, for a later page to take up (item 153f); the panel's never is
+        const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, undefined, true);
         hostId = got.id;
         if (got.missing && t.run === run) {
           // the shell it was made with is gone from this computer: the default one runs, and the row says so once

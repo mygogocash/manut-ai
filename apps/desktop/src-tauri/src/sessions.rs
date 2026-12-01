@@ -1359,10 +1359,24 @@ impl Sessions {
     where
         F: FnMut(Output) + Send + 'static,
     {
+        self.start_shell_as(cwd, shell, home, cols, rows, true, sink)
+    }
+
+    /// The same, saying whether the terminal helper may keep it. A TERMINALS Shell row's shell may (`kept`): its row saves the helper's
+    /// name for it and a later page takes it up again (item 153f). The bottom panel's shell runs in the app, as scripts and sign-in
+    /// do, until a later item adopts panel tabs: it has no row to come back to, so a shell the helper kept for it would run on with no
+    /// owner after every reload and every quit with Keep, and pile up until the helper refused new terminals.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_shell_as<F>(&self, cwd: Option<&str>, shell: Option<&str>, home: &Path, cols: u16, rows: u16, kept: bool, sink: F) -> Result<(u32, PathBuf, Option<String>), String>
+    where
+        F: FnMut(Output) + Send + 'static,
+    {
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
         let at = shell_cwd(cwd, home);
-        Ok((self.spawn_kept("shell", command_for(argv, &at, None, &[]), &at, &[], cols, rows, sink)?, at, missing))
+        let command = command_for(argv, &at, None, &[]);
+        let id = if kept { self.spawn_kept("shell", command, &at, &[], cols, rows, sink)? } else { self.spawn_cmd(command, &at, &[], cols, rows, sink)? };
+        Ok((id, at, missing))
     }
 
     /// Settings › Accounts › GitHub "Sign in to another account": gh's own sign-in (`gh auth login`, or with

@@ -196,6 +196,15 @@ describe("a terminal whose program the helper kept", () => {
     }
   });
 
+  it("a Shell row's shell is one the helper may keep, unlike the bottom panel's (item 153f)", async () => {
+    const g = globalThis as { __manutShellCalls?: { op: string; kept?: true }[] };
+    g.__manutShellCalls = [];
+    const s = setup({ agent: "shell" });
+    await s.start().catch(() => undefined);
+    await flush();
+    expect(g.__manutShellCalls.filter((c) => c.op === "start").map((c) => c.kept)).toEqual([true]);
+  });
+
   it("adopts a row once: a second start of the same terminal starts a program as it always did", async () => {
     const s = setup({}, { daemon: ID, auto: false });
     await s.start();

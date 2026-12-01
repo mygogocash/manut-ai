@@ -490,20 +490,24 @@ async fn session_start(
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
 /// never by the page) in `cwd` when that is an existing folder, else home. An optional saved script checks the whole
 /// list before starting and refuses a missing folder instead of falling back. The session then uses the existing
-/// `session_*` writer, output credit, resize and close paths.
+/// `session_*` writer, output credit, resize and close paths. `kept` is a TERMINALS Shell row's: only its shell may run in
+/// the terminal helper, which a later page takes up again; the panel's runs in the app (`Sessions::start_shell_as`).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn shell_start(
     app: AppHandle,
     shell: State<'_, Shell>,
     cwd: Option<String>,
     shell_id: Option<String>,
     script: Option<terminal_scripts::Launch>,
+    kept: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
     on_exit: Channel<Option<u32>>,
 ) -> Result<ShellStarted, String> {
     let sessions = shell.sessions.clone();
+    let kept = kept.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         let sink = move |ev| match ev {
@@ -517,7 +521,7 @@ async fn shell_start(
                 if !std::path::Path::new(folder).is_absolute() || !std::path::Path::new(folder).is_dir() {
                     return Err("terminal_script_folder".into());
                 }
-                let started = sessions.start_shell(Some(folder), shell_id.as_deref(), &home, cols, rows, sink)?;
+                let started = sessions.start_shell_as(Some(folder), shell_id.as_deref(), &home, cols, rows, kept, sink)?;
                 if let Err(e) = sessions.write(started.0, typed.as_bytes()) {
                     sessions.close(started.0);
                     return Err(e);
@@ -525,7 +529,7 @@ async fn shell_start(
                 Ok(started)
             })?
         } else {
-            sessions.start_shell(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, sink)?
+            sessions.start_shell_as(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, kept, sink)?
         };
         watch_foreground(&sessions, &app, id);
         Ok(ShellStarted { id, cwd: at.to_string_lossy().into_owned(), missing })

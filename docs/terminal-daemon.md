@@ -869,8 +869,9 @@ row's quiet line "Kept running while Manut AI was closed (2 h 10 min)" is said o
 reloaded was not closed), and ends at the person's first key. A kept program the page has no row for (its record was cleared) is
 offered in What keeps running under Kit's panel, "Kept terminals that are not on your list", with Open (a new TERMINALS row that takes it
 up) and Stop (a press on that one program); only programs that run are offered, and one with a row is never listed. The bottom
-panel's shell tabs are not rows and have no resume snapshot of their own here, so with the switch on a kept panel shell is one of
-those programs the next time, to Open or Stop; adopting panel tabs themselves is for a later item.
+panel's shell tabs are not rows and have no resume snapshot of their own here, so they run in the app and not in the helper
+(train 18, `shell_start`'s `kept`, which only a TERMINALS Shell row sends): a reload or a quit with Keep ends them as it always
+did, and none is left running with no owner. Adopting panel tabs themselves is for a later item.
 
 **Lanes (merged with 153h in train 18).** The helper's list holds 153h's lanes too. The quit card counts a running lane as an agent
 and routes it with the terminals: Keep lets go of it (`ChatSessions::reset`), and Stop, the card's or the saved one, ends it

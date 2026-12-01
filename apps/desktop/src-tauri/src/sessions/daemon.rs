@@ -477,6 +477,24 @@ mod tests {
         s.close_all();
     }
     #[test]
+    fn a_rows_shell_runs_in_the_helper_and_the_panels_in_the_app_so_a_reload_leaves_none_without_an_owner() {
+        let home = std::env::temp_dir().join(format!("manut-153f-panel-{}", crate::terminal_status::new_key()));
+        std::fs::create_dir_all(&home).unwrap();
+        let s = remote();
+        let row = s.start_shell_as(Some(home.to_str().unwrap()), None, &home, 80, 24, true, |_| {}).unwrap().0;
+        let panel = s.start_shell_as(Some(home.to_str().unwrap()), None, &home, 80, 24, false, |_| {}).unwrap().0;
+        assert!(s.remote_session(row).is_some(), "a row's shell is kept, for a later page to take up");
+        assert!(s.remote_session(panel).is_none() && s.live.lock().unwrap().contains_key(&panel), "the panel's runs in the app");
+        // a page load: the row's is let go of and runs on in the helper, the panel's ends with the page as it always did
+        s.close_unkept();
+        assert!(s.live.lock().unwrap().is_empty());
+        let held = s.held_records().unwrap();
+        assert_eq!(held.iter().filter(|r| matches!(r.status, SessionState::Running {})).count(), 1, "only the row's runs on");
+        s.close_all();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn off_or_unavailable_helper_falls_back_before_open_and_direct_spawn_stays_local() {
         let home = std::env::temp_dir().join(format!(
             "manut-153e-fallback-{}",
