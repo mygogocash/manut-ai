@@ -49,7 +49,7 @@ const MAX_NAME_CHARS: usize = 64;
 const MAX_CREDENTIAL_CHARS: usize = 1364;
 
 /// The Mac's relay key, as its JWK's fields. Wiped when dropped.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostKey {
     pub d: String,
@@ -60,6 +60,14 @@ pub struct HostKey {
 impl Drop for HostKey {
     fn drop(&mut self) {
         self.d.zeroize();
+    }
+}
+
+/// `d` is the private key, so printing a key, or a document that holds one, shows only its public half. A derived Debug
+/// printed `d` whole: found by item 108j's second round on 1 Dec 2026, though nothing printed a key yet.
+impl std::fmt::Debug for HostKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostKey").field("d", &"<redacted>").field("x", &self.x).field("y", &self.y).finish()
     }
 }
 
@@ -737,6 +745,14 @@ mod tests {
         let shown = format!("{d:?} {:#?}", Doc { v: 1, host: None, devices: vec![device(7)] });
         assert!(!shown.contains(&d.k[..16]) && !shown.contains(&d.token_hash[..12]), "{shown}");
         assert!(shown.contains(&d.id) && shown.contains("<redacted>"), "{shown}");
+    }
+
+    /// The host's relay key is printed with its public half only, alone or inside the whole document.
+    #[test]
+    fn the_hosts_key_never_shows_its_private_half() {
+        let shown = format!("{:?} {:#?}", host(), Doc { v: 1, host: Some(host()), devices: vec![] });
+        assert!(!shown.contains(&D[..16]), "{shown}");
+        assert!(shown.contains(X) && shown.contains("<redacted>"), "{shown}");
     }
 
     fn device_with(n: u8, change: impl FnOnce(&mut Device)) -> Device {

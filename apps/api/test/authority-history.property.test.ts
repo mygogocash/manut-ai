@@ -31,6 +31,8 @@ async function people(tenant: string, path: string, body: Record<string, unknown
 }
 
 describe("security-read authority histories in real workerd", () => {
+  // Each case below runs a whole history in real workerd, and fast-check runs a hundred of them: one took 6.1 s of the
+  // default 5 on CI's runner (1 Dec 2026, run 46606864388) and failed an unrelated push. A minute each.
   it("a self-serve shop reserves no budget and runs no routine before an operator counts it in", async () => {
     await fc.assert(fc.asyncProperty(name, fc.integer({ min: 1, max: 100_000 }), fc.integer({ min: 1, max: 1_000_000 }), async (model, worstMillisatang, offset) => {
       const tenant = fresh();
@@ -58,7 +60,7 @@ describe("security-read authority histories in real workerd", () => {
       expect(running.status).toBe(200);
       expect(await running.json()).toMatchObject({ outcome: "claimed", run: { status: "running" } });
     }), propertyOptions);
-  });
+  }, 60_000);
 
   it("ownership transfers cannot give a former owner a deletion claim, in either operation order", async () => {
     await fc.assert(fc.asyncProperty(name, name, fc.boolean(), async (account, confirmation, claimFirst) => {
@@ -82,7 +84,7 @@ describe("security-read authority histories in real workerd", () => {
       expect(await people(tenant, "/people/unlink-owner", { clears: confirmationId }))
         .toEqual({ status: 409, body: { error: "deletion_claimed", confirmationId: confirmationId + "-new" } });
     }), propertyOptions);
-  });
+  }, 60_000);
 
   it("a valid shop cookie never reads or decides anything without the person's current sign-in", async () => {
     const shop = await setupShop("Cookie property");
@@ -98,7 +100,7 @@ describe("security-read authority histories in real workerd", () => {
       expect(await response.json()).toEqual({ error: "signed_out", emailSignIn: true });
       expect(response.headers.getSetCookie()).toContain(`${await shopCookieName(shop.tenant)}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict`);
     }), propertyOptions);
-  });
+  }, 60_000);
 
   it("an email identity never acquires lifted tenant authority through generated route ids or payloads", async () => {
     expect((await setFlags({ officeCloud: true, officeRoutines: true, officeExternalWrites: true, officeInbound: true, officeSharing: true })).status).toBe(200);
@@ -114,5 +116,5 @@ describe("security-read authority histories in real workerd", () => {
       expect(await asSession(person.headers, method, path, body)).toEqual({ status: 401, body: { error: "unauthorized" } });
     }), propertyOptions);
     expect((await asSession(person.headers, "GET", "/v1/shops")).status).toBe(200);
-  });
+  }, 60_000);
 });
