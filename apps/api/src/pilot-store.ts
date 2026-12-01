@@ -88,6 +88,10 @@ export type PilotShopRecord = {
   /// shop and deleted with it, and never shown to operators.
   ownerLineUserId?: string;
   ownerLinkedAt?: string;
+  /// The shop's owner link on LINE (owner-line-store.ts): a count, 0 when absent, that moves on with every link to a new
+  /// LINE user and every unlink. Codes, cards, briefs and the approval links Manut AI's account sends are each made under
+  /// one, and stop counting once the shop has moved on.
+  ownerLineGeneration?: number;
 };
 
 export type InboundMessage = {

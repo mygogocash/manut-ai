@@ -24,7 +24,7 @@
 /// nothing here sends, posts, pays or deletes anything for the shop, and the
 /// card's one way to act is the approval page's single settle-once decision.
 
-import { mintApprovalToken } from "./approval-link";
+import { APPROVAL_LINK_TTL_MS, mintApprovalToken } from "./approval-link";
 import { appendAudit, type AuditActor } from "./audit-log";
 import { readBodyBytes, readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
@@ -43,11 +43,19 @@ import {
 } from "./connectors/line";
 import { readConnectionSecret } from "./cred-broker";
 import type { FeatureFlags } from "./index";
-import { codeAnswers, morningBriefMessage, ownerCardMessage, type BriefCounts, type TextMessage } from "./owner-line-messages";
+import {
+  briefHasNews,
+  codeAnswers,
+  morningBriefMessage,
+  ownerCardMessage,
+  type BriefCounts,
+  type TextMessage,
+} from "./owner-line-messages";
 import { briefDay, LINK_CODE_DIGITS, LINK_CODE_TTL_MS, linkCodeAttempt } from "./owner-line-rules";
 import {
   BASIC_ID,
   type BriefReply,
+  type OwnerBriefRecord,
   type OwnerCard,
   type OwnerLineAccountRecord,
   type RedeemOutcome,
@@ -278,7 +286,9 @@ async function issueLinkCode(env: PilotEnv, shop: PilotShopRecord, flags: OwnerF
     const issued = await authCall(env, "/owner-line/codes", {
       method: "POST",
       headers: { "content-type": "application/json", "x-admin": "1" },
-      body: JSON.stringify({ tenant: shop.tenant, codeHash: await hashCode(secret, code), expiresAtMs }),
+      // The shop's owner link now: the code links its sender only while the shop is still under it (owner-line-store.ts).
+      body: JSON.stringify({ tenant: shop.tenant, codeHash: await hashCode(secret, code), expiresAtMs,
+        generation: shop.ownerLineGeneration ?? 0 }),
     }).catch(() => null);
     if (issued?.status === 409) continue;
     if (!issued?.ok) break;
@@ -344,31 +354,41 @@ async function receiveWebhook(request: Request, env: PilotEnv, ctx: ExecutionCon
     return empty(200);
   }
   const answers: { replyToken: string; message: TextMessage }[] = [];
+  const newOwners = new Set<string>();
   for (const event of lineTextEventsWithReply(payload, account.botUserId)) {
     const code = linkCodeAttempt(event.text);
     if (!code) continue;
-    let answer: TextMessage;
+    let redeemed: Redeemed;
     try {
-      answer = await redeem(env, code, event.lineUserId);
+      redeemed = await redeem(env, code, event.lineUserId);
     } catch {
       return empty(503);
     }
-    if (event.replyToken) answers.push({ replyToken: event.replyToken, message: answer });
+    if (redeemed.newOwnerOf) newOwners.add(redeemed.newOwnerOf);
+    if (event.replyToken) answers.push({ replyToken: event.replyToken, message: redeemed.answer });
   }
-  if (answers.length > 0) {
-    ctx.waitUntil(Promise.all(answers.map(({ replyToken, message }) =>
-      replyLineMessages(fetch, credentials.channelAccessToken, { replyToken, messages: [message] }))).catch(() => undefined));
+  if (answers.length > 0 || newOwners.size > 0) {
+    ctx.waitUntil((async () => {
+      await Promise.all(answers.map(({ replyToken, message }) =>
+        replyLineMessages(fetch, credentials.channelAccessToken, { replyToken, messages: [message] }))).catch(() => undefined);
+      // A newly linked owner hears that the code worked first, then gets the card of each reply already waiting for them.
+      for (const tenant of newOwners) await cardsForNewOwner(env, flags, tenant);
+    })());
   }
   return empty(200);
 }
 
+/// What one code did: the answer to send back, and the shop whose owner it
+/// newly linked, if it did.
+type Redeemed = { answer: TextMessage; newOwnerOf?: string };
+
 /// Checks one code under the guess limit and, when it is a live one, puts the
 /// sender on the code's shop. A shop deleted since its code was issued answers
 /// as a wrong code does.
-async function redeem(env: PilotEnv, code: string, lineUserId: string): Promise<TextMessage> {
+async function redeem(env: PilotEnv, code: string, lineUserId: string): Promise<Redeemed> {
   const secret = env.APPROVAL_LINK_SECRET;
   // Without the secret no code could have been issued.
-  if (!usableSecret(secret)) return codeAnswers.wrong;
+  if (!usableSecret(secret)) return { answer: codeAnswers.wrong };
   const checked = await authCall(env, "/owner-line/redeem", {
     method: "POST",
     headers: { "content-type": "application/json", "x-admin": "1" },
@@ -376,30 +396,39 @@ async function redeem(env: PilotEnv, code: string, lineUserId: string): Promise<
   });
   if (!checked.ok) throw new Error(`owner_line_redeem_${checked.status}`);
   const result = (await checked.json()) as RedeemOutcome;
-  if (result.outcome === "limited") return codeAnswers.limited;
-  if (result.outcome !== "linked") return codeAnswers.wrong;
+  if (result.outcome === "limited") return { answer: codeAnswers.limited };
+  if (result.outcome !== "linked") return { answer: codeAnswers.wrong };
   const linked = await tenantCall(env, result.tenant, "/pilot-owner/link", {
     method: "POST",
     headers: { "content-type": "application/json", "x-pilot": "1" },
-    body: JSON.stringify({ tenant: result.tenant, lineUserId }),
+    body: JSON.stringify({ tenant: result.tenant, lineUserId, generation: result.generation }),
   });
-  if (linked.status === 404) return codeAnswers.wrong;
+  // A shop deleted since the code was issued, or one unlinked or linked by another code since (409 `link_stale`), answers
+  // as a wrong code does: the unlink, or the newer link, stands.
+  if (linked.status === 404 || linked.status === 409) {
+    await linked.body?.cancel();
+    return { answer: codeAnswers.wrong };
+  }
   if (!linked.ok) throw new Error(`owner_line_link_${linked.status}`);
-  return codeAnswers.linked(((await linked.json()) as { shopName: string }).shopName);
+  const { shopName, changed } = (await linked.json()) as { shopName: string; changed: boolean };
+  return { answer: codeAnswers.linked(shopName), ...(changed ? { newOwnerOf: result.tenant } : {}) };
 }
 
 // ---------------------------------------------------------------------------
 // Approval cards
 // ---------------------------------------------------------------------------
 
-/// The signed approval page for one reply, minted exactly as the proposal and
-/// the console mint it (deterministic, at the reply's own expiry), or null when
-/// WEB_ORIGIN or the link secret is missing.
-async function approvalUrlOf(env: PilotEnv, tenant: string, taskId: string, actionId: string, expiresAt: string) {
+/// The signed approval page for one reply, as Manut AI's LINE account sends it:
+/// minted as the console's link is (deterministic, at the reply's own expiry),
+/// and bound to the owner link it is sent under (approval-link.ts), so it stops
+/// working once that owner is unlinked or replaced. Null when WEB_ORIGIN or the
+/// link secret is missing.
+async function approvalUrlOf(env: PilotEnv, tenant: string, taskId: string, actionId: string, expiresAt: string,
+  lineGeneration: number) {
   const webOrigin = originOf(env.WEB_ORIGIN);
   if (!webOrigin) return null;
   const token = await mintApprovalToken(env.APPROVAL_LINK_SECRET, { tenant, taskId, actionId,
-    expiresAtMs: Date.parse(expiresAt) }).catch(() => null);
+    expiresAtMs: Date.parse(expiresAt), lineGeneration }).catch(() => null);
   return token ? `${webOrigin}/approve/${token}` : null;
 }
 
@@ -413,15 +442,35 @@ function tenantPost(env: PilotEnv, tenant: string, path: string, body: Record<st
 
 type CardAttempt = { refused: { status: number; error: string } } | { card: OwnerCard };
 
+/// The owner's card as the console reads it: without the owner link it was for, which is the shop's records' business.
+function shownCard(card: OwnerCard): OwnerCard {
+  const { generation: _link, ...shown } = card;
+  return shown;
+}
+
+/// What the shop's object said when asked who to push a claimed card or brief to (owner-line-store.ts): the recipient and
+/// the owner link they are under, or why there is none any more.
+async function begin(env: PilotEnv, tenant: string, path: string, body: Record<string, unknown>):
+  Promise<{ to: string; generation: number } | { refusal: string }> {
+  const begun = await tenantPost(env, tenant, path, body);
+  if (begun.ok) return (await begun.json()) as { to: string; generation: number };
+  const { error } = (await begun.json().catch(() => ({}))) as { error?: string };
+  return { refusal: begun.status === 409 && error ? error : "begin_unavailable" };
+}
+
 /// Pushes the owner's card for one reply that still waits for them, at most
-/// once per claim. The first push follows the proposal; only the operator's
-/// retry (`retry`) pushes one that failed, is unknown, or was cut off. Every
-/// push for one reply carries the same retry key, so LINE shows the card once
-/// however many pushes reach it. Once claimed, every way out records what
-/// became of the push on the reply.
+/// once per claim. The first push follows the proposal, or a new owner's link;
+/// only the operator's retry (`retry`) pushes one for this owner link that
+/// failed, is unknown, or was cut off. Who to push to is read in the shop's
+/// object just before the push, with nothing between that and the push but
+/// building the message, so a card prepared for an owner who was unlinked or
+/// replaced meanwhile is never sent to them. Every push for one reply and one
+/// owner link carries the same retry key, so LINE shows the card once however
+/// many pushes reach it. Once claimed, every way out records what became of the
+/// push on the reply, unless a newer push took the claim over: its record
+/// stands, and this one answers as a card being pushed.
 async function pushCard(env: PilotEnv, shop: PilotShopRecord, actionId: string, retry: boolean): Promise<CardAttempt> {
-  const owner = shop.ownerLineUserId;
-  if (!owner) return { refused: { status: 409, error: "owner_not_linked" } };
+  if (!shop.ownerLineUserId) return { refused: { status: 409, error: "owner_not_linked" } };
   const tenant = shop.tenant;
   const contextResponse = await tenantCall(env, tenant,
     `/pilot/context?tenant=${encodeURIComponent(tenant)}&actionId=${encodeURIComponent(actionId)}`);
@@ -434,33 +483,46 @@ async function pushCard(env: PilotEnv, shop: PilotShopRecord, actionId: string, 
   if (viewState(action, Date.now()) !== "proposed") return { refused: { status: 409, error: "reply_not_waiting" } };
 
   const claim = await tenantPost(env, tenant, "/pilot-owner/card-claim", { actionId, retry });
+  if (claim.status === 409) {
+    return { refused: { status: 409, error: ((await claim.json()) as { error: string }).error } };
+  }
   if (!claim.ok) return { refused: { status: 503, error: "card_unavailable" } };
   const claimed = (await claim.json()) as { claimed: boolean; card: OwnerCard };
   if (!claimed.claimed) {
     if (retry && claimed.card.state === "sending") return { refused: { status: 409, error: "card_sending" } };
-    return { card: claimed.card };
+    return { card: shownCard(claimed.card) };
   }
+  const attempt = claimed.card.attempts;
   // A card whose outcome cannot be recorded stays `sending`, and a retry may claim it once its claim lapses.
   const settle = async (state: "sent" | "failed" | "unknown", reason?: string): Promise<CardAttempt> => {
     try {
-      const settled = await tenantPost(env, tenant, "/pilot-owner/card-settle", { actionId, state,
+      const settled = await tenantPost(env, tenant, "/pilot-owner/card-settle", { actionId, attempt, state,
         ...(reason ? { reason } : {}) });
-      if (settled.ok) return { card: ((await settled.json()) as { card: OwnerCard }).card };
+      if (settled.ok) return { card: shownCard(((await settled.json()) as { card: OwnerCard }).card) };
+      if (settled.status === 409) return { refused: { status: 409, error: "card_sending" } };
     } catch {
       // Answered below.
     }
     return { refused: { status: 503, error: "card_unavailable" } };
   };
-  let prepared: { token: string; card: Record<string, unknown>; retryKey: string };
+  let prepared: { token: string; to: string; card: Record<string, unknown>; retryKey: string };
   try {
     const account = await readAccount(env);
     if (!account) return await settle("failed", "account_not_set");
     const credentials = await openAccount(env, account);
     if (!credentials) return await settle("failed", "vault_unavailable");
-    const approvalUrl = await approvalUrlOf(env, tenant, context.reply.taskId, actionId, action.expiresAt);
+    const recipient = await begin(env, tenant, "/pilot-owner/card-begin", { actionId, attempt });
+    if ("refusal" in recipient) {
+      if (recipient.refusal === "claim_superseded") return { refused: { status: 409, error: "card_sending" } };
+      // Unlinked or replaced since the claim: nothing goes to the owner it was prepared for.
+      return await settle("failed", recipient.refusal);
+    }
+    const approvalUrl = await approvalUrlOf(env, tenant, context.reply.taskId, actionId, action.expiresAt,
+      recipient.generation);
     if (!approvalUrl) return await settle("failed", "not_configured");
     prepared = {
       token: credentials.channelAccessToken,
+      to: recipient.to,
       card: ownerCardMessage({
         shopName: shop.name,
         customerName: context.message?.displayName ?? UNKNOWN_CUSTOMER,
@@ -468,14 +530,14 @@ async function pushCard(env: PilotEnv, shop: PilotShopRecord, actionId: string, 
         replyText: lineReplyText(action.payload) ?? "",
         approvalUrl,
       }),
-      retryKey: await lineRetryKey("owner-card", tenant, actionId),
+      retryKey: await lineRetryKey("owner-card", tenant, actionId, String(recipient.generation)),
     };
   } catch {
     // Nothing reached LINE.
     return settle("failed", "card_unavailable");
   }
   // The push never throws: LINE's answer, or its absence, is its outcome.
-  const pushed = await pushLineMessages(fetch, prepared.token, { to: owner, messages: [prepared.card],
+  const pushed = await pushLineMessages(fetch, prepared.token, { to: prepared.to, messages: [prepared.card],
     retryKey: prepared.retryKey });
   return pushed.outcome === "confirmed" ? settle("sent") : settle(pushed.outcome, pushed.reason);
 }
@@ -491,14 +553,37 @@ export async function ownerCardOnProposal(env: PilotEnv, flags: OwnerFlags, tena
     if (!shop?.ownerLineUserId) return;
     await pushCard(env, shop, actionId, false);
   } catch {
-    // The proposal has already answered; the reply shows no card, and the operator can retry it.
+    // The proposal has already answered; the console offers to send the card.
   }
 }
 
-/// `POST /v1/admin/pilot/owner-line/cards`: the operator's retry of one
-/// reply's card. Refused, pushing nothing, while the flag is off, when the
-/// owner is not linked, or when the reply no longer waits; a card already sent
-/// is answered as it stands, and one being pushed right now answers 409.
+/// After a code links a new owner (the shop's first, or one in place of
+/// another), each reply still waiting gets its card, now for them: a card sent
+/// before is one for an earlier owner link, which the claim takes again, and a
+/// reply proposed while nobody was linked has none. Each push has the new
+/// link's own retry key, so the new owner sees each card once, and nothing more
+/// reaches the owner before. A card that does not go shows in the console,
+/// which offers to send it.
+async function cardsForNewOwner(env: PilotEnv, flags: OwnerFlags, tenant: string): Promise<void> {
+  try {
+    if (!(await flags()).ownerLine) return;
+    const shop = await readShop(env, tenant);
+    if (!shop?.ownerLineUserId) return;
+    const listed = await tenantCall(env, tenant, `/pilot-owner/waiting?tenant=${encodeURIComponent(tenant)}` +
+      `&since=${Date.now() - APPROVAL_LINK_TTL_MS}`);
+    if (!listed.ok) return;
+    const { replies } = (await listed.json()) as { replies: BriefReply[] };
+    for (const reply of replies) await pushCard(env, shop, reply.actionId, false).catch(() => undefined);
+  } catch {
+    // As above: the console shows each card that did not go, and offers to send it.
+  }
+}
+
+/// `POST /v1/admin/pilot/owner-line/cards`: the operator's send of one reply's
+/// card, again or for the first time. Refused, pushing nothing, while the flag
+/// is off, when the owner is not linked, or when the reply no longer waits; a
+/// card already sent to the owner linked now is answered as it stands, and one
+/// being pushed right now answers 409.
 async function retryCard(env: PilotEnv, shop: PilotShopRecord, body: Record<string, unknown>, flags: OwnerFlags) {
   if (!(await flags()).ownerLine) return disabled();
   if (!bounded(body.actionId)) return json({ error: "invalid_request" }, 400);
@@ -513,9 +598,9 @@ async function retryCard(env: PilotEnv, shop: PilotShopRecord, body: Record<stri
 
 export type BriefRun = { date: string; sent: number; skipped: number; failed: number; unknown: number };
 
-/// Yesterday's counts for one shop, the replies waiting now, and the page of
-/// the one waiting longest. Fails rather than guesses when a record cannot be
-/// read: a brief claimed but not sent is claimed again by the next run.
+/// Yesterday's counts for one shop, the replies waiting now, and the one
+/// waiting longest. Fails rather than guesses when a record cannot be read: a
+/// brief claimed but not sent is claimed again by the next run.
 async function gatherBrief(env: PilotEnv, shop: PilotShopRecord, day: { fromMs: number; toMs: number }, nowMs: number) {
   const tenant = shop.tenant;
   const response = await tenantCall(env, tenant, `/pilot-owner/brief-counts?tenant=${encodeURIComponent(tenant)}` +
@@ -532,17 +617,19 @@ async function gatherBrief(env: PilotEnv, shop: PilotShopRecord, day: { fromMs: 
     if (viewState(action, nowMs) === "proposed") waiting.push({ reply, action });
   }
   waiting.sort((a, b) => Date.parse(a.reply.proposedAt) - Date.parse(b.reply.proposedAt));
-  const oldest = waiting[0];
+  const first = waiting[0];
   const counts: BriefCounts = { messages: listed.messages, repliesSent, repliesWaiting: waiting.length,
     payments: listed.payments };
-  const waitingUrl = oldest
-    ? await approvalUrlOf(env, tenant, oldest.reply.taskId, oldest.reply.actionId, oldest.action.expiresAt)
+  const oldest = first ? { taskId: first.reply.taskId, actionId: first.reply.actionId, expiresAt: first.action.expiresAt }
     : null;
-  return { counts, waitingUrl };
+  return { counts, oldest };
 }
 
 /// One shop's brief for `day`, or null when the shop gets none: no owner
-/// linked, not live, or already claimed for the day.
+/// linked, not live, already claimed for the day, or taken over by a newer
+/// run. Who to send it to is read in the shop's object just before the push, as
+/// a card's is, so a brief gathered for an owner unlinked or replaced meanwhile
+/// is never sent to them.
 async function briefShop(
   env: PilotEnv,
   credentials: LineCredentials,
@@ -555,19 +642,30 @@ async function briefShop(
   // Only a live shop's owner hears from its shop: a shop being set up has nothing to tell.
   if ((await isLive(env, shop)) !== true) return null;
   const claim = await tenantPost(env, tenant, "/pilot-owner/brief-claim", { date: day.date });
-  if (!claim.ok || !((await claim.json()) as { claimed: boolean }).claimed) return null;
-  const { counts, waitingUrl } = await gatherBrief(env, shop, day, nowMs);
+  if (!claim.ok) return null;
+  const claimed = (await claim.json()) as { claimed: boolean; brief: OwnerBriefRecord };
+  if (!claimed.claimed) return null;
+  const attempt = claimed.brief.attempts;
+  const { counts, oldest } = await gatherBrief(env, shop, day, nowMs);
+  // Only the run holding the claim records anything: a stalled one taken over is refused by the shop's object.
   const settle = async (state: "sent" | "skipped" | "failed" | "unknown", reason?: string) => {
-    await tenantPost(env, tenant, "/pilot-owner/brief-settle", { date: day.date, state, counts, ...(reason ? { reason } : {}) });
+    await tenantPost(env, tenant, "/pilot-owner/brief-settle", { date: day.date, attempt, state, counts,
+      ...(reason ? { reason } : {}) });
     return state;
   };
-  const message = morningBriefMessage({ shopName: shop.name, counts, waitingUrl });
   // A day with nothing to say sends nothing (docs/pilot-api.md says why); the record says it was skipped.
+  if (!briefHasNews(counts)) return settle("skipped");
+  const recipient = await begin(env, tenant, "/pilot-owner/brief-begin", { date: day.date, attempt });
+  if ("refusal" in recipient) return recipient.refusal === "claim_superseded" ? null : settle("failed", recipient.refusal);
+  const waitingUrl = oldest
+    ? await approvalUrlOf(env, tenant, oldest.taskId, oldest.actionId, oldest.expiresAt, recipient.generation)
+    : null;
+  const message = morningBriefMessage({ shopName: shop.name, counts, waitingUrl });
   if (!message) return settle("skipped");
   const pushed = await pushLineMessages(fetch, credentials.channelAccessToken, {
-    to: shop.ownerLineUserId,
+    to: recipient.to,
     messages: [message],
-    retryKey: await lineRetryKey("owner-brief", tenant, day.date),
+    retryKey: await lineRetryKey("owner-brief", tenant, day.date, String(recipient.generation)),
   });
   return pushed.outcome === "confirmed" ? settle("sent") : settle(pushed.outcome, pushed.reason);
 }

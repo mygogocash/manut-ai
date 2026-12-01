@@ -9,10 +9,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
 import { lineRetryKey } from "../src/connectors/line";
-import { runMorningBriefs } from "../src/owner-line";
+import { ownerCardOnProposal, runMorningBriefs } from "../src/owner-line";
 import { briefDay } from "../src/owner-line-rules";
 import { bangkokDay } from "../src/pilot-gate";
-import { credStub } from "../src/tenant-data";
+import { credStub, tenantCall } from "../src/tenant-data";
 
 // Owner messages on LINE (docs/pilot-api.md) through the real Worker and objects: Manut AI's own LINE account,
 // linking a shop's owner with a one-time code, the approval card for each proposed reply, and the morning brief.
@@ -232,6 +232,13 @@ async function linkPost(approvalUrl: string, leaf: "consent" | "decision", body:
   const response = await call(`/v1/pilot/approvals/${token}/${leaf}`, { method: "POST",
     headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   expect(response.status).toBe(200);
+}
+
+/// What the approval page a link opens shows the owner, so two links can be compared by the reply they open.
+async function pageOf(approvalUrl: string) {
+  const response = await call(`/v1/pilot/approvals/${approvalUrl.slice(`${WEB}/approve/`.length)}`);
+  expect(response.status).toBe(200);
+  return response.json();
 }
 
 /// 08:00 in Bangkok tomorrow, so the brief's "yesterday" is today, when this test's records were made.
@@ -454,14 +461,19 @@ describe("approval cards", () => {
     const cards = cardsTo(owner);
     expect(cards).toHaveLength(1);
     const card = cards[0]!;
-    expect(card.headers.get("x-line-retry-key")).toBe(await lineRetryKey("owner-card", shop.tenant, proposed.actionId));
+    // The shop's first owner link is link 1, and the key names it, so a later owner's card is never taken for this one.
+    expect(card.headers.get("x-line-retry-key")).toBe(await lineRetryKey("owner-card", shop.tenant, proposed.actionId, "1"));
     const [message] = card.body.messages as { type: string; altText: string }[];
     expect(message).toMatchObject({ type: "flex", altText: "Baan Somtam: Nam drafted a reply to Somchai. It waits for your OK." });
     const json = JSON.stringify(message);
     expect(json).toContain("พรุ่งนี้เปิดกี่โมงคะ");
     expect(json).toContain("เปิด 9 โมงค่ะ");
-    // One way in, and it is the signed approval page that settles once.
-    expect(json.match(/"uri":"[^"]*"/g)).toEqual([`"uri":"${proposed.approvalUrl}"`]);
+    // One way in, and it is the signed approval page that settles once: the same reply as the console's link, through a
+    // link bound to this owner link, so it is not the console's own token.
+    expect(json.match(/"uri":"[^"]*"/g)).toHaveLength(1);
+    const cardLink = /"uri":"([^"]*)"/.exec(json)![1]!;
+    expect(cardLink).not.toBe(proposed.approvalUrl);
+    expect(await pageOf(cardLink)).toEqual(await pageOf(proposed.approvalUrl));
     expect(json).not.toContain("postback");
     expect(await cardOf(shop, proposed.actionId)).toEqual({ state: "sent", attempts: 1,
       lastTriedAt: expect.any(String), sentAt: expect.any(String) });
@@ -547,11 +559,13 @@ describe("the morning brief", () => {
     expect(briefs).toHaveLength(1);
     const brief = briefs[0]!;
     expect(brief.headers.get("x-line-retry-key")).toBe(await lineRetryKey("owner-brief", shop.tenant,
-      briefDay(morning).date));
+      briefDay(morning).date, "1"));
     const [message] = brief.body.messages as { altText: string }[];
     expect(message!.altText).toBe("Baan Somtam yesterday: 3 customer messages, 1 reply sent, 1 payment recorded. " +
       "1 reply is waiting for your OK.");
-    expect(JSON.stringify(message).match(/"uri":"[^"]*"/g)).toEqual([`"uri":"${waiting.approvalUrl}"`]);
+    const links = JSON.stringify(message).match(/"uri":"([^"]*)"/g) ?? [];
+    expect(links).toHaveLength(1);
+    expect(await pageOf(/"uri":"([^"]*)"/.exec(JSON.stringify(message))![1]!)).toEqual(await pageOf(waiting.approvalUrl));
 
     // Once a day, however many runs arrive.
     await runMorningBriefs(bindings, flagsOn, morning);
@@ -686,5 +700,195 @@ describe("export and deletion", () => {
     await ownerSays(lineUser(), pending);
     expect(replyTexts().at(-1)).toBe(WRONG);
     expect((await linkCode(shop.tenant)).status).toBe(404);
+  });
+});
+
+describe("when the owner's link changes, and when an answer comes late", () => {
+  /// The environment with one object wrapped: `hook` runs once, just before the first request to the object named
+  /// `objectName` whose path `when` matches reaches it, so a test can put an operator's unlink at exactly that step of a
+  /// flow. `fired` says whether it ran, so no test passes because its hook never did.
+  function pausing(namespace: "TENANT" | "CRED", objectName: string, when: (url: URL) => boolean, hook: () => Promise<void>) {
+    let fired = false;
+    const real = bindings[namespace];
+    const target = real.idFromName(objectName);
+    const wrapped = {
+      idFromName: (name: string) => real.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const stub = real.get(id);
+        return {
+          fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+            const request = new Request(input, init);
+            if (!fired && id.equals(target) && when(new URL(request.url))) {
+              fired = true;
+              await hook();
+            }
+            return stub.fetch(request);
+          },
+        };
+      },
+    } as unknown as DurableObjectNamespace;
+    return { env: { ...bindings, [namespace]: wrapped } as Env, fired: () => fired };
+  }
+
+  const unlink = async (shop: Shop) =>
+    expect((await admin("POST", "/v1/admin/pilot/owner-line/unlink", { tenant: shop.tenant })).status).toBe(200);
+  /// The one link a card or a brief carries.
+  const uriOf = (entry: LineCall) => /"uri":"([^"]*)"/.exec(JSON.stringify(entry.body.messages))![1]!;
+  async function openLink(url: string, leaf?: "decision") {
+    const token = url.slice(`${WEB}/approve/`.length);
+    const response = await call(`/v1/pilot/approvals/${token}${leaf ? `/${leaf}` : ""}`, leaf
+      ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ approve: true }) }
+      : {});
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  }
+  const shopObject = (shop: Shop) => `t:${shop.tenant}`;
+  const ownerPost = (shop: Shop, path: string, body: Record<string, unknown>) => tenantCall(bindings, shop.tenant, path,
+    { method: "POST", headers: { "content-type": "application/json", "x-pilot": "1" },
+      body: JSON.stringify({ tenant: shop.tenant, ...body }) });
+
+  /// Moves a claim's start `minutes` into the past, as if the attempt holding it had stalled that long.
+  async function ageClaim(shop: Shop, prefix: "pilot-reply:" | "pilot-brief:", minutes: number) {
+    await runInDurableObject(bindings.TENANT.get(bindings.TENANT.idFromName(shopObject(shop))), async (_instance, state) => {
+      for (const [key, value] of await state.storage.list<Record<string, unknown>>({ prefix })) {
+        const at = new Date(Date.now() - minutes * 60_000).toISOString();
+        if (prefix === "pilot-brief:") await state.storage.put(key, { ...value, claimedAt: at });
+        else if (value.ownerCard) {
+          await state.storage.put(key, { ...value, ownerCard: { ...(value.ownerCard as object), lastTriedAt: at } });
+        }
+      }
+    });
+  }
+
+  it("lets an unlink win over a code redeemed a moment before it", async () => {
+    const shop = await newShop();
+    const { code } = (await linkCode(shop.tenant)).body;
+    // The code store has accepted the code; the operator unlinks before the shop's object links its sender.
+    const paused = pausing("TENANT", shopObject(shop), (url) => url.pathname === "/pilot-owner/link", () => unlink(shop));
+    expect((await toManut({ destination: MANUT_BOT, events: [textEvent(code, lineUser())] }, { target: paused.env })).status)
+      .toBe(200);
+    expect(paused.fired()).toBe(true);
+    expect(replyTexts().at(-1)).toBe(WRONG);
+    expect((await shopRow(shop.tenant))?.ownerLinkedAt).toBeUndefined();
+    expect((await exported(shop.tenant)).body.pilot.shop.ownerLineUserId).toBeUndefined();
+  });
+
+  it("takes back the links a card carried once its owner is unlinked or replaced, and leaves the console's working", async () => {
+    const shop = await newShop();
+    const first = await linkOwner(shop);
+    const proposed = await propose(shop, "มีของไหมคะ", "มีค่ะ");
+    const cardLink = uriOf(cardsTo(first).at(-1)!);
+    expect((await openLink(cardLink)).status).toBe(200);
+    await unlink(shop);
+    expect(await openLink(cardLink)).toEqual({ status: 404, body: { error: "link_invalid" } });
+    expect(await openLink(cardLink, "decision")).toEqual({ status: 404, body: { error: "link_invalid" } });
+    // The console's own link to the same reply still works, and the reply still waits for the owner.
+    const console = await openLink(proposed.approvalUrl);
+    expect(console.status).toBe(200);
+    expect(console.body).toMatchObject({ state: "proposed" });
+
+    // Replaced: linking a new LINE account takes back what the earlier one was sent.
+    const other = await newShop();
+    const before = await linkOwner(other);
+    await propose(other, "ส่งวันไหนคะ", "พรุ่งนี้ค่ะ");
+    const beforeLink = uriOf(cardsTo(before).at(-1)!);
+    await linkOwner(other);
+    expect(await openLink(beforeLink)).toEqual({ status: 404, body: { error: "link_invalid" } });
+  });
+
+  for (const step of ["the reply's context is read", "Manut AI's secrets are unsealed"] as const) {
+    it(`never pushes a card to an owner unlinked while ${step}`, async () => {
+      const shop = await newShop();
+      const owner = await linkOwner(shop);
+      await setFlags({ ownerLine: false });
+      const proposed = await propose(shop, "ลดราคาไหมคะ", "ไม่ลดค่ะ");
+      await setFlags({ ownerLine: true });
+      const paused = step === "the reply's context is read"
+        ? pausing("TENANT", shopObject(shop), (url) => url.pathname === "/pilot/context", () => unlink(shop))
+        : pausing("CRED", "t:manut:owner-line", () => true, () => unlink(shop));
+      await ownerCardOnProposal(paused.env, flagsOn, shop.tenant, proposed.actionId);
+      expect(paused.fired()).toBe(true);
+      expect(cardsTo(owner)).toEqual([]);
+    });
+  }
+
+  it("never sends a brief to an owner unlinked while it was being gathered", async () => {
+    const shop = await newShop();
+    const owner = await linkOwner(shop);
+    await customerWrites(shop, "สั่งของได้ไหมคะ");
+    const paused = pausing("TENANT", shopObject(shop), (url) => url.pathname === "/pilot-owner/brief-counts",
+      () => unlink(shop));
+    await runMorningBriefs(paused.env, flagsOn, tomorrowMorning());
+    expect(paused.fired()).toBe(true);
+    expect(briefsTo(owner)).toEqual([]);
+  });
+
+  it("sends each waiting reply's card to a newly linked owner, once, under a key of its own", async () => {
+    const shop = await newShop();
+    const first = await linkOwner(shop);
+    const waiting = await propose(shop, "ไซส์ M มีไหมคะ", "มีค่ะ");
+    expect(cardsTo(first)).toHaveLength(1);
+    const second = await linkOwner(shop);
+    const toSecond = cardsTo(second);
+    expect(toSecond).toHaveLength(1);
+    expect(toSecond[0]!.headers.get("x-line-retry-key")).not.toBe(cardsTo(first)[0]!.headers.get("x-line-retry-key"));
+    expect(cardsTo(first)).toHaveLength(1);
+    // Sent to the new owner: asking again answers the card as it stands and pushes nothing more.
+    expect((await retryCard(shop, waiting.actionId)).body.ownerCard).toMatchObject({ state: "sent" });
+    expect(cardsTo(second)).toHaveLength(1);
+
+    // A reply proposed before anyone was linked gets its card when the owner links.
+    const other = await newShop();
+    await propose(other, "ร้านเปิดวันอาทิตย์ไหมคะ", "เปิดค่ะ");
+    expect(cardsTo((await linkOwner(other)))).toHaveLength(1);
+  });
+
+  it("sends the day's brief to an owner linked after it went to the one before, once", async () => {
+    const shop = await newShop();
+    const first = await linkOwner(shop);
+    await customerWrites(shop, "มีโปรไหมคะ");
+    const morning = tomorrowMorning();
+    await runMorningBriefs(bindings, flagsOn, morning);
+    expect(briefsTo(first)).toHaveLength(1);
+    const second = await linkOwner(shop);
+    await runMorningBriefs(bindings, flagsOn, tomorrowMorning(30));
+    await runMorningBriefs(bindings, flagsOn, tomorrowMorning(30));
+    expect(briefsTo(second)).toHaveLength(1);
+    expect(briefsTo(second)[0]!.headers.get("x-line-retry-key")).not.toBe(briefsTo(first)[0]!.headers.get("x-line-retry-key"));
+    expect(briefsTo(first)).toHaveLength(1);
+  });
+
+  it("lets only the newest attempt settle a card, so a late answer never overwrites a newer one", async () => {
+    const shop = await newShop();
+    await linkOwner(shop);
+    manutPush = () => Response.json({ message: "server error" }, { status: 500 });
+    const proposed = await propose(shop, "ขอใบเสร็จได้ไหมคะ", "ได้ค่ะ");
+    expect(await cardOf(shop, proposed.actionId)).toMatchObject({ state: "unknown", attempts: 1 });
+    // An attempt takes the claim and stalls past its two minutes.
+    const stalled = (await (await ownerPost(shop, "/pilot-owner/card-claim", { actionId: proposed.actionId, retry: true }))
+      .json()) as { claimed: boolean };
+    expect(stalled.claimed).toBe(true);
+    await ageClaim(shop, "pilot-reply:", 3);
+    manutPush = accepted;
+    expect((await retryCard(shop, proposed.actionId)).body.ownerCard).toMatchObject({ state: "sent", attempts: 3 });
+    // The stalled attempt's answer arrives after the newer one was sent.
+    const late = await ownerPost(shop, "/pilot-owner/card-settle", { actionId: proposed.actionId, attempt: 2,
+      state: "failed", reason: "provider_500" });
+    expect(late.status).toBe(409);
+    expect(await cardOf(shop, proposed.actionId)).toMatchObject({ state: "sent", attempts: 3 });
+  });
+
+  it("lets only the newest attempt settle a brief", async () => {
+    const shop = await newShop();
+    const owner = await linkOwner(shop);
+    await customerWrites(shop, "ส่งต่างประเทศไหมคะ");
+    const date = briefDay(tomorrowMorning()).date;
+    expect((await (await ownerPost(shop, "/pilot-owner/brief-claim", { date })).json())).toMatchObject({ claimed: true });
+    await ageClaim(shop, "pilot-brief:", 3);
+    await runMorningBriefs(bindings, flagsOn, tomorrowMorning(30));
+    expect(briefsTo(owner)).toHaveLength(1);
+    const late = await ownerPost(shop, "/pilot-owner/brief-settle", { date, attempt: 1, state: "failed",
+      counts: { messages: 0, repliesSent: 0, repliesWaiting: 0, payments: 0 }, reason: "provider_500" });
+    expect(late.status).toBe(409);
+    expect((await exported(shop.tenant)).body.pilot.briefs).toEqual([expect.objectContaining({ state: "sent" })]);
   });
 });

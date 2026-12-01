@@ -415,6 +415,13 @@ async function approvalRoute(
     const checked = await checkApprovalToken(env.APPROVAL_LINK_SECRET, token, Date.now());
     if (!checked.ok) return json({ error: checked.error }, checked.error === "link_expired" ? 410 : 404);
     const claim = checked.claim;
+    // A link Manut AI's own LINE account sent the owner (owner-line.ts) works only while the shop is still under the owner
+    // link it was sent under: unlinking or replacing the owner takes back every link they were sent, before anything is
+    // shown, consented to or decided. It answers as a link that never existed. The console's links carry no such field.
+    if (claim.lineGeneration !== undefined) {
+      const shop = await shopRecord(env, claim.tenant);
+      if (!shop || (shop.ownerLineGeneration ?? 0) !== claim.lineGeneration) return json({ error: "link_invalid" }, 404);
+    }
     if (!leaf && request.method === "GET") {
       const loaded = await loadView(env, claim);
       if (!loaded) return json({ error: "link_invalid" }, 404);
@@ -1596,9 +1603,21 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
 /// with its link re-minted at the same expiry (minting is deterministic, so
 /// re-reading never extends a link).
 async function listActions(env: PilotEnv, tenant: string): Promise<Response> {
-  const response = await tenantCall(env, tenant, `/pilot/replies?tenant=${encodeURIComponent(tenant)}`);
+  const [response, shop] = await Promise.all([
+    tenantCall(env, tenant, `/pilot/replies?tenant=${encodeURIComponent(tenant)}`),
+    shopRecord(env, tenant).catch(() => undefined),
+  ]);
   if (!response.ok) return json({ error: "actions_unavailable" }, 503);
   const { replies } = (await response.json()) as { replies: PilotReplyRecord[] };
+  // A card is shown only when it was for the owner linked now (owner-line-store.ts): one sent before an unlink or to the
+  // owner before is no card for this one, so the console offers to send it instead. When the shop cannot be read, no card
+  // is shown, and sending one answers it as it stands.
+  const generation = shop ? shop.ownerLineGeneration ?? 0 : undefined;
+  const cardOf = (card: PilotReplyRecord["ownerCard"]) => {
+    if (!card || generation === undefined || (card.generation ?? 0) !== generation) return undefined;
+    const { generation: _link, ...shown } = card;
+    return shown;
+  };
   const webOrigin = originOf(env.WEB_ORIGIN);
   const nowMs = Date.now();
   // A proposal that cannot be read fails the whole list rather than
@@ -1624,8 +1643,8 @@ async function listActions(env: PilotEnv, tenant: string): Promise<Response> {
         ...(decidedAt ? { decidedAt } : {}),
         ...(action.dispatch?.at ? { dispatchedAt: action.dispatch.at } : {}),
         approvalUrl: webOrigin && token ? `${webOrigin}/approve/${token}` : "",
-        // The owner's card about this reply on LINE, once one was tried (owner-line.ts).
-        ...(reply.ownerCard ? { ownerCard: reply.ownerCard } : {}),
+        // The owner's card about this reply on LINE, once one was tried for the owner linked now (owner-line.ts).
+        ...(cardOf(reply.ownerCard) ? { ownerCard: cardOf(reply.ownerCard) } : {}),
       };
     }),
   ).catch(() => null);
