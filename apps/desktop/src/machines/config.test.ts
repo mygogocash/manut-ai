@@ -15,6 +15,8 @@ it("exposes all machine commands through the same guarded handler as remote_keys
   const list = handler.slice(handler.indexOf("generate_handler!["), handler.indexOf("];"));
   for (const name of ["remote_keys_read", "machine_keys_read", "machine_pairing", "machine_passkey_make", "machine_keys_add", "machine_passkey_sign", "machine_keys_road", "machine_keys_remove", "machine_keys_spend"]) expect(list).toContain(`${name},`);
   const capability = JSON.parse(readFileSync(new URL("../../src-tauri/capabilities/default.json", import.meta.url), "utf8"));
-  expect(capability.windows).toEqual(["main"]);
+  // The app's own two windows and no pattern: main, and the fixed second window that item 163f makes on a command main calls. A page
+  // cannot make a window, so no other label has a grant, and the permission list for both is pinned in lib.rs's own test.
+  expect(capability.windows).toEqual(["main", "secondary"]);
   expect(capability.remote).toBeUndefined();
 });

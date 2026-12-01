@@ -1,14 +1,19 @@
 // What a second window may be (item 163d): a view of main's lane, and nothing that owns anything. Started through the real bootstrap
 // with every owner module stood in for, none of them is loaded and no command but the shell's window commands is called; and the
 // modules a secondary can reach are counted from the source, so an import that would bring an owner in fails here even when nothing
-// calls it yet.
+// calls it yet. Since 163f it also draws the minimal screens (loading, disconnected, failed) over its view client: what it draws
+// into and in what order is tested here, the screens themselves in SecondaryView.test.tsx and secondaryModel.test.ts.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "@typescript/typescript6";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { seen, ownerModule } = vi.hoisted(() => {
-  const seen = { evaluated: [] as string[], commands: [] as string[], listened: [] as string[], emitted: [] as string[][] };
+  const seen = {
+    evaluated: [] as string[], commands: [] as string[], listened: [] as string[], emitted: [] as string[][],
+    // every shell command and every draw, in the order they happened, and what was drawn
+    order: [] as string[], rendered: [] as [unknown, { props: { model: { getSnapshot(): { kind: string } } } }][], unmounted: 0,
+  };
   // A module that builds an owner: noted when it is loaded, and loud when anything is read from it.
   const ownerModule = (name: string) => () => {
     seen.evaluated.push(name);
@@ -34,9 +39,20 @@ vi.mock("../computer/snapshot", ownerModule("computer/snapshot"));
 vi.mock("./main", ownerModule("windows/main"));
 vi.mock("./owner", ownerModule("windows/owner"));
 vi.mock("./laneOwner", ownerModule("windows/laneOwner"));
+// the page's draw, which a node test has no document for: what it is given and when is all that is read
+vi.mock("react-dom/client", () => ({
+  createRoot: (root: unknown) => ({
+    render: (element: { props: { model: { getSnapshot(): { kind: string } } } }) => {
+      seen.order.push("render");
+      seen.rendered.push([root, element]);
+    },
+    unmount: () => void (seen.unmounted += 1),
+  }),
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string) => {
     seen.commands.push(command);
+    seen.order.push(command);
     if (command === "windows_bootstrap") return { label: "secondary", role: "secondary", target: { kind: "lane", laneId: "lane-1" }, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
     // main has published nothing yet
     if (command === "windows_snapshot") throw "snapshot_required";
@@ -55,6 +71,9 @@ beforeEach(() => {
   seen.commands.length = 0;
   seen.listened.length = 0;
   seen.emitted.length = 0;
+  seen.order.length = 0;
+  seen.rendered.length = 0;
+  seen.unmounted = 0;
   win.window = { __TAURI_INTERNALS__: {}, addEventListener: () => {}, removeEventListener: () => {} };
   vi.resetModules();
 });
@@ -94,6 +113,97 @@ describe("a secondary window, started the way the shell starts it", () => {
   });
 });
 
+describe("a secondary window's screens, drawn the way the shell starts it", () => {
+  const page = globalThis as unknown as { document?: unknown; window?: Record<string, unknown> };
+  const root = { id: "root" };
+  const html = { dataset: {} as Record<string, string> };
+  beforeEach(() => {
+    html.dataset = {};
+    page.document = { documentElement: html, getElementById: (id: string) => (id === "root" ? root : null) };
+  });
+  afterEach(() => {
+    delete page.document;
+    vi.unstubAllGlobals();
+  });
+  /** Storage as main leaves it by the time a second window can exist (it has saved the language, as the dictionaries' first-run save does
+   *  at its own start, and the person's theme when they chose one), with every write noted: a write caught inside the page would not fail
+   *  a test by throwing. */
+  const writes: string[] = [];
+  const light = (saved: string | null, systemLight = false) => {
+    writes.length = 0;
+    const kept: Record<string, string | null> = { "manut.theme": saved, "manut.lang": "en", "manut.onboarded": "1" };
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => kept[key] ?? null,
+      setItem: (key: string) => void writes.push(`set ${key}`),
+      removeItem: (key: string) => void writes.push(`remove ${key}`),
+      clear: () => void writes.push("clear"),
+    });
+    page.window = { ...page.window, matchMedia: () => ({ matches: systemLight }) };
+  };
+
+  it("draws into the page's root before it asks for its first snapshot, and what it first says is that it is loading", async () => {
+    light(null);
+    const { bootstrapDesktop } = await import("./bootstrap");
+    await bootstrapDesktop();
+    expect(seen.order.slice(0, 3)).toEqual(["windows_bootstrap", "render", "windows_snapshot"]);
+    expect(seen.rendered).toHaveLength(1);
+    const [drawnInto, element] = seen.rendered[0];
+    expect(drawnInto).toBe(root);
+    expect(element.props.model.getSnapshot()).toEqual({ kind: "loading" });
+    expect(seen.evaluated).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it("says main is not answering once it has heard nothing for the patience, though it keeps reading", async () => {
+    light(null);
+    const { bootstrapDesktop } = await import("./bootstrap");
+    await bootstrapDesktop();
+    const { model } = { model: seen.rendered[0][1].props.model };
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(model.getSnapshot().kind).toBe("loading");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(model.getSnapshot().kind).toBe("disconnected");
+    expect(seen.commands.filter((c) => c === "windows_snapshot").length).toBeGreaterThan(9);
+  });
+
+  it("takes the light or dark the person saved in the main window, follows the system when none is saved, and never writes", async () => {
+    for (const [saved, systemLight, expected] of [["light", false, "light"], ["dark", true, "dark"], ["system", true, "light"], ["system", false, "dark"], [null, true, "light"], [null, false, "dark"], ["purple", false, "dark"]] as const) {
+      vi.resetModules();
+      html.dataset = {};
+      light(saved, systemLight);
+      const { startSecondary } = await import("./secondary");
+      await startSecondary({ label: "secondary", role: "secondary", target: { kind: "lane", laneId: "lane-1" }, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 });
+      expect(html.dataset.theme, `${saved} ${systemLight}`).toBe(expected);
+      expect(writes, `${saved} ${systemLight}`).toEqual([]);
+    }
+  });
+
+  it("ends its screen and stops listening to the client when the page is done with them", async () => {
+    light(null);
+    const { mountSecondary } = await import("./secondaryPage");
+    const listeners = new Set<() => void>();
+    const stop = mountSecondary(root as unknown as HTMLElement, {
+      getSnapshot: () => ({ snapshot: null, ready: false, reason: "snapshot_required" }),
+      subscribe: (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
+    });
+    expect(seen.rendered).toHaveLength(1);
+    expect(listeners.size).toBe(1);
+    stop();
+    expect(listeners.size).toBe(0);
+    expect(seen.unmounted).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("draws nothing for a page with no element to draw into, and still reads", async () => {
+    light(null);
+    page.document = { documentElement: html, getElementById: () => null };
+    const { bootstrapDesktop } = await import("./bootstrap");
+    await bootstrapDesktop();
+    expect(seen.rendered).toEqual([]);
+    expect(seen.commands).toEqual(["windows_bootstrap", "windows_snapshot"]);
+  });
+});
+
 // The modules a window's entry can reach, from the source. The mocks above only catch what a test run touches; this catches an import.
 const SRC = resolve(__dirname, "..");
 function local(from: string, spec: string): string | null {
@@ -124,6 +234,8 @@ function edges(file: string): { static: string[]; dynamic: string[] } {
 function reach(entry: string, stopAt: readonly string[] = []) {
   const files = new Set<string>();
   const packages = new Set<string>();
+  // a stylesheet holds no code the page runs, so it is listed and not followed
+  const styles = new Set<string>();
   const queue = [resolve(SRC, entry)];
   const stops = new Set(stopAt.map((f) => resolve(SRC, f)));
   while (queue.length) {
@@ -132,20 +244,37 @@ function reach(entry: string, stopAt: readonly string[] = []) {
     files.add(file);
     const found = edges(file);
     for (const spec of [...found.static, ...found.dynamic]) {
+      if (spec.startsWith(".") && spec.endsWith(".css")) {
+        const sheet = resolve(dirname(file), spec);
+        if (!existsSync(sheet)) throw new Error(`${relative(SRC, file)} imports ${spec}, which this check cannot find`);
+        styles.add(relative(SRC, sheet));
+        continue;
+      }
       const path = local(file, spec);
       if (path === null) packages.add(spec);
       else if (!stops.has(path)) queue.push(path);
     }
   }
-  return { files: [...files].map((f) => relative(SRC, f)).sort(), packages: [...packages].sort() };
+  return { files: [...files].map((f) => relative(SRC, f)).sort(), packages: [...packages].sort(), styles: [...styles].sort() };
 }
 
 describe("what a window's entry can reach", () => {
-  it("is, for a secondary, the view client, the shell commands and the protocol, and nothing else", () => {
-    expect(reach("windows/secondary.ts")).toEqual({
-      files: ["windows/bridge.ts", "windows/protocol.ts", "windows/secondary.ts", "windows/types.ts", "windows/viewClient.ts"],
-      packages: ["@tauri-apps/api/core", "@tauri-apps/api/event"],
-    });
+  it("is, for a secondary, the view client, the shell commands, the protocol, the screens and their words, and nothing else", () => {
+    const { files, packages, styles } = reach("windows/secondary.ts");
+    // the words are the four dictionaries, whose modules import each other and React and nothing of the app
+    expect(files.filter((f) => f.startsWith("i18n/")).length).toBeGreaterThan(600);
+    expect(files.filter((f) => !f.startsWith("i18n/"))).toEqual([
+      "windows/SecondaryView.tsx",
+      "windows/bridge.ts",
+      "windows/protocol.ts",
+      "windows/secondary.ts",
+      "windows/secondaryModel.ts",
+      "windows/secondaryPage.tsx",
+      "windows/types.ts",
+      "windows/viewClient.ts",
+    ]);
+    expect(packages).toEqual(["@tauri-apps/api/core", "@tauri-apps/api/event", "react", "react-dom/client"]);
+    expect(styles).toEqual(["theme/base.css", "theme/contrast.css", "theme/fonts.css", "theme/tokens.css", "windows/secondary.css"]);
   });
 
   it("is, for the bootstrap before the shell has answered, the shell commands and the question whether this is a shell", () => {
@@ -153,6 +282,7 @@ describe("what a window's entry can reach", () => {
     expect(reach("windows/bootstrap.ts", ["windows/main.tsx", "windows/secondary.ts"])).toEqual({
       files: ["lib/tauri.ts", "windows/bootstrap.ts", "windows/bridge.ts", "windows/protocol.ts", "windows/types.ts"],
       packages: ["@tauri-apps/api/core", "@tauri-apps/api/event"],
+      styles: [],
     });
   });
 

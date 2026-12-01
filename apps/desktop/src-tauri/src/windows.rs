@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
-use tauri::{Runtime, State, Webview};
+use tauri::{AppHandle, Manager, Runtime, State, Webview, WindowEvent};
 
 pub const SECONDARY: &str = "secondary";
 const VERSION: u64 = 1;
@@ -1022,6 +1022,63 @@ pub fn windows_focus<R: Runtime>(webview: Webview<R>, state: State<'_, Windows>)
         .map_err(|_| Refusal::NotAvailable)
 }
 
+/// Whether `label` is one of the app's own two windows, which the navigation guard (lib.rs `app_window_guard`) holds to the app's
+/// pages and this computer's addresses. By label alone, never by the registry: a secondary the registry has revoked, or one it
+/// never registered, is still the app's page and still held to them. The outpost's window shows the shop's sites under its own
+/// guard, so it is not one.
+pub fn is_app_window(label: &str) -> bool {
+    label == crate::MAIN || label == SECONDARY
+}
+
+/// Makes the fixed second window for `target`, for main alone. The page supplies a target and nothing else, so no address, label,
+/// size or script of a page's choosing ever makes a window. The registration comes first, so the new page's own
+/// `windows_bootstrap` finds its role and target; a window that could not be made revokes it, so nothing stays assigned to a
+/// window that is not there. No lock is held while the window is made, since the first events of a window run on the main thread
+/// and may reach the registry. No page calls this yet: the display that moves a lane here is 163g's.
+pub(crate) fn open_secondary<R: Runtime>(
+    app: &AppHandle<R>,
+    windows: &Windows,
+    caller: &str,
+    target: Target,
+) -> Result<Registration> {
+    let registration = {
+        let mut registry = windows.lock()?;
+        registry.owner(caller)?;
+        registry.register_secondary(target)?
+    };
+    if crate::design_mode::secondary_window(app, true).is_err() {
+        windows.lock()?.revoke_secondary();
+        return Err(Refusal::NotAvailable);
+    }
+    Ok(registration)
+}
+
+// Async, as Tauri's own documentation asks of a command that makes a window (locked 2.12.7, src/webview/webview_window.rs:150):
+// on Windows a synchronous one deadlocks. The caller is the webview Tauri injects, and `app_invoke` has already refused every
+// label but main; `open_secondary` checks the owner again, so listing this command elsewhere would grant nothing.
+#[tauri::command]
+pub async fn windows_open_secondary<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    state: State<'_, Windows>,
+    target: Target,
+) -> Result<Registration> {
+    open_secondary(&app, &state, webview.label(), target)
+}
+
+/// A secondary that is gone, closed or crashed, loses its registration, so a later open is not refused for a window that no
+/// longer exists. Work it had started keeps its slot until main settles it (`revoke_secondary`). Returning its lane to main is
+/// 163m's, and so is main's own end.
+pub fn window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
+    if window.label() == SECONDARY && matches!(event, WindowEvent::Destroyed) {
+        if let Some(state) = window.try_state::<Windows>() {
+            if let Ok(mut registry) = state.0.lock() {
+                registry.revoke_secondary();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1637,5 +1694,236 @@ mod tests {
             call(&child, "windows_snapshot", json!({"seen":i})).unwrap()["identity"]["target"],
             json!({"kind":"lane","laneId":"lane-a"})
         );
+    }
+
+    // ---- item 163f: making the fixed second window ----
+
+    /// An app with the bridge and the command that makes the secondary, behind the same caller guard as the real one, and a probe
+    /// that notes, for each webview made, whether the registry already held the secondary then (a plugin's `on_webview_ready` runs
+    /// while the window is made, since the mock runtime is not running).
+    fn app_with_the_command() -> (tauri::App<Mock>, std::sync::Arc<Mutex<Vec<(String, bool)>>>) {
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let noted = seen.clone();
+        let probe = tauri::plugin::Builder::<Mock>::new("probe")
+            .on_webview_ready(move |webview| {
+                let held = webview
+                    .state::<Windows>()
+                    .0
+                    .lock()
+                    .unwrap()
+                    .is_secondary(SECONDARY);
+                noted
+                    .lock()
+                    .unwrap()
+                    .push((webview.label().to_string(), held));
+            })
+            .build();
+        let app = tauri::test::mock_builder()
+            .manage(Windows::default())
+            .plugin(probe)
+            .invoke_handler(|invoke| {
+                crate::app_invoke(
+                    invoke,
+                    tauri::generate_handler![
+                        windows_bootstrap,
+                        windows_publish,
+                        windows_open_secondary
+                    ],
+                )
+            })
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        (app, seen)
+    }
+
+    #[test]
+    fn main_makes_the_secondary_with_its_registration_in_place_and_no_other_label_can() {
+        let (app, seen) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        // A page's body carries a target and nothing else is read: a label, an address, a size, a flag and an owner claim decide nothing.
+        let body = json!({
+            "target": {"kind": "lane", "laneId": "lane-a"},
+            "label": "evil", "url": "https://example.com/", "width": 1, "visible": false, "owner": true, "sender": "secondary",
+        });
+        let made = call(&main, "windows_open_secondary", body.clone()).unwrap();
+        assert_eq!(
+            made,
+            json!({"label": "secondary", "role": "secondary", "target": {"kind": "lane", "laneId": "lane-a"}, "lifecycle": "ready",
+                "ownerEpoch": 1, "scopeGeneration": 1, "displayGeneration": 2})
+        );
+        let secondary = app
+            .get_webview_window(SECONDARY)
+            .expect("the secondary was made");
+        // Its entry is main's, whatever address the body named: the page chose a target and nothing else.
+        assert_eq!(secondary.url().unwrap(), main.url().unwrap());
+        assert_ne!(secondary.url().unwrap().host_str(), Some("example.com"));
+        // Registered before the window existed: the registry already held it when the secondary's webview was made, and not before.
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [("main".to_string(), false), ("secondary".to_string(), true)]
+        );
+        // so its page's first question is answered at once, by the shell's own record of the caller
+        let role = call(&secondary, "windows_bootstrap", json!({"label": "main"})).unwrap();
+        assert_eq!(
+            (role["role"].as_str(), role["target"].clone()),
+            (
+                Some("secondary"),
+                json!({"kind": "lane", "laneId": "lane-a"})
+            )
+        );
+        // The window is main's to make, once. The secondary is refused by the caller guard, the repeat by the registry (the one slot is
+        // taken), and neither makes a window.
+        assert_eq!(
+            call(&secondary, "windows_open_secondary", body.clone()),
+            Err(json!("not allowed"))
+        );
+        assert_eq!(
+            call(&main, "windows_open_secondary", body.clone()),
+            Err(json!("not_available"))
+        );
+        // an outpost, an unregistered label and a forged one are refused before the command is reached
+        for label in ["outpost", "unknown", "main-forged"] {
+            let other = tauri::WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .unwrap();
+            assert_eq!(
+                call(&other, "windows_open_secondary", body.clone()),
+                Err(json!("not allowed")),
+                "{label}"
+            );
+        }
+        let mut labels: Vec<String> = app.webview_windows().keys().cloned().collect();
+        labels.sort();
+        assert_eq!(
+            labels,
+            ["main", "main-forged", "outpost", "secondary", "unknown"]
+        );
+        // what main's own page cannot do through the bridge is still refused to the secondary it made: raw commands and owner calls
+        for raw in [
+            "chat_input",
+            "shell_start",
+            "session_file_read",
+            "pull_action_settle",
+            "api_request",
+            "future_raw_command",
+        ] {
+            assert_eq!(
+                call(&secondary, raw, json!({})),
+                Err(json!("not allowed")),
+                "{raw}"
+            );
+        }
+        assert_eq!(
+            call(
+                &secondary,
+                "windows_publish",
+                json!({"input": snapshot(&app.state::<Windows>().lock().unwrap().secondary.as_ref().unwrap().assigned())})
+            ),
+            Err(json!("not_available"))
+        );
+    }
+
+    #[test]
+    fn a_target_the_registry_refuses_or_a_label_already_taken_makes_no_window_and_leaves_nothing_assigned(
+    ) {
+        let (app, seen) = app_with_the_command();
+        tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        let handle = app.handle();
+        // not main: refused before the registry or the builder is touched
+        for caller in [SECONDARY, "outpost", "unknown", "main-forged", ""] {
+            assert_eq!(
+                open_secondary(handle, &windows, caller, target()).unwrap_err(),
+                Refusal::NotAvailable,
+                "{caller:?}"
+            );
+        }
+        // a target the protocol would refuse: nothing registered, nothing made
+        for (bad, why) in [
+            (
+                Target::Lane {
+                    lane_id: String::new(),
+                },
+                Refusal::Malformed,
+            ),
+            (
+                Target::Lane {
+                    lane_id: "x".repeat(129),
+                },
+                Refusal::TooLarge,
+            ),
+            (
+                Target::PanelPane {
+                    tab_id: 0,
+                    pane_id: 1,
+                },
+                Refusal::Malformed,
+            ),
+        ] {
+            assert_eq!(
+                open_secondary(handle, &windows, crate::MAIN, bad).unwrap_err(),
+                why
+            );
+        }
+        assert!(
+            app.get_webview_window(SECONDARY).is_none()
+                && !windows.lock().unwrap().is_secondary(SECONDARY)
+        );
+        assert_eq!(*seen.lock().unwrap(), [("main".to_string(), false)]);
+        // A window that cannot be made (here, its label is held by a window that is not the registry's) takes its registration with it,
+        // and the slot is free for the next try: nothing is left assigned to a window that is not there.
+        let squatter = tauri::WebviewWindowBuilder::new(&app, SECONDARY, Default::default())
+            .build()
+            .unwrap();
+        assert_eq!(
+            open_secondary(handle, &windows, crate::MAIN, target()).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
+        // and the window that holds the label is no secondary of the registry's: even its first question is refused by the guard
+        assert_eq!(
+            call(&squatter, "windows_bootstrap", json!({})),
+            Err(json!("not allowed"))
+        );
+        assert!(windows.lock().unwrap().register_secondary(target()).is_ok());
+    }
+
+    #[test]
+    fn a_secondary_that_is_destroyed_loses_its_registration_and_no_other_event_or_window_does() {
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        open_secondary(app.handle(), &windows, crate::MAIN, target()).unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        let held = || windows.lock().unwrap().is_secondary(SECONDARY);
+        let window_of = |view: &tauri::WebviewWindow<Mock>| {
+            let webview: &tauri::Webview<Mock> = view.as_ref();
+            webview.window()
+        };
+        assert!(held());
+        // other kinds of event of the secondary, and the end of main (163m's to handle), change nothing here
+        window_event(&window_of(&secondary), &WindowEvent::Focused(false));
+        window_event(&window_of(&secondary), &WindowEvent::Focused(true));
+        window_event(&window_of(&main), &WindowEvent::Destroyed);
+        assert!(held());
+        window_event(&window_of(&secondary), &WindowEvent::Destroyed);
+        assert!(!held());
+        assert_eq!(
+            windows.lock().unwrap().bootstrap(SECONDARY).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        // revoked, not stuck: the next registration is a new display generation
+        let next = windows
+            .lock()
+            .unwrap()
+            .register_secondary(target())
+            .unwrap();
+        assert!(next.display_generation >= 3);
     }
 }
