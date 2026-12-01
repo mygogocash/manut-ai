@@ -921,13 +921,23 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
         }
     }
     let _reap = Reap(pid);
-    // The prepared pipe pool is already closed on exec while unrelated app launchers run concurrently.
+    // The prepared pipe pool is already closed on exec while unrelated app launchers run concurrently. Each launcher
+    // reports into a file it opened close-on-exec, never a pipe: std makes a pipe close-on-exec in a second step on
+    // macOS, so four launchers with pipes could hand each other theirs (CI run 46555357243) and blame the pool.
+    let reports = Temp::new();
     std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                let output = Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"]).output().unwrap();
-                assert!(output.status.success());
-                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[]");
+        for n in 0..4 {
+            let report = reports.0.join(format!("fds-{n}"));
+            scope.spawn(move || {
+                let status = Command::new("/usr/bin/python3")
+                    .args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"])
+                    .stdin(Stdio::null())
+                    .stdout(File::create(&report).unwrap())
+                    .stderr(Stdio::null())
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+                assert_eq!(fs::read_to_string(&report).unwrap().trim(), "[]");
             });
         }
     });
