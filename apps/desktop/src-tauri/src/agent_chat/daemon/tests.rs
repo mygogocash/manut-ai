@@ -614,3 +614,45 @@ fn an_oversize_input_is_refused_before_the_adapter_takes_it_and_the_lane_stays_l
     home.wait("sent");
     chats.close_all();
 }
+
+/// Claude Code's `rate_limit_event`, with a reset far ahead so the record keeps its window.
+const RATE_EVENT: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"utilization":0.06,"resetsAt":4102444800,"status":"allowed"}}}}"#;
+
+/// 153h review: a Claude Code lane in the helper keeps its usage record, as a local chat does through `UsageTap`, so the
+/// sidebar's meter goes on with the switch on. The stand-in prints Claude Code's rate-limit line once it is told to.
+#[test]
+fn a_daemon_claude_lane_records_its_live_usage_as_a_local_chat_does() {
+    let home = Scratch::new("usage");
+    let (chats, client) = connected();
+    let script = format!("{STANDIN_START}while [ ! -e go ]; do sleep 0.02; done; printf '%s\\n' '{RATE_EVENT}'; while :; do sleep 1; done");
+    let id = spawn(&chats, &client, &home.0, "s11", &script, Arc::new(Mutex::new(vec![])));
+    home.wait("ready");
+    // the record goes to this test's own folder, never the person's
+    let records = home.0.join("records");
+    chats.remote.lock().unwrap().get(&id).unwrap().state.lock().unwrap().usage = Some((records.clone(), "default".into()));
+    chats.input(id, Input::send("hi")).unwrap();
+    home.wait("sent");
+    std::fs::write(home.0.join("go"), b"").unwrap();
+    let file = crate::claude_usage::record_path(&records, "default").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !file.exists() {
+        assert!(Instant::now() < deadline, "the lane's usage was not recorded");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let record: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(record["windows"]["seven_day"]["used_percent"], json!(6.0));
+    chats.close_all();
+}
+
+/// A replay rebuilds a lane from its history: an old usage line in it is not recorded again as if it were new.
+#[test]
+fn a_replayed_usage_line_is_not_recorded_and_a_live_one_is() {
+    let records = Scratch::new("usage-replay");
+    let (mut state, _) = State::new(seed("claude"), true).unwrap();
+    state.usage = Some((records.0.clone(), "default".into()));
+    let file = crate::claude_usage::record_path(&records.0, "default").unwrap();
+    state.lines(format!("{RATE_EVENT}\n").as_bytes(), false);
+    assert!(!file.exists(), "a replayed line was recorded");
+    state.lines(format!("{RATE_EVENT}\n").as_bytes(), true);
+    assert!(file.exists(), "a live line was not recorded");
+}
