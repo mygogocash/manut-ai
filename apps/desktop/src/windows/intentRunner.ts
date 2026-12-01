@@ -44,6 +44,9 @@ export interface IntentRunner {
   /** One action as one operation. `make` builds it from the view held at the moment it is made, and says nothing when what it was about is
    *  gone, so every attempt carries what the person can see now and never what they saw first. */
   run(make: (view: Snapshot) => Action | null): Promise<Outcome>;
+  /** The page is done with this runner (item 163o): the poll for the receipt of an intent still pending stops at once, and nothing more is asked
+   *  of the shell for it. What was in flight ends as an outcome nobody can know, as it does when the wait runs out, and is never made again. */
+  dispose(): void;
 }
 
 export function createIntentRunner(deps: IntentRunnerDeps): IntentRunner {
@@ -54,6 +57,7 @@ export function createIntentRunner(deps: IntentRunnerDeps): IntentRunner {
   // integers until the year 2255) and never from one: whatever the last page used is behind it.
   let operation = Math.floor(now() * 1000);
   const next = () => ++operation;
+  let disposed = false;
 
   // Intents go one at a time from this page, each made against what the view holds when its turn comes: the shell hands main one at a
   // time anyway, and one made earlier would be refused for an older sequence as soon as the one before it changed the lane.
@@ -68,8 +72,9 @@ export function createIntentRunner(deps: IntentRunnerDeps): IntentRunner {
   async function finish(intent: Intent, first: Receipt): Promise<Receipt> {
     let receipt = first;
     const until = now() + SETTLE_MS;
-    for (let wait = 40; receipt.state === "pending" && now() < until; wait = Math.min(wait * 2, 400)) {
+    for (let wait = 40; receipt.state === "pending" && now() < until && !disposed; wait = Math.min(wait * 2, 400)) {
       await pause(wait);
+      if (disposed) break;
       const read = await bridge.receipt(intent.seen, intent.operationId);
       if (!read.ok) continue;
       const decoded = decodeReceipt(read.value);
@@ -82,6 +87,7 @@ export function createIntentRunner(deps: IntentRunnerDeps): IntentRunner {
     run(make) {
       return inTurn(async () => {
         for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+          if (disposed) return { kind: "unavailable" };
           const view = client.getSnapshot();
           if (!view.ready || !view.snapshot) return { kind: "unavailable" };
           const action = make(view.snapshot);
@@ -106,6 +112,9 @@ export function createIntentRunner(deps: IntentRunnerDeps): IntentRunner {
         }
         return { kind: "refused", reason: "stale_sequence" };
       });
+    },
+    dispose() {
+      disposed = true;
     },
   };
 }

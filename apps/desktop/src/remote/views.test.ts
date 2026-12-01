@@ -310,7 +310,7 @@ it("watching does not renew Work's 15 minutes: a view only watched is refused a 
 it("a client that keeps polling after Work's 15 minutes fills no challenge, so Allow and Start are never locked out", async () => {
   const s = await setup(), view = await s.opened();
   await lapse(s, view);
-  // Far more than the sixteen that every request asking for a passkey shares: none is issued for a picture.
+  // Far more than all the places that requests asking for a passkey share: none is issued for a picture.
   for (let poll = 1; poll <= 40; poll++) {
     expect(await s.send({ t: "view_input", view, action: { kind: "picture", frame: null, offset: 0 } }), `poll ${poll}`).toMatchObject({ t: "refused", reason: "passkey_required" });
   }

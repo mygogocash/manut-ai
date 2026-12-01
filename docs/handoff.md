@@ -20,12 +20,13 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   Playwright shards and the macOS Rust tests in two halves; a run alone takes about 10 minutes, and it is 18 jobs, so
   bursts queue), train 18 (153f, 153i and 163j, with every finding of five reviews; 153f's Settings is the first
   place a person can turn the terminal helper on), and train 19 (108l, the API suite's `rows.filter` line, and the
-  daemon's proof deadline that failed the S2 test in most macOS runs), and 163k (the bottom panel's shells in the second
-  window).
-- In flight: 108m's second round (the review's two should-fix points) on `sub4`, 153l (the daemon's startup under
-  load) on `sub4`, 163o (the second window's review follow-ups) on `sub2`, and 163l (menus, focus and keys) on `sub3`.
-- Next: 163l, 163m and 163n after 163k; before 163n opens the second window, the three points under 163n in
-  `docs/backlog-notes.md`. Every item gets the lead's review, a fresh read on another account, before it merges.
+  daemon's proof deadline that failed the S2 test in most macOS runs), 163k (the bottom panel's shells in the second
+  window), 163l (focus, menus and keys for the second window), 163o (the second window's review follow-ups), and train 20 (108m, three network points the
+  reviews left; 153l, the daemon's startup under load), and 153m (the daemon opens a program that ends at once).
+- In flight: 163m (the second window's lifecycle) on `sub2`, 163p (the second window's remaining review points) on
+  `sub4`, and 108n (108m's probe test isolated), queued for the next free account.
+- Next: 163n after 163m, with the conditions under 163n in `docs/backlog-notes.md`. Everything else left waits on the
+  owner. Every item gets the lead's review, a fresh read on another account, before it merges.
 - Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
   helpers run with `claude-run.sh` on `sub2` and `sub4`, never on Fronk's account (`~/.claude-fronk`; the owner, 1 Dec).
   The `~/.claude-info` folder is signed in as `sub3`, so `info` and `sub3` share one five-hour limit, and since the evening
@@ -944,22 +945,31 @@ Every switch that turns a built part on, and what each needs from the owner, is 
 
 ## Known flaky tests (they fail only under heavy load)
 
+- Rust `preview_view::tests::probe::the_bind_finds_a_socket_on_exactly_the_address_beside_a_wildcard_in_either_family_and_nothing_else`
+  (item 108m): on CI's macOS runner (run 46724927412, 2 Dec, on 153m's branch) the test's own shadow server could not bind
+  `127.0.0.1:36000` ("is taken"). Passed in 108m's and train 20's runs. Likely a socket a child of another test kept for a
+  moment (CI's macOS runner ignores close-on-fork, as 108m's report says) or two tests on one port; a fix is queued.
+- Rust 153h lane test (a stand-in agent in Python slower than its 6 s wait on CI's macOS runner, run 46682129394): the wait
+  is 30 s since 153l. If it fails at 30 s, the stand-in is stuck, not slow.
 - Rust `term_daemon` tombstones test (item 153e): failed under load in 108m's local run and on CI's macOS runner in 163k's
   first attempts (1 Dec evening, run 46666645955); passes alone. Seen first on 1 Dec morning in the lead's full-suite runs of
-  153e. If it fails again, read its open helper's printed message names (153e's assertion prints them).
+  153e. If it fails again, read its open helper's printed message names (153e's assertion prints them). Found and fixed in 153m
+  (2 Dec): a program that ends at once was refused at the start-time step while macOS held its terminal's close.
 - Rust `lane_files` on CI's ubuntu runner: failed in 163k's first attempts (run 46666645955), passed on the retry. Not yet
   read.
 - Rust `s9_failed_auth_newer_version_and_shutdown_busy_leave_kept_session_running` (`tests/terminal_daemon.rs`): once in
   nine runs of the whole file with three copies side by side (1 Dec, the lead's check of the S2 fix, heavier than CI), a
   daemon exited during its startup before its socket was ready (`Daemon::ready`, line 73). Not seen on CI. If it shows
-  there, read which startup step gave up (the lock, the trust probe, the bind) before changing a test.
+  there, read which startup step gave up (the lock, the trust probe, the bind) before changing a test. Found and fixed in 153l
+  (2 Dec): a check that a daemon runs took its free lock for a moment, and a starting daemon that met it exited.
 - Rust `s2_real_pty_detach_wait_attach_shows_one_ask_and_accepts_only_attached_app_input` (`tests/terminal_daemon.rs`,
   item 153e): `door::connect` was refused (`PermissionDenied`) twice on 1 Dec, in the lead's local gate of train 16 under
   heavy load and on CI's macOS runner (run 46601511007, attempt 2); it passed alone and on each retry. `connect` gives that
   one error for several checks (the peer's lookup, its uid and pid against the lock file, the socket's inode before and
   after, the proof within three seconds). Found and fixed the same evening (train 19): the app's
   three seconds for the daemon's proof started at its connect and the daemon's at its accept, which a loaded Mac
-  reaches later; the app now waits five, the daemon keeps its three, and a deadline reads as a timeout, not a refusal.
+  reaches later; the app now waits five, the daemon keeps its three, and a deadline reads as a timeout, not a refusal. Its
+  third connection, refused while two closed ones still held both places, was fixed in 153l (2 Dec).
 - `apps/api` `test/authority-history.property.test.ts` (item 178): its first test took 6.1 s of vitest's 5 on CI (run
   46606864388); since c0612a50 each of the file's four tests has a minute.
 

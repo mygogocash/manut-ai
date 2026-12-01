@@ -3,7 +3,8 @@ import type { ApprovalChoice } from "../lib/protocol";
 import type { ApprovalItem } from "../state/types";
 import { AskReceipts } from "./askReceipts";
 import type { Delivery, WindowBridge } from "./bridge";
-import { askParts, askPrint, projectLane, type AskStamper, type LanePresentation } from "./laneProjection";
+import { carriesMask } from "./laneActions";
+import { askParts, askPrint, draftHidden, projectLane, type AskStamper, type LanePresentation } from "./laneProjection";
 import type { PaneOwner } from "./paneOwner";
 import { decodeIntent, decodeReceipt, generationRefusal, sameTarget, startRefusal, type Generation, type Intent, type LaneTarget, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity } from "./protocol";
 
@@ -53,7 +54,13 @@ export const RECONCILE_MS = 15_000;
 /** Finished receipts kept for the view to read. Older ones are released to the shell, which keeps its high-water mark, so the
  *  replay of a released id is refused as unknown and never runs again. */
 export const KEEP_RECEIPTS = 4;
+/** How many times a binding that is ending tells the shell the outcome main holds, a poll apart, before it gives up (item 163o, as train 18
+ *  did for a terminal's end in `terminalBinding.ts`). The shell keeps its one active slot until it hears the outcome, and no later window
+ *  can be made while it does: a binding that is going has no next pass to try again, so one failed telling would hold the slot until the
+ *  app restarted. A shell that takes none of them keeps its slot, as before. */
+export const END_TELLS = 3;
 
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const same = (a: LanePresentation, b: LanePresentation) => a.items === b.items && a.title === b.title && a.draft === b.draft && a.shop === b.shop;
 
 /** Publishes one lane to its secondary and carries out what the secondary asks of that lane, through `access`. Only a native
@@ -166,7 +173,12 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     if (started.value.operationId !== intent.operationId || started.value.state !== "pending" || started.value.reason !== "started" || generationRefusal(started.value.identity, assigned)) return "malformed";
     // The lane and its scope are read again right before the effect, with no selected-chat fallback.
     if (access.scope() !== scope) return "stale_scope";
-    if (!access.read(target)) return "not_available";
+    const now = access.read(target);
+    if (!now) return "not_available";
+    // The view's copy of a draft is for reading (item 163o): where main's own draft holds a key, the view shows the mask in its place, and
+    // words that still carry the mask must never replace the draft or be sent, or the mask would take the key's place. The window does not
+    // make them (its box is locked then); this holds the rule where the draft is written, whatever page asks.
+    if ((intent.action.kind === "draft" || intent.action.kind === "send") && carriesMask(intent.action.text) && draftHidden(now.draft)) return "not_available";
     return intent;
   }
 
@@ -198,7 +210,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           break;
         // An answer to an ask goes through its render receipt and the one settlement entry (163e); a question's answer, a terminal and a
         // focus arrive in their own items (163j to 163l). Until then each is refused here, with no effect, rather than reaching a path that was
-        // not built for a second window. A return is 163g's, below, and the pane's reads and a file's edit, save and load from disk are 163h's.
+        // not built for a second window. A return is 163g's, below, and the pane's reads and a file's edit, save, load from disk, close and discard are 163h's and 163o's.
         case "approval-response": {
           const ref = intent.action;
           const found = access.settle ? access.ask?.(target, ref.itemId) : null;
@@ -256,7 +268,9 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
         case "pane-read":
         case "file-edit":
         case "file-save":
-        case "file-reload": {
+        case "file-reload":
+        case "file-close":
+        case "file-discard": {
           const verdict = pane ? await pane.run(intent.action) : null;
           if (!verdict) return refused("not_available");
           if (verdict.kind === "refused") return refused(verdict.reason);
@@ -270,6 +284,17 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     } catch {
       // The existing path may have started its effect before it failed. Never read that as cancelled, and never run it again.
       return unsure;
+    }
+  }
+
+  /** Tells the shell the receipt main holds, as `tell` does, and while the display is ending (a return has begun, or the binding was let
+   *  go) again, a poll apart, up to `END_TELLS` times: no later pass will do it then. While the binding lives one try is all a pass makes,
+   *  since the next pass is a poll away. False when the shell took none of them. */
+  async function tellNow(): Promise<boolean> {
+    for (let tries = 1; ; tries++) {
+      if (await tell()) return true;
+      if (!(stopped || closing) || tries >= END_TELLS) return false;
+      await pause(POLL_MS);
     }
   }
 
@@ -309,12 +334,12 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
 
   async function tick() {
     try {
-      if (!(await tell())) return;
+      if (!(await tellNow())) return;
       const settled = reconcile();
       if (settled) {
         completion = settled;
         told = false;
-        if (!(await tell())) return;
+        if (!(await tellNow())) return;
       }
       if (releaseThrough !== null && current) {
         const released = await bridge.forget(current.identity, releaseThrough);
@@ -337,8 +362,9 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           told = false;
           dirty = true;
           // An effect that ended after the binding was let go (the display gave up waiting for it, item 163g) still tells the shell how it
-          // ended, once: the shell's one slot is held until main does, and no later window could be made. Nothing is run again.
-          if (stopped) await tell();
+          // ended: the shell's one slot is held until main does, and no later window could be made. One telling that fails is not the end of
+          // it (item 163o): it is made again a poll apart, `END_TELLS` times in all. Nothing is run again.
+          if (stopped) await tellNow();
         }
       }
       if (!stopped && !closing) await publish();
@@ -377,37 +403,48 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   // The lane's asks are the window's from here: main loses their buttons before the first live ask is published, so an ask never has
   // two sets, and gets them back only after this binding has stopped and its receipts open nothing.
   const release = access.hold?.(target);
+  // What the binding has taken so far, kept where a bind that fails part of the way can reach it (item 163o): a listener or a subscription
+  // left behind would go on publishing the lane, and on running what the shell hands over, for a window that was never given it.
+  let unlisten: (() => void) | undefined;
+  let unsubscribe: (() => void) | undefined;
+  let unsubscribePane: (() => void) | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let letGone = false;
+  /** Lets go of everything the binding took, at whatever point of making it this is called, and once. */
+  const letGo = () => {
+    stopped = true;
+    if (letGone) return;
+    letGone = true;
+    unlisten?.();
+    unsubscribe?.();
+    unsubscribePane?.();
+    pane?.stop();
+    if (timer !== undefined) clearInterval(timer);
+    if (soon !== undefined) clearTimeout(soon);
+    receipts.clear();
+    pending.clear();
+    release?.();
+  };
   try {
-    const unlisten = await bridge.listen(wake).catch(() => () => {});
-    const unsubscribe = access.subscribe(wakeSoon);
-    const unsubscribePane = pane?.subscribe(wakeSoon);
-    const timer = setInterval(wake, POLL_MS);
+    unlisten = await bridge.listen(wake).catch(() => () => {});
+    unsubscribe = access.subscribe(wakeSoon);
+    unsubscribePane = pane?.subscribe(wakeSoon);
+    timer = setInterval(wake, POLL_MS);
     await resync();
     return {
       resync,
       /** Takes no further request from the shell and publishes no more, ends the pass that is running (an effect already begun is
        *  carried to its end, once, and never cancelled) and tells the shell how the last operation ended, so that its one slot is
-       *  free when the display is given back. Resolves when that has been done or tried; an outcome main could not know stays unknown. */
+       *  free when the display is given back. Resolves when that has been done or tried (a telling that fails is made again, a poll
+       *  apart, `END_TELLS` times in all); an outcome main could not know stays unknown. */
       async quiesce(): Promise<void> {
         closing = true;
         await resync();
       },
-      stop() {
-        stopped = true;
-        unlisten();
-        unsubscribe();
-        unsubscribePane?.();
-        pane?.stop();
-        clearInterval(timer);
-        if (soon !== undefined) clearTimeout(soon);
-        receipts.clear();
-        pending.clear();
-        release?.();
-      },
+      stop: letGo,
     };
   } catch (error) {
-    pane?.stop();
-    release?.();
+    letGo();
     throw error;
   }
 }

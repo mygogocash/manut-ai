@@ -6,18 +6,17 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 4, ready to build 0, waiting on another item 2, waiting on the owner 12, later 6, parked 4.
+In flight 3, ready to build 0, waiting on another item 1, waiting on the owner 12, later 6, parked 4.
 
-## In flight (4)
+## In flight (3)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 108m | `feat/network-hardening` | Three points the lead's reviews of 108j and 108l left: another program bound to `::1` with a preview's port takes its connections (read every listening socket and refuse ... | Opus |
-| 153l | `fix/daemon-startup` | The terminal daemon's startup under load: once in nine loaded runs a daemon exited before its socket was ready ... | Opus |
-| 163l | `feat/window-focus` | Target native focus/menu/key delivery in the registry, `app_menu.rs`, `menuClose.ts` and the existing notification/deep-link callers. Done when: Focused-target mocks and ... | Sonnet |
-| 163o | `feat/window-review-fixes` | The second window's review follow-ups, before 163n opens it: the `secondary` window's capabilities narrowed (no event emit; its hints by command), `windows_complete` ... | Sonnet |
+| 108n | `fix/probe-test` | 108m's probe test isolated: its shadow server could not bind on CI's macOS runner ("127.0.0.1 36000 is taken", run 46724927412); a port no other test holds, and waits ... | Sonnet |
+| 163m | `feat/window-lifecycle` | Implement main hide/quit, owner-loss/reload and shop/runtime-switch lifecycle handling, preserving tray/outpost shutdown and owner-held buffers. No window restore. Done ... | Opus |
+| 163p | `feat/window-review-points` | The second window's remaining review points, before 163n opens it: a pane that comes back on its own never takes the keyboard from the chat box; a held Command+W, a lane ... | Sonnet |
 
 ## Ready to build (0)
 
@@ -26,11 +25,10 @@ Everything each depends on is done, and nothing waits on the owner.
 | Item | What | Model |
 | --- | --- | --- |
 
-## Waiting on another item (2)
+## Waiting on another item (1)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 163m | Implement main hide/quit, owner-loss/reload and shop/runtime-switch lifecycle handling, preserving tray/outpost shutdown and owner-held buffers. No window restore. Done ... | 163l | Opus |
 | 163n | Final native/security/accessibility pass, packaged CSP checks, documentation/credits and release enablement after the lead's review. No new capability or scope. Done ... | 163m | Opus |
 
 ## Waiting on the owner (12)

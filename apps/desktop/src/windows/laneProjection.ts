@@ -35,6 +35,11 @@ function wellFormed(text: string): string {
   return out;
 }
 
+/** Whether main's draft holds words its copy in a view hides: a key, which the view shows as the mask. The copy is for reading, never for
+ *  writing back (item 163o): where this is true, words that still carry the mask must never replace the draft, or the key would be
+ *  replaced by its mask, and a send of them would send the mask. */
+export const draftHidden = (draft: string): boolean => maskSecrets(draft) !== draft;
+
 /** `text` cut to `max` UTF-8 bytes on a whole character, with a mark where it was cut. */
 function clip(text: string, max: number): string {
   if (byteLength(text) <= max) return text;

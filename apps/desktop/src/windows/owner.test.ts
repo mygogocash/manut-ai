@@ -5,7 +5,7 @@ import { clearDrafts, getDraft, MAX_DRAFT, setDraft } from "../app/drafts";
 import { forgetBuffers, heldBuffer } from "../code/editBuffers";
 import { filesState } from "../code/fileStore";
 import { resetLanes } from "../code/laneStore";
-import { forgetPane, setPaneView } from "../code/paneState";
+import { forgetPane, paneView, setPaneView } from "../code/paneState";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createSessions, type SessionsStore } from "../sessions/sessions";
 import { settleApproval } from "../chat/cards/respond";
@@ -13,6 +13,7 @@ import { createStore, type ApprovalItem, type BridgeLike, type Store } from "../
 import { askDisplay, resetAskDisplay } from "./askDisplay";
 import { ownerLaneAccess, ownerPanePort } from "./owner";
 import { bindLaneOwner } from "./laneOwner";
+import { createPaneOwner } from "./paneOwner";
 import { assignedTo, FakeShell, lane } from "./testkit";
 import { createViewClient } from "./viewClient";
 import type { Intent, ViewItem } from "./protocol";
@@ -404,6 +405,73 @@ describe("the pane beside a lane, by the lane's id (item 163h)", () => {
     expect(heldBuffer("/w/lane-a", "a.ts")).toBe(buffer);
     expect(heldBuffer("/w/lane-b", "a.ts")).toBeUndefined();
     expect(t.port("A").canSave()).toBe(true);
+  });
+
+  // item 163o: the chip of the lane is where main lands when the lane comes back, and the window's file was open under another one
+  it("sets the lane's chip to Files when the window opens a file, as picking one in the main window's pane does, and no other lane's chip moves", async () => {
+    const t = twoLanes();
+    setPaneView("agent:A", "diff");
+    setPaneView("agent:B", "tests");
+    await t.port("A").loadFiles();
+    expect(paneView("agent:A")).toBe("diff");
+    await t.port("A").showFile("a.ts");
+    expect(paneView("agent:A")).toBe("files");
+    expect(t.port("A").chip()).toBe("files");
+    expect(paneView("agent:B")).toBe("tests");
+    // a lane that is no chat has no chip to move, and its file is not read
+    const before = JSON.stringify(t.calls.read);
+    await t.port("T").showFile("a.ts");
+    expect(JSON.stringify(t.calls.read)).toBe(before);
+    expect(paneView("term:T")).toBe("diff");
+  });
+
+  /** A pane over lane A, with its list read and `a.ts` open, as the window opens it. */
+  async function opened() {
+    const t = twoLanes();
+    const pane = createPaneOwner(t.port("A"));
+    expect(await pane.run({ kind: "pane-read", pane: "files", resourceId: "files", offset: 0 })).toEqual({ kind: "done" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const list = pane.side();
+    if (list?.kind !== "pane") throw new Error("a list was expected");
+    await pane.run({ kind: "pane-read", pane: "files", resourceId: list.entries.find((e) => e.label === "a.ts")!.id, offset: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const file = pane.side();
+    if (file?.kind !== "file") throw new Error("a file was expected");
+    return { t, pane, file, list };
+  }
+
+  it("lets a buffer go when the pane ends, unless it is being edited, which stays in main with its words (item 163o)", async () => {
+    const clean = await opened();
+    expect(heldBuffer("/w/lane-a", "a.ts")).toBeDefined();
+    clean.pane.stop();
+    expect(heldBuffer("/w/lane-a", "a.ts")).toBeUndefined();
+    forgetBuffers();
+    // one the person was editing is kept, with what is unsaved in it
+    const edited = await opened();
+    const edit = await edited.pane.run({ kind: "file-edit", bufferId: edited.file.bufferId, bufferVersion: edited.file.bufferVersion, offset: 0, totalBytes: 5, text: "mine!" });
+    expect(edit).toEqual({ kind: "done" });
+    edited.pane.stop();
+    expect(heldBuffer("/w/lane-a", "a.ts")!.get()).toMatchObject({ text: "mine!", editing: true });
+    forgetBuffers();
+    // one that is open and has nothing changed (a saved edit, or one typed back to what it was) is closed, and then let go
+    const same = await opened();
+    await same.pane.run({ kind: "file-edit", bufferId: same.file.bufferId, bufferVersion: same.file.bufferVersion, offset: 0, totalBytes: 1, text: "x" });
+    expect(heldBuffer("/w/lane-a", "a.ts")!.get()).toMatchObject({ text: "x", baseline: "x", editing: true });
+    same.pane.stop();
+    expect(heldBuffer("/w/lane-a", "a.ts")).toBeUndefined();
+  });
+
+  it("refuses the id of a list main has since replaced as an older view, which is read again, and any other id it never issued as unavailable (item 163o)", async () => {
+    const { pane, list } = await opened();
+    const read = (resourceId: string) => pane.run({ kind: "pane-read", pane: "files", resourceId, offset: 0 });
+    expect(await read("files:00000000")).toEqual({ kind: "refused", reason: "stale_sequence" });
+    expect(await read("files:abcdef01")).toEqual({ kind: "refused", reason: "stale_sequence" });
+    // an entry of an older list was always that, and the current list's own id and the bare name are read
+    expect(await read("e:00000000.0")).toEqual({ kind: "refused", reason: "stale_sequence" });
+    expect(await read("files")).toEqual({ kind: "done" });
+    expect(await read(`files:${list.resourceId.slice(6)}`)).toEqual({ kind: "done" });
+    // an id that is no list's, a path, and a text pane's id on the file pane are not stale: nothing like them was ever issued
+    for (const id of ["nope", "../../etc/passwd", "diff:00000000", "files:XYZ", "files:0000000"]) expect(await read(id), id).toEqual({ kind: "refused", reason: "not_available" });
   });
 
   it("is nothing for a session that is not a lane that runs as a chat, or one that is gone, and a lane with no folder of its own has none", () => {
