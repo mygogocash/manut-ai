@@ -102,6 +102,23 @@ describe("the store's open of a session", () => {
     expect(getStore().getState().ui.session).toBe(other);
   });
 
+  it("moves no window for main's own change of view, such as the next session once the open one closes, and shows the lane as main shows it", async () => {
+    const ss = getSessions();
+    const lane = ss.startTerminal("shell", "/w/lane")!;
+    const open = ss.startTerminal("shell", "/w/open")!;
+    shell({ holds: [lane] });
+    displayState.set({ phase: "secondary", laneId: lane, away: true });
+    getStore().actions.openSession(lane, { automatic: true });
+    expect(getStore().getState().ui.session).toBe(lane);
+    getStore().actions.openSession(open);
+    expect(getStore().getState().ui.session).toBe(open);
+    // closing the session in view moves main to its neighbour, which is the lane in the window: nothing comes forward for it
+    ss.close(open);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getStore().getState().ui.session).toBe(lane);
+    expect(calls).toEqual([]);
+  });
+
   it("opens every other session, and closes the open one with null, at once and with the shell never asked", () => {
     const ss = getSessions();
     const a = ss.startTerminal("shell", "/w/a")!;

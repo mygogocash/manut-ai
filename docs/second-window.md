@@ -407,6 +407,72 @@ since the frame is the window's own: Reload makes the frame again and asks main 
 no Quick open, search or file create, rename and delete; a question's answer, Allow for the session and the running turn's agent-edit note are
 not in the wire. The words are in `second.*` (nine, in four languages) and the editor's own `files.*`.
 
+### Focus, keys and Close Window, implemented in 163l
+
+Nothing opens the window for a person yet (item 163n), so these paths are reached from tests and specs. What changed is who a key, a menu
+choice, a notification or a link reaches when two windows exist.
+
+**The shell knows which window has the keyboard** (`src-tauri/src/windows/focus.rs`, part of the registry's one lock). Each app window's own
+focus event is recorded, so the two events of a move from one window to the next may arrive in either order: a window that loses the keyboard
+clears it only if it was the one recorded, and any other window gaining it (the outpost's, a native dialog) means no app window has it. A
+revoked or destroyed secondary never has it, and a new secondary inherits neither the keyboard nor a request of its predecessor's. The
+secondary's focus changes tell main with the one hint every change sends (`windows-changed`), and `windows_display` says whether the window has
+it (`focused`), which main's display reads.
+
+**Close Window is a request, not an event for every window.** `lib.rs`'s menu handler calls `windows::focus::menu_close`: the window that has
+the keyboard now is given one request of its own, and only that window is sent the hint (`menu-close`, as before, but `emit_to` one label).
+With no app window holding the keyboard there is no request and no hint, and it never falls back to a window that had the keyboard before
+(hidden to the tray, behind a dialog, given back). The hint carries nothing and authorises nothing, since an event does not say who emitted
+it: the page asks the shell for its request with `windows_menu_take`, which answers for the webview Tauri says called (main, or the registered
+secondary, no other label), hands the request over once, and drops one older than two seconds. A page that was only emitted at, one that
+hears a held key's repeat of a hint whose request was taken, and one a hint reached by mistake all ask and are told there is none.
+
+**In the main window** (`app/menuClose.ts`) the page acts on the existing rule (a split pane with the keyboard, a lone terminal when it can be
+undone, otherwise the window) only when the shell hands the request over. The press guard reads when the hint came, not when the shell
+answered. **In the second window** (`windows/secondaryMenu.ts`) Close Window is Return: the lane's box and an unsaved edit go to main first, as
+the button's do, then main is asked to give the lane back and closes the window; a return that could not pass the words on leaves the lane
+there and says so, and closing the window instead would lose them, so it never does. A terminal's window gives the terminal back, and closes
+itself (`windows_close_self`, the red button's close, on the bridge for the registered secondary alone) when there is nothing to give back: its
+first screen has not come, or its display has ended. There is no same-press guard in the second window because a return is one return however
+often it is asked. Nothing ends: the agent, the terminal, the preview and the lane stay as they were.
+
+**The window that holds a lane or a terminal comes forward for what a person asks, and main is not moved.** `windows_focus_target` (main's call)
+shows, unminimizes and focuses the secondary only when the registry holds it for exactly that target, and says whether it did; `windows_focus_main`
+is the tray's Open (it also gives the Dock icon back to an app running as a machine). The page side is `windows/holder.ts`, a leaf the store, the
+notification code and the terminal links ask, with the display installing the one forwarder. It is reached by the store's `jumpToAsk` (Needs you,
+Home's Look first, the ask key, Answer Kit) and `openSession` (a row, the palette, a notification for a session, the lane switcher; main's own change of view after something it did, the next session
+once one closes, passes `{ automatic: true }` and moves no window), by a notification's Look first and
+a click (`Handlers.forward`: one click moves one window, and main is not raised first), by the approve fallback, by a terminal link
+(`followTermLink`), by asking to open the lane or terminal that is already in the window ("Asking for the target already there focuses it"), and by
+the placeholder's new button, Show its window. A window the shell cannot bring forward (it is gone, or never came up) gives its lane back first, so
+what was asked for is where main shows it. A return the person asked for (the placeholder's button, the More menu, the palette, the window's own
+Return or Close Window, a terminal's Return or `back`) brings main forward when the lane or terminal is back; one nobody asked for (the window
+closed, the shop changed, the lane went) and the replacing of one terminal by another leave the keyboard where it is.
+
+**Nothing in the background moves a window, or says what the person is looking at.** An ask arriving, output and a finished turn reach no focus
+command: they show one notification (no Approve for a lane the window holds, 163e), and none while the person is in the window that holds the
+lane (`secondaryWatching`: the window holds the lane and has the keyboard), as for a chat in view in main. The second window imports no
+notification code (`secondary.test.ts` names it), so a window cannot show a second notification. A terminal link no longer raises main itself
+once the second window is held (`term_link.rs` `raises_main`): the shell cannot tell which session a link names, so main's page finds the window
+that holds it and brings that one forward, and brings main forward for a terminal main shows and for a link it does not know. With one window
+nothing changed: the shell raised main for a link as it always did.
+
+**The Window menu** lists the app's windows by their titles, which macOS does of the submenu `app_menu.rs` already names `WINDOW_SUBMENU_ID`
+(Tauri registers it as the system Window menu), and the second window's native title is now its lane's title as main published it (already
+masked), set once when it changes (`publish_titled`), so the two do not both read "Manut AI". A terminal's window keeps the product's title: its
+view carries none.
+
+**Not done, on purpose.** The exact card is not focused inside the window: the window comes forward and the ask is its newest row, but the wire
+has no way to name an ask to focus (an optional key of the lane view would be a protocol change of its own). No native "Return to Main Window"
+item, since the window's own Return, Close Window and the palette are there and a localised native label needs a page-to-shell push of its own.
+A held Close Window that outlives the second window reaches main as a new press: the shell sees each repeat of the menu's choice and not the
+key's release, so it cannot tell a repeat from a new press, and a timing guess would drop real presses (163n to see on a Mac how a held key
+behaves after its window closes). A terminal shown in the window is not yet counted as looked at for notifications (the mover is built and no page
+creates one until 163n), and a row of a terminal shown in the window does not yet bring its window forward for the same reason: they call
+`bringForward` with the terminal's target. For the bottom panel's shells (163k) the same two calls apply with `{ kind: "panel-pane", tabId, paneId }`.
+To verify in a built app (163n): macOS's focus events for the key window (the first, after the tray's Open, after Command+Tab, behind a native
+dialog), the Window menu's titles, that a new window takes the keyboard, `show_main` after a return, and a held key.
+
 ### Terminal display transfer needs proof first
 
 Main keeps the live PTY Channel, terminal identity, canonical parser/xterm state, history and activity
