@@ -7,6 +7,7 @@ type LimitedEnv = Env & {
   AUTH_CODE_LIMITER?: RateLimit;
   AUTH_SESSION_LIMITER?: RateLimit;
   LINEAR_INBOUND_LIMITER?: RateLimit;
+  LINE_INBOUND_LIMITER?: RateLimit;
   OUTPOST_LIMITER?: RateLimit;
   SELF_SERVE_SHOP_LIMITER?: RateLimit;
   CHAT_LIMITER?: RateLimit;
@@ -20,6 +21,8 @@ const routes = [
   ["/v1/auth/refresh", "POST", "AUTH_SESSION_LIMITER"],
   ["/v1/auth/session", "DELETE", "AUTH_SESSION_LIMITER"],
   ["/v1/inbound/linear", "POST", "LINEAR_INBOUND_LIMITER"],
+  // Manut AI's own LINE webhook (owner-line.ts) shares the shops' LINE limit.
+  ["/v1/inbound/owner-line", "POST", "LINE_INBOUND_LIMITER"],
   // The outposts' own routes (browser-control.ts) take a bearer credential, so each is limited before the credential
   // is even looked at, and all of them share one bucket per address.
   ["/v1/outposts/heartbeat", "POST", "OUTPOST_LIMITER"],
@@ -46,7 +49,7 @@ function fixture(limit: (key: string) => Promise<boolean> = async () => true) {
   } } as RateLimit;
   const target: LimitedEnv = { ...bindings,
     AUTH_EXCHANGE_LIMITER: limiter, AUTH_CODE_LIMITER: limiter, AUTH_SESSION_LIMITER: limiter, LINEAR_INBOUND_LIMITER: limiter,
-    OUTPOST_LIMITER: limiter, SELF_SERVE_SHOP_LIMITER: limiter, CHAT_LIMITER: limiter,
+    LINE_INBOUND_LIMITER: limiter, OUTPOST_LIMITER: limiter, SELF_SERVE_SHOP_LIMITER: limiter, CHAT_LIMITER: limiter,
     AUTH: { idFromName: (name: string) => bindings.AUTH.idFromName(name),
       get: () => ({ fetch: async () => { calls++; return Response.json({ fixture: true }); } }),
     } as unknown as DurableObjectNamespace,

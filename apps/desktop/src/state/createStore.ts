@@ -71,7 +71,7 @@ import { selectSidebarBots, selectUnlisted } from "./selectors";
 import { reduce, type Action } from "./reducer";
 import { createNavigation } from "./navigation";
 import { askDisplay } from "../windows/askDisplay";
-import { bringChatForward, bringLaneForward, laneAway } from "../windows/holder";
+import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange } from "../windows/holder";
 
 // ---- store ----------------------------------------------------------------------------------
 
@@ -1164,6 +1164,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async switchShop(shop) {
       if (shop === state.shops.current) return;
+      // A lane in the second window was moved under the shop shown now: it comes back to main first, with the words its window passed on,
+      // and the switch goes on only once nothing the window asked for is still running, so nothing it started is carried across to
+      // another shop (item 163m, docs/second-window.md "Runtime changes, sign-out or shop switch"). With no second window it is true at once.
+      if (!(await returnBeforeScopeChange())) return dispatch({ type: "error", message: tr("second.switchWait") });
       try {
         await bridge.request("shops.switch", { shop });
       } catch (e) {

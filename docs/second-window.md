@@ -212,7 +212,7 @@ and held, never run again. An ask is text in the view, in the words its card use
 
 `laneProjection.ts` builds the view: the newest unbroken run of rows that fits one snapshot, text only, with another shop's asks,
 raw tool data, choices and every row kind with no words left out. An ask over its cap refuses the whole view and is never cut.
-Reloading main, losing a publish's answer after the shell took it, and a changed epoch are 163m's.
+Reloading main, losing a publish's answer after the shell took it, and a changed epoch are 163m's (below, done).
 
 ### Asks settled once, implemented in 163e
 
@@ -253,7 +253,7 @@ It never ends as `accepted`; only the runtime's own word is that.
 Differences from this design, and what is left: the window offers Deny and Allow once only (Allow for the session and Always allow
 in this project stay on the card in main, which saves a rule); a question (`clarification-response`) is still refused with no effect
 and its answer does not go through the book, since the protocol's `choiceId` plus `text` cannot carry an interview; the receipt is a
-token and a counted version, not a signature. Reloading main with a receipt out, and a changed epoch, are 163m's.
+token and a counted version, not a signature. Reloading main with a receipt out, and a changed epoch, are 163m's (below, done).
 
 ### The fixed window, implemented in 163f
 
@@ -393,7 +393,7 @@ could not (it says so beside the box), as it does for the draft. The buffer stay
 main's pane on Files with that file open and the words in the editor, unsaved, and a window that goes without a return loses at most the last
 1.5 s of typing, which it says it did not save. A save is never applied twice: it is one operation with its own id (a replayed id answers its
 receipt), its button is off while it goes, and an outcome nobody can know is not made again by the page. Left: a save that never ends holds the
-mailbox's one slot as a send that never ends does (163m).
+mailbox's one slot as a send that never ends does (163m: given up as unknown when a return stops waiting, below).
 
 **Design is isolated the same way in either window.** The frame and the Design panel are one component (`code/designFrame.tsx`) and the picker's
 wiring is one hook (`code/useDesignFrame.ts`), read by the main window's pane and by the window's, over the picker contract in `code/designPick.ts`,
@@ -505,6 +505,62 @@ creates one until 163n), and a row of a terminal shown in the window does not ye
 `bringForward` with the terminal's target. For the bottom panel's shells (163k) the same two calls apply with `{ kind: "panel-pane", tabId, paneId }`.
 To verify in a built app (163n): macOS's focus events for the key window (the first, after the tray's Open, after Command+Tab, behind a native
 dialog), the Window menu's titles, that a new window takes the keyboard, `show_main` after a return, and a held key.
+
+### Hide, quit, a main that starts again and a switch of shop, implemented in 163m
+
+Nothing opens the window for a person yet (item 163n), so every transition here is reached from tests and specs. What changed is what
+becomes of the second window when main itself goes, starts again or changes its shop, and of the shell's one slot when an answer is lost
+or never comes. Each has a test that fails without it; `docs/decisions/163m-window-lifecycle.md` has the calls and the mutants.
+
+**Main hidden to the tray** (Keep running, or run as a machine) is not main's end, and nothing changed: the owner keeps running hidden, the
+second window stays usable, closing it gives its lane or terminal back to the hidden main without bringing main forward, and the tray's
+Open and the Dock bring main back. Only main's `Destroyed` is its end (`windows::window_event`).
+
+**Main's window destroyed** (its close set to quit, or a system with no tray) leaves no owner. Main's registration is revoked, so nothing is
+published, drained, completed, read or given back from then on; the second window is ended as below and destroyed; and with every window
+gone the runtime asks to exit, so the app ends through `ExitRequested` and `RunEvent::Exit` as it did with one window, its doors, outpost
+and programs cleaned up once. Before, an open second window kept the app running with no owner, since the runtime asks to exit only when
+its last window is gone (tauri-runtime-wry 2.12.5). The outpost's and the previews' windows already closed themselves on main's end for
+that reason.
+
+**A quit** (the tray's Quit, Command+Q, an update's restart) goes through `ExitRequested` as before: the terminal helper's card is asked of
+main (153f reads main's window, not the second), and the process ends with both windows. Nothing reopens the second window: the registry
+and the display state are memory only, so after a relaunch every target starts in main.
+
+**A page of main that starts again** (a reload, a crash WebKit loads again, a change of runtime, which reloads the page) is a new owner.
+Main's `windows_bootstrap`, which each page asks once before it loads any owner module, starts an owner: the app's first page claims the
+epoch the registry began with, and each later one moves the owner epoch on and ends the second window the page before it made. Its
+registration is revoked; what waited in its mailbox is refused as `stale_owner` and never runs; the operation main had started for it is let
+go as `unknown` (`owner_timeout`), never accepted or refused and never run again (the high-water mark stays), so the one slot is free; and
+the window is closed, with no lock held. Every identity of the old owner is refused from then on (`stale_owner`), the old page's last calls
+change nothing, and the new page makes its own window under the new epoch. The new page starts with every lane and terminal in main, by
+main's own start-up (its reset and the resume snapshot). A secondary's own page that loads again keeps its registration, as before. What
+goes with the old window is what main lost with its own reload: the box's words since its last draft (at most 1.5 s), and an unsaved file
+edit, whose buffer was main's memory; a draft main held comes back with the resume snapshot.
+
+**A publish whose answer was lost.** Main offers each snapshot above the highest sequence it ever offered, taken or not, so a snapshot the
+shell took without main hearing of it no longer leaves every later publish refused as stale. A request made against that snapshot is
+refused before any effect (`sequence_gap`) and is made again by the window against the newer one. A terminal's display is as it was: a page
+the shell did not take ends it (`lost`), and the terminal goes back to main.
+
+**An operation that never ends** (a save or a send whose call never answers): a return waits `RETURN_WAIT_MS` for it as before, and when it
+has not ended, gives it up as `unknown` (`owner_timeout`) before the window is given back, which is when the shell lets go of the slot. It
+is never cancelled and never run again, and what it comes to later is told to nobody. Before, the shell kept the slot until the call
+answered, and refused every later window meanwhile.
+
+**The person's switch of shop** gives the lane in the window back first (`switchShop` asks `holder.ts`'s `returnBeforeScopeChange`, which
+the display answers), under the shop it was moved under, with the words its window passed on and the note that says why; only then is the
+other shop asked for. When an operation the window asked for is still running as the wait ends, the switch is refused and the person told
+so (`second.switchWait`); the lane is main's all the same, and the next press switches. With no second window nothing changed. A shop the
+runtime changes by itself (a sign-out, a shop the person left) is answered as 163g answered it, within a second: main reads the scope
+again before every effect and every publish, so nothing is carried across in between. A terminal is not under a shop, and its window stays.
+
+**Not done, on purpose.** No lease: a main page that is alive but stuck is not detected by the shell, but a request that waits past its start
+deadline is refused when it is drained and never runs late, and the window shows its view as waiting. The shell's scope generation stays 1:
+a change of scope revokes the registration through main's give-back, and the next window is a new display generation. A terminal's resize
+whose call never answers would hold the slot as a lane's send did, and is not given up. To verify in a built app (163n): that a reload of
+main, and a crash WebKit loads again, close the old window; that closing main with the Quit setting ends the app with the second window
+open; the menu bar while the app runs as a machine with the second window shown; and how often a hidden main's timers run.
 
 ### Terminal display transfer needs proof first
 
@@ -747,7 +803,10 @@ real agent message or run implementation tests. Remaining evidence belongs to th
   backpressure. No assumption that a DOM terminal can move or history can restore a live TUI.
 - Main's service responsiveness while hidden, and owner-loss detection/recovery under real WebKit.
 - Packaged release/dev CSP equality; real frame/remote IPC denial on secondary; outpost isolation.
-- macOS menu/focus/Dock/tray/Command+W behavior, close versus quit/update, and no orphan secondary.
+- macOS menu/focus/Dock/tray/Command+W behavior, close versus quit/update, and no orphan secondary. Item 163m built the close, quit,
+  reload and shop-switch transitions and checked them with the shell stood in; that a reload or a crash of main closes the old window,
+  that main closed with the Quit setting ends the app with the second window open, and the menu bar while the app runs as a machine with
+  the second window shown are not checked in a built app, and are 163n's.
 - File/composer buffers, scoped pane actions and all existing ask surfaces under races and shop changes. The pane's reads, a file's edit, save
   and conflict, the return with an unsaved edit and Design's frame are covered with the shell stood in (item 163h), and a save that never ends
   is not. The composer's draft and the

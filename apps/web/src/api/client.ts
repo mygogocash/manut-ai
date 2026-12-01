@@ -29,11 +29,16 @@ import {
   type NewReply,
   type NewRoutine,
   type NewShop,
+  type NewOwnerLineAccount,
   type NewSignInMembers,
   type NewSubscriptionPayment,
   type Outpost,
   type OutpostCredential,
   type OutpostRemoval,
+  type OwnerCard,
+  type OwnerLineAccount,
+  type OwnerLineStatus,
+  type OwnerLinkCode,
   type Payment,
   type People,
   type PilotApi,
@@ -536,6 +541,32 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },
+
+    getOwnerLine: () => request<OwnerLineStatus>({ method: "GET", path: "/v1/admin/pilot/owner-line", admin: true }),
+    setOwnerLineAccount: (input: NewOwnerLineAccount) =>
+      request<OwnerLineAccount>({ method: "POST", path: "/v1/admin/pilot/owner-line/account", body: input, admin: true }),
+    createOwnerLinkCode: (tenant) =>
+      request<OwnerLinkCode>({ method: "POST", path: "/v1/admin/pilot/owner-line/link-codes", body: { tenant }, admin: true }),
+    unlinkOwnerLine: (tenant) =>
+      request<{ unlinked: boolean }>({ method: "POST", path: "/v1/admin/pilot/owner-line/unlink", body: { tenant },
+        admin: true }),
+    retryOwnerCard: async (tenant, actionId) =>
+      (
+        await request<{ ownerCard: OwnerCard }>({
+          method: "POST",
+          path: "/v1/admin/pilot/owner-line/cards",
+          body: { tenant, actionId },
+          admin: true,
+        })
+      ).ownerCard,
+    deliverOwnerLineWebhook: (rawBody, signature) =>
+      request<void>({
+        method: "POST",
+        path: "/v1/inbound/owner-line",
+        body: rawBody,
+        headers: { "x-line-signature": signature },
+        empty: true,
+      }),
   };
 }
 

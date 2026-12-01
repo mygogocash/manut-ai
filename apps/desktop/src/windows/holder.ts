@@ -21,6 +21,9 @@ export interface Forwarder {
   held(): Promise<boolean>;
   /** The lane in the second window is main's again: the window could not be brought forward, so its lane is not there to be taken to. */
   giveBack(): Promise<void>;
+  /** Main's shop is about to change by the person's own switch (item 163m): the lane in the second window comes back first, and true
+   *  says nothing the window asked for is still running. Optional, so a forwarder that moves nothing (a test's) is one with no window. */
+  scopeChanging?(): Promise<boolean>;
 }
 
 let forwarder: Forwarder | null = null;
@@ -57,6 +60,20 @@ export async function secondWindowHeld(): Promise<boolean> {
     return (await forwarder?.held()) === true;
   } catch {
     return false;
+  }
+}
+
+/** Before the person's own switch of shop (item 163m, docs/second-window.md "Runtime changes, sign-out or shop switch"): the lane in the
+ *  second window comes back to main first, under the shop it was moved under, with the words its window passed on. True when the switch
+ *  may go on: nothing the window asked for is still running, or there is no window. False when an operation it asked for was still
+ *  running when the wait for it ended, so the switch should wait. A page with no forwarder, and a display that fails to answer, are true:
+ *  the scope is read again before every effect and every publish (laneOwner.ts), so nothing is carried to another shop either way, and a
+ *  switch is never refused for good because the display could not say. Never throws. */
+export async function returnBeforeScopeChange(): Promise<boolean> {
+  try {
+    return (await forwarder?.scopeChanging?.()) !== false;
+  } catch {
+    return true;
   }
 }
 
