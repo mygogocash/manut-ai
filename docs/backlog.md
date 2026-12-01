@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 4, ready to build 1, waiting on another item 1, waiting on the owner 12, later 6, parked 4.
+In flight 3, ready to build 1, waiting on another item 1, waiting on the owner 12, later 6, parked 4.
 
-## In flight (4)
+## In flight (3)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -17,7 +17,6 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 108m | `feat/network-hardening` | Three points the lead's reviews of 108j and 108l left: another program bound to `::1` with a preview's port takes its connections (read every listening socket and refuse ... | Opus |
 | 153l | `fix/daemon-startup` | The terminal daemon's startup under load: once in nine loaded runs a daemon exited before its socket was ready ... | Opus |
 | 153m | `fix/daemon-tombstones` | The terminal daemon's open under load: `tombstones_are_bounded_replay_modes_and_never_signal_an_exited_process` failed five times on 1 Dec (an open answering `error` ... | Opus |
-| 163o | `feat/window-review-fixes` | The second window's review follow-ups, before 163n opens it: the `secondary` window's capabilities narrowed (no event emit; its hints by command), `windows_complete` ... | Sonnet |
 
 ## Ready to build (1)
 

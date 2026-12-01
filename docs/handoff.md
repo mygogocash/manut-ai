@@ -21,7 +21,7 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   bursts queue), train 18 (153f, 153i and 163j, with every finding of five reviews; 153f's Settings is the first
   place a person can turn the terminal helper on), and train 19 (108l, the API suite's `rows.filter` line, and the
   daemon's proof deadline that failed the S2 test in most macOS runs), 163k (the bottom panel's shells in the second
-  window), and 163l (focus, menus and keys for the second window).
+  window), 163l (focus, menus and keys for the second window), and 163o (the second window's review follow-ups).
 - In flight: 108m's second round (the review's two should-fix points) on `sub4`, 153l (the daemon's startup under
   load) on `sub4`, 163o (the second window's review follow-ups) on `sub2`, and 163l (menus, focus and keys) on `sub3`.
 - Next: 163l, 163m and 163n after 163k; before 163n opens the second window, the three points under 163n in
