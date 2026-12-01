@@ -15,7 +15,7 @@
 import { useEffect, useState } from "react";
 import { t, type Key } from "../i18n";
 import { isMac } from "../app/shortcuts";
-import { addKey, changedKeys, chordFromEvent, chordLabel, chordText, defaultKeys, isFamily, MAX_KEYS, removeKey, resetKeys, sameKeys, setKeys, setKeysRecording, takeKey, takenBy, type Chord, type KeyAction, type Keys, type SetResult } from "../app/keys";
+import { addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordText, defaultKeys, isFamily, MAX_KEYS, removeKey, resetKeys, sameKeys, setKeys, setKeysRecording, takeKey, takenBy, type Chord, type KeyAction, type Keys, type SetResult } from "../app/keys";
 import { ACTION_WORDS, FIXED_WHY, sheetGroups, type SheetGroup, type SheetRow } from "../app/keyList";
 import { useKeys } from "../app/keyHints";
 import { openKeySheet } from "../keysheet/state";
@@ -188,7 +188,8 @@ type Pressed = Parameters<typeof chordFromEvent>[0];
 
 /** What a key pressed while `rec` waits comes to: Esc cancels, a lone modifier waits for the key, a press that cannot be a key, or a
  *  key that is refused, says why (the key to use here instead too, when that can be offered), and a key that is accepted is set. A
- *  plain key another action has can be used here instead; a family's nine, or a family taking, cannot. */
+ *  key another action has as one of its own can be used here instead (`canTakeKey`); a family's nine, a family taking, and the lane
+ *  switcher's chord with Shift added, which the switcher has only because it stands for it, cannot. */
 export function recordPress(rec: Recording, e: Pressed, mac: boolean): { to: "keep" | "cancel" | "done" } | { to: "refused"; note: Note } {
   if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return { to: "cancel" };
   if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) return { to: "keep" };
@@ -197,7 +198,7 @@ export function recordPress(rec: Recording, e: Pressed, mac: boolean): { to: "ke
   if (!c) return refused(t("key.needsMod", { mods: mac ? "⌘, ⌃ or ⌥" : "Ctrl or Alt" }));
   const r = rec.add ? addKey(rec.action, c, mac) : setKeys(rec.action, [c], mac);
   if (r.ok) return { to: "done" };
-  return refused(refusalWords(r, c, mac), r.why === "taken" && r.by && !isFamily(r.by) && !isFamily(rec.action) ? c : undefined);
+  return refused(refusalWords(r, c, mac), r.why === "taken" && canTakeKey(rec.action, c, mac) ? c : undefined);
 }
 
 export function ShortcutsPage() {

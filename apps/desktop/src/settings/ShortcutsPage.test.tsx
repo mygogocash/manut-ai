@@ -274,6 +274,14 @@ describe("review findings on PR 129 (item 99)", () => {
     expect(refusalWords({ ok: false, why: "pane" }, c("Equal", { ctrl: true, alt: true }), false)).toBe("Ctrl+Alt+= is a terminal pane key that stays as it is.");
   });
 
+  it("names the lane switcher for its chord with Shift added, and does not offer to take it", () => {
+    const out = recordPress(change("stop"), press("l", "KeyL", { metaKey: true, altKey: true, shiftKey: true }), true);
+    expect(out).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "⌥⇧⌘L is already used for Switch lanes." } });
+    expect(currentKeys(true).stop).toEqual(defaultKeys(true).stop);
+    // the switcher's own chord can be taken, and is offered
+    expect(recordPress(change("stop"), press("l", "KeyL", { metaKey: true, altKey: true }), true)).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "⌥⌘L is already used for Switch lanes.", take: c("KeyL", { meta: true, alt: true }) } });
+  });
+
   it("words a Reset that was refused with the key as the row writes it: a family's as its first and its last", () => {
     expect(refusalWords({ ok: false, why: "taken", by: "details", chord: c("KeyK", { meta: true }) }, c("KeyK", { meta: true }), true, "search")).toBe("⌘K is already used for Show or hide Details.");
     expect(refusalWords({ ok: false, why: "taken", by: "search" }, c("Digit1", { ctrl: true }), true, "script")).toBe("⌃1 … ⌃9 is already used for Command palette: go anywhere, do anything.");

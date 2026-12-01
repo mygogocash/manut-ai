@@ -201,13 +201,18 @@ export function reservedFor(c: Chord, mac: boolean): "system" | "editing" | null
   return null;
 }
 
-/** The other action that already has chord `c` (for a family, any of its nine), if one does. The team's keys and the saved scripts'
- *  are the one pair that may share their keys: off macOS both are Ctrl and a digit, and a saved script wins over the member with
- *  its number, which `onTerminalKey` does by taking the script's key first. */
-export function takenBy(keys: Keys, action: KeyAction, c: Chord): KeyAction | null {
+/** Every other action that has chord `c`, in the order of `KEY_ACTIONS`: for a family any of its nine, and for the lane switcher the chord
+ *  with Shift too. The team's keys and the saved scripts' are the one pair that may share their keys: off macOS both are Ctrl and a
+ *  digit, and a saved script wins over the member with its number, which `onTerminalKey` does by taking the script's key first. */
+function ownersOf(keys: Keys, action: KeyAction, c: Chord): KeyAction[] {
   const mine = held(action, [c]);
   const pair = (a: KeyAction) => isFamily(action) && isFamily(a);
-  return KEY_ACTIONS.find((a) => a !== action && !pair(a) && held(a, keys[a]).some((k) => mine.some((m) => sameChord(k, m)))) ?? null;
+  return KEY_ACTIONS.filter((a) => a !== action && !pair(a) && held(a, keys[a]).some((k) => mine.some((m) => sameChord(k, m))));
+}
+
+/** The other action that already has chord `c`, if one does (the first of `ownersOf`). */
+export function takenBy(keys: Keys, action: KeyAction, c: Chord): KeyAction | null {
+  return ownersOf(keys, action, c)[0] ?? null;
 }
 
 const KEY_LABEL: Record<string, string> = {
@@ -429,21 +434,35 @@ export function removeKey(action: KeyAction, chord: Chord, mac: boolean = isMacH
   saveOwn({ ...readOwn(), [action]: currentKeys(mac)[action].filter((k) => !sameChord(k, chord)) });
 }
 
+/** What taking chord `c` for `action` would do: the actions that give it up, each of which has it as one of its own stored keys, or why
+ *  not. A family does not take, and a family's key is not taken from it (the person changes the family's row first); nor is a key an
+ *  action has only because it stands for more than it stores, the lane switcher's Shift variant, which would take the switcher's own key
+ *  with it. Several actions may have the same stored key, and all give it up. */
+function planTake(keys: Keys, action: KeyAction, c: Chord, mac: boolean): { give: KeyAction[] } | Exclude<SetResult, { ok: true }> {
+  const owners = isFamily(action) ? [] : ownersOf(keys, action, c);
+  if (!owners.length) return { ok: false, why: "taken" };
+  const odd = owners.find((a) => isFamily(a) || !keys[a].some((k) => sameChord(k, c)));
+  if (odd) return { ok: false, why: "taken", by: odd };
+  return invalid(action, c, mac) ?? { give: owners };
+}
+
+/** Whether `takeKey` would take chord `chord` for `action` now: what Settings offers as Use it here instead only where it can. */
+export function canTakeKey(action: KeyAction, chord: Chord, mac: boolean = isMacHere()): boolean {
+  return "give" in planTake(currentKeys(mac), action, kept(action, chord), mac);
+}
+
 /** Gives `chord` to `action` although another action has it, which then loses that one key (and has none if it was its only one).
  *  With `replace` the action has only that key afterwards, as Change leaves it; without, the key joins the ones it has, as Add does.
- *  Only a plain key can be taken: one that is part of a family's nine is not taken from the family, which the person changes on its
- *  own row first; and a family does not take. Refused with the same reasons as `addKey` otherwise. */
+ *  Refused, and nothing changed, where `planTake` says it cannot be taken; with the reasons of `addKey` otherwise. */
 export function takeKey(action: KeyAction, chord: Chord, mac: boolean = isMacHere(), replace = false): SetResult {
   const keys = currentKeys(mac);
   const c = kept(action, chord);
-  const by = isFamily(action) ? null : takenBy(keys, action, c);
-  if (!by || isFamily(by)) return { ok: false, why: "taken", ...(by ? { by } : {}) };
-  const bad = invalid(action, c, mac);
-  if (bad) return bad;
+  const plan = planTake(keys, action, c, mac);
+  if (!("give" in plan)) return plan;
   const have = replace ? [] : keys[action];
   const next = have.some((k) => sameChord(k, c)) ? have : [...have, c];
   if (next.length > MAX_KEYS) return { ok: false, why: "count" };
-  saveOwn({ ...readOwn(), [by]: keys[by].filter((k) => !sameChord(k, c)), [action]: next });
+  saveOwn({ ...readOwn(), ...Object.fromEntries(plan.give.map((a) => [a, keys[a].filter((k) => !sameChord(k, c))])), [action]: next });
   return { ok: true };
 }
 

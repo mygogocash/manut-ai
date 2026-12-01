@@ -2,7 +2,7 @@
 // presses can become keys, which keys are refused and why, how they are kept on this Mac and read back, and that the app's
 // shortcuts follow them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { actionKeysText, addKey, changedKeys, chordFromEvent, chordLabel, chordString, chordText, currentKeys, defaultKeys, familyChord, familyDigit, forgetKeys, KEY_ACTIONS, keysText, KEYS_KEY, matches, MAX_KEYS, parseChord, parseKeys, removeKey, reservedFor, resetKeys, setKeys, takeKey, takenBy, terminalScriptIndex, type Chord } from "./keys";
+import { actionKeysText, addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordString, chordText, currentKeys, defaultKeys, familyChord, familyDigit, forgetKeys, KEY_ACTIONS, keysText, KEYS_KEY, matches, MAX_KEYS, parseChord, parseKeys, removeKey, reservedFor, resetKeys, setKeys, takeKey, takenBy, terminalScriptIndex, type Chord } from "./keys";
 import { shortcutFor } from "./shortcuts";
 
 const storage = new Map<string, string>();
@@ -580,5 +580,61 @@ describe("Reset on one action does not give back a key another action has (item 
     // the team's and the scripts' nine may share their keys off a Mac, so neither blocks the other's Reset
     setKeys("member", [c("Digit1", { alt: true })], false);
     expect(resetKeys("member", false)).toEqual({ ok: true });
+  });
+});
+
+describe("Use it here instead takes only what the other action has of its own (item 99, CodeRabbit's finding on PR 129)", () => {
+  const shifted = c("KeyL", { meta: true, alt: true, shift: true });
+
+  it("does not take the lane switcher's chord with Shift added, which it has only because it stands for it, and changes nothing", () => {
+    const before = JSON.stringify(currentKeys(true));
+    expect(canTakeKey("stop", shifted, true)).toBe(false);
+    expect(takeKey("stop", shifted, true)).toEqual({ ok: false, why: "taken", by: "lane-switcher" });
+    expect(takeKey("stop", shifted, true, true)).toEqual({ ok: false, why: "taken", by: "lane-switcher" });
+    expect(JSON.stringify(currentKeys(true))).toBe(before);
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    // the switcher's own key, with no Shift, is its own and can be taken
+    expect(canTakeKey("stop", c("KeyL", { meta: true, alt: true }), true)).toBe(true);
+    expect(takeKey("stop", c("KeyL", { meta: true, alt: true }), true)).toEqual({ ok: true });
+    expect(currentKeys(true)["lane-switcher"]).toEqual([]);
+    expect(shortcutFor(press("l", "KeyL", { metaKey: true, altKey: true, shiftKey: true }), true)).toBeNull();
+  });
+
+  it("takes a key from every action that has it as its own, so none keeps it", () => {
+    // two actions kept the same key, as an old file could have it
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    storage.set(KEYS_KEY, JSON.stringify({ search: ["Meta+KeyU"], details: ["Meta+KeyU", "Meta+KeyB"] }));
+    forgetKeys();
+    expect(canTakeKey("graph", c("KeyU", { meta: true }), true)).toBe(true);
+    expect(takeKey("graph", c("KeyU", { meta: true }), true, true)).toEqual({ ok: true });
+    expect(currentKeys(true).graph).toEqual([c("KeyU", { meta: true })]);
+    expect(currentKeys(true).search).toEqual([]);
+    expect(currentKeys(true).details).toEqual([c("KeyB", { meta: true })]);
+    forgetKeys();
+  });
+
+  it("does not take a key when one of the actions that has it has it only for the others', and changes nothing", () => {
+    // Details has ⇧⌥⌘L of its own (an old file), and the switcher's ⌥⌘L stands for it too
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    storage.set(KEYS_KEY, JSON.stringify({ details: ["Meta+Alt+Shift+KeyL"] }));
+    forgetKeys();
+    const before = storage.get(KEYS_KEY);
+    expect(canTakeKey("stop", shifted, true)).toBe(false);
+    expect(takeKey("stop", shifted, true)).toMatchObject({ ok: false, why: "taken" });
+    expect(currentKeys(true).details).toEqual([shifted]);
+    expect(currentKeys(true).stop).toEqual(defaultKeys(true).stop);
+    expect(storage.get(KEYS_KEY)).toBe(before);
+    forgetKeys();
+  });
+
+  it("keeps what it did: an exact key is taken, a family's is named, a family does not take, and a key nobody has is not taken", () => {
+    expect(canTakeKey("details", c("KeyK", { meta: true }), true)).toBe(true);
+    expect(canTakeKey("details", c("Digit3", { meta: true }), true)).toBe(false);
+    expect(canTakeKey("member", c("KeyK", { meta: true }), true)).toBe(false);
+    expect(canTakeKey("details", c("KeyB", { meta: true }), true)).toBe(false);
+    expect(canTakeKey("terminal-split-right", c("BracketRight", { meta: true }), true)).toBe(false);
+    expect(takeKey("details", c("KeyK", { meta: true }), true, true)).toEqual({ ok: true });
+    expect(currentKeys(true).details).toEqual([c("KeyK", { meta: true })]);
+    expect(currentKeys(true).search).toEqual([]);
   });
 });
