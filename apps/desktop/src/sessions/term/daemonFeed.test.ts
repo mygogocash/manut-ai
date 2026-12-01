@@ -16,7 +16,7 @@ function host(over: Record<string, unknown> = {}) {
   const h = {
     daemonStatus: vi.fn(async () => (calls.push("status"), status())),
     daemonSet: vi.fn(async (p: unknown) => (calls.push(`set:${JSON.stringify(p)}`), { enabled: true, quit: "ask" })),
-    daemonStopAll: vi.fn(async (n: number): Promise<DaemonStopAnswer> => (calls.push(`stop:${n}`), { result: "stopped", count: n })),
+    daemonStopAll: vi.fn(async (n: number): Promise<DaemonStopAnswer> => (calls.push(`stop:${n}`), { result: "stopped", ended: n })),
     ...over,
   };
   return { h: h as unknown as SessionHost, calls, raw: h };
@@ -95,12 +95,17 @@ describe("Stop everything asks first (rule S9)", () => {
   });
 
   it("another number running by then stops nothing, and says how many run now", async () => {
-    const { h } = host({ daemonStopAll: vi.fn(async (): Promise<DaemonStopAnswer> => ({ result: "changed", running: 3 })) });
+    const { h } = host({ daemonStopAll: vi.fn(async (): Promise<DaemonStopAnswer> => ({ result: "count_changed", now: 3 })) });
     expect(await confirmStop(createDaemonFeed(h), 2)).toEqual({ kind: "changed", running: 3 });
   });
 
+  it("programs that did not end in time are said, with how many still run", async () => {
+    const { h } = host({ daemonStopAll: vi.fn(async (): Promise<DaemonStopAnswer> => ({ result: "still_running", left: 1 })) });
+    expect(await confirmStop(createDaemonFeed(h), 2)).toEqual({ kind: "left", running: 1 });
+  });
+
   it("an unreachable helper, or a shell that refuses, says it could not be reached and changes nothing", async () => {
-    expect(await confirmStop(createDaemonFeed(host({ daemonStopAll: vi.fn(async (): Promise<DaemonStopAnswer> => ({ result: "unavailable" })) }).h), 2)).toEqual({ kind: "failed" });
+    expect(await confirmStop(createDaemonFeed(host({ daemonStopAll: vi.fn(async (): Promise<DaemonStopAnswer> => ({ result: "no_helper" })) }).h), 2)).toEqual({ kind: "failed" });
     expect(await confirmStop(createDaemonFeed(host({ daemonStopAll: vi.fn(async () => Promise.reject(new Error("no"))) }).h), 2)).toEqual({ kind: "failed" });
   });
 });

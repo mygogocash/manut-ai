@@ -9,6 +9,8 @@ pub mod door;
 #[cfg(target_os = "macos")]
 pub(crate) mod handover;
 #[cfg(target_os = "macos")]
+pub(crate) mod health;
+#[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod os;
 pub mod page;

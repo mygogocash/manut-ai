@@ -62,7 +62,7 @@ export function createDaemonFeed(host: SessionHost): DaemonFeed {
       await refresh();
     },
     stopAll: async (expected) => {
-      const answer = await (host.daemonStopAll?.(expected) ?? Promise.resolve<DaemonStopAnswer>({ result: "unavailable" }));
+      const answer = await (host.daemonStopAll?.(expected) ?? Promise.resolve<DaemonStopAnswer>({ result: "no_helper" }));
       await refresh();
       return answer;
     },

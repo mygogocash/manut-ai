@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    frame,
+    frame, health,
     handover::{self, Grant},
-    messages::{self, Envelope, Message, Role},
+    messages::{self, Envelope, Health, Message, Role},
     os,
     proof::{MutualProof, Side, Transcript},
     records::Version,
@@ -23,6 +23,10 @@ pub const PROVE: Duration = Duration::from_secs(3);
 pub const CONNECTIONS: usize = 2;
 const IDLE: Duration = Duration::from_secs(60);
 const LOG_BYTES: u64 = 256 * 1024;
+
+/// What the one trust probe found, asked once for the life of this process: a fallback bind calls `serve` again, and the
+/// same answer stands (it is a fact about this process's context, not about a path).
+static HEALTH: std::sync::OnceLock<Health> = std::sync::OnceLock::new();
 
 fn invalid() -> io::Error {
     os::refused()
@@ -95,11 +99,25 @@ pub fn inspect(path: &Path) -> io::Result<Lock> {
 /// Client-side identity and proof for the later app backend. It never launches, replaces, kills or writes a command.
 /// The daemon must prove first, so a foreign listener never receives a client MAC or session frame.
 pub fn connect(path: &Path, key: Zeroizing<[u8; 32]>) -> io::Result<UnixStream> {
+    connect_with(path, key, &System, false).map(|(stream, _)| stream)
+}
+
+/// The same, with what the daemon said of its own health in `hello-ack` (item 153i). The value changes nothing here:
+/// a degraded daemon is still the app's own, proven by its key, and nothing is signalled or closed because of it.
+pub fn connect_health(path: &Path, key: Zeroizing<[u8; 32]>) -> io::Result<(UnixStream, Health)> {
     connect_with(path, key, &System, false)
 }
 
 /// Normal application workers use only startup-prepared sockets.
 pub fn connect_app(path: &Path, key: Zeroizing<[u8; 32]>) -> io::Result<UnixStream> {
+    connect_with(path, key, &System, true).map(|(stream, _)| stream)
+}
+
+/// The app's own connection, with the daemon's health as it said it (`Client` keeps it).
+pub(crate) fn connect_app_health(
+    path: &Path,
+    key: Zeroizing<[u8; 32]>,
+) -> io::Result<(UnixStream, Health)> {
     connect_with(path, key, &System, true)
 }
 fn connect_with(
@@ -107,14 +125,18 @@ fn connect_with(
     key: Zeroizing<[u8; 32]>,
     peers: &dyn Peers,
     prepared: bool,
-) -> io::Result<UnixStream> {
-    connect_role(path, key, peers, prepared, Role::App, false).map(|connection| connection.stream)
+) -> io::Result<(UnixStream, Health)> {
+    connect_role(path, key, peers, prepared, Role::App, false)
+        .map(|connection| (connection.stream, connection.health))
 }
 
 pub(crate) struct Connection {
     pub stream: UnixStream,
     pub lock: Lock,
     pub handover: bool,
+    /// What the daemon said of its own context in `hello-ack` (item 153i). It changes nothing here: a degraded daemon is
+    /// still the app's own, proven by its key, and nothing is signalled or closed because of it.
+    pub health: Health,
 }
 pub(crate) fn connect_update(
     path: &Path,
@@ -259,11 +281,13 @@ fn connect_role(
             app_version,
             daemon_pid,
             handover,
+            health,
             ..
         } if daemon_pid == lock.pid && app_version == lock.version => Ok(Connection {
             stream,
             lock,
             handover,
+            health,
         }),
         _ => Err(invalid()),
     }
@@ -401,6 +425,8 @@ struct Peer {
     nonce: [u8; 16],
     proof: Option<MutualProof>,
     deliveries: Vec<Delivery>,
+    /// What this daemon found of its own context, told to each app in `hello-ack` and used for nothing else.
+    health: Health,
 }
 
 #[derive(Default)]
@@ -409,7 +435,7 @@ struct Handover {
     grant: Option<Grant>,
 }
 impl Peer {
-    fn new(stream: UnixStream, peers: &dyn Peers) -> io::Result<Self> {
+    fn new(stream: UnixStream, peers: &dyn Peers, health: Health) -> io::Result<Self> {
         let (caller, uid) = peers.socket_peer(&stream).ok_or_else(invalid)?;
         if uid != os::uid() {
             return Err(invalid());
@@ -429,6 +455,7 @@ impl Peer {
             nonce,
             proof: None,
             deliveries: Vec::new(),
+            health,
         };
         peer.reply(Message::Challenge {
             side: Side::Daemon,
@@ -569,7 +596,7 @@ impl Peer {
                     app_version: super::app_version().into(),
                     daemon_pid: std::process::id(),
                     handover: handover.supported,
-                    trustd_healthy: false,
+                    health: self.health,
                 })?;
                 self.stage = if role == Role::App { 3 } else { 4 };
                 self.until = Instant::now() + handover::WINDOW;
@@ -602,7 +629,7 @@ impl Peer {
                         app_version: super::app_version().into(),
                         daemon_pid: std::process::id(),
                         handover: true,
-                        trustd_healthy: false,
+                        health: self.health,
                     })?;
                 }
             }
@@ -692,6 +719,10 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>, initial: Option<Terminals>) -> 
     }
     dir.enter()?;
     stale()?;
+    // Asked after the lock is held (a second daemon exits before it spends time here) and before the socket exists, so
+    // every `hello-ack` carries the final answer and no app can read a half-known one. It takes some 30 ms when the service
+    // answers and at most three seconds when it does not, inside the five an app waits for the socket.
+    let health = *HEALTH.get_or_init(health::run);
     let mut listener: UnixListener = os::bind().map_err(|e| {
         if [Some(libc::EINVAL), Some(libc::EOPNOTSUPP)].contains(&e.raw_os_error()) {
             io::Error::new(io::ErrorKind::Unsupported, BindFallback)
@@ -714,6 +745,10 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>, initial: Option<Terminals>) -> 
     lock.flush()?;
     let mut log = Events::open(&dir)?;
     log.event(&dir, "started\n")?;
+    if health == Health::Degraded {
+        // An event name and nothing else: the log never holds a path, an argument or a value.
+        log.event(&dir, "degraded\n")?;
+    }
     let wake = os::Wake::new()?;
     let peers = System;
     let mut clients: Vec<Peer> = Vec::new();
@@ -756,7 +791,7 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>, initial: Option<Terminals>) -> 
             for _ in 0..16 {
                 match listener.accept() {
                     Ok((stream, _)) if clients.len() < CONNECTIONS && now >= pause => {
-                        match Peer::new(stream, &peers) {
+                        match Peer::new(stream, &peers, health) {
                             Ok(mut peer) => {
                                 next_peer += 1;
                                 peer.id = next_peer;
@@ -961,7 +996,7 @@ mod tests {
 
     fn proved(stage: u8) -> (Peer, UnixStream) {
         let (stream, reader) = UnixStream::pair().unwrap();
-        let mut peer = Peer::new(stream, &named()).unwrap();
+        let mut peer = Peer::new(stream, &named(), Health::Healthy).unwrap();
         reader.set_nonblocking(true).unwrap();
         let transcript = Transcript {
             daemon_nonce: [1; 16],
@@ -1074,12 +1109,12 @@ mod tests {
             uid: os::uid().wrapping_add(1),
             ..named()
         };
-        assert!(Peer::new(stream, &foreign).is_err());
+        assert!(Peer::new(stream, &foreign, Health::Healthy).is_err());
         let mut byte = [0];
         assert_eq!(reader.read(&mut byte).unwrap(), 0);
         for change_uid in [false, true] {
             let (stream, mut reader) = UnixStream::pair().unwrap();
-            let mut peer = Peer::new(stream, &named()).unwrap();
+            let mut peer = Peer::new(stream, &named(), Health::Healthy).unwrap();
             let mut changed = named();
             if change_uid {
                 changed.uid = changed.uid.wrapping_add(1);
@@ -1121,7 +1156,7 @@ mod tests {
     #[test]
     fn a_silent_authenticated_app_is_not_subject_to_the_proof_deadline() {
         let (stream, _reader) = UnixStream::pair().unwrap();
-        let mut peer = Peer::new(stream, &named()).unwrap();
+        let mut peer = Peer::new(stream, &named(), Health::Healthy).unwrap();
         let transcript = Transcript {
             daemon_nonce: [1; 16],
             client_nonce: [2; 16],
@@ -1144,5 +1179,65 @@ mod tests {
                 &mut Handover::default()
             )
             .is_ok());
+    }
+
+    /// A peer that has proven itself and says hello, answered by a daemon whose probe said `health`.
+    fn ack_for(health: Health) -> Message {
+        let (stream, mut app) = UnixStream::pair().unwrap();
+        app.set_nonblocking(true).unwrap();
+        let mut peer = Peer::new(stream, &named(), health).unwrap();
+        let transcript = Transcript {
+            daemon_nonce: [1; 16],
+            client_nonce: [2; 16],
+            daemon_pid: 42,
+        };
+        let mut proof = MutualProof::new(Zeroizing::new([7; 32]), transcript, Side::Daemon).unwrap();
+        let mut client = MutualProof::new(Zeroizing::new([7; 32]), transcript, Side::Client).unwrap();
+        let _ = proof.answer().unwrap();
+        proof.verify(&client.answer().unwrap()).unwrap();
+        peer.proof = Some(proof);
+        peer.stage = 2;
+        let hello = Message::Hello { protocols: vec![1], role: Role::App };
+        app.write_all(&messages::encode(&envelope(hello), &[]).unwrap()).unwrap();
+        let key = Zeroizing::new([7; 32]);
+        let mut sessions = Terminals::default();
+        let mut bytes = Vec::new();
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            peer.tick(&key, &named(), &mut sessions, &mut Handover::default()).unwrap();
+            let mut chunk = [0u8; 4096];
+            match app.read(&mut chunk) {
+                Ok(n) if n > 0 => bytes.extend_from_slice(&chunk[..n]),
+                _ => {}
+            }
+            // the daemon's challenge was queued first; the ack is the last frame once the hello has been answered
+            let mut rest = &bytes[..];
+            let mut last = None;
+            while rest.len() >= 4 {
+                let Ok(length) = frame::frame_length(rest) else { break };
+                if rest.len() < length {
+                    break;
+                }
+                last = Some(messages::decode(&rest[..length]).unwrap().0.message);
+                rest = &rest[length..];
+            }
+            if let Some(Message::HelloAck { .. }) = &last {
+                return last.unwrap();
+            }
+            assert!(Instant::now() < until, "no hello-ack");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn hello_ack_carries_the_health_the_daemons_probe_found() {
+        for health in [Health::Healthy, Health::Degraded] {
+            let Message::HelloAck { health: said, protocol: Version, daemon_pid, handover, .. } = ack_for(health) else {
+                panic!("hello-ack")
+            };
+            assert_eq!(said, health);
+            assert_eq!(daemon_pid, std::process::id());
+            assert!(!handover);
+        }
     }
 }

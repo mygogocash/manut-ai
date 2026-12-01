@@ -34,6 +34,7 @@ import { TermPreview } from "./TermPreview";
 import { TermImport, type ImportCandidate } from "./TermImport";
 import { Row } from "../DevRow";
 import { DaemonSettings } from "./DaemonSettings";
+import { HelperCard } from "../../terminal/HelperCard";
 
 type Mode = "dark" | "light";
 
@@ -140,6 +141,8 @@ export function TerminalPage() {
 
   return (
     <div className="st-page st-wide tm" data-testid="term-settings">
+      {/* a helper whose terminals cannot reach Apple's certificate service (item 153i): only while its switch is on */}
+      <HelperCard />
       <div className="st-gh st-gh0">{t("term.theme")}</div>
       <TermPreview theme={candidate?.theme ?? picked} settings={candidate?.settings ?? term} />
       <div className="tm-bar">

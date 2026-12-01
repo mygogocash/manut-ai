@@ -48,10 +48,12 @@ describe("readStatus", () => {
 
 describe("the other answers", () => {
   it("Stop everything's: the number stopped, the number that runs when it is not the one asked about, or no helper", () => {
-    expect(readStop({ result: "stopped", count: 2 })).toEqual({ result: "stopped", count: 2 });
-    expect(readStop({ result: "changed", running: 3 })).toEqual({ result: "changed", running: 3 });
-    expect(readStop({ result: "unavailable" })).toEqual({ result: "unavailable" });
-    for (const bad of [null, {}, { result: "stopped" }, { result: "stopped", count: -1 }, { result: "changed", running: "3" }, { result: "ok" }]) expect(readStop(bad), JSON.stringify(bad)).toBeNull();
+    expect(readStop({ result: "stopped", ended: 2 })).toEqual({ result: "stopped", ended: 2 });
+    expect(readStop({ result: "count_changed", now: 3 })).toEqual({ result: "count_changed", now: 3 });
+    expect(readStop({ result: "still_running", left: 1 })).toEqual({ result: "still_running", left: 1 });
+    expect(readStop({ result: "no_helper" })).toEqual({ result: "no_helper" });
+    for (const bad of [null, {}, { result: "stopped" }, { result: "stopped", ended: -1 }, { result: "count_changed", now: "3" }, { result: "ok" }, { result: "changed", running: 3 }, { result: "unavailable" }])
+      expect(readStop(bad), JSON.stringify(bad)).toBeNull();
   });
 
   it("the switch's and the quit card's", () => {

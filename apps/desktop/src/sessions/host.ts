@@ -402,7 +402,7 @@ export interface SessionHost extends HistoryHost {
    *  when the helper no longer has it. */
   daemonAdopt?(id: string, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<DaemonAdopted>;
   /** Stop everything the helper keeps, behind a card that named `expected`: only when exactly that many programs run, else nothing is
-   *  stopped and the answer says how many run now (rule S9). */
+   *  stopped and the answer says how many run now (rule S9). The shell's `daemon_stop`, which a degraded helper's Restart presses too. */
   daemonStopAll?(expected: number): Promise<DaemonStopAnswer>;
   /** The saved switch and/or the quit answer. Ends nothing: what the helper keeps runs on. */
   daemonSet?(patch: { on?: boolean; quit?: DaemonQuit }): Promise<{ enabled: boolean; quit: DaemonQuit }>;

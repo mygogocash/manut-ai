@@ -1,6 +1,7 @@
 // Run as a machine has its own consent, independent of the relay and Tailscale choices. Only accepting this sheet
 // reaches the shell's login-item writer; loading status and opening or cancelling the sheet are reads only.
 import { inTauri } from "../lib/tauri";
+import { mockStatus as mockHelper, type HelperStatus } from "../terminal/helper";
 
 export const MACHINE_CONSENT_VERSION = 1;
 export type LoginItemState = "notRegistered" | "enabled" | "requiresApproval" | "notFound" | "unavailable";
@@ -9,6 +10,9 @@ export interface MachineStatus {
   readonly loginItem: LoginItemState;
   readonly keepAwake: { readonly enabled: boolean; readonly held: boolean };
   readonly hidden: boolean;
+  /** The terminal helper (item 153i): what the shell reads of it, so this page can say what it keeps. Off, and so shown as
+   *  nothing, until its switch is on. */
+  readonly helper?: HelperStatus;
 }
 export interface MachineShell {
   read(): Promise<MachineStatus>;
@@ -91,7 +95,7 @@ function shell(): MachineShell {
   }
   const read = async (): Promise<MachineStatus> => {
     const on = localStorage.getItem("manut.mock.machine") === "on";
-    return { on, loginItem: on ? "enabled" : "notRegistered", keepAwake: { enabled: on || localStorage.getItem("manut.awake") !== "off", held: false }, hidden: false };
+    return { on, loginItem: on ? "enabled" : "notRegistered", keepAwake: { enabled: on || localStorage.getItem("manut.awake") !== "off", held: false }, hidden: false, helper: mockHelper() };
   };
   return {
     read,

@@ -1,5 +1,5 @@
 //! The page's side of the helper (item 153f). Everything the webview may know of the helper, or ask of it, is here:
-//! what it keeps ([`Held`]), a kept terminal taken up again ([`adopt`]), Stop everything ([`stop_all`]), the saved
+//! what it keeps ([`Held`]), a kept terminal taken up again ([`adopt`]), Stop everything ([`stop`]), the saved
 //! switch and quit answer ([`set`]), and the quit card with its answer ([`QuitState`]).
 //!
 //! Rule S12: the page is given no more than before. No path, key, frame or descriptor of the helper is in any value
@@ -7,7 +7,7 @@
 //! itself chose. The commands that reach this module are the `daemon_*` ones in `lib.rs`, and the tests at the foot of
 //! this file pin that list and what each of them may return.
 //!
-//! Rule S9: ending the person's work is a press, never automatic. [`stop_all`] ends nothing unless the number the card
+//! Rule S9: ending the person's work is a press, never automatic. [`stop`] ends nothing unless the number the card
 //! named is the number that runs; a page load only lets go ([`crate::sessions::Sessions::close_unkept`]); and a quit that
 //! was not answered, or that nobody could be asked about, keeps what runs ([`exit_choice`]).
 use std::path::Path;
@@ -93,14 +93,17 @@ pub fn set(home: &Path, on: Option<bool>, quit: Option<&str>) -> Result<Switch, 
     })
 }
 
-/// What Settings and the boot read: the saved switch and the helper's state from its own files, and, when the switch is
-/// on and a helper already runs, what it keeps. Never starts a helper.
+/// What Settings and the boot read: the saved switch and the helper's state from its own files, what it said of its own
+/// health (item 153i), and, when the switch is on and a helper already runs, what it keeps. Never starts a helper.
 #[cfg(target_os = "macos")]
 pub fn status(home: &Path, sessions: &Sessions) -> Status {
-    let mut status = settings::status(home);
+    // item 153i's read: the switch and the metadata, and from the connection this app already has, the helper's health and
+    // how many running terminals this app holds in it
+    let mut status = sessions.helper_status(home);
     if status.enabled && status.state == "running" {
         if let Some(records) = sessions.held_records() {
             let local = sessions.local_ids();
+            // the helper's own count, which is the number a stop compares with, so a card always names what a press can end
             status.sessions = records
                 .iter()
                 .filter(|r| matches!(r.status, SessionState::Running {}))
@@ -109,6 +112,8 @@ pub fn status(home: &Path, sessions: &Sessions) -> Status {
                 .iter()
                 .map(|r| Held::of(r, local.get(&r.id).copied()))
                 .collect();
+            // reading the list may have made this app's connection just now, so its health is read again
+            status.health = sessions.helper_health();
         }
     }
     status
@@ -119,32 +124,15 @@ pub fn status(home: &Path, _sessions: &crate::sessions::Sessions) -> Status {
     settings::status(home)
 }
 
-/// What a Stop everything did, as the page reads it.
-#[derive(Serialize, Debug, PartialEq, Eq)]
-#[serde(tag = "result", rename_all = "snake_case")]
-pub enum StopAnswer {
-    /// This many programs were told to end.
-    Stopped { count: usize },
-    /// Another number runs than the card named: nothing was stopped, and this many run now.
-    Changed { running: usize },
-    /// There is no helper to stop.
-    Unavailable,
-}
+/// What a press of Stop everything or of a degraded helper's Restart did, as the page reads it: item 153i's answer, which both
+/// cards read, since both are the one press (`daemon_stop`).
+pub use super::settings::StopResult;
 
-/// Stop everything the helper keeps, only when exactly `expected` programs run in it (the number the card named).
-#[cfg(target_os = "macos")]
-pub fn stop_all(sessions: &Sessions, expected: usize) -> StopAnswer {
-    use crate::sessions::StopAll;
-    match sessions.stop_all(expected) {
-        StopAll::Stopped(count) => StopAnswer::Stopped { count },
-        StopAll::Changed(running) => StopAnswer::Changed { running },
-        StopAll::Unavailable => StopAnswer::Unavailable,
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn stop_all(_sessions: &crate::sessions::Sessions, _expected: usize) -> StopAnswer {
-    StopAnswer::Unavailable
+/// The one press that ends what the helper keeps (rule S9): Settings' Stop everything (item 153f) and a degraded helper's
+/// Restart (item 153i). It ends exactly `count` running programs, the number the card named, or none, and then says how
+/// many run (`Sessions::stop_helper`).
+pub fn stop(sessions: &crate::sessions::Sessions, count: usize) -> StopResult {
+    sessions.stop_helper(count)
 }
 
 /// What `daemon_adopt` tells the page about a terminal it has taken up, ahead of the replay's bytes.
@@ -589,7 +577,7 @@ mod tests {
         "daemon_quit",
         "daemon_set",
         "daemon_status",
-        "daemon_stop_all",
+        "daemon_stop",
     ];
 
     #[test]
@@ -657,6 +645,18 @@ mod tests {
                 || rel.ends_with("sessions/daemon.rs")
                 || rel.ends_with("src/sessions.rs")
             {
+                continue;
+            }
+            // item 153h's lanes are the helper's other backend, the chat's counterpart of the two files above: they may
+            // reach its types, and, like them, they define no command the page could call (merged in train 18)
+            if rel.ends_with("agent_chat/daemon.rs")
+                || rel.contains("agent_chat/daemon/")
+                || rel.ends_with("agent_chat/live.rs")
+            {
+                assert!(
+                    !text.contains("#[tauri::command]"),
+                    "{rel} is a backend of the helper and defines a command"
+                );
                 continue;
             }
             for word in [
@@ -786,7 +786,7 @@ mod tests {
         names.sort();
         assert_eq!(
             names,
-            ["enabled", "held", "quit", "sessions", "state", "version"]
+            ["enabled", "health", "held", "quit", "sessions", "state", "version"]
         );
         assert_clean("status", &status_json);
         // the switch, and what Stop everything answers
@@ -799,15 +799,16 @@ mod tests {
             .unwrap(),
         );
         for answer in [
-            StopAnswer::Stopped { count: 2 },
-            StopAnswer::Changed { running: 3 },
-            StopAnswer::Unavailable,
+            StopResult::Stopped { ended: 2 },
+            StopResult::CountChanged { now: 3 },
+            StopResult::StillRunning { left: 1 },
+            StopResult::NoHelper,
         ] {
             assert_clean("stop", &serde_json::to_value(&answer).unwrap());
         }
         assert_eq!(
-            serde_json::to_value(StopAnswer::Changed { running: 3 }).unwrap(),
-            serde_json::json!({ "result": "changed", "running": 3 })
+            serde_json::to_value(StopResult::CountChanged { now: 3 }).unwrap(),
+            serde_json::json!({ "result": "count_changed", "now": 3 })
         );
         // the adopt answer's JSON: names and numbers and the decoded modes, never a frame (the replay follows as raw bytes)
         let adopted = Adopted {

@@ -164,8 +164,9 @@ export class TauriHost implements SessionHost, BuddyHost {
   }
   async daemonStopAll(expected: number) {
     const { invoke } = await this.core();
-    const answer = readStop(await invoke<unknown>("daemon_stop_all", { expected }));
-    if (!answer) throw new Error("daemon_stop_all: not an answer");
+    // the one press that ends the helper's programs, Stop everything's and a degraded helper's Restart's alike (item 153i)
+    const answer = readStop(await invoke<unknown>("daemon_stop", { count: expected }));
+    if (!answer) throw new Error("daemon_stop: not an answer");
     return answer;
   }
   async daemonSet(patch: { on?: boolean; quit?: DaemonQuit }) {

@@ -40,6 +40,7 @@ import { DoorLink, type DoorShell } from "./door";
 import { Roads } from "./roads";
 import { Projector, askBinding } from "./project";
 import { type PushStore, PushPlan, memoryPushStore } from "./push";
+import { askTold } from "../lib/askTold";
 import { type ChatSources, type MacActions, Server } from "./serve";
 import type { MachineViews } from "./views";
 import type { MachineTerminals, RemoteTerminalRow } from "./terminals";
@@ -136,7 +137,7 @@ export class RemoteMac {
   readonly #projector = new Projector();
   readonly #pushes: PushStore;
   /** Which asks were pushed for, or let go by, and when the last push went (push.ts). */
-  readonly #pushPlan = new PushPlan();
+  readonly #pushPlan = new PushPlan(askTold("push"));
   #on = false;
   #linkState: LinkState | "no_origin" | "no_keychain" = "stopped";
   #pairingView: PairingView = { phase: "idle" };

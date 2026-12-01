@@ -1,9 +1,10 @@
 //! The app owns launch policy. The daemon receives this final command, never a program named by the page.
 use super::*;
 use crate::term_daemon::{
-    client::{Attached, Client},
-    messages::{LaunchPlan, OpenRequest},
+    client::{Attached, Backend, Client},
+    messages::{Health, LaunchPlan, OpenRequest},
     records::*,
+    settings::{Status, StopResult},
 };
 
 #[derive(Clone)]
@@ -111,6 +112,79 @@ impl Sessions {
             })
             .collect()
     }
+    /// What the page may read of the helper: the saved switch and the lock's metadata, and, only when this app is already
+    /// connected to one, what it said of its health and how many running terminals this app holds in it. It never
+    /// connects, starts or asks, and never waits on a helper that is starting, so reading it cannot hold up the page.
+    /// `daemon_status` (`term_daemon::page::status`) then puts the helper's own list over this where it can read one.
+    pub(crate) fn helper_status(&self, home: &Path) -> Status {
+        let mut status = crate::term_daemon::settings::status(home);
+        if !status.enabled {
+            return status;
+        }
+        let live = self.daemon.try_lock().ok().and_then(|d| d.as_ref().and_then(Backend::live));
+        if let Some(client) = live {
+            status.health = health_word(client.health());
+            status.sessions = self.remote.lock().unwrap().values().filter(|r| !r.exited.load(Ordering::SeqCst)).count();
+        }
+        status
+    }
+
+    /// What the helper said of its own context when this app connected, from the connection this app already has, or
+    /// `unknown` with none. Never connects, and never waits on a helper that is starting.
+    pub(crate) fn helper_health(&self) -> &'static str {
+        self.daemon
+            .try_lock()
+            .ok()
+            .and_then(|d| d.as_ref().and_then(Backend::live))
+            .map_or("unknown", |client| health_word(client.health()))
+    }
+
+    /// A person's press of Stop everything (item 153f) or a degraded helper's Restart (item 153i), rule S9: the one way the
+    /// helper's programs are ended on purpose. It ends exactly as many as the card named. The helper's own list is read
+    /// first, and a different number means no press was made on these programs, so nothing is ended and the answer names
+    /// the number that runs now, for the card to name next. Each running program is hung up (the helper checks each one's
+    /// own process before it signals) and its terminal on the page hears that it ended; an ended one is let go of as well,
+    /// since its screen is not wanted once the person has said everything and a helper that keeps one cannot end. When
+    /// none runs the empty helper is asked to end, and the next kept terminal starts a fresh one from this app's own
+    /// context. A helper this launch is not connected to yet (it adopted nothing) is reached by its key, never started.
+    pub(crate) fn stop_helper(&self, named: usize) -> StopResult {
+        let reached = self.daemon.lock().ok().and_then(|mut d| d.as_mut().and_then(Backend::existing));
+        let Some(client) = reached else { return StopResult::NoHelper };
+        let running = |client: &Client| -> Option<Vec<String>> {
+            Some(client.list().ok()?.into_iter().filter(|r| matches!(r.status, SessionState::Running {})).map(|r| r.id).collect())
+        };
+        let Ok(records) = client.list() else { return StopResult::NoHelper };
+        let ids: Vec<String> = records.iter().filter(|r| matches!(r.status, SessionState::Running {})).map(|r| r.id.clone()).collect();
+        if ids.len() != named {
+            return StopResult::CountChanged { now: ids.len() };
+        }
+        for id in &ids {
+            client.hang_up(id);
+        }
+        for record in records.iter().filter(|r| !matches!(r.status, SessionState::Running {})) {
+            client.close(&record.id);
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut left = ids.len();
+        while left > 0 && Instant::now() < until {
+            // A connection that has ended means the helper has: nothing is left to see.
+            left = running(&client).map_or(0, |r| r.len());
+            if left > 0 {
+                thread::sleep(Duration::from_millis(25));
+            }
+        }
+        if left > 0 {
+            return StopResult::StillRunning { left };
+        }
+        client.shutdown();
+        if let Ok(mut daemon) = self.daemon.lock() {
+            if let Some(backend) = daemon.as_mut() {
+                backend.reset();
+            }
+        }
+        StopResult::Stopped { ended: ids.len() }
+    }
+
     /// Lets go of every terminal the helper keeps without ending any of them: a quit that keeps them, and a page load,
     /// whose new page adopts them again. Explicit Stop uses close_all. A detach is a message and never a signal, so the
     /// programs run on and the helper's ring takes their output.
@@ -251,56 +325,20 @@ impl Sessions {
         }
         Ok((id, attached))
     }
-
-    /// Stop everything the helper holds, only when exactly `expected` programs run in it: the number the person's card
-    /// named. A different number stops nothing and says what runs now, so the page can ask again about that.
-    pub(crate) fn stop_all(&self, expected: usize) -> StopAll {
-        let Some(records) = self.held_records() else {
-            return StopAll::Unavailable;
-        };
-        let running = records
-            .iter()
-            .filter(|r| matches!(r.status, SessionState::Running {}))
-            .count();
-        if running != expected {
-            return StopAll::Changed(running);
-        }
-        let Some(client) = self
-            .daemon
-            .lock()
-            .unwrap()
-            .as_mut()
-            .and_then(|backend| backend.existing())
-        else {
-            return StopAll::Unavailable;
-        };
-        // an ended one is let go as well (its screen is not wanted once the person has said everything)
-        for record in &records {
-            client.stop(&record.id);
-        }
-        self.remote
-            .lock()
-            .unwrap()
-            .retain(|_, r| !records.iter().any(|record| record.id == r.record.id));
-        StopAll::Stopped(running)
-    }
 }
 
-/// What a Stop everything did.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum StopAll {
-    /// This many programs were told to end.
-    Stopped(usize),
-    /// Another number ran than the card named: nothing was stopped; this many run now.
-    Changed(usize),
-    /// There is no helper to stop.
-    Unavailable,
+/// The word the page is told for a helper's health (item 153i).
+fn health_word(health: Health) -> &'static str {
+    match health {
+        Health::Healthy => "healthy",
+        Health::Degraded => "degraded",
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::term_daemon::{client::Backend, terminals::test_client};
+    use crate::term_daemon::terminals::{test_client, test_client_with, tests::request};
     fn remote() -> Sessions {
         let s = Sessions::default();
         *s.daemon.lock().unwrap() = Some(Backend::connected(test_client()));
@@ -483,10 +521,135 @@ mod tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 
+    fn through(client: &Arc<Client>) -> Sessions {
+        let s = Sessions::default();
+        *s.daemon.lock().unwrap() = Some(Backend::connected(client.clone()));
+        s
+    }
+    fn sh(script: &str) -> CommandBuilder {
+        command_for(
+            vec!["/bin/sh".into(), "-c".into(), script.into()],
+            Path::new("/private/tmp"),
+            None,
+            &[],
+        )
+    }
+    /// A terminal this app holds in `client`'s helper, as one started before the helper's health was known.
+    fn hold(s: &Sessions, client: &Arc<Client>) -> u32 {
+        s.spawn_remote("shell", sh("read end"), Path::new("/private/tmp"), 80, 24, client.clone(), |_| {}).unwrap()
+    }
+    fn running(client: &Client) -> usize {
+        client.list().unwrap().iter().filter(|r| matches!(r.status, SessionState::Running {})).count()
+    }
+    fn switch_home(tag: &str, on: bool) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("manut-153i-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".manut")).unwrap();
+        std::fs::write(home.join(".manut/term-daemon.json"), format!("{{\"on\":{on}}}")).unwrap();
+        home
+    }
+
+    #[test]
+    fn s9_a_degraded_helper_keeps_every_terminal_and_is_given_no_new_one() {
+        let client = test_client_with(Health::Degraded);
+        let s = through(&client);
+        let held = hold(&s, &client);
+        let local = s
+            .spawn_kept("shell", sh("read end"), Path::new("/private/tmp"), &[], 80, 24, |_| {})
+            .unwrap();
+        assert!(s.remote_session(local).is_none(), "a new terminal must not start in a degraded helper");
+        assert!(s.live.lock().unwrap().contains_key(&local), "it runs in the app instead");
+        // nothing ended because of the health: the helper is up and its terminal still runs
+        assert!(client.alive());
+        assert_eq!(running(&client), 1);
+        assert!(s.remote_session(held).is_some_and(|r| !r.exited.load(Ordering::SeqCst)));
+        s.close_all();
+    }
+
+    #[test]
+    fn a_degraded_helper_that_keeps_nothing_is_asked_to_end_and_the_terminal_runs_in_the_app() {
+        let client = test_client_with(Health::Degraded);
+        let s = through(&client);
+        let id = s.spawn_kept("shell", sh("read end"), Path::new("/private/tmp"), &[], 80, 24, |_| {}).unwrap();
+        assert!(s.remote_session(id).is_none());
+        assert!(!client.alive(), "an empty degraded helper is replaced, not kept");
+        s.close_all();
+    }
+
+    #[test]
+    fn s9_a_degraded_helper_still_hands_back_what_it_keeps() {
+        let client = test_client_with(Health::Degraded);
+        let record = client.open(request(1, "read end", true), |_| {}).unwrap();
+        client.detach(&record.id).unwrap();
+        let s = through(&client);
+        // item 153f's adoption took the place of `attach_terminal`, the hook this test first drove: a page takes up what a
+        // degraded helper keeps all the same
+        let (id, attached) = s.adopt(&record.id, |_| {}).unwrap();
+        assert_eq!(attached.record.id, record.id);
+        assert!(s.remote_session(id).is_some_and(|r| !r.exited.load(Ordering::SeqCst)));
+        assert!(client.alive());
+        s.close_all();
+    }
+
+    #[test]
+    fn a_healthy_helper_still_gets_the_terminal() {
+        let client = test_client_with(Health::Healthy);
+        let s = through(&client);
+        let id = s.spawn_kept("shell", sh("read end"), Path::new("/private/tmp"), &[], 80, 24, |_| {}).unwrap();
+        assert!(s.remote_session(id).is_some());
+        assert_eq!(running(&client), 1);
+        s.close_all();
+    }
+
+    #[test]
+    fn s9_stop_ends_exactly_the_named_count_or_nothing() {
+        let client = test_client_with(Health::Degraded);
+        let s = through(&client);
+        let a = hold(&s, &client);
+        let b = hold(&s, &client);
+        for stale in [0, 1, 3] {
+            assert_eq!(s.stop_helper(stale), StopResult::CountChanged { now: 2 });
+        }
+        assert_eq!(running(&client), 2, "a card that named another number must end nothing");
+        assert!(client.alive());
+        assert_eq!(s.stop_helper(2), StopResult::Stopped { ended: 2 });
+        assert!(!client.alive());
+        for id in [a, b] {
+            let remote = s.remote_session(id).unwrap();
+            wait(|| remote.exited.load(Ordering::SeqCst));
+        }
+        // forgotten, so the next kept terminal may start a fresh helper; and with none to stop there is nothing to say
+        assert!(s.daemon.lock().unwrap().as_ref().unwrap().live().is_none());
+        assert_eq!(s.stop_helper(0), StopResult::NoHelper);
+    }
+
+    #[test]
+    fn helper_status_reads_health_and_this_apps_count_without_connecting() {
+        let home = switch_home("status", true);
+        let client = test_client_with(Health::Degraded);
+        let s = through(&client);
+        hold(&s, &client);
+        hold(&s, &client);
+        let status = s.helper_status(&home);
+        assert_eq!((status.enabled, status.health, status.sessions), (true, "degraded", 2));
+        // rule S12: what the page is given holds words and counts, never this Mac's paths
+        let shown = serde_json::to_value(&status).unwrap();
+        assert!(shown.as_object().unwrap().values().all(|v| v.as_str().is_none_or(|s| s.len() <= 32 && !s.contains('/'))), "{shown}");
+        // with no connection there is nothing to ask, and a status read never makes one
+        let alone = Sessions::default();
+        let status = alone.helper_status(&home);
+        assert_eq!((status.enabled, status.health, status.sessions), (true, "unknown", 0));
+        // the switch off: nothing of the helper, whatever this app holds
+        std::fs::write(home.join(".manut/term-daemon.json"), r#"{"on":false}"#).unwrap();
+        assert_eq!(s.helper_status(&home), Status::off());
+        s.close_all();
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// What the page's commands do with a real helper behind the same framed client as production (item 153f).
     mod for_the_page {
         use super::*;
-        use crate::term_daemon::page::{adopt, stop_all, Held, StopAnswer};
+        use crate::term_daemon::page::{adopt, stop, Held};
 
         /// A page's sessions over a real helper, for the test's whole length: it holds its turn (`term_daemon::serial`).
         struct Turn {
@@ -682,19 +845,19 @@ mod tests {
             let (_, b) = collect();
             let first = start(&s, "read end", a);
             start(&s, "read end", b);
-            assert_eq!(stop_all(&s, 1), StopAnswer::Changed { running: 2 });
-            assert_eq!(stop_all(&s, 3), StopAnswer::Changed { running: 2 });
-            assert_eq!(stop_all(&s, 0), StopAnswer::Changed { running: 2 });
+            assert_eq!(stop(&s, 1), StopResult::CountChanged { now: 2 });
+            assert_eq!(stop(&s, 3), StopResult::CountChanged { now: 2 });
+            assert_eq!(stop(&s, 0), StopResult::CountChanged { now: 2 });
             assert_eq!(
                 s.kept_running(),
                 (2, 0),
                 "a card for another number stopped nothing"
             );
             assert!(s.remote_session(first).is_some());
-            assert_eq!(stop_all(&s, 2), StopAnswer::Stopped { count: 2 });
+            assert_eq!(stop(&s, 2), StopResult::Stopped { ended: 2 });
             wait_for(|| s.kept_running() == (0, 0));
             // and with no helper at all there is nothing to stop
-            assert_eq!(stop_all(&Sessions::default(), 0), StopAnswer::Unavailable);
+            assert_eq!(stop(&Sessions::default(), 0), StopResult::NoHelper);
         }
 
         #[test]
@@ -707,7 +870,7 @@ mod tests {
                     seen.lock().unwrap().push(code);
                 }
             });
-            assert_eq!(stop_all(&s, 1), StopAnswer::Stopped { count: 1 });
+            assert_eq!(stop(&s, 1), StopResult::Stopped { ended: 1 });
             assert_eq!(
                 *ended.lock().unwrap(),
                 vec![None],

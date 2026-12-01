@@ -84,7 +84,7 @@
       "app_version": "0.1.1",
       "daemon_pid": 1234,
       "handover": true,
-      "trustd_healthy": true
+      "health": "healthy"
     }
   },
   {

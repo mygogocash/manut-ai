@@ -737,10 +737,10 @@ export class MockHost implements SessionHost, BuddyHost {
   async daemonStopAll(expected: number): Promise<DaemonStopAnswer> {
     this.log({ op: "daemon.stopAll", expected });
     const d = this.daemon();
-    if (!d?.on) return { result: "unavailable" };
+    if (!d?.on) return { result: "no_helper" };
     const running = d.held.filter((h) => h.running).length;
     // the shell's rule (S9): only the number the card named
-    if (running !== expected) return { result: "changed", running };
+    if (running !== expected) return { result: "count_changed", now: running };
     // each terminal this page has adopted hears one exit with no code, as the shell's `stop` sends
     for (const h of d.held) {
       const n = this.adopted.get(h.id);
@@ -752,7 +752,7 @@ export class MockHost implements SessionHost, BuddyHost {
     }
     this.adopted.clear();
     d.held = [];
-    return { result: "stopped", count: running };
+    return { result: "stopped", ended: running };
   }
   async daemonSet(patch: { on?: boolean; quit?: DaemonQuit }) {
     this.log({ op: "daemon.set", ...(patch.on !== undefined ? { on: patch.on } : {}), ...(patch.quit ? { quit: patch.quit } : {}) });

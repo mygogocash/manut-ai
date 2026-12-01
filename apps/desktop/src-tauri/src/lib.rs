@@ -870,8 +870,9 @@ async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
 // ---- answers with names and numbers: no path, key, frame or descriptor of the helper (rule S12, pinned in
 // ---- `term_daemon/page.rs`). Everything they decide is decided there.
 
-/// Where the helper stands, read only: the saved switch and quit answer, the helper's state and version from its own files
-/// and, when the switch is on and a helper already runs, what it keeps. Never starts a helper.
+/// Where the helper stands, read only: the saved switch and quit answer, the helper's state and version from its own files,
+/// what it said of its own health (item 153i) and, when the switch is on and a helper already runs, what it keeps. Never
+/// starts a helper.
 #[tauri::command]
 async fn daemon_status(shell: State<'_, Shell>) -> Result<term_daemon::settings::Status, String> {
     let sessions = shell.sessions.clone();
@@ -909,12 +910,13 @@ async fn daemon_adopt(app: AppHandle, shell: State<'_, Shell>, id: String, on_da
     }
 }
 
-/// Stop everything the helper keeps, behind the page's card, which names how many programs run. Only when that is the
-/// number that runs: any other stops nothing and says how many run now (rule S9).
+/// The one press that ends the helper's programs on purpose (rule S9): Settings' Stop everything (item 153f) and a degraded
+/// helper's Restart (item 153i) both come here, behind a card that names how many run. `count` is the number the card
+/// showed; the shell ends exactly that many or none, and says which (`count_changed` carries the number that runs now).
 #[tauri::command]
-async fn daemon_stop_all(shell: State<'_, Shell>, expected: u32) -> Result<term_daemon::page::StopAnswer, String> {
+async fn daemon_stop(shell: State<'_, Shell>, count: usize) -> Result<term_daemon::page::StopResult, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || term_daemon::page::stop_all(&sessions, expected as usize)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || term_daemon::page::stop(&sessions, count)).await.map_err(|e| e.to_string())
 }
 
 /// Settings, Terminal: the saved switch and the quit answer (`ask`, `keep` or `stop`). Ends nothing.
@@ -2190,7 +2192,12 @@ fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, quit: Option<S
 fn machine_status<R: tauri::Runtime>(app: AppHandle<R>) -> Result<run_as_machine::Status, String> {
     let hidden = !app.get_webview_window("main").ok_or("window unavailable")?.is_visible().map_err(|_| "window unavailable")?;
     let awake = app.state::<power::Power>().status()?;
-    Ok(app.state::<run_as_machine::Machine>().status(awake, hidden))
+    let mut status = app.state::<run_as_machine::Machine>().status(awake, hidden);
+    // The terminal helper's own state (item 153i): metadata and what this app already knows, never a request to it.
+    if let Some(shell) = app.try_state::<Shell>() {
+        status.helper = shell.sessions.helper_status(&user_home().unwrap_or_default());
+    }
+    Ok(status)
 }
 
 #[tauri::command]
@@ -2427,7 +2434,7 @@ pub fn run() {
             if let Some(shell) = handle.try_state::<Shell>() {
                 // What the helper keeps, terminals (item 153f) and lanes (item 153h), is let go of and runs on, unless the
                 // person said Stop, or saved it (`exit_keeps`, rule S9); the rest ends as it always has. The quit card counted
-                // both (`Sessions::kept_running` reads the helper's whole list), so Stop ends both.
+                // both, since it counts every program in the helper's list, so Stop ends both.
                 let keep = term_daemon::page::exit_keeps(handle);
                 shell.sessions.quit(keep);
                 if keep {
@@ -2491,7 +2498,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         preview_view::preview_view_close_all,
         daemon_status,
         daemon_adopt,
-        daemon_stop_all,
+        daemon_stop,
         daemon_set,
         daemon_quit,
         windows::windows_bootstrap,
@@ -2748,6 +2755,17 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 mod tests {
     use super::{allowed_external, past_home_in};
 
+    /// Rule S12: the page reaches the terminal helper by a read-only status and by one stop that names a count (item 153i),
+    /// and otherwise only by item 153f's adoption, switch and quit answer, and by no other command: Stop everything and a
+    /// degraded helper's Restart are the same `daemon_stop`. A command added for the helper fails here until this list,
+    /// `term_daemon/page.rs`'s and docs/terminal-daemon.md change together.
+    #[test]
+    fn s12_the_page_reaches_the_helper_only_by_a_status_and_one_named_stop() {
+        let daemon: Vec<String> = command_names().into_iter().filter(|n| n.contains("daemon")).collect();
+        assert_eq!(daemon, ["daemon_status", "daemon_adopt", "daemon_stop", "daemon_set", "daemon_quit"]);
+        assert_eq!(daemon.iter().filter(|n| n.contains("stop")).count(), 1, "one way to end the helper's programs");
+    }
+
     #[test]
     fn machine_status_command_reads_the_shell_and_serializes_only_status() {
         use tauri::Manager;
@@ -2770,7 +2788,8 @@ mod tests {
         app.state::<crate::power::Power>().busy(true, false);
         let status = super::machine_status(app.handle().clone()).unwrap();
         assert_eq!(serde_json::to_value(status).unwrap(), serde_json::json!({
-            "on": false, "loginItem": "requiresApproval", "keepAwake": { "enabled": true, "held": true }, "hidden": false
+            "on": false, "loginItem": "requiresApproval", "keepAwake": { "enabled": true, "held": true }, "hidden": false,
+            "helper": { "enabled": false, "state": "off", "version": null, "sessions": 0, "quit": "ask", "held": [], "health": "unknown" }
         }));
         app.state::<crate::power::Power>().quit();
     }

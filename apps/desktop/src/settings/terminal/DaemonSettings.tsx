@@ -83,7 +83,15 @@ export function DaemonSettings() {
             </button>
             {said && (
               <span className="mut" role="status" data-testid="daemon-stop-said">
-                {said.kind === "done" ? t("daemon.stop.done") : said.kind === "nothing" ? t("daemon.stop.nothing") : said.kind === "changed" ? t("daemon.stop.changed", { n: said.running }) : t("daemon.stop.failed")}
+                {said.kind === "done"
+                  ? t("daemon.stop.done")
+                  : said.kind === "nothing"
+                    ? t("daemon.stop.nothing")
+                    : said.kind === "changed"
+                      ? t("daemon.stop.changed", { n: said.running })
+                      : said.kind === "left"
+                        ? t("daemon.degraded.left", { n: said.running })
+                        : t("daemon.stop.failed")}
               </span>
             )}
           </Row>

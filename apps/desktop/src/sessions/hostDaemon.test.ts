@@ -84,16 +84,16 @@ describe("the mock helper", () => {
     const { host, daemon, calls } = setup({ on: true, held: [kept(A), kept(B)] });
     const exits: (number | null)[] = [];
     await host.daemonAdopt(A, () => undefined, (c) => exits.push(c));
-    expect(await host.daemonStopAll(1)).toEqual({ result: "changed", running: 2 });
-    expect(await host.daemonStopAll(3)).toEqual({ result: "changed", running: 2 });
+    expect(await host.daemonStopAll(1)).toEqual({ result: "count_changed", now: 2 });
+    expect(await host.daemonStopAll(3)).toEqual({ result: "count_changed", now: 2 });
     expect(daemon()!.held).toHaveLength(2);
     expect(exits).toEqual([]);
-    expect(await host.daemonStopAll(2)).toEqual({ result: "stopped", count: 2 });
+    expect(await host.daemonStopAll(2)).toEqual({ result: "stopped", ended: 2 });
     await new Promise((r) => setTimeout(r, 5));
     expect(exits).toEqual([null]);
     expect(daemon()!.held).toEqual([]);
     expect(calls().filter((c) => c.op === "daemon.stopAll").map((c) => c.expected)).toEqual([1, 3, 2]);
-    expect(await setup().host.daemonStopAll(0)).toEqual({ result: "unavailable" });
+    expect(await setup().host.daemonStopAll(0)).toEqual({ result: "no_helper" });
   });
 
   it("saves the switch and the quit answer, the card's answer, and tells a listener of the shell's question", async () => {

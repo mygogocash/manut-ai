@@ -65,6 +65,16 @@ pub enum CloseSignal {
     Kill,
 }
 
+/// What the daemon found when it asked Apple's trust service, from its own context, whether it can be reached
+/// (`term_daemon::health`). A probe that could not tell is `Healthy`, so a flaky probe never alarms a person. Nothing in
+/// the protocol or the app ends a session because of this value (rule S9): it only decides what the page says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Health {
+    Healthy,
+    Degraded,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DescriptorSlot {
@@ -111,7 +121,7 @@ pub enum Message {
         app_version: String,
         daemon_pid: u32,
         handover: bool,
-        trustd_healthy: bool,
+        health: Health,
     },
     #[serde(rename = "open")]
     Open { request: OpenRequest },

@@ -58,9 +58,14 @@ export interface DaemonAdopted {
   replay: Uint8Array;
 }
 
-/** What a Stop everything did: the number of programs it told to end, or the number that runs when that is not the one the
- *  card named (nothing was stopped), or that there is no helper. */
-export type DaemonStopAnswer = { result: "stopped"; count: number } | { result: "changed"; running: number } | { result: "unavailable" };
+/** What a Stop everything did: how many programs it ended, or the number that runs when that is not the one the card named
+ *  (nothing was stopped), or how many did not end in time, or that there is no helper. It is the shell's `daemon_stop`, the one
+ *  press a degraded helper's Restart makes too (item 153i), so both cards read the same answer. */
+export type DaemonStopAnswer =
+  | { result: "stopped"; ended: number }
+  | { result: "count_changed"; now: number }
+  | { result: "still_running"; left: number }
+  | { result: "no_helper" };
 
 /** The quit card's question: how many terminals and how many agents run in the helper. */
 export interface DaemonQuitAsk {
@@ -100,9 +105,10 @@ export function readStatus(v: unknown): DaemonStatus | null {
 
 export function readStop(v: unknown): DaemonStopAnswer | null {
   if (!isObj(v)) return null;
-  if (v.result === "stopped" && count(v.count)) return { result: "stopped", count: v.count };
-  if (v.result === "changed" && count(v.running)) return { result: "changed", running: v.running };
-  return v.result === "unavailable" ? { result: "unavailable" } : null;
+  if (v.result === "stopped" && count(v.ended)) return { result: "stopped", ended: v.ended };
+  if (v.result === "count_changed" && count(v.now)) return { result: "count_changed", now: v.now };
+  if (v.result === "still_running" && count(v.left)) return { result: "still_running", left: v.left };
+  return v.result === "no_helper" ? { result: "no_helper" } : null;
 }
 
 export function readQuitAsk(v: unknown): DaemonQuitAsk | null {
