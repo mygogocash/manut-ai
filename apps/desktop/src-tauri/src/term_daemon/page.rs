@@ -106,6 +106,12 @@ pub fn set(home: &Path, on: Option<bool>, quit: Option<&str>) -> Result<Switch, 
     })
 }
 
+/// Whether the saved switch is on, for the machine's consent (`run_as_machine`), whose sheet gains the helper's line only then
+/// (item 153i, train 18). Reads the saved file only, as `set` answers it; never a request to a helper.
+pub fn switch_on(home: &Path) -> bool {
+    settings::enabled(home)
+}
+
 /// What Settings and the boot read: the saved switch and the helper's state from its own files, what it said of its own
 /// health (item 153i), and, when the switch is on and a helper already runs, what it keeps. Never starts a helper.
 #[cfg(target_os = "macos")]

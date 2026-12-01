@@ -23,7 +23,7 @@ pub fn sheet_version(helper_on: bool) -> u32 {
     }
 }
 
-/// Reads the terminal helper's saved switch (`term_daemon::settings::enabled`) each time the choice is read, so a switch turned
+/// Reads the terminal helper's saved switch (`term_daemon::page::switch_on`) each time the choice is read, so a switch turned
 /// on asks again of a yes that was given to the sheet without its line. A stand-in in tests.
 pub type HelperSwitch = Box<dyn Fn() -> bool + Send>;
 

@@ -2277,7 +2277,7 @@ pub fn run() {
         home.as_deref().map(run_as_machine::file),
         Box::new(run_as_machine::Os),
         // the sheet a person sees, and so the yes it needs, follows the terminal helper's saved switch (item 153i, train 18)
-        Box::new(move || home.as_deref().is_some_and(term_daemon::settings::enabled)),
+        Box::new(move || home.as_deref().is_some_and(term_daemon::page::switch_on)),
     );
     // There is no reliable launch reason at this early point without legacy process inspection. The consent sheet
     // explains that all fresh launches with this choice on are hidden; a later reopen shows the ordinary window.
