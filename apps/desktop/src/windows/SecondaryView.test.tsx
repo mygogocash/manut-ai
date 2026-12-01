@@ -95,7 +95,7 @@ const noActions: LaneActions = {
   giveBack: async () => ({ kind: "unavailable" }),
   dispose() {},
 };
-const idle: LaneState = { text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {} };
+const idle: LaneState = { text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {}, locked: false };
 const ask = (over: Partial<Extract<ViewItem, { kind: "ask" }>> = {}): ViewItem => ({
   kind: "ask",
   askKind: "approval",
@@ -182,6 +182,21 @@ describe("the ready screen is the lane", () => {
     expect(back({})).not.toContain("disabled");
     expect(back({ returning: true })).toContain("disabled");
     expect(view([], { state: { returning: true } })).toContain("Returning");
+  });
+
+  // item 163o: the draft in the first view held a key, which main showed as the mask, so the box is a copy for reading
+  it("draws a locked box read only, with Send off even for words and a note that says why, and Stop and Return as they were", () => {
+    const markup = view([], { state: { text: "key is ••••", locked: true } });
+    expect(markup.match(/<textarea[^>]*data-testid="second-input"[^>]*>/)![0]).toMatch(/\sreadonly=""/i);
+    expect(markup.match(/<button[^>]*data-testid="second-send"[^>]*>/)![0]).toContain("disabled");
+    expect(markup).toContain("Your message so far holds a key, which this window does not show.");
+    expect(markup.match(/<button[^>]*data-testid="second-stop"[^>]*>/)![0]).not.toContain("disabled");
+    expect(markup.match(/<button[^>]*data-testid="second-return"[^>]*>/)![0]).not.toContain("disabled");
+    // an unlocked box is none of that, and a note about the last action is said before this one
+    const open = view([], { state: { text: "words" } });
+    expect(open.match(/<textarea[^>]*data-testid="second-input"[^>]*>/)![0]).not.toMatch(/readonly/i);
+    expect(open).not.toContain("holds a key");
+    expect(view([], { state: { text: "key is ••••", locked: true, note: "nothing_to_stop" } })).toContain("Nothing is running to stop");
   });
 
   it("says what became of the last action beside the box, and of an answer beside its ask", () => {

@@ -70,6 +70,7 @@ export {
   type DecisionResult,
   type IssuedChallenge,
   type QuestionAnswer,
+  DECISION_DEVICE_LIMIT,
   DECISION_LIMIT,
   DECISION_TTL_MS,
   DecisionChallenges,

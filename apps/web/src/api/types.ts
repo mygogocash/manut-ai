@@ -238,11 +238,29 @@ export type NewAnswer = { tenant: string; questionId: string; text: string };
 export type NewLineConnection = {
   tenant: string;
   channelId: string;
-  botUserId: string;
+  /// The bot's own user id. Left out, the API asks LINE for it with the token (`GET /v2/bot/info`), which is what the
+  /// console does: LINE's Developers Console shows a channel's id, secret and token, but not this.
+  botUserId?: string;
   channelSecret: string;
   channelAccessToken: string;
 };
 export type CreatedLineConnection = { connectionId: string; webhookUrl: string };
+
+/// The operator's switches (`GET` and `PUT /v1/admin/flags`; docs/turning-on.md): each capability's kill switch as the API
+/// reads it now, the operator's own record where there is one and else the environment's default. Every one is off until
+/// someone turns it on, and turning one off stops that work at once, with no deploy.
+export type FeatureFlags = {
+  officeCloud: boolean;
+  officeRoutines: boolean;
+  officeExternalWrites: boolean;
+  officeInbound: boolean;
+  officeSharing: boolean;
+  shopFeed: boolean;
+  artifactLinks: boolean;
+  skillLinks: boolean;
+  buddyChat: boolean;
+};
+export type FeatureFlag = keyof FeatureFlags;
 
 export type NewReply = { tenant: string; messageId: string; text: string };
 export type ProposedReply = { taskId: string; actionId: string; approvalUrl: string; expiresAt: string };
@@ -812,7 +830,15 @@ export interface PilotApi {
   /// `POST /v1/admin/questions/answer`: the owner's answer, relayed by the operator, becomes the owner's own fact. Rejects
   /// with 409 `already_answered`, 404 `not_found`, 400 `invalid_text`, or memory's 409 `already_known` or `full`.
   answerQuestion(input: NewAnswer): Promise<ShopQuestion>;
+  /// `POST /v1/admin/pilot/line-connections`: the shop's LINE channel, its secret and token sealed in the shop's vault and
+  /// never answered back. Rejects with 400 `line_token_rejected` when LINE refuses the token, 503 `line_unavailable` when
+  /// LINE cannot be asked which bot it is, and 400 `invalid_request`; in each case nothing is stored.
   createLineConnection(input: NewLineConnection): Promise<CreatedLineConnection>;
+  /// `GET /v1/admin/flags`: every switch as it stands now.
+  getFlags(): Promise<FeatureFlags>;
+  /// `PUT /v1/admin/flags` naming one switch: turns it on or off at once, for every shop on this API, then reads the switches
+  /// again, since the write answers only the operator's own record and not what each switch now reads.
+  setFlag(flag: FeatureFlag, on: boolean): Promise<FeatureFlags>;
   listMessages(tenant: string): Promise<InboundMessage[]>;
   proposeReply(input: NewReply): Promise<ProposedReply>;
   listActions(tenant: string): Promise<ReplyAction[]>;
@@ -1021,6 +1047,8 @@ export type ApiErrorDetails = {
   retryAfter?: number;
   /// How many more tries a sign-in code takes, on a 401 `wrong_code`. At 0 the code has ended.
   triesLeft?: number;
+  /// The switch that is off, on a 403 `feature_disabled` (the API's own name for it, such as `officeCloud`).
+  feature?: string;
 };
 
 /// An answer other than success. `status` is 0 when the request never got an answer. `code` is the
@@ -1037,6 +1065,7 @@ export class ApiError extends Error {
   readonly setting: string | undefined;
   readonly retryAfter: number | undefined;
   readonly triesLeft: number | undefined;
+  readonly feature: string | undefined;
 
   constructor(status: number, code: string, view?: ApprovalView, details: ApiErrorDetails = {}) {
     super(`${status} ${code}`);
@@ -1051,5 +1080,6 @@ export class ApiError extends Error {
     this.setting = details.setting;
     this.retryAfter = details.retryAfter;
     this.triesLeft = details.triesLeft;
+    this.feature = details.feature;
   }
 }

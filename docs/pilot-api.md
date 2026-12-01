@@ -164,7 +164,7 @@ type DeletionView = {
 | --- | --- | --- |
 | `POST /v1/admin/pilot/shops` | `{ name, ownerName, template? }` | `{ tenant, name, ownerName, template? }`. 400 `{ "error": "unknown_template" }`, making no shop, for a template that is not one ("Shop templates", below). 503 `{ "error": "shop_unavailable" }` when the shop could not be made whole and listed: nothing is listed, and the same request, with the same names and template, finishes that very shop instead of making another ("A make that stops part way", below) |
 | `GET /v1/admin/pilot/shops` | none | `{ shops: Shop[] }` |
-| `POST /v1/admin/pilot/line-connections` | `{ tenant, channelId, botUserId, channelSecret, channelAccessToken }` | `{ connectionId, webhookUrl }` |
+| `POST /v1/admin/pilot/line-connections` | `{ tenant, channelId, botUserId?, channelSecret, channelAccessToken }` | `{ connectionId, webhookUrl }`. Without `botUserId` (1 Dec 2026), the API asks LINE which bot the token is for (`GET https://api.line.me/v2/bot/info`, its `userId`) before it stores anything, since LINE's Developers Console shows a channel's id, secret and token but not the bot's id: 400 `{ "error": "line_token_rejected" }` when LINE refuses the token (401 or 403), 503 `{ "error": "line_unavailable" }` when it cannot say, and nothing is stored for either. A `botUserId` that is given is used as given. The console's Messages tab connects this way (Connect LINE) |
 | `GET /v1/admin/pilot/messages` | `?tenant=` | `{ messages: InboundMessage[] }`, newest first |
 | `POST /v1/admin/pilot/replies` | `{ tenant, messageId, text }` | `{ taskId, actionId, approvalUrl, expiresAt }` |
 | `GET /v1/admin/pilot/actions` | `?tenant=` | `{ actions: ReplyAction[] }`, newest first |
@@ -205,7 +205,7 @@ once, with a Copy button, held only in the page's state, and its request asks th
 no password: it says in one line that adding a sign-in and giving one a new password are the owner's, from their own app
 ("Vault sign-ins and outposts", below).
 
-The console's **Routines** page, last in its side menu, adds no route. Until an owner's account is linked a pilot shop's routines
+The console's **Routines** page, next to last in its side menu (Switches follows it), adds no route. Until an owner's account is linked a pilot shop's routines
 are the operator's, since its tenant is never a session ("Routines", below), and this is where they are read. For the shop
 chosen on the page it reads `GET /v1/admin/routines` once, since the team and the routines come in one answer, so a failure to
 read them is said once, where the routines would be, with its own Try again. It shows the team (on, or paused since when, and
@@ -238,6 +238,16 @@ is to blame for is said above the form and leaves the question open: `full` says
 `routines_unavailable`, or no answer at all, says the routine may or may not have been made (look at the list before making it
 again), and `clock_unavailable` says nothing was made. A routine that was made joins the list as the API answered it, in its own
 words, until the list is read again, which says what the API now keeps.
+
+The console's **Switches** page, last in its side menu (1 Dec 2026), adds no route: it is the control for `GET` and `PUT
+/v1/admin/flags`, which `docs/turning-on.md` names for every switch. It lists each switch as `GET` answers it, on or off, with its
+name in words, the API's name for it and one line on what turning it on lets happen. Turning one on or off asks first, in its row,
+saying what will happen (on: at once, for every shop on this API; off: what it allows stops at once, and nothing done is undone),
+and sends `PUT` naming that switch alone. One change runs at a time, and the switches are read again after every change, whether
+it went through or not, since `PUT` answers only the operator's own record and not what each switch now reads. A row shows on or
+off only from a read that worked: while a read is on its way it says Reading, and after a failed one Not read, with Read again,
+and no switch can be turned until they are read; a failed change says it may or may not have landed. A 403 `feature_disabled`
+anywhere in the console names the switch that is off, and is never taken for a refused key.
 
 The console's **Shops** page, first in its side menu, adds no route. It lists every pilot shop from routes in this table and
 reads them all at once, one request each: `GET /v1/admin/pilot/shops` for the rows, `GET /v1/admin/pilot/gate` for each

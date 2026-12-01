@@ -34,6 +34,12 @@ const LINE_MESSAGES_MAX = 5;
 /// ("GET https://api.line.me/v2/bot/profile/{userId}").
 const LINE_PROFILE_URL = "https://api.line.me/v2/bot/profile/";
 
+/// https://developers.line.biz/en/reference/messaging-api/#get-bot-info
+/// ("GET https://api.line.me/v2/bot/info", with the header `Authorization:
+/// Bearer {channel access token}`; the answer's `userId` is the "User ID of
+/// the LINE Official Account (bot)"). Read on 1 Dec 2026.
+const LINE_BOT_INFO_URL = "https://api.line.me/v2/bot/info";
+
 /// https://developers.line.biz/en/reference/messaging-api/#text-message
 /// ("Max character limit: 5000"). LINE does not say whether it counts UTF-16
 /// units or code points; JavaScript's `length` counts UTF-16 units, which is
@@ -72,6 +78,10 @@ const PUSH_TIMEOUT_MS = 15_000;
 /// The display-name lookup runs after the webhook has already answered, so
 /// it only needs to stay well inside the Worker's waitUntil budget.
 const PROFILE_TIMEOUT_MS = 5_000;
+/// The bot lookup runs while an operator waits on the console's Connect, so
+/// it gets the push's bound: long enough for a slow answer, short enough that
+/// a LINE that does not answer says so in seconds.
+const BOT_INFO_TIMEOUT_MS = 15_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -412,6 +422,40 @@ export async function lineRetryKey(...parts: string[]): Promise<string> {
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
   const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/// What LINE says about a channel access token, asked once when an operator
+/// connects a shop without naming the bot (pilot.ts, `connectLine`):
+/// `found` with the bot's own user id, which every webhook for the channel
+/// names as its `destination`; `rejected` when LINE refuses the token (401 or
+/// 403), so a mistyped or revoked token is caught before anything is stored;
+/// `unavailable` for anything else (no answer, a busy or failing LINE, an
+/// answer with no user id of the documented form), which a later try may fix.
+export type LineBotLookup = { outcome: "found"; botUserId: string } | { outcome: "rejected" } | { outcome: "unavailable" };
+
+/// The bot behind a channel access token, from LINE's own answer. Only the
+/// user id is read; the name, picture and chat settings in the same answer are
+/// dropped. The token travels only in the Authorization header, to LINE.
+export async function fetchLineBotUserId(fetchImpl: FetchImpl, channelAccessToken: string): Promise<LineBotLookup> {
+  let response: Response;
+  try {
+    response = await fetchImpl(LINE_BOT_INFO_URL, {
+      headers: { authorization: `Bearer ${channelAccessToken}` },
+      signal: AbortSignal.timeout(BOT_INFO_TIMEOUT_MS),
+    });
+  } catch {
+    return { outcome: "unavailable" };
+  }
+  if (!response.ok) {
+    // An error answer is dropped unread: its body says nothing the operator needs, and it is never logged.
+    await response.body?.cancel().catch(() => undefined);
+    return response.status === 401 || response.status === 403 ? { outcome: "rejected" } : { outcome: "unavailable" };
+  }
+  const body: unknown = await response.json().catch(() => null);
+  const botUserId = isRecord(body) ? body.userId : undefined;
+  return typeof botUserId === "string" && LINE_USER_ID.test(botUserId)
+    ? { outcome: "found", botUserId }
+    : { outcome: "unavailable" };
 }
 
 /// The customer's LINE display name, or null whenever it cannot be had: the

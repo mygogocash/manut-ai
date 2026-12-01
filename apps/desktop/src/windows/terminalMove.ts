@@ -36,6 +36,10 @@ export interface MoveDeps {
   close(target: Target): Promise<void>;
   /** Carries the owner's display to the window the registration names (terminalBinding.ts). */
   bind(role: Registration, owner: TermOwner, options: BindOptions): Promise<TerminalBinding>;
+  /** Brings the second window forward when the shell holds it for `target` (windows_focus_target), and says whether it did. */
+  focus?(target: Target): Promise<boolean>;
+  /** Brings main forward (windows_focus_main). */
+  focusMain?(): Promise<void>;
 }
 
 export interface TerminalMover {
@@ -70,19 +74,47 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
   // read through a function: a move made by a callback (the binding's end) is not seen by the type checker's narrowing of `placement`
   const at = (): Placement => placement;
 
-  async function back(): Promise<void> {
+  /** Main comes forward, for a return the person asked for (item 163l: "restore main focus on return"). A return nobody asked for (the
+   *  window stopped answering, the terminal was closed, its state refused a fresh copy) leaves the keyboard where it is. */
+  const bringMainBack = async (): Promise<void> => {
+    try {
+      await deps.focusMain?.();
+    } catch {
+      /* the terminal is back whether or not main could be brought forward */
+    }
+  };
+
+  /** True while the terminal is being sent back only to make room for another: the window about to be made takes the keyboard, not main. */
+  let replacing = false;
+  async function goBack(replace: boolean): Promise<void> {
     if (!binding || at() !== "secondary") return;
+    replacing = replace;
     move("returning");
-    // the binding's own end puts everything back (`onEnd` below); then the window is given back, so another can be made (163j review)
-    await binding.stop();
-    await giveWindowBack();
+    try {
+      // the binding's own end puts everything back (`onEnd` below), and main comes forward there; then the window is given back, so
+      // another can be made (163j review)
+      await binding.stop();
+      await giveWindowBack();
+    } finally {
+      replacing = false;
+    }
   }
+  /** The person's request for the terminal back. */
+  const back = (): Promise<void> => goBack(false);
 
   async function show(target: TerminalTarget): Promise<Shown> {
-    // the one second window shows one terminal: the one already shown stays; another sends it back first. Whether it is the same one is
-    // the typed target's to say, so a session "1" is never taken for the panel's pane 1 (item 163k).
-    if (at() === "secondary" && shown && sameTarget(shown, target)) return { ok: true };
-    if (at() === "secondary") await back();
+    // the one second window shows one terminal: the one already shown stays, and its window comes forward ("Asking for the target already
+    // there focuses it", item 163l); another sends it back first, and the window about to be made takes the keyboard, not main. Whether it
+    // is the same one is the typed target's to say, so a session "1" is never taken for the panel's pane 1 (item 163k).
+    if (at() === "secondary" && shown && sameTarget(shown, target)) {
+      try {
+        await deps.focus?.(target);
+      } catch {
+        /* the terminal is shown all the same */
+      }
+      return { ok: true };
+    }
+    if (at() === "secondary") await goBack(true);
     if (at() !== "main") return refused("superseded", explainRefusal("superseded"));
     const owner = deps.owner(target);
     if (!owner) return refused("closed", explainRefusal("closed"));
@@ -115,9 +147,12 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
     let made: TerminalBinding;
     try {
       made = await deps.bind(role, owner, {
-        onEnd: () => {
+        onEnd: (why) => {
           binding = null;
           move("main");
+          // A return the person asked for, by the window's own Return or by `back`, brings main forward; any other end (the window stopped
+          // answering, the terminal was closed or refused a fresh copy) leaves the keyboard where it is, as does making room for another.
+          if (why === "returned" && !replacing) void bringMainBack();
         },
       });
     } catch {

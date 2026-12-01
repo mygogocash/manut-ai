@@ -77,6 +77,8 @@ describe("bounded JSON and closed contracts", () => {
     [{ kind: "file-edit", bufferId: "owner-buffer", bufferVersion: 1, offset: 0, totalBytes: 3, text: "abc" }, lane],
     [{ kind: "file-save", bufferId: "owner-buffer", bufferVersion: 1, conflict: "check" }, lane],
     [{ kind: "file-reload", bufferId: "owner-buffer", bufferVersion: 1 }, lane],
+    [{ kind: "file-close", bufferId: "owner-buffer", bufferVersion: 1 }, lane],
+    [{ kind: "file-discard", bufferId: "owner-buffer", bufferVersion: 1 }, lane],
     [{ kind: "preview-reload", resourceId: "preview-1" }, lane],
     [{ kind: "approval-response", ...reference, choiceId: "yes" }, lane],
     [{ kind: "clarification-response", ...reference, choiceId: "answer", text: "a reply" }, lane],
@@ -270,6 +272,8 @@ describe("the pane beside a lane (item 163h)", () => {
       { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "check" },
       { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "overwrite" },
       { kind: "file-reload", bufferId: "b:1", bufferVersion: 1 },
+      { kind: "file-close", bufferId: "b:1", bufferVersion: 1 },
+      { kind: "file-discard", bufferId: "b:1", bufferVersion: 1 },
       { kind: "preview-reload", resourceId: "preview" },
     ] as const) expect(decodeIntent(intent(1, action)).ok, action.kind).toBe(true);
     // a path of the window's own is no field of any of them, and a resource id is bounded like every id
@@ -277,6 +281,11 @@ describe("the pane beside a lane (item 163h)", () => {
       { kind: "pane-read", pane: "files", resourceId: "e:a1.3", offset: 0, path: "../../etc/passwd" },
       { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "check", path: "x" },
       { kind: "file-reload", bufferId: "b:1", bufferVersion: 1, text: "x" },
+      { kind: "file-close", bufferId: "b:1", bufferVersion: 1, path: "x" },
+      { kind: "file-discard", bufferId: "b:1", bufferVersion: 1, text: "x" },
+      { kind: "file-discard", bufferId: "b:1" },
+      { kind: "file-close", bufferVersion: 1 },
+      { kind: "file-close", bufferId: "", bufferVersion: 1 },
       { kind: "pane-read", pane: "files", resourceId: "x".repeat(LIMITS.idBytes + 1), offset: 0 },
       { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "force" },
     ]) expect(decodeIntent(intent(1, action as unknown as Action)).ok, JSON.stringify(action)).toBe(false);

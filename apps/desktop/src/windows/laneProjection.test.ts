@@ -5,7 +5,7 @@ import { computerWords } from "../chat/cards/computerCard";
 import { t } from "../i18n";
 import { showCommand } from "../lib/secrets";
 import type { ApprovalItem, ChatItem, ClarifyItem, Turn } from "../state/types";
-import { LanePresentation, projectLane } from "./laneProjection";
+import { draftHidden, LanePresentation, projectLane } from "./laneProjection";
 import { byteLength, LIMITS, PROTOCOL_VERSION, type Result, type Side, type Snapshot, type SnapshotIdentity } from "./protocol";
 
 const identity = (over: Partial<SnapshotIdentity> = {}): SnapshotIdentity => ({ version: PROTOCOL_VERSION, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1, target: { kind: "lane", laneId: "lane-1" }, sequence: 1, ...over });
@@ -69,6 +69,20 @@ describe("what a lane shows a second window", () => {
     expect(wire).not.toContain('"tool"');
     expect(view(s).title).toContain("\u2022\u2022\u2022\u2022");
     expect(texts(s)[2]).toContain("Authorization: Bearer \u2022\u2022\u2022\u2022");
+  });
+
+  // item 163o: the view's copy of a draft is for reading, so main must be able to say when its own draft is not what the copy shows
+  it("says when main's draft holds words its copy hides, which is when the copy must never be written back", () => {
+    const shown = (draft: string) => view(value(projectLane(identity(), lane([], { draft })))).draft;
+    expect(draftHidden("plain words")).toBe(false);
+    expect(draftHidden("")).toBe(false);
+    expect(draftHidden(`my key is ${KEY}`)).toBe(true);
+    expect(shown(`my key is ${KEY}`)).not.toBe(`my key is ${KEY}`);
+    // the mask's own characters, typed by a person, hide nothing: the copy is the draft
+    expect(draftHidden("dots \u2022\u2022\u2022\u2022")).toBe(false);
+    expect(shown("dots \u2022\u2022\u2022\u2022")).toBe("dots \u2022\u2022\u2022\u2022");
+    // and the copy and the draft agree on every draft that hides nothing
+    for (const draft of ["", "one", "two\nlines", "token = not one"]) expect(shown(draft)).toBe(draft);
   });
 
   it("shows an ask as its card does: the title, the command with its keys masked as the card masks them, the plan and the folder, whole", () => {

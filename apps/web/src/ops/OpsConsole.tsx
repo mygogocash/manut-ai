@@ -12,6 +12,7 @@ import {
   ShopsIcon,
   SpendIcon,
   StoreIcon,
+  SwitchesIcon,
   useColorScheme,
 } from "../ui/marks";
 import { AuditView } from "./AuditView";
@@ -31,6 +32,7 @@ import { QuestionsTab } from "./QuestionsTab";
 import { RoutinesView } from "./RoutinesView";
 import { ShopDataTab } from "./ShopDataTab";
 import { ShopsView, type ShopPage } from "./ShopsView";
+import { SwitchesView } from "./SwitchesView";
 import { useLoad } from "./useLoad";
 import { deletionOf, isDeleting, useShopDeletion } from "./useShopDeletion";
 import {
@@ -49,6 +51,7 @@ import {
   routinesWords,
   shopDataWords,
   shopsWords,
+  switchesWords,
 } from "./words";
 
 /// The operator console for the concierge pilot, desktop first, in the canvas's side-menu layout: shops in
@@ -71,9 +74,10 @@ const REFRESH_MS = 15000;
 /// `owner` is the shop's owner on LINE: whether Manut AI's messages reach them. `questions` is a shop's first week, for a
 /// shop made from a template.
 type Tab = "messages" | "payments" | "data" | "owner" | "questions";
-/// What the main column shows: the chosen shop, every shop at a glance, the Pilot gate across all of them, or one shop's
-/// audit log, memory, drafts, people, model spend, connections or routines.
-type Page = "overview" | "shop" | "gate" | "audit" | "memory" | "drafts" | "people" | "model" | "connections" | "routines";
+/// What the main column shows: the chosen shop, every shop at a glance, the Pilot gate across all of them, one shop's audit
+/// log, memory, drafts, people, model spend, connections or routines, or the switches every shop shares.
+type Page = "overview" | "shop" | "gate" | "audit" | "memory" | "drafts" | "people" | "model" | "connections" | "routines" |
+  "switches";
 
 export function OpsConsole() {
   const { api, mode } = useApiSetup();
@@ -256,6 +260,16 @@ export function OpsConsole() {
               <RoutinesIcon />
               <span style={{ flex: 1, minWidth: 0 }}>{routinesWords.nav}</span>
             </button>
+            <button
+              type="button"
+              className="nav"
+              style={{ width: "100%" }}
+              aria-current={page === "switches" ? "page" : undefined}
+              onClick={() => setPage("switches")}
+            >
+              <SwitchesIcon />
+              <span style={{ flex: 1, minWidth: 0 }}>{switchesWords.nav}</span>
+            </button>
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 10px 4px" }}>
               <span className="mut" style={{ flex: 1, fontSize: 12 }} id="shops-label">
                 Shops
@@ -349,6 +363,8 @@ export function OpsConsole() {
           <ConnectionsView shops={shopList} tenant={tenant} onForget={forget} />
         ) : page === "routines" ? (
           <RoutinesView shops={shopList} tenant={tenant} onForget={forget} />
+        ) : page === "switches" ? (
+          <SwitchesView onForget={forget} />
         ) : (
           <>
             <div className="top">
@@ -492,6 +508,8 @@ export function OpsConsole() {
                     reloadMessages();
                     reloadActions();
                   }}
+                  onShopChanged={shops.reload}
+                  onForget={forget}
                 />
               ) : tab === "payments" ? (
                 <PaymentsTab key={shop.tenant} shop={shop} />

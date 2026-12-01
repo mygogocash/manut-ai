@@ -11,6 +11,7 @@ import {
 import { formatStamp, langOf } from "../format";
 import { ChatIcon } from "../ui/marks";
 import { CopyButton } from "./CopyButton";
+import { LineConnect } from "./LineConnect";
 import type { Loaded } from "./useLoad";
 import { canRetryCard, cardRetryErrorText, cardText, errorText, ownerLineWords, stateAdvice, stateTag } from "./words";
 
@@ -38,11 +39,16 @@ export function MessagesTab({
   messages,
   actions,
   onChanged,
+  onShopChanged,
+  onForget,
 }: {
   shop: Shop;
   messages: Loaded<InboundMessage[]>;
   actions: Loaded<ReplyAction[]>;
   onChanged: () => void;
+  /// The shop's own record changed (its LINE account was connected), so the console reads the shops again.
+  onShopChanged: () => void;
+  onForget: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const actionById = new Map((actions.data ?? []).map((a) => [a.actionId, a]));
@@ -52,6 +58,7 @@ export function MessagesTab({
   return (
     <div className="split" role="tabpanel" id="panel-messages" aria-labelledby="tab-messages">
       <div className="pane" style={{ padding: 16, gap: 20 }}>
+        <LineConnect shop={shop} onConnected={onShopChanged} onForget={onForget} />
         <section aria-labelledby="messages-title" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <div className="band">
             <h2 id="messages-title" className="h2" style={{ fontSize: 13, color: "inherit" }}>

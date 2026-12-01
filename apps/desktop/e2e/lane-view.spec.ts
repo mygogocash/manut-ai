@@ -251,6 +251,25 @@ test("passes typing to main as the draft, as one draft after a pause, and never 
   expect(await kinds(page, "send")).toEqual([]);
 });
 
+test("shows a draft that holds a key as its copy, locked: nothing typed is passed to main, Send is off, and Return still goes (item 163o)", async ({ page }) => {
+  // main shows a draft with a key in it as the mask, and the window's box is that copy, which it must never write back as the draft
+  await open(page, lane([text("a1", "hello")], { draft: "use \u2022\u2022\u2022\u2022 to log in" }));
+  await expect(input(page)).toHaveValue("use \u2022\u2022\u2022\u2022 to log in");
+  await expect(input(page)).toHaveJSProperty("readOnly", true);
+  await expect(page.getByTestId("second-send")).toBeDisabled();
+  await expect(page.getByTestId("second-note")).toContainText("holds a key");
+  // typing and Enter change nothing and ask main for nothing
+  await input(page).click();
+  await page.keyboard.type(" now");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(1_800);
+  await expect(input(page)).toHaveValue("use \u2022\u2022\u2022\u2022 to log in");
+  expect(await queued(page)).toEqual([]);
+  // nothing is unsent, so the return goes at once and alone
+  await page.getByTestId("second-return").click();
+  await expect.poll(async () => (await queued(page)).map((i) => i.action.kind), { timeout: 10_000 }).toEqual(["return"]);
+});
+
 test("passes on the words not yet in main before it asks for the lane back, so a return keeps the draft", async ({ page }) => {
   await open(page);
   await input(page).fill("typed just before returning");
@@ -345,7 +364,7 @@ test("calls nothing of the shell but the window commands, whatever it is asked t
   await page.getByTestId("second-return").click();
   await page.waitForTimeout(800);
   const used = new Set(await page.evaluate(() => (window as any).__shell.commands as string[]));
-  for (const command of used) expect(command === "plugin:event|emit_to" || command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
+  for (const command of used) expect(command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
   for (const owner of ["windows_publish", "windows_drain", "windows_complete", "windows_forget", "windows_open_secondary", "windows_close_secondary", "windows_display"]) expect(used.has(owner), owner).toBe(false);
 });
 

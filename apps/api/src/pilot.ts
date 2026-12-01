@@ -36,6 +36,7 @@ import { readBodyBytes, readJsonBody } from "./body";
 import { beginDispatchAction, finishDispatchAction } from "./broker-actions";
 import { isValidTenant } from "./companies";
 import {
+  fetchLineBotUserId,
   fetchLineDisplayName,
   hasLineSignatureShape,
   LINE_PUSH_OPERATION,
@@ -1415,15 +1416,34 @@ async function listFrom(env: PilotEnv, tenant: string, path: string, field: stri
 /// connection and revokes it, wiping its sealed secrets, so a rotated token
 /// leaves nothing usable behind; a reply still waiting on the old connection
 /// then fails at dispatch rather than sending through it.
+///
+/// The bot's user id may be left out (1 Dec 2026). LINE's Developers Console
+/// shows a channel's id, secret and token, but not the bot's user id, so the
+/// owner hands over those three and the id is asked of LINE with the token
+/// (`GET /v2/bot/info`) before anything is stored. That also catches a token
+/// LINE refuses (400 `line_token_rejected`) at the console, instead of at the
+/// first approved reply; a LINE that cannot be asked answers 503
+/// `line_unavailable`. Either way nothing is stored, and the operator tries
+/// again. An id the operator does give is used as given, as before.
 async function connectLine(env: PilotEnv, shop: PilotShopRecord, body: Record<string, unknown>,
   actor: AuditActor): Promise<Response> {
-  const { channelId, botUserId, channelSecret, channelAccessToken } = body;
-  if (!bounded(channelId, 64) || typeof botUserId !== "string" || !LINE_USER_ID.test(botUserId) ||
+  const { channelId, channelSecret, channelAccessToken } = body;
+  const named = body.botUserId;
+  if (!bounded(channelId, 64) || (named !== undefined && (typeof named !== "string" || !LINE_USER_ID.test(named))) ||
       !bounded(channelSecret, 256) || !bounded(channelAccessToken, 4096)) {
     return json({ error: "invalid_request" }, 400);
   }
   const publicOrigin = originOf(env.PUBLIC_API_ORIGIN);
   if (!publicOrigin) return json({ error: "not_configured", setting: "PUBLIC_API_ORIGIN" }, 503);
+  let botUserId: string;
+  if (typeof named === "string") {
+    botUserId = named;
+  } else {
+    const found = await fetchLineBotUserId(fetch, channelAccessToken);
+    if (found.outcome === "rejected") return json({ error: "line_token_rejected" }, 400);
+    if (found.outcome !== "found") return json({ error: "line_unavailable" }, 503);
+    botUserId = found.botUserId;
+  }
   const tenant = shop.tenant;
   const vault = credStub(env, tenant);
   const stored = await vault.fetch(

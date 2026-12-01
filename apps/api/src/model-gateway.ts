@@ -53,11 +53,12 @@ export type ModelGatewayEnv = Pick<TenantDataEnv, "TENANT"> & {
   /// Anthropic's API key: a Worker secret the owner adds. Without it every call
   /// is refused with 503 `not_configured`, before anything is held or sent.
   ANTHROPIC_API_KEY?: string;
-  /// Satang per US dollar, a whole number; ฿35.00 (3500) when unset.
-  MODEL_SATANG_PER_USD?: string;
+  /// Satang per US dollar, a whole number; ฿35.00 (3500) when unset. A string
+  /// or a bare number, as written in wrangler.jsonc (model-price.ts).
+  MODEL_SATANG_PER_USD?: string | number;
   /// Each shop's monthly cap in satang unless an operator overrides it; ฿200
   /// (20000) when unset.
-  MODEL_DEFAULT_CAP_SATANG?: string;
+  MODEL_DEFAULT_CAP_SATANG?: string | number;
   /// `stand-in` for local runs; Anthropic when unset.
   MODEL_PROVIDER?: string;
 };
