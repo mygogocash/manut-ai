@@ -1,0 +1,72 @@
+{
+  "steps": [
+    "\u001b[?1004h",
+    null,
+    "\u001b[>3u\u001b[>7u\u001b[?1049h\u001b[>5u\u001b[>15u\u001b[?1006h\u001b[?2004h\u001b[?25l\u001b[5 q",
+    null,
+    "\u001b[?1002h\u001b[?200"
+  ],
+  "snapshot": {
+    "version": 1,
+    "decModes": [
+      7,
+      1004,
+      2004
+    ],
+    "insert": false,
+    "mouseMode": 1002,
+    "mouseEncoding": 1006,
+    "alternate": true,
+    "keyboard": {
+      "flags": 15,
+      "mainFlags": 7,
+      "altFlags": 0,
+      "mainStack": [
+        0,
+        3
+      ],
+      "altStack": [
+        0,
+        5
+      ]
+    },
+    "parser": {
+      "state": "csi",
+      "sequence": "?200",
+      "utf8Remaining": 0,
+      "utf8Lead": 0
+    },
+    "reclaimer": {
+      "sawMarker": true,
+      "modes": [
+        [
+          "kitty",
+          {
+            "armed": false,
+            "shellOwned": false,
+            "pending": true
+          }
+        ],
+        [
+          "mouse",
+          {
+            "armed": true,
+            "shellOwned": false,
+            "pending": false
+          }
+        ],
+        [
+          "focus",
+          {
+            "armed": true,
+            "shellOwned": true,
+            "pending": false
+          }
+        ]
+      ]
+    },
+    "cursorStyle": "bar",
+    "cursorBlink": true
+  },
+  "preamble": "\u001b[?1049h\u001b[?1l\u001b[?7h\u001b[?25l\u001b[?45l\u001b[?66l\u001b[?1004h\u001b[?2004h\u001b[?2026l\u001b[?2031l\u001b[4l\u001b[?1002h\u001b[?1006h\u001b[=15;1u\u001b[5 q"
+}

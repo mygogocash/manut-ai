@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 6, ready to build 0, waiting on another item 12, waiting on the owner 13, later 6, parked 4.
+In flight 5, ready to build 0, waiting on another item 9, waiting on the owner 13, later 6, parked 4.
 
-## In flight (6)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -16,10 +16,9 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 108g | `feat/preview-pictures` | The preview from a machine as pictures, in a window with no app commands, with Take control | Opus |
 | 108j | `feat/local-road` | The local network road, desktop to machine only, off, private addresses, never announced (the owner said yes, 30 Nov) | Opus |
-| 153c | `feat/daemon-modes` | Screens and modes: lift and port Paradev's `TerminalModes` and `ControlSequenceScanner` to Rust with their tests (credited in `CREDITS.md`), a snapshot compatible with ... | Sonnet |
-| 153d | `feat/daemon-door` | The process and its door, no sessions: `--terminal-daemon` in `main.rs`, the folder, lock and socket checks, the umask bind, the path rule and fallback, the peer's user ... | Opus |
-| 163f | `feat/second-window` | Build the fixed secondary with the shared item 156 factory; extend exact capability labels and navigation guards. Add minimal loading/disconnected/failed views. Done ... | Opus |
-| 177 | `test/command-fuzzer` | Kit's dial, the command reader, checked by a differential fuzzer: random and grammar-built commands read by `src/code/command/` and by a real shell tokenizer, every ... | Opus |
+| 153e | `feat/daemon-terminals` | Terminals in the daemon: the `kqueue` loop, a backend of `Sessions` for it, `open`, `input`, `resize`, `close`, `attach`, `detach`, `ack`, `foreground` (what `fg.rs` and ... | Opus |
+| 163g | `feat/lane-view` | Move the lane transcript and owner-held composer using the display state machine. Add scoped send/interrupt/draft actions and More/palette Return actions, with ... | Sonnet |
+| 163j | `feat/terminal-display` | Display one session terminal in secondary and move it back on failure/close, preserving its identity and supported screen state. Done when: Transfer/close/crash/ended ... | Sonnet |
 
 ## Ready to build (0)
 
@@ -28,18 +27,15 @@ Everything each depends on is done, and nothing waits on the owner.
 | Item | What | Model |
 | --- | --- | --- |
 
-## Waiting on another item (12)
+## Waiting on another item (9)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 153e | Terminals in the daemon: the `kqueue` loop, a backend of `Sessions` for it, `open`, `input`, `resize`, `close`, `attach`, `detach`, `ack`, `foreground` (what `fg.rs` and ... | 153c, 153d | Opus |
 | 153f | The page: `reset()` adopts kept terminals (`chat_close_all` stays until 153h), the resume snapshot's daemon ids, the session the page does not know, the quit card (Ask ... | 153e | Sonnet |
 | 153g | The hand-over across an update: `prepare_handover` and `takeover`, the successor started by the new app, the manifest, `SCM_RIGHTS` in batches of 64, adoption by pid and ... | 153e | Opus |
 | 153h | Lanes in the daemon: the pipes kind, the retention and block rules, the replay through a fresh adapter that writes nothing, the ask rebuilt once, Resume as the fallback ... | 153g | Opus |
 | 153i | Health and the machine: the trust probe and `health` in `hello-ack`, the degraded card, `machine_status`'s helper field, 108a's consent line, the notify rules once for ... | 153e | Sonnet |
-| 163g | Move the lane transcript and owner-held composer using the display state machine. Add scoped send/interrupt/draft actions and More/palette Return actions, with ... | 163f | Sonnet |
 | 163h | Adapt the lane pane's existing read/write paths to the explicit lane target; keep file edit buffers/conflicts in main and preview Design isolated. Done when ... | 163g | Sonnet |
-| 163j | Display one session terminal in secondary and move it back on failure/close, preserving its identity and supported screen state. Done when: Transfer/close/crash/ended ... | 163f | Sonnet |
 | 163k | Apply the same terminal transport to bottom-panel shells in `terminal/terms.ts` and layout placeholders in `terminal/state.ts`. No new terminal backend. Done when: Panel ... | 163j | Sonnet |
 | 163l | Target native focus/menu/key delivery in the registry, `app_menu.rs`, `menuClose.ts` and the existing notification/deep-link callers. Done when: Focused-target mocks and ... | 163h, 163j, 163k | Sonnet |
 | 163m | Implement main hide/quit, owner-loss/reload and shop/runtime-switch lifecycle handling, preserving tray/outpost shutdown and owner-held buffers. No window restore. Done ... | 163l | Opus |
