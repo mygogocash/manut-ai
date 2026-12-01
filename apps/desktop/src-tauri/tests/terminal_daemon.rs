@@ -1442,6 +1442,20 @@ fn list(stream: &mut UnixStream) -> Vec<term_daemon::records::SessionRecord> {
         }
     }
 }
+/// Waits until no program the daemon holds still runs, so the `shutdown` that follows is not answered `busy` (S9). A closed
+/// terminal runs until its program has ended and the daemon has read the end of its output, which a loaded Mac reaches later
+/// than any fixed pause: once in 30 loaded runs (item 153l) `s9_failed_auth_...` asked 150 ms after `closed`, was answered
+/// `busy`, and its daemon rightly kept running.
+fn until_none_runs(app: &mut UnixStream) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while list(app)
+        .iter()
+        .any(|r| matches!(r.status, term_daemon::records::SessionState::Running {}))
+    {
+        assert!(Instant::now() < until, "a closed program still runs");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 #[test]
 fn s2_real_pty_detach_wait_attach_shows_one_ask_and_accepts_only_attached_app_input() {
@@ -1645,7 +1659,7 @@ fn s9_failed_auth_newer_version_and_shutdown_busy_leave_kept_session_running() {
         &[],
     );
     assert!(matches!(read(&mut app), Message::Closed { .. }));
-    std::thread::sleep(Duration::from_millis(150));
+    until_none_runs(&mut app);
     drop(app);
     shutdown(&mut daemon);
 }
@@ -1744,7 +1758,7 @@ fn credit_reaches_the_daemon_and_thirty_seconds_without_page_ack_detaches_only_t
         &[],
     );
     while !matches!(read(&mut app), Message::Closed { .. }) {}
-    std::thread::sleep(Duration::from_millis(100));
+    until_none_runs(&mut app);
     drop(app);
     shutdown(&mut daemon);
 }
@@ -1773,7 +1787,7 @@ fn s10_a_program_started_with_other_live_terminals_gets_only_its_three_descripto
         &[],
     );
     while !matches!(read(&mut app), Message::Closed { .. }) {}
-    std::thread::sleep(Duration::from_millis(100));
+    until_none_runs(&mut app);
     drop(app);
     shutdown(&mut daemon);
 }
@@ -1812,8 +1826,8 @@ fn s9_replaced_socket_lock_and_log_never_end_kept_work() {
         &[],
     );
     assert!(matches!(read(&mut app), Message::Closed { .. }));
-    std::thread::sleep(Duration::from_millis(100));
-    // Restore only this test's exact originals so the explicit shutdown can pass its normal checks.
+    // Restore only this test's exact originals so the explicit shutdown can pass its normal checks. They go back before the
+    // closed program has ended: an empty daemon whose five-second check finds a replaced lock or socket ends, as it should.
     for name in ["lock", "sock"] {
         fs::remove_file(temp.0.join(format!("daemon.{name}"))).unwrap();
         fs::rename(
@@ -1823,6 +1837,7 @@ fn s9_replaced_socket_lock_and_log_never_end_kept_work() {
         .unwrap();
     }
     fs::rename(temp.0.join("original.log"), temp.0.join("daemon.log")).unwrap();
+    until_none_runs(&mut app);
     drop(app);
     shutdown(&mut daemon);
 }
@@ -1978,7 +1993,7 @@ fn s9_a_degraded_daemon_says_so_and_ends_nothing_because_of_it() {
         &[],
     );
     assert!(matches!(read(&mut again), Message::Closed { .. }));
-    std::thread::sleep(Duration::from_millis(150));
+    until_none_runs(&mut again);
     drop(again);
     shutdown(&mut daemon);
 }
