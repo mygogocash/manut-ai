@@ -41,4 +41,5 @@ export const src: Record<keyof typeof en, string> = {
   "src.project.asAll": "与所有项目相同（{value}）",
   "src.project.on": "开",
   "src.project.off": "关",
+  "src.project.full": "这台 Mac 没能保存这项选择。最多为 100 个项目保存各自的选择，也可能是存储空间已满或被禁用。",
 };

@@ -39,4 +39,5 @@ export const src = {
   "src.project.asAll": "As all projects ({value})",
   "src.project.on": "On",
   "src.project.off": "Off",
+  "src.project.full": "This Mac could not keep that choice. It keeps the own choices of at most 100 projects, and its storage may be full or blocked.",
 };

@@ -41,4 +41,5 @@ export const src: Record<keyof typeof en, string> = {
   "src.project.asAll": "모든 프로젝트와 같게 ({value})",
   "src.project.on": "켜기",
   "src.project.off": "끄기",
+  "src.project.full": "이 Mac에 이 설정을 저장하지 못했습니다. 프로젝트별 설정은 최대 100개까지 저장되며, 저장 공간이 가득 찼거나 사용할 수 없을 수 있습니다.",
 };

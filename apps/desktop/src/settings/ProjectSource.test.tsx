@@ -55,6 +55,19 @@ describe("source control for one project", () => {
     for (const m of ["merge", "squash", "rebase"]) expect(merge).toContain(`<option value="${m}"`);
   });
 
+  it("says nothing of a choice that was kept, and says this Mac could not keep one that was not, in every language", () => {
+    const shown = { projects: ["/w/shop"], project: "/w/shop" };
+    expect(draw(shown)).not.toContain("src-project-full");
+    expect(draw({ ...shown, notKept: false })).not.toContain("src-project-full");
+    const html = draw({ ...shown, notKept: true });
+    expect(html).toContain('role="alert" data-testid="src-project-full"');
+    expect(text(html)).toContain("This Mac could not keep that choice. It keeps the own choices of at most 100 projects, and its storage may be full or blocked.");
+    for (const [lang, word] of [["ja", "保存できませんでした"], ["ko", "저장하지 못했습니다"], ["zh", "没能保存"]] as const) {
+      setLang(lang);
+      expect(text(draw({ ...shown, notKept: true })), lang).toContain(word);
+    }
+  });
+
   it("says the same in the languages shown", () => {
     setLang("ja");
     expect(text(draw())).toContain("プロジェクトごとの設定");

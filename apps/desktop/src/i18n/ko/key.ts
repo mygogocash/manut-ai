@@ -72,4 +72,5 @@ export const key: Record<keyof typeof en, string> = {
   "key.stopHint": "열려 있는 메뉴, 입력란, 대화상자가 Esc를 먼저 씁니다. 초기화하면 Esc로 돌아갑니다.",
   "key.changedTag": "변경됨",
   "key.pressAdd": "추가할 키를 누르세요. Esc를 누르면 취소됩니다.",
+  "key.reserved.pane": "{keys} 키는 터미널 창 키라서 그대로 둡니다.",
 };

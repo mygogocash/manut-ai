@@ -70,4 +70,5 @@ export const key = {
   "key.stopHint": "A menu, field or dialog that is open takes Esc first. Reset brings Esc back.",
   "key.changedTag": "Changed",
   "key.pressAdd": "Press the extra key. Esc cancels.",
+  "key.reserved.pane": "{keys} is a terminal pane key that stays as it is.",
 };

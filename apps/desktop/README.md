@@ -135,7 +135,7 @@ Opening the same place twice adds no visit. Settings remembers its subpage and i
 in the store's memory (`src/state/navigation.ts`), starts afresh on reload, and clears when the shop changes; the existing
 resume snapshot keeps the current place as before, with no history in it.
 
-Both actions, `nav-back` and `nav-forward`, are set in Settings > General > Keyboard (item 99a), after Previous lane and
+Both actions, `nav-back` and `nav-forward`, are set in Settings > Shortcuts (item 99; General > Keyboard before it), after Previous lane and
 Next lane. The key sheet's Go to group shows the person's own keys with Change, as for every other settable action (167d).
 They follow older actions in shortcut matching, so a bracket key already given to another action keeps its meaning.
 

@@ -166,13 +166,22 @@ export function ShortcutsView(p: ShortcutsViewProps) {
   );
 }
 
-/** Why a set was refused, in words. */
-export function refusalWords(r: Exclude<SetResult, { ok: true }>, c: Chord, mac: boolean): string {
-  const keys = chordText(c, mac);
+/** Why a set was refused, in words. `action` is the row it was for, when the key is not one the person pressed: a Reset's default, which
+ *  for a family is written as its first and its last (`⌃1 … ⌃9`). */
+export function refusalWords(r: Exclude<SetResult, { ok: true }>, c: Chord, mac: boolean, action?: KeyAction): string {
+  const keys = action ? chordLabel(action, c, mac) : chordText(c, mac);
   if (r.why === "taken" && r.by) return t("key.taken", { keys, action: t(ACTION_WORDS[r.by]) });
   if (r.why === "count") return t("key.limit", { n: MAX_KEYS });
   if (r.why === "digit") return t("key.needsDigit", { mods: mac ? "⌘, ⌃ or ⌥" : "Ctrl or Alt" });
   return t(`key.reserved.${r.why}` as Key, { keys });
+}
+
+/** Whether a key pressed while a row waits is left to the button that has the focus: an unmodified Enter or Space, which presses a
+ *  button (Use it here instead, Cancel, Change) and could never be a key to set, since a key needs ⌘, Ctrl or ⌥ (or is an F key). Any
+ *  other press, ⌘Enter and Shift+Space among them, is the key the person is setting. */
+export function leavesToButton(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; target: EventTarget | null }): boolean {
+  if ((e.key !== "Enter" && e.key !== " ") || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
+  return !!(e.target as Element | null)?.closest?.("button");
 }
 
 type Pressed = Parameters<typeof chordFromEvent>[0];
@@ -219,7 +228,7 @@ export function ShortcutsPage() {
     setKeysRecording(true);
     // first in line: the keys pressed are the keys being set, and nothing else takes them
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Tab") return;
+      if (e.key === "Tab" || leavesToButton(e)) return;
       e.preventDefault();
       e.stopPropagation();
       const out = recordPress(recording, e, mac);
@@ -257,8 +266,9 @@ export function ShortcutsPage() {
         removeKey(a, c, mac);
       }}
       onReset={(a) => {
-        setNote(null);
-        resetKeys(a);
+        // a default that another action has now is not given back: the row says which, and the person gives it up there first
+        const r = resetKeys(a, mac);
+        setNote(r.ok || !r.chord ? null : { action: a, kind: "refused", text: refusalWords(r, r.chord, mac, a) });
       }}
       onResetAll={() => {
         setNote(null);

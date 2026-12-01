@@ -72,4 +72,5 @@ export const key: Record<keyof typeof en, string> = {
   "key.stopHint": "打开的菜单、输入框或对话框会先使用 Esc。重置可恢复为 Esc。",
   "key.changedTag": "已更改",
   "key.pressAdd": "请按下要添加的按键。按 Esc 取消。",
+  "key.reserved.pane": "{keys} 是终端分屏用的键，保持原样。",
 };

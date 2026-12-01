@@ -275,7 +275,8 @@ describe("Settings with a query typed", () => {
     expect(page).toContain(`<b>${t("key.cardKeys")}</b>`);
     expect(page).toContain("Find in a ");
     expect(page).toContain("New ");
-    expect(page).toContain(t("key.fixed.card").replace("'", "&#x27;"));
+    // the page is html: every apostrophe of the reason is drawn as its character reference
+    expect(page).toContain(t("key.fixed.card").replace(/'/g, "&#x27;"));
     expect(page).not.toContain(`>${t("key.settings")}<`);
     // a group with no row left is left out with its heading
     expect(page).toContain('data-testid="keys-group-chat"');

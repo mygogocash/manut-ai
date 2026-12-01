@@ -161,12 +161,19 @@ test("an action can have more keys, a key another action has can be used here in
   await page.keyboard.press(`${mod}+k`);
   await expect(page.getByTestId("keys-refused")).toHaveText(`${shown("K")} is already used for Command palette: go anywhere, do anything.`);
   await expect(page.getByTestId("palette")).toHaveCount(0);
-  await page.getByTestId("keys-take").click();
+  // the offer is pressed from the keyboard: Enter on the focused button is the button's, not a key to set
+  await page.getByTestId("keys-take").focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByTestId("keys-done")).toHaveText(`${shown("K")} is now for this, and no longer for Command palette: go anywhere, do anything.`);
   await expect(row.getByTestId("keys-now")).toHaveText([shown("B"), shown("K")]);
   await expect(palette.getByTestId("keys-now")).toHaveText("None");
   await expect(palette.getByTestId("keys-change")).toHaveText("Set a key");
   await expect(palette.getByTestId("keys-add")).toHaveCount(0);
+
+  // Reset on the palette's row is refused while Details has its key: the row says which, and the palette is left as it was
+  await palette.getByTestId("keys-reset").click();
+  await expect(page.getByTestId("keys-refused")).toHaveText(`${shown("K")} is already used for Show or hide Details.`);
+  await expect(palette.getByTestId("keys-now")).toHaveText("None");
 
   // the new keys work at once, and the palette's old key opens Details now
   await page.keyboard.press(`${mod}+,`);
@@ -290,4 +297,21 @@ test.describe("shots", () => {
       await page.screenshot({ path: join(SHOTS!, `source-project-${theme}.png`) });
     });
   }
+});
+
+test("a terminal split key cannot be a fixed pane key, and is refused with why (item 99)", async ({ page }) => {
+  const { mac, mod } = await fresh(page);
+  await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
+  const split = page.getByTestId("keys-terminal-split-right");
+  await split.getByTestId("keys-change").click();
+  // Zoom the pane is ⌘⇧↩ (Ctrl+Shift+Enter elsewhere), and stays Zoom's
+  await page.keyboard.press(`${mod}+Shift+Enter`);
+  await expect(page.getByTestId("keys-refused")).toHaveText(`${mac ? "⇧⌘↩" : "Ctrl+Shift+↩"} is a terminal pane key that stays as it is.`);
+  await expect(page.getByTestId("keys-take")).toHaveCount(0);
+  await expect(split.getByTestId("keys-wait")).toBeVisible();
+  // a key no pane key has is set
+  await page.keyboard.press("Alt+F9");
+  await expect(split.getByTestId("keys-now")).toHaveText(mac ? "⌥F9" : "Alt+F9");
+  await page.getByTestId("keys-reset-all").click();
 });

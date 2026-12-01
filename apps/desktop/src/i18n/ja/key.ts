@@ -72,4 +72,5 @@ export const key: Record<keyof typeof en, string> = {
   "key.stopHint": "開いているメニュー、入力欄、ダイアログが先に Esc を使います。「リセット」で Esc に戻せます。",
   "key.changedTag": "変更済み",
   "key.pressAdd": "追加するキーを押してください。Esc でキャンセルします。",
+  "key.reserved.pane": "{keys} はターミナルのペイン用のキーで、このままです。",
 };

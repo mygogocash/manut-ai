@@ -8,7 +8,7 @@ import { setLang } from "../i18n";
 import { currentKeys, defaultKeys, forgetKeys, KEY_ACTIONS, KEYS_KEY, setKeys, type Chord, type KeyAction } from "../app/keys";
 import { fixedKeys, sheetGroups } from "../app/keyList";
 import { EVERYDAY_PAGES } from "./pages";
-import { recordPress, refusalWords, ShortcutsView, type Note, type Recording, type ShortcutsViewProps } from "./ShortcutsPage";
+import { leavesToButton, recordPress, refusalWords, ShortcutsView, type Note, type Recording, type ShortcutsViewProps } from "./ShortcutsPage";
 
 const storage = new Map<string, string>();
 beforeEach(() => {
@@ -236,5 +236,46 @@ describe("a key pressed while a row waits", () => {
     expect(refusalWords({ ok: false, why: "taken", by: "search" }, c("KeyK", { ctrl: true }), false)).toBe("Ctrl+K is already used for Command palette: go anywhere, do anything.");
     expect(refusalWords({ ok: false, why: "count" }, c("KeyK"), true)).toBe("An action can have 4 keys at most. Remove one first.");
     expect(refusalWords({ ok: false, why: "digit" }, c("KeyK"), false)).toBe("Hold Ctrl or Alt and press a number from 1 to 9.");
+  });
+});
+
+describe("review findings on PR 129 (item 99)", () => {
+  const change = (action: KeyAction): Recording => ({ action, add: false });
+  const button = { closest: (sel: string) => (sel === "button" ? {} : null) } as unknown as EventTarget;
+  const field = { closest: () => null } as unknown as EventTarget;
+  const key = (k: string, m: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}, target: EventTarget | null = button) => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target, ...m });
+
+  it("leaves an unmodified Enter or Space to the button that has the focus, so Use it here instead can be pressed from the keyboard", () => {
+    expect(leavesToButton(key("Enter"))).toBe(true);
+    expect(leavesToButton(key(" "))).toBe(true);
+    // not on the page itself, where no button waits for it
+    expect(leavesToButton(key("Enter", {}, field))).toBe(false);
+    expect(leavesToButton(key("Enter", {}, null))).toBe(false);
+  });
+
+  it("still takes a modified Enter or Space, and every other key, as the key being set", () => {
+    for (const m of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }]) {
+      expect(leavesToButton(key("Enter", m)), JSON.stringify(m)).toBe(false);
+      expect(leavesToButton(key(" ", m)), JSON.stringify(m)).toBe(false);
+    }
+    expect(leavesToButton(key("k"))).toBe(false);
+    expect(leavesToButton(key("Escape"))).toBe(false);
+    // and ⌘Enter is a key that can be set: it reaches `recordPress`
+    expect(recordPress(change("details"), press("Enter", "Enter", { metaKey: true }), true)).toEqual({ to: "done" });
+    expect(currentKeys(true).details).toEqual([c("Enter", { meta: true })]);
+  });
+
+  it("refuses a split key that is a fixed pane key, saying so, and offers no key to take", () => {
+    const out = recordPress(change("terminal-split-right"), press("Enter", "Enter", { metaKey: true, shiftKey: true }), true);
+    expect(out).toEqual({ to: "refused", note: { action: "terminal-split-right", kind: "refused", text: "⇧⌘↩ is a terminal pane key that stays as it is." } });
+    expect(currentKeys(true)["terminal-split-right"]).toEqual(defaultKeys(true)["terminal-split-right"]);
+    // the same key is the key of other actions to take
+    expect(recordPress(change("details"), press("Enter", "Enter", { metaKey: true, shiftKey: true }), true)).toEqual({ to: "done" });
+    expect(refusalWords({ ok: false, why: "pane" }, c("Equal", { ctrl: true, alt: true }), false)).toBe("Ctrl+Alt+= is a terminal pane key that stays as it is.");
+  });
+
+  it("words a Reset that was refused with the key as the row writes it: a family's as its first and its last", () => {
+    expect(refusalWords({ ok: false, why: "taken", by: "details", chord: c("KeyK", { meta: true }) }, c("KeyK", { meta: true }), true, "search")).toBe("⌘K is already used for Show or hide Details.");
+    expect(refusalWords({ ok: false, why: "taken", by: "search" }, c("Digit1", { ctrl: true }), true, "script")).toBe("⌃1 … ⌃9 is already used for Command palette: go anywhere, do anything.");
   });
 });

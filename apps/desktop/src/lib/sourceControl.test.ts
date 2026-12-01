@@ -37,6 +37,15 @@ describe("what a project keeps", () => {
     for (const damaged of [null, "", "not json", "[]", "7", '"x"']) expect(parseProjectSource(damaged), String(damaged)).toEqual({});
   });
 
+  it("keeps a project on a Windows network share, which pathKey writes as \\\\server\\share, and not a path that is not absolute", () => {
+    const raw = JSON.stringify({ "\\\\server\\share\\repo": { autoPull: true }, "C:\\code\\shop": { dropCredits: true }, "\\single": { autoPull: true }, "server/share": { autoPull: true } });
+    expect(parseProjectSource(raw)).toEqual({ "\\\\server\\share\\repo": { autoPull: true }, "C:\\code\\shop": { dropCredits: true } });
+    // and a choice set for it through the page's own path is kept and read back
+    expect(setProjectSource("\\\\server\\share\\repo\\", { mergeMethod: "rebase" })).toBe(true);
+    expect(projectSource("\\\\server\\share\\repo")).toEqual({ mergeMethod: "rebase" });
+    expect(projectsWithOwnSource()).toEqual(["\\\\server\\share\\repo"]);
+  });
+
   it("keeps at most a hundred projects", () => {
     const many = Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`/w/p${i}`, { autoPull: true }]));
     expect(Object.keys(parseProjectSource(JSON.stringify(many)))).toHaveLength(100);
@@ -95,6 +104,23 @@ describe("a project's choices", () => {
     setProjectSource("/w/shop", { mergeMethod: "last" });
     expect(startMethod(sourceSettings("/w/shop"))).toBe("rebase");
     expect(startMethod(sourceSettings("/w/other"))).toBe("merge");
+  });
+
+  it("say whether this Mac kept them: true when set or cleared, false past a hundred projects or with storage that cannot be written", () => {
+    expect(setProjectSource("/w/shop", { autoPull: true, mergeMethod: "squash" })).toBe(true);
+    expect(setProjectSource("/w/shop", { autoPull: null, mergeMethod: null })).toBe(true);
+    // a hundred projects with choices of their own fill the place; a hundred and first is not kept, and is said not to be
+    for (let i = 0; i < 100; i++) expect(setProjectSource(`/w/p${i}`, { autoPull: true })).toBe(true);
+    expect(setProjectSource("/w/one-too-many", { autoPull: true })).toBe(false);
+    expect(projectSource("/w/one-too-many")).toEqual({});
+    expect(projectsWithOwnSource()).toHaveLength(100);
+    // one that already has choices can still change them, and give them up to make room
+    expect(setProjectSource("/w/p3", { dropCredits: true })).toBe(true);
+    expect(setProjectSource("/w/p3", { autoPull: null, dropCredits: null })).toBe(true);
+    expect(setProjectSource("/w/one-too-many", { autoPull: true })).toBe(true);
+    // storage that is blocked keeps nothing
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => { throw new Error("blocked"); }, removeItem: () => {} };
+    expect(setProjectSource("/w/elsewhere", { autoPull: true })).toBe(false);
   });
 
   it("are ignored when what is kept was written by hand into something else", () => {

@@ -30,6 +30,8 @@ export interface ProjectSourceViewProps {
   onFlag: (field: Flag, value: boolean | null) => void;
   /** `null` puts the method back to every project's choice */
   onMethod: (method: MergeMethod | "last" | null) => void;
+  /** the last choice was not kept by this Mac (lib/sourceControl.ts `setProjectSource`), which the page says */
+  readonly notKept?: boolean;
 }
 
 const onOff = (v: boolean) => t(v ? "src.project.on" : "src.project.off");
@@ -81,6 +83,11 @@ export function ProjectSourceView(p: ProjectSourceViewProps) {
         )}
         {p.project && <FlagRow field="dropCredits" title="src.credits.title" p={p} />}
       </div>
+      {p.notKept && (
+        <div className="st-note" role="alert" data-testid="src-project-full">
+          {t("src.project.full")}
+        </div>
+      )}
     </>
   );
 }
@@ -112,15 +119,22 @@ export function ProjectSource() {
   const [picked, setPicked] = useState<string | null>(null);
   const project = picked && projects.includes(picked) ? picked : (projects[0] ?? null);
   const own = useProjectSource(project ?? "");
+  // a choice this Mac could not keep is said until the next one that it kept, or another project is picked
+  const [notKept, setNotKept] = useState(false);
+  const set = (patch: Parameters<typeof setProjectSource>[1]) => project && setNotKept(!setProjectSource(project, patch));
   return (
     <ProjectSourceView
       projects={projects}
       project={project}
       own={project ? own : {}}
       all={all}
-      onProject={setPicked}
-      onFlag={(field, value) => project && setProjectSource(project, { [field]: value })}
-      onMethod={(mergeMethod) => project && setProjectSource(project, { mergeMethod })}
+      notKept={notKept}
+      onProject={(p) => {
+        setNotKept(false);
+        setPicked(p);
+      }}
+      onFlag={(field, value) => set({ [field]: value })}
+      onMethod={(mergeMethod) => set({ mergeMethod })}
     />
   );
 }

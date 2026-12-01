@@ -87,7 +87,8 @@ export function parseProjectSource(text: string | null): Record<string, ProjectS
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   const out: Record<string, ProjectSource> = {};
   for (const [project, o] of Object.entries(v as Record<string, unknown>).slice(0, MAX_PROJECTS)) {
-    if (!/^([/]|[A-Za-z]:[\\/])/.test(project) || !o || typeof o !== "object") continue;
+    // an absolute folder: POSIX, a drive letter, or a Windows network share (`pathKey` writes one as \\server\share)
+    if (!/^([/]|[A-Za-z]:[\\/]|\\\\)/.test(project) || !o || typeof o !== "object") continue;
     const r = o as Record<string, unknown>;
     const method = r.mergeMethod === "last" ? "last" : MERGE_METHODS.find((m) => m === r.mergeMethod);
     const own: ProjectSource = {
@@ -141,8 +142,10 @@ export function setSourceSettings(patch: Partial<SourceSettings>): void {
   listeners.emit();
 }
 
-/** Sets project `project`'s own choices: a value sets it, `null` puts it back to every project's choice. */
-export function setProjectSource(project: string, patch: { [K in keyof ProjectSource]?: ProjectSource[K] | null }): void {
+/** Sets project `project`'s own choices: a value sets it, `null` puts it back to every project's choice. True when the project has the
+ *  choices afterwards; false when this Mac did not keep them (more than `MAX_PROJECTS` projects with choices of their own, or storage
+ *  that is full or blocked), so the page can say so and not show a switch that springs back without a word. */
+export function setProjectSource(project: string, patch: { [K in keyof ProjectSource]?: ProjectSource[K] | null }): boolean {
   const all = { ...allProjectSource() };
   const key = pathKey(project);
   const own: Record<string, unknown> = { ...all[key] };
@@ -154,6 +157,8 @@ export function setProjectSource(project: string, patch: { [K in keyof ProjectSo
   else delete all[key];
   write(PROJECTS_KEY, JSON.stringify(parseProjectSource(JSON.stringify(all))));
   listeners.emit();
+  const kept = projectSource(project) as Record<string, unknown>;
+  return Object.entries(patch).every(([k, v]) => (v === null || v === undefined ? kept[k] === undefined : kept[k] === v));
 }
 
 /** The settings now, drawn again when they change: every project's, or project `project`'s. */

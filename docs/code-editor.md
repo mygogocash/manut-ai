@@ -1195,7 +1195,7 @@ exact titles, prefixes, words, substrings, then keywords, with provider order br
 searchable and the five-chat cap applies after ranking. The final Search History row remains a search-more action.
 
 **Option+Command+L** opens the switcher on macOS. Off macOS, `lane-switcher` has **no default key** (an empty list).
-Settings > General > Keyboard can assign it a key, and the key sheet lists it under Go to; both plainly show **None**
+Settings > Shortcuts can assign it a key, and the key sheet lists it under Go to; both plainly show **None**
 when it has no key. Saved choices still take precedence. The first release is Mac only (the owner, 25 Nov); a safe
 Windows and Linux chord waits for their pass. Win+L locks Windows, Ctrl+Alt can conflict with AltGr and desktop locks,
 and a required Shift interferes with Shift-for-back. The chord parser still does not accept Tab.
@@ -1373,7 +1373,7 @@ thing it starts is the lane's preview, when the person presses Start.
   (and the wider side-by-side Diff below). Left and Right resize it by 16px, Shift by 64px. The vertical edge hides in the
   narrow layout. The lane header's pane button and Command+L show or hide it. Command+Option+D/P/T show Diff, Preview and
   Tests and reveal the pane if hidden; Control replaces Command elsewhere. These four keys and the terminal panel's two
-  split keys are settable in Settings > General > Keyboard and shown in each action's tooltip. They start no preview or
+  split keys are settable in Settings > Shortcuts and shown in each action's tooltip. They start no preview or
   agent. Pane keys leave fields, terminals and the code pane their own meaning. The chip is kept separately for every lane;
   width and visibility are shared on this Mac (`code/paneState.ts`). See [Keyboard shortcuts](keys.md).
 - **Diff.** What really changed in the lane's own folder, read from git (item 71; `code/laneFolder.ts`, `code/useLaneFolder.ts`,
@@ -1412,7 +1412,7 @@ thing it starts is the lane's preview, when the person presses Start.
   including the checks, and says when cut. A session started in a subfolder reads that subfolder. The page draws 200 paths
   at a time with Show more; Quick open searches the full bounded list. Refresh reads again, as does a lane change event
   while the Files chip is shown. The file reader is above the list and is focused and scrolled into view after a successful pick.
-  - **Quick open.** Command+P (Ctrl+P elsewhere), settable as `quick-open` in Settings > General > Keyboard and shown on the
+  - **Quick open.** Command+P (Ctrl+P elsewhere), settable as `quick-open` in Settings > Shortcuts and shown on the
     key sheet, opens a file list inside the existing palette. It is offered only for the open lane, including while its pane
     is hidden; Return opens the selected file and reveals Files, Esc returns focus. With no query the last successful opens
     lead, kept as at most 100 relative names per lane on this computer (`manut.lane.files.recent`); contents never go into

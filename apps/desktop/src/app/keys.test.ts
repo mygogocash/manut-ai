@@ -415,3 +415,89 @@ describe("a key another action has can be used here instead (item 99)", () => {
     expect(currentKeys(true).details).toEqual([c("KeyK", { meta: true })]);
   });
 });
+
+describe("a split key is never a fixed pane key (item 99, CodeRabbit's finding on PR 129)", () => {
+  // each fixed pane key of terminal/layout.ts `paneKey`, as a chord, for a Mac and for the others
+  const FIXED: Record<"mac" | "other", Chord[]> = {
+    mac: [c("Enter", { meta: true, shift: true }), c("Equal", { meta: true, ctrl: true }), c("ArrowLeft", { meta: true, alt: true }), c("ArrowUp", { meta: true, alt: true, shift: true }), c("BracketRight", { meta: true }), c("BracketLeft", { meta: true })],
+    other: [c("Enter", { ctrl: true, shift: true }), c("Equal", { ctrl: true, alt: true }), c("ArrowDown", { ctrl: true, alt: true }), c("ArrowRight", { ctrl: true, alt: true, shift: true })],
+  };
+
+  it("refuses each of them for either split, setting, adding or taking, with its own reason", () => {
+    for (const mac of [true, false]) for (const action of ["terminal-split-right", "terminal-split-down"] as const) for (const chord of FIXED[mac ? "mac" : "other"]) {
+      resetKeys();
+      expect(setKeys(action, [chord], mac), `${action} ${chordText(chord, mac)}`).toEqual({ ok: false, why: "pane" });
+      expect(addKey(action, chord, mac)).toEqual({ ok: false, why: "pane" });
+      expect(currentKeys(mac)[action]).toEqual(defaultKeys(mac)[action]);
+    }
+  });
+
+  it("refuses them when taken from another action too, which keeps the key it has", () => {
+    // ⌘] is Go forward's, and a terminal's own step key: a split may not take it from Go forward
+    expect(takeKey("terminal-split-right", c("BracketRight", { meta: true }), true)).toEqual({ ok: false, why: "pane" });
+    expect(currentKeys(true)["nav-forward"]).toEqual([c("BracketRight", { meta: true })]);
+    expect(currentKeys(true)["terminal-split-right"]).toEqual(defaultKeys(true)["terminal-split-right"]);
+  });
+
+  it("leaves the splits their own chords, each other's, and every other key, and the other actions every chord", () => {
+    expect(setKeys("terminal-split-right", [c("KeyD", { meta: true, shift: true })], true)).toEqual({ ok: false, why: "taken", by: "terminal-split-down" });
+    expect(setKeys("terminal-split-right", [c("KeyD", { meta: true })], true)).toEqual({ ok: true });
+    expect(setKeys("terminal-split-down", [c("F9", { meta: true })], true)).toEqual({ ok: true });
+    expect(setKeys("terminal-split-right", [c("KeyU", { meta: true, alt: true })], true)).toEqual({ ok: true });
+    // a key that only a terminal's text keys use is not a pane key: not refused here
+    expect(addKey("terminal-split-right", c("Minus", { meta: true }), true)).toEqual({ ok: true });
+    // the other actions are not terminal pane actions: zoom's chord is theirs to take
+    expect(setKeys("details", [c("Enter", { meta: true, shift: true })], true)).toEqual({ ok: true });
+    expect(setKeys("pane", [c("ArrowLeft", { meta: true, alt: true })], true)).toEqual({ ok: true });
+  });
+
+  it("leaves out a split key kept from before this was refused, so the split keeps its default", () => {
+    expect(parseKeys(JSON.stringify({ "terminal-split-right": ["Meta+Shift+Enter"], "terminal-split-down": ["Meta+Alt+KeyU"], details: ["Meta+Shift+Enter"] }), true)).toEqual({ "terminal-split-down": [c("KeyU", { meta: true, alt: true })], details: [c("Enter", { meta: true, shift: true })] });
+    storage.set(KEYS_KEY, JSON.stringify({ "terminal-split-right": ["Meta+Shift+Enter"] }));
+    forgetKeys();
+    expect(currentKeys(true)["terminal-split-right"]).toEqual(defaultKeys(true)["terminal-split-right"]);
+  });
+});
+
+describe("Reset on one action does not give back a key another action has (item 99, CodeRabbit's finding on PR 129)", () => {
+  it("is refused, naming the action and the key, and leaves the action as it was; the other action can then give the key up", () => {
+    expect(setKeys("search", [c("KeyB", { meta: true })], true)).toEqual({ ok: true });
+    expect(setKeys("details", [c("KeyK", { meta: true })], true)).toEqual({ ok: true });
+    const before = JSON.parse(storage.get(KEYS_KEY)!);
+    expect(resetKeys("search", true)).toEqual({ ok: false, why: "taken", by: "details", chord: c("KeyK", { meta: true }) });
+    expect(currentKeys(true).search).toEqual([c("KeyB", { meta: true })]);
+    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual(before);
+    expect(shortcutFor(press("k", "KeyK", { metaKey: true }), true)).toEqual({ kind: "details" });
+    // Details gives the key up, and then Search can have its own again
+    expect(resetKeys("details", true)).toEqual({ ok: true });
+    expect(resetKeys("search", true)).toEqual({ ok: true });
+    expect(currentKeys(true)).toEqual(defaultKeys(true));
+  });
+
+  it("looks at every default of the action, and at the scripts' nine as a whole", () => {
+    // New chat begins as ⌘N and ⌘T: ⌘T given to another action blocks Reset
+    removeKey("new-session", c("KeyT", { meta: true }), true);
+    expect(setKeys("details", [c("KeyT", { meta: true })], true)).toEqual({ ok: true });
+    expect(resetKeys("new-session", true)).toMatchObject({ ok: false, why: "taken", by: "details" });
+    resetKeys();
+    // the scripts' ⌃1 to ⌃9 are free once the scripts move to ⌥, and Search may take ⌃3; Reset on the scripts is then refused
+    expect(setKeys("script", [c("Digit1", { alt: true })], true)).toEqual({ ok: true });
+    expect(setKeys("search", [c("Digit3", { ctrl: true })], true)).toEqual({ ok: true });
+    expect(resetKeys("script", true)).toEqual({ ok: false, why: "taken", by: "search", chord: c("Digit1", { ctrl: true }) });
+    expect(currentKeys(true).script).toEqual([c("Digit1", { alt: true })]);
+  });
+
+  it("goes through when nothing else has the defaults, and for every action at once", () => {
+    setKeys("search", [c("KeyO", { meta: true })], true);
+    expect(resetKeys("search", true)).toEqual({ ok: true });
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    setKeys("search", [c("KeyB", { meta: true })], true);
+    setKeys("details", [c("KeyK", { meta: true })], true);
+    // every default back at once cannot conflict
+    expect(resetKeys(undefined, true)).toEqual({ ok: true });
+    expect(currentKeys(true)).toEqual(defaultKeys(true));
+    // the team's and the scripts' nine may share their keys off a Mac, so neither blocks the other's Reset
+    setKeys("member", [c("Digit1", { alt: true })], false);
+    expect(resetKeys("member", false)).toEqual({ ok: true });
+  });
+});

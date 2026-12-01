@@ -17,6 +17,7 @@
 //
 // Pure but for the small store at the end, so a test reads every rule without a DOM.
 import { changes } from "../lib/changes";
+import { paneKey } from "../terminal/layout";
 
 export type KeyAction = "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "lane-switcher" | "nav-back" | "nav-forward" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "terminal-split-right" | "terminal-split-down" | "member" | "script" | "stop";
 
@@ -283,7 +284,7 @@ export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyA
       const c = parseChord(s);
       return c && isFamily(a) ? familyChord(c) : c;
     });
-    if (chords.some((c) => !c || reservedFor(c, mac))) continue;
+    if (chords.some((c) => !c || reservedFor(c, mac) || (PANE_ACTIONS.includes(a) && fixedPaneKey(c, mac)))) continue;
     out[a] = chords as Chord[];
   }
   return out;
@@ -326,15 +327,44 @@ export function currentKeys(mac: boolean = isMacHere()): Keys {
 }
 
 /** What setting keys came to: done, or refused with why. `digit` is a family's chord with no digit key from 1 to 9, `count` is more
- *  than `MAX_KEYS`, and `taken` names the action that has the chord (`by`). */
-export type SetResult = { ok: true } | { ok: false; why: "system" | "editing" | "taken" | "digit" | "count"; by?: KeyAction };
+ *  than `MAX_KEYS`, `pane` is a fixed terminal pane key, and `taken` names the action that has the chord (`by`). `chord` is the key a
+ *  refusal is about when the caller did not pass one (a Reset that would give an action back a key another action has). */
+export type SetResult = { ok: true } | { ok: false; why: "system" | "editing" | "taken" | "digit" | "count" | "pane"; by?: KeyAction; chord?: Chord };
 
-/** Why chord `c` cannot be given to `action`, or null: the checks Settings makes for every key. A family's chord is made the one
- *  chord it keeps (`familyChord`) before it is looked at, so its nine digits are what is checked. */
-function problem(keys: Keys, action: KeyAction, c: Chord, mac: boolean): Exclude<SetResult, { ok: true }> | null {
+/** The actions that act inside a terminal's panes, beside the pane keys that stay fixed (terminal/layout.ts `paneKey`): the two splits.
+ *  One of them is handled before the fixed keys (terminal/panelKeys.ts), so a chord it took from a fixed pane key would hide that key
+ *  while the Shortcuts page still listed it. */
+const PANE_ACTIONS: readonly KeyAction[] = ["terminal-split-right", "terminal-split-down"];
+
+/** A press that is chord `c`, as an engine would report it: the key's character or name, and where it stands. */
+function pressOf(c: Chord): Press {
+  const letter = /^Key([A-Z])$/.exec(c.code)?.[1];
+  const key = letter ? letter.toLowerCase() : (/^Digit([0-9])$/.exec(c.code)?.[1] ?? CHARS[c.code]?.[0] ?? c.code);
+  return { key, code: c.code, metaKey: c.meta, ctrlKey: c.ctrl, altKey: c.alt, shiftKey: c.shift };
+}
+
+/** Whether chord `c` is one of the terminal's fixed pane keys (close, move between, step, move, zoom, even out), which the person
+ *  cannot give a split. The splits' own chords are not fixed: they are what the person sets. */
+function fixedPaneKey(c: Chord, mac: boolean): boolean {
+  const k = paneKey(pressOf(c), mac);
+  return !!k && k.kind !== "split";
+}
+
+/** Why chord `c` can never be given to `action`, whoever has it: a family's chord with no digit, a key macOS or text editing keep, or
+ *  a fixed pane key for a split. A family's chord is made the one chord it keeps (`familyChord`) before it is looked at, so its nine
+ *  digits are what is checked. */
+function invalid(action: KeyAction, c: Chord, mac: boolean): Exclude<SetResult, { ok: true }> | null {
   if (isFamily(action) && !familyChord(c)) return { ok: false, why: "digit" };
   const reserved = held(action, [c]).map((k) => reservedFor(k, mac)).find(Boolean);
   if (reserved) return { ok: false, why: reserved };
+  if (PANE_ACTIONS.includes(action) && fixedPaneKey(c, mac)) return { ok: false, why: "pane" };
+  return null;
+}
+
+/** Why chord `c` cannot be given to `action` now, or null: the checks Settings makes for every key. */
+function problem(keys: Keys, action: KeyAction, c: Chord, mac: boolean): Exclude<SetResult, { ok: true }> | null {
+  const bad = invalid(action, c, mac);
+  if (bad) return bad;
   const by = takenBy(keys, action, c);
   return by ? { ok: false, why: "taken", by } : null;
 }
@@ -387,8 +417,8 @@ export function takeKey(action: KeyAction, chord: Chord, mac: boolean = isMacHer
   const c = kept(action, chord);
   const by = isFamily(action) ? null : takenBy(keys, action, c);
   if (!by || isFamily(by)) return { ok: false, why: "taken", ...(by ? { by } : {}) };
-  const reserved = reservedFor(c, mac);
-  if (reserved) return { ok: false, why: reserved };
+  const bad = invalid(action, c, mac);
+  if (bad) return bad;
   const have = replace ? [] : keys[action];
   const next = have.some((k) => sameChord(k, c)) ? have : [...have, c];
   if (next.length > MAX_KEYS) return { ok: false, why: "count" };
@@ -402,12 +432,23 @@ export const sameKeys = (a: readonly Chord[], b: readonly Chord[]): boolean => a
 /** The actions whose keys are not their defaults'. */
 export const changedKeys = (keys: Keys, defaults: Keys): KeyAction[] => KEY_ACTIONS.filter((a) => !sameKeys(keys[a], defaults[a]));
 
-/** An action back to its default keys, or every action when none is named. */
-export function resetKeys(action?: KeyAction): void {
-  if (!action) return saveOwn({});
+/** An action back to its default keys, or every action when none is named. One action is refused, and left as it is, when one of its
+ *  defaults is another action's now (a key it gave up and someone took): `by` names that action and `chord` the key, and the person
+ *  gives it up there first, as for any key. Resetting every action puts every default back at once, so it cannot conflict. */
+export function resetKeys(action?: KeyAction, mac: boolean = isMacHere()): SetResult {
+  if (!action) {
+    saveOwn({});
+    return { ok: true };
+  }
+  const keys = currentKeys(mac);
+  for (const c of defaultKeys(mac)[action]) {
+    const by = takenBy(keys, action, c);
+    if (by) return { ok: false, why: "taken", by, chord: c };
+  }
   const next = { ...readOwn() };
   delete next[action];
   saveOwn(next);
+  return { ok: true };
 }
 
 export const onKeysChange = (fn: () => void) => listeners.subscribe(fn);
