@@ -643,6 +643,14 @@ allowance plus one frame; one busy session cannot allocate an unbounded backlog.
 terminal runs. SIGTERM explicitly hangs up owned sessions, gives two seconds of grace and checks identity again before
 killing. A refused lock/socket replacement or log write never terminates kept work.
 
+An open records its program's pid and start time as soon as the program is started, and a program that ends first is
+still opened (153m). Once its wait status has come it is reaped, and the time before the spawn stands for its start.
+Before then, macOS no longer describes it to the plain `proc_pidinfo` look that `running.rs` uses, and a program that
+printed to its terminal stays so until the daemon reads that output, or for up to 600 ms (the kernel holds a terminal's
+last close 60 ticks for its output to drain). The open reads its own start time with the look that also finds zombies,
+and it is reaped later as any other. A close still checks with the plain look, so a program that is ending is never
+signalled.
+
 A close names only a record the daemon started. The original child stays unreaped through the pid/start-time check,
 the saved identity must equal the terminal's own, and `getpgid` must name that same group before a negative-pid signal.
 No terminal/name sweep or fallback positive-pid kill exists. The kqueue, masters, sockets, private files and prepared
