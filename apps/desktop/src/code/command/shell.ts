@@ -34,6 +34,8 @@ export function lex(line: string): Lexed {
   let cur: Simple = { words: [], redirects: [], writes: [], piped: false, sep: "start", after: "end" };
   let word = "";
   let inWord = false;
+  /** A quoted or escaped digit is a word, never the file descriptor before a redirect. */
+  let quoted = false;
   let quote: "'" | '"' | null = null;
   let redirect = false;
   /** The redirect being read writes (`>`, `>>`, `&>`), rather than reads (`<`). */
@@ -58,6 +60,7 @@ export function lex(line: string): Lexed {
     } else cur.words.push(word);
     word = "";
     inWord = false;
+    quoted = false;
     braceOpen = false;
     braceList = false;
   };
@@ -84,6 +87,8 @@ export function lex(line: string): Lexed {
     }
     if (quote === '"') {
       if (c === '"') quote = null;
+      // the shell takes a backslash and a line break out between double quotes too: `"..\`, a break, `/x"` is `../x`
+      else if (c === "\\" && next === "\n") i++;
       else if (c === "\\" && next !== undefined && '"\\$`'.includes(next)) word += line[++i];
       else if (c === "$" || c === "`") {
         opaque = true;
@@ -96,12 +101,14 @@ export function lex(line: string): Lexed {
       else if (next !== undefined) {
         word += line[++i];
         inWord = true;
+        quoted = true;
       }
       continue;
     }
     if (c === "'" || c === '"') {
       quote = c;
       inWord = true;
+      quoted = true;
       continue;
     }
     if (c === "#" && !inWord) {
@@ -151,7 +158,10 @@ export function lex(line: string): Lexed {
     }
     if (c === "<" || c === ">") {
       // a file descriptor written right before it (`2>`) belongs to the redirect, not to the words
-      if (inWord && /^[0-9]+$/.test(word)) {
+      if (inWord && !quoted && /^[0-9]+$/.test(word)) {
+        // zsh reads only one digit so and hands `22` on as a word (in `22>ls`, a program to run), where bash opens stream
+        // 22. The two differ, so the command is not read in advance.
+        if (word.length > 1) opaque = true;
         word = "";
         inWord = false;
       } else endWord();

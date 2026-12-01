@@ -1,8 +1,8 @@
 # Terminals and lanes that live through a quit and an update (item 153)
 
 The design for plan item 153 (`docs/plan.md`; `docs/paradev-parity.md`, "Terminals"), drafted on 29 Nov 2026 for the lead
-to decide. The protocol and pure state (153b) are built; the process and app integration remain planned. The phases at
-the end are written as plan rows, 153a to 153j. The calls
+to decide. The protocol and pure state (153b), and the headless process and its door (153d), are built; sessions and app
+integration remain planned. The phases at the end are written as plan rows, 153a to 153j. The calls
 drafted here are in `docs/decisions/153-terminal-daemon.md`; the questions only the owner can answer are at the end, each
 with a recommendation. Every claim about macOS or Tauri that could not be checked is marked **to verify**, and "What was
 checked, and what was not" lists both kinds.
@@ -254,8 +254,8 @@ keep has no daemon.
 
 How: the app reads its key (below), checks the folder, and tries to connect. A daemon that answers and proves itself is
 adopted (or handed over, below). If nothing answers and nobody holds the lock, the app starts `current_exe
---terminal-daemon --dir <folder>` in a new session (`setsid` in `pre_exec`, so the app's end does not hang it up), with
-its environment cleared to what it needs, its standard input a pipe carrying the key, its output to the log, and waits up
+--terminal-daemon --dir <folder>` in a new session (`posix_spawn` with `POSIX_SPAWN_SETSID`, avoiding a fork during AppKit startup),
+with its environment cleared to what it needs, its standard input a pipe carrying the key, its output to the log, and waits up
 to 5 s for the socket. The daemon raises its soft file limit (a GUI app starts at 256, Paradev records; **to verify** what
 a process started this way can reach), takes `daemon.lock` with `flock` without waiting and, if it cannot, exits and
 touches nothing (a second daemon never replaces a live one), writes its pid, start time and version into the lock file,
@@ -480,6 +480,72 @@ recorded in `decisions/153b-daemon-protocol.md`. On 30 Nov 2026, all 23 module t
 were killed and their edits restored. Clippy reports no module warnings; the whole Rust and Clippy gates still fail
 outside this module, as recorded there.
 
+### What 153d built
+
+`main.rs` recognises `--terminal-daemon` before home adoption, AppKit or Tauri starts. Unsupported platforms and the
+App Store edition refuse that flag without falling through to the app. The macOS implementation is in
+`src-tauri/src/term_daemon/{door,os,settings}.rs`. No app code calls its native `spawn` function yet, and there are no
+sessions, program launches, adapters, approval decisions or handovers. The native spawn primitive uses the same `manut`
+binary, `posix_spawn`, `POSIX_SPAWN_SETSID` and `POSIX_SPAWN_CLOEXEC_DEFAULT`, an environment containing only the checked
+`TMPDIR`, and an anonymous standard-input pipe carrying exactly 32 key bytes. Standard output and error go to `/dev/null`. It does not read the
+keychain; the later app integration must obtain the key, honour the switch and wait for readiness.
+
+The directory walk uses `openat` with `O_NOFOLLOW` on every component. It creates missing directories as 0700 and
+refuses an existing final directory with another owner, permissions or a symlink; it never repairs one. Lock and log
+files are opened relative to that directory descriptor with no-follow and close-on-exec flags, and must be regular,
+0600, owned by the effective user and have one link. The daemon takes `flock(LOCK_EX | LOCK_NB)` before touching the
+socket, log or lock contents. An existing socket must be this user's 0600 socket: a successful bounded connection
+probe leaves it untouched, and only `ECONNREFUSED` permits replacing the same inode. A held lock means the second daemon
+exits without replacing or signalling anything. A native client waits up to five seconds for a missing/refusing socket
+under a valid held lock; malformed or incomplete lock metadata is refused, so the future startup caller must retry
+readiness without treating refusal as permission to replace it.
+
+Binding happens in the descriptor-anchored directory under `umask(0177)`, so the socket is 0600 at birth. Paths whose
+socket name exceeds 103 bytes, and specifically an initial bind returning `EINVAL` or `EOPNOTSUPP`, use the checked
+canonical temporary directory's `manut-<uid>` child. A missing socket is rebound every five seconds under the same
+held lock. A replacement inode is refused and left alone. Shutdown, SIGTERM and startup failure remove only the socket
+this daemon bound. Core dumps are disabled before reading the key; the soft descriptor limit is raised to the smaller
+of 4096 and the hard limit.
+
+Both sides read the uid, pid and audit token through `computer::hub::Peers::socket_peer`. Its macOS implementation
+checks the size/version of `LOCAL_PEERCRED`, reads `LOCAL_PEERPID` and `LOCAL_PEERTOKEN`, and cross-checks the token's pid
+and effective uid. No executable path is used as identity. Before a client connects, it checks the directory, socket,
+held lock inode, pid, process start time, exact app version and protocol. It rechecks the peer identity and held lock
+before sending its proof. The order is daemon challenge, client challenge, daemon proof, client proof, hello and
+hello-ack, all under one absolute three-second server deadline. The client verifies the daemon first, so a foreign
+listener receives no client proof or session frame. The signed code requirement remains 153j's work.
+
+One thread serves the Unix listener and at most two connections using `kqueue`. Excess connections are closed without
+a challenge; five proof failures pause admission for 60 seconds. The first four bytes are checked before reserving an
+exact, bounded frame buffer, at most 1 MiB, which is wiped on completion or failure. Before typed decoding, a borrowed
+type tag refuses session messages. Only an authenticated app's empty `list` and explicit `shutdown` are implemented;
+all session and successor operations are refused. A connected authenticated app prevents idle exit. With no such app
+and no sessions for 60 seconds, the process exits. Its log consists of fixed event names only (`started`, `peer_closed`,
+`proof_pause`, `rebound`, `stopped`), capped at 256 KiB with one private rotation.
+
+The saved switch is `~/.manut/term-daemon.json`, with the same `{"on":true}` shape as the other switches: only a saved
+boolean true enables it. Missing, malformed, oversized, linked or non-regular files fail off. No switch writer or UI is
+added here, so the default stays off until the signed release work. `daemon_status` is the only new page command; it
+reads metadata and returns `enabled`, `state`, `version` and the current zero `sessions`, with no path, key, descriptor
+or wire frame. It neither connects, creates a directory, reads the keychain nor starts a process. `running` describes
+valid held-lock and socket metadata, not authenticated health; 153i owns the health check.
+
+`tests/terminal_daemon.rs` runs the actual headless binary with synthetic keys and private temporary sockets. It pins
+the whole message list (S1), pipelines a bad proof, hello and input and observes no answer or file write (S1), inspects
+all socket families through libproc and scans every daemon source module for network APIs/binds (S4), covers stale,
+foreign, newer, mismatched and held-lock states (S5), scans the folder and standard streams for synthetic argument,
+environment, output and key canaries (S6), and exercises oversized/truncated frames, a connection flood, failure pause
+and a dripping peer under the absolute deadline (S11). Module tests check audit/uid changes, exact buffer capacity and
+an authenticated app whose proof deadline has passed. Session input delivery and a launch environment's one-use
+zeroization belong to 153e; the no-session process here refuses those frames before decoding their payloads.
+
+Darwin has no atomic `pipe2` in the installed SDK. Rust's anonymous pipe marks both ends close-on-exec before returning,
+but its implementation has a small `pipe`/flag-setting window. The dormant spawn primitive therefore requires the 153e
+app integration to coordinate concurrent child creation during pipe setup before it is used. Real signed identity,
+keychain access across signed updates, LaunchServices survival, a window/Dock check and browser tests were not run by
+this sandboxed helper. The signed-release switch remains off. Decisions, mutation receipts and exact verification
+commands are in `decisions/153d-daemon-door.md`.
+
 - **The shell.** `Sessions` and `ChatSessions` gain a second backend, a client of the daemon, behind the same methods the
   Tauri commands call today; the page's calls and names do not change. The local backend stays for what is not kept, for
   the switch off, for a daemon that cannot start, and for Linux, Windows and the App Store edition (the sandbox refuses a
@@ -500,6 +566,53 @@ outside this module, as recorded there.
   of from `Sessions::roots`; the walk below them, the pid and start-time identity and Stop are unchanged.
 - **Two apps at once.** A restart through `open -n` can overlap the old and the new app. A session has at most one attached
   connection, and the last `attach` wins; the other is told it was taken.
+
+### What 153c built
+
+`term_daemon/modes.rs` and `scanner.rs` port Paradev's `TerminalModes`, its types and `ControlSequenceScanner` at
+`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c` (MIT, Copyright (c) 2025-2026 Superset Inc., credited in `CREDITS.md`, with
+the full notice in the desktop's third-party notices). All seven upstream tests retain their names in Rust snake_case.
+There is no separate scanner test in the supplied source. A new scanner table checks every possible two-chunk split,
+both continuously and through a serialized checkpoint, including UTF-8 continuations, C1 controls, string terminators
+and cancellation. Separate tests reject overlong controls. No upstream script or package was run.
+
+The v1 mode payload is strict camelCase JSON inside 153b's independently versioned `ModesSnapshot.bytes` (8 KiB cap).
+It carries the ten DEC modes, insert, mouse protocol/encoding, alternate-screen selection, Kitty flags and both bounded
+stacks, the unfinished parser/UTF-8 state and the optional reclaimer. `modes-v1.json` pins the complete shape and preamble;
+`reclaimer-trace.json` pins the same `kitty`, `mouse`, `focus`, `sawMarker`, `armed`, `shellOwned` and `pending` semantics
+as `leaked-input-modes.ts`, through checkpoints on both sides. Missing reclaimer state restores its upstream default.
+Manut AI additionally tracks DECSCUSR's cursor shape and blink, which `park.ts` also restores. `note_shell_ready` is the
+explicit program boundary for later integration; no shell hook is installed. The upstream OSC marker remains understood
+for compatibility, without producing an approval or any terminal input.
+
+`TerminalRing` wraps 153b's raw `Ring`: every byte reaches the mode scanner, including bytes that are immediately
+evicted. After overflow, only bytes starting immediately after a ground-state LF are exposed. Newlines in OSC, DCS or
+CSI cannot become cut points; a line longer than the capacity yields no replay until its next safe line ending. The
+unfinished last line is retained when its start fits, and a trailing unfinished control is carried verbatim. `dropped`
+counts the whole excluded prefix, including the extra line cut. Retained bytes and line-boundary bookkeeping are bounded;
+`replay()` prepends SGR reset, which is not counted as program output. Raw `Ring` still serves byte-oriented stderr and
+`LaneHistory` still preserves its protocol prefix. Terminal callers must choose `TerminalRing` in 153e.
+
+`sessions/term/daemon-attach.ts` is an uncalled page helper for 153f. It accepts decoded modes and ordered replay chunks,
+and a fresh xterm already at the recorded size with `attachReclaim` installed. It writes the preamble before replay,
+waits for each xterm write callback, then restores both Kitty stacks through `park.ts` and the reclaimer through
+`engine-reclaim.ts`. No escape is appended after replay, so live bytes can finish a partial control or UTF-8 character.
+The helper reads the current layout size, resizes xterm, then calls the existing backend resize with one fewer column
+and the real size; a one-column terminal uses two temporarily. The real-size call runs even if the nudge rejects.
+Live output must wait for the helper's promise. Xterm's `disableStdin` stays on during attach, suppressing automatic
+device/Kitty replies and focus reports as well as keyboard input, and its previous value is restored in `finally`.
+An unopened-xterm regression proved the query replay emitted replies before this guard; live queries answer again after
+attach. A replay performs no input write.
+
+The preamble preserves Paradev's exceptions: disabled DECOM is omitted because it homes the cursor; enabled synchronized
+output is omitted because it would suspend replay rendering. Alternate-screen entry and cursor shape are added for a
+fresh xterm whose ring lost those setters; the shape escapes reuse `park.ts`'s extras on the page. Raw replay is still an
+approximation, without an emulator, saved screen/cursor, scroll-region or charset snapshots. Full-screen repaint after
+the size nudge remains a real-app check for 153f. Nothing here opens a socket, starts a process, reads a keychain, adds a
+page command or turns on the daemon switch.
+
+The two restored mutation checks are **M1 forget split parser state** and **M2 expose the raw ring cut**. Exact commands,
+results and outside-module Rust failures are recorded in `decisions/153c-screens-modes.md`.
 
 ## Safety rules
 
