@@ -1771,8 +1771,17 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   // ---- kept terminals the page does not have a row for (item 153f) --------------------------------------------------------
 
-  /** The helper's names of the programs this page has a row for (taken up or about to be), so what else it keeps can be offered. */
-  const keptIds = (): Set<string> => new Set([...state.list.flatMap((r) => (r.daemon ? [r.daemon] : [])), ...[...adopts.values()].map((a) => a.daemon)]);
+  /** Kept programs a press of Stop has ended, by the helper's name, and when: one may still be in its hang-up, when the helper refuses to
+   *  attach it and a refusal it cannot attribute ends the shell's connection to it, so it is neither offered nor opened again for a while. */
+  const closingKept = new Map<string, number>();
+  const CLOSING_MS = 30_000;
+  /** The helper's names of the programs this page has a row for (taken up or about to be), and of those it is stopping, so what else it
+   *  keeps can be offered. */
+  const keptIds = (): Set<string> => {
+    const now = Date.now();
+    for (const [id, at] of closingKept) if (now - at > CLOSING_MS) closingKept.delete(id);
+    return new Set([...state.list.flatMap((r) => (r.daemon ? [r.daemon] : [])), ...[...adopts.values()].map((a) => a.daemon), ...closingKept.keys()]);
+  };
 
   /** Open a kept program the page has no row for (its record was cleared) as a TERMINALS row: the row's terminal takes the
    *  program up, with its screen as it stands. Null when the program is not one the page can show (an agent it does not know). */
@@ -1795,7 +1804,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  terminal is, so the helper hangs it up and then kills it after a grace period. False when the helper no longer has it. */
   const stopKept = async (held: DaemonHeld): Promise<boolean> => {
     // never a program some app holds now: Stop must not end a shell someone is typing in
-    if (!host.daemonAdopt || held.attached || held.local !== null) return false;
+    if (!host.daemonAdopt || held.attached || held.local !== null || keptIds().has(held.id)) return false;
+    closingKept.set(held.id, Date.now());
     try {
       const a = await host.daemonAdopt(held.id, () => undefined, () => undefined);
       await host.close(a.id);

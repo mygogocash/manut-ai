@@ -50,7 +50,7 @@ export function KeptTerminalsView({ items, onOpen, onStop }: { items: KeptItem[]
                 </span>
               )}
             </span>
-            <button type="button" className="btn" aria-label={t("daemon.known.openAria", { name: it.name })} onClick={() => onOpen(it.held)} data-testid="kept-open">
+            <button type="button" className="btn" aria-label={t("daemon.known.openAria", { name: it.name })} aria-disabled={it.stopping || undefined} onClick={() => !it.stopping && onOpen(it.held)} data-testid="kept-open">
               {t("daemon.known.open")}
             </button>
             <button type="button" className="btn" aria-label={t("daemon.known.stopAria", { name: it.name })} aria-busy={it.stopping} aria-disabled={it.stopping || undefined} onClick={() => !it.stopping && onStop(it.held)} data-testid="kept-stop">

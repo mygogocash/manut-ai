@@ -49,6 +49,9 @@ describe("the list", () => {
 
   it("says a press of Stop is under way, and that one could not stop", () => {
     expect(html([item(A, { stopping: true })])).toContain("Stopping");
+    // and Open does nothing while it is being stopped: the helper will not hand over a program it is hanging up
+    expect(html([item(A, { stopping: true })])).toMatch(/aria-label="Open Shell" aria-disabled="true"/);
+    expect(html([item(A)])).not.toContain("aria-disabled");
     expect(html([item(A, { failed: true })])).toContain("Could not stop it.");
   });
 });

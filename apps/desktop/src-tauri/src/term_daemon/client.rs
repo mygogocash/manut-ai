@@ -2,7 +2,7 @@
 use super::door::{self, Incoming};
 use super::messages::{self, Envelope, Health, Message};
 use super::records::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -55,6 +55,9 @@ struct Inner {
     sinks: Mutex<HashMap<String, Sink>>,
     lanes: Mutex<HashMap<String, LaneSink>>,
     replay: Mutex<HashMap<String, Replay>>,
+    /// Programs this connection closed that the helper may still list while it hangs them up. The helper refuses to attach one of
+    /// those (`busy`), and a refusal fails the whole connection, so none of them is ever attached again (item 153f).
+    closing: Mutex<HashSet<String>>,
     dead: AtomicBool,
     io: AtomicU64,
 }
@@ -99,6 +102,7 @@ impl Client {
             sinks: Mutex::new(HashMap::new()),
             lanes: Mutex::new(HashMap::new()),
             replay: Mutex::new(HashMap::new()),
+            closing: Mutex::new(HashSet::new()),
             dead: AtomicBool::new(false),
             io: AtomicU64::new(0),
         });
@@ -223,6 +227,7 @@ impl Client {
             Message::Closed { id: reply } if reply == id => {},
             _ => return Err(failed()),
         }
+        self.inner.closing.lock().unwrap().insert(id.into());
         self.inner.sinks.lock().unwrap().remove(id);
         self.inner.lanes.lock().unwrap().remove(id);
         Ok(())
@@ -232,6 +237,7 @@ impl Client {
     /// first, so a byte still on its way is dropped and no late input or credit is sent for it.
     pub fn stop(&self, id: &str) {
         let sink = self.inner.sinks.lock().unwrap().remove(id);
+        self.inner.closing.lock().unwrap().insert(id.into());
         let _ = self.request(Message::Close {
             id: id.into(),
             signal: messages::CloseSignal::Hangup,
@@ -243,6 +249,7 @@ impl Client {
     /// Hang up one session at a person's press (Stop everything, a degraded helper's Restart) and leave its sink in place,
     /// so the page hears the session's own `exit` and shows the row ended. True when the daemon answered `closed`.
     pub fn hang_up(&self, id: &str) -> bool {
+        self.inner.closing.lock().unwrap().insert(id.into());
         matches!(
             self.request(Message::Close {
                 id: id.into(),
@@ -315,11 +322,22 @@ impl Client {
             // in silence: the program is the new terminal's now (item 153f).
             (old.lock().unwrap())(crate::sessions::Output::Exit(None));
         }
-        let record = self
-            .list()?
+        let listed = self.list()?;
+        // what is no longer listed has ended: nothing to keep refusing
+        self.inner
+            .closing
+            .lock()
+            .unwrap()
+            .retain(|closed| listed.iter().any(|r| &r.id == closed));
+        let record = listed
             .into_iter()
             .find(|r| r.id == id)
             .ok_or_else(|| "gone".to_string())?;
+        // A program this app closed may still be in its hang-up, when the helper answers an `attach` with `busy`, and an answer it
+        // cannot attribute fails the connection and every terminal on it. It is refused here instead, before anything is sent.
+        if self.inner.closing.lock().unwrap().contains(id) {
+            return Err("closing".into());
+        }
         // A lane (item 153h) is an agent on pipes whose every input goes through its adapter and approval-core. It is never a page's
         // terminal, whose bytes would reach the agent's standard input raw, so it is refused here, before anything is sent.
         if record.kind != SessionKind::Terminal {
@@ -966,6 +984,24 @@ mod tests {
         assert_eq!(*ends.lock().unwrap(), vec![None], "the old terminal hears one end, with no code");
         assert!(client.alive());
         client.close(&a.id);
+    }
+
+    #[test]
+    fn a_program_this_app_closed_is_never_attached_again_and_the_connection_stays() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        // it ignores the hang-up, so the helper holds it closing for its grace
+        let a = client.open(request(1, "trap '' HUP; sleep 30", true), |_| {}).unwrap();
+        let b = client.open(request(2, "read end", true), |_| {}).unwrap();
+        client.close(&a.id);
+        assert_eq!(client.attach_page(&a.id, |_| {}).err().as_deref(), Some("closing"));
+        assert!(client.alive(), "no refusal was sent that would fail the connection");
+        assert!(client
+            .list()
+            .unwrap()
+            .iter()
+            .any(|r| r.id == b.id && matches!(r.status, SessionState::Running {})));
+        client.close(&b.id);
     }
 
     #[test]

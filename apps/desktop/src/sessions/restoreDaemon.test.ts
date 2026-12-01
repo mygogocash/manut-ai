@@ -81,6 +81,15 @@ describe("a kept program the page has no row for", () => {
     expect(await ss.stopKept(held(B))).toBe(false);
   });
 
+  it("is neither opened nor stopped again while its stop may still be under way", async () => {
+    const { ss, calls } = setup({ on: true, held: [held(A)] });
+    expect(await ss.stopKept(held(A))).toBe(true);
+    expect(ss.keptIds().has(A)).toBe(true);
+    expect(ss.openKept(held(A))).toBeNull();
+    expect(await ss.stopKept(held(A))).toBe(false);
+    expect(calls().filter((c) => c.op === "daemon.adopt")).toHaveLength(1);
+  });
+
   it("is never one some app holds now: Open and Stop refuse a program that is attached or that this app holds", async () => {
     const { ss, calls } = setup({ on: true, held: [held(A, { attached: true, local: 3 })] });
     for (const h of [held(A, { attached: true, local: 3 }), held(A, { attached: true }), held(A, { local: 3 })]) {
