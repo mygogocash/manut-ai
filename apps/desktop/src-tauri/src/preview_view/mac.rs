@@ -179,6 +179,13 @@ mod tests {
         assert!(scaled.bytes.len() <= super::super::MAX_BYTES);
     }
     #[test]
+    fn the_manifest_names_the_appkit_features_this_file_uses_rather_than_lean_on_taos() {
+        // tao, tauri and muda turn `NSImage` on, so a build passes whether or not the manifest names it: only this can say it does.
+        let manifest = include_str!("../../Cargo.toml");
+        let line = manifest.lines().find(|l| l.starts_with("objc2-app-kit")).expect("the dependency is declared");
+        for feature in ["\"NSImage\"", "\"NSImageRep\""] { assert!(line.contains(feature), "{feature} in {line}"); }
+    }
+    #[test]
     fn a_source_picture_is_sized_by_its_largest_bitmap_before_anything_is_built() {
         let ok = |points: (f64, f64), reps: &[(i64, i64)]| source_size_ok(points, reps).is_ok();
         // The window's own size at one pixel to a point and at two, and a picture that names no bitmap, which is its point size.
