@@ -92,6 +92,10 @@ export class PushPlan {
    *  push should go now: an ask opened that was not seen before, and the last push was at least `PUSH_GAP_MS` ago. Every
    *  ask open now counts as seen afterwards, pushed for or not, and asks no longer open are let go. */
   consider(open: Iterable<string>, now: number, canPush: boolean): boolean {
+    // The ledger of what an earlier life told is read once, with the saved switch (`toldReady`, as `askTold.ts` asks). Until then
+    // nothing is weighed or counted as seen, so an ask that came first is weighed against it once it is read, and kept in it,
+    // never pushed for a second time (153i review).
+    if (this.told && !this.told.started()) return false;
     const asks = new Set(open);
     const unseen = [...asks].filter((ask) => !this.#seen.has(ask));
     const fresh = unseen.some((ask) => !this.told?.earlier(ask));

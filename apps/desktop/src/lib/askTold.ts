@@ -20,6 +20,9 @@ export interface Told {
   earlier(id: string): boolean;
   /** `id` is being told now: kept for the next life. Nothing while the helper is off. */
   keep(id: string): void;
+  /** Whether the switch has been read, so `earlier` and `keep` answer for this life: a caller that tells the person waits for it
+   *  (`toldReady`), or an ask that came first would be told again and not kept. */
+  started(): boolean;
 }
 
 export interface ToldDeps {
@@ -28,6 +31,7 @@ export interface ToldDeps {
 
 export class ToldLedger implements Told {
   #on = false;
+  #started = false;
   #before: ReadonlySet<string> = new Set();
   readonly #storage: Storage | undefined;
   constructor(
@@ -50,11 +54,15 @@ export class ToldLedger implements Told {
   }
   /** The switch has been read: from now on the ledger works, and what an earlier life kept is what this life treats as told. */
   start(on: boolean): void {
+    this.#started = true;
     this.#on = on;
     this.#before = on ? new Set(this.#read()) : new Set();
   }
   earlier(id: string): boolean {
     return this.#on && this.#before.has(id);
+  }
+  started(): boolean {
+    return this.#started;
   }
   keep(id: string): void {
     if (!this.#on) return;

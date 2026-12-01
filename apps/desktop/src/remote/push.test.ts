@@ -244,6 +244,20 @@ describe("an ask is pushed for once, whichever life of the page it is in", () =>
     expect(life(kept, true).consider(["req-1"], 10 * PUSH_GAP_MS, true)).toBe(false);
   });
 
+  it("weighs nothing before the switch is read, then weighs the ask that came first against what an earlier life told (153i review)", () => {
+    const kept = new Map<string, string>([["manut.asks.told.push", JSON.stringify(["req-1"])]]);
+    const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) };
+    const ledger = new ToldLedger("push", { storage });
+    const plan = new PushPlan(ledger);
+    // the switch is not read yet: the ask told before the restart is not pushed for again, and nothing counts as seen
+    expect(plan.consider(["req-1"], 0, true)).toBe(false);
+    ledger.start(true);
+    expect(plan.consider(["req-1"], 10 * PUSH_GAP_MS, true)).toBe(false);
+    // a new one that came while the switch was being read is pushed for once it is read, and kept for the next life
+    expect(plan.consider(["req-1", "req-2"], 20 * PUSH_GAP_MS, true)).toBe(true);
+    expect(JSON.parse(kept.get("manut.asks.told.push")!)).toEqual(["req-1", "req-2"]);
+  });
+
   it("with the helper off a restart pushes as it always did, and keeps nothing", () => {
     const kept = new Map<string, string>();
     expect(life(kept, false).consider(["req-1"], 0, true)).toBe(true);
