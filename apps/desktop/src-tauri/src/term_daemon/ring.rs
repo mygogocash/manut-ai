@@ -168,6 +168,30 @@ pub struct LaneHistory {
 }
 
 impl LaneHistory {
+    pub fn restore(bytes: &[u8], capacity: usize, complete: bool) -> Result<Self, Error> {
+        let mut h = Self::new(capacity)?;
+        if bytes.len() > capacity {
+            return Err(Error::TooLarge);
+        }
+        h.bytes.extend_from_slice(bytes);
+        h.complete = complete;
+        Ok(h)
+    }
+    pub fn remaining(&self) -> usize {
+        self.capacity - self.bytes.len()
+    }
+    pub fn invalidate(&mut self) {
+        self.complete = false;
+    }
+    pub fn shrink(&mut self, capacity: usize) {
+        if self.bytes.len() > capacity {
+            self.bytes.truncate(capacity);
+            self.complete = false;
+        }
+        self.capacity = capacity;
+        self.bytes.shrink_to_fit();
+    }
+
     pub fn new(capacity: usize) -> Result<Self, Error> {
         if capacity > LANE_HISTORY {
             return Err(Error::TooLarge);

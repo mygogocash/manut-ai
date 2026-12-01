@@ -5,10 +5,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::messages::{CloseSignal, ErrorCode, Message, OpenRequest};
 use super::records::*;
-use super::{os, ring::TerminalRing};
+use super::{history::History, os};
 
 pub const ACK_WAIT: Duration = Duration::from_secs(30);
 const INPUT_BYTES: usize = 256 * 1024;
+/// One logical lane input can be a pasted picture or Claude Code's echo of a large tool input in an approval. The app
+/// splits it into bounded frames, so a lane's queue holds more than a terminal's keystrokes; it is still bounded, and
+/// a full queue refuses rather than growing.
+pub const LANE_INPUT_BYTES: usize = 16 * 1024 * 1024;
 
 pub struct Delivery {
     pub peer: u64,
@@ -25,15 +29,24 @@ impl Delivery {
     }
 }
 
+struct PendingInput {
+    bytes: Vec<u8>,
+    /// A lane's opaque reconstruction entry. It is kept only once every byte of `bytes` reached the program.
+    tape: Vec<u8>,
+}
+
 struct Terminal {
     record: SessionRecord,
-    pty: Option<os::Terminal>,
-    ring: TerminalRing,
+    pty: Option<os::Program>,
+    ring: History,
     owner: u64,
     attached: Option<u64>,
-    input: VecDeque<Vec<u8>>,
+    input: VecDeque<PendingInput>,
     offset: usize,
     queued: usize,
+    /// Some bytes of a lane's logical input reached the program, and the frame carrying its tape entry has not
+    /// finished. A logical input may span several frames, so a zero `offset` alone does not prove a whole line.
+    uncommitted: bool,
     unacked: u64,
     blocked: bool,
     progress: Instant,
@@ -43,10 +56,15 @@ impl Terminal {
     fn detach(&mut self) {
         self.attached = None;
         self.record.attached = false;
-        // Bytes an app queued but the program has not read are not authority to answer after detach.
+        // Bytes an app queued but the program has not read are not authority to answer after detach. A lane that
+        // already received part of a line can no longer be rebuilt from its tape, so its history says so.
+        if self.offset != 0 || self.uncommitted {
+            self.ring.invalidate();
+        }
         self.input.clear();
         self.offset = 0;
         self.queued = 0;
+        self.uncommitted = false;
         self.unacked = 0;
         self.blocked = false;
     }
@@ -102,26 +120,34 @@ impl Terminals {
         };
         let mut output = vec![];
         let mut descriptors = vec![];
+        let mut stderr = vec![];
+        let mut reconstruction = vec![];
         for t in entries {
             let bytes = t.ring.bytes();
             manifest.sessions.push(ManifestSession {
                 session: t.record.clone(),
-                modes: Some(t.ring.mode_snapshot().encode().map_err(|_| os::refused())?),
+                modes: t.ring.modes(),
                 retained: Retention {
                     output_bytes: bytes.len() as u32,
-                    stderr_bytes: 0,
+                    stderr_bytes: t.ring.error_bytes().len() as u32,
+                    reconstruction_bytes: t.ring.reconstruction().len() as u32,
                     dropped: t.ring.dropped(),
-                    complete: t.ring.dropped() == 0,
+                    // Queued input is not transferred, so part of a line already written cannot be rebuilt.
+                    complete: t.ring.complete() && t.offset == 0 && !t.uncommitted,
                 },
             });
             output.push(bytes);
+            stderr.push(t.ring.error_bytes());
+            reconstruction.push(t.ring.reconstruction());
             if let Some(pty) = &t.pty {
-                descriptors.push(pty.fd());
+                descriptors.extend(pty.fds());
             }
         }
         Ok(super::handover::Snapshot {
             manifest,
             output,
+            stderr,
+            reconstruction,
             descriptors,
         })
     }
@@ -129,11 +155,15 @@ impl Terminals {
     pub fn adopt(
         manifest: Manifest,
         output: Vec<Vec<u8>>,
+        stderr: Vec<Vec<u8>>,
+        reconstruction: Vec<Vec<u8>>,
         fds: Vec<std::os::fd::OwnedFd>,
     ) -> io::Result<Self> {
         manifest.validate().map_err(|_| os::refused())?;
         let refs = super::handover::descriptor_refs(&manifest)?;
         if output.len() != manifest.sessions.len()
+            || stderr.len() != output.len()
+            || reconstruction.len() != output.len()
             || fds.len() != refs.len()
             || manifest.sessions.iter().zip(&output).any(|(entry, bytes)| {
                 !entry.session.keep || bytes.len() != entry.retained.output_bytes as usize
@@ -143,34 +173,42 @@ impl Terminals {
         }
         let mut adopted = Self::default();
         let mut fds = fds.into_iter();
-        for (entry, bytes) in manifest.sessions.into_iter().zip(output) {
+        for (((entry, bytes), error), tape) in manifest
+            .sessions
+            .into_iter()
+            .zip(output)
+            .zip(stderr)
+            .zip(reconstruction)
+        {
+            if error.len() != entry.retained.stderr_bytes as usize
+                || tape.len() != entry.retained.reconstruction_bytes as usize
+            {
+                return Err(os::refused());
+            }
+            let ring =
+                History::restore(&entry, &bytes, &error, &tape).map_err(|_| os::refused())?;
             let mut record = entry.session;
             record.attached = false;
             let running = matches!(record.status, SessionState::Running {});
             let pty = if running {
-                Some(os::Terminal::adopt(
-                    fds.next().ok_or_else(os::refused)?,
-                    record.process,
-                )?)
+                Some(match record.kind {
+                    SessionKind::Terminal => os::Program::Terminal(os::Terminal::adopt(
+                        fds.next().ok_or_else(os::refused)?,
+                        record.process,
+                    )?),
+                    SessionKind::Lane => os::Program::Pipes(os::Pipes::adopt(
+                        [
+                            fds.next().ok_or_else(os::refused)?,
+                            fds.next().ok_or_else(os::refused)?,
+                            fds.next().ok_or_else(os::refused)?,
+                        ],
+                        record.process,
+                    )?),
+                })
             } else {
                 adopted.ended.push_back(record.id.clone());
                 None
             };
-            let modes = super::modes::TerminalModesSnapshot::decode(
-                entry.modes.as_ref().ok_or_else(os::refused)?,
-            )
-            .map_err(|_| os::refused())?;
-            let ring = TerminalRing::restore(
-                &bytes,
-                entry.retained.dropped,
-                modes,
-                if running {
-                    TERMINAL_HISTORY
-                } else {
-                    TOMBSTONE_HISTORY
-                },
-            )
-            .map_err(|_| os::refused())?;
             adopted.live.insert(
                 record.id.clone(),
                 Terminal {
@@ -182,6 +220,7 @@ impl Terminals {
                     input: VecDeque::new(),
                     offset: 0,
                     queued: 0,
+                    uncommitted: false,
                     unacked: 0,
                     blocked: false,
                     progress: Instant::now(),
@@ -206,14 +245,27 @@ impl Terminals {
     pub fn list(&self) -> Vec<SessionRecord> {
         self.live.values().map(|t| t.record.clone()).collect()
     }
-    pub fn descriptors(&self) -> Vec<(i32, bool)> {
+    /// Each descriptor is watched only when the next tick would read or write it: the registrations are one-shot,
+    /// so a ready descriptor that is never read would wake the loop at once on every pass.
+    pub fn descriptors(&self) -> Vec<(i32, bool, bool)> {
         self.live
             .values()
-            .filter(|t| !t.blocked || !t.input.is_empty())
-            .filter_map(|t| t.pty.as_ref().map(|p| (p.fd(), !t.input.is_empty())))
-            .filter(|(fd, _)| *fd >= 0)
+            .flat_map(|t| {
+                let reading = t.attached.is_some() || t.closing.is_some();
+                t.pty
+                    .as_ref()
+                    .map(|p| {
+                        p.watches(
+                            !t.blocked && t.ring.read_limit(reading) > 0,
+                            !t.blocked || t.attached.is_none(),
+                            !t.input.is_empty(),
+                        )
+                    })
+                    .unwrap_or_default()
+            })
             .collect()
     }
+
     fn prune(&mut self) {
         while self.ended.len() > MAX_TOMBSTONES
             || self.live.len() >= MAX_SESSIONS && !self.ended.is_empty()
@@ -275,12 +327,11 @@ impl Terminals {
                 if self.live.contains_key(&request.id) {
                     return Err(ErrorCode::Busy);
                 }
-                if request.kind != SessionKind::Terminal {
-                    return Err(ErrorCode::Refused);
-                }
+
                 // The app builds the complete launch plan from its allow-list. Only a proved app reaches here.
-                let pty = os::Terminal::spawn(&request).map_err(|_| ErrorCode::Refused)?;
-                let process = pty.identity;
+                let pty = os::Program::spawn(&request).map_err(|_| ErrorCode::Refused)?;
+                let process = pty.identity();
+                let ring = History::new(request.kind, &request.reconstruction);
                 let OpenRequest {
                     id,
                     kind,
@@ -319,12 +370,13 @@ impl Terminals {
                     Terminal {
                         record,
                         pty: Some(pty),
-                        ring: TerminalRing::new(TERMINAL_HISTORY).unwrap(),
+                        ring,
                         owner: peer,
                         attached: Some(peer),
                         input: VecDeque::new(),
                         offset: 0,
                         queued: 0,
+                        uncommitted: false,
                         unacked: 0,
                         blocked: false,
                         progress: now,
@@ -348,52 +400,64 @@ impl Terminals {
                     t.owner = peer;
                 }
                 if replay {
-                    let bytes = t.ring.replay();
-                    if !bytes.is_empty() {
-                        t.unacked = bytes.len() as u64;
-                        t.progress = now;
-                        out.push(Delivery {
-                            peer,
-                            message: Message::Output {
-                                id: id.clone(),
-                                stream: Stream::Output,
-                            },
-                            tail: bytes,
-                        });
+                    for (stream, bytes) in [
+                        (Stream::Reconstruction, t.ring.reconstruction()),
+                        (Stream::Output, t.ring.replay()),
+                        (Stream::Stderr, t.ring.error_bytes()),
+                    ] {
+                        for chunk in bytes.chunks(crate::sessions::COALESCE_BYTES) {
+                            t.unacked += chunk.len() as u64;
+                            t.progress = now;
+                            out.push(Delivery {
+                                peer,
+                                message: Message::Output {
+                                    id: id.clone(),
+                                    stream,
+                                },
+                                tail: chunk.to_vec(),
+                            });
+                        }
                     }
                 }
+                t.blocked = t.unacked >= crate::sessions::FLOW_HIGH;
                 let dropped = t.ring.dropped();
                 out.push(Delivery::new(
                     peer,
                     Message::ReplayEnd {
                         id: id.clone(),
                         dropped,
-                        complete: dropped == 0,
-                        modes: Some(
-                            t.ring
-                                .mode_snapshot()
-                                .encode()
-                                .map_err(|_| ErrorCode::InvalidRequest)?,
-                        ),
+                        complete: t.ring.complete(),
+                        modes: t.ring.modes(),
                     },
                 ));
                 if let SessionState::Exited { code } = t.record.status {
                     out.push(Delivery::new(peer, Message::Exit { id, code }));
                 }
             }
-            Message::Input { id } => {
+            Message::Input { id, tape } => {
                 let t = self.attached(&id, peer)?;
                 if t.pty.is_none() || t.closing.is_some() {
                     return Err(ErrorCode::Refused);
                 }
-                if t.queued.saturating_add(tail.len()) > INPUT_BYTES
+                let lane = t.record.kind == SessionKind::Lane;
+                let tape = tape as usize;
+                // Only a lane has a reconstruction tape, and its entry can only be the frame's own last bytes.
+                if tape > tail.len() || (tape > 0 && !lane) {
+                    return Err(ErrorCode::InvalidRequest);
+                }
+                let cap = if lane { LANE_INPUT_BYTES } else { INPUT_BYTES };
+                if t.queued.saturating_add(tail.len()) > cap
                     || t.input.len() >= crate::sessions::INPUT_QUEUE
                 {
                     return Err(ErrorCode::Busy);
                 }
                 if !tail.is_empty() {
+                    let (bytes, entry) = tail.split_at(tail.len() - tape);
                     t.queued += tail.len();
-                    t.input.push_back(tail.to_vec());
+                    t.input.push_back(PendingInput {
+                        bytes: bytes.to_vec(),
+                        tape: entry.to_vec(),
+                    });
                 }
             }
             Message::Ack { id, bytes } => {
@@ -425,7 +489,7 @@ impl Terminals {
                     .get(&id)
                     .filter(|t| t.attached == Some(peer) && t.closing.is_none())
                     .and_then(|t| t.pty.as_ref())
-                    .and_then(os::Terminal::foreground);
+                    .and_then(os::Program::foreground);
                 out.push(Delivery::new(peer, Message::ForegroundReply { id, pid }));
             }
             Message::Detach { id } => {
@@ -476,13 +540,28 @@ impl Terminals {
                 t.closing = None;
             }
             let Some(pty) = t.pty.as_mut() else { continue };
+            // Rule S2: the queue is written only while the app that filled it is attached; detach empties it.
             if t.attached.is_some() {
-                if let Some(bytes) = t.input.front() {
-                    match pty.write(&bytes[t.offset..]) {
+                if let Some(pending) = t.input.front() {
+                    let written = if pending.bytes.len() == t.offset {
+                        Ok(0)
+                    } else {
+                        pty.write(&pending.bytes[t.offset..])
+                    };
+                    match written {
                         Ok(n) => {
                             t.offset += n;
                             t.queued -= n;
-                            if t.offset == bytes.len() {
+                            if n > 0 && t.record.kind == SessionKind::Lane {
+                                t.uncommitted = true;
+                            }
+                            if t.offset == pending.bytes.len() {
+                                // The entry describes an input the program has now received whole, never one queued.
+                                if !pending.tape.is_empty() {
+                                    t.ring.journal(&pending.tape);
+                                    t.uncommitted = false;
+                                }
+                                t.queued -= pending.tape.len();
                                 t.input.pop_front();
                                 t.offset = 0;
                             }
@@ -491,15 +570,47 @@ impl Terminals {
                             if e.kind() == io::ErrorKind::WouldBlock
                                 || e.kind() == io::ErrorKind::Interrupted => {}
                         Err(_) => {
+                            t.ring.invalidate();
                             t.input.clear();
                             t.offset = 0;
                             t.queued = 0;
+                            t.uncommitted = false;
                         }
                     }
                 }
             }
-            if !t.blocked {
-                let mut bytes = vec![0; crate::sessions::COALESCE_BYTES];
+            if !t.blocked || t.attached.is_none() {
+                if let os::Program::Pipes(pipes) = t.pty.as_mut().unwrap() {
+                    let mut error = vec![0; STDERR_HISTORY];
+                    if let Ok(n) = pipes.read_error(&mut error) {
+                        if n > 0 {
+                            error.truncate(n);
+                            t.ring.stderr(&error);
+                            if let Some(peer) = t.attached {
+                                t.unacked += n as u64;
+                                t.blocked |= t.unacked >= crate::sessions::FLOW_HIGH;
+                                if t.unacked == n as u64 {
+                                    t.progress = now;
+                                }
+                                out.push(Delivery {
+                                    peer,
+                                    message: Message::Output {
+                                        id: id.clone(),
+                                        stream: Stream::Stderr,
+                                    },
+                                    tail: error,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            let limit = t
+                .ring
+                .read_limit(t.attached.is_some() || t.closing.is_some())
+                .min(crate::sessions::COALESCE_BYTES);
+            if !t.blocked && limit > 0 {
+                let mut bytes = vec![0; limit];
                 let mut used = 0;
                 let until = Instant::now() + crate::sessions::COALESCE_WINDOW;
                 while used < bytes.len() {
@@ -518,8 +629,14 @@ impl Terminals {
                     t.output(bytes, now, &mut out);
                 }
             }
-            // Reap only after EOF, so all final output precedes exit. No signal follows a reaped identity.
-            if t.pty.as_ref().is_some_and(|p| p.eof) {
+            // Reap only after EOF, so all final output precedes exit. A detached lane that is not read (its history is
+            // full, or no longer reaches back) never sees EOF, so its exit alone ends it: nothing would read that
+            // output anyway. No signal follows a reaped identity.
+            let unread = t.record.kind == SessionKind::Lane
+                && t.attached.is_none()
+                && t.closing.is_none()
+                && t.ring.read_limit(false) == 0;
+            if t.pty.as_ref().is_some_and(|p| p.eof() || unread) {
                 if let Some(code) = t.pty.as_mut().and_then(|p| p.exit()) {
                     t.pty = None;
                     t.closing = None;
@@ -557,6 +674,7 @@ pub(crate) mod tests {
             size: Size { rows: 24, cols: 80 },
             keep,
             meta: Metadata::default(),
+            reconstruction: vec![],
             launch: LaunchPlan {
                 argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
                 env: Environment::from([
@@ -607,7 +725,7 @@ pub(crate) mod tests {
         assert!(matches!(
             t.command(
                 1,
-                Message::Input { id: id.clone() },
+                Message::Input { id: id.clone(), tape: 0 },
                 b"unauthorized\n",
                 Instant::now()
             )[0]
@@ -638,7 +756,7 @@ pub(crate) mod tests {
         assert!(t
             .command(
                 2,
-                Message::Input { id: id.clone() },
+                Message::Input { id: id.clone(), tape: 0 },
                 b"yes\n",
                 Instant::now()
             )
@@ -715,7 +833,7 @@ pub(crate) mod tests {
         assert!(matches!(
             t.command(
                 1,
-                Message::Input { id: kept.clone() },
+                Message::Input { id: kept.clone(), tape: 0 },
                 b"bad\n",
                 Instant::now()
             )[0]
@@ -759,7 +877,7 @@ pub(crate) mod tests {
         let id = "s0-0123456789abcdef".to_string();
         let out = t.command(
             1,
-            Message::Input { id: id.clone() },
+            Message::Input { id: id.clone(), tape: 0 },
             &vec![b'x'; INPUT_BYTES + 1],
             Instant::now(),
         );

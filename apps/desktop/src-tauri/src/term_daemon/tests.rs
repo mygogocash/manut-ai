@@ -349,9 +349,7 @@ fn message_payload_limits_and_validation_apply_both_ways() {
     }
     let invalid = Envelope {
         protocol: Version,
-        message: Message::Input {
-            id: "invalid".into(),
-        },
+        message: Message::Input { id: "invalid".into(), tape: 0 },
     };
     assert_eq!(
         messages::encode(&invalid, &[]).err(),

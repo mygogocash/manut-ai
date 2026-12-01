@@ -303,9 +303,7 @@ fn s1_failed_proof_then_hello_and_input_writes_nothing() {
             &[][..],
         ),
         (
-            Message::Input {
-                id: "s12-0123456789abcdef".into(),
-            },
+            Message::Input { id: "s12-0123456789abcdef".into(), tape: 0 },
             CANARY.as_bytes(),
         ),
     ] {
@@ -1181,6 +1179,7 @@ fn open_terminal(
                 size: Size { rows: 24, cols: 80 },
                 keep,
                 meta: Metadata::default(),
+                reconstruction: vec![],
                 launch: LaunchPlan {
                     argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
                     env: Environment::from([
@@ -1240,9 +1239,7 @@ fn s2_real_pty_detach_wait_attach_shows_one_ask_and_accepts_only_attached_app_in
     assert!(!list(&mut app)[0].attached);
     write(
         &mut app,
-        Message::Input {
-            id: record.id.clone(),
-        },
+        Message::Input { id: record.id.clone(), tape: 0 },
         b"bad\n",
     );
     assert!(matches!(read(&mut app), Message::Error { .. }));
@@ -1272,9 +1269,7 @@ fn s2_real_pty_detach_wait_attach_shows_one_ask_and_accepts_only_attached_app_in
     assert!(!String::from_utf8_lossy(&replay).contains("answered:"));
     write(
         &mut next,
-        Message::Input {
-            id: record.id.clone(),
-        },
+        Message::Input { id: record.id.clone(), tape: 0 },
         b"yes\n",
     );
     let output = output_until(&mut next, b"answered:yes");
@@ -1324,9 +1319,7 @@ fn real_pty_resize_foreground_keep_tombstone_and_explicit_close() {
     );
     write(
         &mut app,
-        Message::Input {
-            id: record.id.clone(),
-        },
+        Message::Input { id: record.id.clone(), tape: 0 },
         b"continue\n",
     );
     output_until(&mut app, b"31 101");
@@ -1457,7 +1450,7 @@ fn s13_ad_hoc_prepare_and_successor_are_refused_without_replacing_or_signalling_
     assert!(result.stdout.is_empty() && result.stderr.is_empty());
     assert_eq!(door::inspect(&temp.0).unwrap().pid, old_pid);
     assert_eq!(list(&mut app)[0], record);
-    write(&mut app, Message::Input { id: record.id }, b"probe\n");
+    write(&mut app, Message::Input { id: record.id, tape: 0 }, b"probe\n");
     let bytes = output_until(&mut app, b"alive:probe");
     lacks(&bytes, b"SIGNALLED");
     let until = Instant::now() + Duration::from_secs(3);

@@ -411,6 +411,14 @@ impl Adapter for Codex {
         self.turn
     }
 
+    fn pending_requests(&self) -> Vec<String> {
+        self.pending.keys().cloned().collect()
+    }
+
+    fn safe_idle(&self) -> bool {
+        !self.turn && self.pending.is_empty() && self.helpers.open().is_empty() && self.queued.is_empty()
+    }
+
     fn on_line(&mut self, line: &str) -> Step {
         let mut st = Step::default();
         let Ok(v) = serde_json::from_str::<Value>(line) else { return st };

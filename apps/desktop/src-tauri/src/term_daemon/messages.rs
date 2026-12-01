@@ -46,6 +46,8 @@ pub struct OpenRequest {
     pub keep: bool,
     pub meta: Metadata,
     pub launch: LaunchPlan,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reconstruction: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,8 +117,14 @@ pub enum Message {
     Open { request: OpenRequest },
     #[serde(rename = "open-ok")]
     OpenOk { session: SessionRecord },
+    /// `tape` counts the tail's last bytes, which are a lane's opaque reconstruction entry, not standard input. The
+    /// daemon keeps that entry only once every byte before it has reached the program; a terminal never has one.
     #[serde(rename = "input")]
-    Input { id: String },
+    Input {
+        id: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        tape: u32,
+    },
     #[serde(rename = "resize")]
     Resize { id: String, size: Size },
     #[serde(rename = "close")]
@@ -232,6 +240,7 @@ impl Message {
                     || request.folder.len() > 4096
                     || request.folder.contains('\0')
                     || request.label.contains('\0')
+                    || request.reconstruction.len() > 8192
                     || plan.argv.is_empty()
                     || plan.argv.len() > 256
                     || plan.argv[0].is_empty()
@@ -270,7 +279,7 @@ impl Message {
                 }
                 size.validate()?;
             }
-            Self::Input { id }
+            Self::Input { id, .. }
             | Self::Ack { id, .. }
             | Self::Foreground { id }
             | Self::ForegroundReply { id, .. }
@@ -317,6 +326,8 @@ impl Message {
 
     fn validate_tail(&self, length: usize) -> Result<(), Error> {
         match self {
+            // A reconstruction entry is part of the same bounded frame, so it can never claim bytes the frame lacks.
+            Self::Input { tape, .. } if *tape as usize > length => Err(Error::InvalidRecord),
             Self::Input { .. } | Self::Output { .. } => Ok(()),
             Self::Retained { offset, .. }
                 if (*offset as u64 + length as u64) <= LANE_HISTORY as u64 =>

@@ -815,11 +815,11 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>, initial: Option<Terminals>) -> 
             {
                 break;
             }
-            let mut descriptors = vec![(listener.as_raw_fd(), false)];
+            let mut descriptors = vec![(listener.as_raw_fd(), true, false)];
             descriptors.extend(
                 clients
                     .iter()
-                    .map(|p| (p.stream.as_raw_fd(), p.sent < p.output.len())),
+                    .map(|p| (p.stream.as_raw_fd(), true, p.sent < p.output.len())),
             );
             descriptors.extend(sessions.descriptors());
             wake.wait(&descriptors)?;

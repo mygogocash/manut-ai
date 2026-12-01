@@ -363,12 +363,10 @@ impl Wake {
         set_cloexec(fd.as_raw_fd())?;
         Ok(Self(fd))
     }
-    pub fn wait(&self, descriptors: &[(RawFd, bool)]) -> io::Result<()> {
+    pub fn wait(&self, descriptors: &[(RawFd, bool, bool)]) -> io::Result<()> {
         let mut changes = Vec::new();
-        for &(fd, writing) in descriptors {
-            for filter in [libc::EVFILT_READ, libc::EVFILT_WRITE]
-                .into_iter()
-                .take(if writing { 2 } else { 1 })
+        for &(fd, reading, writing) in descriptors {
+            for filter in [reading.then_some(libc::EVFILT_READ), writing.then_some(libc::EVFILT_WRITE)].into_iter().flatten()
             {
                 changes.push(libc::kevent {
                     ident: fd as _,
@@ -1093,3 +1091,6 @@ pub fn reap(pid: u32) {
         }
     }
 }
+
+mod pipes;
+pub use pipes::{Pipes, Program};
