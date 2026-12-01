@@ -14,6 +14,7 @@
     "OFFICE_EXTERNAL_WRITES": "1",
     "LINEAR_WEBHOOK_SECRET": "test-linear-webhook-secret",
     "RELAY_ENABLED": "1",
+    "HOOKS_ENABLED": "1",
     "WEB_ORIGIN": "https://web.manut.test",
     "PUBLIC_API_ORIGIN": "https://api.manut.test",
     "APPROVAL_LINK_SECRET": "test-approval-link-secret-0123456789abcdef",
@@ -57,6 +58,14 @@
     {
       "name": "LINEAR_INBOUND_LIMITER",
       "namespace_id": "2026100493",
+      "simple": {
+        "limit": 300,
+        "period": 60
+      }
+    },
+    {
+      "name": "HOOK_INBOUND_LIMITER",
+      "namespace_id": "2026100461",
       "simple": {
         "limit": 300,
         "period": 60
@@ -180,6 +189,10 @@
       {
         "name": "RELAY",
         "class_name": "RelayObject"
+      },
+      {
+        "name": "HOOK",
+        "class_name": "HookObject"
       }
     ]
   },
@@ -211,6 +224,10 @@
     {
       "tag": "v7",
       "new_sqlite_classes": ["RelayObject"]
+    },
+    {
+      "tag": "v8",
+      "new_sqlite_classes": ["HookObject"]
     }
   ]
 }

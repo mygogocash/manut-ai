@@ -15,7 +15,8 @@ import { unstable_readConfig, unstable_startWorker } from "wrangler";
 //      every page with its headers, whether or not the browser sends fetch metadata (older phones do not);
 //   3. the API Worker, started beside it, hands it the pages and keeps every API path;
 //   4. every environment, and the test Worker's own config, binds the same ingress limiters, and no limiter's namespace id is
-//      used twice in any of them (item 143).
+//      used twice in any of them (item 143);
+//   5. no environment sets HOOKS_ENABLED, so webhook addresses stay switched off until the owner turns them on (item 109).
 // Nothing leaves this machine: Worker fetches to the internet are refused, Miniflare's cf.json download is off,
 // the only env file is an empty one, and no Cloudflare account is used. It is not evidence of a deployed Worker.
 
@@ -49,6 +50,15 @@ for (const env of [undefined, "dev", "staging", "prod"]) {
   }
   checked++;
 }
+// 5. Webhook addresses (item 109, src/hooks.ts) ship switched off: no environment of the deployed config sets HOOKS_ENABLED,
+// dev included, so every /v1/inbound/hook/<id> answers what a path that does not exist answers until the owner turns them on.
+// Turning them on is then a change to this check too, which the owner makes.
+for (const env of [undefined, "dev", "staging", "prod"]) {
+  const api = unstable_readConfig({ config: "wrangler.jsonc", env }, { hideWarnings: true });
+  assert.equal(api.vars?.HOOKS_ENABLED, undefined, `${env ?? "top level"}: HOOKS_ENABLED stays unset until the owner turns webhooks on`);
+  checked++;
+}
+
 // The owner's choice of host for dev (docs/decisions.md): the API Worker owns dev.manut.xyz as its custom domain.
 const dev = unstable_readConfig({ config: "wrangler.jsonc", env: "dev" }, { hideWarnings: true });
 assert.deepEqual(dev.routes, [{ pattern: "dev.manut.xyz", custom_domain: true }], "dev serves on dev.manut.xyz");

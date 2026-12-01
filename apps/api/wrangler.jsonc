@@ -19,6 +19,11 @@
   // staging and production, where every /relay/ route answers 503
   // relay_disabled until the owner turns the relay on there
   // (docs/relay-protocol-v1.md, the kill switch).
+  // HOOKS_ENABLED is set nowhere, dev included (item 109): until the owner
+  // turns webhooks on, /v1/inbound/hook/<id> answers what a path that does not
+  // exist answers and the relay keeps no webhook address. It needs
+  // RELAY_ENABLED too. scripts/one-origin-contract.mjs fails a config that
+  // sets it, so turning it on is a change to that check as well.
   // The relay's Web Push key (item 78d, src/web-push.ts) is two Wrangler
   // secrets, never in this file: WEB_PUSH_PRIVATE_KEY (base64url of the P-256
   // scalar) and WEB_PUSH_PUBLIC_KEY (base64url of the 65-byte point), put
@@ -130,7 +135,8 @@
           {"name": "SCHEDULES", "class_name": "ScheduleObject"},
           {"name": "TENANT", "class_name": "TenantObject"},
           {"name": "COMPANY", "class_name": "CompanyObject"},
-          {"name": "RELAY", "class_name": "RelayObject"}
+          {"name": "RELAY", "class_name": "RelayObject"},
+          {"name": "HOOK", "class_name": "HookObject"}
         ]
       },
       "ratelimits": [
@@ -162,6 +168,14 @@
         {
           "name": "LINEAR_INBOUND_LIMITER",
           "namespace_id": "2026112308",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
+        },
+        {
+          "name": "HOOK_INBOUND_LIMITER",
+          "namespace_id": "2026112362",
           "simple": {
             "limit": 300,
             "period": 60
@@ -281,7 +295,8 @@
           {"name": "SCHEDULES", "class_name": "ScheduleObject"},
           {"name": "TENANT", "class_name": "TenantObject"},
           {"name": "COMPANY", "class_name": "CompanyObject"},
-          {"name": "RELAY", "class_name": "RelayObject"}
+          {"name": "RELAY", "class_name": "RelayObject"},
+          {"name": "HOOK", "class_name": "HookObject"}
         ]
       },
       "ratelimits": [
@@ -313,6 +328,14 @@
         {
           "name": "LINEAR_INBOUND_LIMITER",
           "namespace_id": "2026112313",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
+        },
+        {
+          "name": "HOOK_INBOUND_LIMITER",
+          "namespace_id": "2026112363",
           "simple": {
             "limit": 300,
             "period": 60
@@ -432,7 +455,8 @@
           {"name": "SCHEDULES", "class_name": "ScheduleObject"},
           {"name": "TENANT", "class_name": "TenantObject"},
           {"name": "COMPANY", "class_name": "CompanyObject"},
-          {"name": "RELAY", "class_name": "RelayObject"}
+          {"name": "RELAY", "class_name": "RelayObject"},
+          {"name": "HOOK", "class_name": "HookObject"}
         ]
       },
       "ratelimits": [
@@ -464,6 +488,14 @@
         {
           "name": "LINEAR_INBOUND_LIMITER",
           "namespace_id": "2026112318",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
+        },
+        {
+          "name": "HOOK_INBOUND_LIMITER",
+          "namespace_id": "2026112364",
           "simple": {
             "limit": 300,
             "period": 60
@@ -603,7 +635,10 @@
   // account's limiters either. Buddy's chat follows (2026112357 here, 58, 59
   // and 60 in dev, staging and prod; chat.ts, item 143), per source address,
   // before the owner's session is read; not checked against the account's
-  // limiters either. The next limiter's ids start at 2026112361.
+  // limiters either. Webhook deliveries follow (2026112361 here, 62, 63 and 64
+  // in dev, staging and prod; hooks.ts, item 109), per source group, before a
+  // switch or the address's object is read; not checked against the account's
+  // limiters either. The next limiter's ids start at 2026112365.
   "ratelimits": [
     {
       "name": "AUTH_EXCHANGE_LIMITER",
@@ -633,6 +668,14 @@
     {
       "name": "LINEAR_INBOUND_LIMITER",
       "namespace_id": "2026112303",
+      "simple": {
+        "limit": 300,
+        "period": 60
+      }
+    },
+    {
+      "name": "HOOK_INBOUND_LIMITER",
+      "namespace_id": "2026112361",
       "simple": {
         "limit": 300,
         "period": 60
@@ -768,6 +811,10 @@
       {
         "name": "RELAY",
         "class_name": "RelayObject"
+      },
+      {
+        "name": "HOOK",
+        "class_name": "HookObject"
       }
     ]
   },
@@ -799,6 +846,10 @@
     {
       "tag": "v7",
       "new_sqlite_classes": ["RelayObject"]
+    },
+    {
+      "tag": "v8",
+      "new_sqlite_classes": ["HookObject"]
     }
   ]
 }
