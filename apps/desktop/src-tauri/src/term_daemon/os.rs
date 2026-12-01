@@ -572,6 +572,57 @@ mod tests {
         assert!(started_or_ended(missing, 1234, || false).is_err());
         assert!(started.elapsed() >= ENDING_WAIT && started.elapsed() < ENDING_WAIT + Duration::from_secs(2), "{:?}", started.elapsed());
     }
+    /// Item 153m: the tombstones test's open was still refused under load (CI run 46689167083 and four more times on 1 Dec).
+    /// A program on a terminal that prints and ends before its start time is read cannot finish ending until that output is
+    /// read: macOS holds the terminal's last close up to 60 ticks (600 ms) for its output to drain, and the daemon reads the
+    /// terminal only after the open. The kernel stops describing the program as it begins to end, and its wait status
+    /// cannot come within `ENDING_WAIT`. The program is described as ending, with its own start time, and its output and
+    /// its exit still come once the terminal is read.
+    #[test]
+    fn a_terminal_program_ending_with_its_output_unread_opens_with_its_own_start_time() {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        // A loaded machine can let the 600 ms pass before this test looks: that attempt proves nothing, so another
+        // program is started, and never more than five.
+        for _ in 0..5 {
+            let size = PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 };
+            let pair = native_pty_system().openpty(size).unwrap();
+            let mut terminal = pair.master.try_clone_reader().unwrap();
+            let mut cmd =
+                CommandBuilder::from_argv(vec!["/bin/sh".into(), "-c".into(), "printf 'finished\\n'".into()]);
+            cmd.cwd("/private/tmp");
+            let before = spawn_clock();
+            let mut child = pair.slave.spawn_command(cmd).unwrap();
+            drop(pair.slave);
+            let pid = child.process_id().unwrap();
+            let until = Instant::now() + Duration::from_secs(5);
+            while crate::running::process_start(pid).is_some() {
+                assert!(Instant::now() < until, "the program never began to end");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if child.try_wait().unwrap().is_some() {
+                continue;
+            }
+            let (started, reaped) = started_or_ended(pid, 1234, || matches!(child.try_wait(), Ok(Some(_))))
+                .expect("a program that is ending was refused");
+            assert!(!reaped, "a program still ending was taken as reaped");
+            assert!(started >= before && started <= spawn_clock(), "{started} is not the program's own start ({before})");
+            let mut output = Vec::new();
+            terminal.read_to_end(&mut output).unwrap();
+            assert!(String::from_utf8_lossy(&output).contains("finished"));
+            assert!(child.wait().unwrap().success(), "the program's exit did not come once its output was read");
+            return;
+        }
+        panic!("no program was seen ending with its output unread in five tries");
+    }
+    /// The look for an ending program reads the same start time, in the same unit, as `running::process_start`, so the
+    /// identity it gives an open is the one a later Stop compares; a pid no look describes gets none.
+    #[test]
+    fn the_ending_look_reads_a_live_program_as_running_does() {
+        let me = std::process::id();
+        assert!(ending_start(me).is_some());
+        assert_eq!(ending_start(me), crate::running::process_start(me));
+        assert_eq!(ending_start(99_999_999), None);
+    }
     #[test]
     fn standard_key_pipe_has_both_ends_close_on_exec() {
         let (read, write) = std::io::pipe().unwrap();
@@ -603,17 +654,41 @@ fn spawn_clock() -> u64 {
         .unwrap_or(0)
 }
 
-/// How long a program that is ending may take, from the moment the kernel stops describing it, until its wait status can
-/// be read: a moment on an idle machine, and longer on a loaded one (CI's macOS runner, run 46596137077).
+/// How long an open keeps looking for a program that no look describes and whose wait status has not come. XNU ends the
+/// plain look and begins the look that finds zombies on the same mark (`P_REF_DEAD`), so for this daemon's own unreaped
+/// child one of the three answers comes at once, and this is only a margin. Before item 153m it was the whole remedy for
+/// an ending program (CI's macOS runner, run 46596137077), and too short for one whose output was unread.
 const ENDING_WAIT: Duration = Duration::from_millis(250);
 
+/// When this daemon's own unreaped child started, read even while it is ending, in the unit of `running::process_start`.
+/// macOS stops describing a program to the plain look (`proc_pidinfo`'s argument 0, which `running::process_start` uses)
+/// as it begins to end, and a program that printed to its terminal stays ending, with its wait status not come, until
+/// that output is read or for up to 600 ms: the kernel holds the terminal's last close for its output to drain (XNU's
+/// `ptsclose`, 60 ticks), and the daemon reads a terminal only after its open (item 153m). The look that also finds zombies (argument 1) describes the
+/// program throughout, with its own start time. Only `started_or_ended` uses it: a Stop still checks a program with the
+/// plain look, so a program that is ending is never signalled (S8).
+fn ending_start(pid: u32) -> Option<u64> {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDTBSDINFO,
+            1,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    (n == size).then(|| info.pbi_start_tvsec * 1000 + info.pbi_start_tvusec / 1000)
+}
+
 /// A program's identity right after this daemon started it, and whether it is already reaped. A program can end
-/// before its start time is read, and the kernel no longer describes an ending child, a moment before its wait status
-/// can be read; only that status proves it ended, so it is looked for until `ENDING_WAIT`, which only a program that
-/// ends as it starts can cost the daemon. Then the time before the spawn stands for its start: its exit is recorded as
-/// any other, and it can never be signalled, being reaped. Anything else unreadable refuses the open, so a live program
-/// never gets a guessed identity that a later Stop would not match. The child is this daemon's and not yet reaped, so no
-/// other process can hold its pid while it looks.
+/// before its start time is read, and the plain look stops describing it as it begins to end. Its wait status, once it
+/// has come, proves it ended: then the time before the spawn stands for its start, its exit is recorded as any other,
+/// and it can never be signalled, being reaped. Before that status comes, the look that finds a program that is ending
+/// gives its own start time, and it is reaped later as any other. Nothing else is taken, and an open none of these
+/// answers within `ENDING_WAIT` is refused, so a live program never gets a guessed identity that a later Stop would not
+/// match. The child is this daemon's and not yet reaped, so no other process can hold its pid while it looks.
 fn started_or_ended(pid: u32, before: u64, mut ended: impl FnMut() -> bool) -> io::Result<(u64, bool)> {
     let until = Instant::now() + ENDING_WAIT;
     loop {
@@ -622,6 +697,9 @@ fn started_or_ended(pid: u32, before: u64, mut ended: impl FnMut() -> bool) -> i
         }
         if ended() {
             return Ok((before, true));
+        }
+        if let Some(started) = ending_start(pid) {
+            return Ok((started, false));
         }
         if Instant::now() >= until {
             return Err(refused_at(
