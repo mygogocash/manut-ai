@@ -84,7 +84,7 @@ interface BufferExtra {
 /** The Kitty keyboard protocol's state (xterm 6.1 `coreService.kittyKeyboard`): the flags in force, each screen's
  *  flags while the other is shown, and each screen's stack of pushed flags (`CSI > flags u`), so a program that
  *  pushed modes inside each other pops back to the outer one (`CSI < u`) after its terminal was parked. */
-interface KittyState {
+export interface KittyState {
   flags: number;
   mainFlags: number;
   altFlags: number;
@@ -119,14 +119,15 @@ function readKitty(term: Terminal): KittyState | null {
   return { flags: k.flags, mainFlags: k.mainFlags, altFlags: k.altFlags, mainStack: [...k.mainStack], altStack: [...k.altStack] };
 }
 
-function writeKitty(term: Terminal, c: KittyState): void {
+export function putKitty(term: Terminal, c: KittyState): boolean {
   const k = kittyOf(term);
-  if (!k || !nums(k.mainStack) || !nums(k.altStack)) return;
+  if (!k || !nums(k.mainStack) || !nums(k.altStack)) return false;
   k.flags = c.flags;
   k.mainFlags = c.mainFlags;
   k.altFlags = c.altFlags;
   k.mainStack = [...c.mainStack];
   k.altStack = [...c.altStack];
+  return true;
 }
 
 type RawBuffer = {
@@ -180,7 +181,7 @@ export function putCarried(term: Terminal, c: Carried): void {
   writeBuffer(bs?.normal, c.normal);
   writeBuffer(bs?.alt, c.alt);
   // after the snapshot: its switch to the alternate screen (when one was shown) moved the flags already
-  if (c.kitty) writeKitty(term, c.kitty);
+  if (c.kitty) putKitty(term, c.kitty);
   if (c.scrolledUp > 0) {
     try {
       term.scrollLines(-c.scrolledUp);
