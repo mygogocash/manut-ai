@@ -237,17 +237,23 @@ export class TestPhone {
   #secret: Uint8Array | null = null;
   rp: RelyingParty | null = null;
 
-  constructor(params: { name: string; connect: PhoneConnect; authenticator?: TestAuthenticator }) {
+  /** The hello to say on a road whose door does not take the relay's (the local road's, item 108j), or null for the
+   *  relay's, which carries the token. */
+  readonly #hello: ((p: { hostId: string; device: string; token: string }) => Promise<string | null>) | null;
+
+  constructor(params: { name: string; connect: PhoneConnect; authenticator?: TestAuthenticator; hello?: (p: { hostId: string; device: string; token: string }) => Promise<string | null> }) {
     this.name = params.name;
     this.#connect = params.connect;
     this.authenticator = params.authenticator ?? new TestAuthenticator();
+    this.#hello = params.hello ?? null;
   }
 
   /** Dials the relay as `device` with `token` and waits for `ready`. */
   async #dial(hostId: string, device: string, token: string): Promise<{ socket: PhoneSocket; inbox: Inbox }> {
+    const own = this.#hello ? await this.#hello({ hostId, device, token }) : null;
     const socket = await this.#connect(hostId);
     const inbox = new Inbox(socket);
-    socket.send(JSON.stringify({ t: "hello", v: 1, device, token }));
+    socket.send(own ?? JSON.stringify({ t: "hello", v: 1, device, token }));
     const ready = json(await inbox.next());
     if (ready?.t !== "ready") throw new Error(`relay said ${JSON.stringify(ready)} ${JSON.stringify(inbox.closed)}`);
     return { socket, inbox };

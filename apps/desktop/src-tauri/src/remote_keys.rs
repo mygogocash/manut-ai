@@ -49,7 +49,7 @@ const MAX_NAME_CHARS: usize = 64;
 const MAX_CREDENTIAL_CHARS: usize = 1364;
 
 /// The Mac's relay key, as its JWK's fields. Wiped when dropped.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostKey {
     pub d: String,
@@ -60,6 +60,14 @@ pub struct HostKey {
 impl Drop for HostKey {
     fn drop(&mut self) {
         self.d.zeroize();
+    }
+}
+
+/// `d` is the private key, so printing a key, or a document that holds one, shows only its public half. A derived Debug
+/// printed `d` whole: found by item 108j's second round on 1 Dec 2026, though nothing printed a key yet.
+impl std::fmt::Debug for HostKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostKey").field("d", &"<redacted>").field("x", &self.x).field("y", &self.y).finish()
     }
 }
 
@@ -84,10 +92,11 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// One paired phone. `k` is wiped when dropped; nothing else in it is secret. `level`, `terminal` and `manage` are left
-/// out when they are the default (Answer, neither permission), so a record of a phone never narrowed reads in a build
-/// from before them.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+/// One paired phone. `k` is the channel's secret and is wiped when dropped; `token_hash` keys the local road's hello
+/// (item 108j), so on a local network it opens the machine's local door as that device, though not the channel. Neither
+/// shows in `Debug`. `level`, `terminal` and `manage` are left out when they are the default (Answer, neither
+/// permission), so a record of a phone never narrowed reads in a build from before them.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Device {
     pub id: String,
@@ -110,6 +119,26 @@ pub struct Device {
 impl Drop for Device {
     fn drop(&mut self) {
         self.k.zeroize();
+    }
+}
+
+/// Every field but the two secrets, so that no log line, error or failed assertion made from a record holds either.
+impl std::fmt::Debug for Device {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Device")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("paired_at", &self.paired_at)
+            .field("last_seen", &self.last_seen)
+            .field("k", &"<redacted>")
+            .field("token_hash", &"<redacted>")
+            .field("credential_id", &self.credential_id)
+            .field("public_key", &self.public_key)
+            .field("sign_count", &self.sign_count)
+            .field("level", &self.level)
+            .field("terminal", &self.terminal)
+            .field("manage", &self.manage)
+            .finish()
     }
 }
 
@@ -706,6 +735,24 @@ mod tests {
         let mut h = host();
         change(&mut h);
         h
+    }
+
+    /// K is the channel's secret and the token's hash keys the local road's hello (item 108j): a record printed, alone or in
+    /// the whole document, shows neither.
+    #[test]
+    fn a_device_record_never_shows_k_or_its_token_hash() {
+        let d = device(7);
+        let shown = format!("{d:?} {:#?}", Doc { v: 1, host: None, devices: vec![device(7)] });
+        assert!(!shown.contains(&d.k[..16]) && !shown.contains(&d.token_hash[..12]), "{shown}");
+        assert!(shown.contains(&d.id) && shown.contains("<redacted>"), "{shown}");
+    }
+
+    /// The host's relay key is printed with its public half only, alone or inside the whole document.
+    #[test]
+    fn the_hosts_key_never_shows_its_private_half() {
+        let shown = format!("{:?} {:#?}", host(), Doc { v: 1, host: Some(host()), devices: vec![] });
+        assert!(!shown.contains(&D[..16]), "{shown}");
+        assert!(shown.contains(X) && shown.contains("<redacted>"), "{shown}");
     }
 
     fn device_with(n: u8, change: impl FnOnce(&mut Device)) -> Device {

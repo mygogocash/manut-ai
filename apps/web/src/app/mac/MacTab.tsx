@@ -152,7 +152,7 @@ export function MacTab({ s, backend, practice = null, opened = null, scanner, no
               <span className="hint" style={{ margin: 0 }}>{paired?.link === "live" ? m.online : paired?.link === "connecting" && paired.down === null ? m.rowConnecting : seen ? m.lastSeen(whenText(s, new Date(seen).toISOString(), now())) : m.notSeen}</span>
               {paired && !paired.cleared && (status || paired.chats) && <span className="hint" style={{ margin: 0 }}>{m.machineLoad(status?.working ?? paired.chats?.filter((c) => c.state === "working").length ?? 0, status?.waiting ?? 0, paired.chats?.filter((c) => c.state === "needs_you").length ?? 0)}</span>}
             </button>
-            {paired?.machine && <MachineTelemetry m={m} info={paired.machine} lastSeen={paired.confirmedAt} live={paired.link === "live"} road={paired.road ?? null} />}
+            {paired?.machine && <MachineTelemetry m={m} info={paired.machine} lastSeen={paired.confirmedAt} live={paired.link === "live"} road={paired.road === "local" ? null : paired.road ?? null} />}
             <MachineManagement m={m} remote={e.remote} machines={machines} id={e.id} />
             {(machines.selected !== e.id || newThread) && paired && <MachineActions m={m} remote={e.remote} forget={<Forget m={m} remote={e.remote} forgetting={paired.forgetting} />} />}
           </li>;

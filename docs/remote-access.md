@@ -510,6 +510,10 @@ there first (the relay after 1.5 seconds), and keeps the name with the paired Ma
 Mac's tailnet door connects; only a paired phone with no tailnet door has no way to its Mac. So with the relay switched
 off, a phone on the tailnet pairs and works, and this road needs no server of ours.
 
+Item 108j adds one field to this same `road` message: `local`, the addresses of the machine's local-network door or `null`,
+told only to a paired desktop inside the channel and read only by the desktop app (`docs/multi-machine.md`, part 3, "What 108j
+built"). A phone hears the `road` message without it, and no pairing code carries it.
+
 Left: **78f-2c**, the phone: the pairing code and the encrypted channel carry the Mac's tailnet
 name, the phone tries the tailnet first and starts the relay after 1.5 seconds, and `APP_POLICY` gains
 `wss://*.ts.net:47100` and nothing wider.
@@ -595,7 +599,9 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
 - **Network access as a port on the local network.** The other apps have it because one is a web server and the
   other a native phone app. A page loaded over plain HTTP on the local network is not a secure context, so the browser
   blocks the encryption and passkeys this design needs, and it would open a port on shop Wi-Fi that customers share.
-  Tailscale is built instead, under its HTTPS name (the second road, above).
+  Tailscale is built instead, under its HTTPS name (the second road, above). Still true for the phone page. Item 108j
+  (30 Nov 2026, the owner's yes) opens one narrow door for the desktop app only, off until a person turns it on, never
+  announced and on private addresses alone: `docs/multi-machine.md`, part 3.
 - **A hosted connect service with a count of tunnels.** That is the other app's paid tunnel for each machine. This
   relay has no slots to count.
 - **Webhooks held while offline.** LINE and Linear already arrive at the Worker (`/v1/inbound/`) and wait there.

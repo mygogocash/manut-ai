@@ -86,6 +86,12 @@ export const PASSKEY_MS = 130_000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
+/// The name the desktop app pairs by, as a phone's browser pairs as "iPhone, Safari". `phoneName` never makes it, since no
+/// browser it names is "Manut AI", so a machine reads it as "this connection is a paired desktop" (item 108j: only a
+/// desktop is told where the machine's local door is). It is a label the client gave at pairing, not a proof: a device
+/// that holds the pairing could call itself anything, and the most it gains is that address, which a desktop is given.
+export const DESKTOP_NAME = "Mac, Manut AI";
+
 /// "iPhone, Safari", from what the browser says it is, for the Mac's list of phones. Only the kind of phone and the
 /// browser: never a model number or a version.
 export function phoneName(userAgent: string): string {

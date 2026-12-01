@@ -38,6 +38,11 @@ sha2 = "0.11"
 toml = "1"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 data-encoding = "2.11.1"
+# The local road's hello (item 108j, local_socket.rs and remote_door.rs): an HMAC-SHA256 proof in place of the door token,
+# made by the desktop's shell and checked by the machine's door in constant time. Already in the tree (rustls builds on
+# it, under the updater's reqwest), so nothing new is built; `default-features = false` asks for no feature the tree does
+# not already build it with.
+ring = { version = "0.17", default-features = false }
 # Codex writes its finished sessions as `rollout-*.jsonl.zst` (zst.rs, item 106b). A pure-Rust decoder, pinned exactly.
 # `default-features = false, features = ["std"]` leaves out `hash`, which would pull in twox-hash, a crate the tree does
 # not hold: the hash only checks a frame's optional content checksum, and a damaged file is refused here by its decoding

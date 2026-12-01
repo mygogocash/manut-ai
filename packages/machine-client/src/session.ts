@@ -39,11 +39,14 @@ export interface SessionDeps {
   readonly origin: string;
   readonly connect: PhoneConnect;
   readonly timers?: Timers;
+  /// Told what the Mac's `road` message says of its local-network door, from inside the opened channel (item 108j). Only the
+  /// desktop gives one: the browser page never uses that road and ignores the field.
+  readonly onLocalRoad?: (value: unknown) => void;
 }
 
 /// What the tab needs of a session, so practice mode can stand in for the Mac.
 export interface MacLink {
-  readonly road?: "relay" | "tailnet" | null;
+  readonly road?: "relay" | "tailnet" | "local" | null;
   request(message: Message, ms?: number): Promise<Message | null>;
   close(): void;
   onEvent: ((message: Message) => void) | null;
@@ -67,8 +70,10 @@ export class MacSession implements MacLink {
   onEvent: ((message: Message) => void) | null = null;
   onRoad: ((road: Road | null) => void) | null = null;
   onEnd: ((end: SessionEnd) => void) | null = null;
+  readonly #onLocalRoad: ((value: unknown) => void) | null;
 
-  constructor(pipe: RelayPipe, channel: Channel, timers: Timers, readonly road: "relay" | "tailnet" | null = null) {
+  constructor(pipe: RelayPipe, channel: Channel, timers: Timers, readonly road: "relay" | "tailnet" | "local" | null = null, onLocalRoad: ((value: unknown) => void) | null = null) {
+    this.#onLocalRoad = onLocalRoad;
     this.#pipe = pipe;
     this.#channel = channel;
     this.#timers = timers;
@@ -106,6 +111,8 @@ export class MacSession implements MacLink {
     }
     if (message.t === "event" || message.t === "status" || message.t === "term_output" || message.t === "term_closed") this.onEvent?.(message);
     else if (message.t === "road") {
+      // Said inside the opened channel, so it is the Mac's own word: the only place a local address is ever learned from.
+      this.#onLocalRoad?.(message.local);
       const road = readRoad(message);
       if (road !== undefined) this.onRoad?.(road);
     }
@@ -174,7 +181,7 @@ export function dialDoor(deps: SessionDeps, target: DoorTarget, timers: Timers):
   const relay = relayUrl(deps.origin, target.hostId);
   const tail = target.tailnet ? tailnetUrl(target.tailnet, target.hostId) : null;
   const dial = async (url: string, road: "relay" | "tailnet") => {
-    const result = await dialRelay({ connect: deps.connect, url, device: target.device, token: target.token, timers });
+    const result = await dialRelay({ connect: deps.connect, url, hello: { device: target.device, token: target.token }, timers });
     return result.ok ? { ...result, road } : result;
   };
   if (!tail) return relay ? dial(relay, "relay") : Promise.resolve({ ok: false, end: { why: "lost" } });
@@ -222,7 +229,20 @@ export async function openSession(deps: SessionDeps, mac: PairedMac): Promise<{ 
   const timers = deps.timers ?? systemTimers;
   const dialled = await dialRoads(deps, mac, timers);
   if (!dialled.ok) return { ok: false, end: dialled.end };
-  const pipe = dialled.pipe;
+  return proveSession(mac, dialled.pipe, timers, dialled.road, deps.onLocalRoad ?? null);
+}
+
+/// The handshake proved with K over a pipe that said `ready`: a hello and nothing else is sent until the Mac's welcome has
+/// proved K and this paired Mac's host id (R10), and a welcome that does not is the end of that road. Split out of
+/// `openSession` so the desktop's local road, which is not the shared package's to dial, finishes the same proof before it
+/// may win the race against the others.
+export async function proveSession(
+  mac: PairedMac,
+  pipe: RelayPipe,
+  timers: Timers,
+  road: "relay" | "tailnet" | "local",
+  onLocalRoad: ((value: unknown) => void) | null = null,
+): Promise<{ ok: true; session: MacSession } | { ok: false; end: SessionEnd }> {
   try {
     const { hello, phone } = await startSession({ hostId: mac.hostId, deviceId: mac.deviceId, secret: mac.k });
     pipe.send(hello);
@@ -235,7 +255,7 @@ export async function openSession(deps: SessionDeps, mac: PairedMac): Promise<{ 
     }
     const { finish, channel } = await phone.receiveWelcome(welcome);
     pipe.send(finish);
-    return { ok: true, session: new MacSession(pipe, channel, timers, dialled.road) };
+    return { ok: true, session: new MacSession(pipe, channel, timers, road, onLocalRoad) };
   } catch {
     pipe.close();
     return { ok: false, end: { why: "refused" } };

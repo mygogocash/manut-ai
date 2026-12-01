@@ -414,6 +414,7 @@ describe("the road message (item 78f-2c)", () => {
   it("tells a phone at each session where the Mac's tailnet door is, or that it has none, and again when that changes", async () => {
     const h = macHarness({ door: servingDoor() });
     await turnOn(h);
+    // a phone, which never hears the `local` field: only a paired desktop is told where the local door is (item 108j)
     const { phone } = await pairPhone(h);
     const session = await phone.connect();
     expect(await session.roadsHeard(1)).toEqual([{ t: "road", name: null }]);

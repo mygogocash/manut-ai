@@ -41,19 +41,6 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
   `views.ts` reports input sent without a hold as done; no `on_download` is set (refuse by name); `Cargo.toml` should name
   the `NSImage` feature rather than lean on tao's.
 
-## 108j
-
-- The owner said yes on 30 Nov, as recommended: desktop to machine only, off by default, private addresses only, never
-  announced on the network, the same pairing, K and passkeys as the relay and Tailscale; built last of 108.
-- A socket the Rust shell opens and hands to the page over a Tauri channel, as 78f's door hands frames the other way
-  (part 12). No shortcut on a private network (part 2): a network being private says nothing about the person's yes.
-- The lead's review (1 Dec) held it out of train 16: the local road dialled `ws://` and its first message carried the
-  device's door token, a bearer the door and the cloud relay both accept, so anyone on the Wi-Fi could take it and replay
-  it. The 27 Nov row had assumed the end-to-end channel covered the hello. The fix (brief `108j-opus-fix.md`): the token
-  never leaves the desktop on the local road; the hello carries an HMAC over a fresh nonce and the time, keyed by the
-  token's hash, and the door stays silent before it. With it: a private peer on every socket, at most four waiting per
-  peer, no tunnel interfaces, bounded buffers, and `road.local` to desktops only.
-
 ## 108k
 
 - In flight on `feat/web-terminal`: built by Codex on 30 Nov, with its own checks green (web 1,024 tests at
@@ -176,7 +163,9 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
   test files in 5.75 s, 88 percent of it module import and setup.
 - The choices: the edit-and-test loop (only the tests a change touches, locally and in CI, the honest 100x for "did I break
   it"); CI itself (profile the long shards, cut import and setup); or Buddy's answer on Connected (stream it instead of
-  answering whole). The owner picks one.
+  answering whole). The owner picked CI's run time on 1 Dec (`docs/decisions/2026-12-01-owner-answers.md`).
+- Measured on 1 Dec (train 17's run 46574221489): Playwright shards 8 m 52 s to 12 m 28 s, Rust on macOS 7 m 30 s, desktop
+  tests 2 m 35 s, the phone runs about 6 to 7 minutes, the rest under 2 minutes; about 20 minutes from push to green.
 
 ## 181
 

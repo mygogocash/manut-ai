@@ -13,14 +13,16 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import "./remote.css";
 import { type Key, locale, t } from "../i18n";
 import { Toggle } from "../pages/kit";
+import { inTauri } from "../lib/tauri";
 import { Modes } from "../ui/Modes";
 import type { RemoteSnapshot } from "../remote/host";
 import { type Level, OFFERED_LEVELS } from "../remote/levels";
 import type { PairingView } from "../remote/pairing";
 import { QrCode } from "../remote/QrCode";
-import { acceptAndTurnOn, acceptTailscaleAndTurnOn, consentCovers, readChoice, readTailscaleChoice, remoteMac, TAILSCALE_CONSENT_VERSION, turnOff, turnOn, turnTailscaleOff, turnTailscaleOn, useRemote } from "../remote/state";
+import { acceptAndTurnOn, acceptLocalAndTurnOn, acceptTailscaleAndTurnOn, consentCovers, LOCAL_CONSENT_VERSION, readChoice, readLocalChoice, readTailscaleChoice, remoteMac, TAILSCALE_CONSENT_VERSION, turnLocalOff, turnLocalOn, turnOff, turnOn, turnTailscaleOff, turnTailscaleOn, useRemote } from "../remote/state";
 import { readTailscale, tailscaleLine, type TailscaleState } from "../remote/tailscale";
 import { Row } from "./DevRow";
+import { LocalRoadSection } from "./LocalRoadSection";
 import { MachineSection } from "./MachineSection";
 
 /** The consent sheet's points, in order. `rm.consent.operator` is the owner's to write (a marked placeholder). */
@@ -82,6 +84,13 @@ export interface RemoteViewProps {
   /** Tailscale on this Mac (item 78f-2b), read when the page opens; null until read, or where there is no shell. */
   readonly tailscaleHere?: TailscaleState | null;
   readonly tailscaleConsenting?: boolean;
+  /** The local-network road (item 108j): shown only where the shell has a door for it (the desktop app, not a browser), and
+   *  while the main switch is on. `localConsenting` is its own sheet, asked before the door can open. */
+  readonly localHere?: boolean;
+  readonly localConsenting?: boolean;
+  onLocal?(on: boolean): void;
+  onLocalAccept?(): void;
+  onLocalDecline?(): void;
   onTailscale?(on: boolean): void;
   onTailscaleAccept?(): void;
   onTailscaleDecline?(): void;
@@ -268,6 +277,8 @@ export function RemoteView(props: RemoteViewProps) {
         </Row>
       </div>
       {snapshot.on && props.tailscaleHere && <TailscaleRoad {...props} here={props.tailscaleHere} />}
+      {snapshot.on && props.localHere && <LocalRoadSection road={snapshot.local ?? { state: "off" }} consenting={props.localConsenting ?? false}
+        onSwitch={(on) => props.onLocal?.(on)} onAccept={() => props.onLocalAccept?.()} onCancel={() => props.onLocalDecline?.()} />}
       {connected.length > 0 && (
         <div className="st-note rm-live" role="status" data-testid="remote-connected">
           {connected.length === 1 ? t("rm.connected", { name: connected[0]!.name }) : t("rm.connectedMany", { n: connected.length })}
@@ -369,6 +380,7 @@ export function RemotePage() {
   const [consenting, setConsenting] = useState(false);
   const [here, setHere] = useState<TailscaleState | null>(null);
   const [tsConsenting, setTsConsenting] = useState(false);
+  const [localConsenting, setLocalConsenting] = useState(false);
   useEffect(() => {
     // what Tailscale says on this Mac, read again whenever the main switch changes; only the shell's read, nothing changed
     if (!snapshot.on) return;
@@ -402,6 +414,7 @@ export function RemotePage() {
       onSwitch={(on) => {
         if (!on) {
           setConsenting(false);
+          setLocalConsenting(false);
           turnOff();
           return;
         }
@@ -428,6 +441,22 @@ export function RemotePage() {
       onTerminal={(id, on) => void remoteMac().setTerminal(id, on).catch(() => undefined)}
       onCloseTerminal={(id) => void remoteMac().closeTerminal(id).catch(() => undefined)}
       onManage={(id, on) => void remoteMac().setManage(id, on).catch(() => undefined)}
+      localHere={inTauri()}
+      localConsenting={localConsenting}
+      onLocal={(on) => {
+        if (!on) {
+          setLocalConsenting(false);
+          turnLocalOff();
+          return;
+        }
+        if (consentCovers(readLocalChoice(), LOCAL_CONSENT_VERSION)) void turnLocalOn();
+        else setLocalConsenting(true);
+      }}
+      onLocalAccept={() => {
+        setLocalConsenting(false);
+        void acceptLocalAndTurnOn();
+      }}
+      onLocalDecline={() => setLocalConsenting(false)}
       tailscaleHere={here}
       tailscaleConsenting={tsConsenting}
       onTailscale={(on) => {

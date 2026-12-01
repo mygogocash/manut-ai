@@ -25,6 +25,9 @@ export interface LiveParams {
   readonly label: string;
   readonly now?: () => number;
   readonly timers?: Timers;
+  /// What a Mac says, inside the channel, of its local-network door (item 108j): the desktop keeps it for the next connect.
+  /// The browser page gives none.
+  readonly onLocalRoad?: (hostId: string, value: unknown) => void;
 }
 
 export function liveBackend(params: LiveParams): MacBackend {
@@ -46,7 +49,8 @@ export function liveBackend(params: LiveParams): MacBackend {
         onStep,
       ),
     connect: async (mac) => {
-      const opened = await openSession({ origin: params.origin, connect: params.connect, timers }, mac);
+      const onLocalRoad = params.onLocalRoad;
+      const opened = await openSession({ origin: params.origin, connect: params.connect, timers, ...(onLocalRoad ? { onLocalRoad: (value) => onLocalRoad(mac.hostId, value) } : {}) }, mac);
       return opened.ok ? { ok: true, link: opened.session } : opened;
     },
   };

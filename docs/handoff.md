@@ -15,17 +15,17 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   13 (153b, 108k, 178, 179, and CI measuring a merge from its green item), train 14 (163f, the portable Codex runner, and
   file-editor.spec's older race fixed), train 15 (177, 153c, 153d and `claude-run.sh`), and trains 16 and 17 as
   one merge (108g, 163g, 153e, 153g, 163h and 153h, tests that never show a keychain dialog; train 16's CI failed on two
-  things 153h had already fixed, so train 17 carried it).
+  things 153h had already fixed, so train 17 carried it), and 108j on its own after two rounds of
+  fixes (the door token never on the wire; queues in bytes).
 - In flight: 153f, 153i and 163j in train 18: a Claude Opus helper merges them onto train 17, fixes what the lead's
   reviews found (153f: a blocker, a live shell offered as a kept one) and gates and pushes the train; the lead reviews its
-  resolutions and merges. 108j was held out of train 16 by the lead's review (the local road sent the door token in the
-  clear); a Claude Opus helper is fixing it (`docs/backlog-notes.md`, 108j). 108l, 108g's review follow-ups, is next.
+  resolutions and merges. 108l (108g's review follow-ups) and 180 (CI's run time, the owner's pick) are being built.
 - Next: 163k once 163j merges, then 163l, 163m and 163n; before 163n opens the second window, the three points under 163n
   in `docs/backlog-notes.md`. Every item gets the lead's review, a fresh read on another account, before it merges.
-- Capacity on 1 Dec: all four Codex accounts are out of credits, so building is on Claude helpers (`claude-run.sh`) on
-  `sub2`, `sub3`, `info` and `fronk`. Each reaches its five-hour limit after a few hours of Opus (`fronk` at 10:30,
-  `sub3` and `info` at 11:15) and leaves its work in the worktree, and a continuation brief picks it up after the reset.
-  Accounts `sub1` and `sub9` belong to an organisation that has turned Claude Code off.
+- Capacity on 1 Dec: all four Codex accounts are out of credits, and the owner chose Claude accounts over a refill:
+  helpers run with `claude-run.sh` on `sub2`, `sub3` and `info`, never on Fronk's account (`~/.claude-fronk`; the owner, 1
+  Dec). Each reaches its five-hour limit after a few hours of Opus and leaves its work in the worktree, and a continuation
+  brief picks it up after the reset. Accounts `sub1` and `sub9` belong to an organisation that has turned Claude Code off.
 - CI since train 13: a push to the pilot branch is measured from the nearest green commit it holds (the merged item's or
   train's head), so a merge and its marked plan run only the docs' short jobs (`docs/decisions/2026-11-30-ci-green-trees.md`).
   Merge trains check several items with one run (lead-merge skill); a train is where items that met are fixed (train 13

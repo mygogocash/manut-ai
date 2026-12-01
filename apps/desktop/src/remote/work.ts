@@ -14,7 +14,7 @@ export interface MachineStatus {
   asks?: number;
   keepAwake?: boolean;
   tailscale?: "off" | "starting" | "on" | "failed";
-  roads?: { relay: boolean; tailnet: boolean };
+  roads?: { relay: boolean; tailnet: boolean; local?: boolean };
   lanes?: { id: string; title: string }[];
   pairing?: { phase: string; link?: string; expiresAt?: number };
 }
