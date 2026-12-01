@@ -607,7 +607,10 @@ mod tests {
         daemon.set_nonblocking(true).unwrap();
         assert!(!closed(&daemon), "a quiet peer is still there");
         app.write_all(b"x").unwrap();
-        assert!(!closed(&daemon), "a peer with a byte waiting is still there");
+        assert!(
+            !closed(&daemon),
+            "a peer with a byte waiting is still there"
+        );
         drop(app);
         // An app that writes its last frame and quits at once: gone, though its byte is still unread. Its end is gone once
         // nothing holds it, and a program another test starts beside this one holds a copy of every descriptor this process

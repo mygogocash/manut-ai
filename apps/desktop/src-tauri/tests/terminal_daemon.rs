@@ -666,7 +666,10 @@ fn s5_a_new_daemon_that_finds_a_running_daemons_record_ends_at_once() {
     ends_at_once(&temp.0);
     assert_eq!(fs::read(temp.0.join("daemon.lock")).unwrap(), lock);
     assert_eq!(fs::read(temp.0.join("daemon.log")).unwrap(), log);
-    assert_eq!(fs::metadata(temp.0.join("daemon.sock")).unwrap().ino(), socket);
+    assert_eq!(
+        fs::metadata(temp.0.join("daemon.sock")).unwrap().ino(),
+        socket
+    );
     shutdown(&mut live);
 
     let temp = Temp::new();
@@ -686,7 +689,10 @@ fn s5_a_new_daemon_that_finds_a_running_daemons_record_ends_at_once() {
         .unwrap();
     let until = Instant::now() + door::SUCCESSOR_LOCK_WAIT;
     while unsafe { libc::flock(successor.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        assert!(Instant::now() < until, "the successor could not take the lock its predecessor let go of");
+        assert!(
+            Instant::now() < until,
+            "the successor could not take the lock its predecessor let go of"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -1018,7 +1024,10 @@ fn until_peers_closed(dir: &Path, count: usize) {
         .count()
         < count
     {
-        assert!(Instant::now() < until, "the daemon still holds a peer the test let go of");
+        assert!(
+            Instant::now() < until,
+            "the daemon still holds a peer the test let go of"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 }

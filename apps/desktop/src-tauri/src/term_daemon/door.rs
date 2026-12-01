@@ -1357,7 +1357,10 @@ mod tests {
     fn hold(file: &File) {
         let until = Instant::now() + Duration::from_secs(10);
         while !os::lock(file).unwrap() {
-            assert!(Instant::now() < until, "a lock that was let go of stayed held");
+            assert!(
+                Instant::now() < until,
+                "a lock that was let go of stayed held"
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -1495,7 +1498,10 @@ mod tests {
         first_app.write_all(b"its last frame").unwrap();
         second_app.write_all(b"its last frame").unwrap();
         let clients = vec![first, second];
-        assert!(!room(&clients), "two that are still there, with bytes unread, gave up a place");
+        assert!(
+            !room(&clients),
+            "two that are still there, with bytes unread, gave up a place"
+        );
         drop(first_app);
         drop(second_app);
         // An end is gone once nothing holds it, and a program another test starts beside this one holds a copy of every
@@ -1503,7 +1509,10 @@ mod tests {
         // drops. Nothing reads the bytes meanwhile, so a look that waited for them to be read would never find room.
         let until = Instant::now() + Duration::from_secs(10);
         while !room(&clients) {
-            assert!(Instant::now() < until, "two that closed with their last frames unread still hold their places");
+            assert!(
+                Instant::now() < until,
+                "two that closed with their last frames unread still hold their places"
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
         let mut unread = [0u8; 14];
