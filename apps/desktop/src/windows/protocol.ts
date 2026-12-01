@@ -1,4 +1,4 @@
-import { LIMITS, PROTOCOL_VERSION, type Generation, type Intent, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity, type Target } from "./types";
+import { LIMITS, PROTOCOL_VERSION, type Generation, type Intent, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity, type Target, type TerminalTarget } from "./types";
 export * from "./types";
 
 type ObjectValue = Record<string, unknown>;
@@ -275,6 +275,10 @@ export function decodeReceipt(input: unknown): Result<Receipt> {
   });
 }
 
+/** A target that is a terminal, of either kind: what the terminal binding carries and a terminal's window shows. */
+export function isTerminalTarget(target: Target): target is TerminalTarget {
+  return target.kind !== "lane";
+}
 export function sameTarget(a: Target, b: Target): boolean {
   return a.kind === "lane" ? b.kind === "lane" && a.laneId === b.laneId
     : a.kind === "session-terminal" ? b.kind === "session-terminal" && a.sessionId === b.sessionId
