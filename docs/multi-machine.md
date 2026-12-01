@@ -939,7 +939,9 @@ machine. Each is closed with a test that fails without it.
   it makes it, so a copy taken by a program started at that moment would keep the preview cut off at that address for the
   program's life (the whole Rust suite, which starts git all the time, met it twice in one run). Each socket is made
   close-on-exec and close-on-fork, after which no `fork` or `posix_spawn` gets it, and is used only if no other holder
-  took it first (`running::socket_shared`, from `PROC_FP_SHARED`); one that was taken is closed unbound. A preview on
+  took it first (`running::socket_shared`, from `PROC_FP_SHARED`); one that was taken is closed unbound. A system that
+  drops `FD_CLOFORK` (the one on CI's macOS runner takes the flag and keeps only close-on-exec) leaves a moment more: a
+  program started while a probe's socket is open holds it until it runs its own program, about a millisecond. A preview on
   exactly the address is not probed, since its own socket is what a bind there finds, and Linux runs no probe: it refuses
   an exact bind beside a listening wildcard whoever asks, unless both set SO_REUSEPORT, and its table lists every socket.
   The probe is asked first, as one bind against the read's walk of every process. What it costs: a connection that begins
@@ -1020,9 +1022,11 @@ machine. Each is closed with a test that fails without it.
   that failed, and a preview on exactly its address never probed; and, against real sockets on the Mac's loopback, the
   probe in both families, beside a shadow that also sets SO_REUSEPORT, and for an address the Mac does not have; a shadow
   on exactly `::1` kept as a fileport by the test's own process, and one kept unread in an SCM_RIGHTS message by a `sleep`
-  child, each taking the connection to `[::1]` while the read of every listener misses it and the bind finds it; eight
-  threads of probes that never find each other; and the probe's socket made close-on-exec and close-on-fork, another
-  holder seen while a duplicate or an inheriting program has it, and one another holder got first never used) and
+  child, each taking the connection to `[::1]` while the read of every listener misses it and the bind finds it; a probe
+  asked while another holds the lock waiting for it; and the probe's socket made close-on-exec, and close-on-fork where
+  the system keeps that, another holder seen while a duplicate or an inheriting program has it, and one another holder
+  got first never used; the tests wait a few seconds at most wherever they expect an address free, since on CI's runner a
+  program another test starts holds the test's sockets until it runs its own program) and
   `remote_door` 44 to 45 (the old flood from forty addresses never evicts a desktop in its hello, and a socket that
   waited the grace goes; a desktop refused while a device's sockets are young gets in at exactly the grace and stays; the
   address holding the most gives up its oldest before an older lone socket; staying full costs eight new sockets each
