@@ -226,6 +226,10 @@ impl Waiting {
     fn keep_queued(&mut self) {
         self.sent.retain(|(_, busy)| *busy);
     }
+    /// Nothing sent still waits for the agent to take it: a message that does is work the agent runs next.
+    fn is_empty(&self) -> bool {
+        self.sent.is_empty()
+    }
 }
 
 impl Input {

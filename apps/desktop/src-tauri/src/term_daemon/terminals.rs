@@ -435,9 +435,17 @@ impl Terminals {
                 }
             }
             Message::Input { id, tape } => {
-                let t = self.attached(&id, peer)?;
+                // An input for a program this app does not hold (the helper let it go: a lane's full queue, its 30 s wait, another
+                // app's attach), for one that is gone, or that races the program's exit or its close, is dropped for that program
+                // alone: nothing is queued or written (S1, S2), and the app hears, or has heard, the detach, exit or close that
+                // explains it. A refusal would end the whole connection, every kept terminal and lane on it included, since an error
+                // names no request; and one input is several frames sent without waiting, so the rest of an input whose first frame
+                // let its lane go arrive here too (153h review; train 18 review).
+                let Some(t) = self.held(&id, peer) else {
+                    return Ok(());
+                };
                 if t.pty.is_none() || t.closing.is_some() {
-                    return Err(ErrorCode::Refused);
+                    return Ok(());
                 }
                 let lane = t.record.kind == SessionKind::Lane;
                 let tape = tape as usize;
@@ -449,7 +457,18 @@ impl Terminals {
                 if t.queued.saturating_add(tail.len()) > cap
                     || t.input.len() >= crate::sessions::INPUT_QUEUE
                 {
-                    return Err(ErrorCode::Busy);
+                    if lane {
+                        // A lane whose agent has stopped reading cannot take this input. That lane alone is let go of: its queue
+                        // is emptied and nothing more of it is written (S2), and its app is told, so it shows the lane without
+                        // its history, with Stop and Resume. The connection and every other lane stay (153h review).
+                        t.detach();
+                        out.push(Delivery::new(peer, Message::Detach { id }));
+                        return Ok(());
+                    }
+                    // A terminal whose program has stopped reading drops this input, as a terminal in the app refuses a write to its
+                    // full queue (`Sessions::write`); it stays attached and takes the next input once the program reads again. It was
+                    // a `busy` refusal, which ended the connection and every kept terminal and lane on it (train 18 review).
+                    return Ok(());
                 }
                 if !tail.is_empty() {
                     let (bytes, entry) = tail.split_at(tail.len() - tape);
@@ -461,7 +480,11 @@ impl Terminals {
                 }
             }
             Message::Ack { id, bytes } => {
-                let t = self.attached(&id, peer)?;
+                // A late ack, for a session the helper has let this app go of (its 30 s wait, a takeover), is credit that no
+                // longer counts: it is dropped, never a refusal that would end the connection (153h review).
+                let Some(t) = self.live.get_mut(&id).filter(|t| t.attached == Some(peer)) else {
+                    return Ok(());
+                };
                 if bytes > t.unacked {
                     return Err(ErrorCode::InvalidRequest);
                 }
@@ -474,13 +497,14 @@ impl Terminals {
                 }
             }
             Message::Resize { id, size } => {
-                let t = self.attached(&id, peer)?;
-                t.pty
-                    .as_ref()
-                    .ok_or(ErrorCode::Refused)?
-                    .resize(size)
-                    .map_err(|_| ErrorCode::Refused)?;
-                t.record.size = size;
+                // As an input: a resize that races a detach, the program's exit or its end changes nothing, for that program
+                // alone, and never ends the connection (train 18 review). A terminal that will not take a size keeps its own.
+                let Some(t) = self.held(&id, peer) else {
+                    return Ok(());
+                };
+                if t.pty.as_ref().is_some_and(|pty| pty.resize(size).is_ok()) {
+                    t.record.size = size;
+                }
             }
             Message::Foreground { id } => {
                 // Polling can race a detach or close. A missing foreground never invalidates unrelated sessions.
@@ -493,7 +517,11 @@ impl Terminals {
                 out.push(Delivery::new(peer, Message::ForegroundReply { id, pid }));
             }
             Message::Detach { id } => {
-                self.attached(&id, peer)?.detach();
+                // A program the helper already let this app go of (its 30 s wait, a lane's full queue, another app's attach), or
+                // one that is gone, is let go of already: the app's detach crossed the helper's, and nothing is refused for it.
+                if let Some(t) = self.held(&id, peer) {
+                    t.detach();
+                }
             }
             Message::Close { id, signal } => {
                 let Some(t) = self.live.get_mut(&id) else {
@@ -513,17 +541,11 @@ impl Terminals {
         }
         Ok(())
     }
-    fn attached(&mut self, id: &str, peer: u64) -> Result<&mut Terminal, ErrorCode> {
-        self.live
-            .get_mut(id)
-            .ok_or(ErrorCode::NotFound)
-            .and_then(|t| {
-                if t.attached == Some(peer) {
-                    Ok(t)
-                } else {
-                    Err(ErrorCode::Refused)
-                }
-            })
+    /// The program `id` while app `peer` holds it, the only one whose frames may reach it (S1). None for one it does not hold or
+    /// that is gone: a frame for it concerns that program alone, and is dropped rather than refused, since a refusal names no request
+    /// and so ends the connection and everything on it (train 18 review).
+    fn held(&mut self, id: &str, peer: u64) -> Option<&mut Terminal> {
+        self.live.get_mut(id).filter(|t| t.attached == Some(peer))
     }
     pub fn tick(&mut self, now: Instant) -> Vec<Delivery> {
         let mut out = Vec::new();
@@ -726,16 +748,19 @@ pub(crate) mod tests {
             bytes.windows(8).any(|b| b == b"ask-once")
         });
         t.command(1, Message::Detach { id: id.clone() }, &[], Instant::now());
-        assert!(matches!(
-            t.command(
+        // Input from the app that let go of it (its own detach crossed it): dropped for this terminal alone, never queued or
+        // written, and never a refusal, which would end the connection (train 18 review). The ticks and the replay below show
+        // that nothing reached the program.
+        assert!(t
+            .command(
                 1,
                 Message::Input { id: id.clone(), tape: 0 },
                 b"unauthorized\n",
                 Instant::now()
-            )[0]
-            .message,
-            Message::Error { .. }
-        ));
+            )
+            .is_empty());
+        assert_eq!(t.live[&id].queued, 0);
+        assert!(t.live[&id].input.is_empty());
         let deadline = Instant::now() + Duration::from_millis(150);
         while Instant::now() < deadline {
             assert!(t.tick(Instant::now()).is_empty());
@@ -834,16 +859,17 @@ pub(crate) mod tests {
         assert!(moved
             .iter()
             .any(|d| d.peer == 1 && matches!(d.message, Message::Detach { .. })));
-        assert!(matches!(
-            t.command(
+        // the earlier app's input is no authority: dropped for that terminal alone, never queued (S1), never a refusal
+        assert!(t
+            .command(
                 1,
                 Message::Input { id: kept.clone(), tape: 0 },
                 b"bad\n",
                 Instant::now()
-            )[0]
-            .message,
-            Message::Error { .. }
-        ));
+            )
+            .is_empty());
+        assert_eq!(t.live[&kept].queued, 0);
+        assert_eq!(t.live[&kept].attached, Some(2));
         t.disconnect(1, Instant::now());
         assert!(t.live[&kept].closing.is_none());
         assert!(t.live[&ephemeral].closing.is_some());
@@ -885,13 +911,60 @@ pub(crate) mod tests {
             &vec![b'x'; INPUT_BYTES + 1],
             Instant::now(),
         );
-        assert!(matches!(
-            out[0].message,
-            Message::Error {
-                code: ErrorCode::Busy
-            }
-        ));
+        // more than the queue holds is dropped for that terminal alone, nothing of it queued, and no refusal ends the connection
+        // (train 18 review)
+        assert!(out.is_empty());
         assert_eq!(t.live[&id].queued, 0);
+        t.stop(Instant::now());
+        let until = Instant::now() + Duration::from_secs(5);
+        while !t.is_empty() {
+            t.tick(Instant::now());
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Train 18 review: a frame the app sends without waiting for an answer (an input, a resize, a detach) that concerns one terminal
+    /// it no longer holds, one that is gone, or one whose program has stopped reading, changes nothing for that terminal and is never
+    /// refused. A refusal names no request, so it ended the app's whole connection, and every kept terminal and lane on it.
+    #[test]
+    fn a_frame_for_a_terminal_this_app_no_longer_holds_or_cannot_take_is_dropped_never_refused() {
+        let mut t = Terminals::default();
+        let id = open(&mut t, 5, "read answer", true);
+        let other = open(&mut t, 6, "read answer", true);
+        // its program reads nothing yet and nothing has been ticked: the queue cannot take this, which it drops, staying attached
+        let full = t.command(1, Message::Input { id: id.clone(), tape: 0 }, &vec![b'x'; INPUT_BYTES + 1], Instant::now());
+        assert!(full.is_empty(), "a terminal's full queue was refused");
+        assert_eq!((t.live[&id].queued, t.live[&id].attached), (0, Some(1)));
+        // and takes the next input that fits
+        assert!(t.command(1, Message::Input { id: id.clone(), tape: 0 }, b"ok", Instant::now()).is_empty());
+        assert_eq!(t.live[&id].queued, 2);
+        // another app takes it: what the first app sent before it heard so changes nothing and is never refused
+        t.command(2, Message::Attach { id: id.clone(), replay: false }, &[], Instant::now());
+        let size = Size { rows: 30, cols: 100 };
+        for (message, tail) in [
+            (Message::Input { id: id.clone(), tape: 0 }, &b"late\n"[..]),
+            (Message::Resize { id: id.clone(), size }, &[][..]),
+            (Message::Detach { id: id.clone() }, &[][..]),
+        ] {
+            let name = message.name();
+            assert!(t.command(1, message, tail, Instant::now()).is_empty(), "{name} from an app that no longer holds it was refused");
+        }
+        assert_eq!(t.live[&id].attached, Some(2), "the first app's detach let the second go");
+        assert_eq!(t.live[&id].queued, 0, "the first app's input was queued");
+        assert_ne!(t.live[&id].record.size, size, "the first app's resize changed it");
+        // and a program that is gone
+        let gone = "s99-0123456789abcdef".to_string();
+        for (message, tail) in [
+            (Message::Input { id: gone.clone(), tape: 0 }, &b"x"[..]),
+            (Message::Resize { id: gone.clone(), size }, &[][..]),
+            (Message::Detach { id: gone.clone() }, &[][..]),
+        ] {
+            assert!(t.command(1, message, tail, Instant::now()).is_empty());
+        }
+        // the app's other terminal is still its own
+        assert!(t.command(1, Message::Input { id: other.clone(), tape: 0 }, b"yes\n", Instant::now()).is_empty());
+        assert_eq!(t.live[&other].attached, Some(1));
         t.stop(Instant::now());
         let until = Instant::now() + Duration::from_secs(5);
         while !t.is_empty() {
@@ -944,6 +1017,13 @@ pub(crate) mod tests {
 /// A real PTY behind the same framed client as production, without starting an app or touching a keychain.
 #[cfg(test)]
 pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
+    test_client_with(super::messages::Health::Healthy)
+}
+
+/// The same, for a helper that said `health` in its `hello-ack`. It answers `shutdown` as `door.rs` does: an empty one
+/// ends (the connection ends with it) and one that runs a terminal refuses with `busy`.
+#[cfg(test)]
+pub(crate) fn test_client_with(health: super::messages::Health) -> std::sync::Arc<super::client::Client> {
     use std::os::unix::net::UnixStream;
     let (client, mut server) = UnixStream::pair().unwrap();
     server.set_nonblocking(true).unwrap();
@@ -964,7 +1044,19 @@ pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
                     Ok(Some(bytes)) => {
                         moved = true;
                         let (envelope, tail) = super::messages::decode(&bytes).unwrap();
-                        deliveries.extend(terminals.command(1, envelope.message, tail, Instant::now()));
+                        match envelope.message {
+                            // as `door.rs` answers it (item 153i): an empty helper ends, one that runs anything is busy
+                            Message::Shutdown {} if terminals.is_empty() => break 'serve,
+                            Message::Shutdown {} => deliveries.push(Delivery::new(
+                                1,
+                                Message::Error {
+                                    code: ErrorCode::Busy,
+                                },
+                            )),
+                            message => {
+                                deliveries.extend(terminals.command(1, message, tail, Instant::now()))
+                            }
+                        }
                     }
                     Ok(None) if input.held() != held => moved = true,
                     Ok(None) => break,
@@ -1011,5 +1103,5 @@ pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
             std::thread::sleep(Duration::from_millis(2));
         }
     });
-    super::client::Client::from_stream(client).unwrap()
+    super::client::Client::from_stream_with(client, health).unwrap()
 }

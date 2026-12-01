@@ -231,7 +231,8 @@ describe("the ready screen is the lane", () => {
 describe("the words", () => {
   it("are the same keys in all four dictionaries, with no placeholder left over and the slots English has", () => {
     const keys = (lang: Lang) => Object.keys(DICT[lang]).filter((k) => k.startsWith("second.")).sort();
-    // the six of the screens, and the lane's and the main window's (items 163f and 163g)
+    // the six of the screens, and the lane's and the main window's (items 163f and 163g); a terminal's window has words of its own
+    // (second.term*, second.why*: terminalMove.test.ts), held to the same keys and slots in every dictionary by the loop below (163j)
     expect(keys("en").length).toBeGreaterThanOrEqual(Object.values(WORDS).flat().length);
     for (const key of Object.values(WORDS).flat()) expect(keys("en")).toContain(key);
     const slots = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();

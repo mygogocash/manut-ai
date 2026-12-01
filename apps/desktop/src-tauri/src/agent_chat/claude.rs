@@ -291,7 +291,9 @@ impl Adapter for Claude {
     }
 
     fn safe_idle(&self) -> bool {
-        !self.turn && self.pending.is_empty() && self.background == 0 && self.bg_commands.is_empty() && self.subs.open().is_empty()
+        // a message queued across a Stop (`waiting.keep_queued`) is work Claude Code runs next, as Codex's `queued` is there:
+        // a lane that holds one is never stopped and resumed as idle (rule S9)
+        !self.turn && self.pending.is_empty() && self.background == 0 && self.bg_commands.is_empty() && self.subs.open().is_empty() && self.waiting.is_empty()
     }
 
     fn models(&self) -> Vec<String> {
@@ -1595,6 +1597,22 @@ mod tests {
         let st = run(&mut c, &[r#"{"type":"user","isReplay":true,"message":{"role":"user","content":[{"type":"text","text":"SECOND"}]},"parent_tool_use_id":null}"#.into()]);
         assert_eq!(names(&st.events), ["message.taken", "turn.start"]);
         assert_eq!(st.events[0]["id"], "b");
+    }
+
+    #[test]
+    fn s9_a_claude_lane_stopped_with_a_queued_message_is_not_idle_until_claude_code_has_answered_it() {
+        // 153h review, S9: the idle proof decides whether a kept lane without its history is stopped and resumed, which would
+        // end what waits; a message queued across a Stop is work Claude Code runs next
+        let mut c = claude_up();
+        c.on_input(sent_with("sleep", "a")).unwrap();
+        c.on_input(sent_with("SECOND", "b")).unwrap();
+        c.on_input(Input::Interrupt).unwrap();
+        run(&mut c, &[r#"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_tools"}"#.into()]);
+        assert!(!c.safe_idle(), "SECOND still waits for Claude Code");
+        run(&mut c, &[r#"{"type":"user","isReplay":true,"message":{"role":"user","content":[{"type":"text","text":"SECOND"}]},"parent_tool_use_id":null}"#.into()]);
+        assert!(!c.safe_idle(), "its turn runs");
+        run(&mut c, &[r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#.into()]);
+        assert!(c.safe_idle(), "answered, nothing waits");
     }
 
     fn subs_of<'a>(events: &'a [Event], id: &str) -> Vec<&'a Event> {

@@ -492,20 +492,24 @@ async fn session_start(
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
 /// never by the page) in `cwd` when that is an existing folder, else home. An optional saved script checks the whole
 /// list before starting and refuses a missing folder instead of falling back. The session then uses the existing
-/// `session_*` writer, output credit, resize and close paths.
+/// `session_*` writer, output credit, resize and close paths. `kept` is a TERMINALS Shell row's: only its shell may run in
+/// the terminal helper, which a later page takes up again; the panel's runs in the app (`Sessions::start_shell_as`).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn shell_start(
     app: AppHandle,
     shell: State<'_, Shell>,
     cwd: Option<String>,
     shell_id: Option<String>,
     script: Option<terminal_scripts::Launch>,
+    kept: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
     on_exit: Channel<Option<u32>>,
 ) -> Result<ShellStarted, String> {
     let sessions = shell.sessions.clone();
+    let kept = kept.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         let sink = move |ev| match ev {
@@ -519,7 +523,7 @@ async fn shell_start(
                 if !std::path::Path::new(folder).is_absolute() || !std::path::Path::new(folder).is_dir() {
                     return Err("terminal_script_folder".into());
                 }
-                let started = sessions.start_shell(Some(folder), shell_id.as_deref(), &home, cols, rows, sink)?;
+                let started = sessions.start_shell_as(Some(folder), shell_id.as_deref(), &home, cols, rows, kept, sink)?;
                 if let Err(e) = sessions.write(started.0, typed.as_bytes()) {
                     sessions.close(started.0);
                     return Err(e);
@@ -527,7 +531,7 @@ async fn shell_start(
                 Ok(started)
             })?
         } else {
-            sessions.start_shell(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, sink)?
+            sessions.start_shell_as(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, kept, sink)?
         };
         watch_foreground(&sessions, &app, id);
         Ok(ShellStarted { id, cwd: at.to_string_lossy().into_owned(), missing })
@@ -858,12 +862,85 @@ async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Stop every session. `main.tsx` calls this once per page load, before any UI renders, so a reloaded
-/// window leaves nothing running unseen.
+/// Stop every session the helper does not keep. The page calls this once per page load, before any UI renders, so a
+/// reloaded window leaves nothing running unseen. The terminals the helper keeps (item 153, behind its switch) are let go
+/// of and never ended: the new page adopts them (`daemon_adopt`). With the switch off nothing is kept, so this stops every
+/// session, as it always did.
 #[tauri::command]
 async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || sessions.close_all()).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || sessions.close_unkept()).await.map_err(|e| e.to_string())
+}
+
+// ---- the terminal helper, page-facing (item 153f). These `daemon_*` commands are the only ones that reach it, and each
+// ---- answers with names and numbers: no path, key, frame or descriptor of the helper (rule S12, pinned in
+// ---- `term_daemon/page.rs`). Everything they decide is decided there.
+
+/// Where the helper stands, read only: the saved switch and quit answer, the helper's state and version from its own files,
+/// what it said of its own health (item 153i) and, when the switch is on and a helper already runs, what it keeps. Never
+/// starts a helper.
+#[tauri::command]
+async fn daemon_status(shell: State<'_, Shell>) -> Result<term_daemon::settings::Status, String> {
+    let sessions = shell.sessions.clone();
+    let home = user_home().unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || term_daemon::page::status(&home, &sessions)).await.map_err(|e| e.to_string())
+}
+
+/// Take up a terminal the helper keeps (named by an id `daemon_status` listed) for a new page. The answer is the
+/// terminal's replay and modes (`term_daemon::page`), and only the output after them reaches `on_data`, the exit `on_exit`.
+/// The terminal is then used through the existing `session_*` commands. `gone` when the helper no longer has it.
+#[tauri::command]
+async fn daemon_adopt(app: AppHandle, shell: State<'_, Shell>, id: String, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<tauri::ipc::Response, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let sessions = shell.sessions.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let (local, bytes) = term_daemon::page::adopt(&sessions, &id, move |ev| match ev {
+                Output::Data(b) => {
+                    let _ = on_data.send(InvokeResponseBody::Raw(b));
+                }
+                Output::Exit(code) => {
+                    let _ = on_exit.send(code);
+                }
+            })?;
+            watch_foreground(&sessions, &app, local);
+            Ok(tauri::ipc::Response::new(bytes))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, shell, id, on_data, on_exit);
+        Err("unavailable".to_string())
+    }
+}
+
+/// The one press that ends the helper's programs on purpose (rule S9): Settings' Stop everything (item 153f) and a degraded
+/// helper's Restart (item 153i) both come here, behind a card that names how many run. `count` is the number the card
+/// showed; the shell ends exactly that many or none, and says which (`count_changed` carries the number that runs now).
+#[tauri::command]
+async fn daemon_stop(shell: State<'_, Shell>, count: usize) -> Result<term_daemon::page::StopResult, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || term_daemon::page::stop(&sessions, count)).await.map_err(|e| e.to_string())
+}
+
+/// Settings, Terminal: the saved switch and the quit answer (`ask`, `keep` or `stop`). Ends nothing.
+#[tauri::command]
+fn daemon_set(app: AppHandle, on: Option<bool>, quit: Option<String>) -> Result<term_daemon::page::Switch, String> {
+    let switch = term_daemon::page::set(&user_home()?, on, quit.as_deref())?;
+    // The machine's consent sheet gains the helper's line while the switch is on, so a yes given to it without the line stops
+    // counting now: the keep-awake and the tray hear whether this Mac still runs as a machine (item 153i, train 18).
+    if on.is_some() {
+        machine_apply(&app);
+    }
+    Ok(switch)
+}
+
+/// The quit card's answer (`keep`, `stop` or `cancel`; `always` saves it). Taken only after the shell asked.
+#[tauri::command]
+fn daemon_quit(app: AppHandle, answer: String, always: Option<bool>) -> Result<(), String> {
+    term_daemon::page::answer(&app, &answer, always.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -880,7 +957,7 @@ async fn terminal_state(shell: State<'_, Shell>, id: u32) -> Result<Option<termi
 /// one) cross from the UI.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, adopt_only: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, adopt_only: Option<bool>, kept: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The same account as a terminal session of this agent: its home variable, or nothing ("This computer"), with the
@@ -895,7 +972,7 @@ async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume:
             ("claude", Some(s)) => user_home().and_then(|h| session_files::session_dir(&h, s)).ok(),
             _ => None,
         };
-        chats.start_lane_with(&agent, std::path::Path::new(&cwd), resume.as_deref(), &account_env, files.as_deref(), suggest.unwrap_or(false), mode.as_deref(), fork.unwrap_or(false), session.as_deref(), adopt_only.unwrap_or(false), move |out| {
+        chats.start_lane_with(&agent, std::path::Path::new(&cwd), resume.as_deref(), &account_env, files.as_deref(), suggest.unwrap_or(false), mode.as_deref(), fork.unwrap_or(false), session.as_deref(), adopt_only.unwrap_or(false), kept.unwrap_or(false), move |out| {
             let _ = on_event.send(match out {
                 ChatOut::Event(e) => e,
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
@@ -2127,24 +2204,34 @@ fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, quit: Option<S
 fn machine_status<R: tauri::Runtime>(app: AppHandle<R>) -> Result<run_as_machine::Status, String> {
     let hidden = !app.get_webview_window("main").ok_or("window unavailable")?.is_visible().map_err(|_| "window unavailable")?;
     let awake = app.state::<power::Power>().status()?;
-    Ok(app.state::<run_as_machine::Machine>().status(awake, hidden))
+    let mut status = app.state::<run_as_machine::Machine>().status(awake, hidden);
+    // The terminal helper's own state (item 153i): metadata and what this app already knows, never a request to it.
+    if let Some(shell) = app.try_state::<Shell>() {
+        status.helper = shell.sessions.helper_status(&user_home().unwrap_or_default());
+    }
+    Ok(status)
 }
 
 #[tauri::command]
 fn machine_set(app: AppHandle, on: bool, consent_version: Option<u32>) -> Result<run_as_machine::Status, String> {
-    let tray = app.try_state::<tray::TrayMenu<tauri::Wry>>();
-    if on && tray.is_none() { return Err("tray unavailable".into()) }
-    let machine = app.state::<run_as_machine::Machine>();
-    let result = machine.set(on, consent_version);
-    let on = machine.on();
+    if on && app.try_state::<tray::TrayMenu<tauri::Wry>>().is_none() { return Err("tray unavailable".into()) }
+    let result = app.state::<run_as_machine::Machine>().set(on, consent_version);
+    if !machine_apply(&app) { tray::show_main(&app); }
+    result.map_err(|error| format!("{error:?}"))?;
+    machine_status(app)
+}
+
+/// Tells the keep-awake and the tray whether this Mac runs as a machine now, and answers it. Whether it does follows the saved
+/// choice and the sheet the terminal helper's switch shows (`run_as_machine::Choice::enabled`), so both are told again when
+/// either changes.
+fn machine_apply(app: &AppHandle) -> bool {
+    let on = app.state::<run_as_machine::Machine>().on();
     app.state::<power::Power>().machine(on);
-    if let Some(tray) = tray {
+    if let Some(tray) = app.try_state::<tray::TrayMenu<tauri::Wry>>() {
         tray.machine(on, "");
         tray.apply(app.state::<tray::TrayState>().hides(), "", "");
     }
-    if !on { tray::show_main(&app); }
-    result.map_err(|error| format!("{error:?}"))?;
-    machine_status(app)
+    on
 }
 
 /// `manut --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
@@ -2185,7 +2272,13 @@ pub fn terminal_status_relay(args: &[std::ffi::OsString]) -> Option<i32> {
 }
 
 pub fn run() {
-    let machine = run_as_machine::Machine::new(user_home().ok().map(|home| run_as_machine::file(&home)), Box::new(run_as_machine::Os));
+    let home = user_home().ok();
+    let machine = run_as_machine::Machine::new(
+        home.as_deref().map(run_as_machine::file),
+        Box::new(run_as_machine::Os),
+        // the sheet a person sees, and so the yes it needs, follows the terminal helper's saved switch (item 153i, train 18)
+        Box::new(move || home.as_deref().is_some_and(term_daemon::page::switch_on)),
+    );
     // There is no reliable launch reason at this early point without legacy process inspection. The consent sheet
     // explains that all fresh launches with this choice on are hidden; a later reopen shows the ordinary window.
     let mut context = tauri::generate_context!();
@@ -2235,8 +2328,13 @@ pub fn run() {
         // The app's window keeps to the app's own pages and this computer's addresses, frames included (preview.rs)
         .plugin(app_window_guard())
         .on_menu_event(|app, event| {
-            if app_menu::is_close(event.id().as_ref()) {
+            let id = event.id().as_ref();
+            if app_menu::is_close(id) {
                 let _ = app.emit(app_menu::CLOSE_EVENT, ());
+            }
+            // ⌘Q quits as the tray's Quit does, through `ExitRequested`, where the terminal helper's card may ask (item 153f)
+            if app_menu::is_quit(id) {
+                app.exit(0);
             }
         })
         // the window's close hides it while Settings › General says so (tray.rs); a main window that is really gone
@@ -2326,6 +2424,7 @@ pub fn run() {
             let keys: Box<dyn computer::snap::Hotkeys> = Box::new(computer::snap::Nowhere);
             app.manage(computer::snap::Snap::start(user_home().ok(), keys, cfg!(target_os = "macos") && !app_store::APP_STORE));
             app.manage(Arc::new(std::sync::Mutex::new(running::ResourceMeter::default())));
+            app.manage(term_daemon::page::QuitState::default());
             app.manage(Shell {
                 logins: accounts::Logins::new(),
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
@@ -2344,6 +2443,13 @@ pub fn run() {
         if let RunEvent::Reopen { .. } = event {
             tray::show_main(handle);
         }
+        // A quit with terminals kept in the helper asks first (item 153f): the exit is held, the page draws the card, and its
+        // answer asks to exit again. An update's restart never asks, and nothing here ever ends a kept terminal.
+        if let RunEvent::ExitRequested { code, api, .. } = &event {
+            if term_daemon::page::exit_requested(handle, *code) {
+                api.prevent_exit();
+            }
+        }
         if let RunEvent::Exit = event {
             // Real quits, including a window close set to quit, remove the proxy while its port is still held.
             // the local network's door closes every socket it holds before the process ends
@@ -2356,8 +2462,16 @@ pub fn run() {
                 power.quit();
             }
             if let Some(shell) = handle.try_state::<Shell>() {
-                shell.sessions.close_all();
-                shell.chats.reset();
+                // What the helper keeps, terminals (item 153f) and lanes (item 153h), is let go of and runs on, unless the
+                // person said Stop, or saved it (`exit_keeps`, rule S9); the rest ends as it always has. The quit card counted
+                // both, since it counts every program in the helper's list, so Stop ends both.
+                let keep = term_daemon::page::exit_keeps(handle);
+                shell.sessions.quit(keep);
+                if keep {
+                    shell.chats.reset();
+                } else {
+                    shell.chats.close_all();
+                }
                 shell.buddy.close_all();
                 shell.previews.close_all();
                 shell.logins.cancel_all();
@@ -2412,7 +2526,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         preview_view::preview_view_input,
         preview_view::preview_view_close,
         preview_view::preview_view_close_all,
-        term_daemon::daemon_status,
+        daemon_status,
+        daemon_adopt,
+        daemon_stop,
+        daemon_set,
+        daemon_quit,
         windows::windows_bootstrap,
         windows::windows_publish,
         windows::windows_snapshot,
@@ -2676,6 +2794,17 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 mod tests {
     use super::{allowed_external, past_home_in};
 
+    /// Rule S12: the page reaches the terminal helper by a read-only status and by one stop that names a count (item 153i),
+    /// and otherwise only by item 153f's adoption, switch and quit answer, and by no other command: Stop everything and a
+    /// degraded helper's Restart are the same `daemon_stop`. A command added for the helper fails here until this list,
+    /// `term_daemon/page.rs`'s and docs/terminal-daemon.md change together.
+    #[test]
+    fn s12_the_page_reaches_the_helper_only_by_a_status_and_one_named_stop() {
+        let daemon: Vec<String> = command_names().into_iter().filter(|n| n.contains("daemon")).collect();
+        assert_eq!(daemon, ["daemon_status", "daemon_adopt", "daemon_stop", "daemon_set", "daemon_quit"]);
+        assert_eq!(daemon.iter().filter(|n| n.contains("stop")).count(), 1, "one way to end the helper's programs");
+    }
+
     #[test]
     fn machine_status_command_reads_the_shell_and_serializes_only_status() {
         use tauri::Manager;
@@ -2691,14 +2820,15 @@ mod tests {
             fn release(&mut self) {}
         }
         let app = tauri::test::mock_builder()
-            .manage(crate::run_as_machine::Machine::new(None, Box::new(Login)))
+            .manage(crate::run_as_machine::Machine::new(None, Box::new(Login), Box::new(|| false)))
             .manage(crate::power::Power::start_with(Power))
             .build(tauri::generate_context!(test = true)).unwrap();
         let _main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
         app.state::<crate::power::Power>().busy(true, false);
         let status = super::machine_status(app.handle().clone()).unwrap();
         assert_eq!(serde_json::to_value(status).unwrap(), serde_json::json!({
-            "on": false, "loginItem": "requiresApproval", "keepAwake": { "enabled": true, "held": true }, "hidden": false
+            "on": false, "loginItem": "requiresApproval", "keepAwake": { "enabled": true, "held": true }, "hidden": false,
+            "helper": { "enabled": false, "state": "off", "version": null, "sessions": 0, "quit": "ask", "held": [], "health": "unknown" }
         }));
         app.state::<crate::power::Power>().quit();
     }

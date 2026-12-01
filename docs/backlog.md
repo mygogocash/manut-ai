@@ -6,32 +6,29 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 4, ready to build 0, waiting on another item 4, waiting on the owner 12, later 6, parked 4.
+In flight 1, ready to build 1, waiting on another item 3, waiting on the owner 12, later 6, parked 4.
 
-## In flight (4)
+## In flight (1)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
 | 108l | `feat/preview-hardening` | The preview window, hardened after the lead's review of 108g: the port gate holds the preview's own address, not only its port; reading a picture, letting go and closing ... | Sonnet |
-| 153f | `feat/daemon-page` | The page: `reset()` adopts kept terminals (`chat_close_all` stays until 153h), the resume snapshot's daemon ids, the session the page does not know, the quit card (Ask ... | Sonnet |
-| 153i | `feat/daemon-health` | Health and the machine: the trust probe and `health` in `hello-ack`, the degraded card, `machine_status`'s helper field, 108a's consent line, the notify rules once for ... | Sonnet |
-| 163j | `feat/terminal-display` | Display one session terminal in secondary and move it back on failure/close, preserving its identity and supported screen state. Done when: Transfer/close/crash/ended ... | Sonnet |
 
-## Ready to build (0)
+## Ready to build (1)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
+| 163k | Apply the same terminal transport to bottom-panel shells in `terminal/terms.ts` and layout placeholders in `terminal/state.ts`. No new terminal backend. Done when: Panel ... | Sonnet |
 
-## Waiting on another item (4)
+## Waiting on another item (3)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 163k | Apply the same terminal transport to bottom-panel shells in `terminal/terms.ts` and layout placeholders in `terminal/state.ts`. No new terminal backend. Done when: Panel ... | 163j | Sonnet |
-| 163l | Target native focus/menu/key delivery in the registry, `app_menu.rs`, `menuClose.ts` and the existing notification/deep-link callers. Done when: Focused-target mocks and ... | 163j, 163k | Sonnet |
+| 163l | Target native focus/menu/key delivery in the registry, `app_menu.rs`, `menuClose.ts` and the existing notification/deep-link callers. Done when: Focused-target mocks and ... | 163k | Sonnet |
 | 163m | Implement main hide/quit, owner-loss/reload and shop/runtime-switch lifecycle handling, preserving tray/outpost shutdown and owner-held buffers. No window restore. Done ... | 163l | Opus |
 | 163n | Final native/security/accessibility pass, packaged CSP checks, documentation/credits and release enablement after the lead's review. No new capability or scope. Done ... | 163m | Opus |
 

@@ -21,6 +21,8 @@ import { applyLook, termOptions } from "./term/look";
 import { termFontsReady } from "./term/fonts";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import { restoredText, trackHistory } from "./term/history";
+import { attachFromDaemon } from "./term/daemon-attach";
+import { daemonFeedOf } from "./term/daemonFeed";
 import { termTheme } from "./term/themes";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
@@ -47,6 +49,21 @@ export const loadXterm = () =>
     ([x, f]) => (xtermMods = [x, f]),
   ));
 
+/** The shell's `gone` (a plain string, as every command's error is) and the stand-in's: the helper no longer has the program. */
+const adoptGone = (e: unknown): boolean => e === "gone" || (e instanceof Error && e.message === "gone");
+
+/** A TERMINALS row to take up from the terminal helper instead of starting a program (item 153f). */
+export interface Adoptable {
+  /** the helper's name for the program */
+  daemon: string;
+  /** Without the helper the row would have started again by itself (a Claude Code or Codex terminal that continues its
+   *  conversation). Where the helper no longer has the program it does; any other row waits for Resume, as it always did. */
+  auto: boolean;
+  /** When the app was closed (the saved snapshot's time), for the row's "kept while closed" line. None: the person opened a
+   *  kept program the page had no row for. */
+  closedAt?: number;
+}
+
 export interface TerminalsDeps {
   readonly host: SessionHost;
   rec(id: string): SessionRec | undefined;
@@ -72,10 +89,13 @@ export interface TerminalsDeps {
   readonly histOf: Map<string, { touch: () => void; stop: () => void; flush: () => void }>;
   readonly termAgain: Set<string>;
   readonly histBack: Set<string>;
+  /** The rows whose program the helper keeps and that take it up when their terminal starts (once). None: no row does. */
+  readonly adopts?: Map<string, Adoptable>;
 }
 
 export function createTerminals(d: TerminalsDeps) {
   const { host, rec, patchRec, accountOf, nameOf, flag, tellEnd, setSessionFg, ready, terms, histOf, termAgain, histBack } = d;
+  const adopts = d.adopts ?? new Map<string, Adoptable>();
 
   /** The app theme in force, as the terminal views last reported it. */
   let look: "dark" | "light" = "dark";
@@ -83,9 +103,21 @@ export function createTerminals(d: TerminalsDeps) {
   /** The owner of each terminal's program: its output and credit, its replies and the person's input, its size (termOwner.ts).
    *  Made when first asked for, so a record built by hand in a test has one too. */
   const owners = new WeakMap<Term, TermOwner>();
+  const idOf = (t: Term): string | undefined => {
+    for (const [id, v] of terms) if (v === t) return id;
+    return undefined;
+  };
   const ownerOf = (t: Term): TermOwner => {
     let o = owners.get(t);
-    if (!o) owners.set(t, (o = new TermOwner(t)));
+    if (!o) {
+      // The person's bytes that reached the program from a display in another window mark the row used, as the keys pressed on the
+      // page do through TERM_INPUT_EVENT: `pressed` does nothing the second time, and the terminal's own replies never count
+      // (item 163j). Without it, a conversation typed only in the second window would read as unused and be started again as new.
+      owners.set(t, (o = new TermOwner(t, { input: (_data, origin) => {
+        const id = origin === "user" ? idOf(t) : undefined;
+        if (id !== undefined) pressed(id, t);
+      } })));
+    }
     return o;
   };
 
@@ -127,6 +159,167 @@ export function createTerminals(d: TerminalsDeps) {
     return host.conversationState(agent as "claude" | "codex", r.agentSession, accountOf(r)).catch(() => "unknown" as const);
   };
 
+  /** The size the page's view measured for terminal `t`, or the one it has when nothing can be measured yet. */
+  const fitted = (t: Term): { cols: number; rows: number } => {
+    const p = t.fit.proposeDimensions();
+    return p && Number.isInteger(p.cols) && Number.isInteger(p.rows) && p.cols > 0 && p.rows > 0 ? { cols: p.cols, rows: p.rows } : { cols: t.term.cols, rows: t.term.rows };
+  };
+
+  /**
+   * Take up the program the terminal helper keeps for session `id` in terminal `t` instead of starting one (item 153f). The
+   * helper's replay and modes are drawn first (term/daemon-attach.ts), then the real size is sent so a full-screen program
+   * paints itself again, and only then does what the program prints go on to the terminal: it can reach the page before the
+   * shell's answer does, so it waits. A program that ended while the app was closed shows its last screen and how it ended,
+   * and stays on its row until the person closes it. True once the terminal is the program's; false when the helper no longer
+   * has it, and nothing was changed (the caller then does what a restart always did). Nothing here ends a program.
+   */
+  const adoptKept = async (id: string, t: Term, run: number, kept: Adoptable): Promise<boolean> => {
+    const r = rec(id);
+    if (!r || !host.daemonAdopt) return false;
+    const shell = isShell(r.agent);
+    const io: TermIo = shell ? getShellHost() : host;
+    const owner = ownerOf(t);
+    t.io = io;
+    t.hostId = null;
+    t.closed = false;
+    t.keyed = false;
+    t.heard = false;
+    t.keyedHeard = false;
+    t.told = null;
+    const port = owner.forRun(run, io);
+    // what the program prints, and its end, wait until the replay is drawn
+    const gate: { drawing: boolean; early: (Uint8Array | string)[]; exit?: { code: number | null } } = { drawing: true, early: [] };
+    let marked = 0;
+    const live = (data: Uint8Array | string) => {
+      if (t.run !== run) return;
+      t.heard = true;
+      void port.output(data);
+      histOf.get(id)?.touch();
+      const now = Date.now();
+      if (now - marked >= OUT_MARK_MS) {
+        marked = now;
+        termActs.patch(id, { lastOut: now });
+      }
+    };
+    const ended = (code: number | null, whileClosed: boolean) => {
+      if (terms.get(id) !== t || t.run !== run) return;
+      t.closed = true;
+      statusOff.get(id)?.();
+      statusOff.delete(id);
+      if (rec(id)?.terminalState) patchRec(id, { terminalState: undefined });
+      termActs.patch(id, { progress: undefined });
+      fgOff.get(id)?.();
+      fgOff.delete(id);
+      if (rec(id)?.fgAgent) setSessionFg(id, null);
+      if (t.held) {
+        d.graceFinish(id);
+        return;
+      }
+      // the keyboard and mouse a program left on when it died go back (item 148), as for any program of this app's
+      programEnded(t.term, t.el, { agent: !shell, write: (escapes) => void owner.print(escapes) });
+      const label = agentDef(r.agent).label;
+      if (whileClosed) {
+        // it stays on its row, with its last screen and how it ended, until the person closes it: nothing closes it for them
+        patchRec(id, { status: "exited", exitCode: code, daemon: undefined, ...(kept.closedAt !== undefined ? { keptSince: kept.closedAt } : {}) });
+        void owner.print(`\r\n\x1b[2m[${code === null ? tr("daemon.kept.termEnded", { agent: label }) : tr("daemon.kept.termEndedExit", { agent: label, code })}]\x1b[0m\r\n`);
+        return;
+      }
+      // it ended while the page watched: as any terminal's program ends
+      const end = termEnd({ ofChat: false, shell, keyed: shell ? t.keyed : t.keyedHeard, code });
+      if (end === "shell") {
+        void owner.print(`\r\n\x1b[2m${code ? tr("ss.backToShellExit", { agent: label, code }) : tr("ss.backToShell", { agent: label })}\x1b[0m\r\n`);
+        patchRec(id, { agent: SHELL, open: undefined, account: undefined, agentSession: undefined, agentTitle: undefined, used: undefined, startedAs: undefined, fgAgent: null, status: "starting", exitCode: null, error: undefined, daemon: undefined });
+        void startTerm(id, t);
+        return;
+      }
+      if (end === "close") {
+        d.close(id);
+        return;
+      }
+      patchRec(id, { status: "exited", exitCode: code, daemon: undefined });
+      tellEnd(id, "ended", { code });
+      void owner.print(`\r\n\x1b[2m[${code ? tr("ss.termEndedExit", { agent: label, code }) : tr("ss.termEnded", { agent: label })}]\x1b[0m\r\n`);
+      if (shell) void owner.print(`${tr("ss.shellReturn", { key: enterName(isMacHere()) })}\r\n`);
+    };
+    let a;
+    try {
+      a = await host.daemonAdopt(kept.daemon, (data) => (gate.drawing ? gate.early.push(data) : live(data)), (code) => (gate.drawing ? void (gate.exit = { code }) : ended(code, false)));
+    } catch (e) {
+      // `gone` (a restart of the Mac, a stop): the helper no longer has it, nothing was changed, and the row does what a restart
+      // always did. Any other refusal (no helper to ask, the switch turned off, a refused look, a connection that died, a program
+      // being stopped) does not say the program ended: it may still run in the helper. The row then waits, paused, and says why,
+      // and a Resume asks the helper again, so a Claude Code row never runs `--resume` on a conversation its kept copy is still
+      // writing.
+      if (adoptGone(e)) return false;
+      if (terms.get(id) !== t || t.run !== run) return true;
+      adopts.set(id, kept);
+      t.closed = true;
+      patchRec(id, { status: "exited", exitCode: null, paused: true, error: tr("daemon.kept.unreachable") });
+      return true;
+    }
+    if (t.run !== run) {
+      // replaced while it was taken up (the person pressed Restart): closed as a replaced start is
+      void io.close(a.id).catch(() => undefined);
+      return true;
+    }
+    t.hostId = a.id;
+    port.known(a.id);
+    fgOff.get(id)?.();
+    fgOff.set(id, onSessionFg(a.id, (agent) => setSessionFg(id, agent)));
+    // a terminal that was taken up shows no dimmed history: it has its own screen back
+    histBack.delete(id);
+    if (!histOf.has(id) && !isParked(t.raw)) {
+      const h = trackHistory(host, id, () => (terms.get(id) === t && !isParked(t.raw) ? t.term : null));
+      const flush = () => h.flush();
+      t.el.addEventListener(PARKING_EVENT, flush);
+      histOf.set(id, { ...h, stop: () => (t.el.removeEventListener(PARKING_EVENT, flush), h.stop()) });
+    }
+    try {
+      t.term.resize(Math.max(2, a.cols), Math.max(1, a.rows));
+      // The size is told to a program that runs, so a full-screen one paints itself again. An ended one has no terminal to tell, and
+      // a program that ends in the moment between is not an error of the page's: the size is best effort.
+      const tell = a.running ? ({ cols, rows }: { cols: number; rows: number }) => io.resize(a.id, cols, rows).catch(() => undefined) : async () => undefined;
+      await attachFromDaemon({ term: t.term, el: t.el, modes: a.modes, replay: a.replay.byteLength ? [a.replay] : [], realSize: () => fitted(t), resize: tell });
+    } catch (e) {
+      // the program is ours all the same: what failed is only the picture of its old screen
+      void owner.print(`\x1b[31m${errText(e)}\x1b[0m\r\n`);
+    }
+    t.told = { cols: t.term.cols, rows: t.term.rows };
+    t.reflowed = false;
+    port.release();
+    patchRec(id, { daemon: kept.daemon, paused: undefined, error: undefined, ...(kept.closedAt !== undefined ? { keptSince: kept.closedAt } : {}) });
+    gate.drawing = false;
+    for (const data of gate.early.splice(0)) live(data);
+    if (gate.exit) {
+      // it had ended: its screen is back, and the row says how it ended
+      ended(gate.exit.code, kept.closedAt !== undefined);
+      return true;
+    }
+    patchRec(id, { status: "running", exitCode: null });
+    const now = rec(id);
+    if (now?.agent === "claude" && host.terminalState) {
+      statusOff.set(id, followTerminalState(() => host.terminalState!(a.id), (next) => {
+        if (terms.get(id) !== t || t.run !== run || t.closed) return;
+        const previous = rec(id)?.terminalState;
+        if (previous?.state === next.state && previous.at === next.at) return;
+        patchRec(id, { terminalState: next });
+        if (next.state === "done") flag(id, "end");
+        else if (next.state === "working") d.seen(id);
+      }));
+    }
+    if (now?.agent === "codex" && !now.agentSession) findCodexId(id, t, run, a.id, CODEX_ID_FIRST_MS);
+    return true;
+  };
+
+  /** A program this page started is the helper's when the helper holds it: learn its name, so the resume snapshot can save it. */
+  const learnKept = async (id: string, t: Term, hostId: number) => {
+    if (!host.daemonStatus) return;
+    const feed = daemonFeedOf(host);
+    if (!(await feed.on())) return;
+    const held = (await feed.refresh())?.held.find((h) => h.local === hostId);
+    if (held && terms.get(id) === t && t.hostId === hostId && !t.closed) patchRec(id, { daemon: held.id });
+  };
+
   /**
    * Start session `id`'s program in its terminal `t`. A Shell row runs the person's login shell; a CLI row runs its
    * CLI and, when that ends, goes on as the login shell in the same terminal (same scrollback, size and folder), so
@@ -151,6 +344,20 @@ export function createTerminals(d: TerminalsDeps) {
     statusOff.get(id)?.();
     statusOff.delete(id);
     if (r.terminalState) patchRec(id, { terminalState: undefined });
+    // a program the helper keeps for this row is taken up, not started (item 153f)
+    const kept = adopts.get(id);
+    if (kept) {
+      adopts.delete(id);
+      if (await adoptKept(id, t, run, kept)) return;
+      if (t.run !== run) return;
+      // the helper no longer has it: what a restart always did. A row that would have started by itself goes on to start; any
+      // other waits for Resume, and nothing starts that the person did not ask for.
+      if (!kept.auto) {
+        t.closed = true;
+        patchRec(id, { status: "exited", exitCode: null, paused: true });
+        return;
+      }
+    }
     const shell = isShell(r.agent);
     const io: TermIo = shell ? getShellHost() : host;
     t.io = io;
@@ -327,7 +534,8 @@ export function createTerminals(d: TerminalsDeps) {
       let hostId: number;
       if (shell) {
         if (machineUpdateHeld()) throw new Error("updating");
-        const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell);
+        // a row's shell may be kept by the terminal helper, for a later page to take up (item 153f); the panel's never is
+        const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, undefined, true);
         hostId = got.id;
         if (got.missing && t.run === run) {
           // the shell it was made with is gone from this computer: the default one runs, and the row says so once
@@ -373,6 +581,7 @@ export function createTerminals(d: TerminalsDeps) {
       t.reflowed = false; // nothing was drawn by the program yet: no screen of its to redraw
       if (t.settle === null) tellSize(t);
       if (!ofChat) patchRec(id, { status: "running" });
+      if (!ofChat) void learnKept(id, t, hostId);
       if (!ofChat && r.agent === "claude" && host.terminalState) {
         statusOff.set(id, followTerminalState(() => host.terminalState!(hostId), (next) => {
           if (terms.get(id) !== t || t.run !== run || t.closed) return;
@@ -400,6 +609,8 @@ export function createTerminals(d: TerminalsDeps) {
    *  Claude Code or Codex row's conversation counts as used (kept with the row). */
   const pressed = (id: string, t: Term) => {
     t.keyed = true;
+    // the person is here: the row stops saying how long the program ran without them
+    if (rec(id)?.keptSince !== undefined) patchRec(id, { keptSince: undefined });
     if (!t.heard || t.keyedHeard) return;
     t.keyedHeard = true;
     const r = rec(id);
@@ -719,6 +930,12 @@ export function createTerminals(d: TerminalsDeps) {
   return {
     setLook,
     termRuns,
+    /** Session `id`'s terminal owner (termOwner.ts), null while it has no terminal in this page load. What carries its screen to a
+     *  display in another window reads and drives the terminal through it and nothing else (windows/terminalBinding.ts). */
+    ownerFor: (id: string): TermOwner | null => {
+      const t = terms.get(id);
+      return t ? ownerOf(t) : null;
+    },
     startTerm,
     pressed,
     tellSize,

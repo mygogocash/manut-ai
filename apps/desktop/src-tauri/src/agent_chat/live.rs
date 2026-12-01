@@ -266,8 +266,14 @@ impl ChatSessions {
         chats
     }
 
+    /// The refusal of an adoption-only start when the helper keeps no lane of the session (or there is no helper here at all): the
+    /// one answer after which the page lets go of the session's kept flag (`KEPT_GONE` in `sessions/term/daemon.ts`, train 18
+    /// review). Every other failure, one partway through the helper's list or an attach included, leaves the flag, so a later
+    /// Resume asks the helper again rather than starting the agent beside a lane it may keep.
+    pub(crate) const KEPT_GONE: &'static str = "kept lane unavailable; Resume to continue";
+
     #[allow(clippy::too_many_arguments)]
-    pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, sink: F) -> Result<u32, String>
+    pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let mine = crate::providers::stored_here(agent_id);
         let sink: ChatSink = Arc::new(Mutex::new(Box::new(sink)));
@@ -285,11 +291,15 @@ impl ChatSessions {
             if resume.is_some_and(|r| !is_uuid(r)) { return Err("not a conversation id".into()); }
             if fork && !resume.is_some_and(is_uuid) { return Err("not a forkable conversation".into()); }
             let identity_env = crate::providers::session_env(agent_id, &mine, account_env, true);
-            if let Some(attached) = self.try_attach_lane(agent_id, cwd, key, &identity_env, adopt_only, sink.clone()) {
+            // A session the page saved as kept in the helper (`kept`), or one it comes back to (`adopt_only`), may have its agent
+            // running there: when the helper cannot be asked it is refused, and nothing starts beside it (153h review, blocker).
+            if let Some(attached) = self.try_attach_lane(agent_id, cwd, key, &identity_env, adopt_only, kept || adopt_only, sink.clone()) {
                 return attached;
             }
         }
-        if adopt_only { return Err("kept lane unavailable; Resume to continue".into()); }
+        #[cfg(not(target_os = "macos"))]
+        let _ = kept;
+        if adopt_only { return Err(Self::KEPT_GONE.into()); }
         self.start_agent_fork_for_lane(agent_id, cwd, resume, account_env, files, suggest, mode, fork, &mine, session, move |out| (sink.lock().unwrap())(out))
     }
 

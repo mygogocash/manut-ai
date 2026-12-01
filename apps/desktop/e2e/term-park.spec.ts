@@ -334,6 +334,33 @@ test("a terminal in a mode the snapshot cannot restore (mouse tracking) is not p
   expect(await hasXterm(page, a)).toBe(true);
 });
 
+// item 163j: a terminal whose screen a display in another window may be reading is held out of parking, since the snapshot a parked
+// terminal keeps drops a pending wrap and a display made from the terminal before it would differ from it after. The owner asks for
+// that when it copies the screen (`capture`) and lets go when the display goes (`close`); asking for it makes a parked one again.
+test("a terminal a display in another window may be reading is not parked, and parks again once the display goes", async ({ page }) => {
+  const owner = (sid: string) => `(window.__manutSessions.terminalOwner(${JSON.stringify(sid)}))`;
+  const call = <T>(sid: string, fn: string) => page.evaluate(`(async () => { const o = ${owner(sid)}; return await o.${fn}; })()`) as Promise<T>;
+  await openApp(page);
+  const a = await tagged(page);
+  await tagged(page);
+  const pa = await ptyOf(page, a);
+  await out(page, pa, "a quiet terminal\r\n");
+  // hidden and quiet it parks, as before
+  await fast(page);
+  await expect.poll(() => parkedCount(page)).toBe(1);
+  expect(await hasXterm(page, a)).toBe(false);
+  // a display is asked for: the terminal is made again for it, and held
+  expect((await call<{ supported: boolean; reason?: string }>(a, "capture()")).supported).toBe(true);
+  expect(await hasXterm(page, a)).toBe(true);
+  await page.waitForTimeout(1500);
+  expect(await parkedCount(page)).toBe(0);
+  expect(await hasXterm(page, a)).toBe(true);
+  // the display goes: it is the page's again, hidden and quiet, and parks as any such terminal does
+  await call<void>(a, "close()");
+  await expect.poll(() => parkedCount(page)).toBe(1);
+  expect(await hasXterm(page, a)).toBe(false);
+});
+
 // fix2 (run manut-mt), the seams with main's terminal exit: a parked CLI whose program ends goes on as the login shell
 // in the remade xterm; what it printed before parking stays above the line that says so, and the shell's output and the
 // person's Korean typed after unparking reach it
