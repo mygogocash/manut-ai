@@ -201,7 +201,9 @@ type Outcome = "confirmed" | "failed" | "unknown";
 /// The API keeps the trial start on its shop record but answers it only through the gate, never in the shop list, and
 /// the owner's LINE user id only in the shop's export. A shop made from a template keeps its first-week questions here,
 /// where the API keeps them beside its routines; a question holds only its answer's fact id, and the words are the fact's.
-type FakeShop = Shop & { trialStartedAt?: string; questions?: FakeQuestion[]; addedToCohort?: true; ownerLineUserId?: string };
+/// `ownerLineGeneration` is the shop's owner link, kept as the API keeps it: it moves on with each new owner and each unlink.
+type FakeShop = Shop & { trialStartedAt?: string; questions?: FakeQuestion[]; addedToCohort?: true; ownerLineUserId?: string;
+  ownerLineGeneration?: number };
 type FakeQuestion = { id: string; text: string; factId?: string; answeredAt?: string };
 /// Manut AI's practice account. Its channel secret checks deliveries to it, as the API's vault does; the access token
 /// is dropped, as the real one is never answered.
@@ -223,6 +225,8 @@ type FakeAction = Omit<ReplyAction, "approvalUrl"> & {
   expiresAt: string;
   outcome: Outcome;
   ownerCard?: OwnerCard;
+  /// The owner link the card was for, as the API keeps it on the card: one for a link that is gone is no card at all.
+  ownerCardLink?: number;
 };
 /// The API's deletion record: who asked and when (the practice key has no Access identity, so nobody), the owner
 /// confirmation it names for a live shop, and when the wipe finished.
@@ -720,11 +724,20 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     const shop = code ? db.shops.find((s) => s.tenant === code.tenant) : undefined;
     if (code && shop && at < Date.parse(code.expiresAt) && (!code.claimedBy || code.claimedBy === lineUserId)) {
       code.claimedBy = lineUserId;
-      // The owner, through LINE, with no id: the log never names who they are there. The same user linking again changes
-      // nothing, so it is not logged again.
-      if (shop.ownerLineUserId !== lineUserId) audit(shop.tenant, { kind: "owner" }, "owner_line.linked", {});
+      // The same user linking again changes nothing, so it is neither logged nor moves the link on.
+      if (shop.ownerLineUserId === lineUserId) return;
+      // The owner, through LINE, with no id: the log never names who they are there.
+      audit(shop.tenant, { kind: "owner" }, "owner_line.linked", {});
       shop.ownerLineUserId = lineUserId;
       shop.ownerLinkedAt = iso(at);
+      const link = (shop.ownerLineGeneration ?? 0) + 1;
+      shop.ownerLineGeneration = link;
+      // As the API: every reply still waiting gets its card, now for the new owner. With no LINE here, each arrives.
+      for (const action of db.actions) {
+        if (action.tenant !== shop.tenant || action.state !== "proposed" || at >= Date.parse(action.expiresAt)) continue;
+        action.ownerCard = { state: "sent", attempts: (action.ownerCard?.attempts ?? 0) + 1, lastTriedAt: iso(at), sentAt: iso(at) };
+        action.ownerCardLink = link;
+      }
       return;
     }
     if (window) window.failures += 1;
@@ -1157,7 +1170,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         admin();
         // The owner's LINE user id stays out of the list, as the API answers only whether the owner is linked.
         return db.shops.map(({ trialStartedAt: _trial, questions: _questions, addedToCohort: _added, ownerLineUserId: _owner,
-          ...shop }): Shop => {
+          ownerLineGeneration: _link, ...shop }): Shop => {
           const deletion = deletionRequestOf(shop.tenant);
           // A shop here still has its record: a practice wipe takes the record and the rest in one step.
           const deleting: Deleting | undefined = startedDeletionOf(shop.tenant) ? { shopRecord: true } : undefined;
@@ -1258,6 +1271,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         // Manut AI's account was never set.
         if (ownerLineEnabled && shop.ownerLineUserId) {
           const at = iso(proposedAt);
+          action.ownerCardLink = shop.ownerLineGeneration ?? 0;
           action.ownerCard = db.ownerLineAccount
             ? { state: "sent", attempts: 1, lastTriedAt: at, sentAt: at }
             : { state: "failed", attempts: 1, lastTriedAt: at, reason: "account_not_set" };
@@ -1277,7 +1291,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     listActions: (tenant) =>
       run(() => {
         admin();
-        shopOf(tenant);
+        const shop = shopOf(tenant);
         const actions = db.actions.filter((a) => a.tenant === tenant);
         actions.forEach(settle);
         return newestFirst(actions, (a) => a.proposedAt).map((a) => {
@@ -1292,7 +1306,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
           };
           if (a.decidedAt) action.decidedAt = a.decidedAt;
           if (a.dispatchedAt) action.dispatchedAt = a.dispatchedAt;
-          if (a.ownerCard) action.ownerCard = a.ownerCard;
+          // As the API: a card is shown only when it was for the owner link the shop is under now.
+          if (a.ownerCard && (a.ownerCardLink ?? 0) === (shop.ownerLineGeneration ?? 0)) action.ownerCard = a.ownerCard;
           return action;
         });
       }),
@@ -2048,6 +2063,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         admin();
         const shop = shopOf(tenant);
         db.linkCodes = db.linkCodes.filter((c) => c.tenant !== tenant);
+        // As the API, the link moves on even when nobody is linked.
+        shop.ownerLineGeneration = (shop.ownerLineGeneration ?? 0) + 1;
         if (!shop.ownerLineUserId) return { unlinked: false };
         delete shop.ownerLineUserId;
         delete shop.ownerLinkedAt;
@@ -2068,13 +2085,16 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         if (action.state !== "proposed" || now() >= Date.parse(action.expiresAt)) {
           throw new ApiError(409, "reply_not_waiting");
         }
-        const card = action.ownerCard;
+        // A card for an owner link that is gone is none for the owner linked now, who is sent one.
+        const link = shop.ownerLineGeneration ?? 0;
+        const card = (action.ownerCardLink ?? 0) === link ? action.ownerCard : undefined;
         if (card?.state === "sent") return card;
         if (card?.state === "sending" && now() - Date.parse(card.lastTriedAt) < CLAIM_LEASE_MS) {
           throw new ApiError(409, "card_sending");
         }
         const at = iso(now());
-        action.ownerCard = { state: "sent", attempts: (card?.attempts ?? 0) + 1, lastTriedAt: at, sentAt: at };
+        action.ownerCard = { state: "sent", attempts: (action.ownerCard?.attempts ?? 0) + 1, lastTriedAt: at, sentAt: at };
+        action.ownerCardLink = link;
         return action.ownerCard;
       }),
 

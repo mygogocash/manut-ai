@@ -216,7 +216,10 @@ function ActionRow({
             {advice}
           </span>
         )}
-        {action.ownerCard && <CardLine card={action.ownerCard} action={action} shop={shop} onChanged={onChanged} />}
+        {/* A reply waiting for a linked owner always says where its card stands, even when none was tried for them. */}
+        {(action.ownerCard || (shop.ownerLinkedAt && action.state === "proposed")) && (
+          <CardLine card={action.ownerCard} action={action} shop={shop} onChanged={onChanged} />
+        )}
       </div>
       {action.state === "proposed" && <CopyButton text={action.approvalUrl} label="Copy link" what="approval link" />}
     </li>
@@ -224,14 +227,15 @@ function ActionRow({
 }
 
 /// Where the owner's card about this reply stands on LINE, and, while the reply still waits and the card may not have
-/// arrived, a way to send it again. Every push carries the same retry key, so LINE never shows it twice.
+/// arrived, a way to send it again, or to send it at all when none was tried for the owner linked now. Every push for one
+/// owner link carries the same retry key, so LINE never shows it twice.
 function CardLine({
   card,
   action,
   shop,
   onChanged,
 }: {
-  card: OwnerCard;
+  card: OwnerCard | undefined;
   action: ReplyAction;
   shop: Shop;
   onChanged: () => void;
@@ -257,7 +261,7 @@ function CardLine({
   return (
     <>
       <span className="mut" style={{ fontSize: 12.5 }}>
-        {cardText(card, shop.ownerName)}
+        {card ? cardText(card, shop.ownerName) : ownerLineWords.noCard(shop.ownerName)}
       </span>
       {canRetryCard(card, action.state) && (
         <button
@@ -268,7 +272,7 @@ function CardLine({
           aria-busy={busy ? true : undefined}
           onClick={() => void retry()}
         >
-          {busy ? ownerLineWords.retrying : ownerLineWords.retry}
+          {busy ? ownerLineWords.retrying : card ? ownerLineWords.retry : ownerLineWords.send}
         </button>
       )}
       {error && (

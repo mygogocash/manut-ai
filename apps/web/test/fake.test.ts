@@ -2990,6 +2990,27 @@ describe("owner messages on LINE in practice mode", () => {
       .toEqual(expect.arrayContaining(["owner_line.code_issued", "owner_line.linked"]));
   });
 
+  it("keeps cards per owner link as the API does: an unlink hides the old ones, and a new owner gets each waiting card once", async () => {
+    const api = createFakeApi({ now: () => NOW });
+    const waitingCards = async () => (await api.listActions("shop_baanmali"))
+      .filter((action) => action.state === "proposed").map((action) => action.ownerCard);
+    expect((await waitingCards()).length).toBeGreaterThan(0);
+    await api.unlinkOwnerLine("shop_baanmali");
+    expect((await api.listActions("shop_baanmali")).filter((action) => action.ownerCard !== undefined)).toEqual([]);
+    const { code } = await api.createOwnerLinkCode("shop_baanmali");
+    await says(api, DAO, code);
+    const cards = await waitingCards();
+    expect(cards.every((card) => card?.state === "sent")).toBe(true);
+    // The same owner sending the code again changes nothing, and sends nothing more; asking for a card already sent to
+    // them answers it as it stands.
+    const attempts = cards.map((card) => card!.attempts);
+    await says(api, DAO, code);
+    expect((await waitingCards()).map((card) => card!.attempts)).toEqual(attempts);
+    const nok = (await api.listActions("shop_baanmali")).find((action) => action.actionId === "act_nok")!.ownerCard;
+    expect(nok).toMatchObject({ state: "sent" });
+    expect(await api.retryOwnerCard("shop_baanmali", "act_nok")).toEqual(nok);
+  });
+
   it("forgets a deleted shop's code, and sets Manut AI's account without ever answering its secrets", async () => {
     const api = createFakeApi({ now: () => NOW });
     const { code } = await api.createOwnerLinkCode("shop_sabaitea");

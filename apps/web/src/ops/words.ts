@@ -1140,6 +1140,9 @@ export const ownerLineWords = {
   keep: "Keep linked",
   retry: "Send the card again",
   retrying: "Sending",
+  /// A reply waiting for a linked owner with no card for them: its first push never began, or the owner linked after it.
+  noCard: (owner: string) => `No card was sent to ${owner} on LINE.`,
+  send: "Send the card",
 } as const;
 
 /// Why a card did not go through, in words, from the API's reason code.
@@ -1182,7 +1185,7 @@ export function cardRetryErrorText(error: unknown, owner: string): string {
 }
 
 /// Whether the reply's row offers to send its card again (the API's rules, `apps/web/src/api/ownerLine.ts`).
-export function canRetryCard(card: OwnerCard, replyState: ApprovalState, now: number = Date.now()): boolean {
+export function canRetryCard(card: OwnerCard | undefined, replyState: ApprovalState, now: number = Date.now()): boolean {
   return canRetryOwnerCard(card, replyState, now);
 }
 

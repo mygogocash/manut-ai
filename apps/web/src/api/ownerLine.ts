@@ -34,10 +34,13 @@ export function formatLinkCode(code: string): string {
   return `${code.slice(0, 4)} ${code.slice(4)}`;
 }
 
-/// Whether the operator may push a reply's card again: the reply still waits for the owner, and its card may not
-/// have arrived (refused, not answered, or cut off while being pushed). The API refuses the rest.
-export function canRetryOwnerCard(card: OwnerCard, replyState: ReplyAction["state"], now: number): boolean {
+/// Whether the operator may push a reply's card: the reply still waits for the owner, and it has no card for the owner
+/// linked now (none was tried, or the one tried was for an owner link that is gone), or its card may not have arrived
+/// (refused, not answered, or cut off while being pushed). The API refuses the rest. Call it only while the owner is
+/// linked: a card goes nowhere otherwise.
+export function canRetryOwnerCard(card: OwnerCard | undefined, replyState: ReplyAction["state"], now: number): boolean {
   if (replyState !== "proposed") return false;
+  if (!card) return true;
   if (card.state === "failed" || card.state === "unknown") return true;
   return card.state === "sending" && now - Date.parse(card.lastTriedAt) >= CLAIM_LEASE_MS;
 }

@@ -108,4 +108,41 @@ describe("the console's owner on LINE", () => {
       "The card to Fon did not go out: LINE refused it (provider_429).")).toBeNull());
     expect(within(replies).getAllByRole("button", { name: "Send the card again" })).toHaveLength(1);
   });
+
+  it("offers the card of a waiting reply that has none for the owner linked now, and sends it", async () => {
+    const api = fakeApi();
+    // Khun Nok's reply waits for Fon with no card for this link: its first push never began, or Fon linked after it.
+    const listActions = api.listActions.bind(api);
+    let sent = false;
+    vi.spyOn(api, "listActions").mockImplementation(async (tenant) => (await listActions(tenant)).map((action) => {
+      if (action.actionId !== "act_nok" || sent) return action;
+      const { ownerCard: _card, ...rest } = action;
+      return rest;
+    }));
+    const retryOwnerCard = api.retryOwnerCard.bind(api);
+    const send = vi.spyOn(api, "retryOwnerCard").mockImplementation(async (tenant, actionId) => {
+      sent = true;
+      return retryOwnerCard(tenant, actionId);
+    });
+    renderWithApi(<OpsConsole />, api);
+    const replies = await screen.findByRole("list", { name: "Replies" });
+    const row = (await within(replies).findByText("No card was sent to Fon on LINE.")).closest("li") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Send the card" }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith("shop_baanmali", "act_nok"));
+    await within(row).findByText(/^Card sent to Fon on LINE/);
+    expect(within(row).queryByText("No card was sent to Fon on LINE.")).toBeNull();
+    expect(within(row).queryByRole("button", { name: /^Send the card/ })).toBeNull();
+  });
+
+  it("offers no card for a reply while the owner is not linked", async () => {
+    const api = fakeApi();
+    await api.unlinkOwnerLine("shop_baanmali");
+    renderWithApi(<OpsConsole />, api);
+    const replies = await screen.findByRole("list", { name: "Replies" });
+    await within(replies).findAllByText(/^To Khun/);
+    expect(within(replies).queryByText("No card was sent to Fon on LINE.")).toBeNull();
+    expect(within(replies).queryByRole("button", { name: /^Send the card/ })).toBeNull();
+    // A card sent before the unlink was for a link that is gone, so it is not shown.
+    expect(within(replies).queryByText(/^Card sent to Fon on LINE/)).toBeNull();
+  });
 });
