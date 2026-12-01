@@ -18,7 +18,8 @@ done
 # Codex runs its commands with launchd's soft limit of 256 open files, and the API suite's file watchers need more (item
 # 178 stopped on EMFILE). The hard limit allows it, so no privilege is needed.
 ulimit -n 65536 2>/dev/null || true
-out=/tmp/lead-cc/codex; mkdir -p "$out"
+# Briefs and reports are owner-only (claude-run.sh says why).
+out=/tmp/lead-cc/codex; mkdir -p -m 700 /tmp/lead-cc "$out"; chmod 700 /tmp/lead-cc "$out"
 # Only folders that exist are handed to the sandbox: a new machine may have no cargo yet.
 dirs=(--add-dir "$HOME/Developer/manut-ai/.git")
 for dir in "$HOME/Library/Caches/manut-ai-cargo-target" "$HOME/.cargo" "$@"; do
