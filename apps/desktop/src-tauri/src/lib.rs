@@ -2367,9 +2367,16 @@ pub fn run() {
 /// The label of the app's own window (tauri.conf.json's window, which names none).
 const MAIN: &str = "main";
 
+/// Whether the window `label` may call an application command: the main window, and a registered secondary window for the
+/// bridge commands its registry lists. The windows that show someone else's pages (the outpost's and a machine's preview) never
+/// may, by name, whatever a registry says, so a later change to the registry cannot hand either of them the app.
+fn caller_allowed(label: &str, registry_allows: impl FnOnce() -> bool) -> bool {
+    !outpost::is_outpost_webview(label) && label != preview_view::LABEL && (label == MAIN || registry_allows())
+}
+
 fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl FnOnce(tauri::ipc::Invoke<R>) -> bool) -> bool {
     let caller = invoke.message.webview_ref();
-    let allowed = !outpost::is_outpost_webview(caller.label()) && caller.label() != preview_view::LABEL && (caller.label() == MAIN || caller.try_state::<windows::Windows>()
+    let allowed = caller_allowed(caller.label(), || caller.try_state::<windows::Windows>()
         .is_some_and(|state| state.allows(caller.label(), invoke.message.command())));
     if !allowed {
         invoke.resolver.reject("not allowed");
@@ -2857,6 +2864,22 @@ mod tests {
         }
         // the outpost's window shows the shop's sites: its own guard decides, and this one lets it be
         assert!(guard.on_navigation(outpost.as_ref(), &url("https://example.com/")));
+    }
+
+    #[test]
+    fn the_windows_that_show_other_pages_never_call_a_command_by_name_whatever_a_registry_says() {
+        // A registry that said yes to every label would still not open the app to them, and is not even asked.
+        for isolated in ["outpost", super::preview_view::LABEL] {
+            assert!(!super::caller_allowed(isolated, || true), "{isolated}");
+            assert!(!super::caller_allowed(isolated, || panic!("the registry was asked about {isolated}")), "{isolated}");
+        }
+        // The main window needs no registry; any other label is as the registry says.
+        assert!(super::caller_allowed(super::MAIN, || panic!("the registry was asked about the main window")));
+        assert!(super::caller_allowed("secondary", || true));
+        for refused in ["secondary", "unknown", "main-forged", "preview-view-2"] {
+            assert!(!super::caller_allowed(refused, || false), "{refused}");
+        }
+        assert!(!super::caller_allowed("main-forged", || false));
     }
 
     #[test]
