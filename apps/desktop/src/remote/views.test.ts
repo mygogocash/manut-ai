@@ -179,7 +179,8 @@ it("spaces pictures from a slow capture and never overlaps snapshot calls", asyn
   const s=await setup(),view=await s.opened();
   let finish!:(p:{mime:string;data:string;width:number;height:number})=>void;
   s.host.picture.mockImplementationOnce(()=>new Promise((r)=>{finish=r;}));
-  const read=()=>s.views.action(A,"one",view,{kind:"picture",frame:null,offset:0});
+  // Only a click or typing can meet a loading page: a picture's answer is never that word.
+  const read=async()=>{const answer=await s.views.action(A,"one",view,{kind:"picture",frame:null,offset:0});if(answer==="loading")throw new Error("a picture was refused as loading");return answer;};
   const first=read();
   await vi.waitFor(()=>expect(s.host.picture).toHaveBeenCalled());
   s.clock.advance(2000);
@@ -228,6 +229,47 @@ it("does not acknowledge input the native window refused", async () => {
   expect(await s.input(view,{kind:"text",text:"keep this text"})).toMatchObject({t:"refused",reason:"not_taken"});
   await s.input(view,{kind:"text",text:"still unarmed"});
   expect(s.host.input).toHaveBeenCalledTimes(1);
+});
+it("a click or typing that meets a loading page is refused as loading, and the hold stands in the window to take the next one", async () => {
+  // Tauri hands the shell's word back as the rejection itself, so both forms of it are read the same way.
+  for (const loading of ["loading", new Error("loading")]) {
+    for (const action of [{ kind: "click", x: 0.5, y: 0.5 }, { kind: "text", text: "hello" }]) {
+      const s = await setup(), view = await s.opened();
+      expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+      s.host.input.mockRejectedValueOnce(loading);
+      // Its own word and not `not_taken`, which tells the viewer that no hold stands: the view stays, and so does the hold.
+      expect(await s.input(view, action), JSON.stringify(action)).toMatchObject({ t: "refused", reason: "loading" });
+      expect(s.host.close).not.toHaveBeenCalled();
+      expect(s.host.control).toHaveBeenCalledTimes(1);
+      // The page has loaded: the same hold takes the next one, and nobody pressed Take control again.
+      expect(await s.input(view, action), JSON.stringify(action)).toMatchObject({ t: "done" });
+      expect(s.host.input).toHaveBeenCalledTimes(2);
+      expect(s.host.control).toHaveBeenCalledTimes(1);
+    }
+  }
+});
+it("an input refused because the page is loading is no act: it renews Work's 15 minutes no more than any other refusal", async () => {
+  const s = await setup(), view = await s.opened(), click = { kind: "click", x: 0.5, y: 0.5 };
+  expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+  await lapse(s, view);
+  // Past the 15 minutes the click asks first, and once answered it reaches a page that is still loading.
+  s.host.input.mockRejectedValueOnce("loading");
+  expect(await s.input(view, click)).toMatchObject({ t: "refused", reason: "loading" });
+  // Nothing landed, so the next one asks again, which a grace it had renewed would not.
+  expect(await s.send({ t: "view_input", view, action: click })).toMatchObject({ t: "challenge" });
+});
+it("an input refused as loading by a view that ended meanwhile is refused as not taken, since no hold stands there", async () => {
+  const s = await setup(), view = await s.opened();
+  expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+  let fail!: (word: string) => void;
+  s.host.input.mockImplementationOnce(() => new Promise<boolean>((_, reject) => { fail = reject; }));
+  const clicking = s.input(view, { kind: "click", x: 0.5, y: 0.5 });
+  await vi.waitFor(() => expect(s.host.input).toHaveBeenCalled());
+  // Nothing asked for 15 seconds, so the viewer's lease ran out and the window went; the channel itself is still there.
+  s.clock.advance(VIEW_LEASE_MS);
+  expect(s.host.close).toHaveBeenCalledWith(s.native);
+  fail("loading");
+  expect(await clicking).toMatchObject({ t: "refused", reason: "not_taken" });
 });
 it("a Take control pressed while the page loads is refused and the view stays, to be pressed again", async () => {
   // Tauri hands the shell's word back as the rejection itself, so both forms of it are read the same way.

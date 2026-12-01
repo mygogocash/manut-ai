@@ -13,7 +13,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -119,14 +119,6 @@ fn page_ready(loaded: bool, current: Option<&Url>, expected: &Url) -> Result<boo
     if current.is_some_and(|url| navigation_allowed(url, expected)) { return Ok(loaded); }
     if !loaded && current.is_none_or(|url| url.as_str() == "about:blank") { return Ok(false); }
     Err(())
-}
-
-/// Whether the window may download what a page offers: never, said by name. With no hook at all wry cancels every download
-/// today (the outpost relies on that), but this window shows a page from a remote machine's preview to its viewer, and a file
-/// that page offers must not land on this machine's disk because a later wry changed its default. The answer is read for a
-/// request only; a finished download has nothing left to refuse.
-fn download_allowed(_: &DownloadEvent<'_>) -> bool {
-    false
 }
 
 /// How old the newest look at a window's preview may be for the navigation hook to go on believing it.
@@ -343,12 +335,17 @@ impl Views {
         let expected = origin(addr, port);
         let load_origin = expected.clone();
         let target = expected.clone();
+        // This window has no download hook, and must not get one. wry 0.57.1 (`wkwebview/navigation.rs`) answers a download
+        // action by whether a hook exists: with one it says Download whatever the hook will answer, and never asks the
+        // navigation hook, so a page's `<a download href="http://192.168.1.1/">`, or a Take control click on one, would make
+        // WebKit request an address outside the origin gate. With none it says Cancel before any request is made, and
+        // installs no download delegate, so no code here or in wry picks a place on this machine's disk for a file. A test
+        // reads this file for it.
         let result = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(target))
             .title(title).inner_size(WIDTH as f64, HEIGHT as f64).max_inner_size(2048.0, 1536.0).focused(false).visible(true)
             .incognito(true).devtools(false)
             .on_navigation(navigation_hook(expected, standing.clone()))
             .on_new_window(|_, _| NewWindowResponse::Deny)
-            .on_download(|_, event| download_allowed(&event))
             .on_page_load(move |_, payload| page_loaded(&ready, &waiting_since, payload.event(), payload.url(), &load_origin))
             .build();
         // The look after the window was built is the newest one the window's first navigations will be held to.
@@ -1011,15 +1008,19 @@ mod tests {
         assert_eq!(fit(&Broken, invalid).err().as_deref(), Some("bad_picture"));
     }
     #[test]
-    fn the_window_refuses_every_download_by_name() {
-        let url: Url = "http://127.0.0.1:5173/report.zip".parse().unwrap();
-        let mut destination = std::path::PathBuf::from("/tmp/manut-never-written");
-        assert!(!download_allowed(&DownloadEvent::Requested { url: url.clone(), destination: &mut destination }));
-        assert!(!download_allowed(&DownloadEvent::Finished { url, path: None, success: true }));
-        // The window is given the hook (no builder can be asked, so the source is read, as for the snapshot's calls below), with
-        // its needle written in pieces so that this test's own text cannot be what it finds.
+    fn the_window_has_no_download_hook_so_wry_cancels_a_download_before_any_request_is_made() {
+        // wry 0.57.1 (`wkwebview/navigation.rs`) answers a download action by whether a download hook exists. With one it
+        // says Download and never asks the navigation hook, so a page's `<a download href="http://192.168.1.1/">`, or a Take
+        // control click on one, makes WebKit request an address outside the origin gate; with none it says Cancel before any
+        // request is made. No builder can be asked what it was given, so the source is read, as for the snapshot's calls
+        // below. Only lines of code are read, so the comment in `open` can say why, and each needle is written in pieces so
+        // that this test's own text cannot be what it finds.
         let source = include_str!("preview_view.rs");
-        assert!(source.contains(concat!(".on_download(|_, event| ", "download_allowed(&event))")));
+        let code = source.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        assert!(!code.contains(concat!("on_down", "load")), "a download hook makes wry answer Download without asking the navigation hook");
+        assert!(!code.contains(concat!("Download", "Event")), "nothing here has a download event to answer");
+        // The builder this reads still holds its other hooks, so a rename of the file's calls cannot turn the above into a pass.
+        assert!(code.contains(concat!(".on_navi", "gation(navigation_hook(")) && code.contains(concat!(".on_new_", "window(")));
     }
     #[test]
     fn native_snapshot_source_has_no_screen_capture_or_permission_request() {

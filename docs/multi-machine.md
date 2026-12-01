@@ -857,9 +857,21 @@ per-click approval was added.
   a release dropped while it waited behind an earlier native call, though nothing reached the window. It answers
   `not_taken` for both, so the grace is renewed only by input that was delivered. `MachinePreview` drops its local hold
   when the machine refuses a click or typing, unless the person pressed Take control or let go again since; no answer and a
-  challenge say nothing about the hold.
-- **Downloads are refused by name.** With no hook wry cancels every download today; the window now has a hook that answers
-  no, so a file a remote page offers cannot land on the machine's disk if a later wry changes its default.
+  challenge say nothing about the hold. The one refusal that does not drop it is `loading`: a click or typing that comes
+  while the page is loading again (right after a click that navigated, say) is not delivered, but the person still holds
+  control and the window still shows it. `MachineViews.action` leaves its hold, `Server.#work` refuses the input under that
+  word and renews nothing, and `MachinePreview` keeps its own, so the two never disagree; the person clicks again once the
+  page has loaded. The phone's note for it is the `not_taken` words, which this case had before, and `noteFor` knows the
+  word, or it would read as a passkey refusal. A machine built before this still says `not_taken`, and a phone drops its
+  hold for that.
+- **Downloads are refused by having no hook.** 108l first gave the window a download hook that answered no, in case a later
+  wry changed what it does with none. The lead's review found that the hook made it worse. wry 0.57.1
+  (`wkwebview/navigation.rs`) answers a download action `Download` whenever a hook exists, before the hook's own answer is
+  read and without asking the navigation hook, so an `<a download href>` on the page (or a Take control click on one) made
+  WebKit request any address, on the shop's network or off it, which 108g's window never did; wry cancelled it only once the
+  response had arrived. The window has no download hook now: wry answers `Cancel` before any request is made and installs no
+  download delegate. The refusal rests on wry's default, and a test fails if `preview_view.rs` gives the window a hook; an
+  upgrade of wry should read `navigation_policy` again.
 - **The manifest names `NSImage`**, and `NSImageRep` for the pixel check, rather than lean on the features tauri and tao
   turn on. `NSImageRep` is the one feature this adds to the build; no crate is added and `Cargo.lock` does not change.
 - **The two stand-in machines** (the desktop spec's and the web demo's pretend Mac) answer as the real one now does.
@@ -870,11 +882,28 @@ per-click approval was added.
   it, and all of them died after one test was added for the one that survived (`prepare` recording the look that lets the
   first navigation through, which the opening's own later look had hidden): 14 for the address and its readers, 8 for the
   passkey rules and the client's reading of them, 5 for input without a hold, and 11 for the pixel gate, the walk, the
-  download hook and the manifest. The two Playwright specs that carry the preview ran headless and passed. The app was never
-  started and no window of it opened. Not checked here, for the lead and the owner: a real WKWebView on a preview listening
-  on `::1` beside another program on `127.0.0.1`, how a real dev server and page behave at `http://127.0.0.1:<port>/` or
-  `http://[::1]:<port>/` instead of `localhost` (a CORS allow-list, an OAuth redirect or a cookie that names `localhost`),
-  the navigation hook with real WebKit, and the real snapshot callback with the new pixel check.
+  download hook (since removed, see above) and the manifest. The two Playwright specs that carry the preview ran headless
+  and passed. The app was never started and no window of it opened. Not checked here, for the lead and the owner: a real
+  WKWebView on a preview listening on `::1` beside another program on `127.0.0.1`, how a real dev server and page behave at
+  `http://127.0.0.1:<port>/` or `http://[::1]:<port>/` instead of `localhost` (a CORS allow-list, an OAuth redirect or a
+  cookie that names `localhost`), the navigation hook with real WebKit, and the real snapshot callback with the new pixel
+  check.
+- **After the lead's review of this item (1 Dec).** Three more things. The download hook above is gone and the loading
+  refusal above is new, each with a test that fails without it; and the comment in `machine-client/src/preview.ts` on the
+  release that follows a Take control the person gave up (it still said that a release renews the 15 minutes) now says what
+  is true, that the release asks for no passkey and renews nothing. A comment cannot fail a test, so one was added that
+  holds what it says: a passkey sheet kept open while the person lets go, then the machine's `done`, then a release that
+  carries no passkey and opens no sheet. Tests: `preview_view.rs` stays at 40 (one test replaced: it reads the file for any
+  download hook and for the event that would answer one), `views.test.ts` 22 to 25 (a click and typing refused as loading
+  with the hold standing for the next input; no renewal of the 15 minutes; a view that ended meanwhile refused as not
+  taken), `preview.test.ts` of `machine-client` 15 to 17 (the client keeping its hold on loading; the release after a
+  gave-up Take control), and one more reason in the table of the Mac's refusals in `macRemote.test.ts`. Nine mutants, each
+  run alone against the tests that name it, all died: a download hook put back; in `views.ts` a loading rejection thrown as
+  before, loading said for a view that had ended, and loading dropping the machine's hold; in `serve.ts` loading renewing
+  the 15 minutes and loading answered as `not_taken`; in `preview.ts` the client dropping its hold on loading; in
+  `remote.ts` `noteFor` not knowing the word, and a release asking for a passkey like any act. Not checked here: that a real
+  WebKit answers a download action with no hook as wry's source says (read, not run), and a click on a real page while it
+  loads.
 
 ### 8. The machines page
 

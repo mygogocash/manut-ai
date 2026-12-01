@@ -338,6 +338,9 @@ export class Server {
         const result = name === "view_input" ? await views.action(device, sessionId, p.view, p.action)
           : await views.closeOwned(device, sessionId, p.view) ? {} : null;
         if (may()) return refuse("level");
+        // A page that was still loading took none of it, and the hold stands: its own word, which the viewer reads as keep your
+        // hold, where `not_taken` says that none stands. Like any refusal it renews nothing.
+        if (result === "loading") return refuse("loading");
         if (result === null) return refuse("not_taken");
         // Looking at a page does not extend permission to act, and neither does letting go of it, which asks nobody: only an
         // opening, Take control, a click and typing renew Work's session grace, or a release would re-arm a lapsed one.
