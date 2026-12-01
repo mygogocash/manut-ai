@@ -233,9 +233,10 @@ impl Client {
         Ok(())
     }
     /// Hang up one session at a person's press (Stop everything, a degraded helper's Restart). When the helper answers
-    /// `closed`, the page's terminal for it hears that it ended, and its sink goes: the helper lets the app go of a session
-    /// before it signals it, so no `exit` of its own would ever come, and the app's count of what runs would stay where it was
-    /// (153i review). True when the helper answered `closed`.
+    /// `closed`, the page's terminal or lane for it hears that it ended, and its sink goes: the helper lets the app go of a
+    /// session before it signals it, so no `exit` of its own would ever come, and the app's count of what runs would stay where
+    /// it was (153i review). A lane would otherwise hear only the connection's end after the empty helper exits, and show
+    /// "Running without history" for an agent that was stopped (train 18 review). True when the helper answered `closed`.
     pub fn hang_up(&self, id: &str) -> bool {
         self.inner.closing.lock().unwrap().insert(id.into());
         let closed = matches!(
@@ -249,6 +250,10 @@ impl Client {
             let sink = self.inner.sinks.lock().unwrap().remove(id);
             if let Some(sink) = sink {
                 (sink.lock().unwrap())(crate::sessions::Output::Exit(None));
+            }
+            let lane = self.inner.lanes.lock().unwrap().remove(id);
+            if let Some(lane) = lane {
+                (lane.lock().unwrap())(LaneOut::Exit(None));
             }
         }
         closed
@@ -979,6 +984,32 @@ mod tests {
         assert_eq!(*ends.lock().unwrap(), vec![None], "the terminal hears one end, with no code, when the helper answers");
         // and no more: its sink is gone
         assert!(client.send(Message::Ack { id: a.id.clone(), bytes: 1 }, &[]).is_err());
+        assert!(client.alive());
+    }
+
+    /// Train 18 review: Stop everything hangs up the helper's lanes too, and a lane hears it as a terminal does, so its row says it
+    /// ended rather than that it runs without history once the empty helper's end closes the connection.
+    #[test]
+    fn a_hang_up_the_helper_answers_tells_a_lane_it_ended_at_once() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+        let into = heard.clone();
+        let mut lane = request(1, "trap '' HUP; sleep 30", true);
+        lane.kind = SessionKind::Lane;
+        lane.label = "stand-in".into();
+        lane.reconstruction = b"seed".to_vec();
+        let lane = client
+            .open_lane(lane, move |out| match out {
+                LaneOut::Exit(code) => into.lock().unwrap().push(format!("exit {code:?}")),
+                LaneOut::Unavailable => into.lock().unwrap().push("unavailable".into()),
+                _ => {}
+            })
+            .unwrap();
+        assert!(client.hang_up(&lane.id));
+        assert_eq!(*heard.lock().unwrap(), ["exit None"], "the lane hears one end, with no code, when the helper answers");
+        // and no more: its sink is gone, so the connection's end later tells it nothing
+        assert!(client.send(Message::Input { id: lane.id.clone(), tape: 0 }, b"x\n").is_err());
         assert!(client.alive());
     }
 

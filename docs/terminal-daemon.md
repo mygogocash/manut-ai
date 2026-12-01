@@ -915,7 +915,8 @@ holds to the rows a plain browser draws), and with the switch off Settings says 
 and read with the same bounded, link-refusing open as the switch, so anything unreadable is off and Ask. Stop everything is two
 steps (`sessions/term/stopFlow.ts`): the press reads how many run now and opens a card that names them, and stops nothing; only the
 card's Stop calls `daemon_stop`, with that number, and the shell stops nothing if another number runs by then and answers
-how many do.
+how many do. Each program it hangs up is told so on the page at once, a terminal's tab and a lane's row alike (`Client::hang_up`),
+so a stopped lane says it ended rather than that it runs without history (train 18).
 
 **Words.** `daemon.*` in all four dictionaries, in their own area files.
 
