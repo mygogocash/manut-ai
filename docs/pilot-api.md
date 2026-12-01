@@ -482,10 +482,22 @@ practice-mode fake in `apps/web` keeps the same rules.
   down, so it never shows a line it has not reached, and `null` while no shop is counted; `met` compares the exact
   counts with the line. The status is `not_enough_data` while no shop is counted, `on_track` when both shares meet
   their lines, and `below_line` when either does not.
-- **Failures.** A shop whose records cannot be read, or a connected shop whose first connection the vault cannot
-  answer, fails the whole answer with 503 `{ "error": "gate_unavailable" }`: a shop is never left out of the
-  cohort and a trial start is never guessed.
-- **Deleted shops** leave the registry, and with it the gate.
+- **Failures.** Unless its owner said yes to deleting it, a shop whose records cannot be read, or a connected shop whose
+  first connection the vault cannot answer, fails the whole answer with 503 `{ "error": "gate_unavailable" }`, and so do
+  records of deletions that cannot be read: a shop is never left out of the cohort, never counted after its owner's yes
+  to deleting it, and a trial start is never guessed.
+- **Deletion.** A shop leaves the gate once its owner says yes to deleting its data, through their deletion link or by
+  deleting their own account (the owner's decision, 1 Dec 2026, item 186). From that yes it has no row in `shops` and
+  is not counted, whether its deletion is running, stopped part way or finished, and none of its records is needed. The
+  gate reads which owners said yes after it has read every shop, so a yes that lands while it reads still leaves the
+  shop out, whether its records read whole, gone or not at all (a yes is stored before anything is wiped). It is
+  named in `leftOut` instead, with why (`reason: "deletion_confirmed"`), when its owner said yes (`confirmedAt`) and,
+  once the record of the deletion says so, when the deletion finished (`deletedAt`). These come from that record, which
+  outlives the shop, so a shop whose deletion finished at once, the usual case, is named too, and a share that moved
+  always says why. A shop whose owner was only asked, said no or let the link expire counts as before. A shop that never
+  went live, which an operator deletes alone, had no trial and never counted: it leaves the gate with its registry row,
+  unnamed. A shop someone began to make in the app and never finished, deleted with their account, is named too, since
+  the record does not say whether a shop was ever listed.
 - **Self-serve shops.** A shop its owner made in the app ("Making a shop of your own", below) is listed with `selfServe:
   true` and `inCohort: false`, and left out of the cohort's counts, however it does, unless an operator adds it with
   `POST /v1/admin/pilot/gate/cohort` and `{ tenant, counted: true }`, which they can take back with `counted: false`. The
@@ -499,7 +511,8 @@ practice-mode fake in `apps/web` keeps the same rules.
 type PilotGate = {
   asOf: string;                                   // when it was measured
   rules: { trialDays: 14; priceSatang: 49900; activeWindowDays: 7 };
-  shops: GateShop[];                              // every pilot shop, in the order they were created
+  shops: GateShop[];                              // every pilot shop not left out, in the order they were created
+  leftOut: GateLeftOut[];                         // shops left out of the gate, oldest yes first ("Deletion", above)
   cohort: {
     counted: number;                              // shops whose day 14 has passed
     paid: GateMeasure;                            // line 25
@@ -523,6 +536,15 @@ type GateShop = {
   lastDecisionAt?: string;        // the owner's latest decision on a reply
   selfServe?: true;               // made by its owner in the app, with no operator
   inCohort: boolean;              // counted once day 14 has passed: false for a self-serve shop an operator has not added
+};
+
+// A shop the gate leaves out and names instead of counting. The one reason: its owner said yes to deleting its data.
+type GateLeftOut = {
+  tenant: string;
+  name: string;                   // as the record of its deletion kept it
+  reason: "deletion_confirmed";
+  confirmedAt: string;            // when its owner said yes, which is when it left the count
+  deletedAt?: string;             // when the deletion finished, once its record says so
 };
 ```
 

@@ -56,6 +56,7 @@ import {
   approvedDeletion,
   confirmationOpen,
   isDeletionDetail,
+  type ConfirmedDeletion,
   type DecidedConfirmation,
   type DeletionDetail,
   type DeletionGoes,
@@ -1746,20 +1747,52 @@ async function setCohort(env: PilotEnv, shop: PilotShopRecord, body: Record<stri
 }
 
 /// `GET /v1/admin/pilot/gate`: every pilot shop's trial, payment and activity,
-/// and the cohort's two shares against the gate's lines. A shop whose records
-/// cannot be read fails the whole answer rather than leaving the cohort: a
-/// shop missing from it would move both percentages without anyone seeing why.
+/// the shops left out, and the cohort's two shares against the gate's lines.
+/// A shop whose owner said yes to deleting it is left out from that yes and
+/// named (pilot-gate.ts). Any other shop whose records cannot be read fails
+/// the whole answer rather than leaving the cohort, and so do the deletion
+/// records: a shop missing from the cohort, or still in it after its owner's
+/// yes, would move both percentages without anyone seeing why.
+///
+/// An owner can say yes while the gate reads its shops. So the deletions are
+/// read after every shop, and that list decides: a yes is stored before
+/// anything is wiped, so a shop read whole just before its yes, or found with
+/// its records gone, is on it, and is left out and named rather than counted
+/// or lost from both lists. A shop on it needs none of its records, so a read
+/// of them that failed, as a wipe that stopped part way can leave them, does
+/// not fail the gate.
 async function readGate(env: PilotEnv): Promise<Response> {
   const registry = await authCall(env, "/pilot-shops");
-  if (!registry.ok) return json({ error: "gate_unavailable" }, 503);
+  if (!registry.ok) {
+    await registry.body?.cancel();
+    return json({ error: "gate_unavailable" }, 503);
+  }
   const { tenants } = (await registry.json()) as { tenants: string[] };
-  const inputs = await Promise.all(tenants.map((tenant) => gateInput(env, tenant))).catch(() => null);
-  if (!inputs) return json({ error: "gate_unavailable" }, 503);
-  return json(pilotGate(inputs.filter((input) => input !== null), Date.now()));
+  const reads = await Promise.all(tenants.map((tenant) =>
+    gateInput(env, tenant).then((input) => ({ tenant, ok: true as const, input }), () => ({ tenant, ok: false as const }))));
+  const confirmed = await readConfirmedDeletions(env);
+  if (!confirmed) return json({ error: "gate_unavailable" }, 503);
+  const leaving = new Set(confirmed.map((deletion) => deletion.tenant));
+  if (reads.some((read) => !read.ok && !leaving.has(read.tenant))) return json({ error: "gate_unavailable" }, 503);
+  const inputs = reads.flatMap((read) => (read.ok && read.input ? [read.input] : []));
+  return json(pilotGate(inputs, Date.now(), confirmed));
 }
 
-/// One shop's records for the gate, or null for a registry row whose shop was
-/// deleted between the two reads.
+/// Every deletion an owner said yes to, finished or not, from the records of them that outlive the shops; null when
+/// they cannot be read.
+async function readConfirmedDeletions(env: PilotEnv): Promise<ConfirmedDeletion[] | null> {
+  const response = await authCall(env, "/pilot-deletions/confirmed");
+  if (!response.ok) {
+    await response.body?.cancel();
+    return null;
+  }
+  return ((await response.json()) as { confirmed: ConfirmedDeletion[] }).confirmed;
+}
+
+/// One shop's records for the gate, or null for a registry row whose shop
+/// record is gone: an owner's deletion, which the gate names from the record of
+/// it, or an operator's deletion of a shop that never went live that stopped
+/// part way (such a shop had no trial, so it never counted).
 async function gateInput(env: PilotEnv, tenant: string): Promise<GateShopInput | null> {
   const response = await tenantCall(env, tenant, `/pilot/gate?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) throw new Error(`gate_read_${response.status}`);

@@ -57,7 +57,7 @@ import {
   type WorkerJobEntry,
   type WorkerMember,
 } from "./types";
-import { pilotGate } from "./gate";
+import { pilotGate, type GateDeletionInput } from "./gate";
 import { PRACTICE_SHOPS, practiceOwner, type PracticeOwner } from "./practiceOwner";
 import { isCode, normalizeEmail } from "./email";
 import { endOfShopDay, formatIsoDate } from "../format";
@@ -829,6 +829,20 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     return confirmation?.status === "decided" && confirmation.approved ? record : undefined;
   }
 
+  /// The API's read for the pilot gate: every deletion an owner said yes to, finished or not, from the records that
+  /// outlive the shops. The deletion page's demo links are about copies of a shop the console never lists, so the gate
+  /// does not name them, whatever was answered on them; their tokens tell them apart in a world saved before this too.
+  function confirmedDeletions(): GateDeletionInput[] {
+    const demoTokens = new Set<string>(Object.values(DEMO_DELETION_TOKENS));
+    return db.deletions.flatMap((record) => {
+      const confirmation = currentConfirmation(record);
+      if (confirmation?.status !== "decided" || !confirmation.approved || !confirmation.decidedAt) return [];
+      if (demoTokens.has(confirmation.token)) return [];
+      return [{ tenant: record.tenant, name: record.name, confirmedAt: confirmation.decidedAt,
+        ...(record.deletedAt ? { deletedAt: record.deletedAt } : {}) }];
+    });
+  }
+
   function deletionRequestOf(tenant: string): DeletionRequest | undefined {
     const confirmation = currentConfirmation(recordOf(tenant));
     if (!confirmation) return undefined;
@@ -1523,7 +1537,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       }),
 
     // Every shop, in the order they were created, with the owner's decisions as the times recorded on its replies,
-    // approvals and declines alike, as the API reads them.
+    // approvals and declines alike, as the API reads them; and, as the API, the shops whose owners said yes to deleting
+    // them, left out of the count and named.
     getGate: () =>
       run(() => {
         admin();
@@ -1538,6 +1553,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
             ...(shop.addedToCohort ? { addedToCohort: true } : {}),
           })),
           now(),
+          confirmedDeletions(),
         );
       }),
 
