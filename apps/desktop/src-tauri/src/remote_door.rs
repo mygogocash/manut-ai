@@ -20,6 +20,15 @@
 //! teammates' devices, shared devices and compromised ones, and TLS ends in Tailscale, not in Manut AI. Nothing here reads
 //! a `Tailscale-User-Login` header as who someone is. Nothing is logged: no token, device id or frame reaches a log line
 //! or an error.
+//!
+//! The local network's door (item 108j, `local_door.rs`) is this same door with a stricter front, because it listens on a
+//! network the shop's customers may share. `Door::start_local` is its only way in: it refuses any address that is not one of
+//! this machine's private ones, on the one fixed port. Before a valid `hello` it answers nothing at all: no `pong`, no
+//! close code, and not even the 404 or 403 the tailnet's door gives a request it will not upgrade, only the end of the
+//! socket. What it reads first is bounded twice: the library cuts a request's head off at 64 KiB (its own attack check),
+//! and the first message after the upgrade may be `HELLO_MAX` bytes at most. It refuses any request that carries an
+//! `Origin` (a browser page never uses it), and the upgrade and the hello together have `LOCAL_AUTH_WAIT` from the accept.
+//! Switching it off shuts every socket at once rather than asking each to close.
 use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -40,8 +49,15 @@ use tungstenite::{accept_hdr_with_config, Message, WebSocket};
 /// The largest message on any hop, and the largest payload a phone may send (relay protocol, section 9).
 pub const MAX_MESSAGE: usize = 65_536;
 pub const MAX_PAYLOAD: usize = 65_532;
-/// How long a socket has to say a valid `hello` after the upgrade.
+/// How long a socket has to say a valid `hello`, counted from the accept (the upgrade is inside it).
 pub const AUTH_WAIT: Duration = Duration::from_secs(3);
+/// The local network's door gives a device 10 seconds (R9), upgrade included, then drops the socket without a word.
+pub const LOCAL_AUTH_WAIT: Duration = Duration::from_secs(10);
+/// The most the local door takes as the first message after the upgrade, which must be the `hello`: a hello is about 120
+/// bytes, so a bigger first message is not one and is never buffered whole.
+pub const HELLO_MAX: usize = 1024;
+/// How often a socket that is still in its upgrade is looked at again.
+const UPGRADE_TICK: Duration = Duration::from_millis(10);
 /// Sockets that have not said `hello` yet, and phones, at once. All arrive from 127.0.0.1, so these count everyone.
 pub const UNAUTH_MAX: usize = 8;
 pub const PHONES_MAX: usize = 8;
@@ -109,6 +125,7 @@ struct Phone {
     tx: mpsc::Sender<Out>,
     /// The page or the door closed it on purpose: the page is not told again.
     quiet: Arc<AtomicBool>,
+    socket: Arc<TcpStream>,
 }
 
 struct Inner {
@@ -121,13 +138,15 @@ struct Inner {
     events: Arc<dyn DoorEvents>,
     stop: AtomicBool,
     auth_wait: Duration,
+    local: bool,
+    idle: Duration,
 }
 
 /// The running door.
 pub struct Door {
     inner: Arc<Inner>,
     addr: SocketAddr,
-    listener: Mutex<Option<std::thread::JoinHandle<()>>>,
+    listeners: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 
 /// A device id as the relay takes one: a UUID in upper-case 8-4-4-4-12 form.
@@ -195,6 +214,7 @@ fn close_with(ws: &mut WebSocket<TcpStream>, code: u16, reason: &'static str) {
 struct Unauth {
     inner: Arc<Inner>,
     socket: Option<Arc<TcpStream>>,
+    started: Instant,
 }
 impl Unauth {
     fn admit(inner: &Arc<Inner>, tcp: &TcpStream) -> Option<Self> {
@@ -206,7 +226,7 @@ impl Unauth {
             }
         }
         pool.push_back(socket.clone());
-        Some(Self { inner: inner.clone(), socket: Some(socket) })
+        Some(Self { inner: inner.clone(), socket: Some(socket), started: Instant::now() })
     }
 
     /// False means this socket was already evicted, so it may not become a phone even if its hello was read meanwhile.
@@ -241,8 +261,27 @@ impl Door {
             return Err("that is not the phone page's origin".into());
         }
         let listener = TcpListener::bind(addr).map_err(|e| format!("the door could not open its port: {e}"))?;
-        let addr = listener.local_addr().map_err(|e| e.to_string())?;
-        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        Self::from_listeners(vec![listener], host_id, origin, events, auth_wait, false, IDLE)
+    }
+
+    /// The local network's door (item 108j, R9): one listener on each of this machine's private addresses, all on the one
+    /// fixed port and sharing one pool of waiting sockets. Every address is checked before any is bound, so a list with one
+    /// public or wildcard address in it opens nothing, and one that cannot all be bound opens nothing either.
+    pub fn start_local(addrs: &[SocketAddr], host_id: &str, events: Arc<dyn DoorEvents>) -> Result<Door, String> {
+        if addrs.is_empty() || addrs.iter().any(|a| !crate::local_door::local_address(*a)) {
+            return Err("no private address for the local door".into());
+        }
+        let listeners = addrs.iter().map(TcpListener::bind).collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "the local door could not open its port".to_string())?;
+        Self::from_listeners(listeners, host_id, "", events, LOCAL_AUTH_WAIT, true, IDLE)
+    }
+
+    /// Whatever the listeners are, the door's behavior is the same; `local` selects the stricter front described above.
+    /// The tests call this with a loopback listener as a stand-in interface.
+    fn from_listeners(listeners: Vec<TcpListener>, host_id: &str, origin: &str, events: Arc<dyn DoorEvents>, auth_wait: Duration, local: bool, idle: Duration) -> Result<Door, String> {
+        if !host_ok(host_id) { return Err("invalid host id".into()); }
+        let addr = listeners.first().ok_or("no listener")?.local_addr().map_err(|_| "no listener address")?;
+        for listener in &listeners { listener.set_nonblocking(true).map_err(|_| "listener did not start")?; }
         let inner = Arc::new(Inner {
             host_id: host_id.to_string(),
             origin: origin.trim_end_matches('/').to_string(),
@@ -253,26 +292,33 @@ impl Door {
             events,
             stop: AtomicBool::new(false),
             auth_wait,
+            local,
+            idle,
         });
-        let i = inner.clone();
-        let listener = std::thread::Builder::new()
-            .name("remote-door".into())
-            .spawn(move || {
+        let mut handles = Vec::new();
+        for listener in listeners {
+            let i = inner.clone();
+            match std::thread::Builder::new().name("remote-door".into()).spawn(move || {
                 while !i.stop.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((s, _)) => {
-                            // Admit in accept order, before spawning, so the oldest socket is deterministic.
                             let Some(unauth) = Unauth::admit(&i, &s) else { continue };
                             let i = i.clone();
                             let _ = std::thread::Builder::new().name("remote-door-phone".into()).spawn(move || serve(&i, s, unauth));
                         }
-                        Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(TICK),
                         Err(_) => std::thread::sleep(TICK),
                     }
                 }
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(Door { inner, addr, listener: Mutex::new(Some(listener)) })
+            }) {
+                Ok(handle) => handles.push(handle),
+                Err(_) => {
+                    inner.stop.store(true, Ordering::SeqCst);
+                    for handle in handles { let _ = handle.join(); }
+                    return Err("listener did not start".into());
+                }
+            }
+        }
+        Ok(Door { inner, addr, listeners: Mutex::new(handles) })
     }
 
     pub fn addr(&self) -> SocketAddr {
@@ -320,18 +366,24 @@ impl Door {
         p.tx.send(Out::Close(close::NORMAL, "closed")).is_ok()
     }
 
-    /// Closes every phone and stops listening.
+    /// Closes every phone and stops listening. The tailnet's door asks each phone to close, so it hears why; the local
+    /// network's door (R9: "turning the switch off closes every socket") shuts each socket outright, the ones still in their
+    /// upgrade and the ones waiting for a hello as well, so nothing it holds can outlive the switch.
     pub fn stop(&self) {
         self.inner.stop.store(true, Ordering::SeqCst);
         // Join only the nonblocking accept loop so the next road start can bind the same port at once.
-        if let Some(listener) = self.listener.lock_or_recover().take() {
+        for listener in self.listeners.lock_or_recover().drain(..) {
             let _ = listener.join();
         }
         for socket in self.inner.unauth.lock_or_recover().drain(..) {
             let _ = socket.shutdown(Shutdown::Both);
         }
         for p in self.inner.phones.lock_or_recover().values() {
-            let _ = p.tx.send(Out::Close(close::NORMAL, "closed"));
+            if self.inner.local {
+                let _ = p.socket.shutdown(Shutdown::Both);
+            } else {
+                let _ = p.tx.send(Out::Close(close::NORMAL, "closed"));
+            }
         }
     }
 }
@@ -363,14 +415,23 @@ fn getrandom_fill(b: &mut [u8]) -> bool {
 
 /// One connection, from the upgrade to its close.
 fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
-    let _ = tcp.set_nonblocking(false);
+    // Nonblocking from the first byte, so that no read can run past the deadline however slowly the other side sends: the
+    // upgrade and the hello share one clock that began at the accept.
+    let _ = tcp.set_nonblocking(true);
     let _ = tcp.set_nodelay(true);
-    let _ = tcp.set_read_timeout(Some(inner.auth_wait));
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(10)));
     let route = format!("/relay/v1/hosts/{}/phone", inner.host_id);
     let origin = inner.origin.clone();
+    let local = inner.local;
+    // The tailnet's door turns a request it will not upgrade away with a 404 or 403, as the relay does. The local door
+    // answers nothing but a good hello (R9), so it shuts the socket from inside the check, before the library writes that
+    // answer: the write then fails, and a scanner on a shared network gets an end of file and no byte.
+    let mute = if local { unauth.socket.clone() } else { None };
     let check = move |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
         let refuse = |status: u16| {
+            if let Some(socket) = &mute {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
             let mut r = ErrorResponse::new(None);
             *r.status_mut() = tungstenite::http::StatusCode::from_u16(status).unwrap_or(tungstenite::http::StatusCode::FORBIDDEN);
             r
@@ -379,28 +440,53 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
             return Err(refuse(404));
         }
         // a page of any other site, which a browser lets open a socket here, is refused before a hello is read
-        if req.headers().get("origin").and_then(|o| o.to_str().ok()) != Some(origin.as_str()) {
+        if (local && req.headers().contains_key("origin"))
+            || (!local && req.headers().get("origin").and_then(|o| o.to_str().ok()) != Some(origin.as_str())) {
             return Err(refuse(403));
         }
         Ok(resp)
     };
-    let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
-    let Ok(mut ws) = accept_hdr_with_config(tcp, check, Some(config)) else { return };
+    // Before its hello a socket on the local door may send no more than a hello's worth; the full limit comes after it.
+    let first = if local { HELLO_MAX } else { MAX_MESSAGE };
+    let config = WebSocketConfig::default().max_message_size(Some(first)).max_frame_size(Some(first));
+    let started = unauth.started;
+    let mut handshake = accept_hdr_with_config(tcp, check, Some(config));
+    let mut ws = loop {
+        if inner.stop.load(Ordering::SeqCst) || started.elapsed() >= inner.auth_wait { return; }
+        match handshake {
+            Ok(ws) => break ws,
+            Err(tungstenite::HandshakeError::Interrupted(mid)) => {
+                std::thread::sleep(UPGRADE_TICK.min(inner.auth_wait.saturating_sub(started.elapsed())));
+                handshake = mid.handshake();
+            }
+            Err(_) => return,
+        }
+    };
     if ws.get_mut().set_nonblocking(true).is_err() {
         return;
     }
 
-    // the hello, within the wait; the `ping` keepalive may come first and is answered
-    let started = Instant::now();
+    // The hello, within the wait. The tailnet's door answers a `ping` keepalive meanwhile and tells a device it turns away
+    // why (4401). The local door answers nothing and gives no reason: whatever is not a good hello, a ping or a pong
+    // included, and a silence past the wait, ends the socket outright, so that a scanner on a shared network learns only
+    // that something accepts a connection here.
+    let socket = unauth.socket.as_ref().unwrap().clone();
+    let refuse = |ws: &mut WebSocket<TcpStream>| {
+        if local {
+            let _ = socket.shutdown(Shutdown::Both);
+        } else {
+            close_with(ws, close::UNAUTHENTICATED, "unauthenticated");
+        }
+    };
     let device = loop {
-        if started.elapsed() >= inner.auth_wait {
-            return close_with(&mut ws, close::UNAUTHENTICATED, "unauthenticated");
+        if inner.stop.load(Ordering::SeqCst) || started.elapsed() >= inner.auth_wait {
+            return refuse(&mut ws);
         }
         match ws.read() {
-            Ok(Message::Text(t)) if t.as_str() == "ping" => {
+            Ok(Message::Text(t)) if !local && t.as_str() == "ping" => {
                 let _ = ws.send(Message::Text("pong".into()));
             }
-            Ok(Message::Ping(_)) | Ok(Message::Pong(_)) => {}
+            Ok(Message::Ping(_)) | Ok(Message::Pong(_)) if !local => {}
             Ok(Message::Text(t)) => match hello_ok(t.as_str(), &inner.devices.lock_or_recover()) {
                 Some(d) => {
                     if !unauth.done() {
@@ -408,15 +494,19 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
                     }
                     break d;
                 }
-                None => return close_with(&mut ws, close::UNAUTHENTICATED, "unauthenticated"),
+                None => return refuse(&mut ws),
             },
-            Ok(_) => return close_with(&mut ws, close::UNAUTHENTICATED, "unauthenticated"),
+            Ok(_) => return refuse(&mut ws),
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 std::thread::sleep(TICK.min(inner.auth_wait.saturating_sub(started.elapsed())));
             }
             Err(_) => return,
         }
     };
+    ws.set_config(|c| {
+        c.max_message_size = Some(MAX_MESSAGE);
+        c.max_frame_size = Some(MAX_MESSAGE);
+    });
     let _ = ws.get_mut().set_nonblocking(false);
     let _ = ws.get_mut().set_read_timeout(Some(TICK));
 
@@ -432,6 +522,7 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
     let quiet = Arc::new(AtomicBool::new(false));
     let stream = {
         let mut phones = inner.phones.lock_or_recover();
+        if inner.stop.load(Ordering::SeqCst) { return; }
         let old: Vec<u32> = phones.iter().filter(|(_, p)| p.device == device).map(|(s, _)| *s).collect();
         for s in old {
             if let Some(p) = phones.remove(&s) {
@@ -445,7 +536,7 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
             return close_with(&mut ws, close::OVER_BUDGET, "over_budget");
         }
         let s = new_stream(&phones);
-        phones.insert(s, Phone { device: device.clone(), tx, quiet: quiet.clone() });
+        phones.insert(s, Phone { device: device.clone(), tx, quiet: quiet.clone(), socket });
         s
     };
     inner.events.open(stream, &device);
@@ -502,7 +593,7 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
             close_with(&mut ws, code, why);
             break why;
         }
-        if seen.elapsed() >= IDLE {
+        if seen.elapsed() >= inner.idle {
             close_with(&mut ws, close::NORMAL, "idle");
             break "idle";
         }
@@ -523,11 +614,58 @@ fn finish(inner: &Arc<Inner>, stream: u32, quiet: &AtomicBool, reason: &str) {
     }
 }
 
+/// What the page would be handed, kept in a list for a test to read. Shared with `local_door.rs`'s tests.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Heard(Mutex<Vec<String>>);
+
+#[cfg(test)]
+impl DoorEvents for Heard {
+    fn open(&self, stream: u32, device: &str) {
+        self.0.lock().unwrap().push(format!("open {stream} {device}"));
+    }
+    fn frame(&self, stream: u32, payload: &[u8]) {
+        self.0.lock().unwrap().push(format!("frame {stream} {}", String::from_utf8_lossy(payload)));
+    }
+    fn close(&self, stream: u32, reason: &str) {
+        self.0.lock().unwrap().push(format!("close {stream} {reason}"));
+    }
+}
+
+#[cfg(test)]
+impl Heard {
+    pub(crate) fn all(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+
+    pub(crate) fn wait(&self, n: usize) -> Vec<String> {
+        for _ in 0..200 {
+            if self.all().len() >= n {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.all()
+    }
+}
+
+#[cfg(test)]
+impl Door {
+    /// A local door on a loopback listener, standing in for a private interface that a test cannot bind: the tests must not
+    /// open a port on this machine's real network. Everything after the bind is the door `start_local` makes, `local` set.
+    pub(crate) fn stand_in(wait: Duration, idle: Duration) -> (Door, Arc<Heard>) {
+        let heard = Arc::new(Heard::default());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let door = Door::from_listeners(vec![listener], &"A".repeat(43), "", heard.clone(), wait, true, idle).unwrap();
+        (door, heard)
+    }
+}
+
 // ---- the app's door ---------------------------------------------------------------------------------------------------
 
 /// The page's channel: `{"t":"open","stream","device"}`, `{"t":"frame","stream","data"}` (the payload in standard base64)
 /// and `{"t":"close","stream","reason"}`.
-struct ChannelEvents(tauri::ipc::Channel<Value>);
+pub(crate) struct ChannelEvents(pub(crate) tauri::ipc::Channel<Value>);
 
 impl DoorEvents for ChannelEvents {
     fn open(&self, stream: u32, device: &str) {
@@ -671,34 +809,6 @@ mod tests {
     const DEVICE: &str = "E621E1F8-C36C-495A-93FC-0C247A3E6E5F";
     const OTHER: &str = "11111111-2222-3333-4444-555555555555";
 
-    #[derive(Default)]
-    struct Heard(Mutex<Vec<String>>);
-    impl DoorEvents for Heard {
-        fn open(&self, stream: u32, device: &str) {
-            self.0.lock().unwrap().push(format!("open {stream} {device}"));
-        }
-        fn frame(&self, stream: u32, payload: &[u8]) {
-            self.0.lock().unwrap().push(format!("frame {stream} {}", String::from_utf8_lossy(payload)));
-        }
-        fn close(&self, stream: u32, reason: &str) {
-            self.0.lock().unwrap().push(format!("close {stream} {reason}"));
-        }
-    }
-    impl Heard {
-        fn all(&self) -> Vec<String> {
-            self.0.lock().unwrap().clone()
-        }
-        fn wait(&self, n: usize) -> Vec<String> {
-            for _ in 0..200 {
-                if self.all().len() >= n {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            self.all()
-        }
-    }
-
     fn token(n: u8) -> ([u8; 32], String, String) {
         let t = [n; 32];
         let hash: [u8; 32] = Sha256::digest(t).into();
@@ -727,6 +837,325 @@ mod tests {
 
     fn route() -> String {
         format!("/relay/v1/hosts/{HOST}/phone")
+    }
+
+    fn local_door(wait: Duration, idle: Duration) -> (Door, Arc<Heard>) {
+        // A stand-in interface uses loopback; production goes through start_local's private-address check.
+        let (d, heard) = Door::stand_in(wait, idle);
+        let (_, _, hash) = token(1);
+        d.set_devices(&[DeviceEntry { id: DEVICE.into(), token_hash: hash }]);
+        (d, heard)
+    }
+
+    // ---- the local network's door (item 108j, R9) ----------------------------------------------------------------------
+    // A test cannot bind this machine's real private address, so a stand-in door listens on loopback (`Door::stand_in`) and
+    // the rules are tried on it; what keeps the door off every other address is `start_local`'s check, tried on its own.
+
+    /// What a socket got from the door when it waited for an answer.
+    #[derive(Debug, PartialEq)]
+    enum Reply {
+        /// Closed with end of file or a reset: the door said nothing at all.
+        Silence,
+        /// Anything else the door sent first, a close frame included.
+        Said(String),
+        /// Still open when the wait ran out.
+        Open,
+    }
+
+    fn listen(ws: &mut Client, wait: Duration) -> Reply {
+        let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(25)));
+        let until = Instant::now() + wait;
+        while Instant::now() < until {
+            match ws.read() {
+                Ok(m) => return Reply::Said(format!("{m:?}")),
+                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
+                Err(_) => return Reply::Silence,
+            }
+        }
+        Reply::Open
+    }
+
+    /// Waits up to 3 seconds for `check`, so a test does not depend on how busy the machine is.
+    fn until(check: impl Fn() -> bool) -> bool {
+        for _ in 0..300 {
+            if check() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        check()
+    }
+
+    fn waiting(d: &Door) -> usize {
+        d.inner.unauth.lock().unwrap().len()
+    }
+
+    #[test]
+    fn the_local_door_refuses_to_bind_a_wildcard_loopback_public_address_or_another_port() {
+        let refused = [
+            // the wildcards, which would open the door on every network this machine is on
+            "0.0.0.0:47101", "[::]:47101",
+            // loopback is the tailnet door's, not this one's
+            "127.0.0.1:47101", "[::1]:47101",
+            // public addresses, IPv4 and IPv6, and Tailscale's own range
+            "8.8.8.8:47101", "1.1.1.1:47101", "[2001:4860:4860::8888]:47101", "[2001:db8::1]:47101", "100.64.0.1:47101", "[fc00::1]:47101", "[::ffff:192.168.1.1]:47101",
+            // private, but not the one port
+            "192.168.1.1:0", "192.168.1.1:80", "192.168.1.1:443", "192.168.1.1:47100", "10.0.0.1:47100", "[fd12::1]:47100",
+        ];
+        for addr in refused {
+            let opened = Door::start_local(&[addr.parse().unwrap()], HOST, Arc::new(Heard::default()));
+            assert!(opened.is_err(), "{addr} must not open a door");
+        }
+        // an empty list opens nothing, and one bad address in a list refuses the whole of it
+        assert!(Door::start_local(&[], HOST, Arc::new(Heard::default())).is_err());
+        let mixed = ["192.168.1.1:47101".parse().unwrap(), "0.0.0.0:47101".parse().unwrap()];
+        assert!(Door::start_local(&mixed, HOST, Arc::new(Heard::default())).is_err());
+        // and a host id that is not one opens nothing
+        assert!(Door::start_local(&["192.168.1.1:47101".parse().unwrap()], "short", Arc::new(Heard::default())).is_err());
+    }
+
+    #[test]
+    fn a_local_door_answers_nothing_but_a_good_hello() {
+        let good = token(1).1;
+        let padded = json!({"t": "hello", "v": 1, "device": DEVICE, "token": good, "pad": "x".repeat(HELLO_MAX)}).to_string();
+        let messages = [
+            ("a ping, which the tailnet's door would answer", Message::Text("ping".into())),
+            ("a WebSocket ping frame", Message::Ping(vec![1, 2, 3].into())),
+            ("a WebSocket pong frame", Message::Pong(vec![1].into())),
+            ("binary", Message::Binary(vec![1, 2, 3].into())),
+            ("words", Message::Text("hello?".into())),
+            ("a hello with no device or token", Message::Text("{\"t\":\"hello\",\"v\":1}".into())),
+            ("a hello with the wrong version", Message::Text(json!({"t": "hello", "v": 2, "device": DEVICE, "token": good}).to_string().into())),
+            ("a hello with the wrong token", Message::Text(json!({"t": "hello", "v": 1, "device": DEVICE, "token": token(9).1}).to_string().into())),
+            ("a hello of a device the door does not know", Message::Text(json!({"t": "hello", "v": 1, "device": OTHER, "token": good}).to_string().into())),
+            ("a good hello padded past what a hello needs", Message::Text(padded.into())),
+            ("a large frame", Message::Binary(vec![7u8; 40_000].into())),
+        ];
+        for (what, message) in messages {
+            let (d, heard) = local_door(Duration::from_secs(5), IDLE);
+            let mut ws = dial(&d, &route(), None).unwrap();
+            // the frame may be refused before the end of it is read, and a socket that is already shut then fails to send
+            let _ = ws.send(message);
+            assert_eq!(listen(&mut ws, Duration::from_secs(3)), Reply::Silence, "{what}: no pong, no close code, no word");
+            assert!(heard.all().is_empty(), "{what}: the page was told of a device that proved nothing");
+            assert!(until(|| waiting(&d) == 0), "{what}: it still holds a waiting place");
+        }
+        // the same door lets the same device in with the same hello: it is the refusal that was tested, not a broken door
+        let (d, heard) = local_door(Duration::from_secs(5), IDLE);
+        let mut ws = dial(&d, &route(), None).unwrap();
+        hello(&mut ws, DEVICE, &good);
+        assert_eq!(next(&mut ws), r#"{"t":"ready","v":1}"#);
+        assert!(heard.wait(1)[0].starts_with("open "));
+    }
+
+    #[test]
+    fn a_local_door_refuses_a_browser_page_a_wrong_route_and_a_query_before_any_hello() {
+        let (d, heard) = local_door(Duration::from_secs(5), IDLE);
+        // any Origin at all: a browser always sends one, and the desktop's own socket never does
+        assert!(dial(&d, &route(), Some(ORIGIN)).is_err());
+        assert!(dial(&d, &route(), Some("http://192.168.1.50")).is_err());
+        assert!(dial(&d, &route(), Some("null")).is_err());
+        assert!(dial(&d, "/relay/v1/hosts/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB/phone", None).is_err());
+        assert!(dial(&d, "/", None).is_err());
+        assert!(dial(&d, &format!("{}?x=1", route()), None).is_err());
+        assert!(heard.all().is_empty());
+        assert!(until(|| waiting(&d) == 0));
+        // without an Origin and on the route it is let in to say its hello
+        assert!(dial(&d, &route(), None).is_ok());
+    }
+
+    /// One raw HTTP upgrade request on a plain socket, and what the door sent back: the bytes, and whether the socket had
+    /// ended (a clean end or a reset) rather than gone quiet when the wait ran out.
+    fn raw_upgrade(d: &Door, path: &str, extra: &str) -> (Vec<u8>, bool) {
+        use std::io::{Read, Write};
+        let mut socket = TcpStream::connect(d.addr()).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{extra}\r\n"
+        );
+        let _ = socket.write_all(request.as_bytes());
+        let mut got = Vec::new();
+        let mut chunk = [0u8; 512];
+        loop {
+            match socket.read(&mut chunk) {
+                Ok(0) => return (got, true),
+                Ok(n) => {
+                    got.extend_from_slice(&chunk[..n]);
+                    if got.windows(4).any(|w| w == b"\r\n\r\n") || got.len() > 4096 {
+                        return (got, false);
+                    }
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return (got, false),
+                Err(_) => return (got, true),
+            }
+        }
+    }
+
+    #[test]
+    fn a_local_door_answers_a_request_it_will_not_upgrade_with_nothing_at_all() {
+        let (d, heard) = local_door(Duration::from_secs(5), IDLE);
+        // the control: the same request, on the route and with no Origin, is upgraded, so the silence below is the refusal's
+        let (said, _) = raw_upgrade(&d, &route(), "");
+        assert!(said.starts_with(b"HTTP/1.1 101"), "a good request is upgraded: {:?}", String::from_utf8_lossy(&said));
+        let other = "/relay/v1/hosts/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB/phone";
+        let refused: [(&str, String, &str); 6] = [
+            ("another host's route", other.to_string(), ""),
+            ("the root", "/".to_string(), ""),
+            ("a query on the route", format!("{}?x=1", route()), ""),
+            ("a page's Origin", route(), "Origin: https://dev.manut.xyz\r\n"),
+            ("a local page's Origin", route(), "Origin: http://192.168.1.50\r\n"),
+            ("the Origin null", route(), "Origin: null\r\n"),
+        ];
+        for (what, path, extra) in refused {
+            let (said, ended) = raw_upgrade(&d, &path, extra);
+            assert!(said.is_empty(), "{what}: the door sent {:?}, not nothing", String::from_utf8_lossy(&said));
+            assert!(ended, "{what}: the socket was left open, not ended");
+        }
+        assert!(heard.all().is_empty());
+        assert!(until(|| waiting(&d) == 0), "a refused request keeps no waiting place");
+    }
+
+    #[test]
+    fn turning_a_local_door_off_closes_every_socket_whatever_it_is_doing() {
+        use std::io::{Read, Write};
+        let (d, heard) = local_door(Duration::from_secs(8), IDLE);
+        // one device that is in, one upgraded and waiting for its hello, one half-way through its upgrade, one bare
+        let mut inside = dial(&d, &route(), None).unwrap();
+        hello(&mut inside, DEVICE, &token(1).1);
+        assert!(next(&mut inside).contains("ready"));
+        let mut upgraded = dial(&d, &route(), None).unwrap();
+        let mut partial = TcpStream::connect(d.addr()).unwrap();
+        partial.write_all(b"GET /relay").unwrap();
+        let mut bare = TcpStream::connect(d.addr()).unwrap();
+        assert!(until(|| waiting(&d) == 2 + 1));
+        let addr = d.addr();
+        d.stop();
+        // each one ends, at once and without a word
+        assert_eq!(listen(&mut inside, Duration::from_secs(3)), Reply::Silence);
+        assert_eq!(listen(&mut upgraded, Duration::from_secs(3)), Reply::Silence);
+        for socket in [&mut partial, &mut bare] {
+            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            match socket.read(&mut [0u8; 8]) {
+                Ok(0) => {}
+                Ok(n) => panic!("a closed door sent {n} bytes"),
+                Err(e) => assert!(!matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut), "still open: {e}"),
+            }
+        }
+        assert_eq!(waiting(&d), 0);
+        // the page hears the device's stream end once, and the port is free again
+        assert!(until(|| heard.all().iter().any(|l| l.starts_with("close "))));
+        assert_eq!(heard.all().iter().filter(|l| l.starts_with("close ")).count(), 1);
+        assert!(TcpListener::bind(addr).is_ok(), "the port is free again");
+    }
+
+    #[test]
+    fn a_local_door_holds_at_most_eight_sockets_before_a_hello_and_drops_the_oldest() {
+        use std::io::{Read, Write};
+        assert_eq!(UNAUTH_MAX, 8);
+        let (d, heard) = local_door(Duration::from_secs(30), IDLE);
+        let mut sockets = Vec::new();
+        for n in 0..12 {
+            let mut socket = TcpStream::connect(d.addr()).unwrap();
+            socket.write_all(b"GET /").unwrap();
+            sockets.push(socket);
+            // a place is taken before the next is asked for, so the oldest is a known one
+            assert!(until(|| waiting(&d) == (n + 1).min(UNAUTH_MAX)), "after {} connections the door holds {}", n + 1, waiting(&d));
+            assert!(waiting(&d) <= UNAUTH_MAX);
+        }
+        // the four oldest were dropped for the four newest, and the eight newest are still held
+        for socket in &mut sockets[..4] {
+            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            match socket.read(&mut [0u8; 8]) {
+                Ok(0) => {}
+                Ok(n) => panic!("a dropped socket was sent {n} bytes"),
+                Err(e) => assert!(!matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut), "still held: {e}"),
+            }
+        }
+        for socket in &mut sockets[4..] {
+            socket.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+            assert!(matches!(socket.read(&mut [0u8; 8]), Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)), "a held socket was closed");
+        }
+        assert_eq!(waiting(&d), UNAUTH_MAX);
+        assert!(heard.all().is_empty());
+        // a device with a good hello is not kept out by them: it is the eight waiting that give way
+        let mut ws = dial(&d, &route(), None).unwrap();
+        hello(&mut ws, DEVICE, &token(1).1);
+        assert!(next(&mut ws).contains("ready"));
+    }
+
+    #[test]
+    fn a_local_door_gives_a_socket_ten_seconds_from_the_accept_for_the_upgrade_and_the_hello_together() {
+        use std::io::{Read, Write};
+        assert_eq!(LOCAL_AUTH_WAIT, Duration::from_secs(10));
+        // the stand-in takes a short wait; what is tried is that the clock began at the accept and nothing resets it
+        let (d, heard) = local_door(Duration::from_millis(600), IDLE);
+        // a trickle of bytes: a request that would be whole in time if each byte did not have to wait, never finishes
+        let mut trickle = TcpStream::connect(d.addr()).unwrap();
+        trickle.set_nonblocking(true).unwrap();
+        let request = format!("GET {} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n", route());
+        let started = Instant::now();
+        let mut sent = 0;
+        let mut ended = None;
+        while started.elapsed() < Duration::from_secs(5) && ended.is_none() {
+            if sent < request.len() {
+                let _ = trickle.write(&request.as_bytes()[sent..sent + 1]).map(|n| sent += n);
+            }
+            let mut byte = [0u8; 8];
+            match trickle.read(&mut byte) {
+                Ok(0) => ended = Some(started.elapsed()),
+                Ok(n) => panic!("the door sent {n} bytes to a socket that had not upgraded"),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(_) => ended = Some(started.elapsed()),
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        let ended = ended.expect("the door held a trickling socket past its wait");
+        assert!(ended >= Duration::from_millis(500) && ended < Duration::from_secs(3), "closed after {ended:?}, not near the 600 ms wait");
+        // an upgraded socket that never says hello: dropped at the same wait, without a close frame
+        let mut ws = dial(&d, &route(), None).unwrap();
+        let started = Instant::now();
+        assert_eq!(listen(&mut ws, Duration::from_secs(5)), Reply::Silence);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(heard.all().is_empty());
+        assert!(until(|| waiting(&d) == 0));
+    }
+
+    #[test]
+    fn a_local_device_that_says_nothing_is_closed_after_three_minutes_and_one_that_pings_is_not() {
+        assert_eq!(IDLE, Duration::from_secs(180));
+        // the stand-in's idle limit is short so the test is: what is tried is that it counts from the last thing said
+        let (d, heard) = local_door(Duration::from_secs(5), Duration::from_millis(400));
+        let mut silent = dial(&d, &route(), None).unwrap();
+        hello(&mut silent, DEVICE, &token(1).1);
+        assert!(next(&mut silent).contains("ready"));
+        let started = Instant::now();
+        assert_eq!(next(&mut silent), "close 1000");
+        assert!(started.elapsed() >= Duration::from_millis(300), "closed after {:?}", started.elapsed());
+        assert!(until(|| heard.all().last().is_some_and(|l| l.ends_with("idle"))));
+        // a device that keeps pinging, as the desktop does every 30 seconds, stays
+        let mut pinging = dial(&d, &route(), None).unwrap();
+        hello(&mut pinging, DEVICE, &token(1).1);
+        assert!(next(&mut pinging).contains("ready"));
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(1200) {
+            pinging.send(Message::Text("ping".into())).unwrap();
+            assert_eq!(next(&mut pinging), "pong");
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+
+    #[test]
+    fn after_its_hello_a_local_device_may_send_what_the_relay_protocol_allows() {
+        let (d, heard) = local_door(Duration::from_secs(5), IDLE);
+        let mut ws = dial(&d, &route(), None).unwrap();
+        hello(&mut ws, DEVICE, &token(1).1);
+        assert!(next(&mut ws).contains("ready"));
+        // the pre-hello limit is lifted: a frame of the largest size the protocol allows reaches the page
+        ws.send(Message::Binary(vec![5u8; MAX_PAYLOAD].into())).unwrap();
+        assert!(until(|| heard.all().iter().any(|l| l.starts_with("frame ") && l.len() > MAX_PAYLOAD)));
+        // and a frame past it is still refused, with the protocol's own code
+        ws.send(Message::Binary(vec![5u8; MAX_PAYLOAD + 1].into())).unwrap();
+        assert_eq!(next(&mut ws), "close 4413");
     }
 
     #[cfg(unix)]
