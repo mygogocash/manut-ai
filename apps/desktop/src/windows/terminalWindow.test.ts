@@ -306,6 +306,21 @@ describe("a terminal the window can keep showing", () => {
 });
 
 describe("the window going, and the terminal coming back", () => {
+  it("tells the shell how the window's return ended even when its first telling failed, so the shell's one slot is free again", async () => {
+    const r = rig();
+    await r.port.output("ready");
+    await r.bind();
+    await r.live();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const before = r.shell.completed.size;
+    // the shell does not take main's first word on how the return ended
+    r.shell.failNext.set("complete", 1);
+    r.display.giveBack();
+    await until(() => r.ends.length === 1, "the terminal to come back");
+    await until(() => r.shell.completed.size === before + 1, "the shell to hear how the return ended");
+    expect(r.owner.active).toBe("main");
+  });
+
   it("is the main window's again at once when the window asks to return it: the keys and the size, with the program as it was", async () => {
     const r = rig();
     await r.port.output("ready");

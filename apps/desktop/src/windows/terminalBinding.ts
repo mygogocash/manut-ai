@@ -360,6 +360,9 @@ export async function bindTerminalOwner(assigned: Generation, bridge: WindowBrid
     finished = true;
     off();
     owner.close();
+    // An outcome main drained and ran is told to the shell even now, once: the shell keeps its one active slot until it hears it,
+    // and no second window can be made while it does (163j review). A shell that will not take it is told nothing it could use.
+    await tell().catch(() => false);
     try {
       // the window may already be gone: a notice nobody reads is no loss
       const message: Message = reason === undefined ? { t: "end", why } : { t: "end", why, reason };
