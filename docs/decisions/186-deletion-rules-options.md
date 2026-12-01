@@ -55,10 +55,11 @@ to delete a shop keeps the record.
 
 ## Decisions
 
-Newest first: the owner's two answers, then Claude's calls in building 1B.
+Newest first: Claude's calls in building 1B and in answering its review, then the owner's two answers.
 
 | Date | Decision | Why | By | Undo by |
 | --- | --- | --- | --- | --- |
+| 1 Dec 2026 | The gate reads which owners said yes after it has read every shop, and that list decides; a shop on it whose read failed does not fail the gate. Replaces the part of the `GET /pilot-deletions/confirmed` row below that read the list first and skipped those shops' records | Qodo's review of pull request #123: a yes landing between the gate's read of the list and its read of that shop counted the shop after its yes, or, once the wipe had taken its records, dropped it from both `shops` and `leftOut`. A yes is stored before anything is wiped, so a list read after every shop holds every yes those reads could have seen. The three tests that land a yes in the middle of a gate request fail on the earlier code | Claude | Read the list before the shops again (`readGate`, `apps/api/src/pilot.ts`) |
 | 1 Dec 2026 | The practice fake leaves the deletion page's demo links out of `leftOut`, telling them apart by their demo tokens rather than by a new field on the record | Those links are about copies of Khao Soi Nimman, a shop the console never lists. Their tokens also tell them apart in a practice world a browser saved before this, so the world's version stays 14 | Claude | Give the demo records a field of their own and raise the world's version |
 | 1 Dec 2026 | A shop someone began to make in the app and never finished, deleted with their account, is named in `leftOut` too | The record does not say whether a shop was ever listed. Leaving it out would need a new fact on the record for a make that stopped, was never tried again, and was then deleted with an account | Claude | Stamp the record with whether the shop was listed when its confirmation opened, and filter on it |
 | 1 Dec 2026 | A shop that never went live, which an operator deletes alone, is not named | Nobody said yes, and such a shop had no trial, so it never counted: naming it would explain no move in the shares | Claude | List records with no confirmation too, under a reason of their own |

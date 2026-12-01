@@ -342,6 +342,33 @@ function failingCalls(binding: "TENANT" | "AUTH", method: string, path: string, 
   return { ...bindings, [binding]: wrapped };
 }
 
+/// The Worker's environment for one gate request in which `meanwhile` runs the first time the gate reads `tenant`'s
+/// records, before they come back: an owner's yes in the middle of a gate request. With `unreadable`, those records then
+/// answer 500, as when they cannot be read.
+function duringShopRead(tenant: string, meanwhile: () => Promise<void>, unreadable = false): Env {
+  const namespace = bindings.TENANT;
+  const shop = namespace.idFromName(`t:${tenant}`);
+  let pending: (() => Promise<void>) | null = meanwhile;
+  const wrapped = {
+    idFromName: (name: string) => namespace.idFromName(name),
+    get: (id: DurableObjectId) => {
+      const stub = namespace.get(id);
+      if (!id.equals(shop)) return stub;
+      return {
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = new Request(input, init);
+          if (new URL(request.url).pathname !== "/pilot/gate") return stub.fetch(request);
+          const run = pending;
+          pending = null;
+          if (run) await run();
+          return unreadable ? Response.json({ error: "fixture_shop_unreadable" }, { status: 500 }) : stub.fetch(request);
+        },
+      };
+    },
+  } as unknown as DurableObjectNamespace;
+  return { ...bindings, TENANT: wrapped };
+}
+
 /// The Worker's environment with one shop's own object answering 500 to everything, as when its records cannot be read.
 function unreadableShop(tenant: string): Env {
   const namespace = bindings.TENANT;
@@ -447,6 +474,16 @@ async function decideDeletion(token: string, approve: boolean, target: Env = bin
   const response = await call(`/v1/pilot/deletions/${token}/decision`, { method: "POST",
     headers: { "content-type": "application/json" }, body: JSON.stringify({ approve }) }, target);
   return { status: response.status, body: (await response.json()) as { state: string; decidedAt?: string } };
+}
+
+/// A live shop past its day 14 whose owner has been asked to confirm deleting it, and the token of that link.
+async function askedShop(name: string): Promise<{ tenant: string; token: string }> {
+  const tenant = await newShop(name);
+  await connectLine(tenant);
+  await startedDaysAgo(tenant, 15);
+  const asked = await askToDelete(tenant, name);
+  expect(asked.status).toBe(202);
+  return { tenant, token: deletionToken(asked.body.confirmUrl) };
 }
 
 /// The shop's row on the operator's list, which keeps a shop whose deletion stopped part way.
@@ -683,7 +720,7 @@ describe("the gate and a shop's deletion", () => {
     expect(stopped.cohort.active.count).toBe(waiting.cohort.active.count - 1);
     expect(stopped.leftOut.find((shop) => shop.tenant === tenant)).toEqual({ tenant, name: "Sabai Tea",
       reason: "deletion_confirmed", confirmedAt: decided.body.decidedAt });
-    // Once left out, its records are not read at all, so a wipe that left them unreadable cannot fail the gate.
+    // Once left out, it needs none of its records, so a wipe that left them unreadable cannot fail the gate.
     expect((await adminWith(unreadableShop(tenant), "GET", "/v1/admin/pilot/gate")).status).toBe(200);
 
     // The operator's same request finishes it. It stays left out and named, now with when the deletion finished.
@@ -731,6 +768,43 @@ describe("the gate and a shop's deletion", () => {
   it("answers 503 rather than count a shop whose owner may have said yes", async () => {
     expect(await adminWith(failingCalls("AUTH", "GET", "/pilot-deletions/confirmed", 1), "GET", "/v1/admin/pilot/gate"))
       .toEqual({ status: 503, body: { error: "gate_unavailable" } });
+  });
+
+  // An owner's yes can land in the middle of a gate request, as the gate reads that shop's records. The gate reads which
+  // owners said yes only once every shop is read, and that list decides.
+  it("never counts a shop whose owner said yes while the gate was reading", async () => {
+    const { tenant, token } = await askedShop("Baan Suan");
+    let decidedAt = "";
+    // The wipe stops short of the shop's own object, so its records still read whole.
+    const gate = await adminWith<PilotGate>(duringShopRead(tenant, async () => {
+      const decided = await decideDeletion(token, true, failingCalls("TENANT", "POST", "/tenant-wipe", 1));
+      expect(decided.body.state).toBe("deleting");
+      decidedAt = decided.body.decidedAt!;
+    }), "GET", "/v1/admin/pilot/gate");
+    expect(gate.status).toBe(200);
+    expect(gate.body.shops.some((shop) => shop.tenant === tenant)).toBe(false);
+    expect(gate.body.leftOut.find((shop) => shop.tenant === tenant)).toEqual({ tenant, name: "Baan Suan",
+      reason: "deletion_confirmed", confirmedAt: decidedAt });
+  });
+
+  it("names a shop whose yes and whole wipe land while the gate reads, rather than drop it from both lists", async () => {
+    const { tenant, token } = await askedShop("Khao Tom Mud");
+    const gate = await adminWith<PilotGate>(duringShopRead(tenant, async () => {
+      expect((await decideDeletion(token, true)).body.state).toBe("deleted");
+    }), "GET", "/v1/admin/pilot/gate");
+    expect(gate.status).toBe(200);
+    expect(gate.body.shops.some((shop) => shop.tenant === tenant)).toBe(false);
+    expect(gate.body.leftOut.find((shop) => shop.tenant === tenant)).toMatchObject({ tenant, name: "Khao Tom Mud",
+      reason: "deletion_confirmed", deletedAt: expect.any(String) });
+  });
+
+  it("needs no records of a shop whose owner said yes while the gate was reading, so they cannot fail it", async () => {
+    const { tenant, token } = await askedShop("Pad Thai Pratu");
+    const gate = await adminWith<PilotGate>(duringShopRead(tenant, async () => {
+      await decideDeletion(token, true, failingCalls("TENANT", "POST", "/tenant-wipe", 1));
+    }, true), "GET", "/v1/admin/pilot/gate");
+    expect(gate.status).toBe(200);
+    expect(gate.body.leftOut.some((shop) => shop.tenant === tenant)).toBe(true);
   });
 });
 

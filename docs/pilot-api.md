@@ -467,12 +467,15 @@ practice-mode fake in `apps/web` keeps the same rules.
   down, so it never shows a line it has not reached, and `null` while no shop is counted; `met` compares the exact
   counts with the line. The status is `not_enough_data` while no shop is counted, `on_track` when both shares meet
   their lines, and `below_line` when either does not.
-- **Failures.** A shop whose records cannot be read, a connected shop whose first connection the vault cannot answer, or
-  records of deletions that cannot be read, fail the whole answer with 503 `{ "error": "gate_unavailable" }`: a shop is
-  never left out of the cohort, never counted after its owner's yes to deleting it, and a trial start is never guessed.
+- **Failures.** Unless its owner said yes to deleting it, a shop whose records cannot be read, or a connected shop whose
+  first connection the vault cannot answer, fails the whole answer with 503 `{ "error": "gate_unavailable" }`, and so do
+  records of deletions that cannot be read: a shop is never left out of the cohort, never counted after its owner's yes
+  to deleting it, and a trial start is never guessed.
 - **Deletion.** A shop leaves the gate once its owner says yes to deleting its data, through their deletion link or by
   deleting their own account (the owner's decision, 1 Dec 2026, item 186). From that yes it has no row in `shops` and
-  is not counted, whether its deletion is running, stopped part way or finished, and none of its records is read. It is
+  is not counted, whether its deletion is running, stopped part way or finished, and none of its records is needed. The
+  gate reads which owners said yes after it has read every shop, so a yes that lands while it reads still leaves the
+  shop out, whether its records read whole, gone or not at all (a yes is stored before anything is wiped). It is
   named in `leftOut` instead, with why (`reason: "deletion_confirmed"`), when its owner said yes (`confirmedAt`) and,
   once the record of the deletion says so, when the deletion finished (`deletedAt`). These come from that record, which
   outlives the shop, so a shop whose deletion finished at once, the usual case, is named too, and a share that moved
