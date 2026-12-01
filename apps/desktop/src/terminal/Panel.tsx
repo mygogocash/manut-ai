@@ -75,11 +75,13 @@ type NodeProps = { tab: TermTab; front: boolean; shown: boolean; split: boolean;
 function PanePlaceholder() {
   return (
     <div className="termpanel-away" role="status" data-testid="termpanel-away">
-      <p className="termpanel-away-title">{t("second.termAwayTitle")}</p>
-      <p className="termpanel-away-note">{t("second.termAwayNote")}</p>
-      <button type="button" className="termpanel-away-return" onClick={() => returnPane()} data-testid="termpanel-away-return">
-        {t("second.termReturnHere")}
-      </button>
+      <div className="termpanel-away-inner">
+        <p className="termpanel-away-title">{t("second.termAwayTitle")}</p>
+        <p className="termpanel-away-note">{t("second.termAwayNote")}</p>
+        <button type="button" className="termpanel-away-return" onClick={() => returnPane()} data-testid="termpanel-away-return">
+          {t("second.termReturnHere")}
+        </button>
+      </div>
     </div>
   );
 }

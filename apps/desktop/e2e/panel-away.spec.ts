@@ -40,8 +40,8 @@ async function keys(page: Page) {
   return { right: mac ? "Meta+d" : "Control+Shift+D", down: mac ? "Meta+Shift+D" : "Alt+Shift+D" };
 }
 
-/** The panel open on one tab of three panes: pane 1 on the left, panes 2 and 3 stacked on the right, each its own shell (the mock's). */
-async function threePanes(page: Page) {
+/** The panel open on its first tab, one pane. `text` waits for the shell's first line, which a panel only a row or two tall has scrolled off. */
+async function onePane(page: Page, text = true) {
   await openApp(page);
   await page.evaluate(async (p) => {
     const m = (await import("/src/terminal/state.ts" as string)) as { setTerminalCwd(p: string | null): void };
@@ -49,7 +49,13 @@ async function threePanes(page: Page) {
   }, PROJECT);
   await page.keyboard.press("Control+Backquote");
   await expect(page.getByTestId("termpanel")).toBeVisible();
-  await expect(wraps(page).first().locator(".xterm-rows")).toContainText(`login shell in ${PROJECT}`);
+  if (text) await expect(wraps(page).first().locator(".xterm-rows")).toContainText(`login shell in ${PROJECT}`);
+  else await expect.poll(async () => (await starts(page)).length).toBe(1);
+}
+
+/** The panel open on one tab of three panes: pane 1 on the left, panes 2 and 3 stacked on the right, each its own shell (the mock's). */
+async function threePanes(page: Page) {
+  await onePane(page);
   const k = await keys(page);
   await page.keyboard.press(k.right);
   await expect(wraps(page)).toHaveCount(2);
@@ -144,8 +150,10 @@ test("a pane that goes away leaves a placeholder in its slot and comes back into
   expect(await setAway(page, { tabId: 1, paneId: 2 })).toBe(true);
   await expect(wrap(page, 2)).toHaveAttribute("data-away", "true");
   await expect(wrap(page, 2).getByTestId("termpanel-away")).toBeVisible();
-  await expect(wrap(page, 2).getByTestId("termpanel-away")).toContainText("This terminal is open in its own window");
+  await expect(wrap(page, 2).getByTestId("termpanel-away")).toContainText("Open in its own window");
   await expect(wrap(page, 2).locator(".xterm")).toHaveCount(0);
+  // the placeholder is the slot's whole content: the pane's box is not left beside it to share the room
+  await expect(wrap(page, 2).locator(".term-box")).toHaveCount(0);
   // the others are drawn as they were, and every slot, the placeholder's included, is where it was
   await expect(wrap(page, 1).locator(".xterm")).toHaveCount(1);
   await expect(wrap(page, 3).locator(".xterm")).toHaveCount(1);
@@ -156,6 +164,7 @@ test("a pane that goes away leaves a placeholder in its slot and comes back into
   expect(await setAway(page, null)).toBe(true);
   await expect(wrap(page, 2)).not.toHaveAttribute("data-away", "true");
   await expect(wrap(page, 2).locator(".xterm")).toHaveCount(1);
+  await expect(wrap(page, 2).locator(".term-box")).toHaveCount(1);
   await expect(wrap(page, 2).locator(".xterm-rows")).toContainText("kept text");
   await expect(page.getByTestId("termpanel-away")).toHaveCount(0);
   expect(await slots(page)).toEqual(before);
@@ -299,18 +308,85 @@ test("a pane is named by its tab and its own id: the same two numbers under anot
   expect(await closes(page)).toEqual([]);
 });
 
+test("the placeholder fits the slot it is in at the panel's usual height, and says more where there is room", async ({ page }) => {
+  await threePanes(page);
+  await setAway(page, { tabId: 1, paneId: 2 });
+  const box = wrap(page, 2).getByTestId("termpanel-away");
+  const fits = () =>
+    box.evaluate((el) => {
+      const slot = el.getBoundingClientRect();
+      const inside = (n: Element | null) => {
+        const r = n?.getBoundingClientRect();
+        return !!r && r.top >= slot.top - 0.5 && r.bottom <= slot.bottom + 0.5 && r.left >= slot.left - 0.5 && r.right <= slot.right + 0.5;
+      };
+      const title = el.querySelector(".termpanel-away-title")!.getBoundingClientRect();
+      const button = el.querySelector("button")!.getBoundingClientRect();
+      return {
+        title: inside(el.querySelector(".termpanel-away-title")),
+        button: inside(el.querySelector("button")),
+        note: getComputedStyle(el.querySelector(".termpanel-away-note")!).display !== "none",
+        height: Math.round(slot.height),
+        // how far the words are from the middle of the slot, across and down
+        across: Math.round(Math.abs(title.left + title.width / 2 - (slot.left + slot.width / 2))),
+        down: Math.round(Math.abs(title.top - slot.top - (slot.bottom - button.bottom))),
+      };
+    });
+  // the panel at its default height splits this pane to a short slot: the title and the button are whole in it, and the note is not drawn
+  const tight = await fits();
+  expect(tight, JSON.stringify(tight)).toMatchObject({ title: true, button: true, note: false });
+  // the same pane alone in its tab has the room: the note shows as well, and all of it is inside
+  await page.evaluate(async () => {
+    const m = (await import("/src/terminal/state.ts" as string)) as typeof import("../src/terminal/state");
+    m.closePane(3);
+    m.closePane(1);
+  });
+  await expect(wraps(page)).toHaveCount(1);
+  const roomy = await fits();
+  expect(roomy, JSON.stringify(roomy)).toMatchObject({ title: true, button: true, note: true });
+  expect(roomy.height).toBeGreaterThan(tight.height);
+  // and the words are in the middle of it, across and down
+  expect(roomy.across, JSON.stringify(roomy)).toBeLessThanOrEqual(2);
+  expect(roomy.down, JSON.stringify(roomy)).toBeLessThanOrEqual(3);
+});
+
+test("at the panel's least height, in the narrowest panes, the title is never cut off at the top: what does not fit goes from the bottom", async ({ page }) => {
+  // the panel as short as it can be (Panel.tsx PANEL_H_MIN), and four panes in it: the smallest slots a person can make
+  await page.addInitScript(() => localStorage.setItem("manut.termpanel.h", "120"));
+  await onePane(page, false);
+  const k = await keys(page);
+  await page.keyboard.press(k.right);
+  await expect(wraps(page)).toHaveCount(2);
+  await page.keyboard.press(k.down);
+  await expect(wraps(page)).toHaveCount(3);
+  await setAway(page, { tabId: 1, paneId: 2 });
+  const box = wrap(page, 2).getByTestId("termpanel-away");
+  const read = () =>
+    box.evaluate((el) => {
+      const slot = el.getBoundingClientRect();
+      const title = el.querySelector(".termpanel-away-title")!.getBoundingClientRect();
+      return { slotHeight: Math.round(slot.height), slotWidth: Math.round(slot.width), titleTop: Math.round(title.top - slot.top), titleLeft: Math.round(title.left - slot.left), titleRight: Math.round(slot.right - title.right) };
+    });
+  const small = await read();
+  expect(small.titleTop, JSON.stringify(small)).toBeGreaterThanOrEqual(0);
+  expect(small.titleLeft, JSON.stringify(small)).toBeGreaterThanOrEqual(0);
+  expect(small.titleRight, JSON.stringify(small)).toBeGreaterThanOrEqual(0);
+  // and it is a small slot: smaller than at the usual height, which is the point of looking
+  expect(small.slotHeight).toBeLessThan(80);
+});
+
 test("the placeholder's words are in the chosen language", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("manut.lang", "ja"));
   await threePanes(page);
   await setAway(page, { tabId: 1, paneId: 2 });
-  await expect(wrap(page, 2).getByTestId("termpanel-away")).toContainText("このターミナルは専用のウインドウで開いています");
-  await expect(wrap(page, 2).getByTestId("termpanel-away-return")).toHaveText("このターミナルをこのウインドウに戻す");
+  await expect(wrap(page, 2).getByTestId("termpanel-away")).toContainText("専用のウインドウで開いています");
+  await expect(wrap(page, 2).getByTestId("termpanel-away-return")).toHaveText("このウインドウに戻す");
 });
 
 test.describe("shots", () => {
   test.skip(!SHOTS, "MANUT_SHOTS unset");
   test.beforeAll(() => mkdirSync(SHOTS!, { recursive: true }));
   for (const theme of ["dark", "light"] as const) {
+    // a pane in a split, which is a short slot (the note gives way), and a pane alone in its tab, which has room for it
     test(`panel-away-${theme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme });
       await threePanes(page);
@@ -319,6 +395,13 @@ test.describe("shots", () => {
       await setAway(page, { tabId: 1, paneId: 2 });
       await expect(wrap(page, 2).getByTestId("termpanel-away")).toBeVisible();
       await page.screenshot({ path: `${SHOTS}/panel-away-${theme}.png`, animations: "disabled" });
+    });
+    test(`panel-away-alone-${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await onePane(page);
+      await setAway(page, { tabId: 1, paneId: 1 });
+      await expect(wrap(page, 1).getByTestId("termpanel-away")).toBeVisible();
+      await page.screenshot({ path: `${SHOTS}/panel-away-alone-${theme}.png`, animations: "disabled" });
     });
   }
 });
