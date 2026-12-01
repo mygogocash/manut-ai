@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mock, openApp, platformIsMac } from "./term-find-helpers";
+import { shortcutsPage } from "./start";
 
 const ROOT = "/home/you/code/baanmali-preorder";
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -87,6 +88,7 @@ test("all six keys change in Settings and appear on their actions and the key sh
   const mac = await platformIsMac(page);
   const mod = mac ? "Meta" : "Control";
   await page.keyboard.press(`${mod}+Comma`);
+  await shortcutsPage(page);
   const actions = ["pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down"];
   for (let n = 0; n < actions.length; n++) {
     const row = page.getByTestId(`keys-${actions[n]}`);

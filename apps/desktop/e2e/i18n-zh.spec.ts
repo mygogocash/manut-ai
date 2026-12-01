@@ -122,8 +122,9 @@ for (const width of [1280, 900]) {
     await openZh(page);
     await page.getByTestId("nav-settings").click();
     await expect(page.locator(".head-title")).toHaveText("设置");
-    // Providers (item 74: the coding agents, your own agents and the accounts), the bots, General, Computer and Artifacts (item 83)
-    const pages = ["providers", "code", "bots", "bot-kami", "general", "computer", "artifacts", "report"];
+    // Providers (item 74: the coding agents, your own agents and the accounts), the bots, General, Shortcuts (item 99), Computer and
+    // Artifacts (item 83)
+    const pages = ["providers", "code", "bots", "bot-kami", "general", "shortcuts", "computer", "artifacts", "report"];
     for (const id of pages) {
       await page.getByTestId(`settings-nav-${id}`).click();
       await expect(page.getByTestId(`settings-page-${id}`)).toBeVisible();
@@ -133,11 +134,16 @@ for (const width of [1280, 900]) {
     }
     await page.getByTestId("settings-nav-general").click();
     await expect(page.getByTestId("theme-seg")).toContainText("深色");
-    await expect(page.getByTestId("settings-page-general").getByText("快速打开分支文件", { exact: true })).toBeVisible();
     await expect(page.getByTestId("settings-nav-general")).toHaveText("通用");
     await expect(page.getByTestId("set-system")).toContainText("在最新的 nightly-<date> 发布中下载每日构建版");
     await expect(page.getByTestId("update-channel-seg").getByRole("radio")).toHaveCount(1);
     await expect(page.getByTestId("update-channel-seg").getByRole("radio", { name: "稳定版" })).toBeChecked();
+    // every shortcut is on its own page (item 99): its rows, the fixed ones with the reason, in Chinese
+    await page.getByTestId("settings-nav-shortcuts").click();
+    await expect(page.getByTestId("settings-nav-shortcuts")).toHaveText("快捷键");
+    await expect(page.getByTestId("settings-page-shortcuts").getByText("快速打开分支文件", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("fixed:key.cardKeys")).toContainText("审批的按键保持在卡片上写明的位置");
+    await expect(page.getByTestId("fixed:key.cardKeys").locator(".st-tag")).toHaveText("固定");
   });
 }
 

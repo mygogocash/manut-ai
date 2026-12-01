@@ -2,7 +2,7 @@
 // History finds, against the mock bridge. It adds no power of its own: it goes somewhere or presses what a button presses.
 import { expect, test, type Page } from "@playwright/test";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen } from "./start";
+import { chatOpen, shortcutsPage } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 
@@ -155,6 +155,7 @@ test("the palette follows the key set on the key page: its foot and its rows nam
   await open(page);
   const key = await mod(page);
   await page.keyboard.press(`${key}+,`);
+  await shortcutsPage(page);
   await page.getByTestId("keys-new-session").getByTestId("keys-change").click();
   await page.keyboard.press(`${key}+u`);
   await page.getByTestId("keys-search").getByTestId("keys-change").click();

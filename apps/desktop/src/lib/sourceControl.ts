@@ -145,7 +145,7 @@ export function setSourceSettings(patch: Partial<SourceSettings>): void {
 export function setProjectSource(project: string, patch: { [K in keyof ProjectSource]?: ProjectSource[K] | null }): void {
   const all = { ...allProjectSource() };
   const key = pathKey(project);
-  const own: Record<string, unknown> = { ...(all[key] ?? {}) };
+  const own: Record<string, unknown> = { ...all[key] };
   for (const [k, v] of Object.entries(patch)) {
     if (v === null || v === undefined) delete own[k];
     else own[k] = v;

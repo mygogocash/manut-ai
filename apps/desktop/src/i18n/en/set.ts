@@ -54,7 +54,6 @@ export const set = {
   "set.off": "Off",
   "set.appearance": "Appearance",
   "set.notifications": "Notifications",
-  "set.keyboard": "Keyboard",
   "set.system": "System",
   "set.updates": "Updates",
   "set.updatesHint": "This edition comes from the Mac App Store, which keeps it up to date. It does not update itself.",

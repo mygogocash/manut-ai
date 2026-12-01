@@ -198,7 +198,8 @@ panel where the ask is answered. Import and Export of keys are not needed while 
 
 **Built (item 167d, `docs/decisions/167d-keys-shown.md`).** The sheet is a settable action of its own, `key-sheet`, on ⌘/ (Ctrl+/ off
 a Mac), with a search over the words and the keys, five groups (Go to, Chat, Panels, Terminals, Help), a Change on each settable
-row that opens that row in Settings › General › Keyboard, and a link to the list at its foot; it is read only and holds the
+row that opens that row in Settings › Shortcuts (the list was in General › Keyboard until item 99 gave it a page of its own), and a link
+to that page at its foot; it is read only and holds the
 keyboard while it is open, as the palette does. The palette's rows carry the person's key at their tail, a cap for each key as the
 Search board draws it, only where the row does what the key does (New chat or terminal, Settings › General, and two rows added for
 it, the side menu's switch and the sheet); its foot says Return, Esc and the palette's own key. Buttons name the key in their tooltip

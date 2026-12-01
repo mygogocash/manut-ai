@@ -62,7 +62,7 @@ test("the field heads Settings' list, empty, with no count and no banner, and th
   expect(f!.y + f!.height).toBeLessThanOrEqual(g!.y);
   expect(f!.height).toBeGreaterThanOrEqual(40);
   const names = await page.locator(".st-nav button").allTextContents();
-  expect(names.slice(0, 2)).toEqual(["General", "Voice"]);
+  expect(names.slice(0, 3)).toEqual(["General", "Shortcuts", "Voice"]);
   expect(names.at(-1)).toBe("Under the hood");
   // no page has a count while nothing is typed, but the team's own
   expect((await listed(page)).filter(([, n]) => n).map(([id]) => id)).toEqual(["bots"]);
@@ -162,13 +162,13 @@ test("a page found by its name, or by what only its notes say, is shown whole", 
   await expect(page.getByTestId("providers-list")).toBeVisible();
 });
 
-test("the Keyboard list is found by its heading, with every key the person can set, and Change still works", async ({ page }) => {
+test("the Shortcuts page is found by its name, with every key the person can set, and Change still works", async ({ page }) => {
   await open(page);
   await settings(page);
-  await field(page).fill("keyboard");
-  await expect(page.getByTestId("settings-page-general")).toBeVisible();
-  expect(await page.locator(".st-body .st-gh:visible").allTextContents()).toEqual(["Keyboard"]);
-  expect(await rows(page).count()).toBeGreaterThan(20);
+  await field(page).fill("shortcuts");
+  await expect(page.getByTestId("settings-page-shortcuts")).toBeVisible();
+  expect(await page.locator(".st-body .st-gh:visible").allTextContents()).toEqual(["Shortcuts", "Go to", "Chat", "Panels", "Terminals", "Help"]);
+  expect(await rows(page).count()).toBeGreaterThan(30);
   await expect(page.getByTestId("keys-find")).toBeVisible();
   // a search shows rows; it changes no setting: the key is as it was and Change waits for keys
   await page.getByTestId("keys-find").getByTestId("keys-change").click();

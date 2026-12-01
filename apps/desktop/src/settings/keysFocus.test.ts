@@ -1,8 +1,8 @@
-// The ask Settings › General › Keyboard hears from the key sheet (item 167d): it waits for the list, once, and goes stale.
+// The ask Settings › Shortcuts hears from the key sheet (item 167d): it waits for the page, once, and goes stale.
 import { describe, expect, it, vi } from "vitest";
 import { askKeysFocus, onKeysFocus, takeKeysFocus } from "./keysFocus";
 
-describe("the ask for the Keyboard list", () => {
+describe("the ask for the Shortcuts page", () => {
   it("waits for the list until it is taken, and is taken once", () => {
     askKeysFocus("details", 1_000);
     expect(takeKeysFocus(1_500)).toBe("details");

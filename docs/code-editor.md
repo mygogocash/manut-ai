@@ -1127,7 +1127,7 @@ from the menu and by the keys (`MENU_LANES_SHOTS=<dir>` keeps pictures in light 
 - **The project the Code page shows** is kept while the app runs (`code/codeProject.ts`) rather than in Kit's panel, so the menu reads
   it too. Opening a lane does not change it: the groups stay where they are as the person goes from lane to lane, and the keys step
   through one order.
-- **The previous and next lane.** Two settable actions in Settings › General › Keyboard, after the terminal sessions' (`keys.ts`
+- **The previous and next lane.** Two settable actions in Settings › Shortcuts (General › Keyboard until item 99), after the terminal sessions' (`keys.ts`
   `lane-prev` and `lane-next`): ⌥⌘↑ and ⌥⌘↓ on macOS, Ctrl+Alt+Shift+↑ and ↓ elsewhere, Paradev's keys for its previous and next
   workspace. They open the previous and next lane in the menu's order, wrapping at the ends, and the first or the last with no lane
   open. They work from anywhere, as ⌘⇧] does for terminal sessions; off macOS a terminal keeps them, as it keeps every Ctrl key.

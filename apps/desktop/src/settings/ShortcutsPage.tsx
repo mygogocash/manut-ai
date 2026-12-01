@@ -108,8 +108,8 @@ function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
           )}
         </span>
         {note && (
-          <span className="keys-note" role={note.kind === "refused" ? "alert" : "status"} data-testid={note.kind === "refused" ? "keys-refused" : "keys-done"}>
-            {note.text}
+          <span className="keys-note" role={note.kind === "refused" ? "alert" : "status"}>
+            <span data-testid={note.kind === "refused" ? "keys-refused" : "keys-done"}>{note.text}</span>
             {note.take && (
               <button type="button" className="st-btn" onClick={p.onTake} data-testid="keys-take">
                 {t("key.takeHere")}
@@ -204,7 +204,10 @@ export function ShortcutsPage() {
     const go = () => {
       const what = takeKeysFocus();
       if (!what) return;
-      if (what === "list") return void document.querySelector('[data-testid="keyboard-head"]')?.scrollIntoView?.({ block: "start" });
+      if (what === "list") {
+        document.querySelector('[data-testid="keyboard-head"]')?.scrollIntoView?.({ block: "start" });
+        return;
+      }
       const row = document.querySelector<HTMLElement>(`[data-testid="keys-${what}"]`);
       row?.closest(".st-row")?.scrollIntoView?.({ block: "center" });
       row?.querySelector<HTMLElement>('[data-testid="keys-change"]')?.focus({ preventScroll: true });

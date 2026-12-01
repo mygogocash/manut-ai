@@ -1,9 +1,12 @@
-// Item 99: the person sets an app-wide shortcut in Settings › General › Keyboard. Change waits for the new keys, and nothing
-// else takes them meanwhile (the palette does not open); keys another action has are refused with why; the new keys work at
-// once and after a reload (kept on this Mac); Reset all puts every default back.
+// Item 99: the person sets a shortcut in Settings › Shortcuts. Change waits for the new keys, and nothing else takes them
+// meanwhile (the palette does not open); keys another action has are refused with why; the new keys work at once and after a
+// reload (kept on this Mac); Reset all puts every default back. An action can have more keys (Add a key, a mark to remove one),
+// a key another action has can be used here instead, and the team's nine, the scripts' nine and Stop are keys to set too.
 import { expect, test } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen } from "./start";
+import { chatOpen, openSettings, shortcutsPage } from "./start";
 
 test("a shortcut set in Settings: refused when taken, works at once and after a reload, and Reset all puts it back", async ({ page }) => {
   await usePlatform(page);
@@ -21,6 +24,7 @@ test("a shortcut set in Settings: refused when taken, works at once and after a 
 
   await page.keyboard.press(`${mod}+,`);
   await expect(page.getByTestId("settings-view")).toBeVisible();
+  await shortcutsPage(page);
   await expect(page.getByTestId("keys-nav-back").getByTestId("keys-now")).toHaveText(shown("["));
   await expect(page.getByTestId("keys-nav-forward").getByTestId("keys-now")).toHaveText(shown("]"));
   const row = page.getByTestId("keys-details");
@@ -55,12 +59,14 @@ test("a shortcut set in Settings: refused when taken, works at once and after a 
 
   // Reset all: the default is back, in the list and in the button's tooltip
   await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
   await page.getByTestId("keys-reset-all").click();
   await expect(page.getByTestId("keys-details").getByTestId("keys-now")).toHaveText(shown("."));
   await expect(page.getByTestId("keys-reset-all")).toHaveCount(0);
   await page.keyboard.press(`${mod}+,`);
   await expect(page.getByTestId("who")).toHaveAttribute("title", `Details (${shown(".")})`);
   await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
 
   // the key sheet's own key is on the list like the others (item 167d): ⌘/ to begin with, settable, and its button opens the sheet
   await expect(page.getByTestId("keys-key-sheet").getByTestId("keys-now")).toHaveText(shown("/"));
@@ -84,6 +90,7 @@ test("back and forward can be changed, shown in the sheet, kept after reload, an
   const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
   const mod = mac ? "Meta" : "Control";
   await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
   for (const [action, key] of [["nav-back", "u"], ["nav-forward", "y"]]) {
     await page.getByTestId(`keys-${action}`).getByTestId("keys-change").click();
     await page.keyboard.press(`${mod}+Shift+${key}`);
@@ -110,7 +117,177 @@ test("back and forward can be changed, shown in the sheet, kept after reload, an
   await page.keyboard.press(`${mod}+Shift+y`);
   await expect(page.getByTestId("page-code")).toBeVisible();
   await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
   await page.getByTestId("keys-reset-all").click();
   await expect(page.getByTestId("keys-nav-back").getByTestId("keys-now")).toHaveText(mac ? "⌘[" : "Ctrl+[");
   await expect(page.getByTestId("keys-nav-forward").getByTestId("keys-now")).toHaveText(mac ? "⌘]" : "Ctrl+]");
+});
+
+const fresh = async (page: import("@playwright/test").Page) => {
+  await usePlatform(page);
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("__keys")) {
+      sessionStorage.setItem("__keys", "1");
+      localStorage.removeItem("manut.keys");
+    }
+  });
+  await page.goto("/");
+  await chatOpen(page);
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+  return { mac, mod: mac ? "Meta" : "Control", shown: (k: string) => (mac ? `⌘${k}` : `Ctrl+${k}`) };
+};
+
+test("an action can have more keys, a key another action has can be used here instead, and Reset all puts it all back (item 99)", async ({ page }) => {
+  const { mod, shown } = await fresh(page);
+  await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
+  const row = page.getByTestId("keys-details");
+  const palette = page.getByTestId("keys-search");
+
+  // Add a key: it waits for the extra key, and Details has both
+  await row.getByTestId("keys-add").click();
+  await expect(row.getByTestId("keys-wait")).toHaveText("Press the extra key. Esc cancels.");
+  await page.keyboard.press(`${mod}+b`);
+  await expect(row.getByTestId("keys-now")).toHaveText([shown("."), shown("B")]);
+  await expect(row.getByTestId("keys-remove")).toHaveCount(2);
+
+  // a mark takes one key off and leaves the other
+  await row.getByTestId("keys-remove").first().click();
+  await expect(row.getByTestId("keys-now")).toHaveText(shown("B"));
+  await expect(row.getByTestId("keys-reset")).toBeVisible();
+
+  // a key another action has is refused with why, and can be used here instead: the palette then has no key
+  await row.getByTestId("keys-add").click();
+  await page.keyboard.press(`${mod}+k`);
+  await expect(page.getByTestId("keys-refused")).toHaveText(`${shown("K")} is already used for Command palette: go anywhere, do anything.`);
+  await expect(page.getByTestId("palette")).toHaveCount(0);
+  await page.getByTestId("keys-take").click();
+  await expect(page.getByTestId("keys-done")).toHaveText(`${shown("K")} is now for this, and no longer for Command palette: go anywhere, do anything.`);
+  await expect(row.getByTestId("keys-now")).toHaveText([shown("B"), shown("K")]);
+  await expect(palette.getByTestId("keys-now")).toHaveText("None");
+  await expect(palette.getByTestId("keys-change")).toHaveText("Set a key");
+  await expect(palette.getByTestId("keys-add")).toHaveCount(0);
+
+  // the new keys work at once, and the palette's old key opens Details now
+  await page.keyboard.press(`${mod}+,`);
+  await expect(page.getByTestId("settings-view")).toHaveCount(0);
+  const details = page.getByTestId("details");
+  await page.keyboard.press(`${mod}+k`);
+  await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(300);
+  await expect(page.getByTestId("palette")).toHaveCount(0);
+  await page.keyboard.press(`${mod}+b`);
+  await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBeLessThan(2);
+
+  // Reset all: every key is as it came
+  await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
+  await page.getByTestId("keys-reset-all").click();
+  await expect(page.getByTestId("keys-details").getByTestId("keys-now")).toHaveText(shown("."));
+  await expect(page.getByTestId("keys-search").getByTestId("keys-now")).toHaveText(shown("K"));
+  await expect(page.getByTestId("keys-reset-all")).toHaveCount(0);
+});
+
+test("the team's nine take the modifiers the person chooses, and Stop takes another key beside Esc (item 99)", async ({ page }) => {
+  const { mod, shown } = await fresh(page);
+  await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
+
+  // the team's nine: one row, its modifiers set and the numbers kept
+  const team = page.getByTestId("keys-member");
+  await expect(team.getByTestId("keys-now")).toHaveText(`${shown("1")} … ${shown("9")}`);
+  await expect(team.getByTestId("keys-add")).toHaveCount(0);
+  await team.getByTestId("keys-change").click();
+  await page.keyboard.press("Alt+k");
+  await expect(page.getByTestId("keys-refused")).toContainText("number from 1 to 9");
+  await page.keyboard.press("Alt+5");
+  await expect(team.getByTestId("keys-now")).toHaveText(/(⌥1 … ⌥9|Alt\+1 … Alt\+9)/);
+  await page.keyboard.press(`${mod}+,`);
+  await expect(page.getByTestId("settings-view")).toHaveCount(0);
+  await page.keyboard.press("Alt+2");
+  await chatOpen(page, "friren");
+  await page.keyboard.press("Alt+1");
+  await chatOpen(page);
+  // the old modifiers open nothing now
+  await page.keyboard.press(`${mod}+2`);
+  await expect(page.getByTestId("who").locator(".head-title")).toHaveText("Kami");
+
+  // Stop: Esc, and a second key beside it, and Esc comes back with Reset
+  await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
+  const stop = page.getByTestId("keys-stop");
+  await expect(stop.getByTestId("keys-now")).toHaveText("Esc");
+  await stop.getByTestId("keys-add").click();
+  await page.keyboard.press(`${mod}+Backslash`);
+  await expect(stop.getByTestId("keys-now")).toHaveText(["Esc", shown("\\")]);
+  await stop.getByTestId("keys-remove").first().click();
+  await expect(stop.getByTestId("keys-now")).toHaveText(shown("\\"));
+  await stop.getByTestId("keys-reset").click();
+  await expect(stop.getByTestId("keys-now")).toHaveText("Esc");
+  await page.getByTestId("keys-reset-all").click();
+  await expect(team.getByTestId("keys-now")).toHaveText(`${shown("1")} … ${shown("9")}`);
+});
+
+test("the keys that stay fixed are listed with why, and have nothing to change (item 99)", async ({ page }) => {
+  const { mod } = await fresh(page);
+  await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
+  const card = page.getByTestId("fixed:key.cardKeys");
+  await expect(card).toContainText("Deny · Allow once · Allow for session (focused card)");
+  await expect(card).toContainText("An approval's keys stay where its card says they are, so nothing is allowed by a key you did not mean.");
+  await expect(card.getByTestId("keys-now")).toHaveText("1 · 2 · 3");
+  await expect(card.locator(".st-tag")).toHaveText("Fixed");
+  await expect(card.getByTestId("keys-change")).toHaveCount(0);
+  await expect(page.getByTestId("fixed:key.termFont")).toContainText("Works inside a terminal, where programs read keys too");
+  // General has no Keyboard list any more: its keys are all here
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("keyboard-head")).toHaveCount(0);
+  await expect(page.getByTestId("keys-details")).toHaveCount(0);
+});
+
+// MANUT_SHOTS=<dir> keeps pictures of Settings › Shortcuts (its head, a key another action has offered here instead, the fixed keys)
+// and of Settings › Source control › For one project, in dark and light, to look at beside the canvas (item 99).
+const SHOTS = process.env.MANUT_SHOTS;
+test.describe("shots", () => {
+  test.skip(!SHOTS, "MANUT_SHOTS unset");
+  test.beforeAll(() => mkdirSync(SHOTS!, { recursive: true }));
+  for (const theme of ["dark", "light"] as const) {
+    test(`shortcuts-${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.addInitScript((th) => localStorage.setItem("manut.theme", th), theme);
+      const { mod } = await fresh(page);
+      await page.keyboard.press(`${mod}+,`);
+      await shortcutsPage(page);
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(SHOTS!, `shortcuts-top-${theme}.png`) });
+      // a key another action has: refused with why, and offered here instead
+      const row = page.getByTestId("keys-details");
+      await row.getByTestId("keys-add").click();
+      await page.keyboard.press(`${mod}+k`);
+      await row.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: join(SHOTS!, `shortcuts-refused-${theme}.png`) });
+      await page.keyboard.press("Escape");
+      // the keys that stay fixed, with why
+      await page.getByTestId("fixed:key.cardKeys").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: join(SHOTS!, `shortcuts-fixed-${theme}.png`) });
+    });
+
+    test(`source-for-one-project-${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.addInitScript(
+        ([th]) => {
+          localStorage.setItem("manut.theme", th!);
+          localStorage.setItem("manut.source.projects", JSON.stringify({ "/Users/you/code/shop": { autoPull: true, mergeMethod: "squash" } }));
+        },
+        [theme],
+      );
+      await page.goto("/");
+      await chatOpen(page);
+      await openSettings(page, "source");
+      await page.getByTestId("src-project").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(SHOTS!, `source-project-${theme}.png`) });
+    });
+  }
 });

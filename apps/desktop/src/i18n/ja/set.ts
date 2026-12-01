@@ -56,7 +56,6 @@ export const set: Record<keyof typeof en, string> = {
   "set.off": "オフ",
   "set.appearance": "外観",
   "set.notifications": "通知",
-  "set.keyboard": "キーボード",
   "set.system": "システム",
   "set.updates": "アップデート",
   "set.updatesHint": "このエディションは Mac App Store から届き、アップデートも Mac App Store が行います。アプリ自身はアップデートしません。",

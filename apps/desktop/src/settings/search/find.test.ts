@@ -119,7 +119,7 @@ describe("the count on each page", () => {
     expect(found.counts.shortcuts).toBe(SEARCH_PAGES.shortcuts!.rows().length);
     expect(found.counts.shortcuts).toBeGreaterThanOrEqual(KEY_ACTIONS.length);
     // General no longer holds a Keyboard list: its rows are the Shortcuts page's
-    expect(SEARCH_PAGES.general!.rows().some((e) => e.group === "set.keyboard")).toBe(false);
+    expect(SEARCH_PAGES.general!.rows().some((e) => e.group && t(e.group) === "Keyboard")).toBe(false);
   });
 
   it("finds a shortcut by the heading of its group and by the reason it is fixed", () => {

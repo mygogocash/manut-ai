@@ -151,7 +151,7 @@ Command-F (Ctrl+F off macOS) in a chat's view (Buddy's, a member's, a coding cha
 opens a bar at the top right of the chat's column (`src/chat/find`), the terminal's own find bar in the chat's column: a field,
 "3 of 12", Match case (Aa, Alt+C), Previous and Next (Enter and Shift+Enter work from the field) and Close. Esc closes it and the
 chat box has the keyboard. It finds across the messages and the steps, case-insensitively unless Match case is on, Thai text
-and any other script alike. It is one of the keys Settings › General › Keyboard lets the person change (`find`).
+and any other script alike. It is one of the keys Settings › Shortcuts lets the person change (`find`).
 
 It reads the page, not the store: only text the chat draws can be found, so a key the chat shows masked is found masked and never
 by its value (`read.ts`). A turn's steps are folded behind "Worked for 41s · 6 steps"; while a bar is open the activity line draws
