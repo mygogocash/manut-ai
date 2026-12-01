@@ -3,7 +3,7 @@
 // end, so a hint, a poll, a refusal and a lost command are the shell's own answers.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Delivery, WindowBridge } from "./bridge";
-import { bindLaneOwner, KEEP_RECEIPTS, POLL_MS, PUBLISH_MS, type LaneAccess } from "./laneOwner";
+import { bindLaneOwner, END_TELLS, KEEP_RECEIPTS, POLL_MS, PUBLISH_MS, type LaneAccess } from "./laneOwner";
 import type { LanePresentation } from "./laneProjection";
 import type { PaneOwner, Verdict } from "./paneOwner";
 import { type Action, type Intent, type LaneTarget, type Receipt } from "./protocol";
@@ -584,6 +584,76 @@ describe("ending what main runs for the window (item 163g)", () => {
     expect(t.calls).toHaveLength(1);
   });
 
+  // item 163o: the shell keeps its one active slot until main tells it how the started operation ended, and refuses every later window
+  // while it does. A binding that is ending has no next pass, so one telling that fails must not be all it makes.
+  async function lateSend(failures: number) {
+    let finish!: (sent: boolean) => void;
+    const t = setup({ sendResult: () => new Promise<boolean>((resolve) => (finish = resolve)) });
+    const inner = shell.bridgeFor("main");
+    const complete = vi.fn(inner.complete);
+    const binding = await ownerFor(t.access, { ...inner, complete });
+    const client = await viewOf();
+    const sending = intentFor(client, { kind: "send", text: "late" });
+    await client.send(sending);
+    await flush();
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "late" }]);
+    // the display gave up waiting for it and let the binding go, and the shell does not take the first tellings
+    binding.stop();
+    shell.failNext.set("complete", failures);
+    finish(true);
+    return { complete, id: sending.operationId, calls: t.calls };
+  }
+
+  it("tells the shell again, a poll apart, when the telling after the binding was let go fails, so the shell's slot is not held for good", async () => {
+    const late = await lateSend(2);
+    await flush(POLL_MS * (END_TELLS + 1));
+    expect(finalOf(late.id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(late.complete).toHaveBeenCalledTimes(3);
+    expect(late.calls).toHaveLength(1);
+  });
+
+  it("gives up telling a shell that takes none of it after a bounded number of tries, and runs nothing again", async () => {
+    const refusals = 1_000_000;
+    const late = await lateSend(refusals);
+    await flush(POLL_MS * 20);
+    expect(finalOf(late.id)).toBeUndefined();
+    expect(late.complete).toHaveBeenCalledTimes(END_TELLS);
+    expect(refusals - (shell.failNext.get("complete") ?? 0)).toBe(END_TELLS);
+    expect(late.calls).toHaveLength(1);
+  });
+
+  it("tells the shell again, a poll apart, when the telling that ends the display fails, so the slot is free when the binding is let go", async () => {
+    const t = setup();
+    const binding = await ownerFor(t.access);
+    const client = await viewOf();
+    // the pass's own telling fails once, and the display is then given back: no later pass will try again once the binding is let go
+    shell.failNext.set("complete", 2);
+    const id = await ask(client, { kind: "send", text: "once" });
+    expect(finalOf(id)).toBeUndefined();
+    const ended = binding.quiesce();
+    await flush(POLL_MS * END_TELLS);
+    await ended;
+    binding.stop();
+    await flush(POLL_MS * 5);
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "once" }]);
+  });
+
+  it("makes one try a pass, and no more, while the binding lives and no return has begun: the next pass is a poll away", async () => {
+    const t = setup();
+    const inner = shell.bridgeFor("main");
+    const complete = vi.fn(inner.complete);
+    await ownerFor(t.access, { ...inner, complete });
+    const client = await viewOf();
+    const refusals = 1_000_000;
+    shell.failNext.set("complete", refusals);
+    await ask(client, { kind: "send", text: "once" });
+    const before = refusals - (shell.failNext.get("complete") ?? 0);
+    // a second passes ago nothing had been tried twice in one pass: after one more poll there is exactly one more try
+    await flush(POLL_MS);
+    expect(refusals - (shell.failNext.get("complete") ?? 0)).toBe(before + 1);
+  });
+
   it("is nothing to wait for when nothing runs, and stops cleanly after", async () => {
     const t = setup();
     const binding = await ownerFor(t.access);
@@ -703,5 +773,37 @@ describe("the pane beside the lane (item 163h)", () => {
     expect(published()).toBe(before + 1);
     const view = shell.snapshot!.view;
     expect(view.kind === "lane" && view.side?.kind === "pane" && view.side.text).toBe("Finished at 09:30.");
+  });
+
+  // item 163o: a bind that fails part of the way lets go of what it had taken, or its listener would go on publishing a lane nobody holds
+  it("lets go of its listener, its subscriptions and the lane's asks when it could not be bound, so nothing goes on for a window that was never given the lane", async () => {
+    const t = setup();
+    const listeners = new Set<() => void>();
+    const main = shell.bridgeFor("main");
+    const bridge: WindowBridge = { ...main, listen: async (wake) => (listeners.add(wake), () => void listeners.delete(wake)) };
+    let released = 0;
+    const p = pane({ subscribe: () => { throw new Error("no pane subscription"); } });
+    await expect(bindLaneOwner(shell.assigned, bridge, { ...t.access, hold: () => () => void (released += 1), pane: () => p })).rejects.toThrow("no pane subscription");
+    expect(listeners.size).toBe(0);
+    expect(t.watchers.size).toBe(0);
+    expect(released).toBe(1);
+    expect(p.stopped).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    // and what the lane does afterwards reaches no shell: no hint wakes a pass, no change is published
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, say("after the failed bind")] });
+    t.emit();
+    await flush(POLL_MS * 3);
+    expect(shell.published).toEqual([]);
+  });
+
+  it("lets go once however often it is told to", async () => {
+    const t = setup();
+    let released = 0;
+    const p = pane();
+    const binding = await ownerFor({ ...t.access, hold: () => () => void (released += 1), pane: () => p });
+    binding.stop();
+    binding.stop();
+    expect(released).toBe(1);
+    expect(p.stopped).toBe(1);
   });
 });
