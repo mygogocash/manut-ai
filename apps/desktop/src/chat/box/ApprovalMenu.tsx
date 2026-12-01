@@ -12,7 +12,7 @@ import { modeHint, modeLabel } from "../../sessions/controls";
 import { Icon, type IconName } from "../../ui/icons";
 
 /** A small shield: what the word beside it is about (who may act before asking). */
-export const ShieldIcon = () => (
+const ShieldIcon = () => (
   <Icon name="shield" />
 );
 

@@ -54,7 +54,7 @@ const rebuild = () => {
 };
 
 /** Register a place until the returned function is called. */
-export function registerPlace<K extends keyof Places>(key: K, value: NonNullable<Places[K]>): () => void {
+function registerPlace<K extends keyof Places>(key: K, value: NonNullable<Places[K]>): () => void {
   const token = {};
   ((held[key] ??= []) as Entry<K>[]).push({ token, value });
   rebuild();
@@ -68,7 +68,6 @@ export function registerPlace<K extends keyof Places>(key: K, value: NonNullable
 }
 
 export const getPlaces = (): Places => snapshot;
-export const placesVersion = () => version;
 
 const subscribe = (f: () => void) => {
   subs.add(f);

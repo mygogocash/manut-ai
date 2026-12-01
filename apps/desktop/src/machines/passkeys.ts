@@ -44,7 +44,7 @@ export interface ShellPasskeysOptions {
 }
 
 /** The words of the sheet for one act. */
-export function reasonFor(purpose: PasskeyPurpose | "pair", machine: string): string {
+function reasonFor(purpose: PasskeyPurpose | "pair", machine: string): string {
   return t(REASONS[purpose], { machine: machine || t("machines.aMachine") });
 }
 

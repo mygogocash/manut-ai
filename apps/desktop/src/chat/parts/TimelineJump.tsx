@@ -10,7 +10,7 @@ import type { TimelineItem } from "../../state/store";
 const counts = (it: TimelineItem) => it.kind === "user" || it.kind === "assistant";
 
 const reduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-export const scrollBehavior = (): ScrollBehavior => (reduced() ? "auto" : "smooth");
+const scrollBehavior = (): ScrollBehavior => (reduced() ? "auto" : "smooth");
 
 /** How many messages came in since the person let go of the bottom, when `since` holds the messages they had then. Messages put above
  *  everything they had are older ones that Show older read (item 102l-6), not messages that came in since: only what is below the first

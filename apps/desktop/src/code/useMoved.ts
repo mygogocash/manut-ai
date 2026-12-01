@@ -11,7 +11,7 @@ import { getHost } from "../sessions/host";
 import { readMoved, type Moved, type MovedAsk, type ReadsGit } from "./moved";
 
 /** How often a project's git is read again while the page stays open. */
-export const POLL_MS = 60_000;
+const POLL_MS = 60_000;
 
 /** What a read is for (`MovedAsk`), and `off`: another row already shows it, so nothing is read and nothing is shown. */
 export interface MovedOptions extends MovedAsk {

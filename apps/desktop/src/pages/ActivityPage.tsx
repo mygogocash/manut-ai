@@ -50,7 +50,7 @@ import { ShowOlder } from "./ShowOlder";
 import { Icon } from "../ui/icons";
 import { pad } from "../lib/pad";
 
-export interface Person {
+interface Person {
   id: string;
   label: string;
 }

@@ -18,7 +18,7 @@ import { ownerStrings, type OwnerStrings } from "./strings";
 /// The owner's page, opened from a link in LINE. It shows one request and takes one answer. Approving may
 /// first need the shop's one-time consent; once a send has begun, the page polls until it settles.
 
-export const POLL_MS = 2000;
+const POLL_MS = 2000;
 
 type Phase = "loading" | "loadError" | "invalid" | "linkExpired" | "ready";
 type Busy = null | "approve" | "decline" | "consent";

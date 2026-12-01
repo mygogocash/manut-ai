@@ -89,11 +89,3 @@ export function useMoveProject(): MoveProjectStart | null {
   useSyncExternalStore(subscribe, () => version, () => version);
   return move;
 }
-
-/** For tests. */
-export function resetMachineSheetsForTests(): void {
-  chat = null;
-  thread = null;
-  move = null;
-  version = 0;
-}

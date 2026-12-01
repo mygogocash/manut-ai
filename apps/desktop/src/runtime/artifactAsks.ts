@@ -22,13 +22,13 @@ import { FileReview } from "./fileReview";
 import { fileKeys, type SkillsPlan } from "./skillBundle";
 
 /** What every ask offers: yes, this once, or no. approval-core has no standing yes, so neither does the ask. */
-export const ARTIFACT_OPTIONS: readonly ApprovalOption[] = [
+const ARTIFACT_OPTIONS: readonly ApprovalOption[] = [
   { id: "yes", label: "yes", effect: "approve" },
   { id: "no", label: "no", effect: "decline" },
 ];
 
 /** Who decides on this Mac, as approval-core records it. */
-export const DECIDED_BY = "this-mac";
+const DECIDED_BY = "this-mac";
 
 /** How long an ask waits for its answer. One left open longer is refused as expired and asked again. */
 export const ASK_WAITS_MS = 15 * 60 * 1000;

@@ -4,7 +4,7 @@
 /// or projects. Adapters take an injected fetch plus a broker-supplied token
 /// so tests run them against fixtures while production passes global fetch.
 
-export type ConnectorName = "gmail" | "gcal" | "linear";
+type ConnectorName = "gmail" | "gcal" | "linear";
 
 /// The approved slice one Role may read, mirroring OfficeConnectionGrant.
 export type ResourceGrant = {

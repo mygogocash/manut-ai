@@ -291,10 +291,6 @@ export function DeleteAccountRow({ status, onOpen }: { status: AccountStatus; on
 /** What this run deleted, so General's row and the page still say so after the page is left and opened again. */
 let deletedThisRun: Extract<DeleteStep, { kind: "done" }> | null = null;
 
-/** Tests: forget what this run deleted. */
-export function forgetDeletedThisRun(): void {
-  deletedThisRun = null;
-}
 
 /** Whose account the running app holds: none in Practice, the started origin's session when Connected. */
 function useAccountStatus(): { status: AccountStatus; origin: string | null } {

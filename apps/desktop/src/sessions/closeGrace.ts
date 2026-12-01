@@ -88,7 +88,6 @@ export function createCloseGrace<T>(o: GraceOpts<T>) {
   };
 }
 
-export type CloseGrace<T> = ReturnType<typeof createCloseGrace<T>>;
 
 /** The undo window in ms for the setting's seconds; `override` (e2e, mock host only) changes a window that is on:
  *  a shorter wait, or 0 for none. */

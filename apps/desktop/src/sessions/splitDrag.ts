@@ -38,7 +38,7 @@ export function sideAt(box: { left: number; top: number; width: number; height: 
 }
 
 /** Where session `drag` would go with the pointer at (x, y): a TERMINALS pane in the main column that can take it. */
-export function dropTargetAt(x: number, y: number, drag: string): DropTarget | null {
+function dropTargetAt(x: number, y: number, drag: string): DropTarget | null {
   const el = document.elementFromPoint(x, y);
   const host = el?.closest<HTMLElement>('[data-testid="split-pane"]') ?? el?.closest<HTMLElement>('[data-testid="terminal"]');
   const at = host?.getAttribute("data-session");
@@ -62,7 +62,7 @@ export interface RowTarget {
 }
 
 /** Where row `drag` would move with the pointer at (x, y): next to another TERMINALS row of the same folder. */
-export function rowTargetAt(x: number, y: number, drag: string): RowTarget | null {
+function rowTargetAt(x: number, y: number, drag: string): RowTarget | null {
   const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('.ss-row.tr[data-testid^="session-"]');
   const at = el?.getAttribute("data-testid")?.slice("session-".length);
   if (!el || !at || at === drag) return null;

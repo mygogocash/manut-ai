@@ -31,8 +31,8 @@ import { forgetPersonShops, personMakes } from "./shops-store";
 /// item, or with no authorization code), so it could not be revoked by us; or given up after the last try.
 export type AppleRevokeState = "revoked" | "retrying" | "no_token" | "gave_up";
 
-export type OwnedShop = { shop: string; name: string; account: string };
-export type HelpedShop = { shop: string; name: string; helper: string };
+type OwnedShop = { shop: string; name: string; account: string };
+type HelpedShop = { shop: string; name: string; helper: string };
 
 export type AccountDeletionRecord = {
   account: string;
@@ -52,9 +52,9 @@ type PendingRevoke = { account: string; sealed: SealedSecret; tries: number; nex
   lastStatus?: number };
 
 /// How long one request holds the deletion. A shop's wipe is a few object calls each; this leaves room for many shops.
-export const LEASE_MS = 5 * 60 * 1000;
+const LEASE_MS = 5 * 60 * 1000;
 /// The waits after each failed try to revoke, in order: about three days in all.
-export const RETRY_AFTER_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3600_000, 6 * 3600_000, 12 * 3600_000, 24 * 3600_000,
+const RETRY_AFTER_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3600_000, 6 * 3600_000, 12 * 3600_000, 24 * 3600_000,
   24 * 3600_000];
 /// The first try, then one after each wait.
 export const MAX_TRIES = RETRY_AFTER_MS.length + 1;
@@ -130,7 +130,7 @@ export async function keepAppleGrant(storage: DurableObjectStorage, config: Appl
 /// One try at revoking the pending token of `hash`, and its outcome written: gone and `revoked` on Apple's 200; otherwise
 /// another try after the next wait, or forgotten and `gave_up` after the last. A token whose seal cannot be opened (the
 /// vault's key changed twice since) can never be revoked, so it is given up at once. `none` when nothing is pending.
-export async function tryRevoke(storage: DurableObjectStorage, env: AppleRestEnv, hash: string, nowMs = Date.now()):
+async function tryRevoke(storage: DurableObjectStorage, env: AppleRestEnv, hash: string, nowMs = Date.now()):
   Promise<AppleRevokeState | "none"> {
   const pending = await storage.get<PendingRevoke>(`${REVOKE}${hash}`);
   if (!pending) return "none";

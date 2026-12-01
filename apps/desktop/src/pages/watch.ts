@@ -6,7 +6,7 @@ import type { Automation } from "../lib/protocol";
 import { t } from "../i18n";
 import { scheduleWords } from "./schedule";
 
-export type WatchState = "ok" | "paused" | "not_readable";
+type WatchState = "ok" | "paused" | "not_readable";
 export interface WatchInfo {
   name: string;
   /** `brief`: manut's own Slack briefing (the collector in brief mode); else a channel watch. */
@@ -34,7 +34,7 @@ export const BRIEF_JOB = "manut-brief";
 export const isBrief = (a: Automation): boolean => watchOf(a)?.kind === "brief" || a.name === BRIEF_JOB;
 
 /** The schedule line of a job: the briefing says when it speaks, not how often it checks. */
-export const scheduleOf = (a: Automation): string => (isBrief(a) ? t("brief.when") : scheduleWords(a.schedule));
+const scheduleOf = (a: Automation): string => (isBrief(a) ? t("brief.when") : scheduleWords(a.schedule));
 
 /** The schedule line as the Automations page shows it: with the zone it is on when that is not this computer's (a team routine
  *  or a shop's schedule, kept in the shop's own zone), so "every day at 09:00" is never read as this computer's 09:00. A job that

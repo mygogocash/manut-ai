@@ -64,7 +64,7 @@ import {
 /// operator pauses, resumes or removes a routine, or pauses everyone and resumes: until the owner's account is linked, a pilot
 /// shop's routines are the operator's.
 
-export const REFRESH_MS = 15000;
+const REFRESH_MS = 15000;
 
 /// `questions` is a shop's first week, for a shop made from a template.
 type Tab = "messages" | "payments" | "data" | "questions";

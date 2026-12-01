@@ -15,7 +15,7 @@ export interface ChipTarget {
 
 /** The chip's words for a choice: "This Mac", "Freest machine", or the machine's name. A choice whose machine is gone reads as
  *  "This Mac", which is also what `chipTarget` then sends. */
-export function chipLabel(value: string, targets: readonly ChipTarget[]): string {
+function chipLabel(value: string, targets: readonly ChipTarget[]): string {
   if (value === "freest") return t("machines.chip.freest");
   const named = targets.find((x) => x.id === value);
   return named ? named.name || t("machines.unnamed") : t("machines.chip.this");

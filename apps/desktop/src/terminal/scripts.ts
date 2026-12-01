@@ -77,13 +77,13 @@ export async function loadScriptFolders(): Promise<string[]> {
   recordedFolders = [...projects, ...lanes.flatMap((r) => r.status === "fulfilled" ? r.value.filter((l) => l.exists).map((l) => l.dir) : [])];
   return scriptFolders();
 }
-export function focusedScriptFolder(): string | null {
+function focusedScriptFolder(): string | null {
   const p = getTermPanel();
   const tab = p.tabs.find((t) => t.key === p.active);
   const pane = tab?.panes.find((x) => x.id === tab.focus);
   return pane?.cwd ?? pane?.want ?? null;
 }
-export function scriptFolder(s: TerminalScript, focused = focusedScriptFolder()): string {
+function scriptFolder(s: TerminalScript, focused = focusedScriptFolder()): string {
   const folder = s.folder.kind === "focused" ? focused : s.folder.path;
   if (!folder || !absolute(folder) || (s.folder.kind === "folder" && !scriptFolders().includes(pathKey(folder)))) throw new Error(t("scripts.folderGone"));
   return folder;

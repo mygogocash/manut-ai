@@ -55,7 +55,7 @@ export function sourceLine(fact: Pick<MemoryFact, "source" | "correctedAt">, now
 
 /** The question one row asks in place. Correct and Forget do nothing until the owner answers it; the page asks about one fact
  *  at a time. */
-export type MemoryAsk = { kind: "correct"; fact: string; draft: string } | { kind: "forget"; fact: string } | null;
+type MemoryAsk = { kind: "correct"; fact: string; draft: string } | { kind: "forget"; fact: string } | null;
 
 /** What the page itself holds: the question that is open, what is typed in the Remember box, a request on its way and why the
  *  last one did not go. What the team knows is the runtime's to say, not the page's. */

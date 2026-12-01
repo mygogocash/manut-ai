@@ -122,11 +122,11 @@ export function monthIsWhole(payments: readonly Payment[], month: string): boole
   return oldest < monthStartMs(month);
 }
 
-export type MonthRead = { ok: true; books: MonthBooks } | { ok: false; error: "payments_unavailable" | "month_incomplete" };
+type MonthRead = { ok: true; books: MonthBooks } | { ok: false; error: "payments_unavailable" | "month_incomplete" };
 
 /// A month's books from the shop's payments, or why there are none to append. Days are Bangkok's, as the daily
 /// summary's are, and no shop is VAT registered yet, so the rows carry no VAT figures (`monthBooks`' default).
-export async function readMonth(env: Pick<TenantDataEnv, "TENANT">, tenant: string, month: string): Promise<MonthRead> {
+async function readMonth(env: Pick<TenantDataEnv, "TENANT">, tenant: string, month: string): Promise<MonthRead> {
   const payments = await readPayments(env, tenant);
   if (!payments) return { ok: false, error: "payments_unavailable" };
   if (!monthIsWhole(payments, month)) return { ok: false, error: "month_incomplete" };
@@ -177,7 +177,7 @@ async function firstConnectedMs(env: Pick<TenantDataEnv, "CRED">, tenant: string
 
 /// Marks the connection broken after Google refused its grant, and writes `google.broken` once, for the call that broke
 /// it. Best effort: the refusal already stops this send or ask, and the next one is refused by Google again.
-export async function markBroken(env: Pick<TenantDataEnv, "CRED" | "TENANT">, tenant: string, connectionId: string,
+async function markBroken(env: Pick<TenantDataEnv, "CRED" | "TENANT">, tenant: string, connectionId: string,
   reason: string): Promise<void> {
   const answer = await googleVaultCall(env, tenant, "/google/broken", { id: connectionId, reason });
   if (answer?.status === 200 && answer.body.newly === true) {
@@ -188,7 +188,7 @@ export async function markBroken(env: Pick<TenantDataEnv, "CRED" | "TENANT">, te
 
 /// A fresh access token for one ask or one send, from the sealed refresh token. Google refusing the grant breaks the
 /// connection (`google_broken`); no answer, or any other refusal, is `google_unavailable` and changes nothing.
-export async function accessFor(env: Pick<TenantDataEnv, "CRED" | "TENANT">, tenant: string, connectionId: string,
+async function accessFor(env: Pick<TenantDataEnv, "CRED" | "TENANT">, tenant: string, connectionId: string,
   config: GoogleConfig, fetchImpl: FetchImpl): Promise<{ ok: true; accessToken: string } |
   { ok: false; error: "google_broken" | "google_unavailable" }> {
   let refreshToken: string;
@@ -212,7 +212,7 @@ export async function accessFor(env: Pick<TenantDataEnv, "CRED" | "TENANT">, ten
 
 /// The month's books ready to ask about, without the sheet yet and without what the sheet's record says of the month,
 /// which is read once the sheet is known.
-export type BooksToAsk = Omit<BooksPayload, "sheet" | "earlier">;
+type BooksToAsk = Omit<BooksPayload, "sheet" | "earlier">;
 
 /// What asking may come to before Google or the task object is asked anything.
 export type PreparedBooks =

@@ -26,7 +26,7 @@ import { appStrings, type AppStrings } from "./strings";
 /// before may have changed, and an answer must go to the API to count.
 
 /// How often what waits is read again while the app is in view.
-export const REFRESH_MS = 60_000;
+const REFRESH_MS = 60_000;
 
 type Phase =
   | { name: "starting" }
@@ -77,7 +77,7 @@ function useTab(): Tab {
 /// Who is signed in, read from the API once at opening: their shops, or the sign-in, or that signing in is off. A signed-out
 /// answer is read twice before it is believed: two of the person's tabs opening at once refresh one sign-in, and the
 /// second can be refused while the first sets the cookie that works.
-export async function openSession(api: PilotApi): Promise<Phase> {
+async function openSession(api: PilotApi): Promise<Phase> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       const session = await api.webShops();
@@ -91,7 +91,7 @@ export async function openSession(api: PilotApi): Promise<Phase> {
 }
 
 /// "morning", "afternoon" or "evening" on the shop's clock.
-export function partOfDay(now: number): "morning" | "afternoon" | "evening" {
+function partOfDay(now: number): "morning" | "afternoon" | "evening" {
   const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: SHOP_TIME_ZONE })
     .format(now));
   return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
@@ -410,7 +410,7 @@ type SignedInProps = {
 };
 
 /// The four tabs of a signed-in person, as the phone board has them: Today, Needs you, Chat, and their Shops.
-export function SignedIn(props: SignedInProps) {
+function SignedIn(props: SignedInProps) {
   const { s, tab } = props;
   if (tab === "chat") {
     return <Notice icon={<ChatIcon />} title={props.s.chatTitle} body={props.s.chatBody} />;

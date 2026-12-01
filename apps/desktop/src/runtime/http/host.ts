@@ -96,8 +96,8 @@ export const FRESH_MS = 15_000;
  *  seconds, and no more. A slow or silent API leaves the card open that long, and it then closes as it would have without the read. */
 export const LEFT_READ_MS = 4_000;
 /** After a failed read: wait this long, doubling each time, up to the most. */
-export const RETRY_MIN_MS = 2_000;
-export const RETRY_MAX_MS = 60_000;
+const RETRY_MIN_MS = 2_000;
+const RETRY_MAX_MS = 60_000;
 
 export type LinkState = "connecting" | "open" | ReadFailure;
 export type HostEvent = BridgeEvent | ThreadEvent;

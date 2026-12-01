@@ -76,6 +76,7 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
 let active = false;
 /** The shell's own registration of a secondary is passed here by 163f, after it has made the fixed window: this item makes none, so
  *  nothing calls it yet. One binding at a time, since the shell has one secondary. */
+// @public Item 163d deliberately exposes this entry for the upcoming secondary-window registration.
 export async function bindOwnerLane(role: Registration) {
   if (active || role.role !== "secondary" || role.lifecycle !== "ready") throw new Error("lane_assignment_unavailable");
   active = true;

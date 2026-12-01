@@ -53,7 +53,7 @@ export const MODE_WORDS: Record<HomeMode, ModeWords> = {
 
 /** The member Code talks to. The runtime marks no member as the engineer, so Kit is found by the name that the
  *  canvas's team and the runtime's own team both use. */
-export const KIT = "kit";
+const KIT = "kit";
 
 /** Kit, when Kit is among the listed members; otherwise nobody. */
 export function kitOf(listed: readonly string[]): string | null {
@@ -144,7 +144,7 @@ export function askLines(item: ApprovalItem | ClarifyItem): { title: string; act
 
 /** How many open asks Home lists; the rest are a press away on Needs you. Three two-line rows fit, as they did in the
  *  sidebar's old Needs-you list. */
-export const HOME_ASKS = 3;
+const HOME_ASKS = 3;
 
 /** An ask as Home lists it: still open, or settled here. */
 export interface HomeAsk extends Ask {

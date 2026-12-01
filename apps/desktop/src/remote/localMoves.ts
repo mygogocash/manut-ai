@@ -37,8 +37,3 @@ export function localMoves(): MachineMoves | null {
   });
   return made;
 }
-
-/** For tests. */
-export function resetLocalMovesForTests(): void {
-  made = undefined;
-}

@@ -18,7 +18,7 @@ export const LINE_PUSH_OPERATION = "line.message.push";
 
 /// https://developers.line.biz/en/reference/messaging-api/#send-push-message
 /// ("POST https://api.line.me/v2/bot/message/push").
-export const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
+const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
 
 /// https://developers.line.biz/en/reference/messaging-api/#get-profile
 /// ("GET https://api.line.me/v2/bot/profile/{userId}").
@@ -195,7 +195,7 @@ export function isValidLinePushProposal(input: {
 }
 
 /// What a confirmed push leaves on the action. Ids only, never the text.
-export type LinePushReceipt = {
+type LinePushReceipt = {
   providerOperationId: string;
   /// `x-line-request-id` of this call.
   requestId?: string;

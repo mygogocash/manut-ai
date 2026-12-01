@@ -46,7 +46,7 @@ export interface AskDetail {
 }
 
 /** A note a helper passed on to the owner with a request they may not decide (docs/people.md). */
-export interface PassedOn {
+interface PassedOn {
   /** the helper's id */
   by: string;
   /** the name the owner gave them */

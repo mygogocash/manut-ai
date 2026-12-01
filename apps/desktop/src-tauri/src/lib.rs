@@ -80,6 +80,7 @@ mod tailscale_serve;
 mod tasks;
 mod title_run;
 mod term_history;
+pub mod term_daemon;
 mod term_import;
 mod term_link;
 mod term_share;

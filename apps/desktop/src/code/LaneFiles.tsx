@@ -34,7 +34,7 @@ interface FilesViewProps {
   editor: string | null; onEditor(): void; editorError: string | null;
   onNew?: () => void; renderFile?(file: NonNullable<FilesState["file"]>): ReactNode;
 }
-export function LaneFilesView(p: FilesViewProps) {
+function LaneFilesView(p: FilesViewProps) {
   const keys = useKeys();
   const reader = useRef<HTMLDivElement>(null);
   const selectedPath = p.state.file?.path;

@@ -324,7 +324,7 @@ export function pluginName(p: Pick<PluginRow, "title" | "name">): string {
 /** A colour per plugin, the same every time: the logo's violet, coral, amber and pink with green, teal, blue and indigo
  *  between them, so neighbouring hues differ. */
 const TILE = ["#b83fa8", "#e0595e", "#c98a2b", "#6f9a2e", "#2fa37a", "#2a8fc4", "#7c5cff", "#d33c8d"];
-export function tileColor(name: string): string {
+function tileColor(name: string): string {
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return TILE[h % TILE.length];

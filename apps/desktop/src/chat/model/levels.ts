@@ -1,7 +1,7 @@
 // Reasoning levels as the bridge names them. The pill and controls show each level by its own name (none, low,
 // medium, high, xhigh, max) in every language: they are settings values, the same words Hermes, Codex and Claude Code
 // use, so they are never translated or renamed.
-export const LEVELS = ["none", "low", "medium", "high", "xhigh"] as const;
+const LEVELS = ["none", "low", "medium", "high", "xhigh"] as const;
 
 export const reasoningLabel = (r: string) => r;
 

@@ -86,7 +86,7 @@ export function stateText(state: string): string {
 }
 
 /** How an action settled, in words; an unknown state stays as written. */
-export function actionStateText(state: string): string {
+function actionStateText(state: string): string {
   return ACTION_STATES.has(state) ? t(`rt.act.${state}` as Key) : state;
 }
 
@@ -223,7 +223,7 @@ const briefOf = (a: ShopApproval): { brief?: string } => {
 /** The exact action a request asks for, in words: a browser write's sentence, or a reply's own words, as its request
  *  carries them; else the action of its task it decides, which carries a worker's words; else what the request names, as
  *  the API wrote it. */
-export function askText(a: ShopApproval, task: ShopTask | undefined): string {
+function askText(a: ShopApproval, task: ShopTask | undefined): string {
   const request = a.record.request;
   const detail = detailOf(request);
   const sentence = submitSentence(a);

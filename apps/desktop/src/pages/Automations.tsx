@@ -29,7 +29,7 @@ export function statusOf(a: Automation): Status {
 const keyOf = (a: Automation) => `${a.bot}:${a.id}`;
 const firstLine = (s: string) => s.split("\n").find((l) => l.trim())?.trim() ?? "";
 /** What the job does, in a line: its prompt, or for a script job (no prompt, no model) the script it runs. */
-export const whatOf = (a: Pick<Automation, "prompt" | "script">) => a.prompt.trim() || (a.script ? t("auto.script", { script: a.script }) : "");
+const whatOf = (a: Pick<Automation, "prompt" | "script">) => a.prompt.trim() || (a.script ? t("auto.script", { script: a.script }) : "");
 const PLATFORM: Record<string, string> = { discord: "Discord", slack: "Slack", telegram: "Telegram", whatsapp: "WhatsApp", signal: "Signal" };
 
 /** Where a job's result goes, as one or more `{icon, text}` parts (Hermes' `deliver` may combine targets). */

@@ -44,7 +44,7 @@ export type MemorySource =
   | { kind: "customer"; chat: string };
 
 /** A fact is `waiting` until the owner says it is true: something a customer said, which the team may not use. */
-export type MemoryStatus = "confirmed" | "waiting";
+type MemoryStatus = "confirmed" | "waiting";
 
 export interface MemoryFact {
   id: string;

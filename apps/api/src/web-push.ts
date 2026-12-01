@@ -23,14 +23,14 @@ import { base64url } from "./relay";
 
 /// The push services' hosts, as `@manut/remote-channel`'s `PUSH_HOSTS` (packages/remote-channel/src/push.ts).
 export const WEB_PUSH_HOSTS: readonly string[] = ["web.push.apple.com", "fcm.googleapis.com", "updates.push.services.mozilla.com"];
-export const MAX_WEB_PUSH_ADDRESS = 2_048;
+const MAX_WEB_PUSH_ADDRESS = 2_048;
 
 /// How long a message waits at the push service for a phone that is off: an hour, after which "Your Mac needs you" is
 /// no longer news worth waking a phone for.
-export const WEB_PUSH_TTL_SECONDS = 3_600;
+const WEB_PUSH_TTL_SECONDS = 3_600;
 /// The push services' coalescing key (RFC 8030 section 5.4): a newer push replaces one still waiting, so a phone that
 /// was off hears once.
-export const WEB_PUSH_TOPIC = "manut-mac";
+const WEB_PUSH_TOPIC = "manut-mac";
 /// A JWT lasts this long, and one is signed again once less than an hour of it is left. Apple asks for a new one no more
 /// often than once an hour.
 const JWT_SECONDS = 12 * 3_600;
@@ -99,7 +99,7 @@ const tokens = new Map<string, { jwt: string; exp: number }>();
 
 /// The `Authorization` value for a push to `audience` (a push service's origin), signed now or reused while more than an
 /// hour of it is left.
-export async function vapidAuthorization(config: WebPushConfig, audience: string, now = Math.floor(Date.now() / 1_000)): Promise<string> {
+async function vapidAuthorization(config: WebPushConfig, audience: string, now = Math.floor(Date.now() / 1_000)): Promise<string> {
   const cacheKey = `${audience}|${config.publicKey}|${config.subject}`;
   let token = tokens.get(cacheKey);
   if (!token || token.exp - now < JWT_REFRESH_SECONDS) {

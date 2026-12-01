@@ -57,7 +57,7 @@ export const sideState = current;
 export const setSideWidth = (w: number | null) => put({ ...current(), width: w === null ? SIDE_DEFAULT : clampSide(w) });
 export const setSideHidden = (hidden: boolean) => put({ ...current(), hidden });
 export const toggleSide = () => setSideHidden(!current().hidden);
-export const onSideChange = (fn: () => void) => listeners.subscribe(fn);
+const onSideChange = (fn: () => void) => listeners.subscribe(fn);
 export const useSide = (): SideState => useSyncExternalStore(onSideChange, current, current);
 /** For tests: read from storage again. */
 export function forgetSide(): void {

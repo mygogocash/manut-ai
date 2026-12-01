@@ -156,7 +156,7 @@ export function isBooksMonth(value: unknown): value is string {
 }
 
 /// The sheet a payload names, checked, or null.
-export function booksSheetOf(value: unknown): BooksSheet | null {
+function booksSheetOf(value: unknown): BooksSheet | null {
   if (!isRecord(value) || !keysAre(value, SHEET_KEYS) || typeof value.id !== "string" || !SPREADSHEET_ID.test(value.id) ||
       !plain(value.title, 200) || !plain(value.tab, 100)) {
     return null;

@@ -50,7 +50,7 @@ export function canImport(host: Pick<SessionHost, "importScan"> = getHost()): bo
 }
 
 /** The Code page's folders now: those its sessions run in and those added to it (what `listFolder` counts as listed). */
-export function listedFolders(): string[] {
+function listedFolders(): string[] {
   const now = getSessions().getState();
   return [...folderGroups(now.list.filter((r) => isTerminalRec(now.agents, r))).map((g) => g.cwd), ...addedFolders(getFolderPrefs())];
 }

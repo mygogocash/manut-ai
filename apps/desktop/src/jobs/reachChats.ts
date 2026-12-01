@@ -379,5 +379,3 @@ export function createReach(deps: ReachDeps) {
     },
   };
 }
-
-export type Reach = ReturnType<typeof createReach>;

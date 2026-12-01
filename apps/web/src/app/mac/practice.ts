@@ -274,7 +274,7 @@ const practicePasskeys: Passkeys = {
 
 /// Notifications that are never the browser's: practice asks for no permission and subscribes nowhere, so the switch for
 /// "Tell me when my Mac needs me" can be tried and nothing is ever sent.
-export function practicePush(): PhonePush {
+function practicePush(): PhonePush {
   let on = false;
   return {
     supported: () => true,
@@ -290,7 +290,7 @@ export function practicePush(): PhonePush {
 }
 
 /// A push address of the right form that no push service holds.
-export const PRACTICE_PUSH_ADDRESS = "https://fcm.googleapis.com/fcm/send/practice";
+const PRACTICE_PUSH_ADDRESS = "https://fcm.googleapis.com/fcm/send/practice";
 /// A pretend push key: practice never subscribes with it.
 const PRACTICE_PUSH_KEY = "B".padEnd(87, "A");
 

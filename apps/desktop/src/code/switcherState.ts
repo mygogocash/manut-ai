@@ -27,7 +27,7 @@ export function openLaneSwitcher(chord: Chord | null = null, back = false): bool
   return true;
 }
 
-export function changeLaneSwitcher(event: CycleEvent): void {
+function changeLaneSwitcher(event: CycleEvent): void {
   if (!held) return;
   const next = moveLaneCycle(held.cycle, event);
   held = next.state ? { ...held, cycle: next.state } : null;

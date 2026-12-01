@@ -44,7 +44,7 @@ export interface AskDetail {
 }
 
 /** A note a helper passed on to the owner with a request they may not decide (docs/people.md). */
-export interface PassedOn {
+interface PassedOn {
   by: string;
   name: string;
   note: string;
@@ -83,7 +83,7 @@ function narrowDetail(detail: unknown): AskDetail | undefined {
 }
 
 /** The record with its request's detail cut down to the words this app shows. */
-export function shownRecord(record: WireRecord): WireRecord {
+function shownRecord(record: WireRecord): WireRecord {
   const { detail, ...request } = record.request;
   const kept = narrowDetail(detail);
   return { ...record, request: { ...request, ...(kept ? { detail: kept } : {}) } } as WireRecord;
@@ -205,7 +205,7 @@ export function readListing(answer: WebAnswer): Listing {
 }
 
 /** Where an action stands after a decision, as the decision route's `action` says it; null when it said nothing readable. */
-export type ActionState = "approved" | "rejected" | "dispatching" | "confirmed" | "failed" | "unknown" | "proposed" | "expired";
+type ActionState = "approved" | "rejected" | "dispatching" | "confirmed" | "failed" | "unknown" | "proposed" | "expired";
 const ACTION_STATES = new Set<string>(["approved", "rejected", "dispatching", "confirmed", "failed", "unknown", "proposed", "expired"]);
 
 function actionOf(v: unknown): ActionState | null {

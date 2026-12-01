@@ -18,7 +18,7 @@ const inTextField = (el: Element | null): boolean =>
   !!el && (el.matches?.("input, [contenteditable], [contenteditable] *") || (el.tagName === "TEXTAREA" && !el.classList.contains("xterm-helper-textarea")));
 
 /** Focus in the side menu, on a row that has marks, or on the toasts: where ⌘Z takes back a row's mark. */
-export const inRows = (el: Element | null): boolean => !!el?.closest?.("nav.sb, [data-row-key], .ss-toasts");
+const inRows = (el: Element | null): boolean => !!el?.closest?.("nav.sb, [data-row-key], .ss-toasts");
 
 const DONE: Record<UndoKind, Key> = { pin: "row.done.pin", snooze: "row.done.snooze", settle: "row.done.settle", archive: "row.done.archive" };
 

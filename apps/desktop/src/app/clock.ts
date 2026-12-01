@@ -21,6 +21,7 @@ function tick() {
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => void (subs.size && tick()));
 
 /** Hears each tick of the shared clock until the returned call; the one timer runs while anyone listens. */
+// @public clock.test.ts reaches this through a module object returned by withDoc.
 export function onClockTick(f: () => void): () => void {
   if (!subs.size) {
     now = Date.now();

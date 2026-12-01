@@ -9,7 +9,7 @@
 /// entitlement (`canCreateCompany`), so tenant membership never implies a
 /// right to mint new tenants.
 
-export const COMPANY_ROLES = ["owner", "admin", "operator", "approver", "auditor", "viewer"] as const;
+const COMPANY_ROLES = ["owner", "admin", "operator", "approver", "auditor", "viewer"] as const;
 export type CompanyRole = (typeof COMPANY_ROLES)[number];
 
 /// Grants understood by the company authority. Adding a grant is a
@@ -105,7 +105,7 @@ export function hasGrant(grants: readonly string[], required: Grant): boolean {
 /// shared items that member may see. `null` is the pre-sharing default and
 /// means everything, so members seated before sharing existed keep exactly
 /// the access they had. An array, even an empty one, means only those ids.
-export type SharedScope = string[] | null;
+type SharedScope = string[] | null;
 
 /// One membership row as `CompanyObject` stores it. `authVersion` is the
 /// member's authorization version: it bumps whenever their role, status,

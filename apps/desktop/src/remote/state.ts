@@ -36,7 +36,7 @@ import { accountGroups } from "../settings/accounts/useAccounts";
 import { ACCOUNT_CLI, accountFor } from "../sessions/sessionPure";
 import type { ProjectIdentity } from "./work";
 
-export const REMOTE_KEY = "manut.remote";
+const REMOTE_KEY = "manut.remote";
 /** The version of the consent sheet's words. Raise it whenever their promise changes. */
 export const CONSENT_VERSION = 1;
 
@@ -75,7 +75,7 @@ export function consentCovers(choice: RemoteChoice, version = CONSENT_VERSION): 
 }
 
 /** The Tailscale road's own choice (item 78f-2b): on or off, and the version of its consent sheet the person accepted. */
-export const TAILSCALE_KEY = "manut.remote.tailscale";
+const TAILSCALE_KEY = "manut.remote.tailscale";
 /** Raise it whenever the Tailscale sheet's promise changes. */
 export const TAILSCALE_CONSENT_VERSION = 1;
 

@@ -79,7 +79,7 @@ export const tooBig = (text: string): boolean => sourceBytes(text) > DRAWING_MAX
 // ---- the allow-list (point 5) ------------------------------------------------------------------------------------------
 
 /** HTML elements kept, by their lower-case name. Everything else goes with all it holds. */
-export const KEEP_HTML: ReadonlySet<string> = new Set(
+const KEEP_HTML: ReadonlySet<string> = new Set(
   (
     "div span p br hr h1 h2 h3 h4 h5 h6 ul ol li dl dt dd strong b em i u s small big tt sub sup mark code pre kbd samp " +
     "var blockquote q cite abbr time figure figcaption section article aside header footer main nav address table caption " +
@@ -89,7 +89,7 @@ export const KEEP_HTML: ReadonlySet<string> = new Set(
 );
 
 /** SVG elements kept, by their own (mixed-case) name. `foreignObject` (HTML inside SVG), `feImage` and `script` are not. */
-export const KEEP_SVG: ReadonlySet<string> = new Set(
+const KEEP_SVG: ReadonlySet<string> = new Set(
   (
     "svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath title desc linearGradient " +
     "radialGradient stop clipPath mask pattern marker image filter feBlend feColorMatrix feComponentTransfer feComposite " +
@@ -100,10 +100,10 @@ export const KEEP_SVG: ReadonlySet<string> = new Set(
 );
 
 /** SVG animation elements: kept only while they change how something looks (ANIMATABLE), and not under reduced motion. */
-export const SMIL: ReadonlySet<string> = new Set(["animate", "animateTransform", "animateMotion", "set", "mpath"]);
+const SMIL: ReadonlySet<string> = new Set(["animate", "animateTransform", "animateMotion", "set", "mpath"]);
 
 /** What SVG animation may change: how a shape looks or where it is, never an address or a link's target. */
-export const ANIMATABLE: ReadonlySet<string> = new Set(
+const ANIMATABLE: ReadonlySet<string> = new Set(
   (
     "fill stroke opacity fill-opacity stroke-opacity stroke-width stroke-dasharray stroke-dashoffset transform d points x y " +
     "cx cy r rx ry x1 y1 x2 y2 width height offset stop-color stop-opacity visibility display font-size letter-spacing dx " +

@@ -37,7 +37,7 @@ const PLAIN_AMOUNT = 0.22;
 const ACTIVE_SATURATION = 0.85;
 /** The least contrast the theme's text keeps on the active match of a theme whose yellow is a grey (no colour to
  *  build a fill from: the fill is then a mix toward that grey). */
-export const ACTIVE_TEXT_CONTRAST = 3.05;
+const ACTIVE_TEXT_CONTRAST = 3.05;
 /** The least contrast the active match's own text colour keeps on its fill. 7:1, not 4.5:1: the thin strokes of
  *  Korean (and other CJK) text are mostly antialiased pixels at 1x, and their darkest pixel measured about 0.6
  *  under the colour's own ratio (3.9 where the colour had 4.5). */

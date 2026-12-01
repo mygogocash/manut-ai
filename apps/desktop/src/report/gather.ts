@@ -34,7 +34,7 @@ export async function systemFacts(w: Win = window as unknown as Win): Promise<Sy
 
 /** The Settings switches that change what the app does, each with its own name (the report is plain English whatever the
  *  app's language, because a coding agent or a maintainer reads it). */
-export function switches(): { label: string; on: boolean }[] {
+function switches(): { label: string; on: boolean }[] {
   const source = sourceSettings();
   const artifacts = artifactSettings();
   return [

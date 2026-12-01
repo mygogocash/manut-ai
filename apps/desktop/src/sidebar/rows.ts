@@ -226,7 +226,7 @@ export interface RowUndo {
 }
 
 /** The kind of undo an action is, or null for one that is not undone (unpin, bring back, open, restore). */
-export function undoKind(action: RowAction): UndoKind | null {
+function undoKind(action: RowAction): UndoKind | null {
   if (action.do === "snoozeTurn") return "snooze";
   return action.do === "pin" || action.do === "snooze" || action.do === "settle" || action.do === "archive" ? action.do : null;
 }

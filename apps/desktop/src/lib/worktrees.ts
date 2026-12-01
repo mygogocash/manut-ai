@@ -17,6 +17,7 @@
 // a place on this Mac, not a habit of one repository. Sparse folders (item 164) are only a project's own choice; an empty
 // list means a whole checkout, and a changed list applies only to its next lane. Kept on this computer beside the rest (`manut.worktrees.projects`, by the
 // project's folder as `pathKey` spells it), and read by the lane code with the project it acts for.
+import { readStorage as read, writeStorage as write } from "./storage";
 import { useSyncExternalStore } from "react";
 import { LANE_FOLDER, validPrefix } from "../code/laneBranch";
 import { pathKey } from "../sessions/folders";
@@ -56,20 +57,6 @@ const RAN_KEY = "manut.worktrees.cleaned";
  *  window is looked at again, never on a timer, so a person who leaves the app open makes no call in the background. */
 export const CLEAN_EVERY_MS = 60 * 60 * 1000;
 
-function read(key: string): string | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function write(key: string, v: string): void {
-  try {
-    localStorage.setItem(key, v);
-  } catch {
-    /* no storage */
-  }
-}
 
 /** The saved settings; a value that is not usable (a prefix that fails the check, a folder that is not absolute) is the default. */
 export function parseWorktrees(text: string | null): WorktreeSettings {

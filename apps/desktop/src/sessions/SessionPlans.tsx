@@ -30,13 +30,13 @@ import "../runs/runs.css";
 
 /** The Plans graph's run id of a session: `<agent>:<its agent session id>`, for the agents whose records manut
  *  reads (rule 16). */
-export function sessionRunId(rec: Pick<SessionRec, "agent" | "agentSession">): string | null {
+function sessionRunId(rec: Pick<SessionRec, "agent" | "agentSession">): string | null {
   if (!rec.agentSession || !(CLI_AGENTS as string[]).includes(rec.agent)) return null;
   return `${rec.agent}:${rec.agentSession}`;
 }
 
 /** The subagents a session's chat has seen, newest fan-out last. */
-export function chatSubagents(chat: Chat | undefined): SubagentRow[] {
+function chatSubagents(chat: Chat | undefined): SubagentRow[] {
   if (!chat) return [];
   return chat.items.flatMap((i) => (i.kind === "activity" ? (i.turn.fanouts ?? []).flatMap((f) => f.subs) : []));
 }
@@ -114,7 +114,7 @@ function SessionGraph({ run, nowS }: { run: AgentRun; nowS: number }) {
   );
 }
 
-export function SessionPlans({ rec, chat, onClose }: { rec: SessionRec; chat: Chat | undefined; onClose: () => void }) {
+function SessionPlans({ rec, chat, onClose }: { rec: SessionRec; chat: Chat | undefined; onClose: () => void }) {
   const subs = chatSubagents(chat);
   const waiting = waitingSubs(chat?.items);
   const working = subs.filter((x) => !subagentEnded(x)).length;

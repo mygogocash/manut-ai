@@ -44,7 +44,7 @@ export function matchWords(e: { title: string; preview?: string; who: string }, 
 export type HistoryLane = "chat" | "team" | "code";
 
 /** The kinds in the order the chips show them. */
-export const LANES: readonly HistoryLane[] = ["chat", "team", "code"];
+const LANES: readonly HistoryLane[] = ["chat", "team", "code"];
 
 /** The two members the kinds are told apart by: the lead that conversations go through (the runtime's default, Buddy) and the
  *  engineer (Kit), each null while the team has none. */

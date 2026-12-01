@@ -12,7 +12,7 @@ import { changes } from "./changes";
 export const TITLE_MODEL_KEY = "manut.titleModel";
 
 /** The agents that may write titles (the shell refuses any other). */
-export const TITLE_AGENTS: readonly string[] = ["claude"];
+const TITLE_AGENTS: readonly string[] = ["claude"];
 
 /** Claude Code's own model aliases, which `--model` takes as they are, and the efforts a title needs at most. "" is its own default. */
 export const TITLE_MODELS = ["", "haiku", "sonnet", "opus"] as const;

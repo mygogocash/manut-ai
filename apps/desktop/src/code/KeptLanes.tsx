@@ -18,7 +18,7 @@ import type { KeptLane, LaneRemoveAsk } from "./laneBranch";
 import { openNewSessionMenu } from "../sessions/newMenu";
 
 /** How often the kept folders are read again while the page stays open: what is in a folder changes only by hand. */
-export const KEPT_POLL_MS = 60_000;
+const KEPT_POLL_MS = 60_000;
 
 /** The Remove panel of one kept folder: the numbers the person sees (read again when the shell said they changed), whether
  *  the branch goes too, a press on its way, and what went wrong. */

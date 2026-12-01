@@ -134,7 +134,7 @@ const REFUSED: Record<string, () => string> = {
   bad_date: () => t("people.err.date"),
 };
 
-export const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("people.err.failed")))());
+const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("people.err.failed")))());
 
 type Handlers = { [K in keyof PeopleOps]: (p: PeopleOps[K]["params"]) => Promise<PeopleOps[K]["result"]> };
 

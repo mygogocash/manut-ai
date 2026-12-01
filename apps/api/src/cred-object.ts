@@ -19,7 +19,6 @@ type CredEnv = {
 /// `gsheets` is the shop owner's own Google account, connected with the `drive.file` scope only, for the Google Sheet
 /// Ton appends each month's books to (google-vault.ts, docs/connectors.md 4b). Its sealed secret is the refresh token
 /// Google gave the sign-in, its one granted resource the spreadsheet the app made, and it is made only by that sign-in.
-export type ConnectionProviders = "gmail" | "gcal" | "linear" | "line" | "gsheets";
 
 type ConnectionRec = GoogleFields & {
   id: string;

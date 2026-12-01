@@ -38,7 +38,7 @@ export function isDeleting(shop: Shop): boolean {
 }
 
 /// A deletion the API confirmed. `result` is null when the shop was already gone.
-export type FinishedDeletion = { name: string; result: DeletedShop | null };
+type FinishedDeletion = { name: string; result: DeletedShop | null };
 
 export type ShopDeletion = {
   /// Shops the API has confirmed deleted. The console hides them at once rather than wait for the list to

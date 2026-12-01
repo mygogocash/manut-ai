@@ -3,8 +3,8 @@
 import type { LaneRow } from "./Lanes";
 import { laneMarkOf } from "./laneMark";
 
-export const LANE_BUCKETS = ["needs", "unseen", "working", "recent"] as const;
-export type LaneBucket = (typeof LANE_BUCKETS)[number];
+const LANE_BUCKETS = ["needs", "unseen", "working", "recent"] as const;
+type LaneBucket = (typeof LANE_BUCKETS)[number];
 export interface LaneBucketGroup { bucket: LaneBucket; rows: LaneRow[] }
 
 export function bucketLanes(rows: readonly LaneRow[]): LaneBucketGroup[] {

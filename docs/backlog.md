@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 6, ready to build 2, waiting on another item 14, waiting on the owner 13, later 6, parked 4.
+In flight 6, ready to build 0, waiting on another item 12, waiting on the owner 13, later 6, parked 4.
 
 ## In flight (6)
 
@@ -14,28 +14,24 @@ Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 108k | `feat/web-terminal` | The browser page's terminal from a machine: `@xterm/xterm` in apps/web at the desktop's version (the owner's yes, 30 Nov), with 108f's rules: Terminal permission, a ... | Sonnet |
-| 153b | `feat/daemon-protocol` | The protocol and the pure parts, no process: frames of `[u32 total][u32 json][JSON][tail]` (1 MiB), the message set, the mutual HMAC proof over `sha2` (RFC 4231's ... | Sonnet |
+| 108g | `feat/preview-pictures` | The preview from a machine as pictures, in a window with no app commands, with Take control | Opus |
+| 108j | `feat/local-road` | The local network road, desktop to machine only, off, private addresses, never announced (the owner said yes, 30 Nov) | Opus |
+| 153c | `feat/daemon-modes` | Screens and modes: lift and port Paradev's `TerminalModes` and `ControlSequenceScanner` to Rust with their tests (credited in `CREDITS.md`), a snapshot compatible with ... | Sonnet |
+| 153d | `feat/daemon-door` | The process and its door, no sessions: `--terminal-daemon` in `main.rs`, the folder, lock and socket checks, the umask bind, the path rule and fallback, the peer's user ... | Opus |
 | 163f | `feat/second-window` | Build the fixed secondary with the shared item 156 factory; extend exact capability labels and navigation guards. Add minimal loading/disconnected/failed views. Done ... | Opus |
 | 177 | `test/command-fuzzer` | Kit's dial, the command reader, checked by a differential fuzzer: random and grammar-built commands read by `src/code/command/` and by a real shell tokenizer, every ... | Opus |
-| 178 | `test/property-tests` | Property tests for the fixes of the security reads and the `fix/` branches: each failing-first example test turned into a property, with fast-check if the owner allows ... | Sonnet |
-| 179 | `refactor/dead-code` | Dead code and duplicates: give knip the app's real entry points (scripts, the Playwright bridge, Vite's entry), then remove what it and the duplication scan find, about ... | Sonnet |
 
-## Ready to build (2)
+## Ready to build (0)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 108g | The preview from a machine as pictures, in a window with no app commands, with Take control | Opus |
-| 108j | The local network road, desktop to machine only, off, private addresses, never announced (the owner said yes, 30 Nov) | Opus |
 
-## Waiting on another item (14)
+## Waiting on another item (12)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 153c | Screens and modes: lift and port Paradev's `TerminalModes` and `ControlSequenceScanner` to Rust with their tests (credited in `CREDITS.md`), a snapshot compatible with ... | 153b | Sonnet |
-| 153d | The process and its door, no sessions: `--terminal-daemon` in `main.rs`, the folder, lock and socket checks, the umask bind, the path rule and fallback, the peer's user ... | 153b | Opus |
 | 153e | Terminals in the daemon: the `kqueue` loop, a backend of `Sessions` for it, `open`, `input`, `resize`, `close`, `attach`, `detach`, `ack`, `foreground` (what `fg.rs` and ... | 153c, 153d | Opus |
 | 153f | The page: `reset()` adopts kept terminals (`chat_close_all` stays until 153h), the resume snapshot's daemon ids, the session the page does not know, the quit card (Ask ... | 153e | Sonnet |
 | 153g | The hand-over across an update: `prepare_handover` and `takeover`, the successor started by the new app, the manifest, `SCM_RIGHTS` in batches of 64, adoption by pid and ... | 153e | Opus |

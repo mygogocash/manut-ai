@@ -5,7 +5,7 @@ import type { BridgeError, BridgeEvent, EventName, EventOf, Op, OpParams, OpResu
 import { NO_CAPABILITIES, type RuntimeAdapter, type RuntimeCapabilities, type RuntimeStatus } from "../adapter";
 import { MockHost, OpError, sharedHost, type MockEvent } from "./host";
 
-export { MockHost, OpError, sharedHost } from "./host";
+export { MockHost } from "./host";
 
 const DISCONNECTED: BridgeError = { code: "disconnected", message: "the runtime is not connected" };
 
