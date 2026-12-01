@@ -189,12 +189,24 @@ before a hello:
 - `ts` is within 120 seconds of the door's clock, either way.
 - The proof, made again from the stored hash and the door's own host id, is the same, compared in constant time.
 - The nonce was not taken for that device while its hello could still be in time. The door keeps the nonce of each hello
-  it took until that hello's `ts` is more than 120 seconds old, at most 256 at once. A full cache refuses a hello rather
-  than forget a nonce early, and only a hello with a good proof reaches it, so only a holder of the device's key can fill it.
+  it took until that hello's `ts` is more than 120 seconds old, at most 256 for each device, in a record the machine
+  keeps for as long as the app runs and hands to every local door it opens, so turning the road off and on forgets none.
+  A device's full share refuses that device's hellos rather than forget a nonce early, and only a hello with a good proof
+  reaches it, so only a holder of that device's key can fill its share, and no device's hellos hold back another's.
 
 A desktop whose clock is more than two minutes from the machine's is turned away on this road and takes the tailnet or
 the relay, as for any road that turns it away. The relay and the tailnet's door take only the relay's hello, inside TLS,
 and close a socket that says this one with 4401.
+
+What taking a nonce once gives, and what it does not. A hello is worth nothing played again once the door took it, on
+another socket or after the road was turned off and on. Who delivers it first is not decided: the door says nothing
+before a hello, so it has no challenge of its own for a hello to answer, and a hello is good on whichever socket brings it
+first. Someone on the network who holds back the desktop's hello and says it themselves gets a stream as that device. So
+does someone who plays a hello captured less than two minutes before the app itself was quit and opened again, since the
+record is kept in memory only, and anyone who holds the token's hash, which keys the proof (the relay stores it; the
+threat model's note on RT-4). In each case the channel's handshake still needs K, so they read and send nothing; what
+they cost is the desktop's local road for a while (a device's newer socket replaces its older one) and a moment in which
+the machine shows that device connected.
 
 After `ready` the desktop sends what a phone sends: stream payloads as binary messages and the keepalive `ping`. Its
 shell refuses any other text from its page, so no page can put a hello of its own, or a token, on this road.
