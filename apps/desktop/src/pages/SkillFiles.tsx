@@ -10,7 +10,7 @@ import { isInstructions, isScript } from "../runtime/skillBundle";
 import type { FileReview } from "../runtime/fileReview";
 import "./skillFiles.css";
 
-export interface ShownSkill {
+interface ShownSkill {
   name: string;
   files: readonly { path: string; text: string; exec?: boolean }[];
 }

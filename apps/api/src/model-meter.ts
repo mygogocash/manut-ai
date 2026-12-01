@@ -66,7 +66,7 @@ export type CapOverride = { capSatang: number; setAt: string; setBy: string | nu
 /// when a month reaches it.
 const CROSSING_ACTIONS: Readonly<Record<CapPercent, AuditAction>> = { 80: "model.cap_near", 100: "model.cap_reached" };
 
-export type MeterOutcome = "ok" | "failed" | "unreadable" | "abandoned";
+type MeterOutcome = "ok" | "failed" | "unreadable" | "abandoned";
 
 /// One model call. `at` is when its budget was reserved, which decides the
 /// month it counts in. Token counts are the provider's own, and zero for a call
@@ -83,7 +83,7 @@ export type MeterRecord = {
   outcome: MeterOutcome;
 };
 
-export type MonthTotals = {
+type MonthTotals = {
   month: string;
   spentMillisatang: number;
   ok: number;
@@ -107,7 +107,7 @@ export type MonthTotals = {
 
 /// A call in flight: its worst case counts against its month until it settles.
 /// Times are epoch milliseconds.
-export type Hold = {
+type Hold = {
   callId: string;
   month: string;
   model: string;

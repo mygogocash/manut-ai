@@ -8,7 +8,7 @@ import type { SessionRec } from "../../sessions/agents";
 import type { Scope } from "./carry";
 
 /** Whether `key` is a coding chat's (a SESSIONS chat, `agent:<id>`). */
-export const isCodingKey = (key: string): boolean => key.startsWith("agent:");
+const isCodingKey = (key: string): boolean => key.startsWith("agent:");
 
 /** The scope of the chat whose key is `key`. `shop`: the shop every page shows (none: the runtime lists no shops). `rec`: the
  *  coding chat's session, when `key` is one; a draft runs as the account picked for new sessions now (`groups`), a started one as

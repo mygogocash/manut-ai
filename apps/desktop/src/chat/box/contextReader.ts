@@ -14,7 +14,7 @@ import type { AccountGroup } from "../../lib/protocol";
 import { t } from "../../i18n";
 import { chatScope } from "./scope";
 import { withThrough } from "./carry";
-import type { ContextReader, ReadMsg, ThreadRef } from "./threadContext";
+import type { ContextReader, ReadMsg } from "./threadContext";
 
 export interface ReaderParts {
   store: { getState(): AppState; actions: Pick<Actions, "readThread"> };
@@ -66,6 +66,3 @@ export function appReader(p: ReaderParts): ContextReader {
     scope: (key) => withThrough(key, chatScope(key, state().shops.current, p.sessions.byKey(key), groups())),
   };
 }
-
-/** Whether `ref` is a chat a reader can bring at all (its row is listed, or its session has a chat). */
-export const bringable = (r: ContextReader, ref: ThreadRef): boolean => r.chatKey(ref) !== null;

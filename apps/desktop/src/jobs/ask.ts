@@ -15,7 +15,7 @@ export const MAX_ASK = 3;
 export const MIN_ASK = 2;
 
 /** A model an agent listed for itself. */
-export interface ChoiceModel {
+interface ChoiceModel {
   id: string;
   label: string;
 }

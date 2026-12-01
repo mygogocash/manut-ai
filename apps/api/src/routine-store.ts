@@ -36,6 +36,7 @@ import type { WorkerMember } from "./workers";
 
 const MAX_BODY_BYTES = 64 * 1024;
 /// The most routines a shop keeps. Far above what a small shop schedules, and it keeps the one record small.
+// @public The web routine contract tests read this declaration by name from the raw source.
 export const MAX_ROUTINES = 50;
 /// Runs kept per routine. The list shows the newest; the audit log keeps every run's outcome for longer.
 const RUNS_KEPT = 30;
@@ -83,7 +84,7 @@ export type Question = {
 
 export type RoutineState = { team: Team; routines: StoredRoutine[]; questions: Question[] };
 
-export type RunStatus = "running" | "done" | "failed" | "skipped" | "missed";
+type RunStatus = "running" | "done" | "failed" | "skipped" | "missed";
 
 export type RoutineRun = {
   routineId: string;
@@ -133,6 +134,8 @@ const keys = {
     `routine-run:${enc(tenant)}:${routineId}:${Math.floor(instantMs / 1000).toString(36).padStart(9, "0")}`,
 };
 
+/// A shop's routines before anything is kept. Exported for item 178's property test, which builds the authority history
+/// from it; item 179 had found no reader of the export before that test existed.
 export function emptyState(): RoutineState {
   return { team: { paused: false, since: null, members: null }, routines: [], questions: [] };
 }

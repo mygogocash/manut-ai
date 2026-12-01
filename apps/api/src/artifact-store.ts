@@ -41,11 +41,11 @@ export const MAX_ARTIFACT_BYTES = 128 * 1024;
 /// The most links one shop holds at a time. With the size above, at most 6.25 MiB of one shop's storage.
 export const MAX_ARTIFACTS = 50;
 /// The longest title, in characters as JavaScript counts them.
-export const MAX_TITLE = 120;
+const MAX_TITLE = 120;
 /// A page (`html`, `markdown`) or a bundle of skills (`skills`, item 84): one or more skill folders, each a name and its text
 /// files, for a coding agent. A bundle's stored text is its manifest as JSON (`skillsText`), and the size cap above counts
 /// that whole manifest, so a bundle is never larger than a page.
-export const ARTIFACT_KINDS = ["html", "markdown", "skills"] as const;
+const ARTIFACT_KINDS = ["html", "markdown", "skills"] as const;
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
 /// The kinds a publish carries as `text`.
 export const PAGE_KINDS = ["html", "markdown"] as const;
@@ -56,11 +56,11 @@ export const MAX_SKILLS = 20;
 /// The most files in one bundle, all its skills together.
 export const MAX_SKILL_FILES = 200;
 /// The longest relative path of a file inside its skill, in characters.
-export const MAX_SKILL_PATH = 200;
+const MAX_SKILL_PATH = 200;
 /// The file that makes a folder a skill for Claude Code and Codex; every skill in a bundle has one at its top.
-export const SKILL_FILE = "SKILL.md";
+const SKILL_FILE = "SKILL.md";
 
-export type SkillFile = { path: string; text: string };
+type SkillFile = { path: string; text: string };
 export type SkillEntry = { name: string; files: SkillFile[] };
 /// Why a bundle cannot be published, with the skill and the file it is about when there is one.
 export type SkillsRefusal = { reason: string; skill?: string; path?: string };
@@ -111,7 +111,7 @@ export function isPageKind(value: unknown): value is (typeof PAGE_KINDS)[number]
 
 /// A skill's name, which is the folder it is installed as: one plain name of 1 to 64 letters, digits, `-`, `_` or `.`, not
 /// starting with a dot and never `..`, so it can only ever name one folder inside an agent's skills folder.
-export function isSkillName(value: unknown): value is string {
+function isSkillName(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value) && !value.includes("..");
 }
 

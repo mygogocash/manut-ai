@@ -14,8 +14,8 @@
 import type { Block } from "./read";
 import type { Match } from "./text";
 
-export const PLAIN = "chat-find";
-export const CURRENT = "chat-find-current";
+const PLAIN = "chat-find";
+const CURRENT = "chat-find-current";
 
 interface Registry {
   set(name: string, h: unknown): void;
@@ -24,7 +24,7 @@ interface Registry {
 type HighlightCtor = new (...r: Range[]) => { priority: number };
 
 /** The browser's highlight registry when it has one. */
-export function highlights(): { reg: Registry; Highlight: HighlightCtor } | null {
+function highlights(): { reg: Registry; Highlight: HighlightCtor } | null {
   const g = globalThis as { CSS?: { highlights?: Registry }; Highlight?: HighlightCtor };
   return g.CSS?.highlights && typeof g.Highlight === "function" ? { reg: g.CSS.highlights, Highlight: g.Highlight } : null;
 }

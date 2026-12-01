@@ -4,24 +4,24 @@ import type { ActiveOnDay14, GateMeasure, GateShop, GateStatus, PilotGate, Subsc
 /// docs/pilot-api.md, "The pilot gate"), so the console shows in practice what it shows against the real backend.
 /// The two apps share no code, so a change to a rule there is made here as well.
 
-export const TRIAL_DAYS = 14;
+const TRIAL_DAYS = 14;
 /// ฿499, in satang.
-export const SUBSCRIPTION_PRICE_SATANG = 49_900;
+const SUBSCRIPTION_PRICE_SATANG = 49_900;
 /// Active on day N: at least one owner decision on a reply in the 7 Bangkok calendar days up to and including day N.
-export const ACTIVE_WINDOW_DAYS = 7;
-export const PAID_THRESHOLD_PERCENT = 25;
-export const ACTIVE_THRESHOLD_PERCENT = 50;
+const ACTIVE_WINDOW_DAYS = 7;
+const PAID_THRESHOLD_PERCENT = 25;
+const ACTIVE_THRESHOLD_PERCENT = 50;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /// Thailand keeps UTC+7 all year, so a fixed offset gives the shop's calendar day exactly.
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
 
-export function bangkokDay(ms: number): number {
+function bangkokDay(ms: number): number {
   return Math.floor((ms + BANGKOK_OFFSET_MS) / DAY_MS);
 }
 
 /// 1 on the Bangkok calendar day the trial started, 2 from the next midnight in Bangkok, and so on.
-export function trialDay(startMs: number, nowMs: number): number {
+function trialDay(startMs: number, nowMs: number): number {
   return Math.max(1, bangkokDay(nowMs) - bangkokDay(startMs) + 1);
 }
 
@@ -57,7 +57,7 @@ function activeOnDay14(startMs: number, day: number, decisionsMs: number[]): Act
   return day > TRIAL_DAYS ? "no" : "not_yet";
 }
 
-export function gateShop(input: GateShopInput, nowMs: number): GateShop {
+function gateShop(input: GateShopInput, nowMs: number): GateShop {
   const decided = input.decisions
     .map((at) => ({ at, ms: Date.parse(at) }))
     .filter((decision) => Number.isFinite(decision.ms));

@@ -29,7 +29,7 @@ export const LANE_OPENS: readonly LaneOpen[] = [
 ];
 
 /** What each row's press does: the same as its key in app/shortcuts.ts (the terminal panel restores a maximised side panel first). */
-export function openLaneThing(action: KeyAction): void {
+function openLaneThing(action: KeyAction): void {
   const store = getStore();
   if (action === "terminal") {
     if (!getTermPanel().open && store.getState().ui.panelMax) store.actions.setPanelMax(false);

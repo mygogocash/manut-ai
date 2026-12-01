@@ -61,7 +61,7 @@ export function devicesLine(n: number): string {
 }
 
 /** The account an invite or a helper is bound to, as the owner typed it: an email as it is, a LINE ID named as one. */
-export const identityText = (id: PersonIdentity): string => (id.kind === "email" ? id.address : t("people.identity.line", { id: id.id }));
+const identityText = (id: PersonIdentity): string => (id.kind === "email" ? id.address : t("people.identity.line", { id: id.id }));
 
 /** What the owner's row says beneath "Fon (you)": on how many devices they are signed in, when the API says. */
 export const ownerLine = (people: Pick<ShopPeople, "owner">): string => (people.owner.devices === null ? "" : devicesLine(people.owner.devices));
@@ -189,7 +189,7 @@ export const coverReady = (helper: string, day: string, nowMs: number): boolean 
 
 /** The one form or question open in the list: the Invite a helper form with its fields, or the question about removing a helper.
  *  Nothing is changed until the owner answers it. */
-export type PeopleAsk = { kind: "invite"; name: string; contact: string } | { kind: "remove"; helper: string } | null;
+type PeopleAsk = { kind: "invite"; name: string; contact: string } | { kind: "remove"; helper: string } | null;
 
 export interface PeopleUi {
   ask: PeopleAsk;

@@ -16,7 +16,7 @@ import type { RemovalApproval } from "./removalIntent";
 export const ARTIFACT_KINDS = ["html", "markdown", "skills"] as const;
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
 /** The two kinds of page a file can be shared as. */
-export const PAGE_KINDS = ["html", "markdown"] as const;
+const PAGE_KINDS = ["html", "markdown"] as const;
 export type PageKind = (typeof PAGE_KINDS)[number];
 
 /** The most text one page holds, in UTF-8 bytes (`MAX_ARTIFACT_BYTES` in the API). */

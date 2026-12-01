@@ -12,7 +12,7 @@ import type { Who } from "./strings";
 export type Ask = { shop: WebShop; approval: ShopApproval };
 
 /// Why a shop's requests are not shown: it could not be read now, or the person's place in it ended.
-export type ShopProblem = { shop: WebShop; why: "unavailable" } | { shop: WebShop; why: "left"; left: Left };
+type ShopProblem = { shop: WebShop; why: "unavailable" } | { shop: WebShop; why: "left"; left: Left };
 
 export type NeedsRead =
   | {
@@ -33,7 +33,7 @@ export type NeedsRead =
   | { ok: false; why: "signed_out" };
 
 /// How many answered requests "Answered lately" shows.
-export const RECENT_SHOWN = 6;
+const RECENT_SHOWN = 6;
 
 class Offline extends Error {}
 class SignedOut extends Error {}

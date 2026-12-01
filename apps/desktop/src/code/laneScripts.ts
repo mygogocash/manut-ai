@@ -18,7 +18,7 @@ export interface ScriptHost {
 const NONE: LaneScripts = { source: null, unreadable: false, setup: null, teardown: null, run: null };
 const word = (e: unknown) => maskSecrets(e instanceof Error ? e.message : String(e));
 
-export class TauriScriptHost implements ScriptHost {
+class TauriScriptHost implements ScriptHost {
   protected core(): Promise<Pick<typeof import("@tauri-apps/api/core"), "invoke" | "Channel">> { return import("@tauri-apps/api/core"); }
   async read(worktree: string) { const { invoke } = await this.core(); return invoke<LaneScripts>("lane_scripts_read", { worktree }); }
   async allow(worktree: string, kind: ScriptKind, hash: string) { const { invoke } = await this.core(); await invoke("lane_scripts_allow", { worktree, kind, hash }); }

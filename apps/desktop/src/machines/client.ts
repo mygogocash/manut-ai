@@ -9,7 +9,7 @@
 // keychain item at launch (`resumeMachines`) and builds the client only when it holds one, or when the person opens
 // Settings › Machines to pair the first.
 import { useSyncExternalStore } from "react";
-import { type MacBackend, Machines, type PhoneConnect, browserConnect, liveBackend, preferenceStore, systemTimers, type Timers } from "@manut/machine-client";
+import { type MacBackend, Machines, type PhoneConnect, browserConnect, liveBackend, preferenceStore, type Timers } from "@manut/machine-client";
 import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
 import { readRuntimeSetting } from "../runtime/setting";
@@ -20,7 +20,7 @@ import { LocalHints, openDesktopSession } from "./localRoad";
 import { shellLocalSocket, type LocalSocketShell } from "./localSocket";
 
 /** The name each machine lists this desktop by in its own Settings, as a phone's browser is "iPhone, Safari". */
-export const DEVICE_NAME = "Mac, Manut AI";
+const DEVICE_NAME = "Mac, Manut AI";
 
 export interface ClientEnv {
   /** The API's origin: the relay lives beside it and its host is the passkey's relying party. */

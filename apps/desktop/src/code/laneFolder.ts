@@ -14,7 +14,7 @@ import { diffOf } from "./moved";
 import { sha256Hex } from "../runtime/http/sha256";
 
 /** The lines of one file's diff drawn at most; the rest is counted (`more`). The shell already stops a file at 256 KiB. */
-export const FOLDER_LINES = 400;
+const FOLDER_LINES = 400;
 
 /** What the shell read of the folder, as the page draws it: the files, the file that changed last first, and how many more
  *  there were than the shell lists. */
@@ -67,14 +67,14 @@ export function readLaneFolder(raw: unknown): LaneFolder | null {
 }
 
 /** The files of one section of the review and how many more there were than the shell had room to read. */
-export interface ReviewPart {
+interface ReviewPart {
   files: DiffFile[];
   moreFiles: number;
 }
 
 /** One of the lane's own commits (its short id and its subject, which the shell has masked) with its files against its first
  *  parent. `unread`: git could not list them, or the answer's time ran out before this commit, so it has none. */
-export interface ReviewCommit extends ReviewPart {
+interface ReviewCommit extends ReviewPart {
   id: string;
   subject: string;
   unread: boolean;

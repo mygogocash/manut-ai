@@ -52,7 +52,7 @@ export function tauriComputer(): ComputerShell {
 }
 
 /** The browser stand-in's state and record (e2e). */
-export interface ComputerMock {
+interface ComputerMock {
   status: ComputerStatus;
   opened: Pane[];
 }

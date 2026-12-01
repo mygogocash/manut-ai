@@ -183,13 +183,13 @@ export function useCodeSignIn(s: JoinStrings, options: CodeSignInOptions) {
 
 export type CodeSignIn = ReturnType<typeof useCodeSignIn>;
 
-export function isOff(err: unknown): boolean {
+function isOff(err: unknown): boolean {
   return err instanceof ApiError && err.code === "email_not_configured";
 }
 
 /// What a refusal of asking for a code says. Only the API's own codes have words of their own; anything else is the
 /// API not answering as it should, said plainly.
-export function sendFailure(s: JoinStrings, err: unknown): string {
+function sendFailure(s: JoinStrings, err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 0) return s.offline;
     if (err.code === "too_many_codes") return s.tooManyCodes(waitWords(err.retryAfter ?? 60, s));
@@ -200,7 +200,7 @@ export function sendFailure(s: JoinStrings, err: unknown): string {
 }
 
 /// What a refusal of a code says, whether it is the code's fault, and whether the code has ended.
-export function codeFailure(s: JoinStrings, err: unknown): CodeError {
+function codeFailure(s: JoinStrings, err: unknown): CodeError {
   if (err instanceof ApiError) {
     if (err.status === 0) return { text: s.offline, invalid: false, ended: false };
     if (err.code === "wrong_code") {

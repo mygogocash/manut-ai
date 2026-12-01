@@ -2,6 +2,7 @@
 import { DecisionChallenges, fromBase64Url, verifyPasskeyRegistration, toBase64Url, type Grant } from "@manut/remote-channel";
 import { expect, it, vi } from "vitest";
 import { Server } from "../../desktop/src/remote/serve";
+import { MachineTerminals } from "../../desktop/src/remote/terminals";
 import { FakeChats } from "../../desktop/src/remote/testkit/chats";
 import { CLEAR_MS, LIST_MS, type MacBackend, type MacLink, MacRemote, type Message } from "@manut/machine-client";
 import { indexedDbVault } from "../src/app/mac/vault";
@@ -31,8 +32,10 @@ async function setup(initial: Grant = WORK, first: (m: Message) => Message = (m)
   const revoke = vi.fn(async (id: string) => { if (id === DEVICE) paired = false; });
   const manage = { report: vi.fn(async () => "Masked report"), update: vi.fn(async () => null) };
   const devices = { connections: () => [], setLevel: vi.fn(async () => {}), pairCode: vi.fn(async () => ({ phase: "showing", link: "test-code" })), pairAllow: vi.fn(async () => true) };
-  const server = new Server({ chats, actions: chats.actions, phones: { has: () => paired, grant: () => grant, passkey: () => registration.passkey, seen: async () => {} }, work, revoke, manage, devices,
-    now: () => clock.now, rp: RP, challenges: new DecisionChallenges(), push: () => {} });
+  const shell = { start: vi.fn(async () => ({ id: 1 })), write: vi.fn(async () => {}), resize: vi.fn(async () => {}), close: vi.fn(async () => {}), ack: vi.fn() };
+  const terminals = new MachineTerminals(shell, async (project) => project === null ? null : project === "p" ? "/practice/shop" : undefined, clock, () => clock.now);
+  const server = new Server({ chats, actions: chats.actions, phones: { has: () => paired, grant: () => grant, passkey: () => registration.passkey, seen: async () => {} }, work, revoke, manage, devices, terminals,
+    now: () => clock.now, rp: RP, challenges: new DecisionChallenges(), push: () => {}, pushSession: (_device, session, message) => links[Number(session) - 1]?.onEvent?.(message) });
   let mutate: (m: Message) => Message = first;
   const backend: MacBackend = { vault, passkeys, timers: clock, now: () => clock.now, relay: async () => "on", pair: async () => ({ ok: false, why: "bad_link" }),
     connect: async () => {
@@ -42,8 +45,33 @@ async function setup(initial: Grant = WORK, first: (m: Message) => Message = (m)
     } };
   const remote = new MacRemote(backend);
   await remote.start(); await settle();
-  return { remote, work, revoke, manage, devices, server, passkeys, clock, sent, writes, vault, links, backend, grant: (g: Grant) => { grant = g; }, mutate: (m: typeof mutate) => { mutate = m; } };
+  return { remote, work, revoke, manage, devices, server, terminals, shell, passkeys, clock, sent, writes, vault, links, backend, grant: (g: Grant) => { grant = g; }, mutate: (m: typeof mutate) => { mutate = m; } };
 }
+it("the browser opens a shell through the real machine server with a fresh verified passkey each time, then obeys its close", async () => {
+  const s = await setup({ ...WORK, terminal: true });
+  await s.remote.refreshProjects();
+  const first = await s.remote.openTerminal("p");
+  expect(first).not.toBeNull(); expect(s.shell.start).toHaveBeenCalledOnce();
+  expect(s.shell.start.mock.calls[0]).toEqual(["/practice/shop", 80, 24, expect.any(Function), expect.any(Function)]);
+  await s.terminals.close(first!.id, "machine");
+  expect(first!.closed).toBe(true); expect(first!.buffer.bytes()).toHaveLength(0);
+  const second = await s.remote.openTerminal(null);
+  expect(second).not.toBeNull(); expect(second!.id).not.toBe(first!.id);
+  expect(s.passkeys.signed.map((p) => p.purpose)).toEqual(["term_open", "term_open"]);
+  expect(s.writes).toEqual([]);
+  await second!.close(); s.remote.dispose();
+});
+it("the real machine server starts no shell without Terminal or an answered passkey", async () => {
+  const denied = await setup();
+  const reply = await denied.links[0]!.request({ t: "term_open", project: null, cols: 80, rows: 24 });
+  expect(reply).toMatchObject({ t: "refused", reason: "level" }); expect(denied.shell.start).not.toHaveBeenCalled(); denied.remote.dispose();
+  const s = await setup({ ...WORK, terminal: true });
+  s.passkeys.refuse.push(new PasskeyCancelled());
+  const pending = s.remote.openTerminal(null); await settle();
+  expect(s.remote.view).toMatchObject({ operation: { note: "confirm" } });
+  expect(s.shell.start).not.toHaveBeenCalled();
+  s.remote.setOnline(false); expect(await pending).toBeNull(); s.remote.dispose();
+});
 it("binds the browser's first Work request to its exact fields, verifies its passkey on the real server, and renews grace only for Work", async () => {
   const s = await setup();
   expect((await s.remote.startThread(START))?.t).toBe("done");

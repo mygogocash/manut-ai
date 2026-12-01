@@ -51,7 +51,7 @@ export const BUDDY_MESSAGE_MAX = 5_000;
 export const BUDDY_GRAMMAR: ReachGrammar = { keys: { read: ["chat"], send: ["chat", "message"], open: ["brief"] }, max: BUDDY_MESSAGE_MAX };
 
 /** What one block asks. `chat` is the name the agent wrote, exactly: the list decides whether it names a chat at all. */
-export type ReachRequest =
+type ReachRequest =
   | { readonly kind: "read"; readonly chat: string }
   | { readonly kind: "send"; readonly chat: string; readonly message: string }
   | { readonly kind: "open"; readonly lane: HelperBrief };

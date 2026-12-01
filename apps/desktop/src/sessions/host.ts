@@ -389,10 +389,9 @@ export interface SessionHost extends HistoryHost {
 
 export { TauriHost } from "./host.tauri";
 export { MockHost } from "./host.mock";
-export type { MockCall, MockFlow, LaneStart, MockLane, MockGlobals, MockProvider } from "./host.mock";
+export type { MockCall, LaneStart, MockGlobals } from "./host.mock";
 
 let host: (SessionHost & BuddyHost) | null = null;
 export function getHost(): SessionHost & BuddyHost {
   return (host ??= inTauri() ? new TauriHost() : new MockHost());
 }
-

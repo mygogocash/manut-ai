@@ -38,7 +38,7 @@ export interface ProviderView {
 }
 
 /** A variable on the form: a saved one keeps its value in the shell until the person types a new one (`value` null). */
-export interface VarRow {
+interface VarRow {
   name: string;
   value: string | null;
   /** It was saved before (its value is in the shell, never here). */
@@ -93,7 +93,7 @@ export const shownName = (v: Pick<ProviderView, "name" | "label">): string => v.
 
 // ---- the checks the shell makes, run first on the page -----------------------------------------------------
 
-export type Why =
+type Why =
   | "unknown"
   | "name"
   | "path_shape"
@@ -134,9 +134,9 @@ interface Rules {
   vars: string[];
 }
 const TABLE = RULES as { rules: Rules[]; appVars: string[]; homeVars: Record<string, string>; versionAgents: string[]; signinAgents: string[] };
-export const MAX_ARGS = 16;
-export const ARG_MAX = 512;
-export const MAX_VARS = 32;
+const MAX_ARGS = 16;
+const ARG_MAX = 512;
+const MAX_VARS = 32;
 
 /** Agent `id`'s option rules, or undefined: its options were not read here, so it takes no extra arguments. */
 export const rulesOf = (id: string): Rules | undefined => TABLE.rules.find((r) => r.id === id);

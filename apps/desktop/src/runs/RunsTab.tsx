@@ -26,11 +26,11 @@ import { Icon } from "../ui/icons";
 const act = () => getStore().actions;
 
 /** How many runs a list shows before "Show all (N)": the newest, running ones first (the list comes sorted). */
-export const LIST_CAP = 12;
+const LIST_CAP = 12;
 
 /** The runs a list shows: the first `LIST_CAP` (running first, then newest), plus the open run when it is further
  *  down, so the selected row is always on screen. */
-export function shownRuns<T extends { id: string }>(sorted: T[], all: boolean, selected: string | undefined): T[] {
+function shownRuns<T extends { id: string }>(sorted: T[], all: boolean, selected: string | undefined): T[] {
   if (all || sorted.length <= LIST_CAP) return sorted;
   const head = sorted.slice(0, LIST_CAP);
   const sel = selected === undefined ? undefined : sorted.find((r) => r.id === selected);
@@ -40,7 +40,7 @@ export function shownRuns<T extends { id: string }>(sorted: T[], all: boolean, s
 /** The run a `ui.runId` names (a full id, or a dag run's short name from a chat line) among the bot's own runs and
  *  the CLI agents' runs; with none named, the bot's first own run. A CLI agent's run is never picked unasked: a bot
  *  with no runs of its own opens on its empty state, not on someone's CLI session as if it were its plan. */
-export function pickRun<T extends { id: string }>(own: T[], cli: T[], runId: string | null): T | null {
+function pickRun<T extends { id: string }>(own: T[], cli: T[], runId: string | null): T | null {
   const all = [...own, ...cli];
   return all.find((r) => r.id === runId) ?? all.find((r) => runId !== null && runName(r.id) === runId) ?? own[0] ?? null;
 }

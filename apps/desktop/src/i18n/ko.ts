@@ -125,6 +125,7 @@ import { run } from "./ko/run";
 import { rw } from "./ko/rw";
 import { sched } from "./ko/sched";
 import { scripts } from "./ko/scripts";
+import { second } from "./ko/second";
 import { sessions } from "./ko/sessions";
 import { set } from "./ko/set";
 import { setfind } from "./ko/setfind";
@@ -299,6 +300,7 @@ export const ko: Record<Key, string> = {
   ...rw,
   ...sched,
   ...scripts,
+  ...second,
   ...sessions,
   ...set,
   ...setfind,

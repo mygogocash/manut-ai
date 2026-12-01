@@ -14,7 +14,7 @@ import { type PhonePush } from "@manut/machine-client";
 import { fromBase64Url } from "@manut/remote-channel";
 import { WORKER } from "../register";
 
-export type { PhonePush, SubscribeResult } from "@manut/machine-client";
+export type { PhonePush } from "@manut/machine-client";
 
 /// Whether two keys are the same bytes.
 function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {

@@ -53,7 +53,7 @@ export function groupRows(rows: readonly MeRow[], by: "section" | "repo"): { key
   return groups.sort((a, b) => attention(a.rows[0]) - attention(b.rows[0]) || a.key.localeCompare(b.key));
 }
 
-export type ChipTone = "ok" | "fail" | "pending" | "warn" | "quiet";
+type ChipTone = "ok" | "fail" | "pending" | "warn" | "quiet";
 export interface Chip {
   /** what it says (an i18n key's word, see MeView) */
   kind: "draft" | "ciPassed" | "ciFailed" | "ciPending" | "approved" | "changes" | "conflict" | "waiting";
@@ -110,7 +110,7 @@ export function accountState(a: ChosenAccount, detected: GhAccounts | null): "ok
 
 // ---- the lists, per account ----------------------------------------------------------------------
 
-export interface SectionList {
+interface SectionList {
   items: MeItem[];
   more: boolean;
   /** the last page read */
@@ -150,8 +150,8 @@ function put(id: string, patch: Partial<AccountLists>) {
   emit();
 }
 
-export const getMeData = () => data;
-export function subscribeMe(fn: () => void) {
+const getMeData = () => data;
+function subscribeMe(fn: () => void) {
   return listeners.subscribe(fn);
 }
 export const useMeData = () => useSyncExternalStore(subscribeMe, getMeData, getMeData);
@@ -224,7 +224,7 @@ export function forgetAccount(id: string) {
 }
 
 /** How often the lists are read again while manut runs. */
-export const POLL_MS = 5 * 60_000;
+const POLL_MS = 5 * 60_000;
 /** A window focus reads again only lists older than this (the shell keeps each answer a minute anyway). */
 const FOCUS_GAP_MS = 60_000;
 
@@ -262,11 +262,4 @@ export function startMePolling(): () => void {
     polling = null;
   };
   return polling;
-}
-
-/** Tests: start from nothing. */
-export function resetMe() {
-  polling?.();
-  data = { lists: {}, detected: null };
-  emit();
 }

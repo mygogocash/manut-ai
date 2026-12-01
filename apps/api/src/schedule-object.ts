@@ -32,7 +32,7 @@ export type ScheduleJSON = {
   routineId?: string;
 };
 
-export type OccurrenceJSON = {
+type OccurrenceJSON = {
   occurrenceId: string;
   scheduleId: string;
   tenant?: string;
@@ -45,7 +45,7 @@ export type OccurrenceJSON = {
 /// The clock of a monthly or window routine, which `ScheduleJSON` cannot express: the routine as routine-rules has it,
 /// timed by its `nextRun`, with the same rules as a schedule's (one run per intended instant, missed past the grace).
 /// Stored as `rclock:${routineId}`, its runs as `rocc:${occurrenceId}`.
-export type RoutineClock = { routine: Routine; tenant: string; createdAt: string };
+type RoutineClock = { routine: Routine; tenant: string; createdAt: string };
 
 /// A month and a day: how far back the routine timer looks for its latest instant, so a monthly routine still finds
 /// its own after a long silence (the alarm only ever runs the latest; older ones are not caught up).
@@ -763,7 +763,7 @@ export function latestDueInstant(
 }
 /// The next few occurrence instants, for the enablement preview. Purely
 /// derived; the alarm owns actual firing.
-export function nextOccurrences(schedule: ScheduleJSON, count: number): number[] {
+function nextOccurrences(schedule: ScheduleJSON, count: number): number[] {
   const instants: number[] = [];
   let from = Date.now();
   for (let i = 0; i < count; i++) {

@@ -731,5 +731,3 @@ export function createTerminals(d: TerminalsDeps) {
     dropOnTerminal,
   };
 }
-
-export type Terminals = ReturnType<typeof createTerminals>;

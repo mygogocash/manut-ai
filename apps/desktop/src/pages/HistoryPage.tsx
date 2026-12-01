@@ -248,7 +248,7 @@ function markWord(r: HistoryRowView, nowMs: number): { text: string; tip?: strin
 /** A chat's menu on its History row: the same Pin, Snooze, Done for now and Archive (or Bring back) as everywhere, and for a
  *  conversation with Buddy a last entry, Remove, which asks first. It keeps state, so it is its own element and `HistoryView` stays a
  *  function of its props. */
-export function HistoryMore({ row, keys = [] }: { row: HistoryRowView; keys?: readonly string[] }) {
+function HistoryMore({ row, keys = [] }: { row: HistoryRowView; keys?: readonly string[] }) {
   const marks = useRowMarks();
   // the rows selected with it (item 94), when it is one of two or more: the menu acts on all of them
   const many = keys.length > 1;
@@ -262,7 +262,7 @@ export function HistoryMore({ row, keys = [] }: { row: HistoryRowView; keys?: re
 }
 
 /** The Archive: the chats put away, under the days, opened by its heading. Each has its menu, whose one choice brings it back. */
-export function HistoryArchive({ rows }: { rows: HistoryRowView[] }) {
+function HistoryArchive({ rows }: { rows: HistoryRowView[] }) {
   const [open, setOpen] = useState(false);
   if (rows.length === 0) return null;
   return (

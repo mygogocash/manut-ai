@@ -7,7 +7,7 @@
 import { botRefusal, mockCheck, type CustomWhy } from "../../sessions/custom";
 
 /** One draft as the bot wrote it: the fields the confirm card takes, nothing else. */
-export interface AgentDraft {
+interface AgentDraft {
   name: string;
   program: string;
   args: string[];

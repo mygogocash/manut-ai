@@ -16,7 +16,7 @@ import { HTTP_CAPABILITIES, HttpRuntime, sharedHttpHost } from "./http";
 import { MOCK_CAPABILITIES, MockRuntime } from "./mock";
 import { readRuntimeSetting, type RuntimeSetting } from "./setting";
 
-export type { RuntimeAdapter, RuntimeCapabilities, RuntimeFeature, RuntimeKind, RuntimeStatus } from "./adapter";
+export type { RuntimeAdapter, RuntimeCapabilities, RuntimeFeature, RuntimeKind } from "./adapter";
 
 let started: RuntimeSetting | null = null;
 

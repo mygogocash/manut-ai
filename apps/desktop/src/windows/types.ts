@@ -27,7 +27,7 @@ export const LIMITS = Object.freeze({
 });
 
 export type LaneTarget = { readonly kind: "lane"; readonly laneId: string };
-export type TerminalTarget =
+type TerminalTarget =
   | { readonly kind: "session-terminal"; readonly sessionId: string }
   | { readonly kind: "panel-pane"; readonly tabId: number; readonly paneId: number };
 export type Target = LaneTarget | TerminalTarget;
@@ -44,7 +44,7 @@ export interface SnapshotIdentity extends Generation {
   readonly sequence: number;
 }
 
-export interface AskReference {
+interface AskReference {
   readonly itemId: string;
   readonly requestId: string;
   readonly renderReceipt: string;
@@ -63,8 +63,8 @@ export type ViewItem =
       readonly state: "open" | "pending" | "settled";
     });
 
-export type Pane = "diff" | "preview" | "tests" | "files";
-export type SnapshotView =
+type Pane = "diff" | "preview" | "tests" | "files";
+type SnapshotView =
   | { readonly kind: "lane"; readonly title: string; readonly draft: string; readonly offset: number; readonly hasMore: boolean; readonly items: readonly ViewItem[] }
   | { readonly kind: "pane"; readonly pane: Pane; readonly resourceId: string; readonly offset: number; readonly hasMore: boolean; readonly text: string }
   | { readonly kind: "file"; readonly bufferId: string; readonly bufferVersion: number; readonly offset: number; readonly totalBytes: number; readonly text: string }

@@ -10,7 +10,7 @@ import type { ComponentType } from "react";
 import type { Bot } from "./lib/protocol";
 import type { ActivityItem, ApprovalItem, Chat, ClarifyItem, RoutineItem } from "./state/store";
 
-export type SlotName =
+type SlotName =
   | "activity"
   | "cards"
   | "detailsPanel"
@@ -39,17 +39,17 @@ export interface RoutineLineSlotProps {
   item: RoutineItem;
 }
 /** Right column (300px when `ui.panelOpen`). Always mounted while a bot is selected; the column animates. */
-export interface DetailsPanelSlotProps {
+interface DetailsPanelSlotProps {
   bot: Bot;
   open: boolean;
   onClose: () => void;
 }
 /** Header, right after the bot name ("3 other places" chip). Click should call `togglePanel()`. */
-export interface HeaderPlacesSlotProps {
+interface HeaderPlacesSlotProps {
   bot: Bot;
 }
 /** The model | reasoning pill and its popover. Render a single root element. */
-export interface ModelPickerSlotProps {
+interface ModelPickerSlotProps {
   bot: Bot;
   /** The bot's main chat (model/provider/reasoning come from `chat.open` and `chat.set_model`). */
   chat: Chat | undefined;
@@ -57,12 +57,12 @@ export interface ModelPickerSlotProps {
   inBox?: boolean;
 }
 /** Main column when `ui.view === "settings"`, below the "Settings" header. */
-export interface SettingsSlotProps {
+interface SettingsSlotProps {
   page: string;
   onClose: () => void;
 }
 /** Popover from the sidebar `+`. Rendered only while open, inside a `position: relative` wrapper. */
-export interface AddBotSlotProps {
+interface AddBotSlotProps {
   onClose: () => void;
   /** Connect over SSH was picked: the popover closes and the sidebar opens the confirm card (it outlives the popover). */
   onSsh?: () => void;
@@ -98,7 +98,7 @@ interface SlotModule {
 }
 
 /** Builds the registry from `{ path: module }`. Unknown names and missing defaults are skipped with a warning. */
-export function collectSlots(modules: Record<string, SlotModule>): Slots {
+function collectSlots(modules: Record<string, SlotModule>): Slots {
   const out: Record<string, unknown> = {};
   for (const path of Object.keys(modules).sort()) {
     const m = modules[path];

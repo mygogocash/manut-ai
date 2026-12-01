@@ -50,8 +50,8 @@ export const EXTRA = {
   headset: "M27.66 15.11C32.81 12.7 39.69 13.56 43.12 18.89M30.92 26.28L34.36 26.28L34.36 30.92L30.92 30.92ZM32.64 30.92C31.95 33.67 27.66 35.05 23.19 34.19",
 } as const;
 
-export type Hair = keyof typeof HAIR;
-export type Extra = keyof typeof EXTRA;
+type Hair = keyof typeof HAIR;
+type Extra = keyof typeof EXTRA;
 
 /** How one member's face is drawn: the tile's colour (its ground), the hair and the extra. */
 export interface FaceLook {

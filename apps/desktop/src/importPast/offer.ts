@@ -13,7 +13,7 @@ import { useSyncExternalStore } from "react";
 import { addedFolders, addFolder, pathKey, type FolderPrefs } from "../sessions/folders";
 
 /** What the shell found (import_past.rs `Found`): the folders still on this Mac, newest first, and what it skipped. */
-export interface ImportProject {
+interface ImportProject {
   cwd: string;
   claude: number;
   codex: number;
@@ -150,7 +150,7 @@ export function skipParts(s: ImportSkipped): { part: SkipPart; n: number }[] {
 
 // ---- what this computer keeps -----------------------------------------------------------------------------------------
 
-export const IMPORT_KEY = "manut.importPast";
+const IMPORT_KEY = "manut.importPast";
 /** Folders the record keeps at most. */
 const FOLDERS_MAX = 200;
 

@@ -198,11 +198,12 @@ main, and in a dev build it is started by a script element of the page (`windows
 that event until main's start-up has run; a built page and a page with a shell always ask first. A hash or query string is never read. A shell stand-in in a test must therefore answer `windows_bootstrap`; the ten
 Playwright stubs of the shell do, with main's registration.
 
-A secondary's graph is `secondary.ts`, `viewClient.ts`, `bridge.ts`, `protocol.ts` and `types.ts`, and `secondary.test.ts` fails
-on any other module in it. The view client listens for hints before its first read, reads on each hint, on focus, on coming
+A secondary's graph was five modules in 163d (`secondary.ts`, `viewClient.ts`, `bridge.ts`, `protocol.ts` and `types.ts`); 163f adds the
+screens (`secondaryModel.ts`, `secondaryPage.tsx`, `SecondaryView.tsx`), React, the four dictionaries and five stylesheets, and
+`secondary.test.ts` lists exactly those and fails on any other module in it. The view client listens for hints before its first read, reads on each hint, on focus, on coming
 back online and every second, takes only full shell snapshots, and sends only 163b intents. Main binds one lane with
-`windows/owner.ts` (`bindOwnerLane`, which 163f will call with the registration of the window it makes; nothing calls it yet
-and no window is made). `laneOwner.ts` publishes that lane through `windows_publish`, at most every 100 ms for a changing lane,
+`windows/owner.ts` (`bindOwnerLane`, which 163g will call with the registration that 163f's `windows_open_secondary` returns for the
+window it makes; nothing calls either yet). `laneOwner.ts` publishes that lane through `windows_publish`, at most every 100 ms for a changing lane,
 and takes the secondary's request from `windows_drain` before it publishes newer words, so a request is judged against what
 the person saw. It carries out `draft`, `send` and `interrupt` through the existing paths with the lane's id (the draft
 store by chat key, `sessions.send`, the lane's chat route) and refuses every other action with no effect until its own item.
@@ -253,6 +254,43 @@ Differences from this design, and what is left: the window offers Deny and Allow
 in this project stay on the card in main, which saves a rule); a question (`clarification-response`) is still refused with no effect
 and its answer does not go through the book, since the protocol's `choiceId` plus `text` cannot carry an interview; the receipt is a
 token and a counted version, not a signature. Reloading main with a receipt out, and a changed epoch, are 163m's.
+
+### The fixed window, implemented in 163f
+
+`design_mode.rs` builds every window of the app through one function, `app_window`: a `WindowConfig`, item 156's credential-free picker in
+all frames, and an `on_new_window` that answers `Deny`, so a page's `window.open` or a link with a target makes nothing. Main is built once,
+in `setup`, from the config as it is (`create: false`). The secondary is `secondary_config`, a clone of main's with only a label, a title,
+bounds and a startup visibility of its own (`secondary`, "Manut AI", 1100 by 760 and centred, visible as asked: a machine that started hidden
+edits main's `visible` in the config, and the clone must not inherit that), through the same function. The entry, minimum size and the rest are
+main's. `secondary_window` fails while a window by that label exists.
+
+A window is made by `windows_open_secondary`, an async command (Tauri says a synchronous one deadlocks on Windows) that takes a target and
+nothing else, so an address, a label, bounds or a script of a page's choosing never makes a window. `app_invoke` already lets only main
+call every command and gives a registered secondary `BRIDGE_COMMANDS`, which does not list it; `open_secondary` checks the owner again. It
+registers the target in 163c's registry first, so the new page's own `windows_bootstrap` finds its role and target, then makes the window
+with no lock held (a window's first events run on the main thread and may reach the registry), and revokes the registration when the
+window cannot be made. A secondary that is destroyed, by the red button or a crashed page, loses its registration in
+`windows::window_event`, so the next open is not refused for a window that is gone; work it had started keeps its slot until main settles it
+(`revoke_secondary`). No page calls the command. The More menu, the palette and the display state machine that moves a lane there
+(`main -> opening -> secondary`) are 163g's, as is the first call of `bindOwnerLane`, which wants the registration the command returns.
+
+`capabilities/default.json` names `main` and `secondary` with the nine permissions it had, and `tauri.conf.json`'s `csp`, `devCsp` and
+`dangerousDisableAssetCspModification` are as they were: the new window loads the same local assets through Tauri, so it is given the same
+policy. `lib.rs`'s `app_window_guard` holds both windows to `preview::app_window_may_load`, by label (`windows::is_app_window`) and not by
+registration, so a secondary the registry has revoked is held to it as well; the outpost's window keeps its own guard.
+
+A secondary draws one of four screens over its view client (`windows/secondaryModel.ts`, `SecondaryView.tsx`). Loading is the wait for main's
+first snapshot, which the shell answers with `snapshot_required` until main has published one; after ten seconds it becomes disconnected, and
+the client goes on reading. Disconnected is the shell or main not answering (`not_available`, a stale sequence, a gap, an action's own
+refusal). Failed is a window whose own assignment is no longer the current one (`stale_owner`, `stale_scope`, `stale_display`,
+`wrong_target`, `unsupported_version`) or whose snapshot cannot be read (`malformed`, `too_large`). Ready shows the lane's title as text and
+nothing else, since the lane view is 163g's. Each screen is drawn from the client's state alone, so they clear when it reads again. There is no
+button, and the window's own close button is the way out until 163g's Return to main. The page takes dark or light from the choice saved in
+the main window, reads it once, and writes nothing.
+
+To verify in a built app, since a mock runtime keeps neither a window's scripts nor its handlers and shows no page: the picker in the
+secondary's frames, the refusal of `window.open` in both windows on each system, the policy header the secondary is given in a release and a
+development build, and the secondary reaching the bridge and nothing else in real WebKit (163n).
 
 ### Terminal display transfer needs proof first
 

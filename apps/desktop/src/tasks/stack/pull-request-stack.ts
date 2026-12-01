@@ -20,9 +20,9 @@ export interface StackPullRequestRef {
 	number: number;
 }
 
-export type StackLayerState = "open" | "merged" | "closed";
-export type StackMergeability = "mergeable" | "conflicting" | "unknown";
-export type StackReviewDecision =
+type StackLayerState = "open" | "merged" | "closed";
+type StackMergeability = "mergeable" | "conflicting" | "unknown";
+type StackReviewDecision =
 	| "approved"
 	| "changes_requested"
 	| "review_required"
@@ -48,7 +48,7 @@ export interface PullRequestStackLayer {
 	isCurrent: boolean;
 }
 
-export interface StackRestack {
+interface StackRestack {
 	/** The merged pull request whose commits the branch still carries. */
 	number: number;
 	headRefName: string;
@@ -159,7 +159,7 @@ const NATIVE_STACK_SELECTION = `
  * `includeNativeStack` is off for hosts whose schema predates stacks: the
  * unknown fields would fail validation for the whole query.
  */
-export function buildStackRootQuery(includeNativeStack: boolean): string {
+function buildStackRootQuery(includeNativeStack: boolean): string {
 	return `
 query($owner: String!, $name: String!, $number: Int!) {
 	repository(owner: $owner, name: $name) {

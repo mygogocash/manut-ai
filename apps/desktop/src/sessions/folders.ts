@@ -5,7 +5,7 @@
 // `manut.term.folders`), never in Hermes; manut makes and deletes no folder on disk for it. The pure helpers below carry the rules; `useTermFolders` is the store.
 import { useSyncExternalStore } from "react";
 
-export const FOLDERS_KEY = "manut.term.folders";
+const FOLDERS_KEY = "manut.term.folders";
 
 export interface FolderPrefs {
   /** folders (cwd) whose sessions are hidden under their header */

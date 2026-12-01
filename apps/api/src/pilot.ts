@@ -130,7 +130,7 @@ export type ApprovalView = {
 ///   shop off the console's list, may still be left for that same request);
 /// - `declined`: the owner kept the data, and nothing was deleted;
 /// - `expired`: nobody answered in time, and nothing was deleted.
-export type DeletionState = "awaiting_owner" | "deleting" | "deleted" | "declined" | "expired";
+type DeletionState = "awaiting_owner" | "deleting" | "deleted" | "declined" | "expired";
 
 /// What the owner's deletion page shows. `goes` is counted afresh while the
 /// shop's data is there, and once it is gone, is what the shop held when the
@@ -145,7 +145,7 @@ export type DeletionView = {
 
 /// A shop's latest deletion request as the console's shop list shows it. The
 /// link is re-minted on each read at the same expiry, like a reply's.
-export type DeletionRequest = {
+type DeletionRequest = {
   state: DeletionState;
   confirmUrl: string;
   expiresAt: string;

@@ -30,7 +30,7 @@ import { markPaneClosed } from "../app/menuClose";
 import { pressToSplit } from "./splitDrag";
 import { equalizeIn, getSplit, groupOf, groupSessions, leaveIn, paneKeyIn, paneOf, ratioIn, sessionOf, setSplit, splitIn, splitPaneOf, useSplit, zoomIn, type SplitDirName } from "./splitState";
 
-export { getSplit, resetSplit, useSplit } from "./splitState";
+export { useSplit } from "./splitState";
 
 const textareaOf = (id: string) => document.querySelector<HTMLElement>(`[data-testid="terminal"][data-session="${id}"] .xterm-helper-textarea`);
 
@@ -53,7 +53,7 @@ export function splitWith(at: string, add: string, dir: SplitDirName = "right"):
 
 /** A new Shell in a new pane of `at`'s split, in `at`'s folder (the one its shell last reported, else where it started),
  *  running the same shell as `at` when that is a Shell row (else the default shell). */
-export function splitNewShell(at: string, dir: SplitDirName): void {
+function splitNewShell(at: string, dir: SplitDirName): void {
   const rec = getSessions().getState().list.find((r) => r.id === at);
   if (!rec) return;
   const id = getSessions().startTerminal(SHELL, termActs.get(at).cwd ?? rec.cwd, rec.agent === SHELL ? rec.shell : undefined);

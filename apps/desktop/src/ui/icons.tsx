@@ -157,9 +157,7 @@ export function Icon({ name, size = 16, className }: { name: IconName; size?: nu
 type Sized = { size?: number };
 export const PlusIcon = ({ size }: Sized) => <Icon name="plus" size={size} />;
 export const SearchIcon = ({ size }: Sized) => <Icon name="search" size={size} />;
-export const CalendarIcon = ({ size }: Sized) => <Icon name="calendar" size={size} />;
-export const GridIcon = ({ size }: Sized) => <Icon name="grid" size={size} />;
-export const GearIcon = ({ size }: Sized) => <Icon name="gear" size={size} />;
+
 export const ChevronDown = ({ size }: Sized) => <Icon name="chevron-down" size={size} />;
 export const ChevronRight = ({ size }: Sized) => <Icon name="chevron-right" size={size} />;
 /** A page's back arrow (top left of Settings, Automations and Plugins). */

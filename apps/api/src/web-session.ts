@@ -53,11 +53,11 @@ export const ACCESS_COOKIE = "__Host-manut-access";
 export const SHOP_COOKIE_PREFIX = "__Host-manut-shop-";
 /// The header every route here needs. A page on another origin cannot send it without a CORS preflight, which nothing in
 /// this API answers.
-export const WEB_HEADER = "x-manut-web";
+const WEB_HEADER = "x-manut-web";
 
 /// How long the sign-in cookie lasts: the 30 days a refresh token lasts (`REFRESH_TTL_SECONDS` in auth-object.ts). Each
 /// refresh sets it again, and the lifted auth ends the chain after 90 days whatever the cookie says.
-export const SIGN_IN_MAX_AGE = 30 * 24 * 3600;
+const SIGN_IN_MAX_AGE = 30 * 24 * 3600;
 /// The access cookie goes this long before its token ends, so a token about to end is never sent.
 const ACCESS_EARLY_SECONDS = 60;
 /// A shop cookie goes an hour before its session ends, and the next read of the person's shops opens a new one.

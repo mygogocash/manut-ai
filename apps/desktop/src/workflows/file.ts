@@ -23,15 +23,15 @@ import { createRoutine, type RoutineRefusal, type Trigger } from "@manut/routine
 import { sha256Hex } from "../runtime/http/sha256";
 
 /** The file's format version. A file may leave it out. */
-export const WORKFLOW_VERSION = 1;
+const WORKFLOW_VERSION = 1;
 /** At most this many steps: a workflow is a short list of messages, not a script. */
 export const STEPS_MAX = 20;
 /** A step's length cap, in characters. */
 export const STEP_MAX = 4000;
 /** The fields a workflow file may have. Any other is refused by name, so a misspelt `shedule` is not quietly ignored. */
-export const FIELDS = ["version", "name", "project", "agent", "steps", "schedule", "timeZone"] as const;
+const FIELDS = ["version", "name", "project", "agent", "steps", "schedule", "timeZone"] as const;
 
-export type ScheduleTrigger = Extract<Trigger, { kind: "daily" | "weekly" | "monthly" }>;
+type ScheduleTrigger = Extract<Trigger, { kind: "daily" | "weekly" | "monthly" }>;
 
 export interface Workflow {
   /** The file's name in the folder, which is the workflow's id. */

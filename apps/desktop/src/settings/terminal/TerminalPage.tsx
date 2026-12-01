@@ -53,7 +53,7 @@ const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(n
 const compact = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const round = (n: number) => Math.round(n * 100) / 100;
 
-export function useTermSettings(): TermSettings {
+function useTermSettings(): TermSettings {
   return useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
 }
 

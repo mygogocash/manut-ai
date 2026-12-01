@@ -25,7 +25,7 @@ export function designFrameName(src: string, parentOrigin: string): string {
 }
 
 /** Redact before shortening, including the part after the visible cap. This mirrors the guest's conservative policy. */
-export function designText(value: string, max: number): string {
+function designText(value: string, max: number): string {
   if (value.length > policy.scanMax || policy.secretPatterns.some((s) => value.toLowerCase().includes(s)) || /data:|\bbearer\s+\S+|[A-Za-z0-9_+\/-]{24,}/i.test(value)) return "[redacted]";
   const masked = maskSecrets(value);
   if (masked !== value) return "[redacted]";

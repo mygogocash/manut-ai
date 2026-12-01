@@ -808,7 +808,7 @@ export type DeletionDetail = { tenant: string; shopName: string; goes: DeletionG
 /// The two choices a confirmation offers. approval-core records the option
 /// chosen and, apart from its label, what it does, so the record says whether
 /// the deletion was approved without anyone reading a label.
-export const DELETION_OPTIONS: readonly ApprovalOption[] = [
+const DELETION_OPTIONS: readonly ApprovalOption[] = [
   { id: "delete", label: "Delete everything", effect: "approve" },
   { id: "keep", label: "Keep my data", effect: "decline" },
 ];
@@ -817,18 +817,18 @@ export const DELETION_OPTIONS: readonly ApprovalOption[] = [
 /// with a link of its own. So the one revision an owner can have seen is the
 /// first, and every decision names it; a revision added later would make every
 /// older link's decision refused as changed, never applied to something unseen.
-export const CONFIRMATION_REVISION = 1;
+const CONFIRMATION_REVISION = 1;
 
 /// Deleting a shop's data changes the shop's own records, which approval-core
 /// calls a `command`: an owner-only kind, so no helper may decide it, approving
 /// or declining.
 const CONFIRMATION_KIND = "command";
 
-export function pilotDeletionKey(tenant: string): string {
+function pilotDeletionKey(tenant: string): string {
   return `pilot-deletion:${enc(tenant)}`;
 }
 
-export function pilotDeletionConfirmationKey(tenant: string, id: string): string {
+function pilotDeletionConfirmationKey(tenant: string, id: string): string {
   return `pilot-deletion-confirmation:${enc(tenant)}:${enc(id)}`;
 }
 

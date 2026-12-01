@@ -146,7 +146,7 @@ export const savedPanelKeys = (): string[] => state.tabs.flatMap((t) => t.panes.
 
 export const getTermPanel = (): TermPanelState => state;
 
-export function subscribeTermPanel(fn: () => void): () => void {
+function subscribeTermPanel(fn: () => void): () => void {
   listeners.add(fn);
   return () => {
     listeners.delete(fn);

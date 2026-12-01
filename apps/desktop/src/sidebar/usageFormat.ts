@@ -47,10 +47,10 @@ export function clock(ts: number, now: number): string {
 }
 
 /** What a window past its reset time says (no number: the record is old). */
-export const stale = () => t("use.stale");
+const stale = () => t("use.stale");
 /** What a CLI that is here but has written no usage record says. Claude Code's reading is manut's own record, made
  *  on its next turn in manut (a chat, or a TERMINALS Claude Code's status line), so that is what it says. */
-export const noUsage = (id?: string) => (id === "claude" ? t("use.claudeNext") : t("use.none"));
+const noUsage = (id?: string) => (id === "claude" ? t("use.claudeNext") : t("use.none"));
 
 /** A window's name as a limit: "5 hours" -> "5-hour limit", "Weekly" -> "Weekly limit" (Settings › Accounts says the same). */
 export function limitName(label: string): string {

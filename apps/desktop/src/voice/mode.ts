@@ -15,7 +15,7 @@ export const TICK_MS = 250;
 /** A message sent whose turn never started this long after (the send failed, the agent is gone): listen again. */
 export const WAIT_START_MS = 20_000;
 
-export type Phase = "off" | "starting" | "listening" | "finishing" | "waiting" | "speaking" | "paused";
+type Phase = "off" | "starting" | "listening" | "finishing" | "waiting" | "speaking" | "paused";
 
 export interface ModeState {
   phase: Phase;
@@ -256,5 +256,3 @@ export function createVoiceMode(d: ModeDeps) {
     },
   };
 }
-
-export type VoiceMode = ReturnType<typeof createVoiceMode>;

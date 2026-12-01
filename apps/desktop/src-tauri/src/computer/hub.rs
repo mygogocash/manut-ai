@@ -84,6 +84,11 @@ pub struct Caller {
 /// What the hub asks the system about a caller, behind one interface so the tests use a stand-in: no test can start
 /// Claude Code.
 pub trait Peers: Send + Sync {
+    /// The socket's uid and audit identity, without depending on an executable path that an update may delete.
+    #[cfg(unix)]
+    fn socket_peer(&self, _socket: &std::os::unix::net::UnixStream) -> Option<(Caller, u32)> {
+        None
+    }
     /// The program file `caller` runs, read through its audit token; None once it has run another program or ended
     /// since it connected, or when it cannot be read.
     fn program(&self, caller: &Caller) -> Option<PathBuf>;
@@ -146,6 +151,22 @@ pub mod system {
     pub struct System;
 
     impl Peers for System {
+        fn socket_peer(&self, socket: &UnixStream) -> Option<(Caller, u32)> {
+            let caller = caller_of(socket)?;
+            let mut cred: libc::xucred = unsafe { std::mem::zeroed() };
+            let mut len = std::mem::size_of::<libc::xucred>() as libc::socklen_t;
+            let got = unsafe {
+                libc::getsockopt(socket.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERCRED,
+                    &mut cred as *mut _ as *mut c_void, &mut len)
+            };
+            if got != 0 || len as usize != std::mem::size_of::<libc::xucred>()
+                || cred.cr_version != libc::XUCRED_VERSION
+                || caller.token[5] != caller.pid as u32 || caller.token[1] != cred.cr_uid {
+                return None;
+            }
+            Some((caller, cred.cr_uid))
+        }
+
         fn program(&self, caller: &Caller) -> Option<PathBuf> {
             let mut token = AuditToken { val: caller.token };
             let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];

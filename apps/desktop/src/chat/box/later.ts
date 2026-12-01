@@ -47,7 +47,7 @@ export interface Waiting {
 }
 
 const CLIS: readonly string[] = ["claude", "codex", "pi", "omp", "grok", "gemini"];
-export const isCli = (x: string | undefined | null): x is AccountCli => !!x && CLIS.includes(x);
+const isCli = (x: string | undefined | null): x is AccountCli => !!x && CLIS.includes(x);
 
 /** The account of `cli` a chat would use (`account`, else the one new sessions start with), when it is limited with a
  *  reset still ahead: exactly what the Accounts page reads as "Limited until <time>". */

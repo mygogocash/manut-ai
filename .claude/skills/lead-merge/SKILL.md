@@ -27,6 +27,13 @@ model by the work, as the owner asked on 25 Nov 2026: think with the strongest m
 | A clear plan to carry out, a page, wiring what exists, tests, docs | Sonnet |
 | Mechanical edits with no judgement (a rename, marking docs, moving text) | Haiku, or a script |
 
+Where a helper runs: Codex with `scripts/codex-run.sh <worktree> <brief> <name> [codex home] [writable folder ...]`, one
+ChatGPT account a run (its sandbox cannot commit, run Playwright or reach the keychain, and OpenAI's filter stops work that
+looks like attack tooling, such as a fuzzer of the dial); a Claude helper with `scripts/claude-run.sh <worktree> <brief>
+<name> <claude config dir> [model]`, one signed-in Claude account a run, so helpers never spend the lead's own five-hour
+limit (since 30 Nov 2026, when one account's limit stopped three helpers at once). The lead's own Agent tool runs helpers on
+the lead's account: keep that for short work.
+
 When an item is large, the lead settles the design first and hands a lighter model the plan, rather than a strong model
 the whole thing. The Mac was the limit while every item's gate ran on it, one at a time; since item 126 CI checks each
 helper's push on GitHub, several at once (one full run is 18 jobs, and the organisation's free plan runs 20 at a
@@ -121,7 +128,9 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    what it waits on and by area, on the organization's project "Manut AI backlog"; `--dry-run` first if unsure). Commit, then push:
    `git push origin HEAD:pilot/week-1` from the lead's worktree. A run on `pilot/week-1` is never cancelled by the next
    push: one runs, the newest waits, and a run already waiting is replaced by a newer one, so quick merges are all
-   covered by the runs that finish (each measures from the last green commit).
+   covered by the runs that finish (each measures from the last green commit). Since 30 Nov 2026 a push to the pilot
+   branch is measured from the merged item's green head when that leaves fewer files (`.github/scripts/changed-areas.mjs`),
+   so a merge and its marked plan run only the docs' two short jobs instead of checking the item again.
 4. Start the next item.
 
 ## 4. Low-risk work merges itself (item 130)

@@ -5,7 +5,7 @@ import { listText, t, type Key } from "../i18n";
 import { monthDay, weekdayName } from "../app/time";
 
 /** "38s", "4m", "1h 4m": how long an away session has been working. */
-export function workingFor(startedAt: number, nowMs = Date.now()): string {
+function workingFor(startedAt: number, nowMs = Date.now()): string {
   const s = Math.max(0, Math.floor(nowMs / 1000 - startedAt));
   if (s < 60) return t("unit.s", { n: s });
   const m = Math.floor(s / 60);
@@ -19,7 +19,7 @@ export function awayTime(a: { running: boolean; started_at: number; last_active:
 }
 
 /** `next_run_at` may be seconds, an ISO string or null. */
-export function toSeconds(v: number | string | null | undefined): number | null {
+function toSeconds(v: number | string | null | undefined): number | null {
   if (typeof v === "number" && Number.isFinite(v)) return v > 1e12 ? v / 1000 : v;
   if (typeof v === "string" && v) {
     const ms = Date.parse(v);

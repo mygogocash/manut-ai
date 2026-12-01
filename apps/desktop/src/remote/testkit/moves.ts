@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import type { MoveShell } from "../moves";
 
 export const HOME = "/home/person";
-export const TIP_FEAT = "a".repeat(40), TIP_MAIN = "b".repeat(40);
+const TIP_FEAT = "a".repeat(40), TIP_MAIN = "b".repeat(40);
 
 export const sha = async (bytes: Uint8Array): Promise<string> => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>))].map((b) => b.toString(16).padStart(2, "0")).join("");
 export const filled = (n: number, v: number): Uint8Array => new Uint8Array(n).fill(v);

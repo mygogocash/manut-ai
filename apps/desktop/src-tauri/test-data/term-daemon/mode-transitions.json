@@ -1,0 +1,344 @@
+[
+  {
+    "sequence": "\u001b[?1;66;2004;1004h",
+    "enabled": [
+      1,
+      7,
+      25,
+      66,
+      1004,
+      2004
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b[?1002;1006h",
+    "enabled": [
+      1,
+      7,
+      25,
+      66,
+      1004,
+      2004
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[?25l",
+    "enabled": [
+      1,
+      7,
+      66,
+      1004,
+      2004
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[4h",
+    "enabled": [
+      1,
+      7,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 0,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[?6;45h",
+    "enabled": [
+      1,
+      6,
+      7,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 0,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[?7l",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 0,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[>3u",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 3,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[>7u",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 7,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[<u",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 3,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[=8;2u",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 11,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[=2;3u",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 9,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[?1049h",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 0,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[>5u",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 5,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[?1049l",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 9,
+    "mouseMode": 1002
+  },
+  {
+    "sequence": "\u001b[?1000h",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 9,
+    "mouseMode": 1000
+  },
+  {
+    "sequence": "\u001b[?1003l",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004,
+      2004
+    ],
+    "insert": true,
+    "flags": 9,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b[?2004l",
+    "enabled": [
+      1,
+      6,
+      45,
+      66,
+      1004
+    ],
+    "insert": true,
+    "flags": 9,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b[!p",
+    "enabled": [
+      7,
+      25
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b=",
+    "enabled": [
+      7,
+      25,
+      66
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b>",
+    "enabled": [
+      7,
+      25
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001bc",
+    "enabled": [
+      7,
+      25
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b]0;title ?2004h\u0007",
+    "enabled": [
+      7,
+      25
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b[?2004h",
+    "enabled": [
+      7,
+      25,
+      2004
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b[?2004\u0018h",
+    "enabled": [
+      7,
+      25,
+      2004
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b[?200é4h",
+    "enabled": [
+      7,
+      25,
+      2004
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b[?2004h",
+    "enabled": [
+      7,
+      25,
+      2004
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  },
+  {
+    "sequence": "\u001b[?200😀4l",
+    "enabled": [
+      7,
+      25,
+      2004
+    ],
+    "insert": false,
+    "flags": 0,
+    "mouseMode": 0
+  }
+]

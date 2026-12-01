@@ -15,13 +15,13 @@ import { clock } from "../../sidebar/usageFormat";
 import { allWaiting, cancelWait, limitOf, look, sendWaiting, useWaiting, waitFor, WATCH_MS, type Limit, type Waiting } from "./later";
 
 /** The account session `rec` runs on, when it is at its limit with a reset ahead (what Accounts reads as Limited until). */
-export function sessionLimit(groups: Parameters<typeof limitOf>[0], rec: Pick<SessionRec, "agent" | "account">, nowS: number): Limit | null {
+function sessionLimit(groups: Parameters<typeof limitOf>[0], rec: Pick<SessionRec, "agent" | "account">, nowS: number): Limit | null {
   return limitOf(groups, ACCOUNT_CLI[rec.agent], rec.account ?? "default", nowS);
 }
 
 /** Send a waiting message to the chat it was written in. Only a running coding chat takes one; anything else throws,
  *  and the message stays, asking the person. */
-export async function sendToChat(key: string, text: string): Promise<void> {
+async function sendToChat(key: string, text: string): Promise<void> {
   if (!key.startsWith("agent:")) throw new Error("not a coding chat");
   const id = key.slice(6);
   const rec = getSessions().getState().list.find((r) => r.id === id);
@@ -30,7 +30,7 @@ export async function sendToChat(key: string, text: string): Promise<void> {
 }
 
 /** Cancel the message waiting in `key`: its words go back to that chat's box, after what the box holds. */
-export function cancelInto(key: string): void {
+function cancelInto(key: string): void {
   const text = cancelWait(key);
   if (text === null) return;
   const next = joinDraft(getDraft(key), text);

@@ -26,14 +26,14 @@ export interface KeptMachine {
   readonly road?: Road;
 }
 
-export interface KeyDoc {
+interface KeyDoc {
   readonly v: 1;
   readonly machines: readonly KeptMachine[];
 }
 
 /** What the page asks to make a passkey: the relying party as the machine names it, the machine's 32-byte challenge as
  *  base64url, and the words the sheet shows. */
-export interface MakeRequest {
+interface MakeRequest {
   readonly rpId: string;
   readonly origin: string;
   readonly challenge: string;
@@ -41,7 +41,7 @@ export interface MakeRequest {
 }
 
 /** A passkey's creation as `navigator.credentials.create()` returns it, each part as base64url. */
-export interface MadePasskey {
+interface MadePasskey {
   readonly credentialId: string;
   readonly clientDataJSON: string;
   readonly authenticatorData: string;
@@ -55,12 +55,12 @@ export interface SignRequest {
 }
 
 /** A passkey's answer as `navigator.credentials.get()` returns it, each part as base64url. */
-export interface SignedPasskey extends MadePasskey {
+interface SignedPasskey extends MadePasskey {
   readonly signature: string;
 }
 
 /** A machine as the page hands it to be kept, once the machine said it is paired. */
-export interface MachineIn {
+interface MachineIn {
   readonly host: string;
   readonly device: string;
   readonly token: string;
@@ -98,7 +98,7 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 }
 
 /** The document the shell gave, when it is one this build reads; the shell has already checked every field. */
-export function readKeyDoc(text: string | null): KeyDoc | null {
+function readKeyDoc(text: string | null): KeyDoc | null {
   if (!text) return null;
   try {
     const doc = JSON.parse(text) as KeyDoc;

@@ -28,6 +28,7 @@ import { sortableId } from "./pilot-store";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 /// What happened. Fixed, so the log can be read without parsing sentences, and so the console has words for each.
+// @public The web audit coverage tests read this declaration by name from the raw source.
 export const AUDIT_ACTIONS = [
   // Operators, through the console
   "shop.created",
@@ -154,6 +155,7 @@ export const AUDIT_ACTIONS = [
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /// How it ended. `ok` is an action done as asked; the rest name the result an action of that kind can have.
+// @public The web audit coverage tests read this declaration by name from the raw source.
 export const AUDIT_OUTCOMES = [
   "ok",
   "approved",
@@ -173,6 +175,7 @@ export const AUDIT_OUTCOMES = [
 export type AuditOutcome = (typeof AUDIT_OUTCOMES)[number];
 
 /// The ids an entry may name. Only ids: what they point at is read from its own record.
+// @public The web audit coverage tests read this declaration by name from the raw source.
 export const AUDIT_SUBJECT_KEYS = [
   "taskId",
   "actionId",
@@ -240,7 +243,7 @@ export type AuditRecord = Omit<AuditEntry, "id" | "at">;
 /// What the log could not write for the shop: how many entries, and the last one's action and time.
 export type AuditMissed = { count: number; lastAt: string; lastAction: string };
 
-export type AuditPage = { entries: AuditEntry[]; next: string | null; missed: AuditMissed | null };
+type AuditPage = { entries: AuditEntry[]; next: string | null; missed: AuditMissed | null };
 
 const MAX_BODY_BYTES = 16 * 1024;
 /// Entries one page reads when the caller does not say, and the most it may ask for.
@@ -274,7 +277,7 @@ function hasOnly(value: Record<string, unknown>, allowed: readonly string[]): bo
   return Object.keys(value).every((key) => allowed.includes(key));
 }
 
-export function isAuditActor(value: unknown): value is AuditActor {
+function isAuditActor(value: unknown): value is AuditActor {
   if (!isRecord(value)) return false;
   switch (value.kind) {
     case "operator":
@@ -298,7 +301,7 @@ export function isAuditActor(value: unknown): value is AuditActor {
 
 /// Whether `value` is a record the log can keep as it is: every field known, every id and code free of anything a
 /// person could have written. A field the log does not know is refused, not dropped, so a caller's mistake shows.
-export function isAuditRecord(value: unknown): value is AuditRecord {
+function isAuditRecord(value: unknown): value is AuditRecord {
   if (!isRecord(value) || !Object.keys(value).every((key) => RECORD_KEYS.has(key))) return false;
   const { actor, action, subject, outcome, reason, amountSatang } = value;
   if (!isAuditActor(actor) || typeof action !== "string" || !ACTIONS.has(action)) return false;
