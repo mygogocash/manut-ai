@@ -11,6 +11,7 @@ import {
 } from "./email-code";
 import { deliver } from "./email-sender";
 import { modelAlertsRoute } from "./model-alerts";
+import { forgetOwnerLinkCode, ownerLineAuthRoute } from "./owner-line-store";
 import { timingSafeEqual } from "./timing-safe";
 import { pilotDeletionRoute, pilotRegistryKey, pilotRegistryRoute } from "./pilot-store";
 import { sessionIndexKey, sweepSessions, wipeGeneration, wipeTenantSessions, type SessionIndexRow } from "./session-index";
@@ -217,6 +218,11 @@ export class AuthObject extends DurableObject {
         url.pathname.startsWith("/shops-made/") || url.pathname.startsWith("/pilot-making/")) {
       return shopsAuthRoute(this.ctx.storage, request, url);
     }
+    // Owner messages on LINE (owner-line-store.ts): Manut AI's own account, link codes and wrong guesses, kept here
+    // because a code arrives naming no shop.
+    if (url.pathname.startsWith("/owner-line/")) {
+      return ownerLineAuthRoute(this.ctx.storage, request);
+    }
     if (url.pathname === "/flags") {
       if (request.method === "GET") {
         const flags = (await this.ctx.storage.get<Record<string, boolean>>("flags")) ?? {};
@@ -231,7 +237,7 @@ export class AuthObject extends DurableObject {
         }
         const next = (await this.ctx.storage.get<Record<string, boolean>>("flags")) ?? {};
         for (const key of ["officeCloud", "officeRoutines", "officeExternalWrites", "officeInbound", "officeSharing", "shopFeed",
-          "artifactLinks", "skillLinks", "buddyChat"]) {
+          "artifactLinks", "skillLinks", "buddyChat", "ownerLine"]) {
           if (body[key] === undefined) continue;
           if (typeof body[key] !== "boolean") {
             return Response.json({ error: "invalid_request" }, { status: 400 });
@@ -710,6 +716,8 @@ export class AuthObject extends DurableObject {
     if (tenant.startsWith(EMAIL_TENANT_PREFIX)) {
       await this.ctx.storage.delete(codeKey(tenant.slice(EMAIL_TENANT_PREFIX.length)));
     }
+    // A pilot shop's live LINE link code goes too (owner-line-store.ts), so no code outlives the shop it would link.
+    await forgetOwnerLinkCode(this.ctx.storage, body.tenant);
     // Inbound routes name the tenant, so they go too. The index is keyed by
     // provider account, not tenant, so this scans it; it holds one row per
     // connected workspace and stays small.
