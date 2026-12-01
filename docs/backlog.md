@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 4, ready to build 0, waiting on another item 2, waiting on the owner 12, later 6, parked 4.
+In flight 5, ready to build 0, waiting on another item 2, waiting on the owner 11, later 6, parked 4.
 
-## In flight (4)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -18,6 +18,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 153l | `fix/daemon-startup` | The terminal daemon's startup under load: once in nine loaded runs a daemon exited before its socket was ready ... | Opus |
 | 163l | `feat/window-focus` | Target native focus/menu/key delivery in the registry, `app_menu.rs`, `menuClose.ts` and the existing notification/deep-link callers. Done when: Focused-target mocks and ... | Sonnet |
 | 163o | `feat/window-review-fixes` | The second window's review follow-ups, before 163n opens it: the `secondary` window's capabilities narrowed (no event emit; its hints by command), `windows_complete` ... | Sonnet |
+| 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 
 ## Ready to build (0)
 
@@ -33,7 +34,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 163m | Implement main hide/quit, owner-loss/reload and shop/runtime-switch lifecycle handling, preserving tray/outpost shutdown and owner-held buffers. No window restore. Done ... | 163l | Opus |
 | 163n | Final native/security/accessibility pass, packaged CSP checks, documentation/credits and release enablement after the lead's review. No new capability or scope. Done ... | 163m | Opus |
 
-## Waiting on the owner (12)
+## Waiting on the owner (11)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -47,7 +48,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 183 | Confirm the dev console behind Cloudflare Access: open the console's `/ops` on dev, sign in with the emailed code, paste the operator key; the shop list should load | the owner |
 | 184 | The coding agents on the owner's Mac for item 101's checks: Grok signed in with `permission_mode = "ask"` under `[ui]` in `~/.grok/config.toml`, Muse Code's CLI ... | the owner |
 | 185 | The Notion Agent Brief: authorize the Notion connector so agents can read and update the brief, and say whether `CLAUDE.md`'s link to it goes into the repository (it ... | the owner |
-| 186 | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | the owner |
 | 187 | The cloud outpost, once the owner approves its cost (`docs/browser-control.md`) | the owner |
 
 ## Later (6)
