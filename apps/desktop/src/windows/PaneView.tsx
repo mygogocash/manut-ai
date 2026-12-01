@@ -204,7 +204,7 @@ function FilePane({ file, pane }: { file: OpenFile; pane: PaneActions }) {
   return (
     <section className="second-file-view" data-testid="second-file-view" data-state={file.state} data-editing={file.editing}>
       <div className="lp-acts">
-        <button type="button" className="lane-act" onClick={() => void pane.back()} data-testid="second-file-back">
+        <button type="button" className="lane-act" disabled={file.busy} onClick={() => void pane.back()} data-testid="second-file-back">
           {t("second.filesBack")}
         </button>
         <span className="mono second-file-path" data-testid="second-file-path">
@@ -253,7 +253,7 @@ export function PaneView({ pane, scope, onNote }: { pane: PaneActions; scope: st
     <aside className="second-pane" data-testid="second-pane" data-view={chip} aria-label={t("lane.pane.title")}>
       <div className="second-chips" role="group" aria-label={t("lane.pane.title")}>
         {VIEWS.map((v) => (
-          <button key={v} type="button" className="lane-act second-chip" aria-pressed={chip === v} onClick={() => void pane.choose(v)} data-testid={`second-chip-${v}`}>
+          <button key={v} type="button" className="lane-act second-chip" aria-pressed={chip === v} disabled={file?.busy} onClick={() => void pane.choose(v)} data-testid={`second-chip-${v}`}>
             {t(`lane.pane.${v}` satisfies Key)}
           </button>
         ))}

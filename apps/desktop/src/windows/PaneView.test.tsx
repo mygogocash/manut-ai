@@ -153,6 +153,13 @@ describe("a file", () => {
     expect(open({ editing: true })).not.toContain("second-file-conflict");
   });
 
+  it("holds the chips and Back while a save goes, so the pane stays on the file until main has finished", () => {
+    const idle = open({ editing: true });
+    const going = open({ editing: true, busy: true });
+    expect(idle).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="second-chip-/);
+    for (const id of ["second-chip-diff", "second-chip-files", "second-file-back"]) expect(going).toMatch(new RegExp(`<button[^>]*disabled=""[^>]*data-testid="${id}"`));
+  });
+
   it("asks before it throws words away, and says why a file could not be written in the editor's own words", () => {
     expect(open({ editing: true, discarding: true })).toContain('data-testid="second-file-discard"');
     expect(open({ editing: true })).not.toContain("second-file-discard");

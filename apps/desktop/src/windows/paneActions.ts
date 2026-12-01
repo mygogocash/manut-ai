@@ -346,6 +346,8 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
 
   /** Leaves the file for another page: its words reach main first, since the pane would otherwise drop them with the file. */
   async function leaveFile(): Promise<boolean> {
+    // a save or a load from disk is going on the file: the pane stays on it until main has finished, as the buttons say
+    if (busy) return false;
     if (!file || !editing || text === held) return true;
     if (await flush()) return true;
     note = "not_kept";

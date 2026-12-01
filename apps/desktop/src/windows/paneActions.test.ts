@@ -725,6 +725,32 @@ describe("a return to main never loses an unsaved edit", () => {
     expect(again.win.getState().file).toMatchObject({ editing: true, text: "export const a = 'kept in main';\n", state: "dirty" });
   });
 
+  it("stays on the file while a save or a load from disk goes: a press of another pane waits for it and asks main nothing", async () => {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 7;\n");
+    await flush(FILE_MS + 500);
+    const gate = deferred<void>();
+    const write = (t.host.host as unknown as { laneFileSave(...a: unknown[]): Promise<unknown> }).laneFileSave.bind(t.host.host);
+    (t.host.host as unknown as { laneFileSave: unknown }).laneFileSave = async (...args: unknown[]) => {
+      await gate.promise;
+      return write(...args);
+    };
+    const saving = t.win.save();
+    await flush(300);
+    const reads = t.asked.filter((k) => k === "pane-read").length;
+    expect(t.win.getState().file?.busy).toBe(true);
+    expect((await t.win.choose("tests")).kind).toBe("unavailable");
+    expect((await t.win.back()).kind).toBe("unavailable");
+    expect(t.asked.filter((k) => k === "pane-read")).toHaveLength(reads);
+    expect(t.win.getState().chip).toBe("files");
+    gate.resolve();
+    await drive(saving);
+    await flush(500);
+    expect((await drive(t.win.choose("tests"))).kind).toBe("done");
+  });
+
   it("keeps the words when the person moves to another pane, by passing them on first", async () => {
     const t = await rig();
     await openFile(t);
