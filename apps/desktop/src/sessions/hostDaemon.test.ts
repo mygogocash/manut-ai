@@ -38,7 +38,7 @@ describe("the mock helper", () => {
     const heard: string[] = [];
     const a = await host.daemonAdopt(A, (d) => heard.push(String(d)), () => undefined);
     expect(new TextDecoder().decode(a.replay)).toBe("kept screen\r\n");
-    expect(a).toMatchObject({ cols: 100, rows: 30, label: "claude", dropped: 0 });
+    expect(a).toMatchObject({ cols: 100, rows: 30, label: "claude", dropped: 0, running: true });
     expect(a.modes.version).toBe(1);
     expect(daemon()!.held[0].attached).toBe(true);
     // typing reaches it as it reaches any terminal, and is answered on the channel

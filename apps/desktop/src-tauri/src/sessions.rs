@@ -1404,6 +1404,11 @@ impl Sessions {
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         if let Some(remote) = self.remote_session(id) {
+            // an ended program has no terminal to resize, and the helper refuses it (a refusal that nothing can attribute to this
+            // request fails the whole connection): the page's size changes after the end are told nothing
+            if remote.exited.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             let size = clamp_size(cols, rows);
             return remote.client.send(crate::term_daemon::messages::Message::Resize { id: remote.record.id.clone(), size: crate::term_daemon::records::Size { rows: size.rows, cols: size.cols } }, &[]);
         }

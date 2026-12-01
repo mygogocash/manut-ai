@@ -722,7 +722,9 @@ bytes, the JSON (`Adopted`, with the decoded modes, which 153c's `attachFromDaem
 512 KiB screen is not a JSON array of numbers. The replay counts as sent and unacknowledged at the helper, and it reaches the page in
 this answer and not on its output channel, so the shell returns its credit once, for exactly those bytes. The page buffers the
 program's output and its end until the replay is drawn, because both can reach it before the answer does (`adoptKept`). A program that
-had ended is its tombstone: its last screen, then its exit.
+had ended is its tombstone: its last screen, then its exit. The answer says whether the program still ran, because the helper
+refuses a size for an ended one and the client fails its connection on a refusal it cannot attribute: the page sends an ended
+program no size, and `Sessions::resize` of an ended terminal does nothing.
 
 **The page.** `reset()` calls the same three commands as before, and `session_close_all` now spares the helper's terminals, so a
 reloaded page ends nothing the helper keeps. The resume snapshot saves `daemon` for a terminal row that runs and that the helper

@@ -161,6 +161,9 @@ pub struct Adopted {
     pub started_at_ms: u64,
     /// How many bytes the helper's ring had already dropped before the replay.
     pub dropped: u64,
+    /// Whether the program still ran when it was taken up. An ended one has no terminal to resize, so the page draws its last
+    /// screen and sends it no size.
+    pub running: bool,
     pub modes: super::modes::TerminalModesSnapshot,
 }
 
@@ -176,6 +179,7 @@ fn adopted_bytes(id: u32, a: &super::client::Attached) -> Result<Vec<u8>, String
         rows: a.record.size.rows,
         started_at_ms: a.record.started_at_ms,
         dropped: a.dropped,
+        running: matches!(a.record.status, SessionState::Running {}),
         modes: a.modes.clone(),
     })
     .map_err(|e| e.to_string())?;
@@ -814,6 +818,7 @@ mod tests {
             rows: 30,
             started_at_ms: 1_764_000_000_000,
             dropped: 0,
+            running: true,
             modes: crate::term_daemon::modes::TerminalModesSnapshot::default(),
         };
         let adopted_json = serde_json::to_value(&adopted).unwrap();
@@ -829,6 +834,7 @@ mod tests {
                 "label",
                 "modes",
                 "rows",
+                "running",
                 "startedAtMs"
             ]
         );

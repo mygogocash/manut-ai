@@ -252,7 +252,10 @@ export function createTerminals(d: TerminalsDeps) {
     }
     try {
       t.term.resize(Math.max(2, a.cols), Math.max(1, a.rows));
-      await attachFromDaemon({ term: t.term, el: t.el, modes: a.modes, replay: a.replay.byteLength ? [a.replay] : [], realSize: () => fitted(t), resize: ({ cols, rows }) => io.resize(a.id, cols, rows) });
+      // The size is told to a program that runs, so a full-screen one paints itself again. An ended one has no terminal to tell, and
+      // a program that ends in the moment between is not an error of the page's: the size is best effort.
+      const tell = a.running ? ({ cols, rows }: { cols: number; rows: number }) => io.resize(a.id, cols, rows).catch(() => undefined) : async () => undefined;
+      await attachFromDaemon({ term: t.term, el: t.el, modes: a.modes, replay: a.replay.byteLength ? [a.replay] : [], realSize: () => fitted(t), resize: tell });
     } catch (e) {
       // the program is ours all the same: what failed is only the picture of its old screen
       void owner.print(`\x1b[31m${errText(e)}\x1b[0m\r\n`);

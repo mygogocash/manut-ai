@@ -52,6 +52,8 @@ export interface DaemonAdopted {
   startedAtMs: number;
   /** how many bytes the helper's ring had dropped before the replay */
   dropped: number;
+  /** the program still ran when it was taken up: an ended one has no terminal, and is sent no size */
+  running: boolean;
   modes: TerminalModesSnapshot;
   replay: Uint8Array;
 }
@@ -122,10 +124,10 @@ export function readAdopted(answer: ArrayBuffer | Uint8Array): DaemonAdopted {
   if (length > 64 * 1024 || 4 + length > bytes.byteLength) throw new Error("adopt: bad length");
   const meta: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + length)));
   if (!isObj(meta)) throw new Error("adopt: not an object");
-  const { id, label, folder, cols, rows, startedAtMs, dropped, modes } = meta;
-  if (!count(id) || typeof label !== "string" || typeof folder !== "string" || !size(cols) || !size(rows) || !big(startedAtMs) || !big(dropped)) throw new Error("adopt: bad fields");
+  const { id, label, folder, cols, rows, startedAtMs, dropped, running, modes } = meta;
+  if (!count(id) || typeof label !== "string" || typeof folder !== "string" || !size(cols) || !size(rows) || !big(startedAtMs) || !big(dropped) || typeof running !== "boolean") throw new Error("adopt: bad fields");
   if (!isObj(modes) || modes.version !== 1 || MODE_KEYS.some((k) => !(k in modes))) throw new Error("adopt: bad modes");
-  return { id, label, folder, cols, rows, startedAtMs, dropped, modes: modes as unknown as TerminalModesSnapshot, replay: bytes.slice(4 + length) };
+  return { id, label, folder, cols, rows, startedAtMs, dropped, running, modes: modes as unknown as TerminalModesSnapshot, replay: bytes.slice(4 + length) };
 }
 
 /** The mode snapshot of a terminal that has set nothing, for a stand-in. */

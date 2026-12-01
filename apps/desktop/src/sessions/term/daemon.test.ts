@@ -63,7 +63,7 @@ describe("the other answers", () => {
 });
 
 describe("readAdopted", () => {
-  const meta = (over: Record<string, unknown> = {}) => ({ id: 7, label: "claude", folder: "/Users/you/shop", cols: 100, rows: 30, startedAtMs: 1_764_000_000_000, dropped: 0, modes: plainModes(), ...over });
+  const meta = (over: Record<string, unknown> = {}) => ({ id: 7, label: "claude", folder: "/Users/you/shop", cols: 100, rows: 30, startedAtMs: 1_764_000_000_000, dropped: 0, running: true, modes: plainModes(), ...over });
   const answer = (m: unknown, replay: number[] = []) => {
     const json = new TextEncoder().encode(JSON.stringify(m));
     const out = new Uint8Array(4 + json.length + replay.length);
@@ -75,7 +75,7 @@ describe("readAdopted", () => {
 
   it("splits the answer into its JSON and the replay's raw bytes, whatever is in them", () => {
     const a = readAdopted(answer(meta(), [0, 27, 91, 255, 10]));
-    expect(a).toMatchObject({ id: 7, label: "claude", cols: 100, rows: 30, dropped: 0 });
+    expect(a).toMatchObject({ id: 7, label: "claude", cols: 100, rows: 30, dropped: 0, running: true });
     expect([...a.replay]).toEqual([0, 27, 91, 255, 10]);
     expect(a.modes.version).toBe(1);
     // an ArrayBuffer, as the bridge hands it over, reads the same
@@ -91,7 +91,7 @@ describe("readAdopted", () => {
     const lying = new Uint8Array(whole);
     new DataView(lying.buffer).setUint32(0, 1_000_000, false);
     expect(() => readAdopted(lying)).toThrow();
-    for (const bad of [meta({ id: -1 }), meta({ cols: 0 }), meta({ rows: 70_000 }), meta({ label: 3 }), meta({ modes: { version: 2 } }), meta({ modes: {} }), [], "x"]) expect(() => readAdopted(answer(bad)), JSON.stringify(bad)).toThrow();
+    for (const bad of [meta({ id: -1 }), meta({ running: "yes" }), meta({ cols: 0 }), meta({ rows: 70_000 }), meta({ label: 3 }), meta({ modes: { version: 2 } }), meta({ modes: {} }), [], "x"]) expect(() => readAdopted(answer(bad)), JSON.stringify(bad)).toThrow();
   });
 });
 

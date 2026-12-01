@@ -574,7 +574,7 @@ mod tests {
             .collect()
     }
     fn consecutive(numbers: &[u64], what: &str) {
-        assert!(numbers.len() > 50, "{what}: only {} lines", numbers.len());
+        assert!(numbers.len() >= 20, "{what}: only {} lines", numbers.len());
         assert_eq!(numbers[0], 0, "{what}: the replay starts at the first line");
         for pair in numbers.windows(2) {
             assert_eq!(
@@ -582,6 +582,14 @@ mod tests {
                 pair[0] + 1,
                 "{what}: a line was doubled or lost at {pair:?}"
             );
+        }
+    }
+    /// How much a loaded machine prints in a moment varies, so the tests wait for the lines they need instead of guessing a time.
+    fn until_lines(live: &Arc<Mutex<Vec<u8>>>, at_least: usize) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while numbers(&live.lock().unwrap()).len() < at_least {
+            assert!(Instant::now() < until, "the program printed too little");
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -612,15 +620,11 @@ mod tests {
             .unwrap();
         assert_eq!(attached.record.id, a.id);
         assert_eq!(attached.dropped, 0);
-        std::thread::sleep(Duration::from_millis(300));
+        assert!(!numbers(&attached.replay.concat()).is_empty());
+        until_lines(&first, 20);
         // the replay then the live bytes are one unbroken screen: nothing lost at the cut and nothing shown twice
         let all = [attached.replay.concat(), first.lock().unwrap().clone()].concat();
         consecutive(&numbers(&all), "first attach");
-        assert!(
-            !first.lock().unwrap().is_empty(),
-            "live output followed the replay"
-        );
-        assert!(!numbers(&attached.replay.concat()).is_empty());
         // a page that reloads attaches again on the same connection: the old attachment is let go of first, and the
         // old live frames still on the socket are never taken for the start of the new replay
         let second = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -632,7 +636,7 @@ mod tests {
                 }
             })
             .unwrap();
-        std::thread::sleep(Duration::from_millis(200));
+        until_lines(&second, 20);
         let before = first.lock().unwrap().len();
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(

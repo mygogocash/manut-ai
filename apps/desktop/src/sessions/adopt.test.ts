@@ -23,7 +23,7 @@ interface Heard {
   exit: (c: number | null) => void;
 }
 
-function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { adopted?: Partial<DaemonAdopted>; before?: (heard: Heard) => void; gone?: boolean; held?: DaemonHeld[]; enabled?: boolean; bare?: boolean } = {}) {
+function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { adopted?: Partial<DaemonAdopted>; before?: (heard: Heard) => void; gone?: boolean; held?: DaemonHeld[]; enabled?: boolean; bare?: boolean; resizeFails?: boolean } = {}) {
   const calls: string[] = [];
   const acks: [number, number][] = [];
   const sizes: [number, number, number][] = [];
@@ -36,14 +36,17 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
       calls.push(`adopt:${id}`);
       if (opts.gone) throw new Error("gone");
       opts.before?.({ data, exit });
-      return { id: 41, label: "claude", folder: "/w/shop", cols: 100, rows: 30, startedAtMs: T - 1000, dropped: 0, modes: plainModes(), replay: enc.encode("first line\r\n"), ...opts.adopted };
+      return { id: 41, label: "claude", folder: "/w/shop", cols: 100, rows: 30, startedAtMs: T - 1000, dropped: 0, running: true, modes: plainModes(), replay: enc.encode("first line\r\n"), ...opts.adopted };
     },
     daemonStatus: async () => {
       status++;
       return opts.enabled === false ? { enabled: false, state: "off", version: null, sessions: 0, quit: "ask", held: [] } : { enabled: true, state: "running", version: "0.1.1", sessions: 1, quit: "ask", held: opts.held ?? [] };
     },
     ack: (id: number, bytes: number) => void acks.push([id, bytes]),
-    resize: async (id: number, cols: number, rows: number) => void sizes.push([id, cols, rows]),
+    resize: async (id: number, cols: number, rows: number) => {
+      sizes.push([id, cols, rows]);
+      if (opts.resizeFails) throw new Error("terminal session detached");
+    },
     close: async (id: number) => void calls.push(`close:${id}`),
     historyRead: async () => null,
     historySave: async () => {},
@@ -129,6 +132,23 @@ describe("a terminal whose program the helper kept", () => {
     expect(s.calls.some((c) => c.startsWith("close"))).toBe(false);
     expect(s.ended).toEqual([]);
     expect(s.calls.some((c) => c.startsWith("start"))).toBe(false);
+  });
+
+  it("sends no size to a program that had ended, and a size that fails is not an error on the screen", async () => {
+    const ended = setup({}, { daemon: ID, auto: false, closedAt: T - 5 * 3600 * 1000 }, { adopted: { running: false }, before: ({ exit }) => exit(0) });
+    await ended.start();
+    await flush();
+    expect(ended.sizes).toEqual([]);
+    expect(ended.screen()).toContain("first line");
+    expect(ended.screen()).not.toMatch(/detached|failed|error/i);
+    // a program that ended in the moment between: its size is refused, and the screen says nothing of it
+    const racing = setup({}, { daemon: ID, auto: false, closedAt: T - 3_600_000 }, { resizeFails: true });
+    await racing.start();
+    await flush();
+    expect(racing.sizes.length).toBe(2);
+    expect(racing.screen()).toContain("first line");
+    expect(racing.screen()).not.toMatch(/detached|Error/);
+    expect(racing.rec()).toMatchObject({ status: "running" });
   });
 
   it("says so too when the helper could not know how it ended", async () => {

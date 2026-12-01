@@ -642,10 +642,18 @@ mod tests {
                 }
             })
             .unwrap();
-            let meta = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
-            assert!(String::from_utf8_lossy(&bytes[4 + meta..]).contains("bye"));
+            let meta_len = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+            let meta: serde_json::Value = serde_json::from_slice(&bytes[4..4 + meta_len]).unwrap();
+            // the page is told it ended, so it sends it no size
+            assert_eq!(meta["running"], false);
+            assert!(String::from_utf8_lossy(&bytes[4 + meta_len..]).contains("bye"));
             wait_for(|| !exits.lock().unwrap().is_empty());
             assert_eq!(*exits.lock().unwrap(), vec![Some(7)]);
+            // and a size sent anyway (a window resized after the end) is let through as nothing: the helper would refuse it, and a
+            // refusal fails the whole connection
+            s.resize(local, 90, 20).unwrap();
+            assert!(s.kept_running() == (0, 0));
+            assert!(s.held_records().is_some(), "the connection still serves");
             s.close(local);
             s.close_all();
         }

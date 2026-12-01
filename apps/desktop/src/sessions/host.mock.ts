@@ -728,7 +728,7 @@ export class MockHost implements SessionHost, BuddyHost {
       this.live.set(n, { agent: kept.label, line: "", out, exit: onExit });
       this.adopted.set(kept.id, n);
     } else setTimeout(() => onExit(kept.exitCode), 0);
-    return { id: n, label: kept.label, folder: kept.folder, cols: kept.cols, rows: kept.rows, startedAtMs: kept.startedAtMs, dropped: 0, modes: plainModes(), replay: utf8.encode(kept.screen ?? "") };
+    return { id: n, label: kept.label, folder: kept.folder, cols: kept.cols, rows: kept.rows, startedAtMs: kept.startedAtMs, dropped: 0, running: kept.running, modes: plainModes(), replay: utf8.encode(kept.screen ?? "") };
   }
   async daemonStopAll(expected: number): Promise<DaemonStopAnswer> {
     this.log({ op: "daemon.stopAll", expected });
