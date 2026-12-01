@@ -1,0 +1,174 @@
+import { beforeEach, expect, test, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createStore, type BridgeLike } from "../state/store";
+import { createSessions } from "./sessions";
+import { DaemonLaneAsks } from "./daemonLaneAsks";
+import { KeptHistory } from "./KeptHistory";
+import { MockHost, type ChatEvent } from "./host";
+import { buildResume, parseResume, type SavedMsg, type SavedSession } from "../app/resume";
+import { setLang } from "../i18n";
+
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const ask: ChatEvent = { event: "approval.request", request_id: "agent-request-17", title: "Run?", command: "ls", choices: ["once", "deny"] };
+const lines: ChatEvent[] = [
+  { event: "session.info", agent_session: "11111111-2222-4333-8444-555555555555", model: "stand-in" },
+  { event: "turn.start", turn_id: "turn-1" }, ask,
+];
+const saved: SavedSession = { id: "s1", agent: "claude", cwd: "/w/project", startedAt: 1, running: true, view: "chat", daemonKept: true,
+  agentSession: "11111111-2222-4333-8444-555555555555", effort: "high" };
+
+beforeEach(() => {
+  setLang("en");
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+});
+
+async function rig(options: { missing?: boolean; idle?: boolean; enabled?: boolean; noKept?: boolean; manual?: boolean; events?: ChatEvent[]; messages?: SavedMsg[]; exit?: number } = {}) {
+  const g: ConstructorParameters<typeof MockHost>[0] = {
+    __manutMockAgents: ["claude", "codex"], __manutMockDaemonOn: options.enabled !== false,
+    __manutMockKeptChats: options.noKept ? {} : { s1: { history_missing: options.missing, idle: options.idle, exit: options.exit, events: options.missing ? [] : options.events ?? [...lines, ...lines] } },
+  };
+  const host = new MockHost(g);
+  const store = createStore(bridge);
+  const sessions = createSessions(host, () => store);
+  const notify = vi.fn();
+  const watch = vi.fn();
+  sessions.setNotify(notify);
+  sessions.onChatEvent(watch);
+  sessions.restore([{ ...saved, ...(options.messages ? { messages: options.messages } : {}) }], options.manual);
+  if (options.enabled !== false && !options.manual) await vi.waitFor(() => expect(g.__manutSessionCalls?.filter((c) => c.op === "chat.start").length).toBe(options.idle ? 2 : 1));
+  await new Promise<void>((done) => setTimeout(done, 0));
+  const calls = () => g.__manutSessionCalls ?? [];
+  const inputs = () => calls().filter((c) => c.op === "chat.input");
+  return { host, sessions, store, notify, watch, calls, inputs, g };
+}
+
+test("S3: replay twice rebuilds one exact agent request, writes nothing, and settles one press through approval-core", async () => {
+  const t = await rig();
+  const items = t.store.getState().chats["agent:s1"]!.items.filter((item) => item.kind === "approval");
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ request_id: "agent-request-17", id: "approval-agent-request-17" });
+  expect(t.inputs()).toEqual([]);
+  expect(t.notify).not.toHaveBeenCalled();
+  expect(t.watch).not.toHaveBeenCalled();
+  const results = await Promise.all([t.store.actions.respondApproval("agent-request-17", "once", "agent:s1"), t.store.actions.respondApproval("agent-request-17", "once", "agent:s1")]);
+  expect(results.filter((result) => result.ok)).toHaveLength(1);
+  expect(t.inputs()).toHaveLength(1);
+  expect(t.inputs()[0]!.input).toEqual({ kind: "approve", request_id: "agent-request-17", choice: "once" });
+});
+
+test("replaying a decided request into another adapter never reopens or resends it", async () => {
+  const asks = new DaemonLaneAsks();
+  const deliver = vi.fn(async () => {});
+  asks.observe("s1", ask);
+  await asks.settle("s1", "agent-request-17", "once", deliver);
+  asks.observe("s1", { ...ask, replay: true });
+  await expect(asks.settle("s1", "agent-request-17", "once", deliver)).rejects.toMatchObject({ code: "already_decided" });
+  expect(deliver).toHaveBeenCalledTimes(1);
+  asks.observe("s2", ask);
+  await asks.settle("s2", "agent-request-17", "deny", deliver);
+  expect(deliver).toHaveBeenCalledTimes(2);
+});
+
+test("S3: a replayed question has one card and approval-core lets exactly one answer reach the agent", async () => {
+  const question: ChatEvent = { event: "clarify.request", request_id: "question-17", question: "Which branch?", choices: ["main", "dev"] };
+  const t = await rig({ events: [{ event: "turn.start" }, question, question] });
+  const items = t.store.getState().chats["agent:s1"]!.items.filter((item) => item.kind === "clarify");
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ request_id: "question-17", question: "Which branch?" });
+  expect(t.inputs()).toEqual([]);
+  await Promise.all([t.store.actions.respondClarify("question-17", "main", "agent:s1"), t.store.actions.respondClarify("question-17", "dev", "agent:s1")]);
+  expect(t.inputs()).toHaveLength(1);
+  expect(t.inputs()[0]!.input).toEqual({ kind: "clarify", request_id: "question-17", answer: "main" });
+});
+
+test("S3: stable native event ordinals replay saved answers and a partial turn twice without duplicate text or tools", async () => {
+  const raw: ChatEvent[] = [
+    { event: "turn.start" }, { event: "delta", text: "Finished answer" }, { event: "message", id: "a1", text: "Finished answer" }, { event: "turn.end", outcome: "done" },
+    { event: "turn.start" }, { event: "delta", text: "Working now" }, { event: "tool.start", tool_id: "t1", name: "terminal", detail: "ls" }, ask,
+  ];
+  const events = raw.map((event, index) => ({ ...event, daemon_event: `lane-s1-fixture:${index + 1}` }));
+  const t = await rig({ events: [...events, ...events, events[5]!], messages: [{ id: "a1", role: "assistant", text: "Finished answer", ts: 1 }] });
+  const chat = t.store.getState().chats["agent:s1"]!;
+  expect(chat.items.filter((item) => item.kind === "assistant" && item.text === "Finished answer")).toHaveLength(1);
+  expect(chat.turn?.streaming).toBe("Working now");
+  expect(chat.turn?.steps.filter((step) => step.id === "t1")).toHaveLength(1);
+  expect(chat.items.filter((item) => item.kind === "activity")).toHaveLength(2);
+  expect(chat.items.filter((item) => item.kind === "approval")).toHaveLength(1);
+  expect(t.inputs()).toEqual([]);
+});
+
+test("an uncertain reply is never resent by a repeated press or replay", async () => {
+  const asks = new DaemonLaneAsks();
+  const deliver = vi.fn(async () => { throw new Error("connection lost"); });
+  asks.observe("s1", ask);
+  await expect(asks.settle("s1", "agent-request-17", "once", deliver)).rejects.toThrow("connection lost");
+  asks.observe("s1", ask);
+  await expect(asks.settle("s1", "agent-request-17", "once", deliver)).rejects.toMatchObject({ code: "already_decided" });
+  expect(deliver).toHaveBeenCalledTimes(1);
+});
+
+test("S9: mid-turn missing history keeps running until explicit Resume closes it before continuing its conversation", async () => {
+  const t = await rig({ missing: true });
+  expect(t.sessions.getState().list[0]).toMatchObject({ status: "running", historyMissing: true });
+  expect(t.calls().filter((c) => c.op === "chat.close")).toEqual([]);
+  expect(t.inputs()).toEqual([]);
+  await t.sessions.resumeHistory("s1");
+  const actions = t.calls().filter((c) => c.op === "chat.start" || c.op === "chat.close");
+  expect(actions.map((c) => c.op)).toEqual(["chat.start", "chat.close", "chat.start"]);
+  expect(actions[2]!.resume).toBe(saved.agentSession);
+  expect(t.sessions.getState().list[0]!.historyMissing).toBeUndefined();
+});
+
+test("S9: explicit Stop ends a history-missing process without starting a replacement", async () => {
+  const t = await rig({ missing: true });
+  await t.sessions.stopHistory("s1");
+  expect(t.calls().filter((c) => c.op === "chat.start")).toHaveLength(1);
+  expect(t.calls().filter((c) => c.op === "chat.close")).toHaveLength(1);
+  expect(t.sessions.getState().list[0]!.status).toBe("exited");
+});
+
+test("S9: a lane running without history takes no input through its adapter, a turn's Stop included", async () => {
+  const t = await rig({ missing: true });
+  await t.sessions.interrupt("s1");
+  await t.sessions.send("s1", "hello").catch(() => undefined);
+  expect(t.inputs()).toEqual([]);
+  expect(t.calls().filter((c) => c.op === "chat.close")).toEqual([]);
+  expect(t.sessions.getState().list[0]).toMatchObject({ status: "running", historyMissing: true });
+});
+
+test("a kept lane that ended while the app was away comes back ended, with no Stop or Resume of a history", async () => {
+  const t = await rig({ missing: true, exit: 3 });
+  expect(t.sessions.getState().list[0]).toMatchObject({ status: "exited", exitCode: 3 });
+  expect(t.sessions.getState().list[0]!.historyMissing).toBeUndefined();
+  expect(t.inputs()).toEqual([]);
+});
+
+test("only a native proof of idle with no ask may automatically resume missing history", async () => {
+  const t = await rig({ missing: true, idle: true });
+  expect(t.calls().filter((c) => c.op === "chat.close")).toHaveLength(1);
+  expect(t.calls().filter((c) => c.op === "chat.start").at(-1)!.resume).toBe(saved.agentSession);
+});
+
+test("switch off, manual restore and a lost daemon retain paused Resume without spawning a replacement", async () => {
+  for (const options of [{ enabled: false }, { manual: true }]) {
+    const t = await rig(options);
+    expect(t.calls().filter((c) => c.op === "chat.start")).toEqual([]);
+    expect(t.sessions.getState().list[0]).toMatchObject({ paused: true, status: "exited" });
+  }
+  const t = await rig({ noKept: true });
+  expect(t.sessions.getState().list[0]).toMatchObject({ paused: true, status: "exited" });
+  expect(t.inputs()).toEqual([]);
+});
+
+test("the saved marker survives parsing and the running fallback offers Stop and Resume", () => {
+  const snap = buildResume({ bot: "", bots: [], view: "session", session: "s1", panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts: {}, sessions: [saved], messages: () => [] }, 1);
+  expect(parseResume(JSON.stringify(snap))!.sessions[0]!.daemonKept).toBe(true);
+  const stop = vi.fn();
+  const resume = vi.fn();
+  const html = renderToStaticMarkup(<KeptHistory stop={stop} resume={resume} />);
+  expect(html).toContain("Running without history");
+  expect(html).toContain("session-kept-stop");
+  expect(html).toContain("session-kept-resume");
+  expect(stop).not.toHaveBeenCalled();
+  expect(resume).not.toHaveBeenCalled();
+});
