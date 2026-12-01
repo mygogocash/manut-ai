@@ -3,7 +3,8 @@ import type { ApprovalChoice } from "../lib/protocol";
 import type { ApprovalItem } from "../state/types";
 import { AskReceipts } from "./askReceipts";
 import type { Delivery, WindowBridge } from "./bridge";
-import { askParts, askPrint, projectLane, type AskStamper, type LanePresentation } from "./laneProjection";
+import { carriesMask } from "./laneActions";
+import { askParts, askPrint, draftHidden, projectLane, type AskStamper, type LanePresentation } from "./laneProjection";
 import type { PaneOwner } from "./paneOwner";
 import { decodeIntent, decodeReceipt, generationRefusal, sameTarget, startRefusal, type Generation, type Intent, type LaneTarget, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity } from "./protocol";
 
@@ -172,7 +173,12 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     if (started.value.operationId !== intent.operationId || started.value.state !== "pending" || started.value.reason !== "started" || generationRefusal(started.value.identity, assigned)) return "malformed";
     // The lane and its scope are read again right before the effect, with no selected-chat fallback.
     if (access.scope() !== scope) return "stale_scope";
-    if (!access.read(target)) return "not_available";
+    const now = access.read(target);
+    if (!now) return "not_available";
+    // The view's copy of a draft is for reading (item 163o): where main's own draft holds a key, the view shows the mask in its place, and
+    // words that still carry the mask must never replace the draft or be sent, or the mask would take the key's place. The window does not
+    // make them (its box is locked then); this holds the rule where the draft is written, whatever page asks.
+    if ((intent.action.kind === "draft" || intent.action.kind === "send") && carriesMask(intent.action.text) && draftHidden(now.draft)) return "not_available";
     return intent;
   }
 

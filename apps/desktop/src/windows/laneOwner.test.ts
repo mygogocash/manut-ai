@@ -303,6 +303,38 @@ describe("carrying out what the second window asks of the lane", () => {
     expect(t.calls).toEqual([]);
   });
 
+  // item 163o: the view shows a draft that holds a key with the mask in its place; words that still carry the mask never replace that draft
+  // or go out as a message, whichever page asks
+  it("refuses words that still carry the mask, as a draft and as a send, while main's own draft holds a key, and writes and sends nothing", async () => {
+    const KEY = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const t = setup();
+    t.change("lane-1", { draft: `use ${KEY} to log in` });
+    await ownerFor(t.access);
+    const client = await viewOf();
+    const view = client.getSnapshot().snapshot!.view;
+    const shown = view.kind === "lane" ? view.draft : "";
+    expect(shown).toContain("••••");
+    expect(shown).not.toContain(KEY);
+    for (const kind of ["draft", "send"] as const) {
+      expect(finalOf(await ask(client, { kind, text: `${shown} now` })), kind).toEqual({ state: "refused", reason: "not_available" });
+    }
+    expect(t.calls).toEqual([]);
+    // words without the mask are the person's own replacement, and go as they always did
+    expect(finalOf(await ask(client, { kind: "draft", text: "a new start" }))).toEqual({ state: "accepted", reason: "completed" });
+    expect(finalOf(await ask(client, { kind: "send", text: "a new start" }))).toEqual({ state: "accepted", reason: "completed" });
+    expect(t.calls).toEqual([{ op: "draft", laneId: "lane-1", text: "a new start" }, { op: "send", laneId: "lane-1", text: "a new start" }]);
+  });
+
+  it("takes words that carry the mask's own characters when main's draft holds no key, since then they are only words", async () => {
+    const t = setup();
+    t.change("lane-1", { draft: "dots ••••" });
+    await ownerFor(t.access);
+    const client = await viewOf();
+    expect(finalOf(await ask(client, { kind: "draft", text: "dots •••• more" }))).toEqual({ state: "accepted", reason: "completed" });
+    expect(finalOf(await ask(client, { kind: "send", text: "dots •••• more" }))).toEqual({ state: "accepted", reason: "completed" });
+    expect(t.calls.map((c) => c.op)).toEqual(["draft", "send"]);
+  });
+
   it("refuses with no effect what the shell should never hand it: another sender, another lane, another body, another operation", async () => {
     const hostile: Record<string, (d: Delivery) => Delivery> = {
       "another sender": (d) => ({ ...d, sender: "main" as never }),

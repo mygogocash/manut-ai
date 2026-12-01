@@ -129,6 +129,7 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
         className="lane-input"
         rows={3}
         value={state.text}
+        readOnly={state.locked}
         maxLength={MAX_DRAFT_CHARS}
         aria-label={t("second.composerLabel")}
         placeholder={t("second.composerPlaceholder")}
@@ -143,12 +144,12 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
       />
       <div className="lane-box-foot">
         <p className="lane-note" role="status" data-testid="second-note">
-          {state.note ? t(BOX_NOTES[state.note]) : ""}
+          {state.note ? t(BOX_NOTES[state.note]) : state.locked ? t("second.noteLocked") : ""}
         </p>
         <button type="button" className="lane-act" disabled={state.stopping || waiting} data-testid="second-stop" onClick={() => void actions.stop()}>
           {t("second.stop")}
         </button>
-        <button type="submit" className="lane-act primary" disabled={state.sending || waiting || empty} aria-busy={state.sending} data-testid="second-send">
+        <button type="submit" className="lane-act primary" disabled={state.sending || waiting || empty || state.locked} aria-busy={state.sending} data-testid="second-send">
           {t("second.send")}
         </button>
       </div>
@@ -226,4 +227,4 @@ export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge
 
 const NO_SUBSCRIPTION = () => () => {};
 const NO_STATE = (): LaneState => EMPTY;
-const EMPTY: LaneState = Object.freeze({ text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {} });
+const EMPTY: LaneState = Object.freeze({ text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {}, locked: false });

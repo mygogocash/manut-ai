@@ -23,6 +23,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteNotSaved": "入力した内容をまだメインウインドウに渡せていません。この入力欄には残っています。",
   "second.noteNothingToStop": "止める対象は動いていません。",
   "second.noteReturnFailed": "ここからはレーンを戻せませんでした。メインウインドウの「戻す」を使ってください。",
+  "second.noteLocked": "入力済みのメッセージにキーが含まれているため、このウインドウには表示されません。メインウインドウに残っています。「戻す」でレーンを戻してから、変更や送信をしてください。",
   "second.askChoices": "あなたの答え",
   "second.askPending": "答えを送っています",
   "second.askSettled": "回答済み：{choice}",

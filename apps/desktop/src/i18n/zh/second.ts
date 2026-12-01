@@ -23,6 +23,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteNotSaved": "你输入的内容暂时还没有传到主界面，目前只保留在这个输入框里。",
   "second.noteNothingToStop": "没有正在运行的内容可以停止。",
   "second.noteReturnFailed": "无法从这里返回泳道。请在主界面中使用“返回”。",
+  "second.noteLocked": "你已输入的消息中包含密钥，这里不会显示它。它仍保存在主界面：请先使用“返回”，再到那里修改或发送。",
   "second.askChoices": "你的回答",
   "second.askPending": "正在发送你的回答",
   "second.askSettled": "已回答：{choice}",
