@@ -38,7 +38,7 @@ const LOG_BYTES: u64 = 256 * 1024;
 /// inside the five an app waits for the socket.
 pub const LOCK_WAIT: Duration = Duration::from_secs(1);
 /// A successor waits longer, because its predecessor lets go of the lock only once it has handed over (153g).
-const SUCCESSOR_LOCK_WAIT: Duration = Duration::from_secs(5);
+pub const SUCCESSOR_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// What the one trust probe found, asked once for the life of this process: a fallback bind calls `serve` again, and the
 /// same answer stands (it is a fact about this process's context, not about a path).
@@ -1216,7 +1216,12 @@ mod tests {
     #[test]
     fn peer_uid_and_audit_identity_are_checked_before_every_exchange() {
         let (stream, mut reader) = UnixStream::pair().unwrap();
-        reader.set_nonblocking(true).unwrap();
+        // The read below waits for the end rather than expecting it at once (item 153l): a program another test starts
+        // beside this one holds a copy of every descriptor this process has until it runs its own (a fork copies them all),
+        // so the refused stream's end can come a moment after `Peer::new` drops it. One that never ends still fails.
+        reader
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
         let foreign = Named {
             uid: os::uid().wrapping_add(1),
             ..named()
@@ -1346,6 +1351,17 @@ mod tests {
         }
     }
 
+    /// Takes `file`'s lock, which a handle this test has just dropped held. A program another test starts beside this one holds
+    /// a copy of every descriptor this process has until it runs its own (a fork copies them all), and an `flock` lasts while
+    /// any copy of its handle does, so a lock let go of can come free a moment after the drop.
+    fn hold(file: &File) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !os::lock(file).unwrap() {
+            assert!(Instant::now() < until, "a lock that was let go of stayed held");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// Item 153l. Two opens of one file are two holders to `flock`, as a starting daemon and a check in another process
     /// are: a lock the check lets go of within the wait is taken, and one held past it is left to its holder.
     #[test]
@@ -1368,7 +1384,7 @@ mod tests {
         take(&open(), Duration::ZERO, false).unwrap();
 
         let check = open();
-        assert!(os::lock(&check).unwrap());
+        hold(&check);
         let release = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(150));
             drop(check);
@@ -1381,7 +1397,7 @@ mod tests {
         drop(daemon);
 
         let live = open();
-        assert!(os::lock(&live).unwrap());
+        hold(&live);
         let begun = Instant::now();
         let refused = take(&open(), Duration::from_millis(200), false).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
@@ -1423,7 +1439,7 @@ mod tests {
         for contents in [String::new(), record(me, 0, ours), record(0, started, ours)] {
             fs::write(&path, &contents).unwrap();
             let check = open();
-            assert!(os::lock(&check).unwrap());
+            hold(&check);
             let release = std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(100));
                 drop(check);
@@ -1448,7 +1464,7 @@ mod tests {
         ] {
             fs::write(&path, &contents).unwrap();
             let live = open();
-            assert!(os::lock(&live).unwrap());
+            hold(&live);
             let begun = Instant::now();
             let refused = take(&open(), Duration::from_secs(5), false).unwrap_err();
             assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);

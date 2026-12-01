@@ -673,8 +673,9 @@ fn s5_a_new_daemon_that_finds_a_running_daemons_record_ends_at_once() {
     let predecessor = held_lock(&temp.0, 1, "0.0.0", std::process::id());
     let lock = fs::read(temp.0.join("daemon.lock")).unwrap();
     ends_at_once(&temp.0);
-    // It touched nothing (S5), and once the predecessor lets go, as it does when it has handed over, the lock is free for
-    // the successor.
+    // It touched nothing (S5), and once the predecessor lets go, as it does when it has handed over, the successor takes the
+    // lock as the real one does, trying every 10 ms for up to its five seconds. On a loaded Mac the letting go can reach the
+    // lock a moment after the drop: on 2 Dec a new open found it still held at once while no process had the file open.
     assert_eq!(names(&temp.0), ["daemon.lock"]);
     assert_eq!(fs::read(temp.0.join("daemon.lock")).unwrap(), lock);
     drop(predecessor);
@@ -683,10 +684,11 @@ fn s5_a_new_daemon_that_finds_a_running_daemons_record_ends_at_once() {
         .write(true)
         .open(temp.0.join("daemon.lock"))
         .unwrap();
-    assert_eq!(
-        unsafe { libc::flock(successor.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-        0
-    );
+    let until = Instant::now() + door::SUCCESSOR_LOCK_WAIT;
+    while unsafe { libc::flock(successor.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        assert!(Instant::now() < until, "the successor could not take the lock its predecessor let go of");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Starts a daemon in `dir`, whose lock another holds under a running process's record, and checks that it ends long before
