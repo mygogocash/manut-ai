@@ -2,9 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { registration, type Registration } from "./bridge";
 import { decodeTarget, type Target } from "./protocol";
 
-// Main's three commands about the second window (src-tauri/src/windows.rs). They are main's alone: the shell's caller guard refuses
-// every other label, so this module is imported by the owner's display (display.ts) and never by a secondary's page, which keeps
-// them out of its module graph (secondary.test.ts).
+// Main's commands about the second window (src-tauri/src/windows.rs, and windows/focus.rs since item 163l). They are main's alone: the
+// shell's caller guard refuses every other label, so this module is imported by the owner's display (display.ts) and never by a
+// secondary's page, which keeps them out of its module graph (secondary.test.ts).
 
 /** What main reads of the secondary it made: the target the shell gave it, whether the shell still holds it as a ready window, and
  *  whether its page has been given its view. It is a fact about the window and nothing to decide with. */
@@ -13,6 +13,8 @@ export interface DisplayView {
   readonly lifecycle: "ready" | "revoked";
   readonly displayGeneration: number;
   readonly viewed: boolean;
+  /** The window has the keyboard now, by its own focus events: a lane the person is looking at in it is watched, as one in main is. */
+  readonly focused: boolean;
 }
 
 export interface DisplayShell {
@@ -24,6 +26,12 @@ export interface DisplayShell {
   close(): Promise<void>;
   /** Whether the shell holds a secondary, and what it knows of it; null before one was made. */
   read(): Promise<DisplayView | null>;
+  /** Brings the second window forward (shown, unminimized, focused) when the shell holds it for exactly `target`, and says whether it
+   *  did. The shell decides by its own record of which window holds what: a target that is not in the window, or a window that is gone,
+   *  is false and moves nothing. Only for what a person asked for, never for a background event. */
+  focus(target: Target): Promise<boolean>;
+  /** Brings main forward from wherever it is, as the tray's Open does (hidden in the menu bar, minimised, behind the second window). */
+  focusMain(): Promise<void>;
 }
 
 /** Checks what the shell answered before anything acts on it. A shell that answers anything but a ready or revoked window with a
@@ -33,13 +41,13 @@ export function displayView(input: unknown): DisplayView | null {
   const bad = () => new Error("window_display_invalid");
   if (!input || typeof input !== "object") throw bad();
   const r = input as Record<string, unknown>;
-  if ((r.lifecycle !== "ready" && r.lifecycle !== "revoked") || typeof r.viewed !== "boolean") throw bad();
+  if ((r.lifecycle !== "ready" && r.lifecycle !== "revoked") || typeof r.viewed !== "boolean" || typeof r.focused !== "boolean") throw bad();
   const generation = r.displayGeneration;
   if (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1) throw bad();
   if (!r.target || typeof r.target !== "object") throw bad();
   const target = decodeTarget(r.target);
   if (!target.ok) throw bad();
-  return Object.freeze({ target: target.value, lifecycle: r.lifecycle, displayGeneration: generation, viewed: r.viewed });
+  return Object.freeze({ target: target.value, lifecycle: r.lifecycle, displayGeneration: generation, viewed: r.viewed, focused: r.focused });
 }
 
 export const shellDisplay: DisplayShell = {
@@ -53,4 +61,9 @@ export const shellDisplay: DisplayShell = {
     await invoke("windows_close_secondary");
   },
   read: async () => displayView(await invoke<unknown>("windows_display")),
+  // true only for the one word the shell says, so a page that was told something else brings nothing forward in its own mind either
+  focus: async (target) => (await invoke<unknown>("windows_focus_target", { target })) === true,
+  focusMain: async () => {
+    await invoke("windows_focus_main");
+  },
 };

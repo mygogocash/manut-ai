@@ -34,6 +34,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.movedOpening": "이 레인을 전용 창에서 여는 중",
   "second.movedReturning": "이 레인을 돌려보내는 중",
   "second.returnHere": "이 레인을 이 창으로 돌려보내기",
+  "second.showWindow": "그 창 보기",
   "second.noteOpenFailed": "이 레인을 전용 창에서 열지 못해서 여기에 그대로 있어요.",
   "second.noteNotReady": "새 창이 뜨지 않아서 레인이 여기로 돌아왔어요.",
   "second.noteClosed": "창이 닫혔어요. 입력한 내용과 함께 레인이 여기로 돌아왔어요.",

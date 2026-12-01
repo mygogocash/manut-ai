@@ -2329,8 +2329,10 @@ pub fn run() {
         .plugin(app_window_guard())
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
+            // Close Window goes to the window that has the keyboard, as a request of its own that it takes once, and to no other
+            // window: it is not an event for every window (windows/focus.rs)
             if app_menu::is_close(id) {
-                let _ = app.emit(app_menu::CLOSE_EVENT, ());
+                windows::focus::menu_close(app);
             }
             // ⌘Q quits as the tray's Quit does, through `ExitRequested`, where the terminal helper's card may ask (item 153f)
             if app_menu::is_quit(id) {
@@ -2544,6 +2546,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         windows::windows_open_secondary,
         windows::windows_close_secondary,
         windows::windows_display,
+        windows::focus::windows_menu_take,
+        windows::focus::windows_focus_target,
+        windows::focus::windows_focus_main,
+        windows::focus::windows_close_self,
         open_external,
         account_env,
         account_clis,
@@ -3027,8 +3033,8 @@ mod tests {
     #[test]
     fn run_installs_the_guard_the_hook_and_the_command_and_builds_main_through_the_one_builder() {
         // main's to call: the caller guard gives a registered secondary only the bridge, and none of these is on it (item 163g adds the
-        // two that give the display back and read it)
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display"] {
+        // two that give the display back and read it, and item 163l the two that bring a window forward)
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }

@@ -222,6 +222,8 @@ export function ownerTerminalMover(sessions: SessionsStore = getSessions(), pane
     // the second window, so they stay out of a secondary page's module graph (merged in train 18)
     open: (target) => shellDisplay.open(target),
     close: (target) => giveBackWindowOf(shellDisplay, target),
+    focus: (target) => shellDisplay.focus(target),
+    focusMain: () => shellDisplay.focusMain(),
     bind: (role, owner, options) => bindTerminalOwner(assignment(role), shellBridge, owner, options),
   });
   followPlacement(mover);

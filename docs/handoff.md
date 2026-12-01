@@ -20,8 +20,8 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   Playwright shards and the macOS Rust tests in two halves; a run alone takes about 10 minutes, and it is 18 jobs, so
   bursts queue), train 18 (153f, 153i and 163j, with every finding of five reviews; 153f's Settings is the first
   place a person can turn the terminal helper on), and train 19 (108l, the API suite's `rows.filter` line, and the
-  daemon's proof deadline that failed the S2 test in most macOS runs), and 163k (the bottom panel's shells in the second
-  window).
+  daemon's proof deadline that failed the S2 test in most macOS runs), 163k (the bottom panel's shells in the second
+  window), and 163l (focus, menus and keys for the second window).
 - In flight: 108m's second round (the review's two should-fix points) on `sub4`, 153l (the daemon's startup under
   load) on `sub4`, 163o (the second window's review follow-ups) on `sub2`, and 163l (menus, focus and keys) on `sub3`.
 - Next: 163l, 163m and 163n after 163k; before 163n opens the second window, the three points under 163n in
@@ -944,6 +944,8 @@ Every switch that turns a built part on, and what each needs from the owner, is 
 
 ## Known flaky tests (they fail only under heavy load)
 
+- Rust 153h lane test (a stand-in agent in Python slower than its 6 s wait on CI's macOS runner, run 46682129394): the wait
+  is 30 s since 153l. If it fails at 30 s, the stand-in is stuck, not slow.
 - Rust `term_daemon` tombstones test (item 153e): failed under load in 108m's local run and on CI's macOS runner in 163k's
   first attempts (1 Dec evening, run 46666645955); passes alone. Seen first on 1 Dec morning in the lead's full-suite runs of
   153e. If it fails again, read its open helper's printed message names (153e's assertion prints them).

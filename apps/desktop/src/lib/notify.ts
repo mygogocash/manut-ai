@@ -13,6 +13,7 @@ import type { BridgeEvent } from "./protocol";
 import { t } from "../i18n";
 import { outsideSettings, presentOutside, routeAction, type Outside, type PresentContext, type Shown, type ShownAction } from "./outside";
 import { askTold, toldReady } from "./askTold";
+import { bringChatForward, bringLaneForward } from "../windows/holder";
 import { isMacPlatform } from "./power";
 import { revealHidden, showCommand } from "./secrets";
 
@@ -307,6 +308,11 @@ function armFocusOpen(open: () => void): void {
 /** What the caller does for a notification's buttons: Look first (and a click on the notification) and Approve. */
 export interface Handlers {
   open?: () => void;
+  /** Brings forward the window that holds what this notification opens, when that is another window of the app (a lane in the second
+   *  window), and says whether one came forward. Then Look first raises no other window and runs no `open`, so one click moves one
+   *  window and main is not navigated to a placeholder (item 163l). False when nothing came forward, and the click does what it always
+   *  did. Asked when the button is pressed, since the lane may have moved since the notification was shown. */
+  forward?: () => Promise<boolean>;
   /** The card's own answer, Allow once. Only ever called for a notification that carried an Approve button. */
   approve?: () => void | Promise<void>;
 }
@@ -350,8 +356,10 @@ async function performed(e: { actionId?: unknown; notification?: { id?: unknown 
   const pressed = routeAction(e.actionId, rec.shown);
   try {
     if (pressed === "look") {
-      await bringToFront();
-      rec.handlers.open?.();
+      if (!(await rec.handlers.forward?.())) {
+        await bringToFront();
+        rec.handlers.open?.();
+      }
     } else if (pressed === "approve" && rec.handlers.approve && !rec.answered) {
       rec.answered = true;
       await rec.handlers.approve();
@@ -463,7 +471,9 @@ export async function showNote(note: Note, onClick?: () => void, focusOpen = fal
   const src: Outside = note.ask
     ? { kind: "request", approval: note.ask.approval, member: note.ask.member, summary: note.body, canApprove: note.ask.canApprove, ...(note.ask.action === undefined ? {} : { action: note.ask.action }) }
     : { kind: "notice", title: note.title, body: note.body };
-  return showOutside(src, { open: onClick, approve }, note.tag, focusOpen, note.ask?.waiting ?? 1);
+  // the chat's key is `note.bot`, and for a session's own note its id: a lane held by the second window is that window's under either
+  const forward = async () => !!note.bot && ((await bringChatForward(note.bot)) || (await bringLaneForward(note.bot)));
+  return showOutside(src, { open: onClick, approve, forward }, note.tag, focusOpen, note.ask?.waiting ?? 1);
 }
 
 /** Work that waited while the Mac slept, shown once after it woke (`wokeAt`, ms) and only if something waited. */
