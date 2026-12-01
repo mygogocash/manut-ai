@@ -16,16 +16,17 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   file-editor.spec's older race fixed), train 15 (177, 153c, 153d and `claude-run.sh`), and trains 16 and 17 as
   one merge (108g, 163g, 153e, 153g, 163h and 153h, tests that never show a keychain dialog; train 16's CI failed on two
   things 153h had already fixed, so train 17 carried it), 108j on its own after two rounds of
-  fixes (the door token never on the wire; queues in bytes), the host key's Debug, and 180 (CI's run time: eight
+  fixes (the door token never on the wire; queues in bytes), the host key's Debug, 180 (CI's run time: eight
   Playwright shards and the macOS Rust tests in two halves; a run alone takes about 10 minutes, and it is 18 jobs, so
-  bursts queue).
-- In flight: 153f, 153i and 163j in train 18: a Claude Opus helper merges them onto train 17, fixes what the lead's
-  reviews found (153f: a blocker, a live shell offered as a kept one) and gates and pushes the train; the lead reviews its
-  resolutions and merges. 108l (108g's review follow-ups) is being built; the API suite's `rows.filter` line is fixed
-  on `fix/api-rows-filter` (a test's tripwire, not the store), waiting to merge with it.
+  bursts queue), and train 18 (153f, 153i and 163j, with every finding of five reviews; 153f's Settings is the first
+  place a person can turn the terminal helper on).
+- In flight: train 19 (108l, the preview window hardened in two rounds, and the API suite's `rows.filter` fix), green
+  but for the S2 test; the S2 test's fix (`fix/door-proof-deadline`: the app waits 5 s for the daemon's proof, from its
+  connect, while the daemon keeps its 3 s from its accept; a deadline is a timeout, not a refusal), checked under load
+  before it goes. 163k next, then 163l to 163n.
 - Next: 163k once 163j merges, then 163l, 163m and 163n; before 163n opens the second window, the three points under 163n
   in `docs/backlog-notes.md`. Every item gets the lead's review, a fresh read on another account, before it merges.
-- Capacity on 1 Dec: all four Codex accounts are out of credits, and the owner chose Claude accounts over a refill:
+- Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
   helpers run with `claude-run.sh` on `sub2`, `sub3` and `info`, never on Fronk's account (`~/.claude-fronk`; the owner, 1
   Dec). Each reaches its five-hour limit after a few hours of Opus and leaves its work in the worktree, and a continuation
   brief picks it up after the reset. Accounts `sub1` and `sub9` belong to an organisation that has turned Claude Code off.
@@ -40,12 +41,12 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   Paradev worktree's `.claude/settings.local.json` (the committed deny rules still hold). Local Rust suites leave the keychain
   tests to CI (`cargo test --locked -- --skip keychain`; the owner, 1 Dec: "skip this",
   `docs/decisions/2026-12-01-keychain-tests-locally.md`).
-- Codex's sandbox: about 24 keychain and system Rust tests fail inside it and pass in CI; launchd's 256 open files are too few
+- Codex's sandbox (Codex retired 1 Dec; kept for what it taught): about 24 keychain and system Rust tests fail inside it and pass in CI; launchd's 256 open files are too few
   for the API suite (the runner raises it); OpenAI's filter stops work that looks like attack tooling (177's fuzzer), which
   then goes to a Claude helper, unless the owner applies for OpenAI's Daybreak access.
 - The owner allowed fast-check as a dev dependency for 178 (30 Nov). The owner's answers of 30 Nov are in
-  `docs/decisions/2026-11-30-owner-answers.md`. Building is on Claude helpers while every Codex account
-  is out of credits (1 Dec).
+  `docs/decisions/2026-11-30-owner-answers.md`. Codex was retired by the owner on 1 Dec, so building
+  and reviews are on Claude helpers.
 - CodeRabbit reviews every pull request (30 Nov): treat its comments as a reviewer's (fix what is right, answer in the thread
   what is not); never change its settings or add a `.coderabbit.yaml` without asking Fronk; a review skipped for a seat goes to
   Fronk. It is not a merge gate: item branches still merge through the lead without a pull request.

@@ -28,7 +28,7 @@ import { readTermSettings } from "./term/settings";
 import { forgetHistory, pruneHistory, watchHistorySetting } from "./term/history";
 import { savedPanelKeys } from "../terminal/state";
 import { LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
-import { acpRow, agentDef, agentLabel, asksFirst, continues, draftAgent, draftFolder, draftOpen, hermesOnly, installLine, isBuiltin, isGone, isShell, isTerminalRec, OPEN_KEY, opensAs, pushRecent, savedOpen, RECENT_KEY, registerAcp, sessionMode, folderName, type AgentId, type OpenAs, type Unseen, type SessionRec } from "./agents";
+import { acpRow, agentDef, agentLabel, asksFirst, continues, draftAgent, draftFolder, draftOpen, hermesOnly, installLine, isAgentId, isBuiltin, isGone, isShell, isTerminalRec, OPEN_KEY, opensAs, pushRecent, savedOpen, RECENT_KEY, registerAcp, SHELL, sessionMode, folderName, type AgentId, type OpenAs, type Unseen, type SessionRec } from "./agents";
 import { clearSuggestion, noteSuggestion } from "../chat/suggestion";
 import { suggestOn, suggestWorks } from "../lib/suggest";
 import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./titleWords";
@@ -41,7 +41,9 @@ import { localBot } from "../peers/peerKey";
 import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
 import { createSentFiles, type Prepared } from "./sentFiles";
 import { createSteerQueue } from "./steerQueue";
-import { createTerminals, loadXterm, type Xterm } from "./terminals";
+import { createTerminals, loadXterm, type Adoptable, type Xterm } from "./terminals";
+import { isDaemonId, KEPT_GONE, KEPT_UNREACHABLE, type DaemonHeld } from "./term/daemon";
+import type { TermOwner } from "./termOwner";
 import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFile, EventOf, Msg } from "../lib/protocol";
 import { settleApproval } from "../chat/cards/respond";
 import { afterBranchRead, beforeBranchRead, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
@@ -133,6 +135,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** TERMINALS sessions put back after a restart whose kept history goes into their terminal before their program's
    *  first output (once). */
   const histBack = new Set<string>();
+  /** TERMINALS rows whose program the terminal helper keeps (item 153f): their terminal takes it up again instead of starting
+   *  one, once; where the helper no longer has it the row does what a restart always did. */
+  const adopts = new Map<string, Adoptable>();
   /** Each TERMINALS session's history keeping (term/history.ts). */
   const histOf = new Map<string, { touch: () => void; stop: () => void; flush: () => void }>();
   watchHistorySetting(host);
@@ -626,6 +631,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   const handleAgentEvent = (id: string, proc: ChatProc) => (ev: ChatEvent) => {
     if (procs.get(id) !== proc && ev.event !== "exit") return; // an old process of this session (Terminal toggle)
+    // A lane the terminal helper keeps says so before anything else (`session.kept`, item 153h), so a process whose first event is
+    // another runs in the app and the session is kept no longer. This is where its flag goes after a start: until then it stays,
+    // through any failure, so a Resume never runs a second agent beside a lane the helper may keep (train 18 review).
+    if (!proc.spoke && procs.get(id) === proc) {
+      proc.spoke = true;
+      if (ev.event !== "session.kept" && rec(id)?.daemonKept) patchRec(id, { daemonKept: undefined });
+    }
     if (ev.event === "session.kept") {
       proc.kept = true;
       proc.adopted = ev.adopted !== false;
@@ -893,9 +905,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   const startAgentChat = async (id: string, resume?: string, adoptOnly = false) => {
     const r = rec(id)!;
+    // A session saved as kept in the terminal helper (item 153h): any start of it asks the helper for its lane first, and the shell
+    // starts nothing beside a kept agent when the helper cannot be asked (153h review, blocker). The flag stays through the start:
+    // the process's first event says whether the helper keeps it (`handleAgentEvent`), and a start that fails, partway through the
+    // helper's list or an attach included, leaves it for the next Resume to ask again (train 18 review).
+    const kept = r.daemonKept === true;
     const proc: ChatProc = { kind: "agent" };
     procs.set(id, proc);
-    if (!adoptOnly) patchRec(id, { daemonKept: undefined, historyMissing: undefined });
+    if (!adoptOnly) patchRec(id, { historyMissing: undefined });
     // a new process can take back only what it was sent itself (its own rewind)
     if (state.live[id]?.rewind) patchLive(id, { rewind: false });
     // and so no turn kept before it can be rewound: their snapshots go
@@ -907,7 +924,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // workflow's Ask): named at the start (item 89), so it holds from the first turn; none, and the shell picks the careful one
       const mode = machineStarts.has(id) ? undefined : r.forkFrom ? ASK_MODE[r.agent] : r.mode && modesOf(r.agent).includes(r.mode) ? r.mode : undefined;
       // the adoption flag is named only when set, so every other start calls the host exactly as before (item 153h)
-      const tail: [fork?: boolean, adoptOnly?: boolean] = adoptOnly ? [r.forkFrom ? true : undefined, true] : r.forkFrom ? [true] : [];
+      const tail: [fork?: boolean, adoptOnly?: boolean, kept?: boolean] = kept
+        ? [r.forkFrom ? true : undefined, adoptOnly ? true : undefined, true]
+        : adoptOnly
+          ? [r.forkFrom ? true : undefined, true]
+          : r.forkFrom
+            ? [true]
+            : [];
       proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...tail);
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
@@ -930,8 +953,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       void readBranch(id);
     } catch (e) {
       if (procs.get(id) === proc) procs.delete(id);
+      // the helper that may keep this session's agent cannot be asked: nothing was started beside it, and the row waits with its
+      // flag, saying why, for a Resume that asks again
+      if (errText(e) === KEPT_UNREACHABLE) {
+        patchRec(id, { status: "exited", paused: true, daemonKept: true, historyMissing: undefined, error: tr("daemon.kept.unreachable") });
+        return;
+      }
       if (adoptOnly) {
-        patchRec(id, { status: "exited", paused: true, daemonKept: undefined, historyMissing: undefined });
+        // only a helper that was asked and keeps no lane of it lets the flag go; a list or an attach that failed partway proves
+        // nothing of the agent it may still keep, and the shell's connection may be dead for the rest of this launch
+        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, ...(errText(e) === KEPT_GONE ? { daemonKept: undefined } : {}) });
         return;
       }
       // the shell's refusal to start an agent whose ask rules it could not prove (acp_chat.rs NO_RULES), translated
@@ -1764,6 +1795,52 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return id;
   };
 
+  // ---- kept terminals the page does not have a row for (item 153f) --------------------------------------------------------
+
+  /** Kept programs a press of Stop has ended, by the helper's name, and when: one may still be in its hang-up, when the helper refuses to
+   *  attach it and a refusal it cannot attribute ends the shell's connection to it, so it is neither offered nor opened again for a while. */
+  const closingKept = new Map<string, number>();
+  const CLOSING_MS = 30_000;
+  /** The helper's names of the programs this page has a row for (taken up or about to be), and of those it is stopping, so what else it
+   *  keeps can be offered. */
+  const keptIds = (): Set<string> => {
+    const now = Date.now();
+    for (const [id, at] of closingKept) if (now - at > CLOSING_MS) closingKept.delete(id);
+    return new Set([...state.list.flatMap((r) => (r.daemon ? [r.daemon] : [])), ...[...adopts.values()].map((a) => a.daemon), ...closingKept.keys()]);
+  };
+
+  /** Open a kept program the page has no row for (its record was cleared) as a TERMINALS row: the row's terminal takes the
+   *  program up, with its screen as it stands. Null when the program is not one the page can show (an agent it does not know). */
+  const openKept = (held: DaemonHeld): string | null => {
+    // never a program some app holds now (a row's terminal, the bottom panel's shell): taking it would leave that terminal with nothing
+    if (!held.running || held.attached || held.local !== null || !isDaemonId(held.id) || keptIds().has(held.id)) return null;
+    // only the person's shell or an agent the page offers: a name it does not know is left to the list's Stop
+    const agent: AgentId | null = held.label === "shell" ? SHELL : isAgentId(held.label) && (isBuiltin(held.label) || !!acpRow(held.label)) && asksFirst(held.label) ? held.label : null;
+    if (!agent || !host.daemonAdopt) return null;
+    const id = `s${++seq}`;
+    const asTerminal = !isShell(agent) && sessionMode(state.agents, { agent }) !== "terminal";
+    const r: SessionRec = { id, linkId: freshLinkId(), agent, cwd: held.folder, startedAt: held.startedAtMs, status: "starting", view: "terminal", ...(asTerminal ? { open: "terminal" as const } : {}), fgAgent: null };
+    adopts.set(id, { daemon: held.id, auto: false });
+    set({ list: [r, ...state.list] });
+    store().actions.openSession(id);
+    return id;
+  };
+
+  /** Stop a kept program the page has no row for: only ever a press. It is taken up for a moment and then closed, as any
+   *  terminal is, so the helper hangs it up and then kills it after a grace period. False when the helper no longer has it. */
+  const stopKept = async (held: DaemonHeld): Promise<boolean> => {
+    // never a program some app holds now: Stop must not end a shell someone is typing in
+    if (!host.daemonAdopt || held.attached || held.local !== null || keptIds().has(held.id)) return false;
+    closingKept.set(held.id, Date.now());
+    try {
+      const a = await host.daemonAdopt(held.id, () => undefined, () => undefined);
+      await host.close(a.id);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   /** The CLI running in the foreground of session `id`'s terminal (the shell's foreground-process event), or null. */
   const setSessionFg = (id: string, agent: string | null) => {
     const r = rec(id);
@@ -2032,6 +2109,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histOf,
     termAgain,
     histBack,
+    adopts,
   });
   const { termRuns, disposeTerm, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
 
@@ -2183,7 +2261,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * oh-my-hermes folder chat is attached again (`folder.resume`), paused with the reason when the bridge refuses; any
    * other running one comes back paused; ended ones stay ended (with Restart).
    */
-  const restore = (saved: SavedSession[], manual = false) => {
+  const restore = (saved: SavedSession[], manual = false, closedAt?: number) => {
     if (restored || state.list.length > 0) return;
     restored = true;
     if (!saved.length) {
@@ -2273,6 +2351,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // a TERMINALS Claude Code or Codex session that was running continues its own conversation in a fresh terminal;
       // an oh-my-hermes one starts again, and `omh` reopens what it dropped there
       const termAuto = !manual && !terminalOnly && s.running && mode === "terminal" && termComesBack(s);
+      // a terminal the helper kept through the restart is taken up again, whatever it would have done without the helper (item
+      // 153f): the row starts, and its terminal adopts the program. Nothing starts if the helper no longer has it.
+      const adoptable = !terminalOnly && s.running && mode === "terminal" && !!s.daemon && !!host.daemonAdopt && !s.helperOf;
       // an oh-my-hermes folder chat that was running is attached again (rule 3: only one the bridge made)
       const folderAuto = !manual && s.running && mode === "hermes" && !!s.agentSession && !!s.bot && !folderTaken.has(`${s.bot}\0${s.agentSession}`);
       if (folderAuto) folderTaken.add(`${s.bot}\0${s.agentSession}`);
@@ -2284,7 +2365,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // a chat agent comes back as its chat (its terminal view would start the program on sight)
         view: mode === "terminal" ? "terminal" : "chat",
         ...(s.open === "terminal" ? { open: s.open } : {}),
-        status: auto || termAuto || folderAuto ? "starting" : s.failed ? "failed" : "exited",
+        status: auto || termAuto || folderAuto || adoptable ? "starting" : s.failed ? "failed" : "exited",
         exitCode: s.running ? null : (s.exitCode ?? null),
         ...(s.error && !s.running ? { error: s.error } : {}),
         ...(s.agentSession ? { agentSession: s.agentSession } : {}),
@@ -2311,9 +2392,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.continuedIn ? { continuedIn: s.continuedIn } : {}),
         ...(s.job ? { job: s.job } : {}),
         ...(s.helperOf ? { helperOf: s.helperOf } : {}),
-        ...(s.running && !auto && !termAuto && !folderAuto ? { paused: true } : {}),
+        ...(s.running && !auto && !termAuto && !folderAuto && !adoptable ? { paused: true } : {}),
       };
       list.push(r);
+      if (adoptable) adopts.set(s.id, { daemon: s.daemon!, auto: termAuto, ...(closedAt !== undefined ? { closedAt } : {}) });
       seq = Math.max(seq, Number(s.id.slice(1)) || 0);
       if (mode !== "terminal") {
         keys.set(s.id, `agent:${s.id}`);
@@ -2381,7 +2463,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }));
     });
     // their terminals are made and started now, off the page (a view that opens one later takes it as it is)
-    const now = [...termAgain].filter((id) => !omhLater.includes(id));
+    const now = [...new Set([...termAgain, ...adopts.keys()])].filter((id) => !omhLater.includes(id));
     if (now.length && typeof document !== "undefined") void loadXterm().then((m) => now.forEach((id) => startOffPage(m, id)));
     // the folder chats once the bridge has put back the bots: refused or failed, a row is paused with the reason
     if (folderAgain.length)
@@ -2760,6 +2842,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     /** The chat linked by Continue with that works in session `id`'s lane now, so `id` waits (null: none). */
     waitsFor,
     startTerminal,
+    keptIds,
+    openKept,
+    stopKept,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,
@@ -2927,6 +3012,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     },
     /** Session `id` has a terminal in this page load (an ended one keeps its output until it is closed). */
     hasTerm: (id: string) => terms.has(id),
+    /** Session `id`'s terminal owner, null while it has no terminal in this page load: what a display of it in another window is
+     *  carried through (item 163j; windows/owner.ts). */
+    terminalOwner: (id: string): TermOwner | null => terminals.ownerFor(id),
     previewHistory,
     /** Changes each time Restart starts session `id`'s terminal program again. */
     termRun: (id: string) => termRuns.get(id) ?? 0,

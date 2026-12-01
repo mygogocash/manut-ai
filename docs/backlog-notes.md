@@ -103,10 +103,6 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 - Read closely: each output message acknowledged once, the image boundary, one writer and one resize authority, and nothing a
   person sees today changing.
 
-## 163j
-
-- Needs 163i's finer image boundary, or no default terminal can move.
-
 ## 163n
 
 - Before anything opens the second window (from the lead's review of 163g, 1 Dec): narrow the `secondary` window's

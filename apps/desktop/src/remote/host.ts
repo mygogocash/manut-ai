@@ -41,6 +41,7 @@ import { DoorLink, type DoorShell } from "./door";
 import { Roads } from "./roads";
 import { Projector, askBinding } from "./project";
 import { type PushStore, PushPlan, memoryPushStore } from "./push";
+import { askTold, toldReady } from "../lib/askTold";
 import { type ChatSources, type MacActions, Server } from "./serve";
 import type { MachineViews } from "./views";
 import type { MachineTerminals, RemoteTerminalRow } from "./terminals";
@@ -148,7 +149,7 @@ export class RemoteMac {
   readonly #projector = new Projector();
   readonly #pushes: PushStore;
   /** Which asks were pushed for, or let go by, and when the last push went (push.ts). */
-  readonly #pushPlan = new PushPlan();
+  readonly #pushPlan = new PushPlan(askTold("push"));
   #on = false;
   #linkState: LinkState | "no_origin" | "no_keychain" = "stopped";
   #pairingView: PairingView = { phase: "idle" };
@@ -161,6 +162,8 @@ export class RemoteMac {
     this.#timers = deps.timers ?? systemTimers;
     this.#pushes = deps.pushes ?? memoryPushStore();
     deps.terminals?.subscribe(() => this.#changed());
+    // the asks that opened before the ledger of earlier lives was read are weighed once it is (push.ts `consider`)
+    void toldReady().then(() => this.#maybePush());
   }
 
   get isOn(): boolean {

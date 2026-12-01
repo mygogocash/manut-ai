@@ -19,6 +19,9 @@ export class FakeShell {
   readonly published: Snapshot[] = [];
   /** A hint that a window never hears, as when the event is lost. */
   dropHints = false;
+  /** The window is gone and the shell's registry revoked it (windows.rs `revoke_secondary`): main's publishes are refused, nothing is
+   *  handed to main, and the window reads and sends nothing. */
+  revoked = false;
   /** The next calls of these commands fail at the transport, as an IPC that did not answer. */
   failNext = new Map<string, number>();
   private readonly heard: Record<"main" | "secondary", Set<() => void>> = { main: new Set(), secondary: new Set() };
@@ -44,19 +47,19 @@ export class FakeShell {
         throw new Error("the stand-in answers no bootstrap: a test passes the registration it wants");
       },
       snapshot: async (seen: SnapshotIdentity) => {
-        if (owner || this.fails("snapshot")) return this.refuse("not_available");
+        if (owner || this.revoked || this.fails("snapshot")) return this.refuse("not_available");
         const wrong = generationRefusal(seen, this.assigned);
         if (wrong) return this.refuse(wrong);
         return this.snapshot ? { ok: true, value: this.snapshot } : this.refuse("snapshot_required");
       },
       enqueue: async (input) => {
-        if (owner || this.fails("enqueue")) return this.refuse("not_available");
+        if (owner || this.revoked || this.fails("enqueue")) return this.refuse("not_available");
         if (!this.snapshot) return this.refuse("snapshot_required");
         return this.ledger.enqueue(input, this.snapshot.identity, Date.now());
       },
       receipt: async (seen, operationId) => (owner || this.fails("receipt") ? this.refuse("not_available") : this.ledger.receipt(operationId, seen)),
       publish: async (input) => {
-        if (!owner || this.fails("publish")) return this.refuse("not_available");
+        if (!owner || this.revoked || this.fails("publish")) return this.refuse("not_available");
         const decoded = decodeSnapshot(input);
         if (!decoded.ok) return decoded;
         const wrong = generationRefusal(decoded.value.identity, this.assigned);
@@ -68,6 +71,7 @@ export class FakeShell {
       },
       drain: async () => {
         if (!owner || this.fails("drain")) return this.refuse("not_available");
+        if (this.revoked) return { ok: true, value: null };
         if (!this.snapshot) return this.refuse("snapshot_required");
         const started = this.ledger.startNext(this.snapshot.identity, Date.now());
         const delivery: Delivery | null = started ? { sender: "secondary", target: this.assigned.target, intent: started.intent, receipt: started.receipt } : null;

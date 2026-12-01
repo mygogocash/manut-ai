@@ -31,6 +31,17 @@ use crate::platform::Os;
 #[path = "sessions/daemon.rs"]
 mod daemon;
 
+/// Without a helper (Linux, Windows) the page reads the saved switch and nothing else, and a press finds nothing to stop.
+#[cfg(not(target_os = "macos"))]
+impl Sessions {
+    pub(crate) fn helper_status(&self, home: &Path) -> crate::term_daemon::settings::Status {
+        crate::term_daemon::settings::status(home)
+    }
+    pub(crate) fn stop_helper(&self, _named: usize) -> crate::term_daemon::settings::StopResult {
+        crate::term_daemon::settings::StopResult::NoHelper
+    }
+}
+
 /// One agent program manut may start.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Agent {
@@ -1348,10 +1359,24 @@ impl Sessions {
     where
         F: FnMut(Output) + Send + 'static,
     {
+        self.start_shell_as(cwd, shell, home, cols, rows, true, sink)
+    }
+
+    /// The same, saying whether the terminal helper may keep it. A TERMINALS Shell row's shell may (`kept`): its row saves the helper's
+    /// name for it and a later page takes it up again (item 153f). The bottom panel's shell runs in the app, as scripts and sign-in
+    /// do, until a later item adopts panel tabs: it has no row to come back to, so a shell the helper kept for it would run on with no
+    /// owner after every reload and every quit with Keep, and pile up until the helper refused new terminals.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_shell_as<F>(&self, cwd: Option<&str>, shell: Option<&str>, home: &Path, cols: u16, rows: u16, kept: bool, sink: F) -> Result<(u32, PathBuf, Option<String>), String>
+    where
+        F: FnMut(Output) + Send + 'static,
+    {
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
         let at = shell_cwd(cwd, home);
-        Ok((self.spawn_kept("shell", command_for(argv, &at, None, &[]), &at, &[], cols, rows, sink)?, at, missing))
+        let command = command_for(argv, &at, None, &[]);
+        let id = if kept { self.spawn_kept("shell", command, &at, &[], cols, rows, sink)? } else { self.spawn_cmd(command, &at, &[], cols, rows, sink)? };
+        Ok((id, at, missing))
     }
 
     /// Settings › Accounts › GitHub "Sign in to another account": gh's own sign-in (`gh auth login`, or with
@@ -1402,6 +1427,11 @@ impl Sessions {
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         if let Some(remote) = self.remote_session(id) {
+            // an ended program has no terminal to resize: the page's size changes after the end are told nothing (the helper drops
+            // a resize for a program that cannot take one, as it drops any frame for one program alone; train 18 review)
+            if remote.exited.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             let size = clamp_size(cols, rows);
             return remote.client.send(crate::term_daemon::messages::Message::Resize { id: remote.record.id.clone(), size: crate::term_daemon::records::Size { rows: size.rows, cols: size.cols } }, &[]);
         }
@@ -1438,18 +1468,43 @@ impl Sessions {
         }
     }
 
-    /// Stop every session now (the app is quitting).
+    /// Stop every session now, those the helper keeps included (the app is quitting and the person chose Stop, or a test).
     pub fn close_all(&self) {
         #[cfg(target_os = "macos")]
-        {
-            let remotes: Vec<_> = self.remote.lock().unwrap().drain().map(|(_, r)| r).collect();
-            for remote in remotes { remote.client.close(&remote.record.id); }
+        self.close_kept();
+        self.close_local();
+    }
+
+    /// What a quit does with this app's sessions: Keep lets go of the helper's, which run on, and ends the rest of the
+    /// app's own; Stop ends everything. Which of them is the person's answer ([`crate::term_daemon::page::exit_choice`]).
+    pub fn quit(&self, keep: bool) {
+        #[cfg(target_os = "macos")]
+        if keep {
+            self.detach_kept();
+            self.close_local();
+            return;
         }
+        let _ = keep;
+        self.close_all();
+    }
+
+    /// Stop every session this app itself holds (a script, a sign-in, a terminal the helper does not keep). The helper's
+    /// are not touched: they are let go of by [`Sessions::detach_kept`] or ended by [`Sessions::close_all`], by a press.
+    pub fn close_local(&self) {
         let all: Vec<(u32, Live)> = self.live.lock().unwrap().drain().collect();
         let handles: Vec<_> = all.into_iter().map(|(id, s)| named(format!("manut-pty-{id}-close"), move || stop(s, Duration::from_millis(400)))).collect();
         for h in handles {
             let _ = h.join();
         }
+    }
+
+    /// What a page load does (the page's reset): whatever an earlier page left running that the helper does not keep ends,
+    /// as it always has ("a reloaded window leaves nothing running unseen"), and the terminals the helper keeps are let
+    /// go of and never ended, so the new page can adopt them (`daemon_adopt`). Ending them is a press, never a reload.
+    pub fn close_unkept(&self) {
+        #[cfg(target_os = "macos")]
+        self.detach_kept();
+        self.close_local();
     }
 
     /// Watch which agent CLI runs in session `id`'s foreground ([`crate::fg`]): `on_change` gets the agent id (or

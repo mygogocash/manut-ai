@@ -12,6 +12,7 @@
 import type { BridgeEvent } from "./protocol";
 import { t } from "../i18n";
 import { outsideSettings, presentOutside, routeAction, type Outside, type PresentContext, type Shown, type ShownAction } from "./outside";
+import { askTold, toldReady } from "./askTold";
 import { isMacPlatform } from "./power";
 import { revealHidden, showCommand } from "./secrets";
 
@@ -415,7 +416,8 @@ async function toSystem(shown: Shown, handlers: Handlers): Promise<void> {
 let lastWaitedShownAt: number | undefined;
 
 /** Asks already given their one chance to notify. A request asked again (a replay of the shop after a reconnect) does not
- *  ring again, and one that waited out quiet hours does not ring when they end: it waits in the app. */
+ *  ring again, and one that waited out quiet hours does not ring when they end: it waits in the app. A restart forgets this
+ *  set; `askTold` (item 153i) keeps the ids across one while the terminal helper is on. */
 const notified = new Set<string>();
 
 /** The one way anything is shown outside the window: notify-rules rules on it (quiet hours, hidden details, sound and
@@ -451,6 +453,12 @@ export async function showNote(note: Note, onClick?: () => void, focusOpen = fal
   if (note.ask) {
     if (notified.has(note.ask.id)) return false;
     notified.add(note.ask.id);
+    // A lane the terminal helper kept comes back after a restart with its waiting ask rebuilt under the agent's own request
+    // id (item 153i, rule S3), and this page has no memory of the one that went: an ask told then is not told again.
+    await toldReady();
+    const told = askTold("note");
+    if (told.earlier(note.ask.id)) return false;
+    told.keep(note.ask.id);
   }
   const src: Outside = note.ask
     ? { kind: "request", approval: note.ask.approval, member: note.ask.member, summary: note.body, canApprove: note.ask.canApprove, ...(note.ask.action === undefined ? {} : { action: note.ask.action }) }

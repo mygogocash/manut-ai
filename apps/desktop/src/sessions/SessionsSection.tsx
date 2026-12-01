@@ -35,6 +35,8 @@ import { groupOf, groupSessions, paneOf } from "./splitState";
 import type { Layout } from "../terminal/layout";
 import { usePendingRequests } from "./termShare";
 import { countRender, useAnyFlowing, useTermFace } from "./termActivity";
+import { keptMinutes } from "./term/daemon";
+import { keptLine } from "./term/daemonWords";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, pathKey, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { rowChoices } from "../sidebar/RowMenu";
@@ -1534,6 +1536,8 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const markAgent = termMarkAgent(rec);
   const age = ageMs(act.lastOut ?? rec.startedAt, now);
   const activity = termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: act.oscTitle });
+  // a program the terminal helper kept while the app was closed says so, until the person presses a key in it (item 153f)
+  const kept = keptLine({ minutes: keptMinutes(rec.keptSince, now), status: rec.status, exitCode: rec.exitCode });
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
   const running = !lifecycle && live && markAgent !== null;
   const rowMark = useRowMarks()[sessionRowKey(rec)];
@@ -1615,13 +1619,13 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
                 </span>
               </>
             )}
-            {(finished || activity.line) && (
+            {(kept || finished || activity.line) && (
               <>
                 <span className="tr-dot" aria-hidden="true">
                   ·
                 </span>
-                <span className="tr-line" data-testid="term-line">
-                  {finished || activity.line}
+                <span className="tr-line" data-testid={kept ? "term-kept" : "term-line"}>
+                  {kept || finished || activity.line}
                 </span>
               </>
             )}

@@ -1162,7 +1162,7 @@ mod session_tests {
             .unwrap();
         assert!(!app.contains("libc::socket("));
         assert!(!app.contains("new_socket("));
-        assert!(include_str!("client.rs").contains("door::connect_app(path, key)"));
+        assert!(include_str!("client.rs").contains("door::connect_app_health(path, key)"));
     }
 }
 

@@ -30,6 +30,7 @@ import { cont } from "./ko/cont";
 import { copy } from "./ko/copy";
 import { ctl } from "./ko/ctl";
 import { customize } from "./ko/customize";
+import { daemon } from "./ko/daemon";
 import { dev } from "./ko/dev";
 import { diff } from "./ko/diff";
 import { disk } from "./ko/disk";
@@ -205,6 +206,7 @@ export const ko: Record<Key, string> = {
   ...copy,
   ...ctl,
   ...customize,
+  ...daemon,
   ...dev,
   ...diff,
   ...disk,

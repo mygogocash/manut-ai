@@ -137,9 +137,15 @@ type LaneAction =
   | { readonly kind: "preview-reload"; readonly resourceId: string }
   | (AskReference & { readonly kind: "approval-response"; readonly choiceId: string })
   | (AskReference & { readonly kind: "clarification-response"; readonly choiceId: string; readonly text: string });
+// A terminal's actions name the stream they were made against (`generation`, the owner's own count of how many times the display's
+// copy of the screen was started over), not the screen sequence of a snapshot: the program prints while the person types, so a key
+// typed against the last screen would be refused as stale nearly every time the program echoes. The owner refuses a stream that has
+// moved on (sessions/termOwner.ts `user`, `userResize`). `terminal-delivered` says the page in the view was taken in, by the sequence
+// the intent saw: the owner sends the next page only after it (windows/terminalBinding.ts).
 type TerminalAction =
-  | { readonly kind: "terminal-input"; readonly data: string }
-  | { readonly kind: "terminal-resize"; readonly columns: number; readonly rows: number };
+  | { readonly kind: "terminal-input"; readonly generation: number; readonly data: string }
+  | { readonly kind: "terminal-resize"; readonly generation: number; readonly columns: number; readonly rows: number }
+  | { readonly kind: "terminal-delivered" };
 type DisplayAction = { readonly kind: "return" } | { readonly kind: "focus" };
 export type Action = LaneAction | TerminalAction | DisplayAction;
 

@@ -33,6 +33,8 @@ import { ANSI_NORMAL, CUSTOM_THEME_ID, customTermTheme, TERM_THEMES, termThemePi
 import { TermPreview } from "./TermPreview";
 import { TermImport, type ImportCandidate } from "./TermImport";
 import { Row } from "../DevRow";
+import { DaemonSettings } from "./DaemonSettings";
+import { HelperCard } from "../../terminal/HelperCard";
 
 type Mode = "dark" | "light";
 
@@ -139,6 +141,8 @@ export function TerminalPage() {
 
   return (
     <div className="st-page st-wide tm" data-testid="term-settings">
+      {/* a helper whose terminals cannot reach Apple's certificate service (item 153i): only while its switch is on */}
+      <HelperCard />
       <div className="st-gh st-gh0">{t("term.theme")}</div>
       <TermPreview theme={candidate?.theme ?? picked} settings={candidate?.settings ?? term} />
       <div className="tm-bar">
@@ -322,6 +326,9 @@ export function TerminalPage() {
           />
         </Row>
       </div>
+
+      {/* the helper that keeps terminals through a quit (item 153f): drawn only where the shell says something of one */}
+      <DaemonSettings />
     </div>
   );
 }

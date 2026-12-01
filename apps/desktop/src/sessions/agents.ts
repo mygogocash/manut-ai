@@ -386,6 +386,12 @@ export interface SessionRec {
   historyMissing?: boolean;
   /** Native confirmed that this chat lives in the daemon; the next page tries adoption before Resume. */
   daemonKept?: boolean;
+  /** The terminal helper's name for the program this row's terminal runs, when the helper keeps it (item 153f, behind its
+   *  switch): saved with the row, so the next page load takes the same program up again instead of starting a new one. */
+  daemon?: string;
+  /** When the app was closed, for a row whose terminal the helper kept through it: its line says how long the program ran
+   *  meanwhile. Not saved. Cleared at the person's first key. */
+  keptSince?: number;
   /** The name the person gave it (Rename); none = the automatic one. */
   title?: string;
   /** The title the agent gave its conversation (Claude Code's own title, a Codex thread name). */
