@@ -41,19 +41,6 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
   `views.ts` reports input sent without a hold as done; no `on_download` is set (refuse by name); `Cargo.toml` should name
   the `NSImage` feature rather than lean on tao's.
 
-## 108j
-
-- The owner said yes on 30 Nov, as recommended: desktop to machine only, off by default, private addresses only, never
-  announced on the network, the same pairing, K and passkeys as the relay and Tailscale; built last of 108.
-- A socket the Rust shell opens and hands to the page over a Tauri channel, as 78f's door hands frames the other way
-  (part 12). No shortcut on a private network (part 2): a network being private says nothing about the person's yes.
-- The lead's review (1 Dec) held it out of train 16: the local road dialled `ws://` and its first message carried the
-  device's door token, a bearer the door and the cloud relay both accept, so anyone on the Wi-Fi could take it and replay
-  it. The 27 Nov row had assumed the end-to-end channel covered the hello. The fix (brief `108j-opus-fix.md`): the token
-  never leaves the desktop on the local road; the hello carries an HMAC over a fresh nonce and the time, keyed by the
-  token's hash, and the door stays silent before it. With it: a private peer on every socket, at most four waiting per
-  peer, no tunnel interfaces, bounded buffers, and `road.local` to desktops only.
-
 ## 108k
 
 - In flight on `feat/web-terminal`: built by Codex on 30 Nov, with its own checks green (web 1,024 tests at
