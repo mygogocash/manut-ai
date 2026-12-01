@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 4, ready to build 1, waiting on another item 4, waiting on the owner 13, later 6, parked 4.
+In flight 4, ready to build 2, waiting on another item 4, waiting on the owner 12, later 6, parked 4.
 
 ## In flight (4)
 
@@ -19,13 +19,14 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 153i | `feat/daemon-health` | Health and the machine: the trust probe and `health` in `hello-ack`, the degraded card, `machine_status`'s helper field, 108a's consent line, the notify rules once for ... | Sonnet |
 | 163j | `feat/terminal-display` | Display one session terminal in secondary and move it back on failure/close, preserving its identity and supported screen state. Done when: Transfer/close/crash/ended ... | Sonnet |
 
-## Ready to build (1)
+## Ready to build (2)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
 | 108l | The preview window, hardened after the lead's review of 108g: the port gate holds the preview's own address, not only its port; reading a picture, letting go and closing ... | Sonnet |
+| 180 | CI's run time, the loop the owner picked on 1 Dec: a run takes about 20 minutes and the four desktop Playwright shards (9 to 13 minutes each) are its long pole. Profile ... | Opus |
 
 ## Waiting on another item (4)
 
@@ -36,7 +37,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 163m | Implement main hide/quit, owner-loss/reload and shop/runtime-switch lifecycle handling, preserving tray/outpost shutdown and owner-held buffers. No window restore. Done ... | 163l | Opus |
 | 163n | Final native/security/accessibility pass, packaged CSP checks, documentation/credits and release enablement after the lead's review. No new capability or scope. Done ... | 163m | Opus |
 
-## Waiting on the owner (13)
+## Waiting on the owner (12)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -45,7 +46,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 111e | Left of the old 111: native iPhone and Android apps (Live Activities and swipes need one) or the installed web app kept, Windows on ARM, a code-signing certificate for ... | the owner |
 | 141b | Signing apart from the build (the sixth read's M3, its first fix): the release and the nightly build with `tauri build --no-sign` and no secret, then one job on a fresh ... | the first signed release |
 | 153j | Hardening and the owner's check: the code requirement on a peer's audit token on signed builds (`SecCode`), the keychain's access list (no longer a gate: the owner, 30 ... | a signed build |
-| 180 | Which loop to make faster (the owner's "100x" of 29 Nov): the edit-and-test loop (only the tests a change touches, locally and in CI), CI's 12 to 14 minutes (the desktop ... | the owner |
 | 181 | Release signing: make the GitHub Environments `release` and `nightly` and move the signing secrets (item 141's steps in `docs/releasing.md`), and say whether a stable ... | the owner |
 | 182 | Merge pull request #1 (`pilot/week-1`) into `main` when happy, which turns on Dependabot, the weekly CodeQL scan and the Deploy dev and Release desktop buttons; then the ... | the owner |
 | 183 | Confirm the dev console behind Cloudflare Access: open the console's `/ops` on dev, sign in with the emailed code, paste the operator key; the shop list should load | the owner |

@@ -176,7 +176,9 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
   test files in 5.75 s, 88 percent of it module import and setup.
 - The choices: the edit-and-test loop (only the tests a change touches, locally and in CI, the honest 100x for "did I break
   it"); CI itself (profile the long shards, cut import and setup); or Buddy's answer on Connected (stream it instead of
-  answering whole). The owner picks one.
+  answering whole). The owner picked CI's run time on 1 Dec (`docs/decisions/2026-12-01-owner-answers.md`).
+- Measured on 1 Dec (train 17's run 46574221489): Playwright shards 8 m 52 s to 12 m 28 s, Rust on macOS 7 m 30 s, desktop
+  tests 2 m 35 s, the phone runs about 6 to 7 minutes, the rest under 2 minutes; about 20 minutes from push to green.
 
 ## 181
 

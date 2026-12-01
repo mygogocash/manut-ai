@@ -22,10 +22,10 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   clear); a Claude Opus helper is fixing it (`docs/backlog-notes.md`, 108j). 108l, 108g's review follow-ups, is next.
 - Next: 163k once 163j merges, then 163l, 163m and 163n; before 163n opens the second window, the three points under 163n
   in `docs/backlog-notes.md`. Every item gets the lead's review, a fresh read on another account, before it merges.
-- Capacity on 1 Dec: all four Codex accounts are out of credits, so building is on Claude helpers (`claude-run.sh`) on
-  `sub2`, `sub3`, `info` and `fronk`. Each reaches its five-hour limit after a few hours of Opus (`fronk` at 10:30,
-  `sub3` and `info` at 11:15) and leaves its work in the worktree, and a continuation brief picks it up after the reset.
-  Accounts `sub1` and `sub9` belong to an organisation that has turned Claude Code off.
+- Capacity on 1 Dec: all four Codex accounts are out of credits, and the owner chose Claude accounts over a refill:
+  helpers run with `claude-run.sh` on `sub2`, `sub3` and `info`, never on Fronk's account (`~/.claude-fronk`; the owner, 1
+  Dec). Each reaches its five-hour limit after a few hours of Opus and leaves its work in the worktree, and a continuation
+  brief picks it up after the reset. Accounts `sub1` and `sub9` belong to an organisation that has turned Claude Code off.
 - CI since train 13: a push to the pilot branch is measured from the nearest green commit it holds (the merged item's or
   train's head), so a merge and its marked plan run only the docs' short jobs (`docs/decisions/2026-11-30-ci-green-trees.md`).
   Merge trains check several items with one run (lead-merge skill); a train is where items that met are fixed (train 13
