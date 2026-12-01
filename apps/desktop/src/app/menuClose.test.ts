@@ -9,6 +9,8 @@ const shell = vi.hoisted(() => ({
   requests: [] as (string | null)[],
   taken: 0,
   invoked: [] as string[],
+  /** the key listeners the page installed (`watchCloseKey`), by event type */
+  heard: {} as Record<string, ((e: unknown) => void)[]>,
 }));
 vi.mock("../windows/menuRequest", () => ({
   shellMenu: {
@@ -32,11 +34,16 @@ async function page() {
   vi.resetModules();
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
   vi.stubGlobal("document", { activeElement: null });
-  vi.stubGlobal("addEventListener", () => {});
+  vi.stubGlobal("addEventListener", (type: string, fn: (e: unknown) => void) => void (shell.heard[type] ??= []).push(fn));
   const { listenMenuClose } = await import("./menuClose");
   listenMenuClose();
   await vi.waitFor(() => expect(shell.wake).not.toBeNull());
 }
+/** The keyboard as the page hears it: ⌘W going down (`repeat`: the system's repeat of a key that is held), and either key coming up. */
+const keydown = (repeat = false) => shell.heard.keydown?.forEach((fn) => fn({ metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, code: "KeyW", key: "w", repeat }));
+const keyup = () => shell.heard.keyup?.forEach((fn) => fn({ key: "w", code: "KeyW" }));
+/** A second press is slower than the guard's 60 ms, which is how it tells the menu's close for this press from the last one's. */
+const pause = () => new Promise((resolve) => setTimeout(resolve, 80));
 /** The shell's hint, and the time for the page's question and answer. */
 const hint = async () => {
   shell.wake!();
@@ -48,6 +55,7 @@ beforeEach(() => {
   shell.requests.length = 0;
   shell.taken = 0;
   shell.invoked.length = 0;
+  shell.heard = {};
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -97,5 +105,74 @@ describe("the main window's Close Window", () => {
     expect((window as unknown as { __manutWindowCloses?: number }).__manutWindowCloses).toBe(1);
     expect(shell.wake).toBeNull();
     expect(shell.taken).toBe(0);
+  });
+
+  // One press, one close: a held ⌘W repeats, and the menu hears every repeat. The page arms its guard on the key's going down.
+  it("closes one thing for a press that is held, and the next press once the key has come up", async () => {
+    await page();
+    keydown();
+    shell.requests.push("close");
+    await hint();
+    for (let repeat = 0; repeat < 4; repeat++) {
+      keydown(true);
+      shell.requests.push("close");
+      await hint();
+    }
+    expect(shell.invoked).toEqual(["window_close"]);
+    keyup();
+    await pause();
+    keydown();
+    shell.requests.push("close");
+    await hint();
+    expect(shell.invoked).toEqual(["window_close", "window_close"]);
+  });
+
+  // Item 163p, the lead's review of 163l: a hold that began in the other window outlives it, and its repeats reach main as requests, each of
+  // which closed what a press closes, since main's guard armed only on a key going down that was not a repeat.
+  it("closes at most one thing in main for a hold that began in the other window, whose first key event here is a repeat", async () => {
+    await page();
+    for (let repeat = 0; repeat < 5; repeat++) {
+      keydown(true);
+      shell.requests.push("close");
+      await hint();
+    }
+    expect(shell.invoked).toEqual(["window_close"]);
+    // letting go ends the hold, and the next press is a press
+    keyup();
+    await pause();
+    keydown();
+    shell.requests.push("close");
+    await hint();
+    expect(shell.invoked).toEqual(["window_close", "window_close"]);
+  });
+
+  it("closes at most one thing for that hold when the menu's request comes before the key event, as it can", async () => {
+    await page();
+    shell.requests.push("close");
+    await hint();
+    for (let repeat = 0; repeat < 5; repeat++) {
+      keydown(true);
+      shell.requests.push("close");
+      await hint();
+    }
+    expect(shell.invoked).toEqual(["window_close"]);
+  });
+
+  it("does not take a repeat of a press main saw begin for the start of another: the press that closed something stays used up", async () => {
+    await page();
+    keydown();
+    shell.requests.push("close");
+    await hint();
+    expect(shell.invoked).toEqual(["window_close"]);
+    // repeats while the key is held do not arm a new press, whichever way round the hint and the key event come
+    for (let repeat = 0; repeat < 3; repeat++) {
+      keydown(true);
+      shell.requests.push("close");
+      await hint();
+      shell.requests.push("close");
+      await hint();
+      keydown(true);
+    }
+    expect(shell.invoked).toEqual(["window_close"]);
   });
 });

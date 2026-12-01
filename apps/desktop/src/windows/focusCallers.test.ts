@@ -161,6 +161,35 @@ describe("a terminal link", () => {
     expect(calls).toEqual([`forward session-terminal ${b}`]);
   });
 
+  // Item 163p, the lead's review of 163l: a link to a lane the window holds raised the window (the store's open of a session) and then raised main
+  // over it, since the page brought main forward for any link it opened itself while the window was held.
+  it("brings only the window forward for a lane the window holds, and not main over it", async () => {
+    const ss = getSessions();
+    const a = ss.startTerminal("shell", "/w/a")!;
+    const b = ss.startTerminal("shell", "/w/b")!;
+    getStore().actions.openSession(b);
+    // the shell holds the window for the lane a, which is not a terminal's target
+    shell({ forward: async (target) => (calls.push(`forward ${target.kind} ${target.kind === "lane" ? target.laneId : "-"}`), target.kind === "lane" && target.laneId === a) });
+    inWindow(a, `agent:${a}`);
+    await followTermLink(ss.getState().list.find((r) => r.id === a)!.linkId!);
+    expect(calls).toEqual(["forward session-terminal -", `forward lane ${a}`]);
+    expect(calls).not.toContain("main");
+    // main did not move to it either
+    expect(getStore().getState().ui.session).toBe(b);
+  });
+
+  it("opens a lane whose window cannot come forward in main, which comes forward, after the lane is given back", async () => {
+    const ss = getSessions();
+    const a = ss.startTerminal("shell", "/w/a")!;
+    const b = ss.startTerminal("shell", "/w/b")!;
+    getStore().actions.openSession(b);
+    shell({ holds: [] });
+    inWindow(a, `agent:${a}`);
+    await followTermLink(ss.getState().list.find((r) => r.id === a)!.linkId!);
+    expect(calls).toEqual([`forward session-terminal ${a}`, `forward lane ${a}`, "giveBack", "main"]);
+    expect(getStore().getState().ui.session).toBe(a);
+  });
+
   it("shows the note for a terminal this computer does not have, in main, which comes forward for it while the window is held", async () => {
     shell({ holds: [], second: true });
     await followTermLink("zzzzzzzzzz");
