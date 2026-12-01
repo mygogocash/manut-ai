@@ -838,6 +838,16 @@ describe("closing and discarding reach main (item 163o)", () => {
     expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: true, text: "export const a = 'unsaved';\n" });
   });
 
+  it("refuses Close for a base it did not see, and leaves main's editor open", async () => {
+    const t = await savedEdit();
+    const { bufferId, bufferVersion } = bufferOf(t);
+    expect(await t.raw({ kind: "file-close", bufferId, bufferVersion: bufferVersion + 7 })).toEqual({ kind: "refused", reason: "stale_sequence" });
+    expect(heldBuffer(t.dir, "src/a.ts")!.get().editing).toBe(true);
+    // and the same request on the base the window sees is taken
+    expect(await t.raw({ kind: "file-close", bufferId, bufferVersion })).toEqual({ kind: "done" });
+    expect(heldBuffer(t.dir, "src/a.ts")!.get().editing).toBe(false);
+  });
+
   it("refuses Load from disk over unsaved words when its buffer holds no conflict, and takes it where nothing is unsaved", async () => {
     const t = await rig();
     await openFile(t);
