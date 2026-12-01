@@ -93,6 +93,13 @@ export const AUDIT_ACTIONS = [
   "owner.session_opened",
   "owner.session_ended",
   "helper.session_ended",
+  // Owner messages on LINE (owner-line.ts, owner-line-store.ts): an operator gets a link code for the shop's owner, the owner
+  // sends it to Manut AI's LINE account and is linked, and an operator unlinks them. Whoever is linked receives the shop's
+  // approval cards, with its customers' words, so each change is logged; none names the code, the LINE account or its user
+  // id. The cards and briefs themselves are kept on their own records, not here.
+  "owner_line.code_issued",
+  "owner_line.linked",
+  "owner_line.unlinked",
   // A shop its owner made, signed in, with no operator (self-serve.ts): written with `shop.created`, `owner.linked` and
   // `owner.session_opened` in the one write that makes the shop, by the owner's linked account, named by its id.
   "shop.made_by_owner",

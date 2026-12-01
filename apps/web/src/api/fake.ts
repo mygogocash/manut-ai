@@ -33,6 +33,8 @@ import {
   type Outpost,
   type OutpostCredential,
   type OutpostRemoval,
+  type OwnerCard,
+  type OwnerLineAccount,
   type Payment,
   type People,
   type PilotApi,
@@ -81,6 +83,7 @@ import {
   type FakeModelGateway,
 } from "./meter";
 import type { ShopQuestion, ShopTemplate } from "./types";
+import { CLAIM_LEASE_MS, GUESS_LIMIT, GUESS_WINDOW_MS, LINK_CODE_DIGITS, LINK_CODE_TTL_MS, linkCodeAttempt } from "./ownerLine";
 
 /// An in-memory stand-in for apps/api that keeps the contract's rules: one decision per request, approving
 /// needs the shop's consent, a send settles `confirmed`, `failed` or `unknown`, admin calls need a key, and
@@ -161,6 +164,13 @@ import type { ShopQuestion, ShopTemplate } from "./types";
 /// The demo links (`DEMO_JOIN_TOKENS`) answer as their names say, about Khao Soi Nimman, so they change nothing; a practice
 /// invite's own link from a People page is answered by that shop's people, so joining with the address it names makes a
 /// helper the People page then lists.
+///
+/// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE") are on in practice mode, from Manut AI's practice
+/// account (@manutai): Fon is linked and Baan Mali's replies carry cards in every state, one refused and one unanswered to
+/// practise sending again; Dao is not linked, to practise getting a code. A code is linked by delivering a signed webhook
+/// (`deliverOwnerLineWebhook`) as the owner's message would arrive; with no LINE here, a card sent again always arrives.
+/// This LINE link is not the owner's linked account above: it says where Manut AI's messages to the owner go, and it signs
+/// nobody in.
 
 export type FakeApiOptions = {
   /// Read on every admin call, like the real client. Any non-empty key is accepted.
@@ -183,15 +193,26 @@ export type FakeApiOptions = {
   /// The query of the page open now: the owner's app opened as `/app/?demo=sign-in-off` (`APP_SIGN_IN_OFF`) answers the
   /// same way. Defaults to this page's own query.
   pageSearch?: () => string;
+  /// The `ownerLine` switch as practice mode starts it: on, where nothing reaches LINE; off, nothing is sent to owners. The
+  /// Switches page turns it as it turns the others.
+  ownerLineEnabled?: boolean;
 };
 
 type Outcome = "confirmed" | "failed" | "unknown";
 
-/// The API keeps the trial start on its shop record but answers it only through the gate, never in the shop list. A shop
-/// made from a template keeps its first-week questions here, where the API keeps them beside its routines; a question
-/// holds only its answer's fact id, and the words are the fact's.
-type FakeShop = Shop & { trialStartedAt?: string; questions?: FakeQuestion[]; addedToCohort?: true };
+/// The API keeps the trial start on its shop record but answers it only through the gate, never in the shop list, and
+/// the owner's LINE user id only in the shop's export. A shop made from a template keeps its first-week questions here,
+/// where the API keeps them beside its routines; a question holds only its answer's fact id, and the words are the fact's.
+/// `ownerLineGeneration` is the shop's owner link, kept as the API keeps it: it moves on with each new owner and each unlink.
+type FakeShop = Shop & { trialStartedAt?: string; questions?: FakeQuestion[]; addedToCohort?: true; ownerLineUserId?: string;
+  ownerLineGeneration?: number };
 type FakeQuestion = { id: string; text: string; factId?: string; answeredAt?: string };
+/// Manut AI's practice account. Its channel secret checks deliveries to it, as the API's vault does; the access token
+/// is dropped, as the real one is never answered.
+type FakeOwnerLineAccount = OwnerLineAccount & { channelSecret: string };
+/// A link code, kept as the SHA-256 of its digits, never the digits.
+type FakeLinkCode = { tenant: string; hash: string; expiresAt: string; claimedBy?: string };
+type FakeGuesses = { lineUserId: string; windowStart: number; failures: number };
 type FakeConnection = {
   connectionId: string;
   tenant: string;
@@ -208,7 +229,7 @@ type FakeConnection = {
 /// nothing in practice that is not so (Qodo's review of 1 Dec 2026).
 function practiceFlags(): FeatureFlags {
   return { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
-    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false };
+    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: true };
 }
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };
 type FakeAction = Omit<ReplyAction, "approvalUrl"> & {
@@ -216,6 +237,9 @@ type FakeAction = Omit<ReplyAction, "approvalUrl"> & {
   token: string;
   expiresAt: string;
   outcome: Outcome;
+  ownerCard?: OwnerCard;
+  /// The owner link the card was for, as the API keeps it on the card: one for a link that is gone is no card at all.
+  ownerCardLink?: number;
 };
 /// The API's deletion record: who asked and when (the practice key has no Access identity, so nobody), the owner
 /// confirmation it names for a live shop, and when the wipe finished.
@@ -282,7 +306,7 @@ type FakeEmailCode = { live: { expiresAt: number; wrong: number } | null; sent: 
 /// is recorded nowhere else.
 type FakeHelperSession = { tenant: string | null; helperId: string; sessionId: string };
 type FakeDb = {
-  version: 14;
+  version: 15;
   seq: number;
   shops: FakeShop[];
   /// Shops that only the owner's page practises on (a long Thai name, a long link), so they answer `shopOf` and a reply link
@@ -311,6 +335,11 @@ type FakeDb = {
   vault: Record<string, FakeVault>;
   /// Each shop's routines. A shop with no entry has none, and its team is on.
   routines: Record<string, FakeRoutines>;
+  /// Owner messages on LINE: Manut AI's practice account, each shop's live link code, and the wrong codes each LINE
+  /// user sent lately, as AuthObject keeps them. The owner's LINE user id is on the shop, and each card on its reply.
+  ownerLineAccount: FakeOwnerLineAccount | null;
+  linkCodes: FakeLinkCode[];
+  guesses: FakeGuesses[];
 };
 
 /// The saved world's `version` decides whether it is read: a world saved before deletions needed an owner's yes
@@ -319,8 +348,9 @@ type FakeDb = {
 /// (version 6), before the owner's people (version 7), before the owner's linked account and its codes (version 8), before
 /// the sample log of the owner's own changes, this Mac and browser writes (version 9), before the shops and links the owner's
 /// page practises its long words on (version 10), before the shops' vaults (version 11), before the shops' routines (version
-/// 12) or before a routine could be made here with the API's limit and its log (version 13) is replaced by a fresh one rather than
-/// read without them. Version 14 holds what version 13 did, and is a world only a build that makes routines has written.
+/// 12), before a routine could be made here with the API's limit and its log (version 13), or before owner messages on LINE
+/// (version 14, which held what version 13 did and was a world only a build that makes routines had written) is replaced by
+/// a fresh one rather than read without them.
 const STORAGE_KEY = "manut.pilot.fake.v1";
 const FAKE_API_ORIGIN = "https://pilot-api.invalid";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -340,6 +370,8 @@ const HEARTBEAT_MS = 30 * 1000;
 const ONLINE_MS = 90 * 1000;
 
 export const PRACTICE_CHANNEL_SECRET = "practice-channel-secret";
+/// The channel secret of Manut AI's practice account, which signs deliveries to `deliverOwnerLineWebhook`.
+export const PRACTICE_OWNER_LINE_SECRET = "practice-owner-line-secret";
 
 /// The code every practice sign-in by email takes. Practice sends no email, so the join page says it aloud. It is the code
 /// the desktop's Practice sign-in says (apps/desktop/src/settings/emailFlow.ts), so both apps' practice reads the same.
@@ -442,7 +474,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
   // The operator's switches (`GET` and `PUT /v1/admin/flags`), in this closure only, as practice mode starts them
   // (`practiceFlags`); a reload starts them again. A LINE delivery, a reply proposed and an owner's decision read them, as on
   // the API.
-  let flags: FeatureFlags = practiceFlags();
+  let flags: FeatureFlags = { ...practiceFlags(), ownerLine: options.ownerLineEnabled ?? true };
 
   /// The API's refusal while a switch the work needs is off: 403 `feature_disabled`, naming the switch.
   function needsSwitch(...needed: (keyof FeatureFlags)[]): void {
@@ -456,13 +488,14 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       const raw = storage.getItem(STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as FakeDb;
-      return parsed && parsed.version === 14 && Array.isArray(parsed.demoShops) && Array.isArray(parsed.actions) &&
+      return parsed && parsed.version === 15 && Array.isArray(parsed.demoShops) && Array.isArray(parsed.actions) &&
         Array.isArray(parsed.confirmations) &&
         Array.isArray(parsed.subscriptionPayments) && Array.isArray(parsed.audit) &&
         typeof parsed.memory === "object" && parsed.memory !== null && Array.isArray(parsed.model?.calls) &&
         Array.isArray(parsed.model.overrides) && Array.isArray(parsed.model.holds) && Array.isArray(parsed.workers) &&
         typeof parsed.people === "object" && parsed.people !== null && Array.isArray(parsed.ownerCodes) &&
-        typeof parsed.vault === "object" && parsed.vault !== null && typeof parsed.routines === "object" && parsed.routines !== null
+        typeof parsed.vault === "object" && parsed.vault !== null && typeof parsed.routines === "object" && parsed.routines !== null &&
+        Array.isArray(parsed.linkCodes) && Array.isArray(parsed.guesses)
         ? parsed
         : null;
     } catch {
@@ -690,8 +723,47 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     wipeMeter(db.model, record.tenant);
     // The jobs of its team go with it, drafts included.
     db.workers = db.workers.filter((job) => !mine(job));
+    // No link code outlives the shop it would link.
+    db.linkCodes = db.linkCodes.filter((c) => !mine(c));
     writeRecord({ ...record, deletedAt: deleted.deletedAt });
     return deleted;
+  }
+
+  /// What the console sees of Manut AI's account: never its secret.
+  function publicAccount(account: FakeOwnerLineAccount): OwnerLineAccount {
+    const { channelSecret: _secret, ...shown } = account;
+    return shown;
+  }
+
+  /// One code from one LINE user, under the API's rules: past five wrong codes in an hour no code is checked; a
+  /// live code links its sender once (the same sender again is linked again); anything else counts as wrong.
+  function redeem(lineUserId: string, hash: string): void {
+    const at = now();
+    const guesses = db.guesses.find((g) => g.lineUserId === lineUserId);
+    const window = guesses && at - guesses.windowStart < GUESS_WINDOW_MS ? guesses : null;
+    if (window && window.failures >= GUESS_LIMIT) return;
+    const code = db.linkCodes.find((c) => c.hash === hash);
+    const shop = code ? db.shops.find((s) => s.tenant === code.tenant) : undefined;
+    if (code && shop && at < Date.parse(code.expiresAt) && (!code.claimedBy || code.claimedBy === lineUserId)) {
+      code.claimedBy = lineUserId;
+      // The same user linking again changes nothing, so it is neither logged nor moves the link on.
+      if (shop.ownerLineUserId === lineUserId) return;
+      // The owner, through LINE, with no id: the log never names who they are there.
+      audit(shop.tenant, { kind: "owner" }, "owner_line.linked", {});
+      shop.ownerLineUserId = lineUserId;
+      shop.ownerLinkedAt = iso(at);
+      const link = (shop.ownerLineGeneration ?? 0) + 1;
+      shop.ownerLineGeneration = link;
+      // As the API: every reply still waiting gets its card, now for the new owner. With no LINE here, each arrives.
+      for (const action of db.actions) {
+        if (action.tenant !== shop.tenant || action.state !== "proposed" || at >= Date.parse(action.expiresAt)) continue;
+        action.ownerCard = { state: "sent", attempts: (action.ownerCard?.attempts ?? 0) + 1, lastTriedAt: iso(at), sentAt: iso(at) };
+        action.ownerCardLink = link;
+      }
+      return;
+    }
+    if (window) window.failures += 1;
+    else db.guesses = [...db.guesses.filter((g) => g.lineUserId !== lineUserId), { lineUserId, windowStart: at, failures: 1 }];
   }
 
   function deletionLinkOf(confirmation: FakeConfirmation): string {
@@ -1137,7 +1209,9 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     listShops: () =>
       run(() => {
         admin();
-        return db.shops.map(({ trialStartedAt: _trial, questions: _questions, addedToCohort: _added, ...shop }): Shop => {
+        // The owner's LINE user id stays out of the list, as the API answers only whether the owner is linked.
+        return db.shops.map(({ trialStartedAt: _trial, questions: _questions, addedToCohort: _added, ownerLineUserId: _owner,
+          ownerLineGeneration: _link, ...shop }): Shop => {
           const deletion = deletionRequestOf(shop.tenant);
           // A shop here still has its record: a practice wipe takes the record and the rest in one step.
           const deleting: Deleting | undefined = startedDeletionOf(shop.tenant) ? { shopRecord: true } : undefined;
@@ -1232,7 +1306,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     proposeReply: (input) =>
       run(() => {
         admin();
-        shopOf(input.tenant);
+        const shop = shopOf(input.tenant);
         // As the API: a reply is proposed only while Cloud work and Writes that leave the app are both on.
         needsSwitch("officeCloud", "officeExternalWrites");
         const message = db.messages.find((m) => m.id === input.messageId && m.tenant === input.tenant);
@@ -1251,6 +1325,15 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
           expiresAt: iso(proposedAt + DAY_MS),
           outcome: "confirmed",
         };
+        // The owner's card, as the API sends it after the proposal: there is no LINE here, so it arrives, unless
+        // Manut AI's account was never set.
+        if (flags.ownerLine && shop.ownerLineUserId) {
+          const at = iso(proposedAt);
+          action.ownerCardLink = shop.ownerLineGeneration ?? 0;
+          action.ownerCard = db.ownerLineAccount
+            ? { state: "sent", attempts: 1, lastTriedAt: at, sentAt: at }
+            : { state: "failed", attempts: 1, lastTriedAt: at, reason: "account_not_set" };
+        }
         db.actions.push(action);
         message.replyActionId = action.actionId;
         audit(input.tenant, PRACTICE_OPERATOR, "reply.proposed",
@@ -1266,7 +1349,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     listActions: (tenant) =>
       run(() => {
         admin();
-        shopOf(tenant);
+        const shop = shopOf(tenant);
         const actions = db.actions.filter((a) => a.tenant === tenant);
         actions.forEach(settle);
         return newestFirst(actions, (a) => a.proposedAt).map((a) => {
@@ -1281,6 +1364,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
           };
           if (a.decidedAt) action.decidedAt = a.decidedAt;
           if (a.dispatchedAt) action.dispatchedAt = a.dispatchedAt;
+          // As the API: a card is shown only when it was for the owner link the shop is under now.
+          if (a.ownerCard && (a.ownerCardLink ?? 0) === (shop.ownerLineGeneration ?? 0)) action.ownerCard = a.ownerCard;
           return action;
         });
       }),
@@ -1340,6 +1425,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
               .map(({ token: _token, outcome: _outcome, ...reply }) => reply),
             payments: db.payments.filter((p) => p.tenant === tenant),
             subscriptionPayments: db.subscriptionPayments.filter((p) => p.tenant === tenant),
+            // Morning briefs come from the API's daily run, which practice mode does not have.
+            briefs: [],
           },
           // As the backend's export: every entry, oldest first, and what the log could not write.
           audit: { entries: auditOf(tenant).reverse(), missed: null },
@@ -1986,6 +2073,117 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         webSession = null;
       });
     },
+
+    getOwnerLine: () =>
+      run(() => {
+        admin();
+        return { enabled: flags.ownerLine, account: db.ownerLineAccount ? publicAccount(db.ownerLineAccount) : null };
+      }),
+
+    // As the API: refused whole unless every part is one LINE could use; the access token is never kept or answered.
+    setOwnerLineAccount: (input) =>
+      run(() => {
+        admin();
+        if (!input.channelId || input.channelId.length > 64 || !/^U[0-9a-f]{32}$/.test(input.botUserId) ||
+            !input.channelSecret || !input.channelAccessToken ||
+            (input.basicId !== undefined && !/^@[0-9A-Za-z._-]{1,40}$/.test(input.basicId))) {
+          throw new ApiError(400, "invalid_request");
+        }
+        db.ownerLineAccount = {
+          channelId: input.channelId,
+          botUserId: input.botUserId,
+          ...(input.basicId ? { basicId: input.basicId } : {}),
+          webhookUrl: `${FAKE_API_ORIGIN}/v1/inbound/owner-line`,
+          connectedAt: iso(now()),
+          channelSecret: input.channelSecret,
+        };
+        return publicAccount(db.ownerLineAccount);
+      }),
+
+    // As the API: the shop first, then the flag, then the account. A new code retires the shop's previous one.
+    async createOwnerLinkCode(tenant) {
+      const code = randomCode();
+      const hash = await sha256Hex(code);
+      return run(() => {
+        admin();
+        shopOf(tenant);
+        if (!flags.ownerLine) throw new ApiError(403, "feature_disabled", undefined, { feature: "ownerLine" });
+        if (!db.ownerLineAccount) throw new ApiError(409, "account_not_set");
+        const expiresAt = iso(now() + LINK_CODE_TTL_MS);
+        db.linkCodes = [...db.linkCodes.filter((c) => c.tenant !== tenant), { tenant, hash, expiresAt }];
+        // Logged as the API logs it: who got a code, never the code.
+        audit(tenant, PRACTICE_OPERATOR, "owner_line.code_issued", {});
+        return { code, expiresAt };
+      });
+    },
+
+    // Not `unlinkOwner`, which unlinks the owner's signed-in account: this stops Manut AI's messages to the owner on LINE.
+    unlinkOwnerLine: (tenant) =>
+      run(() => {
+        admin();
+        const shop = shopOf(tenant);
+        db.linkCodes = db.linkCodes.filter((c) => c.tenant !== tenant);
+        // As the API, the link moves on even when nobody is linked.
+        shop.ownerLineGeneration = (shop.ownerLineGeneration ?? 0) + 1;
+        if (!shop.ownerLineUserId) return { unlinked: false };
+        delete shop.ownerLineUserId;
+        delete shop.ownerLinkedAt;
+        audit(tenant, PRACTICE_OPERATOR, "owner_line.unlinked", {});
+        return { unlinked: true };
+      }),
+
+    // As the API's retry: refused unless the owner is linked and the reply still waits; a card already sent is
+    // answered as it stands. With no LINE here, a card sent again always arrives.
+    retryOwnerCard: (tenant, actionId) =>
+      run(() => {
+        admin();
+        const shop = shopOf(tenant);
+        if (!flags.ownerLine) throw new ApiError(403, "feature_disabled", undefined, { feature: "ownerLine" });
+        if (!shop.ownerLineUserId) throw new ApiError(409, "owner_not_linked");
+        const action = db.actions.find((a) => a.tenant === tenant && a.actionId === actionId);
+        if (!action) throw new ApiError(404, "reply_not_found");
+        if (action.state !== "proposed" || now() >= Date.parse(action.expiresAt)) {
+          throw new ApiError(409, "reply_not_waiting");
+        }
+        // A card for an owner link that is gone is none for the owner linked now, who is sent one.
+        const link = shop.ownerLineGeneration ?? 0;
+        const card = (action.ownerCardLink ?? 0) === link ? action.ownerCard : undefined;
+        if (card?.state === "sent") return card;
+        if (card?.state === "sending" && now() - Date.parse(card.lastTriedAt) < CLAIM_LEASE_MS) {
+          throw new ApiError(409, "card_sending");
+        }
+        const at = iso(now());
+        action.ownerCard = { state: "sent", attempts: (action.ownerCard?.attempts ?? 0) + 1, lastTriedAt: at, sentAt: at };
+        action.ownerCardLink = link;
+        return action.ownerCard;
+      }),
+
+    // As Manut AI's webhook: 404 while owner messages are off or no account is set, 401 for a delivery its secret did
+    // not sign, and only codes from users to its own bot are looked at.
+    async deliverOwnerLineWebhook(rawBody, signature) {
+      if (latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, latencyMs));
+      db = load() ?? db;
+      const account = db.ownerLineAccount;
+      if (!flags.ownerLine || !account) throw new ApiError(404, "http_404");
+      if (!signature || signature !== (await lineSignature(account.channelSecret, rawBody))) {
+        throw new ApiError(401, "http_401");
+      }
+      let parsed: { destination?: unknown; events?: unknown } = {};
+      try {
+        parsed = JSON.parse(rawBody) as typeof parsed;
+      } catch {
+        return;
+      }
+      if (parsed.destination !== account.botUserId || !Array.isArray(parsed.events)) return;
+      for (const event of parsed.events) {
+        const e = event as { type?: string; source?: { type?: string; userId?: string }; message?: { type?: string; text?: string } };
+        if (e.type !== "message" || e.message?.type !== "text" || e.source?.type !== "user" || !e.source.userId) continue;
+        const code = linkCodeAttempt(e.message.text ?? "");
+        if (!code) continue;
+        redeem(e.source.userId, await sha256Hex(code));
+      }
+      save();
+    },
   };
 
 }
@@ -2071,6 +2269,21 @@ function sortableId(prefix: string, ms: number, seq: number): string {
   crypto.getRandomValues(tail);
   const hex = [...tail].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${prefix}-${ms.toString(36).padStart(9, "0")}-${(seq % 46656).toString(36).padStart(3, "0")}-${hex}`;
+}
+
+/// A uniformly random code of LINK_CODE_DIGITS digits.
+function randomCode(): string {
+  const span = 10 ** LINK_CODE_DIGITS;
+  const limit = Math.floor(0x1_0000_0000 / span) * span;
+  const word = new Uint32Array(1);
+  do crypto.getRandomValues(word);
+  while (word[0]! >= limit);
+  return String(word[0]! % span).padStart(LINK_CODE_DIGITS, "0");
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /// LINE's `x-line-signature`: base64 HMAC-SHA256 of the raw body under the channel secret.
@@ -2278,6 +2491,22 @@ function seed(at: number): FakeDb {
     const m = messages.find((x) => x.id === a.messageId);
     if (m) m.replyActionId = a.actionId;
   }
+  // Fon's cards on LINE, one in each state: Ploy's arrived; Nok's was refused and Anon's went unanswered, so the
+  // console offers to send both again; the decided replies' cards arrived when they were proposed.
+  const sentCard = (minutesAgo: number): OwnerCard => ({ state: "sent", attempts: 1, lastTriedAt: ago(minutesAgo),
+    sentAt: ago(minutesAgo) });
+  const cards: Record<string, OwnerCard> = {
+    act_ploy: sentCard(10),
+    act_nok: { state: "failed", attempts: 1, lastTriedAt: ago(40), reason: "provider_429" },
+    act_tracking: { state: "unknown", attempts: 1, lastTriedAt: ago(70), reason: "provider_unreachable" },
+    act_mai: sentCard(290),
+    act_fah: sentCard(410),
+    act_joy: sentCard(1320),
+  };
+  for (const a of actions) {
+    const card = cards[a.actionId];
+    if (card) a.ownerCard = card;
+  }
 
   // The deletion page's demo links, each about its own copy of Khao Soi Nimman, a shop that is not on the console's
   // list. Each copy has the deletion record its state needs, so answering one never changes another. One is about a shop
@@ -2321,11 +2550,12 @@ function seed(at: number): FakeDb {
   ];
 
   return {
-    version: 14,
+    version: 15,
     seq: 100,
     demoShops,
     shops: [
-      // Connected 13 days ago, so today is day 14 of its trial, and Fon's answers this morning make it active.
+      // Connected 13 days ago, so today is day 14 of its trial, and Fon's answers this morning make it active. Fon's
+      // LINE was linked to Manut AI's account three days ago.
       {
         tenant,
         name: "Baan Mali",
@@ -2333,6 +2563,8 @@ function seed(at: number): FakeDb {
         lineConnectionId: connectionId,
         consent: false,
         trialStartedAt: ago(13 * 24 * 60),
+        ownerLineUserId: "Ufonpractice",
+        ownerLinkedAt: ago(3 * 24 * 60),
       },
       { tenant: "shop_sabaitea", name: "Sabai Tea", ownerName: "Dao", consent: false },
     ],
@@ -2378,6 +2610,16 @@ function seed(at: number): FakeDb {
     workers: sampleWorkers(at, tenant),
     vault: { [tenant]: sampleVault(at) },
     routines: { [tenant]: sampleRoutines(at) },
+    ownerLineAccount: {
+      channelId: "2009876543",
+      botUserId: "Umanutpractice",
+      basicId: "@manutai",
+      webhookUrl: `${FAKE_API_ORIGIN}/v1/inbound/owner-line`,
+      connectedAt: ago(7 * 24 * 60),
+      channelSecret: PRACTICE_OWNER_LINE_SECRET,
+    },
+    linkCodes: [],
+    guesses: [],
   };
 }
 
@@ -2487,6 +2729,10 @@ function sampleAudit(at: number, tenant: string, connectionId: string): FakeAudi
     entry(tenant, 11 * 24 * 60, operator, "owner.linked", { ownerAccountId: SAMPLE_OWNER_ACCOUNT }),
     entry(tenant, 11 * 24 * 60 - 4, fon, "owner.session_opened", { ownerAccountId: SAMPLE_OWNER_ACCOUNT }),
     entry(tenant, 3 * 24 * 60, fon, "owner.session_opened", { ownerAccountId: SAMPLE_OWNER_ACCOUNT }),
+    // Fon's LINE linked to Manut AI's practice account three days ago, on a code an operator got ten minutes before. Neither
+    // names the code nor who Fon is on LINE.
+    entry(tenant, 3 * 24 * 60 + 10, operator, "owner_line.code_issued", {}),
+    entry(tenant, 3 * 24 * 60, owner, "owner_line.linked", {}),
     entry(tenant, 70, operator, "reply.proposed", reply("act_tracking", "msg_tracking")),
     entry(tenant, 40, operator, "reply.proposed", reply("act_nok", "msg_nok")),
     entry(tenant, 10, operator, "reply.proposed", reply("act_ploy", "msg_ploy")),
