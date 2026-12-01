@@ -164,16 +164,7 @@ impl Sessions {
         for record in records.iter().filter(|r| !matches!(r.status, SessionState::Running {})) {
             client.close(&record.id);
         }
-        let until = Instant::now() + Duration::from_secs(5);
-        let mut left = ids.len();
-        while left > 0 && Instant::now() < until {
-            // A connection that has ended means the helper has: nothing is left to see.
-            left = running(&client).map_or(0, |r| r.len());
-            if left > 0 {
-                thread::sleep(Duration::from_millis(25));
-            }
-        }
-        if left > 0 {
+        if let Err(left) = until_none_run(ids.len(), Instant::now() + Duration::from_secs(5), || running(&client).map(|r| r.len())) {
             return StopResult::StillRunning { left };
         }
         client.shutdown();
@@ -325,6 +316,25 @@ impl Sessions {
         }
         Ok((id, attached))
     }
+}
+
+/// Waits until `until` for none of the programs a stop hung up to run: `Ok` when none does, `Err` with how many still do at
+/// the deadline. A helper whose list cannot be read says nothing of whether they ended, so that is `Err` too, with the last
+/// count: a dead connection is never taken for "the helper ended", and the backend is not reset while they may run (153i review).
+fn until_none_run(mut left: usize, until: Instant, mut running: impl FnMut() -> Option<usize>) -> Result<(), usize> {
+    while left > 0 {
+        if Instant::now() >= until {
+            return Err(left);
+        }
+        match running() {
+            Some(now) => left = now,
+            None => return Err(left),
+        }
+        if left > 0 {
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+    Ok(())
 }
 
 /// The word the page is told for a helper's health (item 153i).
@@ -639,6 +649,17 @@ mod tests {
         // forgotten, so the next kept terminal may start a fresh helper; and with none to stop there is nothing to say
         assert!(s.daemon.lock().unwrap().as_ref().unwrap().live().is_none());
         assert_eq!(s.stop_helper(0), StopResult::NoHelper);
+    }
+
+    #[test]
+    fn a_stops_wait_never_takes_a_list_it_cannot_read_for_the_helper_having_ended() {
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut answers = vec![Some(2), None].into_iter();
+        assert_eq!(until_none_run(3, until, || answers.next().flatten()), Err(2));
+        let mut answers = vec![Some(1), Some(0)].into_iter();
+        assert_eq!(until_none_run(3, until, || answers.next().flatten()), Ok(()));
+        assert_eq!(until_none_run(2, Instant::now(), || Some(2)), Err(2));
+        assert_eq!(until_none_run(0, Instant::now(), || None), Ok(()));
     }
 
     #[test]
