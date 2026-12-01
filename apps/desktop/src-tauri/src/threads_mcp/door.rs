@@ -20,6 +20,10 @@
 //! **M11**: a call waits at most [`WAIT`] for the person; a call whose relay closed its connection first (the program gave up)
 //! is closed at once. Either way the page hears `gone` and the card closes, and a late reply finds nothing to answer.
 //!
+//! **After main's page starts again** (item 163n): a call whose card was on the page that went is answered at once, and never handed
+//! again. Its program is told that whether it was carried out is not known ([`UNKNOWN_IF_DONE`]), since the old page may have acted
+//! before its answer could come back; a let-in card lost so leaves the program's own call never handed, which is [`NO_WINDOW`].
+//!
 //! **M13**: no refusal holds anything of the call, and nothing here logs a call.
 
 use std::collections::{HashMap, VecDeque};
@@ -65,6 +69,11 @@ pub const REFUSED_RUN: &str = "The person did not let this program reach their c
 pub const ONE_AT_A_TIME: &str = "One ask at a time: the person has not answered the last one. Nothing was done.";
 pub const TOO_MANY: &str = "Too many calls in the last minute. Nothing was done; wait a minute.";
 pub const NO_WINDOW: &str = "Manut AI's window is not ready to show the person a card. Nothing was done.";
+/// A call whose card was on a page of main that started again (a reload, or a crash WebKit loaded again) before its answer came back
+/// (item 163n, the lead's review): the old page may have carried it out, a message the person pressed Send on included, so saying
+/// nothing was done would have a program that tries again send it twice.
+pub const UNKNOWN_IF_DONE: &str =
+    "Manut AI's window started again before the person's answer came back, so it is not known whether this was done. Check, for example with read_chat, before you try it again.";
 pub const GONE: &str = "The call was given up before the person answered. Nothing was done.";
 pub const TIMED_OUT: &str = "The person did not answer within ten minutes, so the card was closed. Nothing was done.";
 pub const UNREADABLE: &str = "That call could not be read. Nothing was done.";
@@ -130,6 +139,9 @@ struct Run {
 enum Asked {
     Answered(Reply),
     Closed(&'static str),
+    /// The page that was handed the call is gone, and its answer never came (item 163n, `page_left`): whether that page acted on it is
+    /// not known. What the program is told depends on the call: see [`Door::answer`].
+    Left,
 }
 
 /// A call handed to the page that waits for its answer: where the answer goes, and the page's channel it went on, once the page has
@@ -364,8 +376,8 @@ impl Door {
             if pending.gone_through.is_some_and(|gone| on <= gone) {
                 pending.waiting.remove(&call.id);
                 drop(pending);
-                // an answer that came before the channel went is the answer
-                return rx.try_recv().unwrap_or(Asked::Closed(NO_WINDOW));
+                // an answer that came before the channel went is the answer; without one, the page may have acted all the same
+                return rx.try_recv().unwrap_or(Asked::Left);
             }
             if let Some(w) = pending.waiting.get_mut(&call.id) {
                 w.on = Some(on);
@@ -430,11 +442,16 @@ impl Door {
                     self.set(caller, State::Out);
                     return no(REFUSED_RUN);
                 }
+                // The let-in card's page went before the person answered: the program's own call was never handed to any page, so
+                // nothing was done, and its run is still new (its next call asks again).
+                Asked::Left => return no(NO_WINDOW),
                 Asked::Closed(t) => return no(t),
             }
         }
         match self.ask(&Call { id: self.new_id(), tool: tool.into(), args, program }, alive) {
             Asked::Answered(r) => json!({"text": r.text, "error": r.error}).to_string(),
+            // The call's own card was on a page that went before its answer came back (item 163n): it may have been carried out.
+            Asked::Left => no(UNKNOWN_IF_DONE),
             Asked::Closed(t) => no(t),
         }
     }
@@ -448,9 +465,10 @@ impl Door {
 
     /// The page's channel `through`, and every older one, is gone (item 163n): main's page started again, or gave a new channel. A
     /// channel still sends into whatever page its window holds, so the new page would never show a call handed on the old one, and the
-    /// call would wait out the program's ten minutes for an answer that cannot come. Each is answered at once as not shown, and never
-    /// handed again: whether the old page acted on it is not known, and a call is never run twice, so the program may call again. A
-    /// call still on its way to the page is judged when its channel is known (`ask`). How many were answered.
+    /// call would wait out the program's ten minutes for an answer that cannot come. Each is answered at once, and never handed again:
+    /// the old page may have acted on it before it went (the person pressed Send, and the reload came before the answer), so a call is
+    /// never run twice by the door, and its program is told it is not known whether the call was done, to check before it tries again
+    /// (`answer`). A call still on its way to the page is judged when its channel is known (`ask`). How many were answered.
     pub fn page_left(&self, through: u64) -> usize {
         let unheard: Vec<Waiting> = {
             let mut pending = self.pending.lock().unwrap();
@@ -464,7 +482,7 @@ impl Door {
             ids.iter().filter_map(|id| pending.waiting.remove(id)).collect()
         };
         for w in &unheard {
-            let _ = w.tx.send(Asked::Closed(NO_WINDOW));
+            let _ = w.tx.send(Asked::Left);
         }
         unheard.len()
     }
@@ -858,10 +876,10 @@ mod tests {
         assert_eq!(ask(&door, &family, 601, LIST, json!({}))["text"], NO_WINDOW);
     }
 
-    /// Item 163n: the page that showed a card is gone (main's page started again, or gave a new channel). Its call is answered at once
-    /// as not shown and is never handed again, and the program is not taken to have said No (its run is still new); a call handed on
-    /// the page's new channel waits for its own answer; and a call whose channel went while it was on its way is answered the same way
-    /// when the door notes it. None waits out the program's wait.
+    /// Item 163n: the page that showed a let-in card is gone (main's page started again, or gave a new channel). The program's own call
+    /// was never handed, so it is answered at once that nothing was done (`NO_WINDOW`), the card is never handed again, and the program
+    /// is not taken to have said No (its run is still new); a call handed on the page's new channel waits for its own answer; and a card
+    /// whose channel went while it was on its way is answered the same way when the door notes it. None waits out the program's wait.
     #[test]
     fn a_call_whose_page_is_gone_is_answered_at_once_as_not_shown_and_never_handed_again() {
         let family = Arc::new(Family::new());
@@ -913,10 +931,62 @@ mod tests {
         assert_eq!(page.tools(), [LET_IN, LET_IN, LIST, LET_IN]);
     }
 
-    /// The same with the page's own side (`TauriPage`) and its real channels, as main's page reloads (the lead's review of 163p): a call
-    /// handed on the channel of the page before is answered as not shown as soon as the new page listens, and is not handed to the new
-    /// page; one handed on the new page's channel is answered so when that page starts again; and with no channel, until the next page
-    /// listens, a call is answered as not ready at once.
+    /// Item 163n, the lead's review: a program's own call, its card shown, and main's page starts again before the answer comes back.
+    /// The old page may have carried it out (the person pressed Send, and the reload came before the answer), so the program is told at
+    /// once that it is not known whether it was done, never that nothing was, and the call is never handed again; the person's let-in
+    /// still holds for the rest of the run; and a call whose channel went while it was on its way is answered so too.
+    #[test]
+    fn a_call_shown_on_a_page_that_started_again_is_answered_that_it_is_not_known_whether_it_was_done() {
+        let family = Arc::new(Family::new());
+        let page = Arc::new(Shown::default());
+        // the person lets the program in and reads are answered at once; a send's card waits, as one does while the person looks at it
+        *page.answer.lock().unwrap() = Some(Box::new(|c: &Call| match c.tool.as_str() {
+            LET_IN => Some(yes("")),
+            READ => Some(yes("1. Fix the login")),
+            _ => None,
+        }));
+        let door = door_with("unknown", family.clone(), page.clone(), true, Duration::from_secs(20));
+        let card = |n: usize| {
+            for _ in 0..400 {
+                if page.calls.lock().unwrap().len() >= n {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("no card {n}");
+        };
+        let (d, f) = (door.clone(), family.clone());
+        let send = std::thread::spawn(move || ask(&d, &f, 601, SEND, json!({"chat": 1, "message": "hi"})));
+        card(2);
+        assert_eq!(page.tools(), [LET_IN, SEND]);
+        let since = Instant::now();
+        assert_eq!(door.page_left(0), 1);
+        let r = send.join().unwrap();
+        assert_eq!((r["text"].as_str(), r["error"].as_bool()), (Some(UNKNOWN_IF_DONE), Some(true)));
+        assert!(!UNKNOWN_IF_DONE.contains("Nothing was done"));
+        assert!(since.elapsed() < Duration::from_secs(2));
+        // the old page's answer, landing late, reaches nothing, and no page is told the call is gone
+        let id = page.calls.lock().unwrap()[1].id.clone();
+        assert!(!door.reply(&id, yes("Sent")));
+        assert!(page.gone.lock().unwrap().is_empty());
+        // the run is still let in: its next call, on the new page's channel, goes straight to its card
+        page.channel.store(1, Ordering::SeqCst);
+        assert_eq!(ask(&door, &family, 601, READ, json!({"chat": 1}))["text"], "1. Fix the login");
+        assert_eq!(page.tools(), [LET_IN, SEND, READ]);
+        // a send whose channel goes while it is on its way: the same answer, once the door notes which channel it went on
+        page.leaves_as_it_shows.store(true, Ordering::SeqCst);
+        page.channel.store(2, Ordering::SeqCst);
+        let since = Instant::now();
+        assert_eq!(ask(&door, &family, 601, SEND, json!({"chat": 1, "message": "hi"}))["text"], UNKNOWN_IF_DONE);
+        assert!(since.elapsed() < Duration::from_secs(2));
+        assert_eq!(page.tools(), [LET_IN, SEND, READ, SEND]);
+    }
+
+    /// The same with the page's own side (`TauriPage`) and its real channels, as main's page reloads (the lead's review of 163p): a
+    /// let-in card handed on the channel of the page before is answered as not shown as soon as the new page listens, and is not handed
+    /// to the new page; one handed on the new page's channel is answered so when that page starts again; with no channel, until the next
+    /// page listens, a call is answered as not ready at once; and a program's own call shown on a page that starts again is answered that
+    /// it is not known whether it was done (the lead's review of 163n).
     #[test]
     fn a_reloaded_page_leaves_no_call_waiting_on_the_channel_it_gave() {
         use super::super::{let_go, listen_on, Started, TauriPage};
@@ -965,6 +1035,21 @@ mod tests {
         // until the next page listens: not ready, at once, and handed to no page
         assert_eq!(ask(&door, &family, 601, LIST, json!({}))["text"], NO_WINDOW);
         assert_eq!((first_heard.lock().unwrap().len(), second_heard.lock().unwrap().len()), (1, 1));
+        // the next page lets the program in and shows its send, and starts again before the answer comes back: the old page may have
+        // sent it, so the program is told that is not known, and the call is not handed to the page after
+        let (third, third_heard) = heard_on();
+        assert!(listen_on(Some(&started), third));
+        let (d, f) = (door.clone(), family.clone());
+        let call = std::thread::spawn(move || ask(&d, &f, 601, SEND, json!({"chat": 1, "message": "hi"})));
+        waits_for(&third_heard, 1);
+        let let_in = third_heard.lock().unwrap()[0]["data"]["id"].as_str().unwrap().to_string();
+        assert!(door.reply(&let_in, yes("")));
+        waits_for(&third_heard, 2);
+        assert_eq!(third_heard.lock().unwrap()[1]["data"]["tool"], SEND);
+        let (fourth, fourth_heard) = heard_on();
+        assert!(listen_on(Some(&started), fourth));
+        assert_eq!(call.join().unwrap()["text"], UNKNOWN_IF_DONE);
+        assert!(fourth_heard.lock().unwrap().is_empty(), "never handed again");
     }
 
     #[test]

@@ -620,8 +620,11 @@ slot (`laneOwner.ts` `abandon`). A refused switch of shop keeps its "Try again i
 runs, for at most 30 s (`display.ts` `SWITCH_HOLD_MS`, `lingering`). An open sent just before main reloads no longer leaves a blank,
 revoked window: once its window exists the shell checks the registration is still the ready one under the running owner, and closes the
 window and refuses when it is not (`windows.rs` `still_made`). After main's page starts again, the channel the page before it gave is let
-go: every program call handed on it is answered `NO_WINDOW` at once and never handed again (it waited ten minutes), and a snapshot
-pressed while main holds no channel is kept, the newest, for 30 s, and handed to the next listen (`threads_mcp`, `computer/snap.rs`).
+go: every program call handed on it is answered at once and never handed again (it waited ten minutes), and a snapshot pressed while
+main holds no channel is kept, the newest, for 30 s, and handed to the next listen (`threads_mcp`, `computer/snap.rs`). A call whose
+card was shown is told it is not known whether it was done, to check before trying again (`UNKNOWN_IF_DONE`): the old page may have
+acted on it, a message sent included. A let-in card lost so is `NO_WINDOW`, "Nothing was done", since the program's own call was never
+handed. Both shell-wide changes (the answers and the 30 s keep) reach every person whatever the switch says.
 
 **The frame IPC probe.** `lib.rs`'s `frame_ipc_probe_the_second_windows_frames_reach_nothing_and_its_own_page_only_the_bridge` asks Tauri's
 own ACL, with the app's real capabilities and its caller guard, what a registered second window may reach: its own page reaches the twelve
