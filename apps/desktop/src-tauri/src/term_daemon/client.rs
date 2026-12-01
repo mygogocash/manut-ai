@@ -282,6 +282,7 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
         if inner.dead.load(Ordering::Acquire) {
             break;
         }
+        let before = input.buffered();
         match input.read(&mut stream) {
             Ok(Some(bytes)) => {
                 let Ok((envelope, tail)) = messages::decode(&bytes) else {
@@ -340,8 +341,14 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                 }
             }
             Ok(None) => {
+                // `read` takes one 8 KiB chunk and answers None until the frame is whole. A chunk that arrived is not a reason to
+                // wait: the helper is still sending, and a wait of two milliseconds per chunk held a flood to 4 MB/s on an idle
+                // Mac and to a crawl on a busy one (CI's, where a frame of 64 KiB took longer than the helper's 30 second rule).
+                let progressed = input.buffered() != before;
                 drop(inner);
-                std::thread::sleep(Duration::from_millis(2));
+                if !progressed {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
             }
             Err(_) => {
                 inner.dead.store(true, Ordering::Release);

@@ -236,6 +236,11 @@ impl Incoming {
             length: 4,
         }
     }
+    /// How many bytes of the frame being read are held so far. A caller that sees this grow across a `read` that returned `None`
+    /// knows the peer is still sending and need not wait before it reads again.
+    pub(crate) fn buffered(&self) -> usize {
+        self.bytes.len()
+    }
     pub(crate) fn read(
         &mut self,
         stream: &mut UnixStream,

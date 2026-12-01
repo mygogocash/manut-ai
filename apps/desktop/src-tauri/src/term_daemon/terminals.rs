@@ -743,9 +743,11 @@ pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
                     .unwrap(),
                 );
             }
+            let mut wrote = false;
             if let Some(bytes) = output.front() {
                 match server.write(&bytes[offset..]) {
                     Ok(n) => {
+                        wrote = n > 0;
                         offset += n;
                         if offset == bytes.len() {
                             output.pop_front();
@@ -756,7 +758,11 @@ pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
                     Err(_) => break,
                 }
             }
-            std::thread::sleep(Duration::from_millis(1));
+            // Wait only when nothing moved: a flood goes as fast as the socket takes it, not one socket buffer per millisecond,
+            // which a loaded runner stretched past the helper's 30 second rule (item 153f).
+            if !wrote {
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         terminals.stop(Instant::now());
         let deadline = Instant::now() + Duration::from_millis(2300);
