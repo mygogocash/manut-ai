@@ -299,3 +299,11 @@ uses its chain walk and layer mapping over a snapshot the shell reads; its GitHu
 `stackMergeTargets` and stack maker are carried unchanged and unused. The verdict, Restack, the Merge stack ask and its
 shell ledger (`src-tauri/src/pull_stacks.rs`) are this app's own. MIT, Copyright (c) 2025-2026 Superset Inc.; the Paradev
 licence notice in `apps/desktop/THIRD_PARTY_NOTICES.md` applies to this lift too.
+
+Item 110 (phone simulators, `docs/phone-simulators.md`) ports two small pieces of T3 Code (MIT, Copyright (c) 2026 T3 Tools
+Inc., `pingdotgg/t3code` at `1194aa4d915fa82b5354bf49f43124deecd89187`, read through `gh api`) to Rust in
+`apps/desktop/src-tauri/src/simulators.rs`: `extractPng` (`packages/shared/src/png.ts`) as `first_png`, the first whole PNG
+in a program's output, since `screencap` can print a warning around its picture; and `androidShellWord`
+(`apps/server/src/device/DeviceActions.ts`) as `shell_word`, which quotes a word for the device's shell that `adb shell`
+hands it unquoted. Nothing else of T3 Code's device code was taken; its iPhone input helper (`serve-sim`) was read and left
+out. The T3 Code notice in `apps/desktop/THIRD_PARTY_NOTICES.md` names both.

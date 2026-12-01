@@ -919,7 +919,9 @@ is published with it. Under the Apache License, Version 2.0, reproduced in full 
 
 Source: <https://github.com/pingdotgg/t3code> at `ae945dd`: `searchRank` in
 `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts`, lifted as `searchRank` in
-`src/settings/agents/acpRegistry.ts`.
+`src/settings/agents/acpRegistry.ts`. And at `1194aa4d` (item 110): `extractPng` in `packages/shared/src/png.ts` and
+`androidShellWord` in `apps/server/src/device/DeviceActions.ts`, ported to Rust as `first_png` and `shell_word` in
+`src-tauri/src/simulators.rs`.
 
 ```
 MIT License

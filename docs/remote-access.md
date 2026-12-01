@@ -155,7 +155,8 @@ it as this section describes.
   (`chat`). The Mac answers `chats`, `chat` (a view and a cursor), `events`, `challenge`, `done` or `refused`
   (`request`, `reason`), and pushes `event` for each change of a chat the phone has open. Anything else is refused by
   name: `stays_on_mac` for Always allow, the session, a folder, the dial, a mode, pairing, Unpair, the switch, the
-  consent, a road, a sign-in, the vault and Settings (`STAYS_ON_MACHINE` in `levels.ts` since item 108b);
+  consent, a road, a sign-in, the vault and Settings (`STAYS_ON_MACHINE` in `levels.ts` since item 108b), and since item
+  110 erasing a phone simulator (`sim_erase`, `docs/phone-simulators.md`);
   `unknown_request` for the rest, the requests later phases of item 108 will serve included. Since item 108b each phone
   holds a level in its record: Watch may `list`, `open`, `catchup`, say No, `stop` and send `notify`; Answer, which every
   phone paired before then holds and every new pairing gets, may also `allow` and answer. A request the phone's level

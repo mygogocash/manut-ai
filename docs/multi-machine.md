@@ -1120,12 +1120,13 @@ channel's device id, never by anything the client says.
 | `projects` | The projects there, with their identity | Work | No |
 | `start`, `send` | A new lane in Ask mode; a message to a coding chat | Work | The first of a session, and after 15 minutes without one |
 | `view_open`, `view_input`, `view_close` | The preview as pictures, Take control | Work | As `start`, except that a picture, letting go of control and a close never ask (108l) |
+| `sim_list`, `sim_power` | The machine's phone simulators; start or shut one down (item 110, `docs/phone-simulators.md`); a simulator's screen is `view_open` with `simulator` | Work | `sim_power` as `start` |
 | `move_list`, `move_out`, `move_in` | A move | Work | Each move, on each side |
 | `term_open`, `term_input`, `term_resize`, `term_close` | A terminal | Work and Terminal | Each opening |
 | `update`, `report` | Update itself; the masked report | Work and Manage | `update` only |
 | `pair_code`, `pair_allow`, `set_level` | A device from afar; a level | Work and Manage | Each |
 | `revoke` | Remove a device | Any | Yes, unless it removes itself |
-| `always`, `allow_always`, `session`, `allow_session`, `folder`, `dial`, `mode`, `pair`, `unpair`, `switch`, `consent`, `road`, `sign_in`, `vault`, `settings` | Refused by name: `stays_on_machine` | Never | |
+| `always`, `allow_always`, `session`, `allow_session`, `folder`, `dial`, `mode`, `pair`, `unpair`, `switch`, `consent`, `road`, `sign_in`, `vault`, `settings`, and since item 110 `sim_erase` | Refused by name: `stays_on_machine` | Never | |
 
 Stays on the machine, as 78's list stays on the Mac: Kit's dial and a project's level, Always allow and Allow this
 folder, a lane's mode, turning a road or the main switch on, the consent sheets, the coding agents' sign-ins, the
@@ -1452,7 +1453,13 @@ Pushes ("A machine needs you", with no content) are 78d's, unchanged except for 
 
 ## What 110 and 109 would build on
 
-**Item 110, phone simulators.** A simulator runs on a machine with Xcode, or Android's tools: the machine's `status` adds
+**Item 110, phone simulators.** Built on 2 Dec 2026: `docs/phone-simulators.md`. The shell runs `simctl`, the emulator and
+adb by their full paths (never `xcrun`), a simulator's screen reaches a client as 108g's pictures through `view_open` with
+`simulator`, Take control works on an Android device only (`simctl` has no tap), `sim_list` and `sim_power` join the table,
+and erasing stays on the machine. Not built of what follows: the machine's `status` naming its tools and the freest rule's
+filter. The design as written before it:
+
+A simulator runs on a machine with Xcode, or Android's tools: the machine's `status` adds
 which tools it has (names and versions only), and the freest rule gains that filter. Its screen reaches the client by
 108g's pictures and Take control, pointed at the simulator's window rather than a preview window, under Work, with R13
 unchanged: pictures only, no script of the app on the client. How a simulator's picture and input are read (the
