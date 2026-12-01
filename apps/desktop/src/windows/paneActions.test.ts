@@ -911,6 +911,38 @@ describe("an action that throws words away is made against the version the perso
     expect(t.asked.filter((k) => k === "file-discard")).toHaveLength(1);
   });
 
+  it("takes the version at the press, not after the editor's last words have gone: a buffer that moves meanwhile is refused too", async () => {
+    let t: Rig | undefined;
+    let moved = false;
+    t = await rig({
+      wrap: (bridge) => ({
+        ...bridge,
+        enqueue: async (input) => {
+          // the buffer moves in main while the window's last words are on their way to it (any change of the buffer's state moves its version,
+          // and the window's own edits do not)
+          if (input.action.kind === "file-edit" && !moved) {
+            moved = true;
+            heldBuffer(t!.dir, "src/a.ts")!.keepDraft();
+          }
+          return bridge.enqueue(input);
+        },
+      }),
+    });
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 'unsaved';\n");
+    // the pause after typing ends and the words start to go; the person has already asked to close the editor and says discard
+    vi.advanceTimersByTime(FILE_MS);
+    t.win.closeEdit();
+    expect(t.win.getState().file).toMatchObject({ discarding: true });
+    const outcome = await drive(t.win.discard());
+    expect(moved).toBe(true);
+    expect(outcome.kind).not.toBe("done");
+    expect(t.asked).not.toContain("file-discard");
+    expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: true });
+    expect(t.win.getState().file).toMatchObject({ editing: true });
+  });
+
   it("still discards in one request when nothing moved, and the person's answer is the version it carries", async () => {
     const t = await rig();
     await openFile(t);

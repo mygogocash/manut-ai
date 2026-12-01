@@ -56,6 +56,16 @@ describe("hearing an event of the shell in the second window", () => {
     expect(unhandled).toEqual([]);
   });
 
+  it("ignores an unlisten that fails at once as well, since nothing is left to undo", async () => {
+    const { listenQuietly } = await import("./quietListen");
+    const stop = await listenQuietly("windows-changed", () => {});
+    event.unlisten = () => {
+      throw new Error("the window is gone");
+    };
+    expect(() => stop()).not.toThrow();
+    expect(event.asked).toBe(1);
+  });
+
   it("stops listening as it always did where the shell lets it", async () => {
     event.unlisten = () => Promise.resolve();
     const { listenQuietly } = await import("./quietListen");
