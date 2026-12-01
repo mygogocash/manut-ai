@@ -1,7 +1,7 @@
 // The shortcuts the person can set (item 99, keys.ts): this system's defaults, how a press is matched on any layout, which
 // presses can become keys, which keys are refused and why, how they are kept on this Mac and read back, and that the app's
 // shortcuts follow them.
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actionKeysText, addKey, changedKeys, chordFromEvent, chordLabel, chordString, chordText, currentKeys, defaultKeys, familyChord, familyDigit, forgetKeys, KEY_ACTIONS, keysText, KEYS_KEY, matches, MAX_KEYS, parseChord, parseKeys, removeKey, reservedFor, resetKeys, setKeys, takeKey, takenBy, terminalScriptIndex, type Chord } from "./keys";
 import { shortcutFor } from "./shortcuts";
 
@@ -11,6 +11,7 @@ beforeEach(() => {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) };
   forgetKeys();
 });
+afterEach(() => vi.unstubAllGlobals());
 
 type P = Parameters<typeof matches>[1];
 const press = (key: string, code: string | undefined, m: Partial<P> = {}): P => ({ key, code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...m });
@@ -453,9 +454,12 @@ describe("a split key is never a fixed pane key (item 99, CodeRabbit's finding o
 
   it("leaves out a split key kept from before this was refused, so the split keeps its default", () => {
     expect(parseKeys(JSON.stringify({ "terminal-split-right": ["Meta+Shift+Enter"], "terminal-split-down": ["Meta+Alt+KeyU"], details: ["Meta+Shift+Enter"] }), true)).toEqual({ "terminal-split-down": [c("KeyU", { meta: true, alt: true })], details: [c("Enter", { meta: true, shift: true })] });
+    // what is read from storage is read for the keyboard this is: a Mac's, where ⇧⌘↩ is Zoom (Node reports Linux on CI, so say so)
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
     storage.set(KEYS_KEY, JSON.stringify({ "terminal-split-right": ["Meta+Shift+Enter"] }));
     forgetKeys();
     expect(currentKeys(true)["terminal-split-right"]).toEqual(defaultKeys(true)["terminal-split-right"]);
+    forgetKeys();
   });
 });
 
