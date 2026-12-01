@@ -779,8 +779,9 @@ refusal of a hook request) leaves the lane without a live history, as does a his
 tape that does not match, or an input that could not be sent. An unsent read the app asks of the agent (its context or
 settings) does not: the agent never waits for it, so a turn that ended while the app was closed comes back live, its
 answer in the chat. Without a live history the lane takes no input through its adapter, a Stop of its turn included. If
-the rebuilt adapter proves it idle (no turn, no ask, no background work), the page closes it and resumes the
-conversation with `--resume`, which loses nothing. Otherwise it shows "Running without history" with Stop and Resume,
+its history reached back whole and the rebuilt adapter proves it idle (no turn, no ask, no background work, no message
+waiting), the page closes it and resumes the conversation with `--resume`, which loses nothing; a lane whose history no
+longer reaches back is never closed by itself, since nothing proves it idle. Otherwise it shows "Running without history" with Stop and Resume,
 and nothing ends until the person presses one. An ended lane comes back ended, with its exit.
 
 **Which agents.** Claude Code without computer use and Codex run in the daemon behind its saved switch. Claude Code with
@@ -1042,7 +1043,7 @@ mutation-check recipe).
 | 9 | A peer floods or lies about a length | Memory or the loop | Frame, connection, session and retention caps; 3 s to prove | The cost of a refused connection |
 | 10 | The daemon crashes or is killed | The terminals end | Same as a crash of the app today; the app sees the end of the connection, marks them ended and falls back to Resume | Work in a terminal is lost, as today |
 | 11 | A hand-over fails halfway | Lost sessions | The old daemon owns until `adopted`; a short window while descriptors move | A crash of P in that window ends the sessions |
-| 12 | An agent left running with no app | A turn spends the person's plan | It can only run to its next ask, and the dial and every card are in the app; the quit card says it; no ceiling is needed for a lane (question 3) | A long turn with no tool use finishes |
+| 12 | An agent left running with no app | A turn spends the person's plan | It runs only to its next ask, or until its output passes the 16 MiB a detached lane's history holds, when the helper stops reading it and it waits on its next write; the dial and every card are in the app; the quit card says it; no ceiling is needed for a lane (question 3) | A long turn with no tool use finishes, within that output |
 | 13 | A program runs `manut --terminal-daemon --successor` by hand | Take the sessions | It needs the key (keychain), the one-time token and a live hand-over window; and it is the app's own code | A denial of service |
 | 14 | The daemon's bootstrap cannot reach `trustd` | Terminals fail TLS checks | Below | Terminals that were started in that context stay broken until the person restarts them |
 | 15 | A descriptor leaks to a child | A program reads another's terminal | Close-on-exec on everything but the program's own, set at receipt in a successor | A window between receipt and the flag (**to verify**) |
