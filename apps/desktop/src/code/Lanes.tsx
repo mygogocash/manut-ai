@@ -20,6 +20,7 @@
 // next turn starts): its panel (BringBack.tsx) opens under the row, filled in by `below`.
 import { RequestStackChip } from "../tasks/StackChip";
 import { ForkLaneAction } from "../sessions/ForkLaneAction";
+import { ReturnLaneAction } from "../windows/MovedLane";
 import { LanePorts, lanePorts } from "../running/LanePorts";
 import { useLanePorts } from "../running/ports";
 import { portSource } from "../running/portSources";
@@ -595,6 +596,8 @@ export function LaneMore({ row, mark, className = "lane-more" }: { row: LaneRow;
     extra: (done) => (
       <>
         <ForkLaneAction id={row.id} menu done={done} onError={setWhy} />
+        {/* only while the lane is in its own window (item 163g): bring it back here */}
+        <ReturnLaneAction laneId={row.id} done={done} />
         {editor && folder && (
           <button
               type="button"

@@ -1,0 +1,207 @@
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { t, type Key } from "../i18n";
+import { composing } from "../lib/ime";
+import type { WindowBridge } from "./bridge";
+import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
+import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
+import type { ViewState } from "./viewClient";
+
+type LaneSnapshot = Extract<Snapshot["view"], { kind: "lane" }>;
+type AskRow = Extract<ViewItem, { kind: "ask" }>;
+
+// The words of each note, by key: every one is in all four dictionaries (i18n/<lang>/second.ts).
+const BOX_NOTES: Record<BoxNote, Key> = {
+  not_sent: "second.noteNotSent",
+  unconfirmed: "second.noteUnconfirmed",
+  not_saved: "second.noteNotSaved",
+  nothing_to_stop: "second.noteNothingToStop",
+  return_failed: "second.noteReturnFailed",
+};
+const ASK_NOTES: Record<AskNote, Key> = { not_taken: "second.askNotTaken", unconfirmed: "second.askUnconfirmed" };
+
+/** One ask as a card with its buttons: the card's title, the whole of what it asks for, and the choices main offers the window, in the words
+ *  main gave them. An ask that is going or settled has no buttons and says which. Everything drawn is text, and nothing of the action is cut. */
+function AskCard({ row, state, waiting, actions }: { row: AskRow; state: LaneState; waiting: boolean; actions: LaneActions }) {
+  const busy = state.answering.includes(row.itemId);
+  const note = state.askNotes[row.itemId];
+  return (
+    <li className="lane-row lane-ask" data-testid="second-ask" data-state={row.state} data-item={row.itemId}>
+      <h2 className="lane-ask-title">{row.title}</h2>
+      {row.exactAction && (
+        <pre className="lane-ask-action" data-testid="second-ask-action">
+          {row.exactAction}
+        </pre>
+      )}
+      {row.state === "open" && (
+        <div className="lane-ask-choices" role="group" aria-label={t("second.askChoices")}>
+          {row.options.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={`lane-btn${option.id === "deny" ? "" : " primary"}`}
+              disabled={busy || waiting}
+              data-testid={`second-ask-${option.id}`}
+              onClick={() => void actions.answer(row.itemId, option.id)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {row.state === "pending" && (
+        <p className="lane-ask-state" role="status" data-testid="second-ask-pending">
+          {t("second.askPending")}
+        </p>
+      )}
+      {row.state === "settled" && (
+        <p className="lane-ask-state" data-testid="second-ask-settled">
+          {t("second.askSettled", { choice: row.options[0]?.label ?? "" })}
+        </p>
+      )}
+      {note && (
+        <p className="lane-note" role="alert" data-testid="second-ask-note">
+          {t(ASK_NOTES[note])}
+        </p>
+      )}
+    </li>
+  );
+}
+
+/** The lane's transcript: the rows main sent, in order, as text, with each ask where it came in the conversation. Newest at the foot, and
+ *  the list follows it while the person is at the foot, and stays where they scrolled to otherwise. */
+function Transcript({ view, state, waiting, actions }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions }) {
+  const list = useRef<HTMLOListElement>(null);
+  const atFoot = useRef(true);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (el && atFoot.current) el.scrollTop = el.scrollHeight;
+  }, [view.items]);
+  return (
+    <ol
+      ref={list}
+      className="lane-rows"
+      aria-label={t("second.transcript")}
+      data-testid="second-transcript"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        atFoot.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+      }}
+    >
+      {view.hasMore && view.offset > 0 && (
+        <li className="lane-older" data-testid="second-older">
+          {t("second.older", { n: view.offset })}
+        </li>
+      )}
+      {view.items.map((row) =>
+        row.kind === "ask" ? (
+          <AskCard key={row.itemId} row={row} state={state} waiting={waiting} actions={actions} />
+        ) : (
+          <li key={row.itemId} className="lane-row" data-testid="second-row">
+            {row.text}
+          </li>
+        ),
+      )}
+    </ol>
+  );
+}
+
+/** The box: the owner's draft, typed here. Enter sends and Shift+Enter breaks the line, as in the main window's box, and Enter that
+ *  commits an input method's composition sends nothing. Send is offered once for each message: it is off while one goes. */
+function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; actions: LaneActions }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => field.current?.focus(), []);
+  const empty = !state.text.trim();
+  return (
+    <form
+      className="lane-box"
+      data-testid="second-box"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void actions.send();
+      }}
+    >
+      <textarea
+        ref={field}
+        className="lane-input"
+        rows={3}
+        value={state.text}
+        maxLength={MAX_DRAFT_CHARS}
+        aria-label={t("second.composerLabel")}
+        placeholder={t("second.composerPlaceholder")}
+        spellCheck={false}
+        data-testid="second-input"
+        onChange={(e) => actions.type(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.shiftKey || composing(e)) return;
+          e.preventDefault();
+          void actions.send();
+        }}
+      />
+      <div className="lane-box-foot">
+        <p className="lane-note" role="status" data-testid="second-note">
+          {state.note ? t(BOX_NOTES[state.note]) : ""}
+        </p>
+        <button type="button" className="lane-btn" disabled={state.stopping || waiting} data-testid="second-stop" onClick={() => void actions.stop()}>
+          {t("second.stop")}
+        </button>
+        <button type="submit" className="lane-btn primary" disabled={state.sending || waiting || empty} aria-busy={state.sending} data-testid="second-send">
+          {t("second.send")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** One lane in its own window (item 163g): its title and Return, its conversation, and its message box. It draws what main published and
+ *  asks main to do the rest through `actions`; it holds no lane, no ask and no draft of its own beyond the words typed in the box, which
+ *  are on their way to main as the draft. `waiting` is main not answering for now: the view stays and its buttons wait. */
+export function LaneView({ view, state, waiting, actions }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions }) {
+  return (
+    <main className="second lane" data-testid="second-window" data-screen="ready" aria-busy={waiting}>
+      <header className="lane-head">
+        <h1 className="second-title lane-title" title={view.title} data-testid="second-title">
+          {view.title}
+        </h1>
+        <button type="button" className="lane-btn" disabled={state.returning || waiting} data-testid="second-return" onClick={() => void actions.giveBack()}>
+          {state.returning ? t("second.returning") : t("second.return")}
+        </button>
+      </header>
+      {waiting && (
+        <p className="lane-banner" role="status" data-testid="second-waiting">
+          {t("second.noteWaiting")}
+        </p>
+      )}
+      <Transcript view={view} state={state} waiting={waiting} actions={actions} />
+      <Box state={state} waiting={waiting} actions={actions} />
+    </main>
+  );
+}
+
+/** What the lane view needs of the view client: what it holds, when it changes, and the two calls an action makes. */
+export interface LaneClient {
+  getSnapshot(): ViewState;
+  subscribe(listener: () => void): () => void;
+  send(input: unknown): Promise<Result<Receipt>>;
+  resync(): Promise<void>;
+}
+
+/** Starts the lane's actions with the first lane view this window gets, and draws the lane over what the client holds. It is mounted
+ *  when the window has its first view and stays mounted while main does not answer, so the words in the box are never lost to a screen
+ *  that replaces it; it ends, with its timers, when the window is not the lane's any more. */
+export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge: Pick<WindowBridge, "receipt">; stale: boolean }) {
+  const held = useSyncExternalStore(client.subscribe, client.getSnapshot, client.getSnapshot);
+  const [actions] = useState<LaneActions | null>(() => {
+    const view = held.snapshot?.view;
+    return view?.kind === "lane" ? createLaneActions({ client, bridge, draft: view.draft }) : null;
+  });
+  const state = useSyncExternalStore(actions?.subscribe ?? NO_SUBSCRIPTION, actions?.getState ?? NO_STATE, actions?.getState ?? NO_STATE);
+  useEffect(() => () => actions?.dispose(), [actions]);
+  const view = held.snapshot?.view;
+  // a view that is not a lane's (a terminal's, until item 163j) is an empty landmark, as the ready screen was
+  if (!actions || view?.kind !== "lane") return <main className="second" data-testid="second-window" data-screen="ready" />;
+  return <LaneView view={view} state={state} waiting={stale} actions={actions} />;
+}
+
+const NO_SUBSCRIPTION = () => () => {};
+const NO_STATE = (): LaneState => EMPTY;
+const EMPTY: LaneState = Object.freeze({ text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {} });

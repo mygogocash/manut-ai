@@ -1,19 +1,38 @@
-// The minimal screens of a second window (item 163f), as markup, in all four languages. There is no document in this node test, so each
-// screen is drawn to a string; the page's own mount is tested in secondary.test.ts and the real browser in e2e/window-bootstrap.spec.ts.
+// A second window's screens (items 163f and 163g), as markup, in all four languages. There is no document in this node test, so each screen
+// is drawn to a string; the page's own mount is tested in secondary.test.ts, what a person does in the lane in laneActions.test.ts, and the
+// real browser in e2e/window-bootstrap.spec.ts and e2e/lane-view.spec.ts.
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DICT, LANGS, setLang, type Key, type Lang } from "../i18n";
+import type { WindowBridge } from "./bridge";
+import { LaneView, type LaneClient } from "./LaneView";
+import type { LaneActions, LaneState } from "./laneActions";
+import { PROTOCOL_VERSION, type Snapshot, type ViewItem } from "./protocol";
 import { SecondaryView } from "./SecondaryView";
 import type { Screen, SecondaryModel } from "./secondaryModel";
+import type { ViewState } from "./viewClient";
 
 const modelOf = (screen: Screen): SecondaryModel => ({ getSnapshot: () => screen, subscribe: () => () => {}, stop() {} });
-const draw = (screen: Screen) => renderToStaticMarkup(<SecondaryView model={modelOf(screen)} />);
+const lanePage = (items: ViewItem[] = [], title = "Fix the cart", draft = ""): Snapshot => ({
+  kind: "snapshot",
+  identity: { version: PROTOCOL_VERSION, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2, target: { kind: "lane", laneId: "lane-1" }, sequence: 1 },
+  view: { kind: "lane", title, draft, offset: 0, hasMore: false, items },
+});
+/** A client that holds `snapshot`, which the lane host starts its actions from, and answers nothing else. */
+const clientOf = (snapshot: Snapshot | null = lanePage(), ready = true): LaneClient => ({
+  getSnapshot: (): ViewState => ({ snapshot, ready, reason: ready ? null : "not_available" }),
+  subscribe: () => () => {},
+  send: async () => ({ ok: false, reason: "not_available" }),
+  resync: async () => {},
+});
+const bridge: Pick<WindowBridge, "receipt"> = { receipt: async () => ({ ok: false, reason: "not_available" }) };
+const draw = (screen: Screen, client: LaneClient = clientOf()) => renderToStaticMarkup(<SecondaryView model={modelOf(screen)} client={client} bridge={bridge} />);
 const WORDS: Record<"loading" | "disconnected" | "failed", [Key, Key]> = {
   loading: ["second.loadingTitle", "second.loadingNote"],
   disconnected: ["second.disconnectedTitle", "second.disconnectedNote"],
   failed: ["second.failedTitle", "second.failedNote"],
 };
-const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
 
 afterEach(() => setLang("en"));
 
@@ -56,8 +75,8 @@ describe("the three screens", () => {
     expect(draw({ kind: "failed" })).toContain('aria-busy="false"');
   });
 
-  it("have nothing to press or follow: no button, link, field or handler, and so no way to detach or return anything yet", () => {
-    for (const screen of [{ kind: "loading" }, { kind: "disconnected" }, { kind: "failed" }, { kind: "ready", title: "Lane" }] as Screen[]) {
+  it("have nothing to press or follow: no button, link, field or handler", () => {
+    for (const screen of [{ kind: "loading" }, { kind: "disconnected" }, { kind: "failed" }] as Screen[]) {
       const markup = draw(screen);
       expect(markup, screen.kind).not.toMatch(/<(button|a|input|textarea|select|form|iframe|img|svg)[\s>]/i);
       expect(markup, screen.kind).not.toMatch(/\son[a-z]+=|href=|tabindex=/i);
@@ -65,37 +84,162 @@ describe("the three screens", () => {
   });
 });
 
-describe("the ready screen", () => {
-  it("shows the lane's title as text and nothing else yet, since the lane view is 163g's", () => {
-    const markup = draw({ kind: "ready", title: "Fix the cart" });
+const noActions: LaneActions = {
+  getState: () => idle,
+  subscribe: () => () => {},
+  type() {},
+  send: async () => ({ kind: "unavailable" }),
+  stop: async () => ({ kind: "unavailable" }),
+  answer: async () => ({ kind: "unavailable" }),
+  giveBack: async () => ({ kind: "unavailable" }),
+  dispose() {},
+};
+const idle: LaneState = { text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {} };
+const ask = (over: Partial<Extract<ViewItem, { kind: "ask" }>> = {}): ViewItem => ({
+  kind: "ask",
+  askKind: "approval",
+  itemId: "approval-r1",
+  requestId: "r1",
+  renderReceipt: "receipt-1",
+  presentationVersion: 1,
+  title: "Run the tests",
+  exactAction: "pnpm test --filter @manut/desktop",
+  options: [
+    { id: "deny", label: "Deny" },
+    { id: "once", label: "Allow once" },
+  ],
+  state: "open",
+  ...over,
+});
+const view = (items: ViewItem[], over: { state?: Partial<LaneState>; waiting?: boolean; title?: string; offset?: number } = {}) =>
+  renderToStaticMarkup(
+    <LaneView
+      view={{ kind: "lane", title: over.title ?? "Fix the cart", draft: "", offset: over.offset ?? 0, hasMore: (over.offset ?? 0) > 0, items }}
+      state={{ ...idle, ...over.state }}
+      waiting={over.waiting ?? false}
+      actions={noActions}
+    />,
+  );
+
+describe("the ready screen is the lane", () => {
+  it("is one landmark with the lane's title as its one heading, the conversation as one list of rows, and the box, with Return, Stop and Send", () => {
+    const markup = draw({ kind: "ready", title: "Fix the cart", stale: false }, clientOf(lanePage([{ kind: "text", itemId: "a1", text: "hello there" }, { kind: "text", itemId: "a2", text: "and again" }])));
+    expect(markup.match(/<main /g)).toHaveLength(1);
     expect(markup).toContain('data-screen="ready"');
+    expect(markup.match(/<h1 /g)).toHaveLength(1);
     expect(markup).toContain(">Fix the cart</h1>");
-    expect(markup).not.toContain("<p");
-    expect(markup).not.toContain("role=");
+    // one transcript, in order, as text
+    expect(markup.match(/data-testid="second-transcript"/g)).toHaveLength(1);
+    expect(markup.match(/data-testid="second-row"/g)).toHaveLength(2);
+    expect(markup.indexOf("hello there")).toBeLessThan(markup.indexOf("and again"));
+    expect(markup.match(/data-testid="second-box"/g)).toHaveLength(1);
+    for (const id of ["second-return", "second-stop", "second-send", "second-input"]) expect(markup.match(new RegExp(`data-testid="${id}"`, "g")), id).toHaveLength(1);
+    expect(markup).toContain("Return to the main window");
+    expect(markup).toContain(">Stop<");
+    expect(markup).toContain(">Send<");
   });
 
-  it("draws what main sent as text, never as markup", () => {
+  it("is an ask as one card with the whole of what it asks and its choices in the order main gave them, once", () => {
+    const markup = view([{ kind: "text", itemId: "a1", text: "before" }, ask(), { kind: "text", itemId: "a2", text: "after" }]);
+    expect(markup.match(/data-testid="second-ask"/g)).toHaveLength(1);
+    expect(markup).toContain(">Run the tests</h2>");
+    expect(markup).toContain(">pnpm test --filter @manut/desktop</pre>");
+    expect(markup.indexOf("second-ask-deny")).toBeLessThan(markup.indexOf("second-ask-once"));
+    expect(markup).toContain(">Deny</button>");
+    expect(markup).toContain(">Allow once</button>");
+    // the card sits where it came in the conversation
+    expect(markup.indexOf("before")).toBeLessThan(markup.indexOf("second-ask"));
+    expect(markup.indexOf("second-ask")).toBeLessThan(markup.indexOf("after"));
+  });
+
+  it("has no buttons on an ask that is going or settled, and says which; and none for an ask answered while it is being answered", () => {
+    const going = view([ask({ state: "pending" })]);
+    expect(going).not.toContain("second-ask-once");
+    expect(going).toContain("Sending your answer");
+    const done = view([ask({ state: "settled", options: [{ id: "once", label: "Allowed once" }] })]);
+    expect(done).not.toContain('data-testid="second-ask-once"');
+    expect(done).toContain("Answered: Allowed once");
+    const busy = view([ask()], { state: { answering: ["approval-r1"] } });
+    expect(busy.match(/<button[^>]*disabled=""[^>]*data-testid="second-ask-(deny|once)"/g) ?? []).toHaveLength(2);
+  });
+
+  it("holds every button but its own while main does not answer, says so, and keeps the box", () => {
+    const markup = view([ask()], { waiting: true });
+    expect(markup).toContain('data-testid="second-waiting"');
+    expect(markup).toContain("Waiting for the main window");
+    for (const id of ["second-return", "second-stop", "second-send", "second-ask-deny", "second-ask-once"]) expect(markup, id).toMatch(new RegExp(`<button[^>]*disabled=""[^>]*data-testid="${id}"`));
+    expect(markup).toContain('data-testid="second-input"');
+  });
+
+  it("offers Send only for words, never while one goes, and Return only until it was asked for", () => {
+    const send = (state: Partial<LaneState>) => view([], { state }).match(/<button[^>]*data-testid="second-send"[^>]*>/)![0];
+    expect(send({ text: "" })).toContain("disabled");
+    expect(send({ text: "   " })).toContain("disabled");
+    expect(send({ text: "words" })).not.toContain("disabled");
+    expect(send({ text: "words", sending: true })).toContain("disabled");
+    const back = (state: Partial<LaneState>) => view([], { state }).match(/<button[^>]*data-testid="second-return"[^>]*>/)![0];
+    expect(back({})).not.toContain("disabled");
+    expect(back({ returning: true })).toContain("disabled");
+    expect(view([], { state: { returning: true } })).toContain("Returning");
+  });
+
+  it("says what became of the last action beside the box, and of an answer beside its ask", () => {
+    expect(view([], { state: { note: "not_sent" } })).toContain("Not sent. Your words are still in the box.");
+    expect(view([], { state: { note: "unconfirmed" } })).toContain("Look in the conversation before sending it again");
+    expect(view([], { state: { note: "not_saved" } })).toContain("kept in this box");
+    expect(view([], { state: { note: "nothing_to_stop" } })).toContain("Nothing is running to stop");
+    expect(view([], { state: { note: "return_failed" } })).toContain("Use Return in the main window");
+    expect(view([ask()], { state: { askNotes: { "approval-r1": "not_taken" } } })).toContain("That answer was not taken");
+    expect(view([ask()], { state: { askNotes: { "approval-r1": "unconfirmed" } } })).toContain("Could not confirm your answer");
+  });
+
+  it("says how many earlier messages stay in the main window, only when there are some", () => {
+    expect(view([], { offset: 7 })).toContain("7 earlier messages stay in the main window.");
+    expect(view([])).not.toContain("second-older");
+  });
+
+  it("draws what main sent as text, never as markup, in the title, the rows and the ask", () => {
     const hostile = '<img src=x onerror=alert(1)> & "quoted" <script>boom()</script>';
-    const markup = draw({ kind: "ready", title: hostile });
+    const markup = view([{ kind: "text", itemId: "a1", text: hostile }, ask({ title: hostile, exactAction: hostile })], { title: hostile });
     expect(markup).toContain(escaped(hostile));
     expect(markup).not.toContain("<img");
     expect(markup).not.toContain("<script");
   });
 
-  it("is an empty landmark for a view that has no title (a terminal's, until 163j)", () => {
-    const markup = draw({ kind: "ready", title: "" });
+  it("is an empty landmark for a view that has no lane (a terminal's, until 163j)", () => {
+    const terminal: Snapshot = { ...lanePage(), view: { kind: "terminal", offset: 0, totalBytes: 0, data: "", columns: 80, rows: 24 } };
+    const markup = draw({ kind: "ready", title: "", stale: false }, clientOf(terminal));
     expect(markup).toContain('data-screen="ready"');
     expect(markup).not.toContain("<h1");
+    expect(markup).not.toContain("<button");
+  });
+
+  it("reads in every language, each with its own words and not English's", () => {
+    const keys = ["second.return", "second.send", "second.stop", "second.transcript", "second.composerLabel", "second.composerPlaceholder", "second.noteWaiting", "second.askChoices"] as const;
+    for (const lang of LANGS) {
+      setLang(lang);
+      const markup = view([ask()], { waiting: true });
+      for (const key of keys) {
+        expect(markup, `${lang} ${key}`).toContain(escaped(DICT[lang][key]));
+        if (lang !== "en") expect(DICT[lang][key], `${lang} ${key}`).not.toBe(DICT.en[key]);
+      }
+    }
   });
 });
 
 describe("the words", () => {
-  it("are in all four dictionaries, with no placeholder left over, and the same six keys in each", () => {
+  it("are the same keys in all four dictionaries, with no placeholder left over and the slots English has", () => {
     const keys = (lang: Lang) => Object.keys(DICT[lang]).filter((k) => k.startsWith("second.")).sort();
-    expect(keys("en")).toEqual(Object.values(WORDS).flat().sort());
+    // the six of the screens, and the lane's and the main window's (items 163f and 163g)
+    expect(keys("en").length).toBeGreaterThanOrEqual(Object.values(WORDS).flat().length);
+    for (const key of Object.values(WORDS).flat()) expect(keys("en")).toContain(key);
+    const slots = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
     for (const lang of LANGS) {
       expect(keys(lang), lang).toEqual(keys("en"));
-      for (const key of keys(lang) as Key[]) expect(DICT[lang][key], `${lang} ${key}`).not.toMatch(/\{|\}|TODO|xxx/i);
+      for (const key of keys(lang) as Key[]) {
+        expect(DICT[lang][key], `${lang} ${key}`).not.toMatch(/TODO|xxx/i);
+        expect(slots(DICT[lang][key]), `${lang} ${key}`).toEqual(slots(DICT.en[key]));
+      }
     }
   });
 });

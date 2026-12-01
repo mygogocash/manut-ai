@@ -39,6 +39,8 @@ vi.mock("../computer/snapshot", ownerModule("computer/snapshot"));
 vi.mock("./main", ownerModule("windows/main"));
 vi.mock("./owner", ownerModule("windows/owner"));
 vi.mock("./laneOwner", ownerModule("windows/laneOwner"));
+vi.mock("./display", ownerModule("windows/display"));
+vi.mock("./displayShell", ownerModule("windows/displayShell"));
 // the page's draw, which a node test has no document for: what it is given and when is all that is read
 vi.mock("react-dom/client", () => ({
   createRoot: (root: unknown) => ({
@@ -182,10 +184,16 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     light(null);
     const { mountSecondary } = await import("./secondaryPage");
     const listeners = new Set<() => void>();
-    const stop = mountSecondary(root as unknown as HTMLElement, {
-      getSnapshot: () => ({ snapshot: null, ready: false, reason: "snapshot_required" }),
-      subscribe: (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
-    });
+    const stop = mountSecondary(
+      root as unknown as HTMLElement,
+      {
+        getSnapshot: () => ({ snapshot: null, ready: false, reason: "snapshot_required" }),
+        subscribe: (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
+        send: async () => ({ ok: false, reason: "not_available" }),
+        resync: async () => {},
+      },
+      { receipt: async () => ({ ok: false, reason: "not_available" }) },
+    );
     expect(seen.rendered).toHaveLength(1);
     expect(listeners.size).toBe(1);
     stop();
@@ -259,13 +267,17 @@ function reach(entry: string, stopAt: readonly string[] = []) {
 }
 
 describe("what a window's entry can reach", () => {
-  it("is, for a secondary, the view client, the shell commands, the protocol, the screens and their words, and nothing else", () => {
+  it("is, for a secondary, the view client, the shell commands, the protocol, the screens, the lane view and its actions, and their words, and nothing else", () => {
     const { files, packages, styles } = reach("windows/secondary.ts");
     // the words are the four dictionaries, whose modules import each other and React and nothing of the app
     expect(files.filter((f) => f.startsWith("i18n/")).length).toBeGreaterThan(600);
+    // `lib/ime.ts` is the one helper of the app the lane's box shares (an input method's Enter sends nothing): it imports nothing
     expect(files.filter((f) => !f.startsWith("i18n/"))).toEqual([
+      "lib/ime.ts",
+      "windows/LaneView.tsx",
       "windows/SecondaryView.tsx",
       "windows/bridge.ts",
+      "windows/laneActions.ts",
       "windows/protocol.ts",
       "windows/secondary.ts",
       "windows/secondaryModel.ts",

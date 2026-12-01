@@ -2401,6 +2401,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         windows::windows_forget,
         windows::windows_focus,
         windows::windows_open_secondary,
+        windows::windows_close_secondary,
+        windows::windows_display,
         open_external,
         account_env,
         account_clis,
@@ -2862,9 +2864,12 @@ mod tests {
     /// builds none of `run`, so its source is read.
     #[test]
     fn run_installs_the_guard_the_hook_and_the_command_and_builds_main_through_the_one_builder() {
-        assert!(command_names().iter().any(|n| n == "windows_open_secondary"));
-        // main's to call: the caller guard gives a registered secondary only the bridge, and this is not on it
-        assert!(!super::windows::BRIDGE_COMMANDS.contains(&"windows_open_secondary"));
+        // main's to call: the caller guard gives a registered secondary only the bridge, and none of these is on it (item 163g adds the
+        // two that give the display back and read it)
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display"] {
+            assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
+            assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
+        }
         let source = include_str!("lib.rs");
         let run = &source[source.find("pub fn run()").unwrap()..source.find("const MAIN: &str").unwrap()];
         assert_eq!(run.matches(".plugin(app_window_guard())").count(), 1);

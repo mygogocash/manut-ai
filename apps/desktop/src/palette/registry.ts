@@ -35,6 +35,8 @@ export interface PaletteCtx {
   /** the editor "Open in" uses now (the saved choice, else the first installed), or null while none is installed */
   editor?: EditorInfo | null;
   lanes?: { codeMode: boolean; current: string | null; rows: readonly LaneRow[]; open(id: string): void };
+  /** The lane that is open in its own window brought back here, while there is one (item 163g); null when none is away. */
+  laneAway?: { back(): void } | null;
   openPage(page: MenuPage): void;
   /** History with `query` in its search box and the focus there */
   openHistory(query: string): void;
@@ -178,6 +180,12 @@ export const ACTIONS: ActionDef[] = [
     id: "key-sheet",
     elsewhere: "keys-sheet-open",
     offer: (c) => [{ id: "do:key-sheet", label: t("key.sheet"), icon: "keyboard", keyAction: "key-sheet", run: () => c.openKeySheet() }],
+  },
+  {
+    // the lane open in its own window, brought back: the same call as its More menu's Return and its placeholder's (windows/display.ts)
+    id: "lane-return",
+    elsewhere: "lane-return",
+    offer: (c) => (c.laneAway ? [{ id: "do:lane-return", label: t("second.returnHere"), icon: "arrow-left", run: () => c.laneAway!.back() }] : []),
   },
   {
     id: "lane-switcher",

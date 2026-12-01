@@ -1,0 +1,271 @@
+// The display state machine of a lane in the second window (item 163g, docs/second-window.md "Focus, keys, menus and closing"):
+// `main -> opening -> secondary -> returning -> main`. Main alone runs it, and it moves nothing but where the lane is shown. The lane's
+// agent, its chat, its drafts and its asks stay where they were, in main's store, and nothing here sends, settles or approves.
+//
+// Opening makes the window, then lets the owner's binding (owner.ts) take the lane's ask buttons away from main and publish the first
+// snapshot, and only when the shell says the window's page was given that view does main's pane for the lane give way. So the old
+// display loses its buttons before the new one has them, never the other way round, and a window that was not made, or did not come up,
+// leaves the lane exactly where it was. Returning runs the other way: no further request is taken, what main already runs ends, the
+// window loses its right to anything and closes, and only then do the buttons and the box belong to main again. A return asked for twice
+// is one return. Nothing calls `openLaneInWindow` yet: no button, menu or key opens the window until item 163n.
+import { shellBridge, type Registration, type WindowBridge } from "./bridge";
+import { shellDisplay, type DisplayShell } from "./displayShell";
+import { displayState, type DisplayStore, type Note } from "./displayState";
+import type { LaneAccess } from "./laneOwner";
+import { bindOwnerLane, ownerLaneAccess } from "./owner";
+import { sameTarget, type LaneTarget } from "./protocol";
+
+/** How long a window has to be given its view before main takes the lane back, with the window closed: the secondary's own screens
+ *  wait this long for main (`PATIENCE_MS`), so the two agree on when a window has not come up. */
+export const READY_MS = 10_000;
+/** How often main reads the display while the lane is in the window; a hint from the shell, which the window's end sends, reads at once. */
+export const WATCH_MS = 1_000;
+/** The same, while the window is still coming up, so the placeholder says what it is quickly. */
+export const FAST_MS = 250;
+/** How long a return waits for what main is running for the window to end. An effect that has begun is never cancelled, so past this
+ *  main goes on without waiting for it, and it still ends once. */
+export const RETURN_WAIT_MS = 5_000;
+/** How long the note of an unrequested return is said. */
+export const NOTE_MS = 8_000;
+
+export type OpenResult =
+  | { readonly ok: true }
+  // `busy`: a lane is already in the window or on its way, and the shell has one; `not_a_lane`: no such lane runs as a chat here;
+  // `not_available`: the window could not be made (the lane is where it was)
+  | { readonly ok: false; readonly reason: "busy" | "not_a_lane" | "not_available" };
+
+/** What the display needs of the owner's binding: to end what it runs, and to let go. */
+export interface DisplayBinding {
+  quiesce(): Promise<void>;
+  stop(): void;
+}
+
+export interface DisplayDeps {
+  readonly shell: DisplayShell;
+  /** The lane as main has it: whether it runs as a chat, and the runtime and shop it is under. */
+  readonly access: Pick<LaneAccess, "scope" | "read">;
+  /** Binds the owner's side of the lane to the window the shell made (owner.ts). `requestReturn` is what the window's Return calls. */
+  bind(made: Registration, hooks: { requestReturn(): void }): Promise<DisplayBinding>;
+  /** Hears the shell's hints that the windows changed. Returns how to stop. */
+  listen(wake: () => void): Promise<() => void>;
+  now?(): number;
+}
+
+export interface Display {
+  /** Moves lane `laneId` into the window. Refused with the lane untouched when the window cannot be made or does not come up. */
+  open(laneId: string): Promise<OpenResult>;
+  /** Gives the lane back to main, whichever way it was asked for: the button, the palette, the window's own Return, or a window that
+   *  closed. Safe to ask twice and with nothing in the window; resolves when the lane is main's again. */
+  giveBack(note?: Note | null): Promise<void>;
+  /** Stops saying why the lane came back. */
+  dismissNote(): void;
+}
+
+const within = (work: Promise<unknown>, ms: number) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    void work.then(
+      () => resolve(),
+      () => resolve(),
+    ).finally(() => clearTimeout(timer));
+  });
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export function createDisplay(deps: DisplayDeps, store: DisplayStore = displayState): Display {
+  const now = deps.now ?? Date.now;
+  let binding: DisplayBinding | null = null;
+  let opening: Promise<OpenResult> | null = null;
+  let returning: Promise<void> | null = null;
+  let stopWatching: (() => void) | null = null;
+  let noteTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearNote = () => {
+    clearTimeout(noteTimer);
+    noteTimer = undefined;
+  };
+  /** The lane is main's, and `why` is what the person is told when they did not ask for it. */
+  function settle(why: Note | null, laneId: string | null) {
+    clearNote();
+    store.set({ phase: "main", away: false, laneId: why ? laneId : null, note: why });
+    if (!why) return;
+    noteTimer = setTimeout(() => {
+      noteTimer = undefined;
+      if (store.get().phase === "main") store.set({ laneId: null, note: null });
+    }, NOTE_MS);
+  }
+
+  /** Reads the display while the lane is in the window, and takes the lane back when the window is gone, was replaced, did not come up
+   *  in time, or the lane or the shop it was moved under is no more. A window that has been given its view is the one that holds the
+   *  lane: that is when main's pane gives way for good. A read that fails says nothing, and the next one is made. */
+  function watch(made: Registration, target: LaneTarget, scope: string) {
+    const since = now();
+    let stopped = false;
+    let checking = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unlisten: (() => void) | undefined;
+    const check = async () => {
+      if (stopped || checking) return;
+      checking = true;
+      try {
+        const shown = await deps.shell.read();
+        if (stopped) return;
+        if (!shown || shown.lifecycle !== "ready" || shown.displayGeneration !== made.displayGeneration || !sameTarget(shown.target, target)) void giveBack("closed");
+        else if (deps.access.scope() !== scope) void giveBack("scope");
+        else if (!deps.access.read(target)) void giveBack(null);
+        else if (shown.viewed) {
+          if (store.get().phase === "opening") store.set({ phase: "secondary" });
+        } else if (now() - since >= READY_MS) void giveBack("not_ready");
+      } catch {
+        // the shell did not answer this time
+      } finally {
+        checking = false;
+      }
+    };
+    const later = () => {
+      if (stopped) return;
+      timer = setTimeout(() => void check().finally(later), store.get().phase === "opening" ? FAST_MS : WATCH_MS);
+    };
+    // A listener that could not be installed costs only time: the timer reads all the same.
+    void deps.listen(() => void check()).then(
+      (off) => (stopped ? off() : (unlisten = off)),
+      () => {},
+    );
+    later();
+    void check();
+    stopWatching = () => {
+      stopped = true;
+      clearTimeout(timer);
+      unlisten?.();
+      stopWatching = null;
+    };
+  }
+
+  async function begin(laneId: string): Promise<OpenResult> {
+    const target: LaneTarget = { kind: "lane", laneId };
+    let scope: string;
+    try {
+      scope = deps.access.scope();
+      if (!deps.access.read(target)) return { ok: false, reason: "not_a_lane" };
+    } catch {
+      return { ok: false, reason: "not_a_lane" };
+    }
+    clearNote();
+    store.set({ phase: "opening", laneId, away: false, note: null });
+    let made: Registration;
+    try {
+      made = await deps.shell.open(target);
+    } catch {
+      // No window was made, and the shell took its registration back: main never lost the lane, and nothing moved.
+      settle("open_failed", laneId);
+      return { ok: false, reason: "not_available" };
+    }
+    try {
+      // Takes the lane's ask buttons from main and publishes the first snapshot, in that order (laneOwner.ts).
+      binding = await deps.bind(made, { requestReturn: () => void giveBack(null) });
+    } catch {
+      // the window exists and nothing holds the lane for it: it is closed again, and the lane never left
+      binding = null;
+      await deps.shell.close().catch(() => {});
+      settle("open_failed", laneId);
+      return { ok: false, reason: "not_available" };
+    }
+    // main's pane gives way now: a window that never comes up is taken back by `watch`, which restores it
+    store.set({ away: true });
+    watch(made, target, scope);
+    return { ok: true };
+  }
+
+  function open(laneId: string): Promise<OpenResult> {
+    if (store.get().phase !== "main" || opening) return Promise.resolve({ ok: false, reason: "busy" });
+    const run: Promise<OpenResult> = begin(laneId).finally(() => {
+      if (opening === run) opening = null;
+    });
+    opening = run;
+    return run;
+  }
+
+  async function close() {
+    // the shell does nothing for a window that is already gone, so a failure here is the shell's own; a few more tries, then the
+    // binding is let go all the same, which leaves a window that nothing answers
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await deps.shell.close();
+        return;
+      } catch {
+        await pause(200);
+      }
+    }
+  }
+
+  function giveBack(note: Note | null = null): Promise<void> {
+    if (returning) return returning;
+    if (store.get().phase === "main" && !opening) return Promise.resolve();
+    const run: Promise<void> = (async () => {
+      // an open that is still being made ends first: it left the lane in main, or put it in the window, which is now given back
+      if (opening) await opening.catch(() => {});
+      if (store.get().phase === "main") return;
+      const laneId = store.get().laneId;
+      store.set({ phase: "returning" });
+      stopWatching?.();
+      const held = binding;
+      // 1. no further request is taken, and what main already runs for the window ends and tells the shell, once
+      if (held) await within(held.quiesce(), RETURN_WAIT_MS);
+      // 2. the window loses its right to anything, and closes: the old display is revoked before the new one is granted
+      await close();
+      // 3. the lane's ask buttons and its box are main's again, with the draft the window left in the owner's store
+      held?.stop();
+      binding = null;
+      settle(note, laneId);
+    })().finally(() => {
+      if (returning === run) returning = null;
+    });
+    returning = run;
+    return run;
+  }
+
+  return {
+    open,
+    giveBack,
+    dismissNote() {
+      clearNote();
+      if (store.get().phase === "main") store.set({ laneId: null, note: null });
+    },
+  };
+}
+
+/** The e2e suite's stand-in for the shell and its window bridge, which a browser has none of. It is set before the page loads, as
+ *  `__MANUT_BRIDGE_URL__` is, and nothing in the app sets it. */
+interface StandIn {
+  readonly shell: DisplayShell;
+  readonly bridge: WindowBridge;
+}
+const standIn = (): StandIn | undefined => (typeof window === "undefined" ? undefined : (window as { __MANUT_DISPLAY_STAND_IN__?: StandIn }).__MANUT_DISPLAY_STAND_IN__);
+
+let shared: Display | null = null;
+/** The app's one display. The lane's access is made when it is first needed, so reading a lane's place draws nothing early. */
+export function getDisplay(): Display {
+  if (shared) return shared;
+  const stand = standIn();
+  let access: LaneAccess | null = null;
+  const lane = () => (access ??= ownerLaneAccess());
+  shared = createDisplay({
+    shell: stand?.shell ?? shellDisplay,
+    access: { scope: () => lane().scope(), read: (target) => lane().read(target) },
+    bind: (made, hooks) => bindOwnerLane(made, hooks, stand ? { bridge: stand.bridge } : {}),
+    listen: (wake) => (stand?.bridge ?? shellBridge).listen(wake),
+  });
+  return shared;
+}
+
+/** Moves a lane into the window. Nothing in the app calls it: the button, the menu entry and the key come with 163n's gate. */
+export const openLaneInWindow = (laneId: string): Promise<OpenResult> => getDisplay().open(laneId);
+/** The More menu's, the palette's and the placeholder's Return: the lane is main's again. */
+export const returnLaneToMain = (): Promise<void> => getDisplay().giveBack(null);
+
+/** For a browser spec: when it has put a stand-in for the shell in the page, the display is reachable from the page to drive it. The
+ *  stand-in is set before any module loads, so this reads it once, as this module is loaded. A page with none has no handle. */
+function exposeDisplayForTests(): void {
+  if (!standIn()) return;
+  (window as unknown as { __manutDisplay?: unknown }).__manutDisplay = { open: openLaneInWindow, giveBack: returnLaneToMain, dismissNote: () => getDisplay().dismissNote() };
+}
+exposeDisplayForTests();

@@ -73,6 +73,8 @@ import { chatScope } from "../chat/box/scope";
 import { ForkLaneAction } from "./ForkLaneAction";
 import { AgentContinue, ContinueLines, useLaneWait } from "./ContinueMenu";
 import { usePlace } from "../palette/places";
+import { useLaneAway } from "../windows/displayState";
+import { LaneDisplayNote, MovedLane } from "../windows/MovedLane";
 
 const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.running", exited: "ss.ended", failed: "ss.couldNotStart" };
 
@@ -156,7 +158,14 @@ function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
   );
 }
 
-function ChatPane({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
+/** A session's chat. While its lane is in its own window (item 163g) the chat and its box are there, and this is the placeholder where
+ *  they were: the lane has one transcript and one box, never two. */
+function ChatPane(props: { rec: SessionRec; chatKey: string }) {
+  const away = useLaneAway(props.rec.id);
+  return away ? <MovedLane /> : <ChatPaneBody {...props} />;
+}
+
+function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
   const s = useStore();
   const ss = useSessions();
   const chat = s.chats[chatKey];
@@ -206,6 +215,8 @@ function ChatPane({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
   const laneWait = useLaneWait(rec);
   return (
     <div className="pane ss-chat" data-pane={chatKey} data-testid="session-chat">
+      {/* why the lane is here when its window could not be opened, did not come up or was closed (item 163g) */}
+      <LaneDisplayNote laneId={rec.id} />
       <Timeline
         bot={bot}
         face={face}

@@ -4,7 +4,9 @@ import "../theme/contrast.css";
 import "../theme/base.css";
 import "./secondary.css";
 import { createRoot } from "react-dom/client";
-import { createSecondaryModel, type ViewSource } from "./secondaryModel";
+import type { WindowBridge } from "./bridge";
+import type { LaneClient } from "./LaneView";
+import { createSecondaryModel } from "./secondaryModel";
 import { SecondaryView } from "./SecondaryView";
 
 /** Dark or light as the person chose it in the main window (`manut.theme`: dark, light or system), read once. This window reads the
@@ -20,12 +22,13 @@ export function savedLook(): "dark" | "light" {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
-/** Draws the minimal screens into `root`, over what the view client holds, and returns what ends them. */
-export function mountSecondary(root: HTMLElement, source: ViewSource): () => void {
+/** Draws the window's screens into `root`, over what the view client holds, and returns what ends them. The lane view acts through the
+ *  client and reads its receipts through the bridge: it holds no store, and calls nothing else. */
+export function mountSecondary(root: HTMLElement, client: LaneClient, bridge: Pick<WindowBridge, "receipt">): () => void {
   document.documentElement.dataset.theme = savedLook();
-  const model = createSecondaryModel(source);
+  const model = createSecondaryModel(client);
   const tree = createRoot(root);
-  tree.render(<SecondaryView model={model} />);
+  tree.render(<SecondaryView model={model} client={client} bridge={bridge} />);
   return () => {
     tree.unmount();
     model.stop();

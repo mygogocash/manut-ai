@@ -1,5 +1,5 @@
-/* A second window's minimal screens (item 163f, SecondaryView.tsx): one centred message in the app's own tokens, text only, with no
-   move and nothing to press. The lane view that replaces it is 163g's. */
+/* A second window's screens (item 163f, SecondaryView.tsx): one centred message in the app's own tokens, text only, with no move and
+   nothing to press; and, once main has answered, the lane view of item 163g (LaneView.tsx, the rules from `.lane` below). */
 .second {
   display: grid;
   place-content: center;
@@ -21,4 +21,139 @@
 .second-note {
   max-width: 44ch;
   color: var(--muted);
+}
+
+/* The lane in its own window (item 163g): a header, the conversation, the box. Everything drawn is text. Nothing moves, so there is no
+   motion to reduce, and the window's own colours are the app's tokens in dark or light. */
+.second.lane {
+  display: flex;
+  flex-direction: column;
+  place-content: initial;
+  justify-items: initial;
+  gap: 0;
+  padding: 0;
+  text-align: start;
+  min-height: 0;
+}
+.lane-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.lane-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lane-banner {
+  padding: 6px 16px;
+  color: var(--muted);
+  background: var(--raise);
+  border-bottom: 1px solid var(--line);
+}
+.lane-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lane-row,
+.lane-older {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.lane-older {
+  color: var(--muted);
+}
+.lane-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+}
+.lane-ask-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+/* the whole of what the ask is for: never cut, wrapped, and read as code */
+.lane-ask-action {
+  font-family: var(--aui-font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--body);
+}
+.lane-ask-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lane-ask-state {
+  color: var(--muted);
+}
+.lane-note {
+  min-height: 1.5em;
+  flex: 1;
+  color: var(--muted);
+}
+.lane-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--line);
+}
+.lane-input {
+  width: 100%;
+  resize: none;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+}
+.lane-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.lane-box-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lane-btn {
+  padding: 5px 12px;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--rad-sm);
+}
+.lane-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.lane-btn.primary {
+  color: var(--aui-on-primary);
+  background: var(--aui-primary);
+  border-color: var(--aui-primary);
+}
+.lane-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.lane-btn:disabled {
+  opacity: 0.5;
 }

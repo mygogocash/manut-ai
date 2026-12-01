@@ -1,7 +1,7 @@
 // What main lends a second window of one lane (item 163d), over the real store and sessions store with a fake shell: the lane is
 // always the one named, never the chat in view, and every action goes through the path the main window's own composer uses.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearDrafts, getDraft } from "../app/drafts";
+import { clearDrafts, getDraft, MAX_DRAFT, setDraft } from "../app/drafts";
 import { resetLanes } from "../code/laneStore";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createSessions } from "../sessions/sessions";
@@ -291,5 +291,53 @@ describe("answering a lane's ask from its window", () => {
     expect(approves(t)).toHaveLength(1);
     expect(approves(t)[0].input).toMatchObject({ choice: "deny" });
     w.binding.stop();
+  });
+});
+
+describe("the window's send uses the draft up, and the display's Return is lent only by the display (item 163g)", () => {
+  it("clears the draft when it is the very text just sent, so a draft cannot come back to main as a message that already went", async () => {
+    const t = await setup();
+    const a = await t.start("Fix A");
+    const key = t.sessions.chatKey(a)!;
+    setDraft(key, "going out");
+    expect(await t.access.send({ kind: "lane", laneId: a }, "going out")).toBe(true);
+    expect(getDraft(key)).toBe("");
+  });
+
+  it("keeps a draft that is not the text just sent, which is the person's newer words, and one that was not sent at all", async () => {
+    const t = await setup();
+    const a = await t.start("Fix A");
+    const key = t.sessions.chatKey(a)!;
+    setDraft(key, "newer words");
+    expect(await t.access.send({ kind: "lane", laneId: a }, "older words")).toBe(true);
+    expect(getDraft(key)).toBe("newer words");
+    // blank words send nothing, and the draft is as it was
+    expect(await t.access.send({ kind: "lane", laneId: a }, "   ")).toBe(false);
+    expect(getDraft(key)).toBe("newer words");
+  });
+
+  it("clears no other lane's draft", async () => {
+    const t = await setup();
+    const a = await t.start("Fix A");
+    const b = await t.start("Fix B");
+    setDraft(t.sessions.chatKey(b)!, "same words");
+    setDraft(t.sessions.chatKey(a)!, "same words");
+    await t.access.send({ kind: "lane", laneId: a }, "same words");
+    expect(getDraft(t.sessions.chatKey(a)!)).toBe("");
+    expect(getDraft(t.sessions.chatKey(b)!)).toBe("same words");
+  });
+
+  it("holds a draft to the length main's own box keeps, which the window's box allows too", () => {
+    expect(MAX_DRAFT).toBe(20_000);
+  });
+
+  it("has no way to be given back unless the display lends one, and then asks it, and nothing else, for the lane", async () => {
+    const t = await setup();
+    expect(t.access.requestReturn).toBeUndefined();
+    const asked: string[] = [];
+    const lent = ownerLaneAccess(t.store, t.sessions, { requestReturn: () => void asked.push("return") });
+    lent.requestReturn!({ kind: "lane", laneId: "any" });
+    expect(asked).toEqual(["return"]);
+    expect(t.inputs).toEqual([]);
   });
 });
