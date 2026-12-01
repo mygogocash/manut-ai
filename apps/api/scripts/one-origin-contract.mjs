@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { unstable_readConfig, unstable_startWorker } from "wrangler";
+import { experimental_readRawConfig, unstable_readConfig, unstable_startWorker } from "wrangler";
+import { turnOnBlocks, withTurnOn } from "./turn-on-lines.mjs";
 
 // One origin (docs/pilot-api.md): the API Worker (wrangler.jsonc) answers /v1/* and /relay/* and hands every
 // other path to the pages Worker (wrangler.web.jsonc) over its WEB service binding. The API Worker must have no
@@ -15,7 +16,9 @@ import { unstable_readConfig, unstable_startWorker } from "wrangler";
 //      every page with its headers, whether or not the browser sends fetch metadata (older phones do not);
 //   3. the API Worker, started beside it, hands it the pages and keeps every API path;
 //   4. every environment, and the test Worker's own config, binds the same ingress limiters, and no limiter's namespace id is
-//      used twice in any of them (item 143).
+//      used twice in any of them (item 143);
+//   5. turning on (docs/turning-on.md, "Turning on for Cohort A"): the committed dev block keeps email sign-in off, and the
+//      dev lines that page gives, added with nothing else, give a Worker that sends a sign-in code.
 // Nothing leaves this machine: Worker fetches to the internet are refused, Miniflare's cf.json download is off,
 // the only env file is an empty one, and no Cloudflare account is used. It is not evidence of a deployed Worker.
 
@@ -80,7 +83,7 @@ for (const [where, limiters] of limiterSets) {
 // deployed binding finds the deployed one.
 const REGISTRY = mkdtempSync(join(tmpdir(), "manut-one-origin-"));
 
-async function start(config) {
+async function start(config, envFile = NO_SECRETS) {
   let timer;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(`${config} did not start within 60 seconds`)), 60_000);
@@ -90,7 +93,7 @@ async function start(config) {
     worker = await Promise.race([unstable_startWorker({
       config,
       env: "dev",
-      envFiles: [NO_SECRETS],
+      envFiles: [envFile],
       sendMetrics: false,
       dev: {
         remote: false,
@@ -214,6 +217,43 @@ try {
   assert.match(relay.headers.get("content-type") ?? "", /^application\/json/);
   await relay.json();
   checked += 5;
+  // The two Workers below are this one's name again, so it leaves the registry first.
+  await api.dispose();
+  api = undefined;
+
+  // 5. Turning on (docs/turning-on.md, "Turning on for Cohort A"). Both Workers get a made-up link secret, as dev holds a real
+  // one, so the secret is never what keeps sign-in off. The committed dev block answers email_not_configured; the same block
+  // with the page's dev lines added, and nothing else, sends the code. wrangler dev stands in for Email Service's binding and
+  // keeps what it was handed under .wrangler/tmp/email, so nothing leaves this machine.
+  const secrets = join(REGISTRY, "made-up-link-secret.env");
+  writeFileSync(secrets, "APPROVAL_LINK_SECRET=one-origin-contract-made-up-0123456789abcdef\n");
+  const askForCode = async (worker) => {
+    const response = await worker.fetch(new URL("/v1/auth/email/code", await worker.url), { method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "2001:db8:5:1::1" },
+      body: JSON.stringify({ email: "owner@example.org" }) });
+    return { status: response.status, body: await response.json() };
+  };
+  const committed = await start("wrangler.jsonc", secrets);
+  try {
+    assert.deepEqual(await askForCode(committed), { status: 400, body: { error: "email_not_configured" } },
+      "the committed dev block keeps email sign-in off");
+  } finally {
+    await committed.dispose();
+  }
+  const blocks = turnOnBlocks(fileURLToPath(new URL("../../../docs/turning-on.md", import.meta.url)));
+  assert.deepEqual(blocks.map((block) => block.what), ["email sign-in", "models"], "docs/turning-on.md names its dev lines");
+  const raw = experimental_readRawConfig({ config: "wrangler.jsonc" }).rawConfig;
+  const turnedOn = join(REGISTRY, "wrangler.turned-on.json");
+  writeFileSync(turnedOn, JSON.stringify(withTurnOn({ ...raw, main: fileURLToPath(new URL("../src/index.ts", import.meta.url)) },
+    blocks)));
+  const turned = await start(turnedOn, secrets);
+  try {
+    assert.deepEqual(await askForCode(turned), { status: 200, body: { sent: true, expiresIn: 600, resendIn: 60 } },
+      "the dev lines of docs/turning-on.md turn email sign-in on");
+  } finally {
+    await turned.dispose();
+  }
+  checked += 2;
 
   assert.equal(outbound, 0);
   console.log(`PASS ${checked} one-origin contracts; outbound calls 0; deployed Workers NOT VERIFIED`);

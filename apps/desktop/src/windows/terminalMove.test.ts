@@ -46,7 +46,17 @@ function rig(ids = ["a"], options: { windowFails?: boolean; bindFails?: boolean;
   let held: Target | null = null;
   const displays: ReturnType<typeof createTerminalDisplay>[] = [];
   const bound: string[] = [];
+  // the shell's two focus commands (item 163l): which terminals were asked to come forward, and how often main was
+  const focused: Target[] = [];
+  const mains = { count: 0 };
   const deps: MoveDeps = {
+    focus: async (t) => {
+      focused.push(t);
+      return true;
+    },
+    focusMain: async () => {
+      mains.count += 1;
+    },
     owner: (t) => {
       asked.push(t);
       return rigs.get(keyOf(t))?.owner ?? null;
@@ -87,7 +97,7 @@ function rig(ids = ["a"], options: { windowFails?: boolean; bindFails?: boolean;
     for (const r of rigs.values()) r.dispose();
   });
   return {
-    mover, rigs, asked, opened, closed, displays, bound, shells, placements,
+    mover, rigs, asked, opened, closed, displays, bound, shells, placements, focused, mains,
     /** a session's rig, and a pane's */
     r: (id = "a") => rigs.get(keyOf(session(id)))!,
     p: (tabId: number, paneId: number) => rigs.get(keyOf(pane(tabId, paneId)))!,
@@ -121,9 +131,11 @@ describe("a terminal that can move", () => {
     expect(h.mover.shown()).toEqual(session("a"));
     await until(() => h.displays[0].getSnapshot().kind === "live", "the window to show it");
     expect(rowsOf(h.displays[0].presentation.term)[0]).toBe("hello");
-    // asking for the one already shown makes no second window
+    // asking for the one already shown makes no second window, and brings the one it has forward (item 163l)
     expect(await h.mover.show(session("a"))).toEqual({ ok: true });
     expect(h.opened).toHaveLength(1);
+    expect(h.focused).toEqual([target("a")]);
+    expect(h.mains.count).toBe(0);
     await h.mover.back();
     expect(h.mover.placement()).toBe("main");
     expect(h.mover.shown()).toBeNull();
@@ -152,6 +164,52 @@ describe("a terminal that can move", () => {
     expect(await h.mover.show(session("b"))).toEqual({ ok: true });
     expect(h.closed).toEqual([target("a"), target("b")]);
     expect(h.opened).toEqual([target("a"), target("b"), target("b")]);
+  });
+
+  it("brings main forward when the person asks for the terminal back or the window's own Return does, and when nothing asked it does not", async () => {
+    const h = rig(["a", "b"]);
+    await h.mover.show(session("a"));
+    await until(() => h.displays[0].getSnapshot().kind === "live", "the first window");
+    await h.mover.back();
+    expect(h.mains.count).toBe(1);
+    // the window's own Return is the person asking
+    await h.mover.show(session("b"));
+    await until(() => h.displays[1].getSnapshot().kind === "live", "the second window");
+    h.displays[1].giveBack();
+    await until(() => h.mover.placement() === "main", "b to come back");
+    await until(() => h.mains.count === 2, "main to come forward");
+    // another terminal asked for replaces the first, and the window about to be made takes the keyboard, not main
+    await h.mover.show(session("a"));
+    await until(() => h.displays[2].getSnapshot().kind === "live", "a's window");
+    await h.mover.show(session("b"));
+    expect(h.mains.count).toBe(2);
+    // and a window that went by itself leaves the keyboard where it is
+    h.shell("b").revoked = true;
+    await until(() => h.mover.placement() === "main", "b to come back by itself");
+    expect(h.mains.count).toBe(2);
+    expect(h.r("b").pty.closes).toEqual([]);
+  });
+
+  it("goes back all the same when main could not be brought forward, and shows a terminal whose window could not be brought forward as shown", async () => {
+    const h = rig();
+    const failing = createTerminalMover({
+      owner: (t) => (keyOf(t) === keyOf(session("a")) ? h.r().owner : null),
+      open: async () => {
+        throw new Error("no window");
+      },
+      close: async () => {},
+      bind: async () => {
+        throw new Error("no bind");
+      },
+      focus: async () => Promise.reject(new Error("no shell")),
+      focusMain: async () => Promise.reject(new Error("no shell")),
+    });
+    expect(await failing.show(session("a"))).toMatchObject({ ok: false });
+    await expect(failing.back()).resolves.toBeUndefined();
+    // a terminal shown, asked for again with a shell that cannot bring its window forward, is still shown
+    await h.mover.show(session("a"));
+    await until(() => h.displays[0].getSnapshot().kind === "live", "the window");
+    expect(await h.mover.show(session("a"))).toEqual({ ok: true });
   });
 
   it("sends the first terminal back before it shows another, and the first stays running", async () => {

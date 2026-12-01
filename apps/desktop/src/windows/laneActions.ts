@@ -1,3 +1,4 @@
+import { MASK } from "../lib/secrets";
 import type { WindowBridge } from "./bridge";
 import { createIntentRunner, type IntentRunner, type Outcome } from "./intentRunner";
 import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
@@ -25,6 +26,11 @@ export const FLUSH_MS = 3_000;
 /** The most the box holds, which is what main's own draft keeps (app/drafts.ts, held equal by laneActions.test.ts). */
 export const MAX_DRAFT_CHARS = 20_000;
 
+/** Whether words carry the mask (`MASK`, what main's view shows in place of a key). Main's copy of its draft in a view carries it where
+ *  it hid something, and a copy that does is for reading only (item 163o): neither this window's box nor main's owner lets it be written
+ *  back or sent, since the mask would replace the key it stands for. One predicate for both halves, so they cannot disagree. */
+export const carriesMask = (words: string): boolean => words.includes(MASK);
+
 /** What a person is told beside the box, by the key `second.note*` of its words. */
 export type BoxNote = "not_sent" | "unconfirmed" | "not_saved" | "not_kept" | "nothing_to_stop" | "return_failed";
 /** What a person is told beside an ask's buttons. */
@@ -42,6 +48,10 @@ export interface LaneState {
   /** The asks whose answer is going. */
   readonly answering: readonly string[];
   readonly askNotes: Readonly<Record<string, AskNote>>;
+  /** The draft in the first view carries the mask, so it holds a key this window is not shown. What the box shows is a copy for reading
+   *  (item 163o): typing, a Design note and Send are off, and nothing is passed to main as the draft, so the mask never replaces the key.
+   *  The words stay in main, which sends the real ones when the lane is back there. */
+  readonly locked: boolean;
 }
 
 export interface LaneActions {
@@ -73,7 +83,8 @@ interface LaneActionsDeps {
   /** For reading the receipt of an intent that was queued. */
   readonly bridge: Pick<WindowBridge, "receipt">;
   /** What main held as the lane's draft in the first view this page got, which is what the box starts with. After that the box is the
-   *  only thing that changes it, so a later view's words (which main masks) are never taken back into the box. */
+   *  only thing that changes it, so a later view's words (which main masks) are never taken back into the box. When it carries the mask
+   *  the box is locked (`LaneState.locked`), and nothing typed here is ever passed on as the draft. */
   readonly draft: string;
   readonly now?: () => number;
   /** The one runner of the window's intents. The pane beside the lane shares it, so that the window's operation ids count up together and its
@@ -100,7 +111,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
   const runner = deps.runner ?? createIntentRunner({ client, bridge, now });
   const run = runner.run;
 
-  let state: LaneState = Object.freeze({ text: deps.draft, sending: false, stopping: false, returning: false, note: null, answering: none, askNotes: noNotes });
+  let state: LaneState = Object.freeze({ text: deps.draft, sending: false, stopping: false, returning: false, note: null, answering: none, askNotes: noNotes, locked: carriesMask(deps.draft) });
   const listeners = new Set<() => void>();
   const set = (patch: Partial<LaneState>) => {
     state = Object.freeze({ ...state, ...patch });
@@ -191,6 +202,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       return () => void listeners.delete(listener);
     },
     type(text) {
+      if (state.locked) return;
       const words = text.length > MAX_DRAFT_CHARS ? text.slice(0, MAX_DRAFT_CHARS) : text;
       if (words === state.text) return;
       // a note about the last send is about words that are not the words in the box any more
@@ -198,7 +210,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       typed();
     },
     append(words) {
-      if (disposed || !words) return false;
+      if (disposed || state.locked || !words) return false;
       const next = state.text.trim() ? `${state.text.replace(/\s+$/, "")}\n\n${words}` : words;
       if (next.length > MAX_DRAFT_CHARS) return false;
       actions.type(next);
@@ -206,7 +218,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
     },
     async send() {
       const words = state.text;
-      if (state.sending || !words.trim()) return { kind: "unavailable" };
+      if (state.sending || state.locked || !words.trim()) return { kind: "unavailable" };
       set({ sending: true, note: null });
       clearTimeout(timer);
       timer = undefined;
@@ -277,6 +289,9 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       clearTimeout(timer);
       timer = undefined;
       listeners.clear();
+      // A runner made here is this page's own and ends with it: the poll for a receipt still pending stops (item 163o). One that was lent is
+      // its owner's to end, since the pane beside the lane runs on it too.
+      if (!deps.runner) runner.dispose();
     },
   };
   return actions;
