@@ -75,7 +75,8 @@ use tungstenite::{accept_hdr_with_config, Message, WebSocket};
 /// The largest message on any hop, and the largest payload a phone may send (relay protocol, section 9).
 pub const MAX_MESSAGE: usize = 65_536;
 pub const MAX_PAYLOAD: usize = 65_532;
-/// How long a socket has to say a valid `hello`, counted from the accept (the upgrade is inside it).
+/// The tailnet's door's waits: a socket has this long from the accept to finish its upgrade, and then this long again to
+/// say a valid `hello`. (The local door's upgrade and hello share one clock, `LOCAL_AUTH_WAIT`.)
 pub const AUTH_WAIT: Duration = Duration::from_secs(3);
 /// The local network's door gives a device 10 seconds (R9), upgrade included, then drops the socket without a word.
 pub const LOCAL_AUTH_WAIT: Duration = Duration::from_secs(10);
@@ -717,6 +718,9 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
     if ws.get_mut().set_nonblocking(true).is_err() {
         return;
     }
+    // The local door's upgrade and hello share one clock from the accept (R9). The tailnet's door gives the hello its whole
+    // wait after the upgrade, as it did before the local door shared this code; its upgrade is bounded by the same wait.
+    let started = if local { started } else { Instant::now() };
 
     // The hello, within the wait. The tailnet's door answers a `ping` keepalive meanwhile and tells a device it turns away
     // why (4401). The local door answers nothing and gives no reason: whatever is not a good hello, a ping or a pong
@@ -2265,6 +2269,31 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_millis(2800));
         assert!(start.elapsed() < Duration::from_millis(4500), "the hello deadline is three seconds");
         assert!(heard.all().is_empty());
+    }
+
+    /// The tailnet's door gives the hello its whole wait after the upgrade, as before the local door shared this code (a
+    /// nit of the lead's second review: the local door's one clock from the accept had come to cover the tailnet's too).
+    #[test]
+    fn the_tailnet_door_counts_the_hellos_wait_from_the_end_of_the_upgrade() {
+        use std::io::{Read, Write};
+        let d = door(&Arc::new(Heard::default()), Duration::from_millis(800));
+        // an upgrade that takes 500 ms: the request's head in two pieces
+        let mut tcp = TcpStream::connect(d.addr()).unwrap();
+        tcp.write_all(format!("GET {} HTTP/1.1\r\nHost: x\r\nOrigin: {ORIGIN}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n", route()).as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        tcp.write_all(b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            assert_eq!(tcp.read(&mut byte).unwrap(), 1, "the door ended the upgrade");
+            head.push(byte[0]);
+        }
+        assert!(head.starts_with(b"HTTP/1.1 101"), "{}", String::from_utf8_lossy(&head));
+        let upgraded = Instant::now();
+        let mut ws = WebSocket::from_raw_socket(tcp, tungstenite::protocol::Role::Client, None);
+        assert_eq!(next(&mut ws), "close 4401");
+        assert!(upgraded.elapsed() >= Duration::from_millis(650), "the hello had {:?} after a 500 ms upgrade, not its 800", upgraded.elapsed());
     }
 
     #[test]
