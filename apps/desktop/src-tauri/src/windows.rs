@@ -1176,8 +1176,9 @@ pub fn windows_focus<R: Runtime>(webview: Webview<R>, state: State<'_, Windows>)
 }
 
 /// Tells the other window to read again (item 163o), by command and not by an event the page emits itself. The secondary's capability
-/// (`capabilities/secondary.json`) grants no `emit`, so a script bug in that window cannot put any event of the app on the wire, and
-/// above all not `threads-mcp-call`, which main's handler takes as a real call from a program. Here the shell names both the event and
+/// (`capabilities/secondary.json`) grants no `emit`, so a script bug in that window cannot put any event of the app on the wire (an event
+/// does not say who sent it; the door's calls and the snapshot are carried by channels since item 163p, so none is an event at all).
+/// Here the shell names both the event and
 /// the recipient: a page chooses neither, and no data goes with it, so a hint is only a reason to read sooner than the timer would. The
 /// caller must be main or the registered secondary (as for every bridge command), and `to` must be the other one: a window cannot hint
 /// itself, and nothing can hint a label that is no window of the pair.
