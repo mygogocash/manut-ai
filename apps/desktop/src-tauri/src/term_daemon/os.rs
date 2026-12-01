@@ -363,12 +363,10 @@ impl Wake {
         set_cloexec(fd.as_raw_fd())?;
         Ok(Self(fd))
     }
-    pub fn wait(&self, descriptors: &[(RawFd, bool)]) -> io::Result<()> {
+    pub fn wait(&self, descriptors: &[(RawFd, bool, bool)]) -> io::Result<()> {
         let mut changes = Vec::new();
-        for &(fd, writing) in descriptors {
-            for filter in [libc::EVFILT_READ, libc::EVFILT_WRITE]
-                .into_iter()
-                .take(if writing { 2 } else { 1 })
+        for &(fd, reading, writing) in descriptors {
+            for filter in [reading.then_some(libc::EVFILT_READ), writing.then_some(libc::EVFILT_WRITE)].into_iter().flatten()
             {
                 changes.push(libc::kevent {
                     ident: fd as _,
@@ -525,6 +523,27 @@ fn spawn_mode(exe: &Path, dir: &Path, material: &[u8], successor: bool) -> io::R
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 153e's tombstone test failed on CI's macOS runner (run 46568674192) when its one-line program ended before
+    /// the daemon read its start time, so the open was refused.
+    #[test]
+    fn a_child_that_ended_before_its_start_time_was_read_opens_reaped_and_a_live_one_keeps_its_own() {
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = child.id();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(
+            crate::running::process_start(pid),
+            None,
+            "the kernel still describes an ended, unreaped child"
+        );
+        let (started, reaped) =
+            started_or_ended(pid, 1234, || matches!(child.try_wait(), Ok(Some(_)))).unwrap();
+        assert_eq!((started, reaped), (1234, true));
+        assert!(started_or_ended(pid, 1234, || false).is_err());
+        let me = std::process::id();
+        let (started, reaped) = started_or_ended(me, 1234, || panic!("a live process is never waited for")).unwrap();
+        assert!(!reaped);
+        assert_eq!(Some(started), crate::running::process_start(me));
+    }
     #[test]
     fn standard_key_pipe_has_both_ends_close_on_exec() {
         let (read, write) = std::io::pipe().unwrap();
@@ -545,6 +564,27 @@ mod tests {
         assert!(!spawn.contains("std::io::pipe("));
         assert!(spawn.contains("POSIX_SPAWN_CLOEXEC_DEFAULT | 0x0400"));
         assert!(!spawn.contains("pre_exec("));
+    }
+}
+
+/// Milliseconds since the epoch, the unit of `running::process_start`, read just before a program is started.
+fn spawn_clock() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// A program's identity right after this daemon started it, and whether it is already reaped. A program can end
+/// before its start time is read, and the kernel no longer describes an ended child; only its wait status proves
+/// that. Then the time before the spawn stands for its start: its exit is recorded as any other, and it can never be
+/// signalled, being reaped. Anything else unreadable refuses the open, so a live program never gets a guessed
+/// identity that a later Stop would not match.
+fn started_or_ended(pid: u32, before: u64, ended: impl FnOnce() -> bool) -> io::Result<(u64, bool)> {
+    match crate::running::process_start(pid) {
+        Some(started) => Ok((started, false)),
+        None if ended() => Ok((before, true)),
+        None => Err(refused()),
     }
 }
 
@@ -594,17 +634,20 @@ impl Terminal {
         {
             return Err(refused());
         }
-        let child = pair.slave.spawn_command(cmd).map_err(|_| refused())?;
+        let before = spawn_clock();
+        let mut child = pair.slave.spawn_command(cmd).map_err(|_| refused())?;
         drop(pair.slave);
         let pid = child.process_id().ok_or_else(refused)?;
-        let started = crate::running::process_start(pid).ok_or_else(refused)?;
+        let (started, reaped) = started_or_ended(pid, before, || {
+            matches!(child.try_wait(), Ok(Some(_)))
+        })?;
         Ok(Self {
             _master: Some(pair.master),
             io,
             child: Some(child),
             identity: super::records::ProcessIdentity { pid, started },
             eof: false,
-            reaped: false,
+            reaped,
         })
     }
     pub fn fd(&self) -> RawFd {
@@ -1099,3 +1142,6 @@ pub fn reap(pid: u32) {
         }
     }
 }
+
+mod pipes;
+pub use pipes::{Pipes, Program};

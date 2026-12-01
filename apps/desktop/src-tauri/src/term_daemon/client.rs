@@ -16,16 +16,33 @@ pub fn session_id(key: u32) -> String {
     let suffix: String = random[..8].iter().map(|b| format!("{b:02x}")).collect();
     format!("s{key}-{suffix}")
 }
+/// Input frames stay well under the 1 MiB frame cap. A refused frame ends the whole connection (the error has no
+/// request id), so the app checks every limit before it sends rather than learning it from the daemon.
+const LANE_PART: usize = 512 * 1024;
+/// A reconstruction entry is never split: it travels as one frame's last bytes.
+pub const LANE_TAPE_MAX: usize = super::MAX_FRAME - 4096;
+/// Half the daemon's lane queue, so one earlier input the agent has not read yet still leaves room.
+pub const LANE_INPUT_MAX: usize = super::terminals::LANE_INPUT_BYTES / 2;
+const LANE_ATTACH_WAIT: Duration = Duration::from_secs(60);
 fn failed() -> String {
     "terminal helper unavailable".into()
 }
 type Sink = Arc<Mutex<Box<dyn FnMut(crate::sessions::Output) + Send>>>;
+#[derive(Debug)]
+pub enum LaneOut {
+    Data(Stream, Vec<u8>),
+    ReplayEnd { complete: bool },
+    Exit(Option<i32>),
+    Unavailable,
+}
+type LaneSink = Arc<Mutex<Box<dyn FnMut(LaneOut) + Send>>>;
 type Reply = mpsc::SyncSender<Result<Message, String>>;
 struct Inner {
     write: Mutex<UnixStream>,
     serial: Mutex<()>,
     waiting: Mutex<Option<Reply>>,
     sinks: Mutex<HashMap<String, Sink>>,
+    lanes: Mutex<HashMap<String, LaneSink>>,
     dead: AtomicBool,
     io: AtomicU64,
 }
@@ -51,6 +68,7 @@ impl Client {
             serial: Mutex::new(()),
             waiting: Mutex::new(None),
             sinks: Mutex::new(HashMap::new()),
+            lanes: Mutex::new(HashMap::new()),
             dead: AtomicBool::new(false),
             io: AtomicU64::new(0),
         });
@@ -70,10 +88,12 @@ impl Client {
     pub fn send(&self, message: Message, tail: &[u8]) -> Result<(), String> {
         // A page can finish drawing old bytes after timeout/takeover. Do not send that terminal's late credit,
         // resize or input after its sink has been detached, or turn it into a refusal for unrelated sessions.
-        if let Message::Input { id } | Message::Ack { id, .. } | Message::Resize { id, .. } =
+        if let Message::Input { id, .. } | Message::Ack { id, .. } | Message::Resize { id, .. } =
             &message
         {
-            if !self.inner.sinks.lock().unwrap().contains_key(id) {
+            if !self.inner.sinks.lock().unwrap().contains_key(id)
+                && !self.inner.lanes.lock().unwrap().contains_key(id)
+            {
                 return Err("terminal session detached".into());
             }
         }
@@ -108,6 +128,9 @@ impl Client {
         Ok(())
     }
     fn request(&self, message: Message) -> Result<Message, String> {
+        self.request_within(message, Duration::from_secs(5))
+    }
+    fn request_within(&self, message: Message, wait: Duration) -> Result<Message, String> {
         let _serial = self.inner.serial.lock().map_err(|_| failed())?;
         let (tx, rx) = mpsc::sync_channel(1);
         *self.inner.waiting.lock().unwrap() = Some(tx);
@@ -115,7 +138,7 @@ impl Client {
             self.inner.waiting.lock().unwrap().take();
             return Err(e);
         }
-        match rx.recv_timeout(Duration::from_secs(5)) {
+        match rx.recv_timeout(wait) {
             Ok(reply) => reply,
             Err(_) => {
                 self.inner.dead.store(true, Ordering::Release);
@@ -155,17 +178,110 @@ impl Client {
         }
     }
     pub fn close(&self, id: &str) {
-        let _ = self.request(Message::Close {
+        let _ = self.close_checked(id);
+    }
+    pub fn close_checked(&self, id: &str) -> Result<(), String> {
+        match self.request(Message::Close {
             id: id.into(),
             signal: messages::CloseSignal::Hangup,
-        });
+        })? {
+            Message::Closed { id: reply } if reply == id => {},
+            _ => return Err(failed()),
+        }
         self.inner.sinks.lock().unwrap().remove(id);
+        self.inner.lanes.lock().unwrap().remove(id);
+        Ok(())
     }
     pub fn detach(&self, id: &str) -> Result<(), String> {
-        if self.inner.sinks.lock().unwrap().remove(id).is_some() {
+        let terminal = self.inner.sinks.lock().unwrap().remove(id).is_some();
+        let lane = self.inner.lanes.lock().unwrap().remove(id).is_some();
+        if terminal || lane {
             self.send(Message::Detach { id: id.into() }, &[])?;
         }
         Ok(())
+    }
+    pub fn open_lane<F>(
+        &self,
+        request: messages::OpenRequest,
+        sink: F,
+    ) -> Result<SessionRecord, String>
+    where
+        F: FnMut(LaneOut) + Send + 'static,
+    {
+        let id = request.id.clone();
+        self.inner
+            .lanes
+            .lock()
+            .unwrap()
+            .insert(id.clone(), Arc::new(Mutex::new(Box::new(sink))));
+        match self.request(Message::Open { request }) {
+            Ok(Message::OpenOk { session }) if session.id == id => Ok(session),
+            _ => {
+                self.inner.lanes.lock().unwrap().remove(&id);
+                Err(failed())
+            }
+        }
+    }
+    pub fn attach_lane<F>(&self, id: &str, sink: F) -> Result<Message, String>
+    where
+        F: FnMut(LaneOut) + Send + 'static,
+    {
+        self.inner
+            .lanes
+            .lock()
+            .unwrap()
+            .insert(id.into(), Arc::new(Mutex::new(Box::new(sink))));
+        // The reply comes after the replay has run through a fresh adapter on the reading thread. Up to 16 MiB of a
+        // lane's output can take longer than a plain request's five seconds, and a timeout would end the connection.
+        let result = self.request_within(
+            Message::Attach {
+                id: id.into(),
+                replay: true,
+            },
+            LANE_ATTACH_WAIT,
+        );
+        if result.is_err() {
+            self.inner.lanes.lock().unwrap().remove(id);
+        }
+        result
+    }
+    /// One logical lane input: its bytes in bounded frames, then its reconstruction entry as the last frame's last
+    /// bytes. The daemon keeps the entry only after every byte before it reached the agent, so an input dropped by
+    /// a detach never appears in a later replay.
+    pub fn lane_input(&self, id: &str, bytes: &[u8], tape: &[u8]) -> Result<(), String> {
+        if bytes.len().saturating_add(tape.len()) > LANE_INPUT_MAX || tape.len() > LANE_TAPE_MAX {
+            return Err("lane input is too large for the terminal helper".into());
+        }
+        if bytes.is_empty() && tape.is_empty() {
+            return Ok(());
+        }
+        let mut frames: Vec<(&[u8], &[u8])> = bytes.chunks(LANE_PART).map(|part| (part, &[][..])).collect();
+        match frames.last_mut() {
+            Some(last) if last.0.len() + tape.len() <= LANE_PART => last.1 = tape,
+            _ => frames.push((&[], tape)),
+        }
+        for (part, entry) in frames {
+            let mut tail = Zeroizing::new(Vec::with_capacity(part.len() + entry.len()));
+            tail.extend_from_slice(part);
+            tail.extend_from_slice(entry);
+            self.send(
+                Message::Input {
+                    id: id.into(),
+                    tape: entry.len() as u32,
+                },
+                &tail,
+            )?;
+        }
+        Ok(())
+    }
+    pub fn ack(&self, id: &str, bytes: u64) {
+        let _ = self.send(
+            Message::Ack {
+                id: id.into(),
+                bytes,
+            },
+            &[],
+        );
     }
     /// 153f supplies a fresh terminal and handles the modes before releasing its queued replay to xterm.
     pub fn attach<F>(&self, id: &str, sink: F) -> Result<Message, String>
@@ -190,6 +306,7 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
         if inner.dead.load(Ordering::Acquire) {
             break;
         }
+        let held = input.held();
         match input.read(&mut stream) {
             Ok(Some(bytes)) => {
                 let Ok((envelope, tail)) = messages::decode(&bytes) else {
@@ -198,13 +315,25 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                 };
                 inner.io.fetch_add(1, Ordering::Relaxed);
                 match envelope.message {
-                    Message::Output { id, .. } => {
+                    Message::Output { id, stream } => {
+                        let lane = inner.lanes.lock().unwrap().get(&id).cloned();
+                        if let Some(sink) = lane {
+                            (sink.lock().unwrap())(LaneOut::Data(stream, tail.to_vec()));
+                            continue;
+                        }
+
                         let sink = inner.sinks.lock().unwrap().get(&id).cloned();
                         if let Some(sink) = sink {
                             (sink.lock().unwrap())(crate::sessions::Output::Data(tail.to_vec()));
                         }
                     }
                     Message::Exit { id, code } => {
+                        let lane = inner.lanes.lock().unwrap().remove(&id);
+                        if let Some(sink) = lane {
+                            (sink.lock().unwrap())(LaneOut::Exit(code));
+                            continue;
+                        }
+
                         let sink = inner.sinks.lock().unwrap().remove(&id);
                         if let Some(sink) = sink {
                             (sink.lock().unwrap())(crate::sessions::Output::Exit(
@@ -212,7 +341,28 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                             ));
                         }
                     }
+                    Message::ReplayEnd {
+                        id,
+                        dropped,
+                        complete,
+                        modes,
+                    } => {
+                        let lane = inner.lanes.lock().unwrap().get(&id).cloned();
+                        if let Some(sink) = lane {
+                            (sink.lock().unwrap())(LaneOut::ReplayEnd { complete });
+                        }
+                        if let Some(tx) = inner.waiting.lock().unwrap().take() {
+                            let _ = tx.send(Ok(Message::ReplayEnd {
+                                id,
+                                dropped,
+                                complete,
+                                modes,
+                            }));
+                        }
+                    }
                     Message::Detach { id } => {
+                        let lane = inner.lanes.lock().unwrap().remove(&id);
+                        if let Some(sink) = lane { (sink.lock().unwrap())(LaneOut::Unavailable); }
                         inner.sinks.lock().unwrap().remove(&id);
                     }
                     Message::Error { .. } => {
@@ -228,6 +378,9 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                     }
                 }
             }
+            // A frame larger than one read's chunk (most output, and a lane's whole replay) arrives over many calls:
+            // wait only when a call found nothing, or a 64 KiB frame would cost sixteen sleeps.
+            Ok(None) if input.held() != held => {}
             Ok(None) => {
                 drop(inner);
                 std::thread::sleep(Duration::from_millis(2));
@@ -243,6 +396,10 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
         inner.dead.store(true, Ordering::Release);
         if let Some(tx) = inner.waiting.lock().unwrap().take() {
             let _ = tx.send(Err(failed()));
+        }
+        let lanes = std::mem::take(&mut *inner.lanes.lock().unwrap());
+        for sink in lanes.into_values() {
+            (sink.lock().unwrap())(LaneOut::Unavailable);
         }
         let sinks = std::mem::take(&mut *inner.sinks.lock().unwrap());
         for sink in sinks.into_values() {
@@ -408,7 +565,10 @@ mod tests {
             .unwrap();
         assert!(matches!(reply, Message::ReplayEnd { .. }));
         client
-            .send(Message::Input { id: a.id.clone() }, b"done\n")
+            .send(
+                Message::Input { id: a.id.clone(), tape: 0 },
+                b"done\n",
+            )
             .unwrap();
         let until = Instant::now() + Duration::from_secs(5);
         while !String::from_utf8_lossy(&output.lock().unwrap()).contains("first") {
@@ -427,7 +587,10 @@ mod tests {
             )
             .is_err());
         assert!(client
-            .send(Message::Input { id: b.id.clone() }, b"late\n")
+            .send(
+                Message::Input { id: b.id.clone(), tape: 0 },
+                b"late\n"
+            )
             .is_err());
         assert_eq!(client.foreground(&b.id), None);
         assert!(client.alive());

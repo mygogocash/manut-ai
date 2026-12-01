@@ -281,6 +281,11 @@ impl Incoming {
             length: 4,
         }
     }
+    /// Bytes of the frame read so far. A reader compares it across `read` to tell a call that made progress (and
+    /// should be followed at once) from one that found nothing (and may wait): `read` takes one chunk at a time.
+    pub(crate) fn held(&self) -> usize {
+        self.bytes.len()
+    }
     pub(crate) fn read(
         &mut self,
         stream: &mut UnixStream,
@@ -815,11 +820,11 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>, initial: Option<Terminals>) -> 
             {
                 break;
             }
-            let mut descriptors = vec![(listener.as_raw_fd(), false)];
+            let mut descriptors = vec![(listener.as_raw_fd(), true, false)];
             descriptors.extend(
                 clients
                     .iter()
-                    .map(|p| (p.stream.as_raw_fd(), p.sent < p.output.len())),
+                    .map(|p| (p.stream.as_raw_fd(), true, p.sent < p.output.len())),
             );
             descriptors.extend(sessions.descriptors());
             wake.wait(&descriptors)?;

@@ -382,6 +382,10 @@ export interface SessionRec {
   used?: boolean;
   /** manut restarted while it ran and it does not continue by itself: it starts again on Resume. */
   paused?: boolean;
+  /** The kept process still runs, but its protocol history cannot be reconstructed. */
+  historyMissing?: boolean;
+  /** Native confirmed that this chat lives in the daemon; the next page tries adoption before Resume. */
+  daemonKept?: boolean;
   /** The name the person gave it (Rename); none = the automatic one. */
   title?: string;
   /** The title the agent gave its conversation (Claude Code's own title, a Codex thread name). */

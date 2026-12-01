@@ -730,6 +730,81 @@ fresh input with no signal observed. The real ad hoc binary refuses preparation/
 pid, attachment and terminal alive. The two required mutations and verification receipts are recorded in
 `decisions/153g-handover.md`. The switch remains off, with no dependency or visible default-path change.
 
+### What 153h built
+
+**The pipes kind.** A lane's agent runs on three pipes in its own process group, in the same one-thread `kqueue` loop as
+the terminals, with no adapter, dial, approval or agent parser in the daemon (S1; a source test pins that the storage
+modules name no adapter, approval or JSON reader). The app still builds the allow-listed command and its whole
+environment before `open`, as for a terminal. A descriptor is watched only when the next pass reads or writes it: the
+registrations are one-shot, so a lane's standard error is not watched while its app's credit holds the lane back.
+
+**Input (S2).** Only the attached, authenticated app's `input` is queued, the queue is written only while that app
+stays attached, and a detach empties it, the unsent rest of a partly written chunk included; no reply is ever made by
+the daemon. A lane's logical input (a message, an answer, a reply the adapter makes) may span several frames of at most
+512 KiB, since a pasted picture or Claude Code's echo of a large tool input in an approval can pass a frame. Its
+**tape entry** travels as the last frame's last bytes, counted by the frame's `tape` (left out at zero, so terminal
+frames and every golden fixture keep their bytes), and the daemon keeps it only once every byte before it has reached
+the agent. Bytes of a logical input reaching the agent before the frame with its entry finished make the history
+incomplete at a detach. A lane's queue holds 16 MiB (a terminal's 256 KiB). A refused frame ends the whole connection
+(an error carries no request id), so the app checks first: it refuses a logical input over 8 MiB, or an entry over
+1 MiB less 4 KiB, before anything is sent, and leaves the lane "Running without history" when an input cannot be sent.
+
+**The retention and block rules.** Standard output is kept whole from the process's start, up to 16 MiB. While no app
+is attached the daemon reads only up to that exact bound, so the agent blocks on its next write and no protocol line is
+ever dropped. While an app is attached, output past the bound is forwarded live and the history is marked as no longer
+reaching back. A detached lane whose history no longer reaches back is not read at all; when such an unread lane exits,
+its exit alone ends it (nothing would read that output), so it is not left listed as running. Standard error keeps its
+last 8 KiB, and the tape its own 16 MiB. An explicit Stop drains a lane so it can be reaped. An ended lane is a tombstone
+under the existing caps, holding the start of its output and its error tail, and no tape, so its replay can never claim
+a live history. Closing a tombstone signals nothing.
+
+**The replay (S3).** The adapter audit (in the decisions file) found standard output alone too little: Claude Code's
+answered asks and Codex's numbered calls also depend on the person's inputs. The tape's first entry describes the app's
+bare adapter (agent, folder, conversation, mode, account home: no secret), and each later one is a typed input at the
+output offset it followed, or a marker that a reply the adapter made reached the agent there. A picture is kept by path
+and type, never its bytes, which only go into the agent's write. On attach the app makes a fresh adapter, feeds it the
+inputs and lines in order, and drops every line it would write, its start included: nothing is written to the agent.
+Only requests the adapter still holds open become cards, each once, with the agent's own request id, settled once on the
+page through approval-core's in-memory store; a request answered before can never reopen or be answered again. A
+replay's events rebuild state only: they never run Kit's dial, a notification, a watcher, a title run or a queued
+message, and their ordinals (`daemon_event`) drop a repeat within a page. Live lines continue after the last replayed
+one. The attach's reply waits up to 60 s, since it follows the replay on the reading thread.
+
+**Resume as the fallback (S9).** A write the replay may not send (a reply the agent waits for, such as Claude Code's
+refusal of a hook request) leaves the lane without a live history, as does a history that no longer reaches back, a
+tape that does not match, or an input that could not be sent. An unsent read the app asks of the agent (its context or
+settings) does not: the agent never waits for it, so a turn that ended while the app was closed comes back live, its
+answer in the chat. Without a live history the lane takes no input through its adapter, a Stop of its turn included. If
+the rebuilt adapter proves it idle (no turn, no ask, no background work), the page closes it and resumes the
+conversation with `--resume`, which loses nothing. Otherwise it shows "Running without history" with Stop and Resume,
+and nothing ends until the person presses one. An ended lane comes back ended, with its exit.
+
+**Which agents.** Claude Code without computer use and Codex run in the daemon behind its saved switch. Claude Code with
+computer use stays local, since its room in the app cannot survive a replay. oh-my-pi, the ACP agents and custom agents
+stay local until a replay of their construction (pi's start-up queries, ACP's session calls and approved MCP setup) is
+proved; their adapters were read. pi and OmO stay refused by the no-ask rule. Buddy, scripts, remote terminals and
+sign-in keep their lifetime.
+
+**Starts.** `chat_start` takes an optional `adoptOnly`. Any start of a page session whose Claude Code or Codex lane still
+runs in the daemon hands that lane back, never a second agent beside it, after the same refusals a new start makes;
+only an adoption-only start (the page coming back) may attach one that ended, to show its exit, and it never starts a
+process. Restart and Resume clear the session's ended records and pass over lanes this app closed, which are being
+ended. On load the page tries adoption only for a session it saved as kept, only with the switch on, and otherwise
+keeps today's paused Resume. `chat_close_all` and the app's exit detach kept lanes. No daemon path, key, frame or
+descriptor reaches the page.
+
+**Hand-over.** A lane's three pipe ends and all three of its retained streams move in the existing authenticated
+transaction; the successor checks pipe types and access modes, the process's start time, close-on-exec and nonblocking
+mode, and a failed transfer leaves the old daemon serving. Queued input is not moved, so a lane with part of a line
+written is marked as not reaching back.
+
+**Left for later.** 153f's quit card must route lanes too: until then, with the switch on, every quit keeps them. After
+the client's connection dies the app does not reconnect during that run (153e's rule), so a lane shows "Running without
+history" and its Stop works again after the next launch. A tape entry over about 1 MiB (a pasted text that long) is
+refused for a daemon lane. Tests, the stand-in agent and the mutation checks are in
+[`decisions/153h-daemon-lanes.md`](decisions/153h-daemon-lanes.md); `e2e/daemon-lanes.spec.ts` covers the page's side
+with the mock host. The switch stays off by default.
+
 ## Safety rules
 
 Each is pinned by a test that fails when the rule is broken, and each test is checked by removing the guard it names (the

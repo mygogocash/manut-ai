@@ -35,6 +35,11 @@ export class TauriHost implements SessionHost, BuddyHost {
     // (src-tauri/src/preview_view.rs): the names of its views were in this page's memory, which this load has just lost.
     await Promise.all([invoke("session_close_all"), invoke("chat_close_all"), invoke("preview_close_all").catch(() => undefined), invoke("preview_view_close_all").catch(() => undefined)]);
   }
+  async daemonEnabled() {
+    const { invoke } = await this.core();
+    const status = await invoke<{ enabled?: boolean }>("daemon_status");
+    return status?.enabled === true;
+  }
   async agents() {
     const { invoke } = await this.core();
     return invoke<AgentInfo[]>("sessions_agents");
@@ -57,13 +62,13 @@ export class TauriHost implements SessionHost, BuddyHost {
     exit.onmessage = (c) => onExit(c);
     return invoke<number>("session_start", { agent, cwd, sessionId: sessionId ?? null, resume: resume ?? null, link: link ?? null, account: account ?? null, cols, rows, onData: data, onExit: exit });
   }
-  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean) {
+  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean) {
     const { invoke, Channel } = await this.core();
     const ch = new Channel<ChatEvent>();
     ch.onmessage = (ev) => onEvent(ev);
     // `suggest`: the person turned on suggested next messages (lib/suggest.ts); the shell passes Claude Code its own flag for it.
     // `mode`: checked again in the shell against the agent's own list, and none means its careful one
-    return invoke<number>("chat_start", { agent, cwd, resume: resume ?? null, account: account ?? null, session: session ?? null, suggest: suggest === true, mode: mode ?? null, fork: fork === true, onEvent: ch });
+    return invoke<number>("chat_start", { agent, cwd, resume: resume ?? null, account: account ?? null, session: session ?? null, suggest: suggest === true, mode: mode ?? null, fork: fork === true, ...(adoptOnly ? { adoptOnly: true } : {}), onEvent: ch });
   }
   async chatInput(id: number, input: ChatInput) {
     const { invoke } = await this.core();

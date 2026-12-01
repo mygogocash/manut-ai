@@ -114,6 +114,8 @@ impl Grant {
 pub struct Snapshot {
     pub manifest: Manifest,
     pub output: Vec<Vec<u8>>,
+    pub stderr: Vec<Vec<u8>>,
+    pub reconstruction: Vec<Vec<u8>>,
     pub descriptors: Vec<RawFd>,
 }
 
@@ -201,15 +203,24 @@ pub fn receive(
 pub fn descriptor_refs(manifest: &Manifest) -> io::Result<Vec<DescriptorRef>> {
     let mut refs = vec![];
     for entry in &manifest.sessions {
-        // Pipes get their own adopter in 153h. Never acknowledge a kind that cannot be reconstructed.
-        if entry.session.kind != SessionKind::Terminal || entry.retained.stderr_bytes != 0 {
+        if entry.session.kind == SessionKind::Terminal && entry.retained.stderr_bytes != 0 {
             return Err(os::refused());
         }
         if matches!(entry.session.status, SessionState::Running {}) {
-            refs.push(DescriptorRef {
-                id: entry.session.id.clone(),
-                slot: DescriptorSlot::Master,
-            });
+            let slots = match entry.session.kind {
+                SessionKind::Terminal => vec![DescriptorSlot::Master],
+                SessionKind::Lane => vec![
+                    DescriptorSlot::Stdin,
+                    DescriptorSlot::Stdout,
+                    DescriptorSlot::Stderr,
+                ],
+            };
+            for slot in slots {
+                refs.push(DescriptorRef {
+                    id: entry.session.id.clone(),
+                    slot,
+                });
+            }
         }
     }
     Ok(refs)
@@ -219,19 +230,32 @@ pub fn transmit(stream: &mut UnixStream, snapshot: &Snapshot, until: Instant) ->
     for chunk in snapshot.manifest.chunks().map_err(|_| os::refused())? {
         send(stream, Message::Manifest { chunk }, &[], &[], until)?;
     }
-    for (entry, bytes) in snapshot.manifest.sessions.iter().zip(&snapshot.output) {
-        for (index, chunk) in bytes.chunks(64 * 1024).enumerate() {
-            send(
-                stream,
-                Message::Retained {
-                    id: entry.session.id.clone(),
-                    stream: Stream::Output,
-                    offset: (index * 64 * 1024) as u32,
-                },
-                chunk,
-                &[],
-                until,
-            )?;
+    let count = snapshot.manifest.sessions.len();
+    if snapshot.output.len() != count
+        || snapshot.stderr.len() != count
+        || snapshot.reconstruction.len() != count
+    {
+        return Err(os::refused());
+    }
+    for (index, entry) in snapshot.manifest.sessions.iter().enumerate() {
+        for (stream_kind, bytes) in [
+            (Stream::Output, &snapshot.output[index]),
+            (Stream::Stderr, &snapshot.stderr[index]),
+            (Stream::Reconstruction, &snapshot.reconstruction[index]),
+        ] {
+            for (offset, chunk) in bytes.chunks(64 * 1024).enumerate() {
+                send(
+                    stream,
+                    Message::Retained {
+                        id: entry.session.id.clone(),
+                        stream: stream_kind,
+                        offset: (offset * 64 * 1024) as u32,
+                    },
+                    chunk,
+                    &[],
+                    until,
+                )?;
+            }
         }
     }
     let refs = descriptor_refs(&snapshot.manifest)?;
@@ -303,30 +327,40 @@ pub fn collect(stream: &UnixStream, until: Instant) -> io::Result<Terminals> {
     let manifest = Manifest::assemble(chunks).map_err(|_| os::refused())?;
     let refs = descriptor_refs(&manifest)?;
     let mut output = vec![];
+    let mut stderr = vec![];
+    let mut reconstruction = vec![];
     for entry in &manifest.sessions {
         if !entry.session.keep {
             return Err(os::refused());
         }
-        let mut bytes = vec![];
-        while bytes.len() < entry.retained.output_bytes as usize {
-            let (message, tail, fds) = receive(stream, until)?;
-            match message {
-                Message::Retained {
-                    id,
-                    stream: Stream::Output,
-                    offset,
-                } if id == entry.session.id
-                    && offset as usize == bytes.len()
-                    && !tail.is_empty()
-                    && bytes.len() + tail.len() <= entry.retained.output_bytes as usize
-                    && fds.is_empty() =>
-                {
-                    bytes.extend(tail)
+        for (stream_kind, size, collection) in [
+            (Stream::Output, entry.retained.output_bytes, &mut output),
+            (Stream::Stderr, entry.retained.stderr_bytes, &mut stderr),
+            (
+                Stream::Reconstruction,
+                entry.retained.reconstruction_bytes,
+                &mut reconstruction,
+            ),
+        ] {
+            let mut bytes = vec![];
+            while bytes.len() < size as usize {
+                let (message, tail, fds) = receive(stream, until)?;
+                match message {
+                    Message::Retained { id, stream, offset }
+                        if id == entry.session.id
+                            && stream == stream_kind
+                            && offset as usize == bytes.len()
+                            && !tail.is_empty()
+                            && bytes.len() + tail.len() <= size as usize
+                            && fds.is_empty() =>
+                    {
+                        bytes.extend(tail)
+                    }
+                    _ => return Err(os::refused()),
                 }
-                _ => return Err(os::refused()),
             }
+            collection.push(bytes);
         }
-        output.push(bytes);
     }
     let mut descriptors = vec![];
     while descriptors.len() < refs.len() {
@@ -343,7 +377,7 @@ pub fn collect(stream: &UnixStream, until: Instant) -> io::Result<Terminals> {
         }
         descriptors.extend(fds);
     }
-    Terminals::adopt(manifest, output, descriptors)
+    Terminals::adopt(manifest, output, stderr, reconstruction, descriptors)
 }
 
 #[cfg(test)]

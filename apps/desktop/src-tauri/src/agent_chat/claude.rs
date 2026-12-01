@@ -286,6 +286,14 @@ impl Adapter for Claude {
         self.turn
     }
 
+    fn pending_requests(&self) -> Vec<String> {
+        self.pending.keys().cloned().collect()
+    }
+
+    fn safe_idle(&self) -> bool {
+        !self.turn && self.pending.is_empty() && self.background == 0 && self.bg_commands.is_empty() && self.subs.open().is_empty()
+    }
+
     fn models(&self) -> Vec<String> {
         self.offered.clone()
     }

@@ -21,6 +21,8 @@ pub mod modes;
 pub mod proof;
 pub mod records;
 pub mod ring;
+#[cfg(target_os = "macos")]
+mod history;
 pub mod scanner;
 
 #[cfg(test)]
@@ -126,3 +128,6 @@ pub enum Error {
     UnexpectedTail,
     Authentication,
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod lanes_tests;

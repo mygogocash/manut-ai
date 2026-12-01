@@ -1376,7 +1376,7 @@ impl Sessions {
     pub fn write(&self, id: u32, data: &[u8]) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         if let Some(remote) = self.remote_session(id) {
-            return remote.client.send(crate::term_daemon::messages::Message::Input { id: remote.record.id.clone() }, data);
+            return remote.client.send(crate::term_daemon::messages::Message::Input { id: remote.record.id.clone(), tape: 0 }, data);
         }
         let input = self.live.lock().unwrap().get(&id).ok_or("no such session")?.input.clone();
         match input.try_send(data.to_vec()) {

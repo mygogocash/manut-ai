@@ -179,6 +179,12 @@ impl SessionRecord {
 pub enum Stream {
     Output,
     Stderr,
+    Reconstruction,
+}
+
+/// Optional lane-only counts are left out at zero, so terminal frames and fixtures keep their earlier bytes.
+pub(super) fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Retained bytes follow in bounded `retained` frames, by session, stream and offset, never in a file.
@@ -187,6 +193,8 @@ pub enum Stream {
 pub struct Retention {
     pub output_bytes: u32,
     pub stderr_bytes: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reconstruction_bytes: u32,
     pub dropped: u64,
     pub complete: bool,
 }
@@ -301,6 +309,9 @@ impl Manifest {
             if tombstones > MAX_TOMBSTONES
                 || entry.retained.output_bytes as usize > cap
                 || entry.retained.stderr_bytes as usize > STDERR_HISTORY
+                || entry.retained.reconstruction_bytes as usize > LANE_HISTORY
+                || (session.kind == SessionKind::Terminal
+                    && entry.retained.reconstruction_bytes != 0)
                 || (matches!(session.status, SessionState::Exited { .. })
                     && entry.retained.output_bytes as usize + entry.retained.stderr_bytes as usize
                         > cap)

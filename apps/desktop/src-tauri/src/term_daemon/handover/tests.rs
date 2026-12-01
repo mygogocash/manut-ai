@@ -35,9 +35,7 @@ fn serving(old: &mut Terminals, record: &SessionRecord) {
     assert!(old
         .command(
             1,
-            Message::Input {
-                id: record.id.clone()
-            },
+            Message::Input { id: record.id.clone(), tape: 0 },
             b"probe\n",
             Instant::now()
         )
@@ -350,6 +348,8 @@ fn previous_0_1_1_v1_fixture_transfers_modes_retention_metadata_and_tombstone() 
     let snapshot = Snapshot {
         manifest,
         output: vec![b"old\n\x1b[?200".to_vec(), vec![]],
+        stderr: vec![vec![],vec![]],
+        reconstruction: vec![vec![],vec![]],
         descriptors: old.snapshot().unwrap().descriptors,
     };
     let (mut sender, mut successor) = pair();

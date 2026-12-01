@@ -878,7 +878,7 @@ async fn terminal_state(shell: State<'_, Shell>, id: u32) -> Result<Option<termi
 /// one) cross from the UI.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, adopt_only: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The same account as a terminal session of this agent: its home variable, or nothing ("This computer"), with the
@@ -893,7 +893,7 @@ async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume:
             ("claude", Some(s)) => user_home().and_then(|h| session_files::session_dir(&h, s)).ok(),
             _ => None,
         };
-        chats.start_agent_with(&agent, std::path::Path::new(&cwd), resume.as_deref(), &account_env, files.as_deref(), suggest.unwrap_or(false), mode.as_deref(), fork.unwrap_or(false), move |out| {
+        chats.start_lane_with(&agent, std::path::Path::new(&cwd), resume.as_deref(), &account_env, files.as_deref(), suggest.unwrap_or(false), mode.as_deref(), fork.unwrap_or(false), session.as_deref(), adopt_only.unwrap_or(false), move |out| {
             let _ = on_event.send(match out {
                 ChatOut::Event(e) => e,
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
@@ -1834,8 +1834,8 @@ async fn preview_open(url: String) -> Result<(), String> {
 /// Stop the chat's program and forget the session.
 #[tauri::command]
 async fn chat_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
-    shell.chats.close(id);
-    Ok(())
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || chats.close_checked(id)).await.map_err(|e| e.to_string())?
 }
 
 /// Start Buddy's chat through `agent` (only Claude Code answers as Buddy, buddy_chat.rs) with Buddy's instructions
@@ -1908,7 +1908,7 @@ async fn buddy_close_all(shell: State<'_, Shell>) -> Result<(), String> {
 #[tauri::command]
 async fn chat_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let chats = shell.chats.clone();
-    tauri::async_runtime::spawn_blocking(move || chats.close_all()).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || chats.reset()).await.map_err(|e| e.to_string())
 }
 
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
@@ -2327,7 +2327,7 @@ pub fn run() {
             app.manage(Shell {
                 logins: accounts::Logins::new(),
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
-                chats: ChatSessions::new(),
+                chats: ChatSessions::for_app(user_home().unwrap_or_default()),
                 buddy: ChatSessions::new(),
                 previews: preview::Previews::new(),
             });
@@ -2353,7 +2353,7 @@ pub fn run() {
             }
             if let Some(shell) = handle.try_state::<Shell>() {
                 shell.sessions.close_all();
-                shell.chats.close_all();
+                shell.chats.reset();
                 shell.buddy.close_all();
                 shell.previews.close_all();
                 shell.logins.cancel_all();

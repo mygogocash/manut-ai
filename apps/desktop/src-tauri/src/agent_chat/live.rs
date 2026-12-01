@@ -43,10 +43,18 @@ struct ChatLive {
 /// Every running chat session of this app. [`ChatSessions::close_all`] runs on exit.
 #[derive(Default)]
 pub struct ChatSessions {
+    #[cfg(target_os = "macos")]
+    pub(super) daemon: Mutex<Option<crate::term_daemon::client::Backend>>,
+    #[cfg(target_os = "macos")]
+    pub(super) remote: Mutex<HashMap<u32, super::daemon::Remote>>,
+    /// Daemon lanes this app closed by a person's Stop: they are dying, so a Restart or Resume does not wait for
+    /// their record to end, and an adoption never picks one.
+    #[cfg(target_os = "macos")]
+    pub(super) closed_lanes: Mutex<std::collections::HashSet<String>>,
     live: Mutex<HashMap<u32, ChatLive>>,
     /// DSH chats: no process between messages, a run per message ([`DshChat`])
     dsh: Mutex<HashMap<u32, DshChat>>,
-    next: AtomicU32,
+    pub(super) next: AtomicU32,
     /// tests: a shorter [`START_DEADLINE`]
     start_deadline: Option<Duration>,
     /// tests: the home whose `~/.manut/project-notes` holds a chat's instructions file ([`ChatSessions::notes_home`])
@@ -246,6 +254,45 @@ impl ChatSessions {
         Arc::new(ChatSessions::default())
     }
 
+    /// Only lane chats opt into the disabled daemon switch; Buddy and direct test starts stay local.
+    pub fn for_app(home: PathBuf) -> Arc<ChatSessions> {
+        let chats = ChatSessions::new();
+        #[cfg(target_os = "macos")]
+        if !crate::app_store::APP_STORE && home.is_absolute() {
+            *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::new(home));
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = home;
+        chats
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        let mine = crate::providers::stored_here(agent_id);
+        let sink: ChatSink = Arc::new(Mutex::new(Box::new(sink)));
+        // A session whose agent still runs in the daemon is handed back, never started a second time beside it. Only
+        // an adoption-only start (the page coming back) may attach one that ended, to show how it ended. The same
+        // refusals as a new start come first, so an adoption never bypasses a provider switch or an ask rule.
+        #[cfg(target_os = "macos")]
+        if let Some(key) = session.filter(|s| matches!(agent_id, "claude" | "codex") && super::daemon::valid_lane_key(s)) {
+            start_mode(agent_id, if fork { None } else { mode })?;
+            if let Some(a) = agent(agent_id) {
+                crate::providers::may_start(a.label, &mine)?;
+                if crate::sessions::NO_ASKS.contains(&a.id) { return Err(crate::sessions::no_ask_path(a.label)); }
+            }
+            if !cwd.is_absolute() || !cwd.is_dir() { return Err(format!("not a folder: {}", cwd.display())); }
+            if resume.is_some_and(|r| !is_uuid(r)) { return Err("not a conversation id".into()); }
+            if fork && !resume.is_some_and(is_uuid) { return Err("not a forkable conversation".into()); }
+            let identity_env = crate::providers::session_env(agent_id, &mine, account_env, true);
+            if let Some(attached) = self.try_attach_lane(agent_id, cwd, key, &identity_env, adopt_only, sink.clone()) {
+                return attached;
+            }
+        }
+        if adopt_only { return Err("kept lane unavailable; Resume to continue".into()); }
+        self.start_agent_fork_for_lane(agent_id, cwd, resume, account_env, files, suggest, mode, fork, &mine, session, move |out| (sink.lock().unwrap())(out))
+    }
+
     /// Start allow-listed agent `agent_id` in its chat mode in `cwd`. `resume` (Claude Code, Codex, OmO)
     /// continues that conversation. `account_env` is `accounts::session_env` for that agent, as for a terminal session:
     /// the chosen account's home variable, or nothing. Anything not on the allow-list, or without a chat
@@ -319,6 +366,12 @@ impl ChatSessions {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_agent_fork_mine_in<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, mine: &crate::providers::Stored, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        self.start_agent_fork_for_lane(agent_id, cwd, resume, account_env, files, suggest, mode, fork, mine, None, sink)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn start_agent_fork_for_lane<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, mine: &crate::providers::Stored, lane: Option<&str>, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         // No process starts for an invalid fork: only Claude Code and Codex can copy a conversation, and only one they reported.
         if fork && (!matches!(agent_id, "claude" | "codex") || !resume.is_some_and(is_uuid)) {
@@ -480,6 +533,23 @@ impl ChatSessions {
         // The person's arguments go after every one the app adds, computer use's included: an option of theirs that
         // wants a value and was given none then has nothing of the app's to take for it.
         argv.extend(extra);
+        #[cfg(target_os = "macos")]
+        if computer.is_none() && unrecognized_program(agent_id).is_none() {
+            if let Some(seed) = lane.filter(|s| super::daemon::valid_lane_key(s)).and_then(|key| super::daemon::Seed::new(agent_id, cwd, resume, mode, fork, key)).map(|seed| seed.with_account(&env)) {
+                let client = self.daemon.lock().unwrap().as_mut().and_then(|backend| backend.get());
+                if let Some(client) = client {
+                    self.free_lane_key(&client, lane.unwrap())?;
+                    let started = self.spawn_lane(seed, argv, cwd, Some(path_env), &env, client, sink)?;
+                    // the same one line a local chat gets about what its agent was told
+                    if let Some(n) = note {
+                        self.remote_note(started, ev("session.note", n));
+                    }
+                    return Ok(started);
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = lane;
         let started = self.spawn(argv, cwd, Some(path_env), &env, adapter, sink);
         self.bind_computer(computer.as_deref(), &started);
         // the chat says once what its agent was told: the files read, and those left out and why
@@ -769,17 +839,25 @@ impl ChatSessions {
     /// chat has no process between its messages, so it is not here; a chat that ended is not listed.
     pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
         let g = self.live.lock().unwrap();
-        g.iter().filter(|(_, c)| !c.exited.load(Ordering::SeqCst)).map(|(id, c)| (*id, c.pid, c.cwd.clone(), c.started)).collect()
+        let mut roots: Vec<_> = g.iter().filter(|(_, c)| !c.exited.load(Ordering::SeqCst)).map(|(id, c)| (*id, c.pid, c.cwd.clone(), c.started)).collect();
+        drop(g);
+        #[cfg(target_os = "macos")]
+        roots.extend(self.remote_roots());
+        roots
     }
 
     /// The model values chat `id`'s agent listed in this process ([`Adapter::models`]), or none for a chat that is gone.
     pub fn models(&self, id: u32) -> Vec<String> {
+        #[cfg(target_os = "macos")]
+        if let Some(models) = self.remote_models(id) { return models; }
         let adapter = self.live.lock().unwrap().get(&id).map(|s| s.adapter.clone());
         adapter.map(|a| a.lock().unwrap().models()).unwrap_or_default()
     }
 
     /// One thing the person did in chat `id`.
     pub fn input(&self, id: u32, input: Input) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(result) = self.remote_input(id, input.clone()) { return result; }
         let dsh = self.dsh.lock().unwrap().get(&id).cloned();
         if let Some(chat) = dsh {
             return chat.input(input);
@@ -796,7 +874,16 @@ impl ChatSessions {
     }
 
     /// Stop the program (stdin closed, then hang-up, then a hard kill after a grace period) and forget it.
+    pub fn close_checked(&self, id: u32) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(result) = self.checked_remote_close(id) { return result; }
+        self.close(id);
+        Ok(())
+    }
+
     pub fn close(&self, id: u32) {
+        #[cfg(target_os = "macos")]
+        if self.close_remote(id) { return; }
         if let Some(chat) = self.dsh.lock().unwrap().remove(&id) {
             thread::spawn(move || chat.stop(Duration::from_millis(1500)));
         }
@@ -807,6 +894,8 @@ impl ChatSessions {
     }
 
     pub fn close_all(&self) {
+        #[cfg(target_os = "macos")]
+        self.close_remotes(false);
         let all: Vec<ChatLive> = self.live.lock().unwrap().drain().map(|(_, s)| s).collect();
         let dsh: Vec<DshChat> = self.dsh.lock().unwrap().drain().map(|(_, c)| c).collect();
         let mut handles: Vec<_> = all.into_iter().map(|s| thread::spawn(move || stop(s, Duration::from_millis(400)))).collect();
@@ -816,9 +905,19 @@ impl ChatSessions {
         }
     }
 
+    /// Reload and quit detach kept lanes, while the existing local sessions still end normally.
+    pub fn reset(&self) {
+        #[cfg(target_os = "macos")]
+        self.close_remotes(true);
+        self.close_all();
+    }
+
     #[cfg(test)]
     pub fn count(&self) -> usize {
-        self.live.lock().unwrap().len() + self.dsh.lock().unwrap().len()
+        let count = self.live.lock().unwrap().len() + self.dsh.lock().unwrap().len();
+        #[cfg(target_os = "macos")]
+        let count = count + self.remote.lock().unwrap().len();
+        count
     }
 }
 

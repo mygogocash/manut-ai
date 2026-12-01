@@ -2,7 +2,7 @@
 // belong to Rust's headless tests; this spec drives the same replay helper on a fresh, opened xterm.
 import { expect, test } from "@playwright/test";
 import type { Terminal } from "@xterm/xterm";
-import fixture from "../src-tauri/test-data/term-daemon/handover-0.1.1-v1.json";
+import fixture from "../src-tauri/test-data/term-daemon/handover-0.1.1-v1.json" with { type: "json" };
 import { mock, newTerminal, openApp } from "./term-find-helpers";
 
 test("a successor's retained screen and modes restore without answering replay, then accept one fresh input", async ({ page }) => {
@@ -11,7 +11,8 @@ test("a successor's retained screen and modes restore without answering replay, 
   await newTerminal(page);
   const result = await page.evaluate(async (saved) => {
     const { attachFromDaemon } = (await import("/src/sessions/term/daemon-attach.ts" as string)) as typeof import("../src/sessions/term/daemon-attach");
-    const terms = (globalThis as unknown as { __termTerms: Terminal[] }).__termTerms;
+    // the dev page's own set of live terminals (sessions/term/look.ts); the one newTerminal opened lends its class
+    const terms = [...((globalThis as unknown as { __manutTerms?: Set<Terminal> }).__manutTerms ?? [])];
     const Constructor = terms.at(-1)!.constructor as new (options: object) => Terminal;
     const entry = saved.sessions[0]!;
     const term = new Constructor({ cols: entry.session.size.cols, rows: entry.session.size.rows, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } });
