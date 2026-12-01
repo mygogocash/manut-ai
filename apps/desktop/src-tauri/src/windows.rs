@@ -1552,6 +1552,75 @@ mod tests {
         );
     }
 
+    // A bottom-panel pane is a terminal's target (item 163k), told apart from a session's by its kind: pane 1 of tab 1 and the session "1" read
+    // alike, and so do two tabs' pane 3, and the shell holds each to its own registration, view and intents.
+    #[test]
+    fn a_panel_pane_is_a_terminals_target_and_never_a_session_or_another_tabs_pane_of_the_same_number() {
+        let mut r = Registry::default();
+        r.register_secondary(Target::PanelPane {
+            tab_id: 1,
+            pane_id: 1,
+        })
+        .unwrap();
+        let i = r.secondary.as_ref().unwrap().assigned();
+        // the view it takes is a terminal's, and a lane's is another kind of target's
+        assert_eq!(
+            r.publish(crate::MAIN, snapshot(&i)),
+            Err(Refusal::WrongTarget)
+        );
+        r.publish(crate::MAIN, terminal_snapshot(&i)).unwrap();
+        // an identity that names another target is refused, however its numbers read
+        for other in [
+            Target::SessionTerminal {
+                session_id: "1".into(),
+            },
+            Target::PanelPane {
+                tab_id: 2,
+                pane_id: 1,
+            },
+            Target::PanelPane {
+                tab_id: 1,
+                pane_id: 2,
+            },
+            Target::PanelPane {
+                tab_id: 2,
+                pane_id: 2,
+            },
+        ] {
+            let mut stray = i.clone();
+            stray.target = other.clone();
+            stray.sequence += 1;
+            assert_eq!(
+                r.publish(crate::MAIN, terminal_snapshot(&stray)),
+                Err(Refusal::WrongTarget),
+                "{other:?}"
+            );
+            let mut keys = intent(&stray, 1);
+            keys["action"] = json!({"kind":"terminal-input","generation":1,"data":"k"});
+            assert_eq!(
+                r.enqueue(SECONDARY, keys, 1000),
+                Err(Refusal::WrongTarget),
+                "{other:?}"
+            );
+        }
+        // its own keys are taken and handed to main, as a session terminal's are, and a lane's actions are not a terminal's
+        let mut keys = intent(&i, 1);
+        keys["action"] = json!({"kind":"terminal-input","generation":1,"data":"k"});
+        assert_eq!(r.enqueue(SECONDARY, keys, 1000).unwrap().reason, "queued");
+        assert_eq!(
+            r.drain(crate::MAIN, 1000)
+                .unwrap()
+                .expect("started")
+                .receipt
+                .reason,
+            "started"
+        );
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&i, 2), 1000),
+            Err(Refusal::WrongTarget)
+        );
+    }
+
     #[test]
     fn unknown_outcome_holds_serialization_and_revocation_does_not_cancel_started_work() {
         let (mut r, i) = registry();
