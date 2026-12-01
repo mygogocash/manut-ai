@@ -10,7 +10,7 @@ staging and production). They never go in a file in the repository. Vars go in t
 `apps/api/wrangler.jsonc`. The dev deploy check refuses any config that sets a test-only var (`TEST_…`), or a
 `PUBLIC_API_ORIGIN` under `.test`, in any block, staging and production included; and the API honours the test-only
 settings only where `PUBLIC_API_ORIGIN` is under `.test`, so one set as a secret does nothing. A switch below that says
-`PUT /v1/admin/flags` is turned on the console's Switches page, which sends that request (1 Dec 2026).
+`PUT /v1/admin/flags` is turned on or off on the console's Switches page, which sends that request (1 Dec 2026).
 
 ## Turning on for Cohort A
 
@@ -39,7 +39,7 @@ Where each input goes:
 From the owner: a yes; the Workers Paid plan on the Cloudflare account that runs dev; a sending domain onboarded to
 Cloudflare Email Service in that same account; and the sender's address on it and the name owners see.
 
-Add to `env.dev` the binding, beside `"routes"`, and the vars, into its `"vars"`; then deploy.
+Add the binding to `env.dev`, beside its `"routes"`, and the vars to its `"vars"`, then deploy:
 
 <!-- dev config: email sign-in -->
 ```json
@@ -86,9 +86,10 @@ Every call also needs the shop's consent to cloud work. Today that is given only
 the LINE steps below reach; the app has no screen for it, and its words are the owner's (`docs/handoff.md`).
 
 Check: on the console's Routines page, make a routine for the test shop in which Pim drafts a post, daily at a time a few
-minutes ahead (Bangkok time). When it runs, Drafts shows Pim's draft and Model spend lists the call and what it cost. A run
-that ends `not_configured` names the setting that is missing or unreadable; `consent_required` means the shop has not
-consented yet. Remove the routine afterwards, or it drafts every day.
+minutes ahead (Bangkok time). When it runs, Drafts shows Pim's draft and Model spend lists the call and what it cost. If the
+run fails instead, the routine's latest run says why: "No model is set up yet." (the key is not set, or a number cannot be
+read), "The owner had not allowed it, or had withdrawn permission." (no consent yet), or that Cloud work or Routines were
+switched off. Remove the routine afterwards, or it drafts every day.
 
 ### LINE for the test shop
 
