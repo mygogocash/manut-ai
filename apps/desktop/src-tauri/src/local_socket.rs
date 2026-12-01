@@ -555,8 +555,9 @@ mod tests {
     /// The blocker this fix is for: on the local road the door token used to go in the hello, in the clear, on a network
     /// anyone can listen to. Everything this Mac sends for a whole connection (the upgrade, the hello, the page's frames and
     /// keepalives, a page that tries to send the token itself, and the close) is read here as the network would carry it,
-    /// and none of it holds the token, as bytes or as base64url, base64 or hex. The door on the other side is the real one,
-    /// and lets the device in, so what was read is a connection that worked.
+    /// and none of it holds the token, as bytes or as base64url, base64 or hex. Nor does it hold the proof's key, the token's
+    /// SHA-256: whoever holds that can make a hello of their own, so on the wire it would open this door as the token did.
+    /// The door on the other side is the real one, and lets the device in, so what was read is a connection that worked.
     #[test]
     fn nothing_this_mac_sends_on_the_local_road_holds_the_door_token() {
         let reg = registry();
@@ -567,14 +568,20 @@ mod tests {
         let id = open(reg, via, url, hello(&key), DIAL, page.heard()).unwrap();
         assert_eq!(page.wait(1)[0], json!({"t": "text", "data": "{\"t\":\"ready\",\"v\":1}"}), "the door took the shell's hello");
         let (raw, _) = token();
-        let forms = [
-            raw.to_vec(),
-            data_encoding::BASE64URL_NOPAD.encode(&raw).into_bytes(),
-            data_encoding::BASE64.encode(&raw).into_bytes(),
-            data_encoding::BASE64_NOPAD.encode(&raw).into_bytes(),
-            data_encoding::HEXLOWER.encode(&raw).into_bytes(),
-            data_encoding::HEXUPPER.encode(&raw).into_bytes(),
-        ];
+        let hash: [u8; 32] = Sha256::digest(raw).into();
+        let forms: Vec<Vec<u8>> = [raw, hash]
+            .iter()
+            .flat_map(|secret| {
+                [
+                    secret.to_vec(),
+                    data_encoding::BASE64URL_NOPAD.encode(secret).into_bytes(),
+                    data_encoding::BASE64.encode(secret).into_bytes(),
+                    data_encoding::BASE64_NOPAD.encode(secret).into_bytes(),
+                    data_encoding::HEXLOWER.encode(secret).into_bytes(),
+                    data_encoding::HEXUPPER.encode(secret).into_bytes(),
+                ]
+            })
+            .collect();
         // the page's side of a session: records both ways, a keepalive, and a page that tries to say the old hello
         assert!(send_in(reg, id, data_encoding::BASE64.encode(b"sealed record one"), true));
         let stream: u32 = heard.wait(1)[0].split(' ').nth(1).unwrap().parse().unwrap();
@@ -598,10 +605,10 @@ mod tests {
         assert_eq!(texts[1], "ping");
         assert_eq!(frames.iter().filter(|(op, _)| *op == 2).map(|(_, p)| p.clone()).collect::<Vec<_>>(), [b"sealed record one".to_vec(), b"sealed record two".to_vec()]);
         for form in &forms {
-            assert!(!holds(&bytes, form), "the bytes on the wire hold the token");
-            assert!(!holds(&head, form), "the upgrade request holds the token");
+            assert!(!holds(&bytes, form), "the bytes on the wire hold the token or its key");
+            assert!(!holds(&head, form), "the upgrade request holds the token or its key");
             for (_, payload) in &frames {
-                assert!(!holds(payload, form), "a message on the wire holds the token: {:?}", String::from_utf8_lossy(payload));
+                assert!(!holds(payload, form), "a message on the wire holds the token or its key: {:?}", String::from_utf8_lossy(payload));
             }
         }
     }
