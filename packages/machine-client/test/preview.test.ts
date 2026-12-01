@@ -59,6 +59,24 @@ it("input the machine refuses means no hold stands there, so it is not delivered
     expect(sent).toEqual(["control", send]);
   }
 });
+it("input the machine refuses only because the page is loading keeps the hold, which stands on the machine too, and the next input goes", async () => {
+  for (const send of ["click", "text"] as const) {
+    const sent: string[] = []; let loading = true;
+    const p = new MachinePreview(ID, async (_, f) => {
+      const kind = (f.action as Message).kind as string; sent.push(kind);
+      return kind === "control" || !loading ? { t: "done" } : { t: "refused", reason: "loading" };
+    });
+    let changes = 0; p.subscribe(() => { changes++; });
+    await p.control(true); expect(p.held).toBe(true); changes = 0;
+    expect(await (send === "click" ? p.click(0.5, 0.5) : p.text("hello"))).toBe(false);
+    // This input was lost, but nothing about the hold changed, so the screen is told nothing and keeps offering it.
+    expect([p.held, changes], send).toEqual([true, 0]);
+    // The page has loaded: the same hold takes the next one, and nobody pressed Take control again.
+    loading = false;
+    expect(await (send === "click" ? p.click(0.5, 0.5) : p.text("hello"))).toBe(true);
+    expect([p.held, sent], send).toEqual([true, ["control", send, send]]);
+  }
+});
 it("an answer to no input at all says nothing about the hold, and only a refusal drops it", async () => {
   for (const [reply, held] of [[null, true], [{ t: "challenge" }, true], [{ t: "refused", reason: "not_taken" }, false]] as [Message | null, boolean][]) {
     let input = false;

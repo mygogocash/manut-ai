@@ -55,15 +55,16 @@ export class MachinePreview {
     if (this.#closed || !this.#held || !text.length || new TextEncoder().encode(text).length > 4096) return Promise.resolve(false);
     return this.#input({ kind: "text", text });
   }
-  /** Click and typing. A machine refuses an input of this shape only when no hold stands there (it was dropped, the page
-   *  began loading again or the view ended), so a refusal drops the local hold to match and the screen stops offering a hold
-   *  that does nothing. An answer that comes after the person pressed Take control or let go again is of an older hold and
-   *  changes nothing; no answer at all says nothing either way. */
+  /** Click and typing. A machine refuses an input of this shape when no hold stands there (it was dropped or the view
+   *  ended), so a refusal drops the local hold to match and the screen stops offering a hold that does nothing. The one
+   *  refusal that does not is `loading`: the page could not take this input yet, but the hold stands there, so it stands
+   *  here too and the person clicks again once the page has loaded. An answer that comes after the person pressed Take
+   *  control or let go again is of an older hold and changes nothing; no answer at all says nothing either way. */
   async #input(action: Message): Promise<boolean> {
     const turn = this.#controlTurn;
     const reply = await this.send("view_input", { action });
     if (reply?.t === "done") return true;
-    if (reply?.t === "refused" && !this.#closed && turn === this.#controlTurn && this.#held) { this.#held = false; this.#changed(); }
+    if (reply?.t === "refused" && reply.reason !== "loading" && !this.#closed && turn === this.#controlTurn && this.#held) { this.#held = false; this.#changed(); }
     return false;
   }
   async close(): Promise<void> {

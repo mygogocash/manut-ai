@@ -76,7 +76,11 @@ export class MachineViews {
     this.#live.set(view, t); this.#arm(t);
     return view;
   }
-  async action(device: string, session: string, view: string, action: ViewAction): Promise<Message | null> {
+  /** What a view request leaves: the fields of its answer; `null` when nothing was done, because the view, or the hold it
+   *  needed, is not there (refused as not taken); or `"loading"` when the page could not take a click or typing yet, which
+   *  leaves the hold as it was, in the window and for the viewer, and is refused under its own word so that the viewer keeps
+   *  its own hold too, where not taken tells it that none stands. */
+  async action(device: string, session: string, view: string, action: ViewAction): Promise<Message | "loading" | null> {
     const t = this.#owns(device, session, view);
     if (!t) return null;
     if (action.kind === "picture") return this.#picture(t, action.frame, action.offset);
@@ -97,12 +101,19 @@ export class MachineViews {
     } else {
       // Input with no hold is dropped, and said to be: `done` would tell the viewer a click or typing landed that nothing saw.
       if (!t.held) return null;
-      let delivered = false;
+      let delivered = false, loading = false;
       const input = t.io.then(async () => {
         // The hold can go down while this waits behind an earlier native call, so it is read again here, and what was
         // dropped for it is refused as well.
         if (!t.active || t.may() || !t.held) return;
-        if (!await this.host.input(t.native, action)) {
+        let sent: boolean;
+        try { sent = await this.host.input(t.native, action); } catch (error) {
+          // A page that is loading again (right after a click that navigated, say) cannot take input yet. The person has not
+          // let go and the page will finish, so the hold stands here and in the window, and only this input is lost.
+          if (!stillLoading(error)) throw error;
+          loading = true; return;
+        }
+        if (!sent) {
           t.held = false;
           await this.close(t.view);
           throw new Error("input_dropped");
@@ -110,6 +121,8 @@ export class MachineViews {
         delivered = true;
       });
       t.io = input.catch(() => undefined); await input;
+      // Loading says that the hold stands, so it is said only while the view does: one that ended meanwhile has none.
+      if (loading) return this.#owns(device, session, view) ? "loading" : null;
       if (!delivered) return null;
     }
     return this.#owns(device, session, view) ? {} : null;

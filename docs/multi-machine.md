@@ -857,7 +857,13 @@ per-click approval was added.
   a release dropped while it waited behind an earlier native call, though nothing reached the window. It answers
   `not_taken` for both, so the grace is renewed only by input that was delivered. `MachinePreview` drops its local hold
   when the machine refuses a click or typing, unless the person pressed Take control or let go again since; no answer and a
-  challenge say nothing about the hold.
+  challenge say nothing about the hold. The one refusal that does not drop it is `loading`: a click or typing that comes
+  while the page is loading again (right after a click that navigated, say) is not delivered, but the person still holds
+  control and the window still shows it. `MachineViews.action` leaves its hold, `Server.#work` refuses the input under that
+  word and renews nothing, and `MachinePreview` keeps its own, so the two never disagree; the person clicks again once the
+  page has loaded. The phone's note for it is the `not_taken` words, which this case had before, and `noteFor` knows the
+  word, or it would read as a passkey refusal. A machine built before this still says `not_taken`, and a phone drops its
+  hold for that.
 - **Downloads are refused by having no hook.** 108l first gave the window a download hook that answered no, in case a later
   wry changed what it does with none. The lead's review found that the hook made it worse. wry 0.57.1
   (`wkwebview/navigation.rs`) answers a download action `Download` whenever a hook exists, before the hook's own answer is
