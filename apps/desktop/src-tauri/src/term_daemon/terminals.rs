@@ -456,7 +456,11 @@ pub(crate) mod tests {
         let request = request(n, script, keep);
         let id = request.id.clone();
         let out = t.command(1, Message::Open { request }, &[], Instant::now());
-        assert!(matches!(out[0].message, Message::OpenOk { .. }));
+        assert!(
+            matches!(out[0].message, Message::OpenOk { .. }),
+            "open {n} answered {:?} (names only: a message may hold what a person typed)",
+            out.iter().map(|d| d.message.name()).collect::<Vec<_>>()
+        );
         id
     }
     fn until(t: &mut Terminals, mut f: impl FnMut(&[Delivery]) -> bool) {
