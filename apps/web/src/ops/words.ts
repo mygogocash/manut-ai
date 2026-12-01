@@ -73,10 +73,15 @@ export function stateAdvice(state: ApprovalState, ownerName: string): string | n
   }
 }
 
+/// Whether the API refused the operator key or the Access sign-in: a 401, the admin gate's own 403 (`forbidden`), a 403 that is
+/// not the API's JSON (Cloudflare Access answering before the Worker, read as `http_403`), or no key at all. Any other 403 is the
+/// API refusing the request itself, a switch that is off (`feature_disabled`) or consent not given, which another key would not
+/// change, so it is not offered as one (1 Dec 2026).
 export function isAuthError(error: unknown): boolean {
   return (
     error instanceof ApiError &&
-    (error.status === 401 || error.status === 403 || error.code === "operator_key_missing")
+    (error.status === 401 || (error.status === 403 && (error.code === "forbidden" || error.code === "http_403")) ||
+      error.code === "operator_key_missing")
   );
 }
 
@@ -86,6 +91,11 @@ export function errorText(error: unknown): string {
   }
   if (error instanceof ApiError) {
     if (error.status === 0) return "Could not reach the API. Check the connection and try again.";
+    if (error.code === "feature_disabled") {
+      const row = switchesWords.rows.find((one) => one.flag === error.feature);
+      return `${row ? row.name : "That"} is switched off on this API, so nothing was done. The Switches page turns it on, ` +
+        "once the owner has said so.";
+    }
     if (error.status === 404) return `Not found (${error.code}). It may have been removed.`;
     if (error.status === 400) return `The API did not accept this (${error.code}).`;
     return `The API answered with an error (${error.code}).`;
@@ -2384,17 +2394,21 @@ export const switchesWords = {
   turning: "Turning",
   changed: (name: string, on: boolean) => `${name} is ${on ? "on" : "off"} now.`,
   loading: "Reading the switches",
+  /// A row's state while the switches are being read again, and once a read has failed: never the last read's on or off.
+  reading: "Reading",
+  notRead: "Not read",
+  unread: (why: string) =>
+    `The switches could not be read again, so none is shown as on or off until they are. ${why}`,
+  readAgain: "Read again",
   anotherKey: "Enter another key",
   tryAgain: "Try again",
   refresh: "Refresh",
 } as const;
 
-/// Why the switches could not be read, or one could not be turned. A switch whose change went unanswered may have changed, so
-/// the page reads them all again and says so.
+/// Why the switches could not be read, or one could not be turned. A change that failed may have landed or not, so it says
+/// that, and says nothing of where the switch stands: the rows show that only from a read that worked.
 export function switchesErrorText(error: unknown, action: "read" | "write"): string {
-  if (action === "write" && !isAuthError(error)) {
-    return `${errorText(error)} The switches below were read again, so they show where each one stands.`;
-  }
+  if (action === "write" && !isAuthError(error)) return `${errorText(error)} The switch may or may not have changed.`;
   return errorText(error);
 }
 

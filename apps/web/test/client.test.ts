@@ -382,6 +382,18 @@ describe("the API client", () => {
     }
   });
 
+  it("keeps the switch a 403 feature_disabled names, and nothing that is not a name", async () => {
+    const refusal = (body: unknown) => harness("op-key-123", () => json(body, 403)).api;
+    await expect(refusal({ error: "feature_disabled", feature: "officeCloud" })
+      .proposeReply({ tenant: "t1", messageId: "m1", text: "Hello" }))
+      .rejects.toMatchObject({ status: 403, code: "feature_disabled", feature: "officeCloud" });
+    for (const feature of [42, "", null]) {
+      const error = await refusal({ error: "feature_disabled", feature }).proposeReply({ tenant: "t1", messageId: "m1",
+        text: "Hello" }).catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ code: "feature_disabled", feature: undefined });
+    }
+  });
+
   it("connects LINE with the channel's id, secret and token alone, naming no bot, as the console does", async () => {
     const { api, calls } = harness("op-key-123", () => json({ connectionId: "conn-1", webhookUrl: "https://x.test/w" }));
     await api.createLineConnection({ tenant: "t1", channelId: "c1", channelSecret: "secret", channelAccessToken: "token" });

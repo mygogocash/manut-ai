@@ -652,6 +652,7 @@ function errorFrom(response: Response, parsed: unknown): ApiError {
     ...(typeof record.setting === "string" && record.setting ? { setting: record.setting } : {}),
     ...(retryAfter !== undefined ? { retryAfter } : {}),
     ...(triesLeft !== undefined ? { triesLeft } : {}),
+    ...(typeof record.feature === "string" && record.feature ? { feature: record.feature } : {}),
   });
 }
 

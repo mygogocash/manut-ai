@@ -200,9 +200,14 @@ type FakeConnection = {
   channelSecret: string;
 };
 
-/// Every switch off, as every real environment starts (apps/api/wrangler.jsonc sets none of them).
-function flagsOff(): FeatureFlags {
-  return { officeCloud: false, officeRoutines: false, officeExternalWrites: false, officeInbound: false,
+/// The switches as practice mode starts them. Its world is a pilot under way, whose sample shops already take LINE messages and
+/// send the replies their owners approve, so the three switches that work needs start on: Messages in, Cloud work and Writes that
+/// leave the app. Every other one starts off, as every real environment does (apps/api/wrangler.jsonc sets none). Turning one of
+/// the three off stops in practice what it stops on the API, with the API's own answers: a LINE delivery (`deliverLineWebhook`),
+/// a reply proposed (`proposeReply`) and an owner's decision on its link (`decide`). So the console's Switches page says
+/// nothing in practice that is not so (Qodo's review of 1 Dec 2026).
+function practiceFlags(): FeatureFlags {
+  return { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
     officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false };
 }
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };
@@ -434,10 +439,16 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
   // The owner's web app's sign-in (src/app): the address and the practice world made for it, in this closure only, as the
   // real one is in cookies the page cannot read. A reload forgets it.
   let webSession: { address: string; world: PracticeOwner } | null = null;
-  // The operator's switches (`GET` and `PUT /v1/admin/flags`), in this closure only: every one off, as every real environment
-  // starts, and a reload turns them off again. Nothing else in practice mode reads them; the console's Switches page shows
-  // and turns them.
-  let flags: FeatureFlags = flagsOff();
+  // The operator's switches (`GET` and `PUT /v1/admin/flags`), in this closure only, as practice mode starts them
+  // (`practiceFlags`); a reload starts them again. A LINE delivery, a reply proposed and an owner's decision read them, as on
+  // the API.
+  let flags: FeatureFlags = practiceFlags();
+
+  /// The API's refusal while a switch the work needs is off: 403 `feature_disabled`, naming the switch.
+  function needsSwitch(...needed: (keyof FeatureFlags)[]): void {
+    const off = needed.find((flag) => !flags[flag]);
+    if (off) throw new ApiError(403, "feature_disabled", undefined, { feature: off });
+  }
 
   function load(): FakeDb | null {
     if (!storage) return null;
@@ -1015,11 +1026,13 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       emailCodes.clear();
       signIns.clear();
       helperSessions.clear();
-      flags = flagsOff();
+      flags = practiceFlags();
     },
 
     async deliverLineWebhook(connectionId, rawBody, signature) {
       if (latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, latencyMs));
+      // As the API: while Messages in is off, every delivery is an empty 404 before anything is read.
+      if (!flags.officeInbound) throw new ApiError(404, "http_404");
       db = load() ?? db;
       const connection = db.connections.find((c) => c.connectionId === connectionId);
       if (!connection) throw new ApiError(404, "http_404");
@@ -1067,6 +1080,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
 
     decide: (token, approve) =>
       run(() => {
+        // As the API: any decision needs Cloud work and an approval also Writes that leave the app, checked before the link.
+        needsSwitch("officeCloud", ...(approve ? (["officeExternalWrites"] as const) : []));
         const action = byToken(token);
         if (action.state !== "proposed") throw new ApiError(409, "already_decided", viewOf(action));
         const shop = shopOf(action.tenant);
@@ -1204,6 +1219,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       run(() => {
         admin();
         shopOf(input.tenant);
+        // As the API: a reply is proposed only while Cloud work and Writes that leave the app are both on.
+        needsSwitch("officeCloud", "officeExternalWrites");
         const message = db.messages.find((m) => m.id === input.messageId && m.tenant === input.tenant);
         if (!message) throw new ApiError(404, "unknown_message");
         if (input.text.length < 1 || input.text.length > REPLY_MAX_LENGTH) throw new ApiError(400, "invalid_text");

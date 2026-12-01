@@ -14,16 +14,20 @@ import { renderWithApi, stubApi } from "./helpers";
 const OFF: FeatureFlags = { officeCloud: false, officeRoutines: false, officeExternalWrites: false, officeInbound: false,
   officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false };
 
-/// An API whose switches start as `start` and change as the API changes them.
+/// An API whose switches start as `start` and change as the API changes them. `reads.fail` makes every read from then on fail.
 function switchesApi(start: FeatureFlags = OFF, failWith?: unknown) {
   let flags = { ...start };
+  const reads = { fail: null as unknown };
   const setFlag = vi.fn(async (flag: FeatureFlag, on: boolean) => {
     if (failWith) throw failWith;
     flags = { ...flags, [flag]: on };
     return { ...flags };
   });
-  const getFlags = vi.fn(async () => ({ ...flags }));
-  return { api: stubApi({ getFlags, setFlag }), setFlag, getFlags };
+  const getFlags = vi.fn(async () => {
+    if (reads.fail) throw reads.fail;
+    return { ...flags };
+  });
+  return { api: stubApi({ getFlags, setFlag }), setFlag, getFlags, reads, set: (next: FeatureFlags) => (flags = { ...next }) };
 }
 
 const row = (name: string) => screen.getByText(name).closest("li") as HTMLElement;
@@ -81,16 +85,76 @@ describe("the Switches page", () => {
     expect(setFlag).toHaveBeenCalledWith("officeInbound", false);
   });
 
-  it("says a change was not made, and reads the switches again so they show where each stands", async () => {
+  it("says a change may or may not have landed, and shows each switch again once a read says where it stands", async () => {
     const { api, getFlags } = switchesApi(OFF, new ApiError(503, "auth_unavailable"));
     renderWithApi(<SwitchesView onForget={() => undefined} />, api);
     await screen.findByRole("list", { name: "Switches" });
     fireEvent.click(screen.getByRole("button", { name: "Turn on Cloud work" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Turn on" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("The switches below were read again");
+    expect(alert.textContent).toContain("The switch may or may not have changed.");
+    expect(alert.textContent).not.toContain("read again");
     await waitFor(() => expect(getFlags).toHaveBeenCalledTimes(2));
-    expect(within(row("Cloud work")).getByText("Off")).toBeTruthy();
+    await waitFor(() => expect(within(row("Cloud work")).getByText("Off")).toBeTruthy());
+  });
+
+  it("shows no switch as on or off once a read fails after a change, and offers to read them again", async () => {
+    const { api, reads, set } = switchesApi(OFF, new ApiError(503, "auth_unavailable"));
+    renderWithApi(<SwitchesView onForget={() => undefined} />, api);
+    await screen.findByRole("list", { name: "Switches" });
+    reads.fail = new ApiError(0, "network");
+    fireEvent.click(screen.getByRole("button", { name: "Turn on Cloud work" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Turn on" }));
+    // Both are said: the change may or may not have landed, and the switches could not be read to tell.
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    const said = screen.getAllByRole("alert").map((alert) => alert.textContent ?? "");
+    expect(said[0]).toContain("The switch may or may not have changed.");
+    expect(said[1]).toContain("could not be read again, so none is shown as on or off");
+    // No row shows what the first read said, and none can be turned until the switches are read.
+    const list = screen.getByRole("list", { name: "Switches" });
+    for (const item of within(list).getAllByRole("listitem")) {
+      expect(within(item).getByText("Not read")).toBeTruthy();
+      expect(within(item).queryByText("Off")).toBeNull();
+      expect(within(item).queryByRole("button")).toBeNull();
+    }
+    // The change had landed after all: reading again shows it.
+    reads.fail = null;
+    set({ ...OFF, officeCloud: true });
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    await waitFor(() => expect(within(row("Cloud work")).getByText("On")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Turn off Cloud work" })).toBeTruthy();
+    expect(screen.queryByText(/could not be read again/)).toBeNull();
+  });
+
+  it("says a change went through even when the read after it fails, and still shows no stale state", async () => {
+    const { api, reads, setFlag } = switchesApi();
+    // The client reads the switches inside setFlag, so a change that resolves was confirmed; the page's own read then fails.
+    setFlag.mockImplementationOnce(async (flag: FeatureFlag, on: boolean) => {
+      reads.fail = new ApiError(503, "auth_unavailable");
+      return { ...OFF, [flag]: on };
+    });
+    renderWithApi(<SwitchesView onForget={() => undefined} />, api);
+    await screen.findByRole("list", { name: "Switches" });
+    fireEvent.click(screen.getByRole("button", { name: "Turn on Routines" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Turn on" }));
+    expect(await screen.findByText("Routines is on now.")).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be read again");
+    expect(within(row("Routines")).getByText("Not read")).toBeTruthy();
+    expect(within(row("Routines")).queryByText("Off")).toBeNull();
+  });
+
+  it("says Reading in each row while the switches are read again, never the last read's state", async () => {
+    let answer: (flags: FeatureFlags) => void = () => undefined;
+    const getFlags = vi.fn()
+      .mockResolvedValueOnce({ ...OFF })
+      .mockImplementationOnce(() => new Promise<FeatureFlags>((resolve) => (answer = resolve)));
+    renderWithApi(<SwitchesView onForget={() => undefined} />, stubApi({ getFlags }));
+    await screen.findByRole("list", { name: "Switches" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(within(row("Messages in")).getByText("Reading")).toBeTruthy());
+    expect(within(row("Messages in")).queryByText("Off")).toBeNull();
+    answer({ ...OFF, officeInbound: true });
+    await waitFor(() => expect(within(row("Messages in")).getByText("On")).toBeTruthy());
   });
 
   it("offers another key when the API refuses the operator key", async () => {
@@ -102,16 +166,17 @@ describe("the Switches page", () => {
     expect(onForget).toHaveBeenCalledTimes(1);
   });
 
-  it("is in the console's side menu, and turns practice mode's switches", async () => {
+  it("is in the console's side menu, and turns practice mode's switches, which stop practice work as the API's do", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     const api = createFakeApi({ operatorKey: readOperatorKey, now: () => Date.parse("2026-12-01T03:00:00Z"),
       webOrigin: "https://web.test" });
     renderWithApi(<OpsConsole />, api);
     fireEvent.click(await screen.findByRole("button", { name: "Switches" }));
     expect(await screen.findByRole("heading", { name: "Switches", level: 1 })).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: "Turn on Messages in" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Turn on" }));
-    expect(await screen.findByText("Messages in is on now.")).toBeTruthy();
-    expect((await api.getFlags()).officeInbound).toBe(true);
+    // Practice is a pilot under way: Messages in starts on there (test/practiceSwitches.test.ts has what each switch stops).
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off Messages in" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Turn off" }));
+    expect(await screen.findByText("Messages in is off now.")).toBeTruthy();
+    expect((await api.getFlags()).officeInbound).toBe(false);
   });
 });

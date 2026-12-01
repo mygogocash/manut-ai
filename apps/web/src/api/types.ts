@@ -987,6 +987,8 @@ export type ApiErrorDetails = {
   retryAfter?: number;
   /// How many more tries a sign-in code takes, on a 401 `wrong_code`. At 0 the code has ended.
   triesLeft?: number;
+  /// The switch that is off, on a 403 `feature_disabled` (the API's own name for it, such as `officeCloud`).
+  feature?: string;
 };
 
 /// An answer other than success. `status` is 0 when the request never got an answer. `code` is the
@@ -1003,6 +1005,7 @@ export class ApiError extends Error {
   readonly setting: string | undefined;
   readonly retryAfter: number | undefined;
   readonly triesLeft: number | undefined;
+  readonly feature: string | undefined;
 
   constructor(status: number, code: string, view?: ApprovalView, details: ApiErrorDetails = {}) {
     super(`${status} ${code}`);
@@ -1017,5 +1020,6 @@ export class ApiError extends Error {
     this.setting = details.setting;
     this.retryAfter = details.retryAfter;
     this.triesLeft = details.triesLeft;
+    this.feature = details.feature;
   }
 }

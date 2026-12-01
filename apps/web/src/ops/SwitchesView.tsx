@@ -7,8 +7,12 @@ import { isAuthError, switchesErrorText, switchesWords as W } from "./words";
 /// turns each on or off (`PUT /v1/admin/flags`, naming that switch alone; docs/turning-on.md). Before it, turning one on was a
 /// request made by hand. A switch acts at once, for every shop on this API, with no deploy, so each press asks first, in its row,
 /// in words that say what will happen, and sends nothing until it is answered yes. One change runs at a time, so a double press
-/// sends one request, and the switches are read again after every change, whether it went through or not, so the page never
-/// shows a switch where it is not. It adds no new power: the same operator key and Access sign-in reach the same route.
+/// sends one request. It adds no new power: the same operator key and Access sign-in reach the same route.
+///
+/// A row shows a switch as on or off only while the latest read of the switches worked. The switches are read again after every
+/// change, whether it went through or not; while that read is on its way a row says so, and if it fails no row shows a state at
+/// all, and the page says the switches could not be read and offers to read them again. What an earlier read said is not shown
+/// as where a switch stands, since a change that failed part way may have landed or not (Qodo's review of 1 Dec 2026).
 
 const listStyle = { listStyle: "none", margin: 0, padding: 0 } as const;
 const rowStyle = { borderTop: "1px solid var(--line)", flexWrap: "wrap", alignItems: "flex-start" } as const;
@@ -28,6 +32,7 @@ export function SwitchesView({ onForget }: { onForget: () => void }) {
     setProblem(null);
     setNotice(null);
     try {
+      // The client reads the switches again inside this call, so it resolves only once the API has said where they stand.
       await api.setFlag(flag, on);
       setNotice(W.changed(name, on));
     } catch (caught) {
@@ -39,13 +44,18 @@ export function SwitchesView({ onForget }: { onForget: () => void }) {
     }
   }
 
-  const readFailed = flags.error && !flags.data;
+  /// The switches were read once and could not be read again: what the rows held may no longer be true.
+  const unread = Boolean(flags.error) && flags.data !== null;
+  /// A read is on its way after an earlier one: until it answers, the rows' states are not yet the latest.
+  const reading = flags.loading && flags.data !== null;
+  const known = !unread && !reading;
+  const readError = flags.error;
   return (
     <>
       <div className="top">
         <h1>{W.title}</h1>
         <div className="acts">
-          <button type="button" className="btn ghost" disabled={busy !== null} onClick={flags.reload}>
+          <button type="button" className="btn ghost" disabled={busy !== null || flags.loading} onClick={flags.reload}>
             {W.refresh}
           </button>
         </div>
@@ -54,18 +64,28 @@ export function SwitchesView({ onForget }: { onForget: () => void }) {
         <p className="hint" style={{ margin: 0 }}>
           {W.intro}
         </p>
-        {problem || readFailed ? (
+        {problem ? (
           <div className="banner err" role="alert">
-            <span className="grow">{switchesErrorText(problem ?? flags.error, problem ? "write" : "read")}</span>
-            {isAuthError(problem ?? flags.error) ? (
+            <span className="grow">{switchesErrorText(problem, "write")}</span>
+            {isAuthError(problem) && (
               <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={onForget}>
                 {W.anotherKey}
               </button>
-            ) : readFailed ? (
-              <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={flags.reload}>
-                {W.tryAgain}
+            )}
+          </div>
+        ) : null}
+        {readError && !flags.loading ? (
+          <div className="banner err" role="alert">
+            <span className="grow">{unread ? W.unread(switchesErrorText(readError, "read")) : switchesErrorText(readError, "read")}</span>
+            {isAuthError(readError) ? (
+              <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={onForget}>
+                {W.anotherKey}
               </button>
-            ) : null}
+            ) : (
+              <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={flags.reload}>
+                {unread ? W.readAgain : W.tryAgain}
+              </button>
+            )}
           </div>
         ) : null}
         {notice && (
@@ -74,12 +94,12 @@ export function SwitchesView({ onForget }: { onForget: () => void }) {
           </div>
         )}
         {!flags.data ? (
-          readFailed ? null : <div className="skel" style={{ height: 160 }} aria-label={W.loading} />
+          readError ? null : <div className="skel" style={{ height: 160 }} aria-label={W.loading} />
         ) : (
           <ul style={listStyle} aria-label={W.title}>
             {W.rows.map((row) => {
               const on = flags.data?.[row.flag] === true;
-              const open = asking === row.flag;
+              const open = asking === row.flag && known;
               const id = `switch-${row.flag}`;
               return (
                 <li key={row.flag} className="rowl" style={rowStyle}>
@@ -89,12 +109,18 @@ export function SwitchesView({ onForget }: { onForget: () => void }) {
                     </span>
                     <span className="mut" style={{ fontSize: 13 }}>{row.does}</span>
                   </span>
-                  <span className={on ? "tag ok" : "tag"}>{on ? W.on : W.off}</span>
-                  <button type="button" className="btn ghost" disabled={busy !== null}
-                    aria-label={on ? W.turnOffLabel(row.name) : W.turnOnLabel(row.name)}
-                    onClick={() => setAsking(open ? null : row.flag)}>
-                    {on ? W.turnOff : W.turnOn}
-                  </button>
+                  {known ? (
+                    <span className={on ? "tag ok" : "tag"}>{on ? W.on : W.off}</span>
+                  ) : (
+                    <span className="tag warn">{reading ? W.reading : W.notRead}</span>
+                  )}
+                  {known && (
+                    <button type="button" className="btn ghost" disabled={busy !== null}
+                      aria-label={on ? W.turnOffLabel(row.name) : W.turnOnLabel(row.name)}
+                      onClick={() => setAsking(open ? null : row.flag)}>
+                      {on ? W.turnOff : W.turnOn}
+                    </button>
+                  )}
                   {open && (
                     <div className="dialog" role="dialog" aria-labelledby={id} style={{ flexBasis: "100%", maxWidth: 560 }}>
                       <h3 id={id}>{on ? W.askOff(row.name) : W.askOn(row.name)}</h3>
