@@ -207,3 +207,46 @@ test("153h review, blocker: a kept lane's Resume starts nothing beside it when t
   await sessions.resume("s1");
   await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "running", daemonKept: true }));
 });
+
+test("train 18 review: an adopt or a Resume that fails partway keeps the kept flag, so no later Resume runs a second agent", async () => {
+  const { t: tr } = await import("../i18n");
+  // The page comes back and the helper is asked, but its list or attach fails partway (a wait that ran out): the shell's connection
+  // is then dead for the rest of the launch, and nothing proves the kept agent ended.
+  const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"], __manutMockDaemonOn: true, __manutMockLaneFails: "terminal helper unavailable", __manutMockKeptChats: { s1: { events: lines } } };
+  const store = createStore(bridge);
+  const sessions = createSessions(new MockHost(g), () => store);
+  const starts = () => (g.__manutSessionCalls ?? []).filter((c) => c.op === "chat.start");
+  sessions.restore([saved]);
+  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true }));
+  g.__manutMockLaneFails = undefined;
+  g.__manutMockLaneUnreachable = true;
+  // the Resume still says the session is kept, so the shell starts nothing beside the lane (no `claude --resume` of its conversation)
+  await sessions.resume("s1");
+  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
+  expect(starts()).toEqual([]);
+  // a Resume that reaches the helper and fails partway keeps it as well, and so the Restart after it starts nothing either
+  g.__manutMockLaneUnreachable = false;
+  g.__manutMockLaneFails = "terminal helper unavailable";
+  await sessions.resume("s1");
+  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "failed", daemonKept: true }));
+  g.__manutMockLaneFails = undefined;
+  g.__manutMockLaneUnreachable = true;
+  await sessions.restart("s1");
+  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
+  expect(starts()).toEqual([]);
+});
+
+test("the kept flag goes only when the helper keeps no lane of the session, or when its agent runs in the app", async () => {
+  // the page comes back and the helper, asked, keeps nothing of it: the flag goes, and the row waits for a Resume
+  const gone = await rig({ noKept: true });
+  expect(gone.sessions.getState().list[0]).toMatchObject({ paused: true, status: "exited" });
+  expect(gone.sessions.getState().list[0]!.daemonKept).toBeUndefined();
+  // a Resume of a session still flagged, whose lane the helper no longer keeps, starts its agent in the app: its first event is not
+  // the helper's `session.kept`, so the flag goes once it speaks
+  const local = await rig({ manual: true, noKept: true });
+  expect(local.sessions.getState().list[0]).toMatchObject({ paused: true, daemonKept: true });
+  await local.sessions.resume("s1");
+  await vi.waitFor(() => expect(local.sessions.getState().list[0]).toMatchObject({ status: "running" }));
+  await vi.waitFor(() => expect(local.sessions.getState().list[0]!.daemonKept).toBeUndefined());
+  expect(local.calls().filter((c) => c.op === "chat.start").at(-1)!.resume).toBe(saved.agentSession);
+});

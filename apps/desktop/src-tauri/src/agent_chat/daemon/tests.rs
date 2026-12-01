@@ -366,6 +366,22 @@ fn a_kept_lanes_start_never_runs_a_second_agent_when_the_helper_cannot_be_reache
     chats.close_all();
 }
 
+/// Train 18 review: the one answer after which the page lets go of a session's kept flag is a helper that was asked and keeps no
+/// lane of it at all. The page compares with this text (`KEPT_GONE` in `sessions/term/daemon.ts`); any other failure keeps the flag.
+#[test]
+fn an_adoption_of_a_session_the_helper_keeps_no_lane_of_answers_gone_and_starts_nothing() {
+    let home = Scratch::new("gone");
+    let (chats, client) = connected();
+    for kept in [false, true] {
+        let err = chats
+            .start_lane_with("claude", &home.0, None, &[], None, false, None, false, Some("s11"), true, kept, |_| {})
+            .unwrap_err();
+        assert_eq!(err, ChatSessions::KEPT_GONE, "kept {kept}");
+        assert_eq!(chats.count(), 0, "an adoption never starts an agent");
+    }
+    assert!(client.list().unwrap().is_empty());
+}
+
 #[test]
 fn lane_backend_preserves_allowlist_and_permission_refusals_before_any_open() {
     let client = crate::term_daemon::terminals::test_client();

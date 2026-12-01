@@ -42,7 +42,7 @@ import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, on
 import { createSentFiles, type Prepared } from "./sentFiles";
 import { createSteerQueue } from "./steerQueue";
 import { createTerminals, loadXterm, type Adoptable, type Xterm } from "./terminals";
-import { isDaemonId, KEPT_UNREACHABLE, type DaemonHeld } from "./term/daemon";
+import { isDaemonId, KEPT_GONE, KEPT_UNREACHABLE, type DaemonHeld } from "./term/daemon";
 import type { TermOwner } from "./termOwner";
 import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFile, EventOf, Msg } from "../lib/protocol";
 import { settleApproval } from "../chat/cards/respond";
@@ -631,6 +631,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   const handleAgentEvent = (id: string, proc: ChatProc) => (ev: ChatEvent) => {
     if (procs.get(id) !== proc && ev.event !== "exit") return; // an old process of this session (Terminal toggle)
+    // A lane the terminal helper keeps says so before anything else (`session.kept`, item 153h), so a process whose first event is
+    // another runs in the app and the session is kept no longer. This is where its flag goes after a start: until then it stays,
+    // through any failure, so a Resume never runs a second agent beside a lane the helper may keep (train 18 review).
+    if (!proc.spoke && procs.get(id) === proc) {
+      proc.spoke = true;
+      if (ev.event !== "session.kept" && rec(id)?.daemonKept) patchRec(id, { daemonKept: undefined });
+    }
     if (ev.event === "session.kept") {
       proc.kept = true;
       proc.adopted = ev.adopted !== false;
@@ -899,11 +906,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const startAgentChat = async (id: string, resume?: string, adoptOnly = false) => {
     const r = rec(id)!;
     // A session saved as kept in the terminal helper (item 153h): any start of it asks the helper for its lane first, and the shell
-    // starts nothing beside a kept agent when the helper cannot be asked (153h review, blocker).
+    // starts nothing beside a kept agent when the helper cannot be asked (153h review, blocker). The flag stays through the start:
+    // the process's first event says whether the helper keeps it (`handleAgentEvent`), and a start that fails, partway through the
+    // helper's list or an attach included, leaves it for the next Resume to ask again (train 18 review).
     const kept = r.daemonKept === true;
     const proc: ChatProc = { kind: "agent" };
     procs.set(id, proc);
-    if (!adoptOnly) patchRec(id, { daemonKept: undefined, historyMissing: undefined });
+    if (!adoptOnly) patchRec(id, { historyMissing: undefined });
     // a new process can take back only what it was sent itself (its own rewind)
     if (state.live[id]?.rewind) patchLive(id, { rewind: false });
     // and so no turn kept before it can be rewound: their snapshots go
@@ -951,7 +960,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         return;
       }
       if (adoptOnly) {
-        patchRec(id, { status: "exited", paused: true, daemonKept: undefined, historyMissing: undefined });
+        // only a helper that was asked and keeps no lane of it lets the flag go; a list or an attach that failed partway proves
+        // nothing of the agent it may still keep, and the shell's connection may be dead for the rest of this launch
+        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, ...(errText(e) === KEPT_GONE ? { daemonKept: undefined } : {}) });
         return;
       }
       // the shell's refusal to start an agent whose ask rules it could not prove (acp_chat.rs NO_RULES), translated

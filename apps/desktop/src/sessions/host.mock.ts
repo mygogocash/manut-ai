@@ -13,7 +13,7 @@ import { withoutReachNote } from "../jobs/reachList";
 import { readHelperBrief } from "../jobs/helperBrief";
 import type { DiskLevel, DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
-import { KEPT_UNREACHABLE, plainModes, type DaemonAdopted, type DaemonHeld, type DaemonQuit, type DaemonQuitAsk, type DaemonStatus, type DaemonStopAnswer } from "./term/daemon";
+import { KEPT_GONE, KEPT_UNREACHABLE, plainModes, type DaemonAdopted, type DaemonHeld, type DaemonQuit, type DaemonQuitAsk, type DaemonStatus, type DaemonStopAnswer } from "./term/daemon";
 import { type GitView } from "../code/moved";
 import { MOCK_MOVED, MOCK_MOVED_ROOT } from "../code/mockMoved";
 import { isLaneBranch, type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type LaneSource, type ProjectBranch } from "../code/laneBranch";
@@ -262,8 +262,10 @@ export type MockGlobals = MockTurnGlobals & {
   /** A kept native lane's output, supplied only by daemon lifecycle tests; `exit`: it ended while the app was away. */
   __manutMockKeptChats?: Record<string, { events: ChatEvent[]; history_missing?: boolean; idle?: boolean; exit?: number | null }>;
   __manutMockDaemonOn?: boolean;
-  /** The helper cannot be asked although the switch is on (a refused hand-over, two failed starts). */
+  /** The helper cannot be asked although the switch is on (a refused hand-over, two failed starts, a connection that died). */
   __manutMockLaneUnreachable?: boolean;
+  /** The helper's list or attach fails partway through a start with this error (a 5 s or 60 s wait that ran out). */
+  __manutMockLaneFails?: string;
   /** e2e: Hermes is here and `omh` is not (the oh-my-hermes row reads "Hermes" and opens a Hermes chat) */
   __manutMockNoOmh?: boolean;
   /** e2e: the next file saves fail with this message */
@@ -919,12 +921,15 @@ export class MockHost implements SessionHost, BuddyHost {
     // as the shell's `try_attach_lane`: a session the page saved as kept, or comes back to, starts nothing when the helper cannot be
     // asked (the switch off, a refused hand-over), never a second agent beside a kept one
     if (session && (agent === "claude" || agent === "codex") && (savedKept || adoptOnly) && (!this.g.__manutMockDaemonOn || this.g.__manutMockLaneUnreachable)) throw new Error(KEPT_UNREACHABLE);
+    // as `try_attach_lane` when the helper is asked and its list or attach fails partway: the start fails with the shell's own words
+    if (session && (agent === "claude" || agent === "codex") && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && this.g.__manutMockLaneFails) throw new Error(this.g.__manutMockLaneFails);
     if (fork) mode = agent === "claude" ? "default" : "ask";
     const id = ++this.next;
     this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}), ...(fork ? { fork } : {}) });
     // as the shell's `start_lane_with`: a Claude Code or Codex session still kept by the helper is handed back by any
-    // start of that session, never started beside it; only an adoption-only start fails when there is none
-    const kept = session && this.g.__manutMockDaemonOn && (agent === "claude" || agent === "codex") ? this.g.__manutMockKeptChats?.[session] : undefined;
+    // start of that session, never started beside it; only an adoption-only start fails when there is none. A helper that cannot be
+    // asked hands nothing back, so a start that does not say the session is kept starts afresh, as the shell's does
+    const kept = session && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && (agent === "claude" || agent === "codex") ? this.g.__manutMockKeptChats?.[session] : undefined;
     if (kept) {
       delete this.g.__manutMockKeptChats![session!];
       this.keptChats.set(id, onEvent);
@@ -937,7 +942,7 @@ export class MockHost implements SessionHost, BuddyHost {
       }
       return id;
     }
-    if (adoptOnly) throw new Error("no kept lane");
+    if (adoptOnly) throw new Error(KEPT_GONE);
     // as the shell's `start_mode`: a mode the agent does not offer starts nothing, and none is its careful one (item 89)
     if (mode !== undefined && !(MOCK_MODES[agent] ?? []).includes(mode)) throw new Error(MOCK_MODES[agent] ? `not a mode Manut AI offers: ${mode}` : `${agent} has no permission mode here (${mode})`);
     const c = new MockChat(agent, onEvent, fork ? undefined : resume, cwd, {

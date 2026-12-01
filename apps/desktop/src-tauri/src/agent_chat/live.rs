@@ -266,6 +266,12 @@ impl ChatSessions {
         chats
     }
 
+    /// The refusal of an adoption-only start when the helper keeps no lane of the session (or there is no helper here at all): the
+    /// one answer after which the page lets go of the session's kept flag (`KEPT_GONE` in `sessions/term/daemon.ts`, train 18
+    /// review). Every other failure, one partway through the helper's list or an attach included, leaves the flag, so a later
+    /// Resume asks the helper again rather than starting the agent beside a lane it may keep.
+    pub(crate) const KEPT_GONE: &'static str = "kept lane unavailable; Resume to continue";
+
     #[allow(clippy::too_many_arguments)]
     pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
@@ -293,7 +299,7 @@ impl ChatSessions {
         }
         #[cfg(not(target_os = "macos"))]
         let _ = kept;
-        if adopt_only { return Err("kept lane unavailable; Resume to continue".into()); }
+        if adopt_only { return Err(Self::KEPT_GONE.into()); }
         self.start_agent_fork_for_lane(agent_id, cwd, resume, account_env, files, suggest, mode, fork, &mine, session, move |out| (sink.lock().unwrap())(out))
     }
 

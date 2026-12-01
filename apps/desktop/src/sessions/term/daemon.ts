@@ -9,6 +9,10 @@ import type { TerminalModesSnapshot } from "./daemon-attach";
 /** The shell's refusal of a start for a session whose lane the terminal helper may keep, when the helper cannot be asked
  *  (src-tauri/src/agent_chat/daemon.rs `KEPT_UNREACHABLE`, item 153h). */
 export const KEPT_UNREACHABLE = "kept lane unreachable";
+/** The shell's refusal of an adoption-only start when the helper was asked and keeps no lane of the session at all
+ *  (src-tauri/src/agent_chat/live.rs `ChatSessions::KEPT_GONE`): the one failure after which the page lets go of the session's kept
+ *  flag. Any other, one partway through the helper's list or an attach included, keeps it (train 18 review). */
+export const KEPT_GONE = "kept lane unavailable; Resume to continue";
 
 /** What a quit does with what the helper keeps: ask each time (the default), or keep or stop for good. */
 export type DaemonQuit = "ask" | "keep" | "stop";

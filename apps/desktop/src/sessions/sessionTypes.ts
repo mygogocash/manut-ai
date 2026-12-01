@@ -110,6 +110,9 @@ export interface ChatProc {
   replaying?: boolean;
   /** Native reconstruction proved there is neither a turn nor an ask. */
   keptIdle?: boolean;
+  /** Its first event has come. A lane the terminal helper keeps says `session.kept` before anything else, so a process whose first
+   *  event is another runs in the app (train 18 review). */
+  spoke?: boolean;
   /** shell chat id (agent) */
   hostId?: number;
   /** bridge folder chat id (folder) */
