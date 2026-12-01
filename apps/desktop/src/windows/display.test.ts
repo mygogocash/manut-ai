@@ -8,7 +8,7 @@ import { createDisplayState } from "./displayState";
 
 const target = { kind: "lane", laneId: "lane-1" } as const;
 const made: Registration = { label: "secondary", role: "secondary", target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
-const ready = (over: Partial<DisplayView> = {}): DisplayView => ({ target, lifecycle: "ready", displayGeneration: 2, viewed: true, ...over });
+const ready = (over: Partial<DisplayView> = {}): DisplayView => ({ target, lifecycle: "ready", displayGeneration: 2, viewed: true, focused: false, ...over });
 
 function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lanes?: string[] } = {}) {
   const log: string[] = [];
@@ -16,6 +16,8 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
   // what the pane in main shows, at each step: so "the old display loses its buttons before the new one has them" is read off the log
   const seen = (what: string) => log.push(`${what} [${store.get().phase}${store.get().away ? " away" : ""}]`);
   let shown: DisplayView | null = null;
+  let focusAnswer = true;
+  let mainFails = false;
   let scope = "mock|shop-a";
   const lanes = new Set(over.lanes ?? ["lane-1"]);
   const hints = new Set<() => void>();
@@ -33,6 +35,15 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
       shown = shown && { ...shown, lifecycle: "revoked" };
     },
     read: async () => (over.read ? over.read() : shown),
+    // the shell's two focus commands (item 163l), noted in the log and answered as the test says
+    focus: async (t) => {
+      seen(`focus ${t.kind === "lane" ? t.laneId : t.kind}`);
+      return focusAnswer;
+    },
+    focusMain: async () => {
+      seen("focusMain");
+      if (mainFails) throw new Error("no window");
+    },
   };
   const binding: DisplayBinding = {
     quiesce: async () => {
@@ -71,6 +82,11 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
     setScope: (s: string) => (scope = s),
     lose: (id: string) => lanes.delete(id),
     askToReturn: () => hooks!.requestReturn(),
+    /** The shell holds the window for the lane, or does not (a window that is gone brings nothing forward). */
+    holds: (answer: boolean) => (focusAnswer = answer),
+    /** The window has the keyboard, as the shell's own focus events say. */
+    focused: (on: boolean) => (shown = shown && { ...shown, focused: on }),
+    mainFails: () => (mainFails = true),
   };
 }
 
@@ -96,15 +112,45 @@ describe("opening", () => {
   });
 
   it("refuses a second lane while one is in the window or on its way, and a lane that is not a lane, with the shell never asked", async () => {
-    const r = rig();
+    const r = rig({ lanes: ["lane-1", "lane-2"] });
     expect(await r.display.open("not-a-lane")).toEqual({ ok: false, reason: "not_a_lane" });
     expect(r.log).toEqual([]);
     expect(r.store.get()).toMatchObject({ phase: "main", away: false, note: null });
     const first = r.display.open("lane-1");
-    expect(await r.display.open("lane-1")).toEqual({ ok: false, reason: "busy" });
+    expect(await r.display.open("lane-2")).toEqual({ ok: false, reason: "busy" });
     await first;
-    expect(await r.display.open("lane-1")).toEqual({ ok: false, reason: "busy" });
+    expect(await r.display.open("lane-2")).toEqual({ ok: false, reason: "busy" });
     expect(r.log.filter((l) => l.startsWith("open"))).toHaveLength(1);
+    expect(r.log.filter((l) => l.startsWith("focus"))).toEqual([]);
+  });
+
+  // item 163l: "Asking for the target already there focuses it" (docs/second-window.md)
+  it("brings the window forward when the lane asked for is the one already there, and moves, makes and sends nothing", async () => {
+    const r = rig();
+    await r.display.open("lane-1");
+    r.view();
+    await flush(FAST_MS);
+    const before = r.log.length;
+    expect(await r.display.open("lane-1")).toEqual({ ok: true });
+    expect(r.log.slice(before)).toEqual(["focus lane-1 [secondary away]"]);
+    expect(r.store.get()).toMatchObject({ phase: "secondary", away: true, laneId: "lane-1" });
+    // while it is still coming up the same ask is the same: the shell is asked to bring it forward, and no second window is made
+    const coming = rig();
+    const first = coming.display.open("lane-1");
+    expect(await coming.display.open("lane-1")).toEqual({ ok: true });
+    await first;
+    expect(coming.log.filter((l) => l.startsWith("open"))).toHaveLength(1);
+    expect(coming.log.filter((l) => l.startsWith("focus"))).toHaveLength(1);
+  });
+
+  it("is busy for the lane already there when the shell does not hold its window, which is taken back by the next read", async () => {
+    const r = rig();
+    await r.display.open("lane-1");
+    r.view();
+    await flush(FAST_MS);
+    r.holds(false);
+    expect(await r.display.open("lane-1")).toEqual({ ok: false, reason: "busy" });
+    expect(r.store.get().phase).toBe("secondary");
   });
 });
 
@@ -180,13 +226,49 @@ describe("returning", () => {
     expect(rig().store.get().phase).toBe("main");
   });
 
-  it("is what the window's own Return does, through the binding's hook, once", async () => {
+  it("is what the window's own Return does, through the binding's hook, once, and main comes forward when the lane is back", async () => {
     const r = await inWindow();
     r.askToReturn();
     r.askToReturn();
     await flush();
-    expect(r.log).toEqual(["quiesce [returning away]", "close [returning away]", "stop [returning away]"]);
+    // main comes forward last, with the lane and its box main's again (item 163l: "restore main focus on return")
+    expect(r.log).toEqual(["quiesce [returning away]", "close [returning away]", "stop [returning away]", "focusMain [main]"]);
     expect(r.store.get()).toMatchObject({ phase: "main", away: false, note: null });
+  });
+
+  it("brings main forward for a return the person asked for and for none that nobody asked for", async () => {
+    // the person's own button, menu entry or palette row
+    const asked = await inWindow();
+    await asked.display.giveBack(null, { focusMain: true });
+    expect(asked.log.filter((l) => l.startsWith("focusMain"))).toEqual(["focusMain [main]"]);
+    // a window that closed, a shop that changed, a window that did not come up, a lane that went: the keyboard stays where it is
+    for (const why of ["closed", "scope", "not_ready"] as const) {
+      const r = await inWindow();
+      await r.display.giveBack(why);
+      expect(r.log.filter((l) => l.startsWith("focusMain")), why).toEqual([]);
+    }
+    const gone = await inWindow();
+    gone.lose("lane-1");
+    await flush(WATCH_MS);
+    expect(gone.store.get().phase).toBe("main");
+    expect(gone.log.filter((l) => l.startsWith("focusMain"))).toEqual([]);
+  });
+
+  it("is a return all the same when main could not be brought forward", async () => {
+    const r = await inWindow();
+    r.mainFails();
+    await r.display.giveBack(null, { focusMain: true });
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false, note: null });
+    expect(r.log.at(-1)).toBe("focusMain [main]");
+  });
+
+  it("is asked for once however many ways ask for it, and main comes forward once", async () => {
+    const r = await inWindow();
+    const both = Promise.all([r.display.giveBack(null, { focusMain: true }), r.display.giveBack(null, { focusMain: true })]);
+    r.askToReturn();
+    await both;
+    expect(r.log.filter((l) => l.startsWith("focusMain"))).toHaveLength(1);
+    expect(r.log.filter((l) => l.startsWith("close"))).toHaveLength(1);
   });
 
   it("does not wait for an effect that does not end, past RETURN_WAIT_MS, and then goes on", async () => {
@@ -307,5 +389,44 @@ describe("a window that goes", () => {
     await flush(5 * WATCH_MS);
     expect(reads).toBe(after);
     expect(r.hints.size).toBe(0);
+  });
+});
+
+// item 163l: main's notifications and sounds for a lane stay quiet while the person is looking at it in the window (holder.ts
+// `secondaryWatching`), so the display reads the shell's own fact about the window's keyboard whenever it reads the display.
+describe("whether the person is in the window", () => {
+  async function shown() {
+    const r = rig();
+    await r.display.open("lane-1");
+    r.view();
+    await flush(FAST_MS);
+    return r;
+  }
+
+  it("follows the shell's fact while the lane is in the window, at once on its hint and otherwise on the next read", async () => {
+    const r = await shown();
+    expect(r.store.get().focused).toBe(false);
+    r.focused(true);
+    r.hints.forEach((wake) => wake());
+    await flush();
+    expect(r.store.get().focused).toBe(true);
+    r.focused(false);
+    await flush(WATCH_MS);
+    expect(r.store.get().focused).toBe(false);
+  });
+
+  it("is false for a window the shell holds no more, whatever its last fact said, and once the lane is back in main", async () => {
+    const r = await shown();
+    r.focused(true);
+    await flush(WATCH_MS);
+    expect(r.store.get().focused).toBe(true);
+    r.closedByPerson();
+    await flush(WATCH_MS);
+    expect(r.store.get()).toMatchObject({ phase: "main", focused: false });
+    const back = await shown();
+    back.focused(true);
+    await flush(WATCH_MS);
+    await back.display.giveBack();
+    expect(back.store.get()).toMatchObject({ phase: "main", focused: false });
   });
 });

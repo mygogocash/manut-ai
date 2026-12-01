@@ -150,14 +150,16 @@ describe("the words in the box are main's draft", () => {
     expect(actions.getState().text).toHaveLength(MAX_DRAFT_CHARS);
   });
 
-  it("keeps what the person typed when main publishes new words, and never takes main's masked copy of the draft back into the box", async () => {
-    const { actions } = await rig({ draft: "key is sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA" });
-    const first = actions.getState().text;
-    types(actions, `${first} and more`);
+  it("keeps what the person typed when main publishes new words, and never takes main's copy of the draft back into the box", async () => {
+    const { actions } = await rig({ draft: "half a thought" });
+    expect(actions.getState().locked).toBe(false);
+    types(actions, "half a thought and more");
+    // a later view carries other words in its draft, and other rows: the box is the person's and keeps what they typed
+    draftOf = "changed in main meanwhile";
     items = [...items, said("a2", "a new answer")];
     wake();
     await flush(POLL_MS * 2);
-    expect(actions.getState().text).toBe(`${first} and more`);
+    expect(actions.getState().text).toBe("half a thought and more");
   });
 
   it("keeps the text through a window that stops answering, and passes it on when it answers again", async () => {
@@ -184,6 +186,58 @@ describe("the words in the box are main's draft", () => {
     await flush(3_000);
     expect(actions.getState().note).toBeNull();
     expect(draftOf).toBe("kept here");
+  });
+});
+
+// item 163o: main shows a draft with a key in it as its copy, the key hidden as the mask. Typing on that copy pushed the whole box back as the
+// draft, so main's draft became the mask where the key had been, and Send sent the mask. The copy is for reading: the box is locked.
+describe("a draft that holds a key (item 163o)", () => {
+  const KEY = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const held = `use ${KEY} to log in`;
+
+  it("is shown with the key hidden, the box is locked, and nothing typed here is ever passed to main as the draft", async () => {
+    const { actions } = await rig({ draft: held });
+    const shown = actions.getState().text;
+    expect(shown).toContain("••••");
+    expect(shown).not.toContain(KEY);
+    expect(actions.getState().locked).toBe(true);
+    types(actions, `${shown} now`);
+    types(actions, "something else altogether");
+    types(actions, "");
+    expect(actions.append("a Design note")).toBe(false);
+    await flush(DRAFT_MS + DRAFT_MAX_MS + 5_000);
+    expect(actions.getState().text).toBe(shown);
+    // main was asked for nothing, and its draft is the real one still
+    expect(effects).toEqual([]);
+    expect(draftOf).toBe(held);
+  });
+
+  it("offers no Send, so the mask is never sent as the message", async () => {
+    const { actions } = await rig({ draft: held });
+    expect(await actions.send()).toEqual({ kind: "unavailable" });
+    await flush(DRAFT_MS + 5_000);
+    expect(effects).toEqual([]);
+    expect(actions.getState()).toMatchObject({ sending: false, locked: true });
+    expect(draftOf).toBe(held);
+  });
+
+  it("can still be given back to main: nothing in the box is unsent, so the return waits for nothing", async () => {
+    const { actions } = await rig({ draft: held });
+    expect(await drive(actions.giveBack())).toEqual({ kind: "done" });
+    expect(requested).toBe(1);
+    expect(effects).toEqual([]);
+    expect(draftOf).toBe(held);
+  });
+
+  it("does not lock a draft with no key in it, which is typed and sent as it always was", async () => {
+    const { actions } = await rig({ draft: "no key here" });
+    expect(actions.getState().locked).toBe(false);
+    types(actions, "no key here, still");
+    expect(actions.append("and a note")).toBe(true);
+    await flush(DRAFT_MS + 100);
+    expect(draftOf).toBe("no key here, still\n\nand a note");
+    expect(await drive(actions.send())).toEqual({ kind: "done" });
+    expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "no key here, still\n\nand a note" }]);
   });
 });
 
@@ -390,6 +444,52 @@ describe("a draft is retained", () => {
     const refused = await rig({}, (b) => ({ ...b, enqueue: async () => ({ ok: false, reason: "queue_full" }) }));
     await drive(refused.actions.giveBack());
     expect(refused.actions.getState()).toMatchObject({ returning: false, note: "return_failed" });
+  });
+});
+
+// item 163o: the page's receipt poll ran for the whole of `SETTLE_MS` (20 s) after the page was gone, asking the shell for a receipt nobody
+// would read
+describe("a window that is gone stops reading receipts (item 163o)", () => {
+  /** A window whose intents stay pending for ever: the receipt it reads says so, and counts each read. */
+  async function pending() {
+    const reads = { n: 0 };
+    const rigged = await rig({}, (b) => ({
+      ...b,
+      receipt: async (seen, operationId) => {
+        reads.n += 1;
+        return { ok: true, value: { kind: "receipt", operationId, identity: seen, state: "pending", reason: "started" } as Receipt };
+      },
+    }));
+    return { ...rigged, reads };
+  }
+
+  it("stops at dispose, and what was going ends as an outcome nobody can know, never asked for again", async () => {
+    const { actions, reads } = await pending();
+    types(actions, "words");
+    const sending = actions.send();
+    await flush(2_000);
+    const during = reads.n;
+    expect(during).toBeGreaterThan(2);
+    actions.dispose();
+    await flush(SETTLE_MS + 5_000);
+    // at most the read that was already on its way when the page went
+    expect(reads.n).toBeLessThanOrEqual(during + 1);
+    expect(await sending).toEqual({ kind: "unknown" });
+    expect(effects.filter((e) => e.op === "send")).toHaveLength(1);
+  });
+
+  it("asks nothing of the shell for an action made after it, and a runner that was lent is its owner's to end", async () => {
+    const { actions, reads } = await pending();
+    actions.dispose();
+    types(actions, "typed after");
+    expect(await actions.stop()).toEqual({ kind: "unavailable" });
+    await flush(5_000);
+    expect(reads.n).toBe(0);
+    // a lent runner is not ended by the lane's actions: the pane beside the lane runs on it too
+    const lent = { run: vi.fn(async () => ({ kind: "done" }) as const), dispose: vi.fn() };
+    const client = { getSnapshot: () => ({ snapshot: null, ready: false, reason: "snapshot_required" as const }), send: async () => ({ ok: false as const, reason: "not_available" as const }), resync: async () => {} };
+    createLaneActions({ client, bridge: { receipt: async () => ({ ok: false, reason: "not_available" }) }, draft: "", runner: lent }).dispose();
+    expect(lent.dispose).not.toHaveBeenCalled();
   });
 });
 

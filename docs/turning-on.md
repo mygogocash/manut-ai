@@ -9,7 +9,119 @@ Secrets go in with `wrangler secret put <NAME>` from `apps/api`, for one environ
 staging and production). They never go in a file in the repository. Vars go in that environment's `vars` in
 `apps/api/wrangler.jsonc`. The dev deploy check refuses any config that sets a test-only var (`TEST_…`), or a
 `PUBLIC_API_ORIGIN` under `.test`, in any block, staging and production included; and the API honours the test-only
-settings only where `PUBLIC_API_ORIGIN` is under `.test`, so one set as a secret does nothing.
+settings only where `PUBLIC_API_ORIGIN` is under `.test`, so one set as a secret does nothing. A switch below that says
+`PUT /v1/admin/flags` is turned on or off on the console's Switches page, which sends that request (1 Dec 2026).
+
+## Turning on for Cohort A
+
+For the pilot of 7 Dec 2026: email sign-in (E1), real model calls (E2, issue #78) and LINE for a test shop, each turned on
+in **dev** (`manut-api-dev`, https://dev.manut.xyz) from the owner's inputs alone, with no code change. Two checks read the
+config lines below from this page: `.github/scripts/check-dev-deploys.test.mjs` passes them through the dev deploy check,
+and `apps/api/scripts/one-origin-contract.mjs` starts a Worker with them and asks it for a sign-in code. Staging and
+production take the same steps in their own blocks and with `--env staging` or `--env prod`; the owner approves each of
+those deploys.
+
+Where each input goes:
+
+- **A secret** (a key or a token): `npx wrangler secret put <NAME> --env dev` from `apps/api`, typed at Wrangler's prompt,
+  never on the command line, in a file or in chat. It applies at once: `wrangler secret put` deploys a new version.
+  `npx wrangler secret list --env dev --format pretty` lists the names and never the values. Sign Wrangler in first with
+  `npx wrangler login`, to the Cloudflare account that runs dev.
+- **A var or a binding**: into `env.dev` of `apps/api/wrangler.jsonc`, on a branch the lead merges into `pilot/week-1`,
+  then Deploy dev (`gh workflow run deploy-dev.yml --ref pilot/week-1`, or Actions › Deploy dev › Run workflow).
+- **A switch**: the console's Switches page (https://dev.manut.xyz/ops, behind Cloudflare Access, with the operator key).
+  It acts at once, with no deploy.
+- **A shop's LINE secret and token**: the console, on the shop's Messages tab. They go straight into the shop's credential
+  vault and are never shown again.
+
+### Email sign-in (E1), the pilot's sign-in since 1 Dec 2026
+
+From the owner: a yes; the Workers Paid plan on the Cloudflare account that runs dev; a sending domain onboarded to
+Cloudflare Email Service in that same account; and the sender's address on it and the name owners see.
+
+Add the binding to `env.dev`, beside its `"routes"`, and the vars to its `"vars"`, then deploy:
+
+<!-- dev config: email sign-in -->
+```json
+{
+  "send_email": [{ "name": "EMAIL" }],
+  "vars": {
+    "EMAIL_SIGN_IN": "on",
+    "EMAIL_FROM_ADDRESS": "<the sender's address on the onboarded domain>",
+    "EMAIL_FROM_NAME": "<the name owners see, such as Manut AI>"
+  }
+}
+```
+
+Nothing else: `APPROVAL_LINK_SECRET`, which keeps each code as an HMAC, is already a dev secret, and the code limiter is
+already bound.
+
+Check: ask for a code at https://dev.manut.xyz/app/, or in the desktop's Settings › Developer on Connected to
+`dev.manut.xyz`. Before, the page says signing in by email isn't on. After, the email comes from the sender and its six
+digits sign in. If no email comes, `npx wrangler tail --env dev --format pretty` while asking shows `email code not sent`
+with Email Service's reason: `E_SENDER_DOMAIN_NOT_AVAILABLE` or `E_SENDER_DOMAIN_NOT_CONFIGURED` (the domain is not
+onboarded in this account) or `E_RECIPIENT_PLAN_RESTRICTED` (the plan sends only to verified addresses).
+
+### Real model calls (E2)
+
+From the owner: a paid Anthropic account's API key; the rate in whole satang per US dollar (3500 when unset); each shop's
+monthly cap in whole satang (20000, ฿200, when unset); a go for the team's cloud work; and, before Buddy's chat is turned on,
+answers to its four open questions (`docs/connected-chat.md`, "Open questions for the owner"): whether it is wanted for the
+pilot with each message billed to the shop's cap, the owner only or helpers too, how long chats are kept, and whether Buddy may
+later start the team's work from a chat. The lead records them in `docs/decisions/`; on 1 Dec 2026 they are still open, and
+the chat as built follows the design's recommendations.
+
+1. `npx wrangler secret put ANTHROPIC_API_KEY --env dev`.
+2. The two numbers into `env.dev`'s `"vars"`, then deploy. Leave one out to keep its default.
+
+   <!-- dev config: models -->
+   ```json
+   {
+     "vars": {
+       "MODEL_SATANG_PER_USD": "<whole satang per US dollar, such as 3400>",
+       "MODEL_DEFAULT_CAP_SATANG": "<each shop's monthly cap in whole satang, such as 20000>"
+     }
+   }
+   ```
+
+3. Switches: Cloud work (`officeCloud`), and for the check below Routines (`officeRoutines`). Buddy's chat (`buddyChat`)
+   only once the owner's answers above are recorded.
+
+Every call also needs the shop's consent to cloud work. Today that is given only on a reply link's consent step, which
+the LINE steps below reach; the app has no screen for it, and its words are the owner's (`docs/handoff.md`).
+
+Check: on the console's Routines page, make a routine for the test shop in which Pim drafts a post, daily at a time a few
+minutes ahead (Bangkok time). When it runs, Drafts shows Pim's draft and Model spend lists the call and what it cost. If the
+run fails instead, the routine's latest run says why: "No model is set up yet." (the key is not set, or a number cannot be
+read), "The owner had not allowed it, or had withdrawn permission." (no consent yet), or that Cloud work or Routines were
+switched off. Remove the routine afterwards, or it drafts every day.
+
+### LINE for the test shop
+
+From the owner: a free LINE Official Account for the test shop, with the Messaging API turned on in LINE Official Account
+Manager, which makes its channel; and from LINE Developers Console that channel's Channel ID and Channel secret (Basic
+settings) and a long-lived channel access token (issued on the Messaging API tab). The bot's user id is not needed: the API
+asks LINE for it with the token.
+
+1. Switches: Messages in (`officeInbound`), Cloud work (`officeCloud`) and Writes that leave the app
+   (`officeExternalWrites`).
+2. The console › the test shop › Messages › Connect the shop's LINE account: the three. The answer is the webhook URL.
+3. LINE Developers Console › Messaging API: paste it as the Webhook URL, press Verify (answered only while Messages in is
+   on), and turn on Use webhook and Webhook redelivery.
+
+Check: write to the account from a phone. The message shows on the shop's Messages tab (Refresh). Propose a reply there and
+send the owner its approval link: on the link the owner agrees to cloud work once and approves, and the reply arrives in
+LINE. A token LINE refuses is caught at Connect, before anything is stored.
+
+Manut AI's own account, for the owner's cards and morning brief, has nothing to connect in `pilot/week-1` yet: draft pull
+request #124 (item 188) ports that code from `backup/feat/owner-line-cards`, off by default, and its own steps come with it.
+
+### What turning on does not cover
+
+- An owner who signs in by email reaches their shop once an operator links their account with the owner's link code
+  (People; `docs/several-shops.md`), but no app shows an owner that code yet (`POST /v1/shops/owner-code` has no screen).
+  Until one does, owners answer from their approval links, and Buddy's answers on the desktop's Connected mode wait.
+- A screen for a shop's consent to cloud work, in the owner's words.
 
 ## Built, and off until the owner says
 
@@ -26,16 +138,16 @@ waits on the review any more: each waits only for what its row below needs from 
 
 | What | The switch | What it needs from the owner | Details |
 | --- | --- | --- | --- |
-| Sign-in by a code sent by email (the API, the desktop's Settings › Developer, the web's join page) | var `EMAIL_SIGN_IN` set to `"on"`, the `send_email` binding `EMAIL`, and vars `EMAIL_FROM_ADDRESS` and `EMAIL_FROM_NAME` | A yes; the Workers Paid plan; a sending domain onboarded to Cloudflare Email Service, with the sender's address and name; the Thai words for the email | `docs/sign-in-options.md`; `docs/pilot-api.md`, "Signing in by email" |
+| Sign-in by a code sent by email (the API, the desktop's Settings › Developer, the web's join page) | var `EMAIL_SIGN_IN` set to `"on"`, the `send_email` binding `EMAIL`, and vars `EMAIL_FROM_ADDRESS` and `EMAIL_FROM_NAME` | Chosen as the pilot's sign-in by the owner on 1 Dec 2026. A yes; the Workers Paid plan; a sending domain onboarded to Cloudflare Email Service, with the sender's address and name; the Thai words for the email. Steps for dev: "Turning on for Cohort A", above | `docs/sign-in-options.md`; `docs/pilot-api.md`, "Signing in by email" |
 | Sign in with Apple | var `APPLE_CLIENT_ID`; for revoking a deleted account's Apple token (item 124) also vars `APPLE_TEAM_ID` and `APPLE_KEY_ID` and the secret `APPLE_PRIVATE_KEY` (a Sign in with Apple key's `.p8`), and the app's sign-in must send Apple's `authorizationCode` with the identity token | The owner's Apple Developer account (the owner has one, the business's, an organization, 25 Nov 2026): the app's identifier and a Services ID for Sign in with Apple, and the Mac app signed by that team. Before it is turned on, Apple's sign-ins (`apple:`) must be refused on the lifted routes as email's are (`REFUSED_PERSON` in `apps/api/src/index.ts`), with the lifted routes' own tests moved off Apple tenants: anyone with an Apple ID could otherwise use them | `docs/sign-in-options.md`; `docs/pilot-api.md`, "What a person's own sign-in reaches" and "Deleting your own account" |
 | Self-serve onboarding (a person makes their own shop) | var `SELF_SERVE_SHOPS` set to `"on"` | Who may sign up; whether self-serve shops are their own cohort, and their price; the Thai words; whether 20 new shops a day, all accounts together, is right (`SELF_SERVE_MAKES_PER_DAY`); and someone to count each new shop in (the console's Count it) before its team does any work. Sign-in must be on first | `docs/several-shops.md`; `docs/pilot-api.md` |
 | Google Sheets for Ton's books | secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` | A Google Cloud project of the owner's: the Sheets API on; the consent screen named Manut AI and published out of Testing (in Testing, refresh tokens end after 7 days); a Web client whose one redirect is `https://<API host>/v1/google/callback` | `docs/connectors.md`, 4b |
 | Signed and notarized Mac builds in the release workflow (item 63) | Five Apple secrets in GitHub (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`); without them the workflow still builds, unsigned, and says so | The business's Apple Developer account (an organization): a Developer ID Application certificate, and an app-specific password | `docs/releasing.md`, "Needs the owner" |
-| Real models for the AI team | secret `ANTHROPIC_API_KEY`; vars `MODEL_SATANG_PER_USD` (default 3500, ฿35.00 a dollar) and `MODEL_DEFAULT_CAP_SATANG` (default 20000, ฿200 a shop a month) | Not wanted yet: on 25 Nov 2026 the owner said people bring their own model, by their coding agent's CLI login or their own API key in it. When wanted: a paid Anthropic account; the exchange rate; each shop's monthly cap | `docs/model-gateway.md` |
-| Buddy's chat on the API: the owner writes to Buddy from their own session, and each message is one model call billed to the shop's cap (item 102l-1) | `PUT /v1/admin/flags` with `buddyChat` (var `BUDDY_CHAT` is its default, and no environment sets it); until `ANTHROPIC_API_KEY` is set, every message that passes its checks answers `not_configured` | The owner's go, and the key, cap and rate of the row above for real answers. Each shop also needs its owner's consent to cloud work. Nothing in the desktop uses it yet (102l-2). The door's limit (`CHAT_LIMITER`, 60 calls a minute per source address, before the session is checked) is bound in every environment already, counts with the switch off too, and has nothing to set | `docs/pilot-api.md`, "Chat"; `docs/connected-chat.md` |
+| Real models for the AI team | secret `ANTHROPIC_API_KEY`; vars `MODEL_SATANG_PER_USD` (default 3500, ฿35.00 a dollar) and `MODEL_DEFAULT_CAP_SATANG` (default 20000, ฿200 a shop a month) | Not wanted yet: on 25 Nov 2026 the owner said people bring their own model, by their coding agent's CLI login or their own API key in it. When wanted: a paid Anthropic account; the exchange rate; each shop's monthly cap. Steps for dev (issue #78): "Turning on for Cohort A", above | `docs/model-gateway.md` |
+| Buddy's chat on the API: the owner writes to Buddy from their own session, and each message is one model call billed to the shop's cap (item 102l-1) | `PUT /v1/admin/flags` with `buddyChat` (var `BUDDY_CHAT` is its default, and no environment sets it); until `ANTHROPIC_API_KEY` is set, every message that passes its checks answers `not_configured` | The owner's go, with answers to the chat's four open questions (`docs/connected-chat.md`, still open on 1 Dec 2026), and the key, cap and rate of the row above for real answers. Each shop also needs its owner's consent to cloud work. The desktop's Buddy on Connected uses it since 102l-2 (27 Nov 2026), for an owner whose account is linked to the shop, and no app shows an owner their link code yet ("What turning on does not cover", above). The door's limit (`CHAT_LIMITER`, 60 calls a minute per source address, before the session is checked) is bound in every environment already, counts with the switch off too, and has nothing to set | `docs/pilot-api.md`, "Chat"; `docs/connected-chat.md` |
 | Routines running, and the team's cloud work | `PUT /v1/admin/flags` with `officeRoutines` and `officeCloud` (the console's operator key) | The owner's go. Each shop also gives its own consent to cloud work, from the owner's app or link | `docs/handoff.md`; `docs/pilot-api.md` |
 | Any write that leaves the app (a reply sent, a form submitted, a sheet appended) | `PUT /v1/admin/flags` with `officeExternalWrites`, as well as each write's own approval | The owner's go-ahead, and for the first browser write on a real site (a Shopee chat reply, say) a supervised trial | `docs/browser-control.md` |
-| LINE messages coming in | `PUT /v1/admin/flags` with `officeInbound` | LINE is parked by the owner; it needs a LINE Official Account for a test shop first | `docs/connectors.md`, 1 |
+| LINE messages coming in | `PUT /v1/admin/flags` with `officeInbound` | A LINE Official Account for a test shop, which the owner is making (1 Dec 2026), its channel connected on the console's Messages tab. Steps for dev: "Turning on for Cohort A", above | `docs/connectors.md`, 1 |
 | Reaching your Mac from your phone: the relay, and its push "Your Mac needs you" (items 78 and 78d) | var `RELAY_ENABLED` set to `"1"`; for the push, secrets `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_PUBLIC_KEY`, made as `docs/remote-access.md` says (one key pair an environment, never in a file) | On in dev since 27 Nov 2026, the owner's choice. Staging and production: a yes for each, the consent notice's words naming the business that runs the relay, and the relay's cost (inside the Workers Paid plan for ten Macs, about $1 above it for a thousand) | `docs/remote-access.md`, `docs/relay-protocol-v1.md` |
 | Threads started by a webhook (item 109): an address on an allowed workflow's card that starts it when a pull request opens on GitHub or a payment succeeds on Stripe | var `HOOKS_ENABLED` set to `"1"`, beside `RELAY_ENABLED`; and the check in `apps/api/scripts/one-origin-contract.mjs` that fails a config setting it, changed for that environment | Off everywhere, dev included. A yes for each environment; the relay on there; which payment service the shops use, if a payment should start a workflow (Stripe is built; payments stay parked, item 189) | `docs/remote-access.md`, "Threads started by a webhook"; `docs/relay-protocol-v1.md` |
 | The live feed: a connected desktop shows a change at a shop within seconds instead of at its next one-minute read | `PUT /v1/admin/flags` with `shopFeed` (the console's operator key); var `SHOP_FEED` is its default, and no environment sets it | The owner's go, and a desktop build from `feat/live-feed` or later, whose CSP lets the page reach Manut AI's own API hosts and which opens each socket with a one-use ticket, so no session reaches Cloudflare's request logs. Running apps take it up within an hour, or at their next start. What it costs is below | `docs/pilot-api.md`, "The shop's live feed"; `docs/runtime-adapter.md`, "The live feed" |
@@ -101,7 +213,7 @@ inside the included 5 GB-month. A page opened 10,000 times a month is 10,000 Wor
 
 | What | Why it waits | Details |
 | --- | --- | --- |
-| LINE: approval cards and the morning brief on LINE, the LINE client, LINE Login | Parked by the owner on 23 November (`feat/owner-line-cards` holds the cards and the brief, not merged) | `docs/connectors.md`, 1 |
+| LINE: approval cards and the morning brief on LINE, the LINE client, LINE Login | Parked by the owner on 23 November (`backup/feat/owner-line-cards` holds the cards and the brief; draft pull request #124, item 188, ports them onto `pilot/week-1`, off by default). The owner is making Manut AI's own free LINE Official Account for the cards (1 Dec 2026) | `docs/connectors.md`, 1 |
 | Payments: PromptPay billing, payment slips, refunds | Parked by the owner on 23 November | `docs/plan.md` |
 | FlowAccount for Ton's books | FlowAccount's Open API is by application, as an app partner, with a 30-day sandbox; each shop needs a Pro Business plan | `docs/connectors.md`, 4a |
 | Shopee, Lazada and Meta | Shopee's chat API is closed; Lazada and Meta need applications | `docs/connectors.md` |

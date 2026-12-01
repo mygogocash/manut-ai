@@ -1,7 +1,11 @@
 //! The macOS menu bar, as Tauri's default one, with two changes. File › Close Window and Window › Close Window (⌘W)
 //! are manut's own item instead of the system's. The system item closes the window at once; manut's asks the page
-//! first (`menu-close`), which closes the focused split pane when a split has the keyboard (TERMINALS or the bottom
-//! panel) and otherwise asks back to close the window (`window_close`). And Quit (⌘Q) is manut's own item: the
+//! first. The shell hands the request to the one window that has the keyboard and tells that window alone (`menu-close`,
+//! windows/focus.rs: not an event for every window, and none when no window of the app has the keyboard). In the main
+//! window the page closes the focused split pane when a split has the keyboard (TERMINALS or the bottom panel) and
+//! otherwise asks back to close the window (`window_close`); in the second window it gives its lane or terminal back to
+//! main and closes. The Window menu lists the app's windows by their titles, which macOS does of the submenu named by
+//! `WINDOW_SUBMENU_ID`, and the second window's title is its lane's (windows/focus.rs). And Quit (⌘Q) is manut's own item: the
 //! system's sends `terminate:`, which tao turns straight into the app's exit with no `ExitRequested`, so a quit the
 //! terminal helper's card should ask about (item 153f) went ahead without asking. Manut's quits through the app's
 //! own path, as the tray's Quit does (`AppHandle::exit`, which raises `ExitRequested`). Other systems keep Tauri's

@@ -156,6 +156,32 @@ describe("the owner's settings", () => {
     });
   });
 
+  it("reads a var written as a bare number, as Wrangler binds it, the same as one in quotes", () => {
+    // `"MODEL_SATANG_PER_USD": 3400` in wrangler.jsonc reaches the Worker as the number 3400, not the string.
+    expect(gatewaySettings({ MODEL_SATANG_PER_USD: 3_400, MODEL_DEFAULT_CAP_SATANG: 20_000 })).toEqual({
+      ok: true,
+      settings: { satangPerUsd: 3_400, defaultCapSatang: 20_000 },
+    });
+    expect(gatewaySettings({ MODEL_DEFAULT_CAP_SATANG: 0 })).toEqual({
+      ok: true,
+      settings: { satangPerUsd: 3_500, defaultCapSatang: 0 },
+    });
+  });
+
+  it("refuses a bare number or other value that is not a whole number in range", () => {
+    // What else a JSON var can hold, as Wrangler binds it: a fraction, a number out of range, a boolean, null or an object.
+    const odd = [33.9, 0, -1, Number.MAX_SAFE_INTEGER + 1, true, null, {}] as unknown as number[];
+    for (const value of odd) {
+      expect(gatewaySettings({ MODEL_SATANG_PER_USD: value })).toEqual({ ok: false, setting: "MODEL_SATANG_PER_USD" });
+    }
+    for (const value of [200.5, -1, MAX_CAP_SATANG + 1, false] as unknown as number[]) {
+      expect(gatewaySettings({ MODEL_DEFAULT_CAP_SATANG: value })).toEqual({
+        ok: false,
+        setting: "MODEL_DEFAULT_CAP_SATANG",
+      });
+    }
+  });
+
   it("names a setting it cannot read instead of guessing", () => {
     for (const value of ["", "33.90", "3,390", "0", "-1", "฿34", " 3390", "1e3"]) {
       expect(gatewaySettings({ MODEL_SATANG_PER_USD: value })).toEqual({ ok: false, setting: "MODEL_SATANG_PER_USD" });

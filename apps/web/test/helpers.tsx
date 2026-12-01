@@ -18,6 +18,8 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     getQuestions: missing("getQuestions"),
     answerQuestion: missing("answerQuestion"),
     createLineConnection: missing("createLineConnection"),
+    getFlags: missing("getFlags"),
+    setFlag: missing("setFlag"),
     listMessages: missing("listMessages"),
     proposeReply: missing("proposeReply"),
     listActions: missing("listActions"),

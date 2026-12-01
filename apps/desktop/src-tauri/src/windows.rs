@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Manager, Runtime, State, Webview, WindowEvent};
 
+// Which window has the keyboard, the menu's requests for it and the commands that bring a window forward (item 163l).
+pub mod focus;
+
 pub const SECONDARY: &str = "secondary";
 const VERSION: u64 = 1;
 const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -351,7 +354,7 @@ fn validate_action(v: &Value, target: &Target) -> Result<()> {
             integer(&o["bufferVersion"], 1, SAFE_INTEGER)?;
             chunk(o, "text", "fileChunkBytes")
         }
-        "file-save" | "file-reload" => {
+        "file-save" | "file-reload" | "file-close" | "file-discard" => {
             let fields = if kind == "file-save" {
                 &["kind", "bufferId", "bufferVersion", "conflict"][..]
             } else {
@@ -662,6 +665,9 @@ pub struct Display {
     lifecycle: Lifecycle,
     display_generation: u64,
     viewed: bool,
+    /// The window has the keyboard now, by its own focus events (item 163l): main's notifications stay quiet for a lane the person is
+    /// looking at in it. A revoked window never has it.
+    focused: bool,
 }
 struct Slot {
     registration: Registration,
@@ -679,6 +685,7 @@ pub struct Registry {
     main: Registration,
     secondary: Option<Slot>,
     display_generation: u64,
+    focus: focus::Focus,
 }
 impl Default for Registry {
     fn default() -> Self {
@@ -694,6 +701,7 @@ impl Default for Registry {
             },
             secondary: None,
             display_generation: 1,
+            focus: focus::Focus::default(),
         }
     }
 }
@@ -761,6 +769,8 @@ impl Registry {
             queued_bytes: 0,
             viewed: false,
         });
+        // a new window has neither the keyboard nor a request or a title of its predecessor's
+        self.focus.forget_secondary();
         Ok(registration)
     }
     /// The secondary as main may read it: nothing before one was registered, and a revoked one is still there, saying so, until the
@@ -772,6 +782,7 @@ impl Registry {
             lifecycle: s.registration.lifecycle,
             display_generation: s.registration.display_generation,
             viewed: s.viewed,
+            focused: self.secondary_focused(),
         }))
     }
     /// The display goes back to main for good, by main's own act: everything `revoke_secondary` does, and a started operation whose
@@ -794,6 +805,8 @@ impl Registry {
         Ok(())
     }
     pub(crate) fn revoke_secondary(&mut self) {
+        // a window that is going has neither the keyboard nor a request waiting for it (item 163l)
+        self.focus.forget_secondary();
         if let Some(s) = &mut self.secondary {
             s.registration.lifecycle = Lifecycle::Revoked;
             s.snapshot = None;
@@ -1064,10 +1077,14 @@ pub const BRIDGE_COMMANDS: &[&str] = &[
     "windows_enqueue",
     "windows_receipt",
     "windows_focus",
+    "windows_hint",
     "windows_publish",
     "windows_drain",
     "windows_complete",
     "windows_forget",
+    // the secondary's own menu request, and the close of its own window (item 163l); each answers for the caller alone
+    "windows_menu_take",
+    "windows_close_self",
 ];
 fn now() -> Result<u64> {
     std::time::SystemTime::now()
@@ -1087,10 +1104,16 @@ pub fn windows_bootstrap<R: Runtime>(
 #[tauri::command]
 pub fn windows_publish<R: Runtime>(
     webview: Webview<R>,
+    app: AppHandle<R>,
     state: State<'_, Windows>,
     input: Value,
 ) -> Result<()> {
-    state.lock()?.publish(webview.label(), input)
+    // A lane's title is the secondary's native title (item 163l), set once and with no lock held.
+    let title = state.lock()?.publish_titled(webview.label(), input)?;
+    if let (Some(title), Some(window)) = (title, app.get_webview_window(SECONDARY)) {
+        let _ = window.set_title(&title);
+    }
+    Ok(())
 }
 #[tauri::command]
 pub fn windows_snapshot<R: Runtime>(
@@ -1149,6 +1172,29 @@ pub fn windows_focus<R: Runtime>(webview: Webview<R>, state: State<'_, Windows>)
         .show()
         .and_then(|_| window.unminimize())
         .and_then(|_| window.set_focus())
+        .map_err(|_| Refusal::NotAvailable)
+}
+
+/// Tells the other window to read again (item 163o), by command and not by an event the page emits itself. The secondary's capability
+/// (`capabilities/secondary.json`) grants no `emit`, so a script bug in that window cannot put any event of the app on the wire, and
+/// above all not `threads-mcp-call`, which main's handler takes as a real call from a program. Here the shell names both the event and
+/// the recipient: a page chooses neither, and no data goes with it, so a hint is only a reason to read sooner than the timer would. The
+/// caller must be main or the registered secondary (as for every bridge command), and `to` must be the other one: a window cannot hint
+/// itself, and nothing can hint a label that is no window of the pair.
+#[tauri::command]
+pub fn windows_hint<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    state: State<'_, Windows>,
+    to: String,
+) -> Result<()> {
+    let role = state.lock()?.bootstrap(webview.label())?.role;
+    let other = if role == "main" { SECONDARY } else { crate::MAIN };
+    if to != other {
+        return Err(Refusal::WrongTarget);
+    }
+    use tauri::Emitter;
+    app.emit_to(other, "windows-changed", ())
         .map_err(|_| Refusal::NotAvailable)
 }
 
@@ -1240,6 +1286,8 @@ pub async fn windows_close_secondary<R: Runtime>(
 /// carries no data and no authority, so that it reads the display at once and not at its next timer. Its end is 163m's, and so is
 /// main's own.
 pub fn window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
+    // which window has the keyboard, for the menu's Close Window and for main's notifications (item 163l)
+    focus::window_focus(window, event);
     if window.label() == SECONDARY && matches!(event, WindowEvent::Destroyed) {
         if let Some(state) = window.try_state::<Windows>() {
             if let Ok(mut registry) = state.0.lock() {
@@ -1757,6 +1805,8 @@ mod tests {
             json!({"kind":"file-edit","bufferId":"b","bufferVersion":1,"offset":0,"totalBytes":3,"text":"猫"}),
             json!({"kind":"file-save","bufferId":"b","bufferVersion":1,"conflict":"check"}),
             json!({"kind":"file-reload","bufferId":"b","bufferVersion":1}),
+            json!({"kind":"file-close","bufferId":"b","bufferVersion":1}),
+            json!({"kind":"file-discard","bufferId":"b","bufferVersion":1}),
             json!({"kind":"preview-reload","resourceId":"r"}),
             json!({"kind":"approval-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceId":"yes"}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceId":"yes","text":""}),
@@ -2196,7 +2246,8 @@ mod tests {
                         windows_snapshot,
                         windows_open_secondary,
                         windows_close_secondary,
-                        windows_display
+                        windows_display,
+                        windows_hint
                     ],
                 )
             })
@@ -2527,7 +2578,7 @@ mod tests {
         let shown = call(&main, "windows_display", json!({})).unwrap();
         assert_eq!(
             shown,
-            json!({"target": {"kind": "lane", "laneId": "lane-a"}, "lifecycle": "ready", "displayGeneration": 2, "viewed": true})
+            json!({"target": {"kind": "lane", "laneId": "lane-a"}, "lifecycle": "ready", "displayGeneration": 2, "viewed": true, "focused": false})
         );
         // the secondary, an outpost, an unregistered and a forged label are refused before either command runs
         let strangers: Vec<_> = ["outpost", "unknown", "main-forged"]
@@ -2597,12 +2648,83 @@ mod tests {
             let webview: &tauri::Webview<Mock> = view.as_ref();
             webview.window()
         };
-        // another event of the secondary, and the end of another window, tell main nothing
-        window_event(&window_of(&secondary), &WindowEvent::Focused(true));
+        // the end of another window tells main nothing (a focus change of the secondary does, once: windows/focus.rs, item 163l)
         window_event(&window_of(&main), &WindowEvent::Destroyed);
         assert_eq!(heard.load(Ordering::SeqCst), 0);
         window_event(&window_of(&secondary), &WindowEvent::Destroyed);
         assert_eq!(heard.load(Ordering::SeqCst), 1);
         assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
+    }
+
+    // ---- item 163o: a window's hint to the other goes by command, so the secondary needs no event emit ----
+
+    #[test]
+    fn a_window_hints_the_other_by_command_and_the_shell_names_the_event_and_the_recipient() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tauri::Listener;
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        open_secondary(app.handle(), &windows, crate::MAIN, target()).unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        let heard_by = |view: &tauri::WebviewWindow<Mock>| {
+            let heard = std::sync::Arc::new(AtomicUsize::new(0));
+            let counted = heard.clone();
+            view.listen("windows-changed", move |event| {
+                // a hint carries no data: whatever a page might have wanted to send is nowhere in it
+                assert_eq!(event.payload(), "null");
+                counted.fetch_add(1, Ordering::SeqCst);
+            });
+            heard
+        };
+        let (main_heard, secondary_heard) = (heard_by(&main), heard_by(&secondary));
+        let heard = || {
+            (
+                main_heard.load(Ordering::SeqCst),
+                secondary_heard.load(Ordering::SeqCst),
+            )
+        };
+        // the secondary tells main, and only main; main tells the secondary, and only the secondary
+        call(&secondary, "windows_hint", json!({"to": "main"})).unwrap();
+        assert_eq!(heard(), (1, 0));
+        call(&main, "windows_hint", json!({"to": "secondary"})).unwrap();
+        assert_eq!(heard(), (1, 1));
+        // A window hints the other and no one else: not itself, not a label that is no window of the pair, not an event's name. Whatever
+        // the page says besides `to` decides nothing.
+        for (view, to) in [(&secondary, "secondary"), (&secondary, "outpost"), (&secondary, "windows-changed"), (&main, "main"), (&main, "outpost"), (&main, "")] {
+            assert_eq!(
+                call(view, "windows_hint", json!({"to": to})),
+                Err(json!("wrong_target")),
+                "{} to {to:?}",
+                view.label()
+            );
+        }
+        let forged = json!({"to": "main", "event": "threads-mcp-call", "label": "main", "payload": {"id": "x"}});
+        call(&secondary, "windows_hint", forged).unwrap();
+        assert_eq!(heard(), (2, 1));
+        // the page's own labels are not a way in: an outpost, an unregistered and a forged label are refused before the command runs
+        for label in ["outpost", "unknown", "main-forged"] {
+            let stranger = tauri::WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .unwrap();
+            for to in ["main", "secondary"] {
+                assert_eq!(
+                    call(&stranger, "windows_hint", json!({"to": to})),
+                    Err(json!("not allowed")),
+                    "{label} to {to}"
+                );
+            }
+        }
+        // a secondary the registry has revoked is no longer let in
+        windows.lock().unwrap().revoke_secondary();
+        assert_eq!(
+            call(&secondary, "windows_hint", json!({"to": "main"})),
+            Err(json!("not allowed"))
+        );
+        assert_eq!(heard(), (2, 1));
+        // and the secondary may call it at all only because it is on the bridge (lib.rs holds the list and the handler equal)
+        assert!(BRIDGE_COMMANDS.contains(&"windows_hint"));
     }
 }

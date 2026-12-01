@@ -2581,7 +2581,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const list = was.filter((s) => s.id !== id);
     set({ list });
     const ui = store().getState().ui;
-    if (ui.view === "session" && ui.session === id) store().actions.openSession(successor(id, was, list));
+    // main's own move to the next row after the one in view closed: no person asked for that session, so it moves no window (item 163l)
+    if (ui.view === "session" && ui.session === id) store().actions.openSession(successor(id, was, list), { automatic: true });
     return true;
   };
 
@@ -2660,7 +2661,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     delete unseen[id];
     set({ list, models, notes, live, unseen });
     const ui = store().getState().ui;
-    if (ui.view === "session" && ui.session === id) store().actions.openSession(successor(id, was, list));
+    // main's own move to the next row after the one in view closed: no person asked for that session, so it moves no window (item 163l)
+    if (ui.view === "session" && ui.session === id) store().actions.openSession(successor(id, was, list), { automatic: true });
   };
 
   /** A person's own agent was removed on Settings › Agents: each open session of it ends cleanly (its program is

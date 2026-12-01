@@ -19,6 +19,9 @@ interface DisplayState {
   /** The main window's pane for the lane has given way to a placeholder: from the moment the window holds the lane until it is back. */
   readonly away: boolean;
   readonly note: Note | null;
+  /** The window that holds the lane has the keyboard now (item 163l, the shell's own focus events): the lane is being looked at, so
+   *  main's notifications and sounds for it stay quiet, as they do for a chat in view in main. False whenever the lane is in main. */
+  readonly focused: boolean;
 }
 
 export interface DisplayStore {
@@ -27,7 +30,7 @@ export interface DisplayStore {
   subscribe(listener: () => void): () => void;
 }
 
-const FRESH: DisplayState = Object.freeze({ phase: "main", laneId: null, away: false, note: null });
+const FRESH: DisplayState = Object.freeze({ phase: "main", laneId: null, away: false, note: null, focused: false });
 
 /** A store of its own, for a test; the app's is `displayState`. */
 export function createDisplayState(): DisplayStore {
@@ -38,7 +41,7 @@ export function createDisplayState(): DisplayStore {
     set(patch) {
       const next = { ...state, ...patch };
       // keeps the same object while nothing changed, which `useSyncExternalStore` needs
-      if (next.phase === state.phase && next.laneId === state.laneId && next.away === state.away && next.note === state.note) return;
+      if (next.phase === state.phase && next.laneId === state.laneId && next.away === state.away && next.note === state.note && next.focused === state.focused) return;
       state = Object.freeze(next);
       for (const fn of [...listeners]) fn();
     },
