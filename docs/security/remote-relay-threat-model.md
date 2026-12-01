@@ -33,7 +33,8 @@
 >   proof, and the channel behind every door needs K, so the holder reads and sends nothing. What it costs is the
 >   device's local road for a while (a device's newer socket replaces its older one) and a moment in which the machine
 >   shows the device connected, as first delivery does (the same section). So the hash is kept as the token is: nothing
->   logs it (`DeviceEntry`'s `Debug` in `remote_door.rs` leaves it out), and Unpair revokes it with the token.
+>   logs it (the `Debug` of `DeviceEntry` in `remote_door.rs` and of the vault's `Device` in `remote_keys.rs`, which
+>   leaves out K too, shows neither), and Unpair revokes it with the token.
 
 **Date:** 9 Nov 2026 · **Revision:** v1.1 · **Task:** A0.1 (M0) in [`phase1-track-a-remote-2026-11-09.md`](../plans/phase1-track-a-remote-2026-11-09.md)
 **Status:** Draft for the owner's security sign-off (gate G6). Nothing it describes is built yet unless a line says **Existing**, and none of it has been audited.

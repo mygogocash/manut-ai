@@ -465,19 +465,20 @@ taken and the socket still open; the door gives a reading device a burst of thos
 waited answers false; a hello one door took is refused by the next door that shares its record, every door the switch makes
 is handed its one record, and one device's full share holds back no other device's hello; a neighbour's four silent sockets
 in the desktop's own /64 never keep the desktop out, and a device with six addresses (an IPv4 one and five in that /64)
-that fills the pool and opens 40 more never evicts it; a device entry's `Debug` shows no hash; and the tailnet's door gives
+that fills the pool and opens 40 more never evicts it; the `Debug` of a device entry and of the vault's record shows no hash,
+nor K; and the tailnet's door gives
 the hello its wait after a slow upgrade. In TypeScript: with a real channel proved with K, a move's write carrying a 2 MiB
 chunk (43 frames) and the channel's largest message (65) reach the machine's channel whole while the shell takes one frame
 at a time, and the machine's answer with a chunk comes back whole; the page's queue takes 260 frames and ends on the 261st;
 and a socket that sends 65 frames before `ready`, or 65 after it before a reader, ends.
 
-Fourteen mutants after it, and two of the first round's run again, each killed by the test named for its rule. In Rust: the
+Fifteen mutants after it, and two of the first round's run again, each killed by the test named for its rule. In Rust: the
 shell refusing a message when its queue is full, as before (the both-ways test); the shell writing without waiting for the
 network (the both-ways test); the door's queue bounded at 128 frames' worth (the both-ways test and the burst test); no end
 on a stall (the stop-reading test); the switch handing each door a new record, and each door keeping its own (the switch's
 test and the relaunch test); one share for all devices (the nonce test); counting by /64 again (the source group's test,
 the neighbour test and the many-addresses test); evicting the oldest of all (the many-addresses test); `Debug` showing the
-hash; and the tailnet's door sharing the local door's clock. Run again beside them: the door keeping no nonces (the replay
+hash, and the vault's showing K; and the tailnet's door sharing the local door's clock. Run again beside them: the door keeping no nonces (the replay
 and relaunch tests) and the shell letting the page's text through (the capture test). In TypeScript: the page's queue
 counted as 32 frames again (its two new tests), and either of the two frame queues of `relay.ts` without its bound.
 
