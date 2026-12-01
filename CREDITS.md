@@ -235,7 +235,19 @@ with `packages/host-service/src/daemon/DaemonSupervisor.ts` and `packages/host-s
 started, adopted and replayed, at
 [`3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c`](https://github.com/paradevai/paradev/tree/3b7eb11e8b5ad77e98e6e3167d67985a9a97b43c/packages/pty-daemon),
 through GitHub's read-only contents API. MIT, Copyright (c) 2025-2026 Superset Inc. Nothing was cloned, built or run, and no
-file of Paradev's was lifted for the design; item 153c may lift `TerminalModes` and will say so here.
+file of Paradev's was lifted for the design.
+
+Item 153c ports `packages/pty-daemon/src/TerminalModes/TerminalModes.ts`, `types.ts` and
+`utils/ControlSequenceScanner/ControlSequenceScanner.ts` from that same commit into
+`apps/desktop/src-tauri/src/term_daemon/modes.rs` and `scanner.rs`. All seven cases of `TerminalModes.test.ts` are ported
+under their original names (in Rust snake_case) in `modes/tests.rs`. Its xterm comparison uses a shared fixture checked
+against this app's pinned, unopened xterm in `sessions/term/daemon-attach.test.ts`; the supplied upstream folder has no
+separate scanner test file. The supplied files in `/tmp/lead-cc/paradev-3b7eb11e/` were read only, never installed, built or
+run. MIT, Copyright (c) 2025-2026 Superset Inc. The full notice from its `LICENSE.md` is reproduced in
+`apps/desktop/THIRD_PARTY_NOTICES.md`, under "Paradev (paradevai/paradev)", and the ports retain that copyright in their
+headers. The reclaimer is ported against item 148's existing `leaked-input-modes.ts`; the line-aware ring and page attach
+are this app's own. Manut AI adds bounded snapshot validation, alternate-screen entry and cursor-shape replay, without
+adding a dependency or a terminal emulator to the daemon.
 
 Libraries added for one feature are named here too: `qrcode` 1.5.4 (MIT, soldair/node-qrcode), already the web app's,
 pinned in the desktop for the pairing code's QR image (`apps/desktop/src/remote/QrCode.tsx`, lifted from
