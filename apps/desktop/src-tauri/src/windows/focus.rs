@@ -42,6 +42,8 @@ pub(super) struct Focus {
     menu: [Option<u64>; 2],
     /// The title set on the secondary's native window, so a view that says nothing new sets nothing.
     title: Option<String>,
+    /// Whether any window's focus event has come since the app started. Until one has, only main can be in front.
+    seen: bool,
 }
 
 /// The exact label of an app window as a static name, and nothing for any other window (the outpost's, a preview's, a forged one).
@@ -90,6 +92,7 @@ impl Registry {
     /// keyboard has it; one that loses it has it no more, unless another window has already taken it (the events of a move from one
     /// window to the next may arrive in either order); any other window gaining it means no window of the app has it.
     pub(super) fn focus_changed(&mut self, label: &str, focused: bool) -> bool {
+        self.focus.seen = true;
         let before = self.secondary_focused();
         match (app_label(label), focused) {
             (Some(window), true) => self.focus.focused = Some(window),
@@ -105,7 +108,14 @@ impl Registry {
     /// The menu's Close Window was chosen: the window that has the keyboard now is given one request, and is the only window that is.
     /// None when no app window has it. Choosing it again before the page took the first is the same request, made again.
     pub(super) fn menu_close(&mut self, now: u64) -> Option<&'static str> {
-        let window = self.focused_window()?;
+        // Before any focus event has come (a launch whose first one is late, or never sent), Close Window is main's, as it was before
+        // 163l: only main can be in front then, and no test can make the window system send that first event. Once one has come, the
+        // record is trusted, so a preview's or the outpost's window in front is never taken for main (the lead's review, 1 Dec 2026).
+        let window = match self.focused_window() {
+            Some(window) => window,
+            None if !self.focus.seen && self.owner(crate::MAIN).is_ok() => crate::MAIN,
+            None => return None,
+        };
         self.focus.menu[slot(window)] = Some(now);
         Some(window)
     }
@@ -356,11 +366,24 @@ mod tests {
         assert_eq!(r.menu_take("secondary", 3_041).unwrap(), None);
     }
 
+    /// The lead's review of 163l: main's Command+W acted on main before 163l whatever the focus events said, and nothing can test that
+    /// the window system sends main its first one. Until any window's focus event has come, Close Window is main's.
+    #[test]
+    fn before_any_focus_event_close_window_is_mains_as_it_was_before_163l() {
+        let mut r = two();
+        assert_eq!(r.menu_close(1), Some("main"));
+        assert_eq!(r.menu_take("main", 2).unwrap(), Some(CLOSE));
+        // once any focus event has come, the record is trusted: a window that is not the app's in front closes nothing in main
+        r.focus_changed("outpost", true);
+        assert_eq!(r.menu_close(3), None);
+    }
+
     #[test]
     fn with_no_app_window_holding_the_keyboard_there_is_no_close_and_it_never_falls_back_to_one_that_had_it(
     ) {
         let mut r = two();
-        // at start, and with the app not in front
+        // with the app not in front: another window of the app's has the keyboard (a preview's, the outpost's)
+        r.focus_changed("outpost", true);
         assert_eq!(r.menu_close(1), None);
         // main had it and was hidden (a hidden window loses the keyboard): the menu reaches nothing, not main
         r.focus_changed("main", true);
@@ -650,7 +673,8 @@ mod tests {
         let (app, main, secondary) = app_with_windows();
         let (to_main, to_secondary) = (hears(&main, MENU_HINT), hears(&secondary, MENU_HINT));
         let windows = app.state::<Windows>();
-        // nothing has the keyboard: the menu reaches no window
+        // no window of the app's has the keyboard (another window has it): the menu reaches no window
+        windows.lock().unwrap().focus_changed("outpost", true);
         menu_close(app.handle());
         assert_eq!(
             (
