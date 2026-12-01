@@ -16,6 +16,7 @@ import { getStore } from "../state/store";
 import { POLL_MS, getRunningFeed, type RunningFeed, type RunningState } from "./feed";
 import { commandLabel, inProject, listed, portsText, ranFor, rowKey, runFor, type RunningRow } from "./model";
 import { getResourceFeed, usageText, type ResourceSnapshot, type ResourceRow } from "./resources";
+import { KeptTerminals } from "./KeptTerminals";
 
 /** One row, with its words made: what the view draws. */
 export interface RunningItem {
@@ -223,6 +224,12 @@ export function RunningPanel({ project }: { project?: string }) {
   // a command is its session's project's, wherever it runs: a lane's run in the lane's own folder
   const projectOf = (r: Pick<RunningRow, "kind" | "session" | "folder">) => sessionOf(ss, r)?.cwd || r.folder;
   const items = runningItems(s, { now, project, lane: (r) => laneOf(ss, r), projectOf });
-  return <RunningPanelView items={items} others={othersOf(s, { now, project, projectOf })} resources={resources}
-    resourceRows={resourceItems(resources, { project, projectOf, lane: (r) => laneOf(ss, r) })} onStop={(r) => void feed.stop(r)} />;
+  return (
+    <>
+      <RunningPanelView items={items} others={othersOf(s, { now, project, projectOf })} resources={resources}
+        resourceRows={resourceItems(resources, { project, projectOf, lane: (r) => laneOf(ss, r) })} onStop={(r) => void feed.stop(r)} />
+      {/* programs the terminal helper still runs that the page has no row for, with Open and Stop (item 153f); nothing where it keeps none */}
+      <KeptTerminals project={project} />
+    </>
+  );
 }

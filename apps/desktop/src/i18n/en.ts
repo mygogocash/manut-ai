@@ -31,6 +31,7 @@ import { cont } from "./en/cont";
 import { copy } from "./en/copy";
 import { ctl } from "./en/ctl";
 import { customize } from "./en/customize";
+import { daemon } from "./en/daemon";
 import { dev } from "./en/dev";
 import { diff } from "./en/diff";
 import { disk } from "./en/disk";
@@ -205,6 +206,7 @@ export const en = {
   ...copy,
   ...ctl,
   ...customize,
+  ...daemon,
   ...dev,
   ...diff,
   ...disk,

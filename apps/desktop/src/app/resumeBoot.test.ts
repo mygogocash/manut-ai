@@ -40,7 +40,7 @@ it("consumes a durable update marker by restoring every saved session in manual 
   const boot = await import("./resumeBoot");
   values.set(boot.MACHINE_UPDATE_HOLD, "1");
   boot.bootResume();
-  expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, true);
+  expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, true, snap.at);
   expect(f.loadDrafts).toHaveBeenCalledExactlyOnceWith({ kami: "Unsent words" });
   expect(values.has(boot.MACHINE_UPDATE_HOLD)).toBe(false);
   expect(f.storeSubscribe).not.toHaveBeenCalled();
@@ -51,7 +51,7 @@ it("consumes a durable update marker by restoring every saved session in manual 
 it("ordinary restarts retain their existing restore mode", async () => {
   const snap = saved(), boot = await import("./resumeBoot");
   boot.bootResume();
-  expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, false);
+  expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, false, snap.at);
   await Promise.resolve();
 });
 
@@ -59,7 +59,7 @@ it("uses manual restoration if the update marker cannot be read", async () => {
   const snap = saved(), boot = await import("./resumeBoot");
   storage.getItem.mockImplementation((key: string) => { if (key === boot.MACHINE_UPDATE_HOLD) throw new Error("storage unavailable"); return values.get(key) ?? null; });
   boot.bootResume();
-  expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, true);
+  expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, true, snap.at);
   await Promise.resolve();
 });
 

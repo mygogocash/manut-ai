@@ -7,6 +7,7 @@ import type { RegistryList } from "../settings/agents/acpRegistry";
 import { t } from "../i18n";
 import type { DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
+import { readAdopted, readQuitAsk, readStatus, readStop, readSwitch, type DaemonQuit, type DaemonQuitAsk } from "./term/daemon";
 import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
 import { savedKeys } from "../code/secrets";
@@ -142,6 +143,57 @@ export class TauriHost implements SessionHost, BuddyHost {
   async termImportRead(app: ImportApp) {
     const { invoke } = await this.core();
     return invoke<ImportProfile[]>("term_import_read", { app });
+  }
+
+  // ---- the terminal helper (src-tauri/src/term_daemon/page.rs): names and numbers only, each answer read before it is trusted ----
+  async daemonStatus() {
+    const { invoke } = await this.core();
+    try {
+      return readStatus(await invoke<unknown>("daemon_status"));
+    } catch {
+      return null;
+    }
+  }
+  async daemonAdopt(id: string, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void) {
+    const { invoke, Channel } = await this.core();
+    const data = new Channel<ArrayBuffer>();
+    data.onmessage = (b) => onData(new Uint8Array(b));
+    const exit = new Channel<number | null>();
+    exit.onmessage = (c) => onExit(c);
+    return readAdopted(await invoke<ArrayBuffer>("daemon_adopt", { id, onData: data, onExit: exit }));
+  }
+  async daemonStopAll(expected: number) {
+    const { invoke } = await this.core();
+    const answer = readStop(await invoke<unknown>("daemon_stop_all", { expected }));
+    if (!answer) throw new Error("daemon_stop_all: not an answer");
+    return answer;
+  }
+  async daemonSet(patch: { on?: boolean; quit?: DaemonQuit }) {
+    const { invoke } = await this.core();
+    const answer = readSwitch(await invoke<unknown>("daemon_set", { on: patch.on ?? null, quit: patch.quit ?? null }));
+    if (!answer) throw new Error("daemon_set: not an answer");
+    return answer;
+  }
+  async daemonQuit(answer: "keep" | "stop" | "cancel", always?: boolean) {
+    const { invoke } = await this.core();
+    await invoke("daemon_quit", { answer, always: always === true });
+  }
+  onDaemonQuitAsk(fn: (ask: DaemonQuitAsk) => void) {
+    let stop: (() => void) | null = null;
+    let gone = false;
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<unknown>("daemon-quit-ask", (e) => {
+          const ask = readQuitAsk(e.payload);
+          if (ask) fn(ask);
+        }),
+      )
+      .then((un) => (gone ? un() : (stop = un)))
+      .catch(() => {});
+    return () => {
+      gone = true;
+      stop?.();
+    };
   }
   async pruneFiles(keep: string[]) {
     const { invoke } = await this.core();

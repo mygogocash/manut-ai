@@ -13,6 +13,7 @@ import { withoutReachNote } from "../jobs/reachList";
 import { readHelperBrief } from "../jobs/helperBrief";
 import type { DiskLevel, DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
+import { plainModes, type DaemonAdopted, type DaemonHeld, type DaemonQuit, type DaemonQuitAsk, type DaemonStatus, type DaemonStopAnswer } from "./term/daemon";
 import { type GitView } from "../code/moved";
 import { MOCK_MOVED, MOCK_MOVED_ROOT } from "../code/mockMoved";
 import { isLaneBranch, type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type LaneSource, type ProjectBranch } from "../code/laneBranch";
@@ -85,9 +86,20 @@ export interface MockCall {
     | "buddy.closeAll"
     | "buddy.file"
     | "providers"
-    | "providerSave";
+    | "providerSave"
+    | "daemon.status"
+    | "daemon.adopt"
+    | "daemon.stopAll"
+    | "daemon.set"
+    | "daemon.quit";
   /** editor: the id of the editor the folder `cwd` was opened in */
   editor?: string;
+  /** daemon.stopAll: the number the card named; daemon.quit: the answer and whether it was saved; daemon.set: what it set */
+  expected?: number;
+  answer?: string;
+  always?: boolean;
+  on?: boolean;
+  quit?: DaemonQuit;
   /** providerSave: the fields the patch named (never a variable's value) */
   fields?: string[];
   id?: number | string;
@@ -219,7 +231,20 @@ export interface StagedFolder {
   search?: Record<string, unknown>;
 }
 
+/** What the mock terminal helper keeps (`window.__manutMockDaemon`, e2e): `screen` is what an adopted terminal shows first. */
+export interface MockDaemon {
+  /** the saved switch (unset: off) and quit answer (unset: ask) */
+  on?: boolean;
+  quit?: DaemonQuit;
+  version?: string;
+  held: (DaemonHeld & { screen?: string })[];
+}
+
 export type MockGlobals = MockTurnGlobals & {
+  /** e2e: the mock terminal helper (item 153f); none = the shell says nothing of one, as an older shell does */
+  __manutMockDaemon?: MockDaemon;
+  /** e2e: the shell asks at a quit (`daemon-quit-ask`): calls what listens, with how many terminals and agents run */
+  __manutMockQuitAsk?: (ask: DaemonQuitAsk) => void;
   /** Free bytes the mock's disk watch reads (src/lib/disk.ts); unset = 100 GB. */
   __manutDiskFree?: number;
   __manutPickFolder?: string | null;
@@ -433,6 +458,12 @@ export class MockHost implements SessionHost, BuddyHost {
   async reset() {
     this.log({ op: "reset" });
     this.live.clear();
+    // like the shell's reset: what the helper keeps is let go of and runs on, and the new page adopts it
+    for (const h of this.g.__manutMockDaemon?.held ?? []) {
+      h.attached = false;
+      h.local = null;
+    }
+    this.adopted.clear();
     for (const c of this.chats.values()) c.stop();
     this.chats.clear();
   }
@@ -663,6 +694,85 @@ export class MockHost implements SessionHost, BuddyHost {
     this.disk.heard.add(fn);
     return () => void this.disk.heard.delete(fn);
   }
+
+  // ---- the terminal helper (src-tauri/src/term_daemon/page.rs), over `__manutMockDaemon` --------------------------------------------
+  /** A terminal this page started is the helper's when the helper is on: it is listed, and held by this page under its id. */
+  private keep(id: number, agent: string, cwd: string, cols: number, rows: number) {
+    const d = this.daemon();
+    if (!d?.on) return;
+    const digits = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    const held = `s${id}-${digits}`;
+    d.held.push({ id: held, label: agent, folder: cwd, startedAtMs: Date.now(), cols, rows, running: true, exitCode: null, attached: true, local: id, screen: "" });
+    this.adopted.set(held, id);
+  }
+  /** the helper's id of each kept terminal this page has adopted, to the mock pty's id */
+  private adopted = new Map<string, number>();
+  private daemon(): MockDaemon | undefined {
+    return this.g.__manutMockDaemon;
+  }
+  async daemonStatus(): Promise<DaemonStatus | null> {
+    this.log({ op: "daemon.status" });
+    const d = this.daemon();
+    if (!d) return null;
+    const on = !!d.on;
+    // like the shell: what the helper keeps is read only while the switch is on
+    const held: DaemonHeld[] = on ? d.held.map(({ screen: _, ...h }) => ({ ...h, local: this.adopted.get(h.id) ?? h.local ?? null })) : [];
+    return { enabled: on, state: on ? "running" : "off", version: on ? (d.version ?? "0.1.1") : null, sessions: held.filter((h) => h.running).length, quit: d.quit ?? "ask", held };
+  }
+  async daemonAdopt(id: string, onData: (d: Uint8Array | string) => void, onExit: (c: number | null) => void): Promise<DaemonAdopted> {
+    this.log({ op: "daemon.adopt", id });
+    const d = this.daemon();
+    const kept = d?.on ? d.held.find((h) => h.id === id) : undefined;
+    if (!d || !kept) throw new Error("gone");
+    const n = nextMockPty();
+    const out = (text: string) => onData(text);
+    // as the shell: the terminal is the page's now, and what the program prints later comes on the channel
+    kept.attached = true;
+    if (kept.running) {
+      this.live.set(n, { agent: kept.label, line: "", out, exit: onExit });
+      this.adopted.set(kept.id, n);
+    } else setTimeout(() => onExit(kept.exitCode), 0);
+    return { id: n, label: kept.label, folder: kept.folder, cols: kept.cols, rows: kept.rows, startedAtMs: kept.startedAtMs, dropped: 0, running: kept.running, modes: plainModes(), replay: utf8.encode(kept.screen ?? "") };
+  }
+  async daemonStopAll(expected: number): Promise<DaemonStopAnswer> {
+    this.log({ op: "daemon.stopAll", expected });
+    const d = this.daemon();
+    if (!d?.on) return { result: "unavailable" };
+    const running = d.held.filter((h) => h.running).length;
+    // the shell's rule (S9): only the number the card named
+    if (running !== expected) return { result: "changed", running };
+    // each terminal this page has adopted hears one exit with no code, as the shell's `stop` sends
+    for (const h of d.held) {
+      const n = this.adopted.get(h.id);
+      const s = n === undefined ? undefined : this.live.get(n);
+      if (s && n !== undefined) {
+        this.live.delete(n);
+        setTimeout(() => s.exit(null), 0);
+      }
+    }
+    this.adopted.clear();
+    d.held = [];
+    return { result: "stopped", count: running };
+  }
+  async daemonSet(patch: { on?: boolean; quit?: DaemonQuit }) {
+    this.log({ op: "daemon.set", ...(patch.on !== undefined ? { on: patch.on } : {}), ...(patch.quit ? { quit: patch.quit } : {}) });
+    const d = (this.g.__manutMockDaemon ??= { held: [] });
+    if (patch.on !== undefined) d.on = patch.on;
+    if (patch.quit) d.quit = patch.quit;
+    return { enabled: !!d.on, quit: d.quit ?? "ask" };
+  }
+  async daemonQuit(answer: "keep" | "stop" | "cancel", always?: boolean) {
+    this.log({ op: "daemon.quit", answer, always: always === true });
+    if (always && answer !== "cancel" && this.g.__manutMockDaemon) this.g.__manutMockDaemon.quit = answer;
+  }
+  private quitHeard = new Set<(ask: DaemonQuitAsk) => void>();
+  onDaemonQuitAsk(fn: (ask: DaemonQuitAsk) => void) {
+    this.quitHeard.add(fn);
+    this.g.__manutMockQuitAsk = (ask) => {
+      for (const f of this.quitHeard) f(ask);
+    };
+    return () => void this.quitHeard.delete(fn);
+  }
   async home() {
     return "/home/you";
   }
@@ -700,6 +810,7 @@ export class MockHost implements SessionHost, BuddyHost {
       onData(d);
     };
     this.live.set(id, { agent, line: "", out, exit: onExit, ...(conv ? { conv } : {}) });
+    this.keep(id, agent, cwd, cols, rows);
     mockPtyOut(id, out);
     setTimeout(() => {
       // a continued Claude Code shows the conversation so far (its first message) above the prompt
@@ -789,6 +900,13 @@ export class MockHost implements SessionHost, BuddyHost {
   async close(id: number) {
     this.log({ op: "close", id });
     this.live.delete(id);
+    // a program the helper kept for it goes with it, as a close ends the program
+    const d = this.daemon();
+    for (const [heldId, n] of [...this.adopted]) {
+      if (n !== id) continue;
+      this.adopted.delete(heldId);
+      if (d) d.held = d.held.filter((h) => h.id !== heldId);
+    }
   }
 
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------

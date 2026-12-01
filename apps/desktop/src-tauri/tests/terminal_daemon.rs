@@ -851,8 +851,12 @@ fn switch_and_status_are_read_only_and_only_saved_true_enables() {
                 .keys()
                 .cloned()
                 .collect::<Vec<_>>(),
-            ["enabled", "sessions", "state", "version"]
+            ["enabled", "held", "quit", "sessions", "state", "version"]
         );
+        // item 153f: the metadata read lists nothing and says Ask; only the page-facing status, with a helper running, fills `held`
+        assert_eq!(shown["held"], serde_json::json!([]));
+        assert_eq!(shown["quit"], "ask");
+        assert_eq!(shown["sessions"], 0);
         assert!(!temp.0.join(".manut/term-daemon").exists());
     }
 }
@@ -883,6 +887,13 @@ fn overlong_socket_path_uses_the_checked_temp_fallback() {
     shutdown(&mut daemon);
 }
 
+/// The descriptors this process has open above the three standard ones.
+fn open_descriptors() -> Vec<i32> {
+    (3..4096)
+        .filter(|fd| unsafe { libc::fcntl(*fd, libc::F_GETFD) } != -1)
+        .collect()
+}
+
 #[test]
 fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() {
     const DRIVER: &str = "MANUT_153E_PIPE_DRIVER";
@@ -903,6 +914,12 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
         );
         return;
     }
+    // Whatever the parent test process had open at the moment it started this driver arrives open here, and in every child. Its other
+    // tests run on other threads, and Darwin marks a descriptor close-on-exec only after making it, so a few of theirs can come
+    // through (CI's Mac showed [131, 140, 143, 146] in every probe, the same four each time). They are listed here, so a probe that
+    // fails names which of its descriptors were made after this point (the prepared pool, the daemon's own and its own), and then
+    // marked close-on-exec below, so a probe holds none of them.
+    let inherited = open_descriptors();
     let temp = Temp::new();
     // This driver inherits whatever its parent left open without close-on-exec; a CI runner leaves some (131, 140,
     // 143 and 146 in run 46566761008), which every launcher below then lists. They are not the app's, and an
@@ -940,6 +957,7 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
     std::thread::scope(|scope| {
         for n in 0..4 {
             let report = reports.0.join(format!("fds-{n}"));
+            let inherited = &inherited;
             scope.spawn(move || {
                 let status = Command::new("/usr/bin/python3")
                     .args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"])
@@ -949,7 +967,20 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
                     .status()
                     .unwrap();
                 assert!(status.success());
-                assert_eq!(fs::read_to_string(&report).unwrap().trim(), "[]");
+                let text = fs::read_to_string(&report).unwrap();
+                let seen: Vec<i32> = text
+                    .trim()
+                    .trim_matches(|c| c == '[' || c == ']')
+                    .split(',')
+                    .filter_map(|n| n.trim().parse().ok())
+                    .collect();
+                let made_here: Vec<_> = seen.iter().filter(|fd| !inherited.contains(fd)).collect();
+                assert!(
+                    made_here.is_empty(),
+                    "a program started with the pool live holds {made_here:?} (all it holds: {seen:?}; inherited at the start: {inherited:?})"
+                );
+                // and nothing at all: what the parent left open was marked close-on-exec above
+                assert_eq!(text.trim(), "[]");
             });
         }
     });

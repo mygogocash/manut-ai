@@ -282,7 +282,8 @@ impl Incoming {
         }
     }
     /// Bytes of the frame read so far. A reader compares it across `read` to tell a call that made progress (and
-    /// should be followed at once) from one that found nothing (and may wait): `read` takes one chunk at a time.
+    /// should be followed at once: the peer is still sending) from one that found nothing (and may wait): `read` takes
+    /// one chunk at a time. Items 153h and 153f each added this under another name; one is kept.
     pub(crate) fn held(&self) -> usize {
         self.bytes.len()
     }

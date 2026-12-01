@@ -11,6 +11,7 @@ import type { RegistryList } from "../settings/agents/acpRegistry";
 import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
 import type { DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
+import type { DaemonAdopted, DaemonQuit, DaemonQuitAsk, DaemonStatus, DaemonStopAnswer } from "./term/daemon";
 import { type LaneFolder, type LaneReview } from "../code/laneFolder";
 import { type LaneRemote } from "../code/laneRemote";
 import type { SavedKeys } from "../code/secrets";
@@ -387,11 +388,34 @@ export interface SessionHost extends HistoryHost {
   termImportList(): Promise<ImportApp[]>;
   /** The profiles of `app` (default first, at most 64): names, `#rrggbb` colours and a font, read once, read-only. */
   termImportRead(app: ImportApp): Promise<ImportProfile[]>;
+
+  // ---- the terminal helper (item 153; src-tauri/src/term_daemon/page.rs). Behind a switch that is off: with it off, or on a shell
+  // ---- older than the item, none of these is there or says anything, and the terminals live and end with the app as they always did.
+  // ---- Each answers in names and numbers: never a path, a key, a frame or a descriptor of the helper (rule S12).
+
+  /** Where the helper stands, read only: the saved switch and quit answer and, when it is on and a helper runs, what it keeps. Never
+   *  starts one. Null where the shell says nothing of it. */
+  daemonStatus?(): Promise<DaemonStatus | null>;
+  /** Take up a terminal the helper kept (an id `daemonStatus` listed) for this page. Resolves with its replay and modes when the
+   *  terminal is the shell's now; `onData` then hears only what the program prints after that replay, and `onExit` its end (an
+   *  ended one's right after). The terminal is then used through the ordinary `write`, `ack`, `resize` and `close`. Rejects `gone`
+   *  when the helper no longer has it. */
+  daemonAdopt?(id: string, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<DaemonAdopted>;
+  /** Stop everything the helper keeps, behind a card that named `expected`: only when exactly that many programs run, else nothing is
+   *  stopped and the answer says how many run now (rule S9). */
+  daemonStopAll?(expected: number): Promise<DaemonStopAnswer>;
+  /** The saved switch and/or the quit answer. Ends nothing: what the helper keeps runs on. */
+  daemonSet?(patch: { on?: boolean; quit?: DaemonQuit }): Promise<{ enabled: boolean; quit: DaemonQuit }>;
+  /** The quit card's answer: keep or stop what the helper keeps and quit, or cancel the quit. `always` saves it. The shell takes
+   *  it only after it asked, so the page cannot quit the app by itself. */
+  daemonQuit?(answer: "keep" | "stop" | "cancel", always?: boolean): Promise<void>;
+  /** The shell's question at a quit that finds programs kept in the helper (`daemon-quit-ask`). Returns what stops listening. */
+  onDaemonQuitAsk?(fn: (ask: DaemonQuitAsk) => void): () => void;
 }
 
 export { TauriHost } from "./host.tauri";
 export { MockHost } from "./host.mock";
-export type { MockCall, LaneStart, MockGlobals } from "./host.mock";
+export type { MockCall, LaneStart, MockGlobals, MockDaemon } from "./host.mock";
 
 let host: (SessionHost & BuddyHost) | null = null;
 export function getHost(): SessionHost & BuddyHost {
