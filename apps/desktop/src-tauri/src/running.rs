@@ -10,10 +10,12 @@
 //! never kept or sent (macOS hands it over together with the arguments, and the reader steps past it), and no command
 //! line leaves the shell for a process outside those trees.
 //!
-//! One read goes past those trees: [`listening_on`], for the preview window's gate (item 108m), finds every TCP socket
-//! listening on one port on this computer, whoever's it is, so the gate can tell when another program holds the very
-//! address a preview is loaded at. It reads each socket's address, port and the kernel's name for it, and nothing else of
-//! any process.
+//! One read goes past those trees: [`listening_on`], for the preview window's gate (item 108m), finds the TCP sockets
+//! listening on one port on this computer that a read can find (on Linux every one, and on macOS every one in a descriptor
+//! table of a process this user runs), so the gate can tell when another program holds the very address a preview is
+//! loaded at. It reads each socket's address, port and the kernel's name for it, and nothing else of any process. A socket
+//! kept out of every descriptor table is not in it; the gate's bind at the loaded address finds that one
+//! (`preview_view::taken_at`).
 //!
 //! What counts as a command: under a login shell (a Shell terminal), whatever its person ran from it; under an agent (a
 //! chat, or a terminal running one), only what the agent ran through its own shell (`sh -c …`). The agent's other
@@ -257,7 +259,7 @@ pub fn lane_ports(home: &std::path::Path, roots: &[Root]) -> Result<Vec<PortRow>
     { let _ = (home, roots); Err("unsupported".into()) }
 }
 
-/// Every TCP socket listening on `port` on this computer, whoever's it is, each with the kernel's name for it: what the
+/// Every TCP socket listening on `port` on this computer that a read can find, each with the kernel's name for it: what the
 /// preview window's gate reads to learn whether another program holds the address a preview is loaded at (item 108m). It
 /// runs on the thread that asks, which the gate keeps off the main one. `Err` is a read that could not be made whole (a
 /// process this user runs that would not be read, a list that may have been cut short, more than the bounds), which the
@@ -268,7 +270,10 @@ pub fn lane_ports(home: &std::path::Path, roots: &[Root]) -> Result<Vec<PortRow>
 /// `com.apple.private.network.statistics` entitlement its own sockets only, so it could never show another program's. So
 /// on macOS every process this user runs is read, as the previews' own are: only this user's programs and root's can take
 /// an address and port a socket of this user's already covers (XNU's `in_pcbbind` and `in6_pcbbind` refuse any other user
-/// one on which a wildcard lookup finds a different user's socket), and root can do anything here anyway.
+/// one on which a wildcard lookup finds a different user's socket), and root can do anything here anyway. What that read
+/// cannot see is a socket in no descriptor table it reads: one a program of this user's keeps as a Mach fileport, one inside
+/// an SCM_RIGHTS message nobody has received, one handed to a setuid program it started. The gate finds such a socket on the
+/// loaded address by binding there (`preview_view::taken_at`), which no hiding place escapes.
 pub fn listening_on(port: u16) -> Result<Vec<Listener>, String> {
     #[cfg(unix)]
     return system::listening_on(port);

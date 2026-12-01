@@ -63,8 +63,14 @@ fn listens_at(listeners: &[Listener], addr: IpAddr, port: u16) -> bool {
     port != 0 && listeners.iter().any(|l| l.port == port && loopback_of(l.addr) == Some(addr))
 }
 
-/// Whether a connection to `addr` and `port` reaches the previews' own sockets and no other program's (item 108m), from
-/// `own`, the previews' own sockets, and `all`, every socket on this machine listening on `port`, read after them.
+/// Whether the previews hold a socket on exactly `addr` and `port`, rather than reach it by a wildcard alone.
+fn exact_at(own: &[Listener], addr: IpAddr, port: u16) -> bool {
+    own.iter().any(|l| l.port == port && l.addr == addr)
+}
+
+/// Whether a connection to `addr` and `port` reaches the previews' own sockets and no other program's that a read can see
+/// (item 108m), from `own`, the previews' own sockets, and `all`, every socket listening on `port` that the read of every
+/// listener found, read after them.
 ///
 /// A connection is taken by a socket on exactly its address before one on the wildcard. So a program on exactly `addr`
 /// takes every connection from a preview that listens on the wildcard (as Next.js and Express listen on `::`): on macOS a
@@ -73,11 +79,95 @@ fn listens_at(listeners: &[Listener], addr: IpAddr, port: u16) -> bool {
 /// them, when both sockets set SO_REUSEPORT. A wildcard is never chosen before a preview's own socket on exactly `addr`,
 /// so another program's takes nothing from that one. A socket is the previews' own only when their own read found that
 /// very socket, by the kernel's name for it, at that address and port; and the read of everyone must still find one of
-/// theirs there, since a preview's socket that is gone from it answers nothing.
+/// theirs there, since a preview's socket that is gone from it answers nothing. On macOS that read sees only sockets in a
+/// descriptor table, so a socket on exactly `addr` held anywhere else is the probe's to find (`taken_at`).
 fn alone_at(own: &[Listener], all: &[Listener], addr: IpAddr, port: u16) -> bool {
-    let exact = own.iter().any(|l| l.port == port && l.addr == addr);
+    let exact = exact_at(own, addr, port);
     let mut reaching = all.iter().filter(|s| s.port == port && loopback_of(s.addr) == Some(addr) && (s.addr == addr || !exact)).peekable();
     reaching.peek().is_some() && reaching.all(|s| own.contains(s))
+}
+
+/// Whether a socket is bound to exactly `addr` and `port` on this machine, whoever holds it and however (item 108m), as the
+/// kernel answers a bind there. On macOS the read of every listener sees only the sockets in a descriptor table of a process
+/// this user runs, and a program of this user's can keep a socket out of every one and still take connections with it: as a
+/// Mach fileport (`fileport_makeport`, then a close), inside an SCM_RIGHTS message nobody has received, or handed to a
+/// setuid program it started. A bind reaches all of them: macOS lets a socket with SO_REUSEADDR, and without SO_REUSEPORT,
+/// bind beside a wildcard on its port, and refuses it (EADDRINUSE) while any socket of any user sits on exactly that address
+/// and port (XNU's `in_pcbbind` and `in6_pcbbind`, whose last lookup is of the exact address alone). So the probe binds one
+/// there, never listens on it and closes it at once: it takes no connection, though one that begins in the microseconds it
+/// is bound finds it and is held up until its first resend. Any failure but EADDRINUSE is an `Err`, which the gate takes as a
+/// refusal. Only one probe binds at a time (`PROBING`): two at once would each find the other and refuse a preview that
+/// nobody shadows.
+#[cfg(target_os = "macos")]
+fn bound_at(addr: IpAddr, port: u16) -> Result<bool, String> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let _alone = PROBING.lock().unwrap_or_else(|e| e.into_inner());
+    let family = if addr.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 };
+    let raw = unsafe { libc::socket(family, libc::SOCK_STREAM, 0) };
+    if raw < 0 {
+        return Err(format!("no socket for the probe ({})", std::io::Error::last_os_error()));
+    }
+    // SAFETY: socket(2) just returned this descriptor and nothing else owns it; dropping `socket` closes it.
+    let socket = unsafe { OwnedFd::from_raw_fd(raw) };
+    let one: libc::c_int = 1;
+    let size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // As std does for its own sockets, so no program this app starts keeps the probe bound past its exec.
+    if unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0
+        || unsafe { libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEADDR, (&one as *const libc::c_int).cast(), size) } != 0
+    {
+        return Err(format!("the probe could not be set up ({})", std::io::Error::last_os_error()));
+    }
+    if bind_to(socket.as_raw_fd(), addr, port) == 0 {
+        return Ok(false);
+    }
+    match std::io::Error::last_os_error() {
+        e if e.raw_os_error() == Some(libc::EADDRINUSE) => Ok(true),
+        e => Err(format!("the probe could not bind ({e})")),
+    }
+}
+
+/// The one probe that may bind at a time (`bound_at`).
+#[cfg(target_os = "macos")]
+static PROBING: Mutex<()> = Mutex::new(());
+
+/// `bind(2)` of `fd` to `addr` and `port`, answered as the call answers: 0, or -1 with `errno` set.
+#[cfg(target_os = "macos")]
+fn bind_to(fd: libc::c_int, addr: IpAddr, port: u16) -> libc::c_int {
+    // SAFETY: each address is a whole, zeroed structure of the size passed with it, and lives for the call.
+    unsafe {
+        match addr {
+            IpAddr::V4(a) => {
+                let mut to: libc::sockaddr_in = std::mem::zeroed();
+                to.sin_len = std::mem::size_of::<libc::sockaddr_in>() as u8;
+                to.sin_family = libc::AF_INET as libc::sa_family_t;
+                to.sin_port = port.to_be();
+                to.sin_addr.s_addr = u32::from(a).to_be();
+                libc::bind(fd, (&to as *const libc::sockaddr_in).cast(), std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t)
+            }
+            IpAddr::V6(a) => {
+                let mut to: libc::sockaddr_in6 = std::mem::zeroed();
+                to.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
+                to.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+                to.sin6_port = port.to_be();
+                to.sin6_addr.s6_addr = a.octets();
+                libc::bind(fd, (&to as *const libc::sockaddr_in6).cast(), std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t)
+            }
+        }
+    }
+}
+
+/// The probe the gate asks where the previews reach the loaded address by a wildcard alone: on macOS the bind of
+/// `bound_at`. Linux needs none. Its read of every listener is the kernel's own table of every socket however it is held, and
+/// Linux refuses a bind of an exact address beside a listening wildcard on its port, whoever asks, unless both sockets set
+/// SO_REUSEPORT, which that table shows. `None` is a probe that failed.
+fn taken_at(addr: IpAddr, port: u16) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    return bound_at(addr, port).ok();
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (addr, port);
+        Some(false)
+    }
 }
 
 /// The previews this shell started, as the roots whose process trees are looked at for listeners. Only previews are offered:
@@ -99,23 +189,35 @@ fn listeners_from(rows: Result<Vec<PortRow>, String>) -> Option<Vec<Listener>> {
 /// Where this machine's own previews listen, and every other program on a port, asked afresh each time since a preview can
 /// end, and another program start, at any moment. The shell's `Previews` answers it in the app; the tests give lists of
 /// their own, so the gates built on it are tested without starting a process. `None` is a look that failed, which never
-/// says yes. Both reads walk processes, so they are asked only off the main thread (`Standing` says why).
+/// says yes. The reads walk processes, so they are asked only off the main thread (`Standing` says why).
 trait PreviewPorts: Send + Sync {
     fn listening(&self) -> Option<Vec<Listener>>;
-    /// Every socket on this machine listening on `port`, whoever's it is (`running::listening_on`). It is asked after
+    /// Every socket listening on `port` that the read of every listener finds (`running::listening_on`): on Linux every one
+    /// on the machine, and on macOS every one in a descriptor table of a process this user runs. It is asked after
     /// `listening`, so that a socket bound between the two reads is found by the second, and only for a port one of the
     /// previews listens on.
     fn everyone(&self, port: u16) -> Option<Vec<Listener>>;
+    /// Whether a socket is bound to exactly `addr` and `port`, however it is held (`taken_at`). It is asked after
+    /// `listening`, and only where the previews reach `addr` by a wildcard alone, since a preview's own socket on exactly
+    /// `addr` makes the answer yes.
+    fn taken(&self, addr: IpAddr, port: u16) -> Option<bool>;
     /// The address a window for `port` loads, when one of the previews listens there and no other program does.
     fn address(&self, port: u16) -> Option<IpAddr> {
         let own = self.listening()?;
         let addr = loaded_address(&own, port)?;
-        alone_at(&own, &self.everyone(port)?, addr, port).then_some(addr)
+        self.alone(&own, addr, port).then_some(addr)
     }
     /// Whether a preview still listens where `addr` and `port` reach, and no other program does.
     fn owns(&self, addr: IpAddr, port: u16) -> bool {
         let Some(own) = self.listening() else { return false };
-        listens_at(&own, addr, port) && self.everyone(port).is_some_and(|all| alone_at(&own, &all, addr, port))
+        listens_at(&own, addr, port) && self.alone(&own, addr, port)
+    }
+    /// Whether a connection to `addr` and `port` reaches the previews' own sockets, `own`, and no other program's, by both
+    /// reads: where the previews reach `addr` by a wildcard alone, the probe finds no socket on exactly `addr` however it
+    /// is held, and the read of every listener finds none it can see that would take or share the connections (`alone_at`).
+    /// The probe is asked first, since it costs one bind where the read walks every process.
+    fn alone(&self, own: &[Listener], addr: IpAddr, port: u16) -> bool {
+        (exact_at(own, addr, port) || self.taken(addr, port) == Some(false)) && self.everyone(port).is_some_and(|all| alone_at(own, &all, addr, port))
     }
 }
 impl PreviewPorts for Previews {
@@ -124,6 +226,9 @@ impl PreviewPorts for Previews {
     }
     fn everyone(&self, port: u16) -> Option<Vec<Listener>> {
         crate::running::listening_on(port).ok()
+    }
+    fn taken(&self, addr: IpAddr, port: u16) -> Option<bool> {
+        taken_at(addr, port)
     }
 }
 
@@ -631,6 +736,7 @@ mod tests {
         impl PreviewPorts for LookFailed {
             fn listening(&self) -> Option<Vec<Listener>> { None }
             fn everyone(&self, _: u16) -> Option<Vec<Listener>> { None }
+            fn taken(&self, _: IpAddr, _: u16) -> Option<bool> { None }
         }
         assert_eq!(LookFailed.address(5173), None); assert!(!LookFailed.owns(LO, 5173));
         // Nor does a look that found the preview but could not read every other listener on the machine (item 108m).
@@ -638,6 +744,7 @@ mod tests {
         impl PreviewPorts for OthersUnread {
             fn listening(&self) -> Option<Vec<Listener>> { Some(vec![on("127.0.0.1", 5173)]) }
             fn everyone(&self, _: u16) -> Option<Vec<Listener>> { None }
+            fn taken(&self, _: IpAddr, _: u16) -> Option<bool> { Some(false) }
         }
         assert_eq!(OthersUnread.address(5173), None); assert!(!OthersUnread.owns(LO, 5173));
     }
@@ -755,6 +862,52 @@ mod tests {
         assert_eq!(views.check(&handle, ports.as_ref(), &id).err().as_deref(), Some("no_preview"));
         assert!(!standing.holds(Instant::now()));
     }
+    /// Item 108m, the lead's second review: on macOS the read of every listener sees only sockets in a descriptor table, so a
+    /// program of the same user's that binds exactly `::1` beside a preview's wildcard and keeps the socket anywhere else (as
+    /// a fileport, in a message nobody has received, in a setuid child) passed every look. The probe finds it wherever it is.
+    #[test]
+    fn a_socket_no_read_can_see_on_the_loaded_address_keeps_a_window_shut_and_closes_one_that_is_open() {
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let views = Views::default();
+        let v6: IpAddr = "::1".parse().unwrap();
+        let ports = Arc::new(Listening::at(&[("::", 5173)]));
+        ports.hide(&[("::1", 5173)]);
+        // The read finds the preview alone on its port, and only the probe finds the other socket.
+        assert!(alone_at(&ports.listening().unwrap(), &ports.everyone(5173).unwrap(), v6, 5173));
+        assert_eq!(ports.taken(v6, 5173), Some(true));
+        assert_eq!(ports.address(5173), None);
+        assert!(!ports.owns(v6, 5173));
+        let dynamic: Arc<dyn PreviewPorts> = ports.clone();
+        assert_eq!(views.open(&handle, &dynamic, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
+        assert!(handle.get_webview_window(LABEL).is_none() && views.live.lock().unwrap().is_none());
+        // It lets go, and the window opens; it binds there again, and the next look closes the window.
+        ports.hide(&[]);
+        let id = views.open(&handle, &dynamic, 5173, "Preview".into(), "Taking control".into()).unwrap().view;
+        views.live.lock().unwrap().as_ref().unwrap().ready.store(true, Ordering::Release);
+        assert_eq!(views.check(&handle, ports.as_ref(), &id), Ok(true));
+        ports.hide(&[("::1", 5173)]);
+        assert_eq!(views.check(&handle, ports.as_ref(), &id).err().as_deref(), Some("no_preview"));
+        // So with IPv4: a preview on `0.0.0.0` is loaded at `127.0.0.1`, which a hidden socket there takes.
+        let wild4 = Listening::at(&[("0.0.0.0", 5173)]);
+        wild4.hide(&[("127.0.0.1", 5173)]);
+        assert_eq!(wild4.address(5173), None);
+        // A hidden socket at the other family's loopback, or on another port, takes nothing from `::1`.
+        ports.hide(&[("127.0.0.1", 5173), ("::1", 5174)]);
+        assert_eq!(ports.address(5173), Some(v6));
+        assert!(ports.owns(v6, 5173));
+        // A probe that failed is no answer, never "nobody there".
+        ports.probe_fails.store(true, Ordering::Relaxed);
+        assert_eq!(ports.address(5173), None);
+        assert!(!ports.owns(v6, 5173));
+        // A preview on exactly `::1` is never probed, since its own socket is what a bind there finds: a probe that would
+        // fail, or would say taken, closes nothing of it.
+        let exact = Listening::at(&[("::1", 5173)]);
+        exact.probe_fails.store(true, Ordering::Relaxed);
+        assert_eq!(exact.address(5173), Some(v6));
+        exact.probe_fails.store(false, Ordering::Relaxed);
+        assert_eq!(exact.taken(v6, 5173), Some(true));
+        assert!(exact.owns(v6, 5173));
+    }
     #[test]
     fn input_without_take_control_is_dropped() {
         let delivered = AtomicUsize::new(0);
@@ -774,11 +927,16 @@ mod tests {
         assert_eq!(views.prepare(previews.as_ref(), 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
         assert!(views.live.lock().unwrap().is_none());
     }
-    /// Where a test says this machine's previews listen, and where other programs do, either of which it can change under a
-    /// live view.
-    struct Listening { own: Mutex<Vec<Listener>>, others: Mutex<Vec<Listener>> }
+    /// Where a test says this machine's previews listen, where other programs do, and where a socket no read can see is bound
+    /// (a fileport, a message nobody has received, a setuid child's), any of which it can change under a live view; and
+    /// whether the probe fails.
+    struct Listening { own: Mutex<Vec<Listener>>, others: Mutex<Vec<Listener>>, hidden: Mutex<Vec<(IpAddr, u16)>>, probe_fails: AtomicBool }
     impl Listening {
-        fn of(own: Vec<Listener>) -> Self { Self { own: Mutex::new(own), others: Mutex::new(Vec::new()) } }
+        fn of(own: Vec<Listener>) -> Self {
+            Self { own: Mutex::new(own), others: Mutex::new(Vec::new()), hidden: Mutex::new(Vec::new()), probe_fails: AtomicBool::new(false) }
+        }
+        /// A socket no read can see is bound at these addresses and ports from now on.
+        fn hide(&self, sockets: &[(&str, u16)]) { *self.hidden.lock().unwrap() = sockets.iter().map(|(addr, port)| (addr.parse().unwrap(), *port)).collect(); }
         /// `ports` on the IPv4 loopback.
         fn on(ports: &[u16]) -> Self { Self::of(ports.iter().map(|&port| on("127.0.0.1", port)).collect()) }
         /// Sockets at exact addresses.
@@ -794,6 +952,13 @@ mod tests {
         fn everyone(&self, port: u16) -> Option<Vec<Listener>> {
             let (own, others) = (self.own.lock().unwrap(), self.others.lock().unwrap());
             Some(own.iter().chain(others.iter()).copied().filter(|l| l.port == port).collect())
+        }
+        /// As the kernel answers a bind: taken while any socket, one a read sees or one it does not, sits on exactly `addr`
+        /// and `port`, the previews' own included.
+        fn taken(&self, addr: IpAddr, port: u16) -> Option<bool> {
+            if self.probe_fails.load(Ordering::Relaxed) { return None; }
+            let (own, others, hidden) = (self.own.lock().unwrap(), self.others.lock().unwrap(), self.hidden.lock().unwrap());
+            Some(own.iter().chain(others.iter()).map(|l| (l.addr, l.port)).chain(hidden.iter().copied()).any(|at| at == (addr, port)))
         }
     }
     fn live(port: u16) -> Live {
@@ -821,33 +986,47 @@ mod tests {
         assert_eq!(views.prepare(&some, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("busy"));
         assert_eq!(views.live.lock().unwrap().as_ref().map(|v| v.port), Some(5173));
     }
-    /// Listeners a test hands out, and how many times each read was asked for: each is a walk of processes in the app, the
-    /// previews' own (`looks`) and every process this user runs (`scans`).
-    struct Counting { listeners: Vec<Listener>, looks: AtomicUsize, scans: AtomicUsize }
+    /// Listeners a test hands out, and how many times each read was asked for: the previews' own (`looks`) and every process
+    /// this user runs (`scans`), each a walk of processes in the app, and the probe's bind (`probes`).
+    struct Counting { listeners: Vec<Listener>, looks: AtomicUsize, scans: AtomicUsize, probes: AtomicUsize }
+    impl Counting {
+        fn of(listeners: Vec<Listener>) -> Self { Self { listeners, looks: AtomicUsize::new(0), scans: AtomicUsize::new(0), probes: AtomicUsize::new(0) } }
+        fn reads(&self) -> (usize, usize, usize) { (self.looks.load(Ordering::Relaxed), self.scans.load(Ordering::Relaxed), self.probes.load(Ordering::Relaxed)) }
+    }
     impl PreviewPorts for Counting {
         fn listening(&self) -> Option<Vec<Listener>> { self.looks.fetch_add(1, Ordering::Relaxed); Some(self.listeners.clone()) }
         fn everyone(&self, port: u16) -> Option<Vec<Listener>> {
             self.scans.fetch_add(1, Ordering::Relaxed);
             Some(self.listeners.iter().copied().filter(|l| l.port == port).collect())
         }
+        fn taken(&self, addr: IpAddr, port: u16) -> Option<bool> {
+            self.probes.fetch_add(1, Ordering::Relaxed);
+            Some(self.listeners.iter().any(|l| l.addr == addr && l.port == port))
+        }
     }
     #[test]
     fn a_busy_machine_answers_busy_before_it_reads_the_process_table() {
-        let (views, previews) = (Views::default(), Counting { listeners: vec![on("127.0.0.1", 5173)], looks: AtomicUsize::new(0), scans: AtomicUsize::new(0) });
-        let reads = || (previews.looks.load(Ordering::Relaxed), previews.scans.load(Ordering::Relaxed));
+        let (views, previews) = (Views::default(), Counting::of(vec![on("127.0.0.1", 5173)]));
         let id = views.prepare(&previews, 5173, "Preview".into(), "Taking control".into()).unwrap();
-        assert_eq!(reads(), (1, 1));
+        // A preview on exactly its loopback address is never probed: its own socket is what a bind there would find.
+        assert_eq!(previews.reads(), (1, 1, 0));
         // The slot is taken: another opening is refused as busy, whatever port and words it brings, and costs no read at all.
         for (port, title) in [(5173, "Preview"), (9999, "Preview"), (5173, ""), (0, "two\nlines")] {
             assert_eq!(views.prepare(&previews, port, title.into(), "Taking control".into()).err().as_deref(), Some("busy"), "{port} {title:?}");
         }
-        assert_eq!(reads(), (1, 1));
+        assert_eq!(previews.reads(), (1, 1, 0));
         assert_eq!(views.live.lock().unwrap().as_ref().map(|v| v.id.clone()), Some(id));
         // With the slot free the next opening does look, and a port no preview listens on is still refused for it, without
-        // the read of every process: the machine is read only for a port a preview holds.
+        // the read of every process or the probe: the machine is read only for a port a preview holds.
         *views.live.lock().unwrap() = None;
         assert_eq!(views.prepare(&previews, 9999, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
-        assert_eq!(reads(), (2, 1));
+        assert_eq!(previews.reads(), (2, 1, 0));
+        // A preview on a wildcard is probed once a look.
+        let (views, wild) = (Views::default(), Counting::of(vec![on("0.0.0.0", 5173)]));
+        views.prepare(&wild, 5173, "Preview".into(), "Taking control".into()).unwrap();
+        assert_eq!(wild.reads(), (1, 1, 1));
+        assert!(wild.owns(LO, 5173));
+        assert_eq!(wild.reads(), (2, 2, 2));
     }
     #[test]
     fn the_navigation_hook_believes_only_a_recent_look_that_found_the_preview_there() {
@@ -1230,6 +1409,7 @@ mod tests {
         impl PreviewPorts for EndsAfterOne {
             fn listening(&self) -> Option<Vec<Listener>> { Some(if self.0.fetch_add(1, Ordering::Relaxed) == 0 { vec![on("127.0.0.1", 5173)] } else { vec![] }) }
             fn everyone(&self, _: u16) -> Option<Vec<Listener>> { Some(vec![on("127.0.0.1", 5173)]) }
+            fn taken(&self, _: IpAddr, _: u16) -> Option<bool> { Some(false) }
         }
         let app = tauri::test::mock_app(); let handle = app.handle().clone();
         let views = Views::default();
@@ -1370,5 +1550,186 @@ mod tests {
         page_loaded(&ready, &waiting, PageLoadEvent::Finished, &page, &lo(5173));
         page_loaded(&ready, &waiting, PageLoadEvent::Started, &page, &lo(5173));
         assert!(!ready.load(Ordering::Acquire));
+    }
+
+    /// The probe against real sockets on this Mac's loopback (item 108m, the lead's second review).
+    #[cfg(target_os = "macos")]
+    mod probe {
+        use super::*;
+        use std::io::ErrorKind;
+        use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+        use std::os::unix::net::UnixStream;
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        // From the SDK's sys/fileport.h and mach/mach_port.h, which the libc crate does not bind.
+        extern "C" {
+            fn fileport_makeport(fd: libc::c_int, port: *mut libc::mach_port_t) -> libc::c_int;
+            fn mach_port_deallocate(task: libc::mach_port_t, name: libc::mach_port_t) -> libc::kern_return_t;
+            static mach_task_self_: libc::mach_port_t;
+        }
+
+        /// A listening TCP socket of this test's on `addr` and `port`, made as a server makes one: SO_REUSEADDR, as Node
+        /// sets it on every server, and SO_REUSEPORT as well when `share`.
+        fn server(addr: IpAddr, port: u16, share: bool) -> std::net::TcpListener {
+            let family = if addr.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 };
+            unsafe {
+                let fd = libc::socket(family, libc::SOCK_STREAM, 0);
+                assert!(fd >= 0, "socket: {}", std::io::Error::last_os_error());
+                let listener = std::net::TcpListener::from_raw_fd(fd);
+                // As std does for its own sockets, so no other test's child keeps this one past its exec.
+                assert_eq!(libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+                let one: libc::c_int = 1;
+                let options: &[libc::c_int] = if share { &[libc::SO_REUSEADDR, libc::SO_REUSEPORT] } else { &[libc::SO_REUSEADDR] };
+                for &option in options {
+                    let set = libc::setsockopt(fd, libc::SOL_SOCKET, option, (&one as *const libc::c_int).cast(), std::mem::size_of::<libc::c_int>() as libc::socklen_t);
+                    assert_eq!(set, 0, "setsockopt: {}", std::io::Error::last_os_error());
+                }
+                assert_eq!(bind_to(fd, addr, port), 0, "bind {addr} {port}: {}", std::io::Error::last_os_error());
+                assert_eq!(libc::listen(fd, 8), 0, "listen: {}", std::io::Error::last_os_error());
+                listener
+            }
+        }
+
+        /// Sends `fd` over `via` as one SCM_RIGHTS message, which holds the socket from then on until someone receives it.
+        fn send_descriptor(via: &UnixStream, fd: RawFd) {
+            let mut byte = [0u8; 1];
+            let mut iov = libc::iovec { iov_base: byte.as_mut_ptr().cast(), iov_len: 1 };
+            // Room for one descriptor's control message, aligned as the kernel reads one.
+            let mut control = [0u64; 4];
+            unsafe {
+                let space = libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as libc::c_uint) as usize;
+                assert!(space <= std::mem::size_of_val(&control));
+                let mut msg: libc::msghdr = std::mem::zeroed();
+                msg.msg_iov = &mut iov;
+                msg.msg_iovlen = 1;
+                msg.msg_control = control.as_mut_ptr().cast();
+                msg.msg_controllen = space as libc::socklen_t;
+                let cmsg = libc::CMSG_FIRSTHDR(&msg);
+                (*cmsg).cmsg_level = libc::SOL_SOCKET;
+                (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+                (*cmsg).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as libc::c_uint) as libc::socklen_t;
+                std::ptr::copy_nonoverlapping((&fd as *const RawFd).cast::<u8>(), libc::CMSG_DATA(cmsg), std::mem::size_of::<RawFd>());
+                assert_eq!(libc::sendmsg(via.as_raw_fd(), &msg, 0), 1, "sendmsg: {}", std::io::Error::last_os_error());
+            }
+        }
+
+        /// Waits up to five seconds for `check`, so a test does not depend on how busy the machine is.
+        fn until(check: impl Fn() -> bool) -> bool {
+            for _ in 0..500 {
+                if check() { return true; }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            check()
+        }
+
+        /// The gate over the app's own reads and probe, with `0`, a socket of the test's, standing for the preview's.
+        struct Real(Vec<Listener>);
+        impl PreviewPorts for Real {
+            fn listening(&self) -> Option<Vec<Listener>> { Some(self.0.clone()) }
+            fn everyone(&self, port: u16) -> Option<Vec<Listener>> { crate::running::listening_on(port).ok() }
+            fn taken(&self, addr: IpAddr, port: u16) -> Option<bool> { taken_at(addr, port) }
+        }
+
+        #[test]
+        fn the_bind_finds_a_socket_on_exactly_the_address_beside_a_wildcard_in_either_family_and_nothing_else() {
+            for (wildcard, loopback) in [("0.0.0.0", "127.0.0.1"), ("::", "::1")] {
+                let (wildcard, loopback): (IpAddr, IpAddr) = (wildcard.parse().unwrap(), loopback.parse().unwrap());
+                let preview = server(wildcard, 0, false);
+                let port = preview.local_addr().unwrap().port();
+                // The preview's wildcard alone: the bind beside it is let through, and is gone with its socket, so the next is too.
+                assert_eq!(bound_at(loopback, port), Ok(false), "{loopback}");
+                assert_eq!(bound_at(loopback, port), Ok(false), "{loopback}");
+                // A server on exactly the loopback address, as Node makes one, and one that sets SO_REUSEPORT too, beside which
+                // a probe that set it as well would bind.
+                for share in [false, true] {
+                    let shadow = server(loopback, port, share);
+                    assert_eq!(bound_at(loopback, port), Ok(true), "{loopback}, SO_REUSEPORT {share}");
+                    drop(shadow);
+                    assert_eq!(bound_at(loopback, port), Ok(false), "{loopback} after SO_REUSEPORT {share}");
+                }
+                drop(preview);
+            }
+            // An address this Mac does not have is no answer at all, which the gate takes as a refusal.
+            assert!(bound_at("192.0.2.1".parse().unwrap(), 47_000).is_err());
+            assert_eq!(taken_at("192.0.2.1".parse().unwrap(), 47_000), None);
+        }
+
+        /// The reviewer's case, made real: a socket on exactly `::1` beside a preview's wildcard that no descriptor table
+        /// holds, first as a Mach fileport of this process's, then in an SCM_RIGHTS message a child keeps unread. Each takes
+        /// the connections to `[::1]`, the read of every listener never sees it, and the bind finds it.
+        #[test]
+        fn a_socket_in_no_descriptor_table_is_missed_by_the_read_and_found_by_the_bind_so_the_window_stays_shut() {
+            let v6: IpAddr = "::1".parse().unwrap();
+            // The preview, on the wildcard `::` as Next.js and Express listen, named as the read names it: the one listener on
+            // its port.
+            let preview = server("::".parse().unwrap(), 0, false);
+            let port = preview.local_addr().unwrap().port();
+            let own = crate::running::listening_on(port).unwrap();
+            assert_eq!(own.len(), 1, "{own:?}");
+            let gate = Real(own.clone());
+            assert_eq!(gate.address(port), Some(v6));
+            // A program of this user's binds exactly `::1` with the port and keeps the socket as a fileport: once its
+            // descriptor is closed no process holds it in a descriptor table, and it still listens.
+            let shadow = server(v6, port, false);
+            let mut fileport: libc::mach_port_t = 0;
+            assert_eq!(unsafe { fileport_makeport(shadow.as_raw_fd(), &mut fileport) }, 0, "fileport_makeport: {}", std::io::Error::last_os_error());
+            drop(shadow);
+            // The read of every listener finds the preview alone on the port, though a connection to `[::1]` is the hidden
+            // socket's and the preview has nothing to accept.
+            assert_eq!(crate::running::listening_on(port).unwrap(), own);
+            let client = std::net::TcpStream::connect_timeout(&SocketAddr::new(v6, port), Duration::from_secs(3)).expect("a connection to the hidden socket");
+            preview.set_nonblocking(true).unwrap();
+            assert_eq!(preview.accept().map(|_| ()).unwrap_err().kind(), ErrorKind::WouldBlock);
+            // The bind finds it, so a window neither opens nor stays.
+            assert_eq!(bound_at(v6, port), Ok(true));
+            assert_eq!(gate.address(port), None);
+            assert!(!gate.owns(v6, port));
+            // The fileport let go, the socket ends with its last reference, and the window may open again.
+            drop(client);
+            assert_eq!(unsafe { mach_port_deallocate(mach_task_self_, fileport) }, 0);
+            assert!(until(|| bound_at(v6, port) == Ok(false)), "the fileport's socket outlived it");
+            assert_eq!(gate.address(port), Some(v6));
+            // A child keeps it in an SCM_RIGHTS message nobody has received: the child holds the unix socket the message
+            // waits in, and no descriptor of the socket itself.
+            let shadow = server(v6, port, false);
+            let (keep, held) = UnixStream::pair().unwrap();
+            send_descriptor(&keep, shadow.as_raw_fd());
+            drop(shadow);
+            let fd = held.as_raw_fd();
+            let mut child = unsafe {
+                Command::new("sleep")
+                    .arg("30")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .pre_exec(move || if libc::dup(fd) >= 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) })
+                    .spawn()
+                    .unwrap()
+            };
+            drop((keep, held));
+            assert_eq!(crate::running::listening_on(port).unwrap(), own);
+            assert_eq!(bound_at(v6, port), Ok(true));
+            assert_eq!(gate.address(port), None);
+            // The child ends, and the message and the socket in it with it.
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(until(|| bound_at(v6, port) == Ok(false)), "the message's socket outlived the child");
+            assert_eq!(gate.address(port), Some(v6));
+            drop(preview);
+        }
+
+        #[test]
+        fn probes_at_the_same_moment_never_find_each_other() {
+            let preview = server("::".parse().unwrap(), 0, false);
+            let port = preview.local_addr().unwrap().port();
+            let v6: IpAddr = "::1".parse().unwrap();
+            // Looks run on as many threads as the commands that make them; each probe binds alone, or two would each find the
+            // other's socket there and close a window nobody shadows.
+            let threads: Vec<_> = (0..8).map(|_| std::thread::spawn(move || (0..300).filter(|_| bound_at(v6, port) != Ok(false)).count())).collect();
+            let refused: usize = threads.into_iter().map(|t| t.join().unwrap()).sum();
+            assert_eq!(refused, 0, "probes found each other");
+            drop(preview);
+        }
     }
 }
