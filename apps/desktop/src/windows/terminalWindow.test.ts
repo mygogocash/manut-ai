@@ -195,13 +195,15 @@ describe("showing a terminal in the second window", () => {
     r.display.stop();
     await new Promise((resolve) => setTimeout(resolve, 80));
     const published = r.shell.published.length;
-    await send(901, seen, { kind: "terminal-resize", generation: generation + 7, columns: 30, rows: 8 });
-    await send(902, { ...seen, sequence: 1 }, { kind: "terminal-delivered" });
-    await send(903, seen, { kind: "terminal-input", generation: generation + 7, data: "late" });
-    await until(() => [901, 902, 903].every((id) => r.shell.completed.has(id)), "the owner's answers");
-    expect(r.shell.completed.get(901)).toMatchObject({ state: "refused", reason: "stale_display" });
-    expect(r.shell.completed.get(902)).toMatchObject({ state: "refused", reason: "stale_sequence" });
-    expect(r.shell.completed.get(903)).toMatchObject({ state: "refused", reason: "stale_display" });
+    // above every id the window used, which count from the clock (terminalDisplay.ts)
+    const id = Math.floor(Date.now() * 1000) + 1_000_000;
+    await send(id + 1, seen, { kind: "terminal-resize", generation: generation + 7, columns: 30, rows: 8 });
+    await send(id + 2, { ...seen, sequence: 1 }, { kind: "terminal-delivered" });
+    await send(id + 3, seen, { kind: "terminal-input", generation: generation + 7, data: "late" });
+    await until(() => [id + 1, id + 2, id + 3].every((n) => r.shell.completed.has(n)), "the owner's answers");
+    expect(r.shell.completed.get(id + 1)).toMatchObject({ state: "refused", reason: "stale_display" });
+    expect(r.shell.completed.get(id + 2)).toMatchObject({ state: "refused", reason: "stale_sequence" });
+    expect(r.shell.completed.get(id + 3)).toMatchObject({ state: "refused", reason: "stale_display" });
     // nothing was resized, typed or sent on: the same screen is still the one that types, and no page went out on a wrong receipt
     expect(r.shell.published).toHaveLength(published);
     expect(r.pty.typed).toEqual([]);
@@ -306,6 +308,29 @@ describe("a terminal the window can keep showing", () => {
 });
 
 describe("the window going, and the terminal coming back", () => {
+  it("gives the terminal back when the window's page is made again while it is idle, so the main window types again", async () => {
+    const r = rig();
+    await r.port.output("ready");
+    await r.bind();
+    await r.live();
+    // the window's page goes (a crash WebKit reloads, or a reload) while nothing prints: main only says it still holds the screen
+    r.display.stop();
+    r.client.stop();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    const client = createViewClient(r.shell.assigned, r.shell.bridgeFor("secondary"));
+    const again = createTerminalDisplay(client, {}, { settleMs: 5, retryMs: 60 });
+    cleanups.push(() => {
+      again.stop();
+      client.stop();
+    });
+    await client.connect();
+    await until(() => r.ends.length === 1, "the terminal to come back");
+    expect(r.ends).toEqual([["returned", undefined]]);
+    expect(again.getSnapshot().kind).toBe("unreadable");
+    r.canonical.input("m", true);
+    expect(r.pty.typed).toEqual(["m"]);
+  });
+
   it("tells the shell how the window's return ended even when its first telling failed, so the shell's one slot is free again", async () => {
     const r = rig();
     await r.port.output("ready");

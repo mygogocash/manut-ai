@@ -94,7 +94,10 @@ export function createTerminalDisplay(client: DisplayClient, surface: Presentati
     for (const fn of [...listeners]) fn();
   };
   let stopped = false;
-  let operation = 0;
+  // Counted from the clock, as the lane's runner counts (intentRunner.ts): a page made again (a reload, a crashed view WebKit loaded
+  // again) keeps the window's registration, and the shell answers an id it has seen with the receipt it holds, so ids counted
+  // from 0 again would make the new page's requests replays of the old page's, and its Return would never run (163j review).
+  let operation = Math.floor(Date.now() * 1000);
   const assembler = new Assembler();
   // the protocol sequence of the page last taken in; the page in the view is read again by every wake, and only a newer one is new
   let taken = 0;
@@ -254,6 +257,12 @@ export function createTerminalDisplay(client: DisplayClient, surface: Presentati
           typing();
           set(live ? { kind: "live", input } : { kind: "syncing" });
           if (live) askSize();
+        } else if (presentation.stamp.generation < 0 && !ended) {
+          // A display with no screen hears main hold one for it: this page was made again (a reload, or a crashed view WebKit
+          // loaded again, which keeps the registration) and missed the screen. It can show nothing and type nothing, while main
+          // keeps the keys for it, so the terminal is given back, as one this window cannot show (163j review).
+          unreadable();
+          return false;
         }
         return true;
       case "end":
