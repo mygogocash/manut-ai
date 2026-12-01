@@ -103,6 +103,11 @@ test("with the switch off, as it is by default, nothing offers to open a lane or
   // the lane's header is as it was
   await expect(page.getByTestId("head-right")).toBeVisible();
   await expect(page.getByTestId("session-open-window")).toHaveCount(0);
+  // the palette offers no row for it, whatever is typed
+  await palette(page, "own window");
+  await expect(page.getByTestId("palette-input")).toBeVisible();
+  await expect(page.getByText("Open in its own window")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   // Settings › Under the hood › Developer has the switch, and it is off
   await store(page, "openSettings", "developer");
   await expect(page.getByTestId("dev-second-window")).toHaveAttribute("aria-checked", "false");
