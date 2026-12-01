@@ -1,0 +1,240 @@
+// Settings › Shortcuts (item 99), drawn from props with react-dom/server: every action's row with its keys and what each state shows
+// (changed, none, waiting for a key, refused, done), the fixed keys with why they are, and what a key pressed while a row waits comes
+// to (`recordPress`, which sets the key). The keys themselves are app/keys.test.ts's; the page in the app is e2e/keys.spec.ts's.
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setLang } from "../i18n";
+import { currentKeys, defaultKeys, forgetKeys, KEY_ACTIONS, KEYS_KEY, setKeys, type Chord, type KeyAction } from "../app/keys";
+import { fixedKeys, sheetGroups } from "../app/keyList";
+import { EVERYDAY_PAGES } from "./pages";
+import { recordPress, refusalWords, ShortcutsView, type Note, type Recording, type ShortcutsViewProps } from "./ShortcutsPage";
+
+const storage = new Map<string, string>();
+beforeEach(() => {
+  storage.clear();
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) };
+  forgetKeys();
+  setLang("en");
+});
+afterEach(() => setLang("en"));
+
+const c = (code: string, m: Partial<Omit<Chord, "code">> = {}): Chord => ({ meta: false, ctrl: false, alt: false, shift: false, ...m, code });
+const press = (key: string, code: string | undefined, m: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({ key, code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...m });
+
+function props(over: Partial<ShortcutsViewProps> = {}): ShortcutsViewProps {
+  const mac = over.mac ?? true;
+  const keys = over.keys ?? defaultKeys(mac);
+  return { groups: sheetGroups(keys, mac), keys, defaults: defaultKeys(mac), mac, recording: null, note: null, onChange: () => {}, onAdd: () => {}, onRemove: () => {}, onReset: () => {}, onResetAll: () => {}, onTake: () => {}, onSheet: () => {}, ...over };
+}
+const draw = (over: Partial<ShortcutsViewProps> = {}) => renderToString(createElement(ShortcutsView, props(over)));
+/** The html of one action's row, up to the next row. */
+const rowOf = (html: string, action: KeyAction) => {
+  const at = html.indexOf(`data-testid="keys-${action}"`);
+  expect(at, action).toBeGreaterThan(0);
+  const start = html.lastIndexOf('<div class="st-row"', at);
+  const end = html.indexOf('<div class="st-row"', at);
+  return html.slice(start, end < 0 ? undefined : end);
+};
+const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+
+describe("the page", () => {
+  it("is one of Settings' everyday pages, right after General", () => {
+    expect(EVERYDAY_PAGES.map((p) => p.id).slice(0, 2)).toEqual(["general", "shortcuts"]);
+    expect(EVERYDAY_PAGES[1]).toMatchObject({ label: "set.shortcuts", icon: "keyboard" });
+  });
+
+  it("lists every action the person can set, by group, and says where their keys are kept", () => {
+    const html = draw();
+    for (const a of KEY_ACTIONS) expect(html, a).toContain(`data-testid="keys-${a}"`);
+    for (const g of ["go", "chat", "panels", "terminals", "help"]) expect(html, g).toContain(`data-testid="keys-group-${g}"`);
+    expect(text(html)).toContain("Press Change and then the keys you want. Your shortcuts are kept on this Mac only.");
+    expect(html.indexOf("keys-group-go")).toBeLessThan(html.indexOf("keys-group-chat"));
+    expect(rowOf(html, "search")).toContain("⌘K");
+    // ⌘N and ⌘T both begin as New chat, each its own key with a mark to remove it
+    const chat = rowOf(html, "new-session");
+    expect(chat).toContain("⌘N");
+    expect(chat).toContain("⌘T");
+    expect(chat.match(/data-testid="keys-remove"/g)).toHaveLength(2);
+  });
+
+  it("draws the team's nine, the scripts' nine and Stop as rows to set, a family with its note and no Add", () => {
+    const html = draw();
+    const member = rowOf(html, "member");
+    expect(text(member)).toContain("Open bot 1 to 9");
+    expect(text(member)).toContain("⌘1 … ⌘9");
+    expect(text(member)).toContain("Choose what to hold; the numbers 1 to 9 stay as they are.");
+    expect(member).not.toContain('data-testid="keys-add"');
+    expect(rowOf(html, "script")).toContain("⌃1 … ⌃9");
+    const stop = rowOf(html, "stop");
+    expect(text(stop)).toContain("Stop the running answer");
+    expect(text(stop)).toContain("Esc");
+    expect(text(stop)).toContain("A menu, field or dialog that is open takes Esc first. Reset brings Esc back.");
+  });
+
+  it("lists the fixed keys with a Fixed tag and why, and no key to change", () => {
+    const html = draw();
+    const fixed = fixedKeys(true);
+    for (const k of fixed) expect(text(html), k.what).toContain(k.keys);
+    expect(html.match(/data-testid="keys-fixed"/g)).toHaveLength(fixed.length);
+    expect(html.match(/class="st-tag">Fixed</g)).toHaveLength(fixed.length);
+    expect(text(html)).toContain("An approval's keys stay where its card says they are, so nothing is allowed by a key you did not mean.");
+    expect(text(html)).toContain("The window's own menu takes this key, so it stays as it is.");
+    expect(text(html)).toContain("Works inside a terminal, where programs read keys too, so these stay as they are.");
+    // a fixed row has no Change: only the rows of the actions do
+    expect(html.match(/data-testid="keys-change"/g)).toHaveLength(KEY_ACTIONS.length);
+  });
+
+  it("is drawn for the keyboard: Ctrl and Alt off a Mac, with the fixed keys written for it", () => {
+    const html = draw({ mac: false });
+    expect(rowOf(html, "search")).toContain("Ctrl+K");
+    expect(rowOf(html, "member")).toContain("Ctrl+1 … Ctrl+9");
+    expect(text(html)).toContain("Ctrl+Shift+W");
+    // no default for the lane switcher off a Mac
+    const none = rowOf(html, "lane-switcher");
+    expect(none).toContain(">None<");
+    expect(none).toContain(">Set a key<");
+    expect(none).not.toContain('data-testid="keys-add"');
+    expect(none).not.toContain('data-testid="keys-remove"');
+  });
+});
+
+describe("a row", () => {
+  it("offers Reset, with what it brings back, only once the keys are not the defaults, and Reset all with it", () => {
+    expect(draw()).not.toContain('data-testid="keys-reset"');
+    expect(draw()).not.toContain("keys-reset-all");
+    setKeys("details", [c("KeyB", { meta: true })], true);
+    const html = draw({ keys: currentKeys(true) });
+    const row = rowOf(html, "details");
+    expect(row).toContain("⌘B");
+    expect(row).toContain('data-changed="true"');
+    expect(row).toContain('data-testid="keys-reset"');
+    expect(row).toContain('title="⌘."');
+    expect(rowOf(html, "search")).not.toContain("keys-reset");
+    expect(html).toContain('data-testid="keys-reset-all"');
+    expect(html).toContain("Reset all shortcuts");
+  });
+
+  it("offers Add while it has fewer than four keys, and not once it has four or none", () => {
+    expect(rowOf(draw(), "details")).toContain('data-testid="keys-add"');
+    const four = { ...defaultKeys(true), details: ["KeyB", "KeyU", "KeyI", "KeyO"].map((k) => c(k, { meta: true })) };
+    expect(rowOf(draw({ keys: four }), "details")).not.toContain('data-testid="keys-add"');
+    const none = { ...defaultKeys(true), details: [] };
+    const row = rowOf(draw({ keys: none }), "details");
+    expect(row).toContain(">None<");
+    expect(row).toContain(">Set a key<");
+    expect(row).not.toContain('data-testid="keys-add"');
+  });
+
+  it("says what it waits for, and Cancel on the button that was pressed", () => {
+    const change: Recording = { action: "details", add: false };
+    const waiting = rowOf(draw({ recording: change }), "details");
+    expect(waiting).toContain("Press the new keys. Esc cancels.");
+    expect(waiting).toContain(">Cancel<");
+    expect(waiting).not.toContain('data-testid="keys-reset"');
+    // the other rows go on as they were
+    expect(rowOf(draw({ recording: change }), "search")).not.toContain("keys-wait");
+    const add = rowOf(draw({ recording: { action: "details", add: true } }), "details");
+    expect(add).toContain("Press the extra key. Esc cancels.");
+    expect(add.match(/>Cancel</g)).toHaveLength(1);
+    expect(add).toContain(">Change<");
+  });
+
+  it("says why a key was refused under the row, and offers it here instead when that can be done", () => {
+    const refused: Note = { action: "details", kind: "refused", text: "⌘K is already used for Command palette: go anywhere, do anything.", take: c("KeyK", { meta: true }) };
+    const row = rowOf(draw({ note: refused }), "details");
+    expect(row).toContain('role="alert"');
+    expect(row).toContain("⌘K is already used for Command palette");
+    expect(row).toContain('data-testid="keys-take"');
+    expect(row).toContain("Use it here instead");
+    const plain = rowOf(draw({ note: { action: "details", kind: "refused", text: "⌘Q belongs to macOS or the window." } }), "details");
+    expect(plain).toContain("⌘Q belongs to macOS or the window.");
+    expect(plain).not.toContain("keys-take");
+    // under its own row only
+    expect(rowOf(draw({ note: refused }), "search")).not.toContain("keys-refused");
+  });
+
+  it("says what using a key here instead did, as a status", () => {
+    const done: Note = { action: "details", kind: "done", text: "⌘K is now for this, and no longer for Command palette: go anywhere, do anything." };
+    const row = rowOf(draw({ note: done }), "details");
+    expect(row).toContain('role="status"');
+    expect(row).toContain('data-testid="keys-done"');
+    expect(row).toContain("no longer for Command palette");
+  });
+
+  it("names the action in the words of the language shown", () => {
+    setLang("ja");
+    expect(text(rowOf(draw(), "settings"))).toContain("設定");
+    expect(text(draw())).toContain("固定");
+    setLang("zh");
+    expect(text(draw())).toContain("快捷键");
+  });
+});
+
+describe("a key pressed while a row waits", () => {
+  const change = (action: KeyAction): Recording => ({ action, add: false });
+  const add = (action: KeyAction): Recording => ({ action, add: true });
+
+  it("is Esc to cancel, and a lone modifier to wait on", () => {
+    expect(recordPress(change("details"), press("Escape", "Escape"), true)).toEqual({ to: "cancel" });
+    expect(recordPress(change("details"), press("Meta", "MetaLeft", { metaKey: true }), true)).toEqual({ to: "keep" });
+    expect(recordPress(change("details"), press("Shift", "ShiftLeft", { shiftKey: true }), true)).toEqual({ to: "keep" });
+    // Esc with a modifier is a key to set, not a cancel
+    expect(recordPress(change("stop"), press("Escape", "Escape", { metaKey: true }), true)).toEqual({ to: "done" });
+    expect(currentKeys(true).stop).toEqual([c("Escape", { meta: true })]);
+  });
+
+  it("sets the key, replacing the ones the action has, or adds it beside them", () => {
+    expect(recordPress(change("new-session"), press("b", "KeyB", { metaKey: true }), true)).toEqual({ to: "done" });
+    expect(currentKeys(true)["new-session"]).toEqual([c("KeyB", { meta: true })]);
+    expect(recordPress(add("new-session"), press("u", "KeyU", { metaKey: true }), true)).toEqual({ to: "done" });
+    expect(currentKeys(true)["new-session"]).toEqual([c("KeyB", { meta: true }), c("KeyU", { meta: true })]);
+    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual({ "new-session": ["Meta+KeyB", "Meta+KeyU"] });
+  });
+
+  it("says a bare key is not enough, and an F key alone is", () => {
+    const out = recordPress(change("details"), press("b", "KeyB"), true);
+    expect(out).toMatchObject({ to: "refused", note: { action: "details", kind: "refused", text: "Hold ⌘, ⌃ or ⌥ with a key." } });
+    expect(recordPress(change("details"), press("b", "KeyB"), false)).toMatchObject({ note: { text: "Hold Ctrl or Alt with a key." } });
+    expect(recordPress(change("details"), press("F6", "F6"), true)).toEqual({ to: "done" });
+  });
+
+  it("refuses a key macOS or text editing keeps, saying why, with nothing to take", () => {
+    expect(recordPress(change("details"), press("q", "KeyQ", { metaKey: true }), true)).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌘Q belongs to macOS or the window." } });
+    expect(recordPress(change("details"), press("c", "KeyC", { metaKey: true }), true)).toMatchObject({ note: { text: "⌘C is for editing text." } });
+    expect(currentKeys(true).details).toEqual(defaultKeys(true).details);
+  });
+
+  it("refuses a key another action has, naming it, and offers to use it here instead", () => {
+    const out = recordPress(change("details"), press("k", "KeyK", { metaKey: true }), true);
+    expect(out).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌘K is already used for Command palette: go anywhere, do anything.", take: c("KeyK", { meta: true }) } });
+    expect(currentKeys(true).search).toEqual(defaultKeys(true).search);
+  });
+
+  it("does not offer a family's key to another action, or any key to a family", () => {
+    // ⌘3 is one of the team's nine: named, and not to be taken from the family
+    const member = recordPress(change("details"), press("3", "Digit3", { metaKey: true }), true);
+    expect(member).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌘3 is already used for Open bot 1 to 9." } });
+    // a family asking for a key another action has
+    const family = recordPress(change("member"), press("k", "KeyK", { altKey: true, metaKey: true }), true);
+    expect(family).toMatchObject({ to: "refused", note: { text: "Hold ⌘, ⌃ or ⌥ and press a number from 1 to 9." } });
+    expect(recordPress(change("member"), press("4", "Digit4", { altKey: true }), true)).toEqual({ to: "done" });
+    expect(currentKeys(true).member).toEqual([c("Digit1", { alt: true })]);
+    // and Alt+4 is the family's now: a plain action cannot have it, nor offer to take it
+    expect(recordPress(change("details"), press("4", "Digit4", { altKey: true }), true)).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌥4 is already used for Open bot 1 to 9." } });
+  });
+
+  it("says the most keys an action can have, when one more is added", () => {
+    for (const k of ["KeyB", "KeyU", "KeyI"]) recordPress(add("details"), press(k.slice(3).toLowerCase(), k, { metaKey: true }), true);
+    expect(currentKeys(true).details).toHaveLength(4);
+    expect(recordPress(add("details"), press("o", "KeyO", { metaKey: true }), true)).toMatchObject({ to: "refused", note: { text: "An action can have 4 keys at most. Remove one first." } });
+  });
+
+  it("words every refusal", () => {
+    expect(refusalWords({ ok: false, why: "system" }, c("KeyQ", { meta: true }), true)).toBe("⌘Q belongs to macOS or the window.");
+    expect(refusalWords({ ok: false, why: "editing" }, c("KeyC", { meta: true }), true)).toBe("⌘C is for editing text.");
+    expect(refusalWords({ ok: false, why: "taken", by: "search" }, c("KeyK", { ctrl: true }), false)).toBe("Ctrl+K is already used for Command palette: go anywhere, do anything.");
+    expect(refusalWords({ ok: false, why: "count" }, c("KeyK"), true)).toBe("An action can have 4 keys at most. Remove one first.");
+    expect(refusalWords({ ok: false, why: "digit" }, c("KeyK"), false)).toBe("Hold Ctrl or Alt and press a number from 1 to 9.");
+  });
+});

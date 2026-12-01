@@ -86,4 +86,5 @@ export const set = {
   "set.updatesStableNote": "Get the nightly build from the newest nightly-<date> release at github.com/mygogocash/manut-ai/releases.",
   "set.channelStable": "Stable",
   "set.channelNightly": "Nightly",
+  "set.shortcuts": "Shortcuts",
 };

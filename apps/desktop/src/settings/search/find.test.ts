@@ -113,9 +113,19 @@ describe("the count on each page", () => {
     expect(providers.whole.has("providers")).toBe(true);
   });
 
-  it("counts the Keyboard list's rows under its heading, the keys the person can set and the fixed ones", () => {
-    const found = searchSettings(t("set.keyboard"));
-    expect(found.counts.general).toBeGreaterThanOrEqual(KEY_ACTIONS.length);
+  it("counts the Shortcuts page's rows under its name, the keys the person can set and the fixed ones (item 99)", () => {
+    const found = searchSettings(t("set.shortcuts"));
+    expect(found.whole.has("shortcuts")).toBe(true);
+    expect(found.counts.shortcuts).toBe(SEARCH_PAGES.shortcuts!.rows().length);
+    expect(found.counts.shortcuts).toBeGreaterThanOrEqual(KEY_ACTIONS.length);
+    // General no longer holds a Keyboard list: its rows are the Shortcuts page's
+    expect(SEARCH_PAGES.general!.rows().some((e) => e.group === "set.keyboard")).toBe(false);
+  });
+
+  it("finds a shortcut by the heading of its group and by the reason it is fixed", () => {
+    expect(searchSettings(t("keysheet.group.chat")).counts.shortcuts).toBeGreaterThanOrEqual(3);
+    expect(rowShown("shortcuts", t("key.cardKeys"), "approval", t("key.fixed.card"))).toBe(true);
+    expect(rowShown("shortcuts", t("key.search"), "approval", undefined)).toBe(false);
   });
 });
 

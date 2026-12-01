@@ -53,8 +53,9 @@ describe("the key sheet", () => {
     const card = rows.find((r) => r.includes("1 · 2 · 3"))!;
     expect(card).toContain("Deny · Allow once · Allow for session (focused card)");
     expect(card).not.toContain("keysheet-change");
+    // Esc is Stop's key, which the person can set (item 99): it has its Change like any other
     const esc = rows.find((r) => r.includes("Stop the running answer"))!;
-    expect(esc).not.toContain("keysheet-change");
+    expect(esc).toContain("keysheet-change");
   });
 
   it("says None for an action with no key, and still offers Change on it", () => {
@@ -84,9 +85,9 @@ describe("the key sheet", () => {
     expect(count(none, 'data-testid="keysheet-row"')).toBe(0);
   });
 
-  it("ends on the link to the Keyboard list where a key is set, and Esc", () => {
+  it("ends on the link to the Shortcuts page where a key is set, and Esc", () => {
     const html = draw();
-    expect(html).toMatch(/<button[^>]*data-testid="keysheet-settings"[^>]*>Change shortcuts in Settings › General › Keyboard<\/button>/);
+    expect(html).toMatch(/<button[^>]*data-testid="keysheet-settings"[^>]*>Change shortcuts in Settings › Shortcuts<\/button>/);
     expect(html).toMatch(/<span class="pal-fh pal-fe">.*Esc.*closes<\/span><\/div>/);
   });
 

@@ -1,23 +1,35 @@
-// The app-wide shortcuts the person can set (item 99): each action's keys, as defaults for this computer's system and the
+// The shortcuts the person can set (item 99): each action's keys, as defaults for this computer's system and the
 // person's own choices, kept on this Mac only (`manut.keys`, never sent). `shortcuts.ts` reads them for every key press, and
-// Settings › General's Keyboard list sets them. The key sheet (item 167d, ⌘/ by default) lists every one of them, and the fixed
-// keys, in one place; each place that shows an action's key (the palette's rows, a button's tooltip, an empty state) reads it
-// from here, so it is always the key the person set (keyHints.ts).
+// Settings › Shortcuts (settings/ShortcutsPage.tsx) sets them. The key sheet (item 167d, ⌘/ by default) lists every one of them,
+// and the fixed keys, in one place; each place that shows an action's key (the palette's rows, a button's tooltip, an empty
+// state) reads it from here, so it is always the key the person set (keyHints.ts).
 //
 // A chord is the exact modifiers held and one key, named by where it stands (`KeyboardEvent.code`): a letter is still matched
 // by the letter it types on a Latin layout (so Dvorak's ⌘K is the K key), and by where it stands on another script's layout
 // (Korean, Thai, Russian); the backquote only by where it stands, as layouts print other characters there; any other key by
-// where it stands or by the character it types. Fixed, and never set here: ⌘1 to ⌘9 (team members), Esc (stop), an approval
-// card's 1, 2 and 3, and session splits' own keys. The bottom panel's splits are settable too. Keys macOS or text editing keep (⌘Q, ⌘W, ⌘C and the like)
-// are refused, and so are keys another action already has.
+// where it stands or by the character it types.
+//
+// Two actions stand for nine keys each, a family: opening team member 1 to 9 (⌘1 to ⌘9) and running saved terminal script 1 to 9
+// (⌃1 to ⌃9). Their one chord names the modifiers and carries the digit 1 (`Digit1`), and the other eight digits go with it, so
+// the person sets the modifiers and the numbers stay the numbers. Fixed, and never set here: an approval card's 1, 2 and 3 (an
+// approval's keys stay where its card says they are), and the terminal's own text and pane keys (keyList.ts says why each is).
+// Keys macOS or text editing keep (⌘Q, ⌘W, ⌘C and the like) are refused, and so are keys another action already has.
 //
 // Pure but for the small store at the end, so a test reads every rule without a DOM.
 import { changes } from "../lib/changes";
 
-export type KeyAction = "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "lane-switcher" | "nav-back" | "nav-forward" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "terminal-split-right" | "terminal-split-down";
+export type KeyAction = "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "lane-switcher" | "nav-back" | "nav-forward" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "terminal-split-right" | "terminal-split-down" | "member" | "script" | "stop";
 
-/** In the order Settings lists them. */
-export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "lane-switcher", "nav-back", "nav-forward", "sidebar", "graph", "terminal", "pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down", "quick-open"];
+/** In the order Settings lists them: an action added later goes last, so the keys a person set before it stay as they were. */
+export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "lane-switcher", "nav-back", "nav-forward", "sidebar", "graph", "terminal", "pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down", "quick-open", "member", "script", "stop"];
+
+/** The most keys one action may have: more than a person can tell apart, and what `parseKeys` reads back. */
+export const MAX_KEYS = 4;
+
+/** An action that stands for the digits 1 to 9 at once, by the one chord it keeps (its modifiers, with `Digit1`). */
+export type FamilyAction = "member" | "script";
+export const isFamily = (a: KeyAction): a is FamilyAction => a === "member" || a === "script";
+const DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 export interface Chord {
   readonly meta: boolean;
@@ -30,8 +42,9 @@ export interface Chord {
 
 export type Keys = Readonly<Record<KeyAction, readonly Chord[]>>;
 
-/** The keys a chord may end in: letters, digits, the punctuation keys, F1 to F12, and a few named keys. */
-const CODE = /^(Key[A-Z]|Digit[0-9]|Period|Comma|Slash|Semicolon|Quote|BracketLeft|BracketRight|Backslash|Minus|Equal|Backquote|F([1-9]|1[0-2])|Enter|Space|Arrow(Up|Down|Left|Right))$/;
+/** The keys a chord may end in: letters, digits, the punctuation keys, F1 to F12, and a few named keys. Escape is there for Stop's
+ *  own default; a press of it never sets a key (Esc cancels Change), so it is only ever read back. */
+const CODE = /^(Key[A-Z]|Digit[0-9]|Period|Comma|Slash|Semicolon|Quote|BracketLeft|BracketRight|Backslash|Minus|Equal|Backquote|F([1-9]|1[0-2])|Enter|Space|Escape|Arrow(Up|Down|Left|Right))$/;
 
 /** The characters each punctuation and digit key types, for a press that names no key (an engine with no `code`). */
 const CHARS: Record<string, readonly string[]> = {
@@ -48,6 +61,7 @@ const CHARS: Record<string, readonly string[]> = {
   Backquote: ["`"],
   Enter: ["Enter"],
   Space: [" "],
+  Escape: ["Escape"],
   ArrowUp: ["ArrowUp"],
   ArrowDown: ["ArrowDown"],
   ArrowLeft: ["ArrowLeft"],
@@ -99,6 +113,12 @@ export function defaultKeys(mac: boolean): Keys {
     // History through pages and lanes, as Paradev's NAVIGATE_BACK and NAVIGATE_FORWARD. A terminal keeps its pane keys.
     "nav-back": [chord("BracketLeft", m)],
     "nav-forward": [chord("BracketRight", m)],
+    // The two families (above): the team's nine and the saved scripts' nine. The scripts use Control on macOS too, as they always
+    // did; off macOS both use Ctrl, and a saved script wins over the member with its number (`onTerminalKey` takes it first).
+    member: [chord("Digit1", m)],
+    script: [chord("Digit1", { ctrl: true })],
+    // Esc, as it always was: the first thing an open popover, field or dialog wants it for still takes it first (shortcuts.ts)
+    stop: [chord("Escape")],
   };
 }
 
@@ -128,19 +148,39 @@ export function chordFromEvent(e: Press): Chord | null {
   return c;
 }
 
-/** Saved scripts always use Control, including on macOS. Bare digits and Command digits keep their meaning. */
-export function terminalScriptIndex(e: Press): number | null {
-  if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return null;
-  const digit = e.code ? /^Digit([1-9])$/.exec(e.code)?.[1] : (/^[1-9]$/.test(e.key) ? e.key : null);
-  return digit ? Number(digit) - 1 : null;
+/** Which of a family's nine digits press `e` is (0 for the first), or null: one of the family's chords' modifiers held exactly with
+ *  a digit key from 1 to 9, by where it stands, or by the character when the engine names no key. The team's nine also take the
+ *  number pad's digits, as they always did; the saved scripts' nine never did. */
+export function familyDigit(action: FamilyAction, chords: readonly Chord[], e: Press): number | null {
+  for (const c of chords) {
+    if (e.metaKey !== c.meta || e.ctrlKey !== c.ctrl || e.altKey !== c.alt || e.shiftKey !== c.shift) continue;
+    const digit = e.code ? (/^Digit([1-9])$/.exec(e.code)?.[1] ?? (action === "member" ? /^Numpad([1-9])$/.exec(e.code)?.[1] : undefined)) : /^[1-9]$/.exec(e.key)?.[0];
+    if (digit) return Number(digit) - 1;
+  }
+  return null;
 }
 
-/** Why a chord cannot be set, or null: macOS or the window keep it, text editing does, or it opens a team member. */
-export function reservedFor(c: Chord, mac: boolean): "system" | "editing" | "members" | "scripts" | null {
-  if (c.ctrl && !c.meta && !c.alt && !c.shift && /^Digit[1-9]$/.test(c.code)) return "scripts";
+/** The saved script a press runs (0 for the first), or null. Saved scripts use Control, including on macOS, unless the person set
+ *  other keys for them. Bare digits and Command digits keep their meaning. */
+export function terminalScriptIndex(e: Press, keys: Keys = currentKeys()): number | null {
+  return familyDigit("script", keys.script, e);
+}
+
+/** A press of a digit with the modifiers held, as the one chord a family keeps (`Digit1` and those modifiers), or null when the key
+ *  is not a digit from 1 to 9. */
+export function familyChord(c: Chord): Chord | null {
+  return /^Digit[1-9]$/.test(c.code) ? { ...c, code: "Digit1" } : null;
+}
+
+/** The chords an action's keys stand for: each of them, and for a family the nine digits with its modifiers. */
+function held(action: KeyAction, chords: readonly Chord[]): Chord[] {
+  return isFamily(action) ? chords.flatMap((c) => DIGITS.map((d): Chord => ({ ...c, code: `Digit${d}` }))) : [...chords];
+}
+
+/** Why a chord cannot be set, or null: macOS or the window keep it, or text editing does. */
+export function reservedFor(c: Chord, mac: boolean): "system" | "editing" | null {
   const mod = mac ? c.meta && !c.ctrl : c.ctrl && !c.meta;
   const only = mod && !c.alt;
-  if (only && !c.shift && /^Digit[1-9]$/.test(c.code)) return "members";
   if (mac && only && !c.shift && ["KeyQ", "KeyW", "KeyH", "KeyM"].includes(c.code)) return "system";
   if (mac && c.meta && c.alt && !c.ctrl && !c.shift && c.code === "KeyH") return "system";
   if (!mac && c.alt && !c.ctrl && !c.meta && !c.shift && c.code === "F4") return "system";
@@ -151,9 +191,13 @@ export function reservedFor(c: Chord, mac: boolean): "system" | "editing" | "mem
   return null;
 }
 
-/** The other action that already has chord `c`, if one does. */
+/** The other action that already has chord `c` (for a family, any of its nine), if one does. The team's keys and the saved scripts'
+ *  are the one pair that may share their keys: off macOS both are Ctrl and a digit, and a saved script wins over the member with
+ *  its number, which `onTerminalKey` does by taking the script's key first. */
 export function takenBy(keys: Keys, action: KeyAction, c: Chord): KeyAction | null {
-  return KEY_ACTIONS.find((a) => a !== action && keys[a].some((k) => sameChord(k, c))) ?? null;
+  const mine = held(action, [c]);
+  const pair = (a: KeyAction) => isFamily(action) && isFamily(a);
+  return KEY_ACTIONS.find((a) => a !== action && !pair(a) && held(a, keys[a]).some((k) => mine.some((m) => sameChord(k, m)))) ?? null;
 }
 
 const KEY_LABEL: Record<string, string> = {
@@ -170,12 +214,13 @@ const KEY_LABEL: Record<string, string> = {
   Backquote: "`",
   Enter: "↩",
   Space: "Space",
+  Escape: "Esc",
   ArrowUp: "↑",
   ArrowDown: "↓",
   ArrowLeft: "←",
   ArrowRight: "→",
 };
-const keyLabel = (code: string) => /^Key([A-Z])$/.exec(code)?.[1] ?? /^Digit([0-9])$/.exec(code)?.[1] ?? KEY_LABEL[code] ?? code;
+const keyLabel =(code: string) => /^Key([A-Z])$/.exec(code)?.[1] ?? /^Digit([0-9])$/.exec(code)?.[1] ?? KEY_LABEL[code] ?? code;
 
 /** A chord as one cap for each key, as the canvas's Search board draws a row's key (`⌘` and `N` side by side): `["⇧", "⌘", "G"]` on
  *  macOS (⌃⌥⇧⌘ in Apple's order), `["Ctrl", "Shift", "G"]` elsewhere. */
@@ -199,6 +244,12 @@ export function chordAria(c: Chord): string {
 
 /** An action's keys as Settings shows them: `⌘N · ⌘T`. */
 export const keysText = (cs: readonly Chord[], mac: boolean) => cs.map((c) => chordText(c, mac)).join(" · ");
+
+/** One of an action's chords as the person reads it: a family's as its first and its last (`⌘1 … ⌘9`), any other as `chordText`. */
+export const chordLabel = (action: KeyAction, c: Chord, mac: boolean): string => (isFamily(action) ? `${chordText(c, mac)} … ${chordText({ ...c, code: "Digit9" }, mac)}` : chordText(c, mac));
+
+/** An action's keys as the key sheet and Settings › Shortcuts write them, a family's as `chordLabel` does. */
+export const actionKeysText = (action: KeyAction, cs: readonly Chord[], mac: boolean): string => cs.map((c) => chordLabel(action, c, mac)).join(" · ");
 
 /** A chord as it is kept: `Meta+Shift+KeyG`. */
 export const chordString = (c: Chord) => [c.ctrl && "Ctrl", c.meta && "Meta", c.alt && "Alt", c.shift && "Shift", c.code].filter(Boolean).join("+");
@@ -226,8 +277,12 @@ export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyA
   const out: Partial<Record<KeyAction, Chord[]>> = {};
   for (const a of KEY_ACTIONS) {
     const list = (v as Record<string, unknown>)[a];
-    if (!Array.isArray(list) || list.length > 4) continue;
-    const chords = list.map(parseChord);
+    if (!Array.isArray(list) || list.length > MAX_KEYS) continue;
+    // a family keeps its modifiers and the digit 1 only: any other digit read back is the same row of nine, written once
+    const chords = list.map((s) => {
+      const c = parseChord(s);
+      return c && isFamily(a) ? familyChord(c) : c;
+    });
     if (chords.some((c) => !c || reservedFor(c, mac))) continue;
     out[a] = chords as Chord[];
   }
@@ -270,18 +325,81 @@ export function currentKeys(mac: boolean = isMacHere()): Keys {
   return Object.fromEntries(KEY_ACTIONS.map((a) => [a, o[a] ?? d[a]])) as unknown as Keys;
 }
 
+/** What setting keys came to: done, or refused with why. `digit` is a family's chord with no digit key from 1 to 9, `count` is more
+ *  than `MAX_KEYS`, and `taken` names the action that has the chord (`by`). */
+export type SetResult = { ok: true } | { ok: false; why: "system" | "editing" | "taken" | "digit" | "count"; by?: KeyAction };
+
+/** Why chord `c` cannot be given to `action`, or null: the checks Settings makes for every key. A family's chord is made the one
+ *  chord it keeps (`familyChord`) before it is looked at, so its nine digits are what is checked. */
+function problem(keys: Keys, action: KeyAction, c: Chord, mac: boolean): Exclude<SetResult, { ok: true }> | null {
+  if (isFamily(action) && !familyChord(c)) return { ok: false, why: "digit" };
+  const reserved = held(action, [c]).map((k) => reservedFor(k, mac)).find(Boolean);
+  if (reserved) return { ok: false, why: reserved };
+  const by = takenBy(keys, action, c);
+  return by ? { ok: false, why: "taken", by } : null;
+}
+
+/** A chord as the action keeps it: a family's is its modifiers with the digit 1. */
+const kept = (action: KeyAction, c: Chord): Chord => (isFamily(action) ? (familyChord(c) ?? c) : c);
+
+/** The chords of `list` once each, in order. */
+const once = (list: readonly Chord[]): Chord[] => list.filter((c, i) => list.findIndex((d) => sameChord(c, d)) === i);
+
 /** Sets an action's keys, after the same checks Settings makes: refused (with why) when a chord is kept by the system or
- *  text editing, or another action has it. */
-export function setKeys(action: KeyAction, chords: readonly Chord[], mac: boolean = isMacHere()): { ok: true } | { ok: false; why: "system" | "editing" | "members" | "scripts" | "taken"; by?: KeyAction } {
+ *  text editing, or another action has it, or there are more than `MAX_KEYS`. */
+export function setKeys(action: KeyAction, chords: readonly Chord[], mac: boolean = isMacHere()): SetResult {
   const keys = currentKeys(mac);
-  for (const c of chords) {
-    const reserved = reservedFor(c, mac);
-    if (reserved) return { ok: false, why: reserved };
-    const by = takenBy(keys, action, c);
-    if (by) return { ok: false, why: "taken", by };
+  const list = once(chords.map((c) => kept(action, c)));
+  if (list.length > MAX_KEYS) return { ok: false, why: "count" };
+  for (const c of list) {
+    const bad = problem(keys, action, c, mac);
+    if (bad) return bad;
   }
-  saveOwn({ ...readOwn(), [action]: [...chords] });
+  saveOwn({ ...readOwn(), [action]: list });
   return { ok: true };
+}
+
+/** Gives an action one more key, beside the ones it has (item 99: ⌘N and ⌘T are both New chat). Only the new chord is checked: the
+ *  ones it has are the person's, or the defaults, as they stand. A key the action already has is left as it is. */
+export function addKey(action: KeyAction, chord: Chord, mac: boolean = isMacHere()): SetResult {
+  const keys = currentKeys(mac);
+  const c = kept(action, chord);
+  const have = keys[action];
+  if (have.some((k) => sameChord(k, c))) return { ok: true };
+  if (have.length >= MAX_KEYS) return { ok: false, why: "count" };
+  const bad = problem(keys, action, c, mac);
+  if (bad) return bad;
+  saveOwn({ ...readOwn(), [action]: [...have, c] });
+  return { ok: true };
+}
+
+/** Takes one key off an action, which then has the others, or none. */
+export function removeKey(action: KeyAction, chord: Chord, mac: boolean = isMacHere()): void {
+  saveOwn({ ...readOwn(), [action]: currentKeys(mac)[action].filter((k) => !sameChord(k, chord)) });
+}
+
+/** Gives `chord` to `action` although another action has it, which then loses that one key (and has none if it was its only one).
+ *  With `replace` the action has only that key afterwards, as Change leaves it; without, the key joins the ones it has, as Add does.
+ *  Only a plain key can be taken: one that is part of a family's nine is not taken from the family, which the person changes on its
+ *  own row first; and a family does not take. Refused with the same reasons as `addKey` otherwise. */
+export function takeKey(action: KeyAction, chord: Chord, mac: boolean = isMacHere(), replace = false): SetResult {
+  const keys = currentKeys(mac);
+  const c = kept(action, chord);
+  const by = isFamily(action) ? null : takenBy(keys, action, c);
+  if (!by || isFamily(by)) return { ok: false, why: "taken", ...(by ? { by } : {}) };
+  const reserved = reservedFor(c, mac);
+  if (reserved) return { ok: false, why: reserved };
+  const have = replace ? [] : keys[action];
+  const next = have.some((k) => sameChord(k, c)) ? have : [...have, c];
+  if (next.length > MAX_KEYS) return { ok: false, why: "count" };
+  saveOwn({ ...readOwn(), [by]: keys[by].filter((k) => !sameChord(k, c)), [action]: next });
+  return { ok: true };
+}
+
+/** The actions whose keys are not their defaults'. */
+export function changedKeys(keys: Keys, defaults: Keys): KeyAction[] {
+  const same = (a: readonly Chord[], b: readonly Chord[]) => a.length === b.length && a.every((c, i) => sameChord(c, b[i]!));
+  return KEY_ACTIONS.filter((a) => !same(keys[a], defaults[a]));
 }
 
 /** An action back to its default keys, or every action when none is named. */

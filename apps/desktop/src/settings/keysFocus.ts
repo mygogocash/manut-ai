@@ -1,6 +1,6 @@
-// Where Settings › General › Keyboard takes the eye when it opens from the key sheet (item 167d): the sheet's Change on a row asks
-// for that action's row, its link at the foot for the list. The list may not be on screen yet (Settings opens on another page, or
-// not at all), so the ask waits for it, and goes stale after a few seconds so a later visit to Settings is never moved by it.
+// Where Settings › Shortcuts takes the eye when it opens from the key sheet (item 167d): the sheet's Change on a row asks for that
+// action's row, its link at the foot for the page's head. The page may not be on screen yet (Settings opens on another page, or not at
+// all), so the ask waits for it, and goes stale after a few seconds so a later visit to Settings is never moved by it.
 import { changes } from "../lib/changes";
 import type { KeyAction } from "../app/keys";
 
@@ -10,7 +10,7 @@ const STALE_MS = 3000;
 let wanted: { what: KeysFocus; at: number } | null = null;
 const listeners = changes();
 
-/** Ask the Keyboard list to scroll to `what` and focus it: an action's Change, or the list's own head. */
+/** Ask the Shortcuts page to scroll to `what` and focus it: an action's Change, or the page's own head. */
 export function askKeysFocus(what: KeysFocus, now = Date.now()): void {
   wanted = { what, at: now };
   listeners.emitSnapshot();

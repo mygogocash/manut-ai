@@ -86,4 +86,5 @@ export const set: Record<keyof typeof en, string> = {
   "set.updatesStableNote": "请前往 github.com/mygogocash/manut-ai/releases，在最新的 nightly-<date> 发布中下载每日构建版。",
   "set.channelStable": "稳定版",
   "set.channelNightly": "每日构建版",
+  "set.shortcuts": "快捷键",
 };

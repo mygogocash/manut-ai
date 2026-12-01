@@ -18,6 +18,7 @@ import { ArtifactLinksPage } from "./ArtifactLinksPage";
 import { RemotePage } from "./RemotePage";
 import { MachinesPage } from "./MachinesPage";
 import { VoicePage } from "./VoicePage";
+import { ShortcutsPage } from "./ShortcutsPage";
 import { ComputerPage } from "./ComputerPage";
 import { McpSkillsPage } from "./mcp/McpSkillsPage";
 import { WorkflowsPage } from "../workflows/WorkflowsPage";
@@ -41,6 +42,8 @@ const CodeView = () => createElement(CodePreferences);
 export const PAGES: Page[] = [
   // drawn by Settings.slot.tsx itself (GeneralPage), which is also what an id it does not know shows
   { id: "general", label: "set.general", icon: "gear", where: "everyday" },
+  // every keyboard shortcut by group: set, add, remove and reset a key, kept on this Mac only (item 99, ShortcutsPage.tsx)
+  { id: "shortcuts", label: "set.shortcuts", icon: "keyboard", where: "everyday", view: ShortcutsPage },
   // the chat box's microphone and voice mode: the language spoken, this Mac or Apple, the voice (VoicePage.tsx)
   { id: "voice", label: "set.voice", icon: "mic", where: "everyday", view: VoicePage },
   // reaching this Mac from a paired phone: the switch behind a consent sheet, off by default, pairing with the typed code,

@@ -2,7 +2,7 @@
 // presses can become keys, which keys are refused and why, how they are kept on this Mac and read back, and that the app's
 // shortcuts follow them.
 import { beforeEach, describe, expect, it } from "vitest";
-import { chordFromEvent, chordString, chordText, currentKeys, defaultKeys, forgetKeys, KEY_ACTIONS, keysText, KEYS_KEY, matches, parseChord, parseKeys, reservedFor, resetKeys, setKeys, takenBy, terminalScriptIndex, type Chord } from "./keys";
+import { actionKeysText, addKey, changedKeys, chordFromEvent, chordLabel, chordString, chordText, currentKeys, defaultKeys, familyChord, familyDigit, forgetKeys, KEY_ACTIONS, keysText, KEYS_KEY, matches, MAX_KEYS, parseChord, parseKeys, removeKey, reservedFor, resetKeys, setKeys, takeKey, takenBy, terminalScriptIndex, type Chord } from "./keys";
 import { shortcutFor } from "./shortcuts";
 
 const storage = new Map<string, string>();
@@ -123,12 +123,13 @@ describe("a press that sets keys", () => {
     expect(chordFromEvent(press("Meta", "MetaLeft", { metaKey: true }))).toBeNull();
     expect(chordFromEvent(press("PageUp", "PageUp", { metaKey: true }))).toBeNull();
   });
-  it("is refused when macOS or the window keep it, text editing does, or it opens a team member", () => {
+  it("is refused when macOS or the window keep it, or text editing does", () => {
     expect(reservedFor(c("KeyQ", { meta: true }), true)).toBe("system");
     expect(reservedFor(c("KeyW", { meta: true }), true)).toBe("system");
     expect(reservedFor(c("KeyC", { meta: true }), true)).toBe("editing");
     expect(reservedFor(c("KeyZ", { meta: true, shift: true }), true)).toBe("editing");
-    expect(reservedFor(c("Digit3", { meta: true }), true)).toBe("members");
+    // ⌘3 opens a team member, but that is the team's own key now (a family, below), so it is taken and not reserved
+    expect(reservedFor(c("Digit3", { meta: true }), true)).toBeNull();
     expect(reservedFor(c("KeyY", { ctrl: true }), false)).toBe("editing");
     expect(reservedFor(c("F4", { alt: true }), false)).toBe("system");
     expect(reservedFor(c("KeyP", { meta: true }), true)).toBeNull();
@@ -209,16 +210,208 @@ it("Quick open uses an accepted Command/Ctrl+P and can be remapped", () => {
 });
 
 describe("terminal scripts keep Control digits and leave Command digits to the team", () => {
-  it("recognises the nine positions and reserves them from settable keys", () => {
+  it("recognises the nine positions and keeps them from the other actions", () => {
     for (let i = 1; i <= 9; i++) {
       expect(terminalScriptIndex(press(String(i), `Digit${i}`, { ctrlKey: true }))).toBe(i - 1);
       expect(terminalScriptIndex(press(String(i), `Digit${i}`, { metaKey: true }))).toBeNull();
       expect(shortcutFor(press(String(i), `Digit${i}`, { metaKey: true }), true)).toEqual({ kind: "bot", index: i - 1 });
-      for (const mac of [true, false]) expect(setKeys("search", [c(`Digit${i}`, { ctrl: true })], mac)).toEqual({ ok: false, why: "scripts" });
+      // taken by the scripts' nine on a Mac, and by the team's first (which shares Ctrl and the digits with them) elsewhere
+      expect(setKeys("search", [c(`Digit${i}`, { ctrl: true })], true)).toEqual({ ok: false, why: "taken", by: "script" });
+      expect(setKeys("search", [c(`Digit${i}`, { ctrl: true })], false)).toEqual({ ok: false, why: "taken", by: "member" });
     }
     expect(terminalScriptIndex(press("1", "Digit1", { ctrlKey: true, shiftKey: true }))).toBeNull();
     expect(terminalScriptIndex(press("1", "Digit1", { ctrlKey: true, altKey: true }))).toBeNull();
     expect(terminalScriptIndex(press("0", "Digit0", { ctrlKey: true }))).toBeNull();
     expect(terminalScriptIndex(press("1", "Numpad1", { ctrlKey: true }))).toBeNull();
+  });
+});
+
+describe("the team's nine and the scripts' nine are families the person sets (item 99)", () => {
+  it("each keeps one chord, its modifiers with the digit 1, and shows as its first key and its last", () => {
+    for (const mac of [true, false]) {
+      const d = defaultKeys(mac);
+      expect(d.member).toEqual([c("Digit1", mac ? { meta: true } : { ctrl: true })]);
+      expect(d.script).toEqual([c("Digit1", { ctrl: true })]);
+      expect(actionKeysText("member", d.member, mac)).toBe(mac ? "⌘1 … ⌘9" : "Ctrl+1 … Ctrl+9");
+      expect(actionKeysText("script", d.script, mac)).toBe(mac ? "⌃1 … ⌃9" : "Ctrl+1 … Ctrl+9");
+    }
+    expect(chordLabel("search", c("KeyK", { meta: true }), true)).toBe("⌘K");
+    expect(familyChord(c("Digit7", { alt: true }))).toEqual(c("Digit1", { alt: true }));
+    expect(familyChord(c("KeyK", { alt: true }))).toBeNull();
+  });
+
+  it("open the member whose number is pressed, by where the key stands, on the number pad too", () => {
+    for (let i = 1; i <= 9; i++) {
+      expect(shortcutFor(press(String(i), `Digit${i}`, { metaKey: true }), true)).toEqual({ kind: "bot", index: i - 1 });
+      expect(shortcutFor(press(String(i), `Numpad${i}`, { metaKey: true }), true)).toEqual({ kind: "bot", index: i - 1 });
+      // no key named: the character says it
+      expect(shortcutFor(press(String(i), undefined, { metaKey: true }), true)).toEqual({ kind: "bot", index: i - 1 });
+    }
+    expect(shortcutFor(press("0", "Digit0", { metaKey: true }), true)).toBeNull();
+    expect(shortcutFor(press("1", "Digit1", { metaKey: true, shiftKey: true }), true)).toBeNull();
+    expect(shortcutFor(press("1", "Digit1", { metaKey: true, altKey: true }), true)).toBeNull();
+    // a keyboard whose digit row types symbols still opens the member: the key is named by where it stands
+    expect(shortcutFor(press("&", "Digit1", { metaKey: true }), true)).toEqual({ kind: "bot", index: 0 });
+  });
+
+  it("follow the modifiers the person chose, whichever digit they pressed, and leave the old ones", () => {
+    expect(setKeys("member", [c("Digit5", { alt: true })], true)).toEqual({ ok: true });
+    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual({ member: ["Alt+Digit1"] });
+    expect(shortcutFor(press("3", "Digit3", { altKey: true }), true)).toEqual({ kind: "bot", index: 2 });
+    expect(shortcutFor(press("9", "Digit9", { altKey: true }), true)).toEqual({ kind: "bot", index: 8 });
+    expect(shortcutFor(press("3", "Digit3", { metaKey: true }), true)).toBeNull();
+    forgetKeys();
+    expect(actionKeysText("member", currentKeys(true).member, true)).toBe("⌥1 … ⌥9");
+    resetKeys("member");
+    expect(shortcutFor(press("3", "Digit3", { metaKey: true }), true)).toEqual({ kind: "bot", index: 2 });
+  });
+
+  it("run the saved script whose number is pressed, with the modifiers the person chose", () => {
+    expect(terminalScriptIndex(press("4", "Digit4", { ctrlKey: true }))).toBe(3);
+    expect(setKeys("script", [c("Digit2", { ctrl: true, alt: true })], true)).toEqual({ ok: true });
+    expect(terminalScriptIndex(press("4", "Digit4", { ctrlKey: true, altKey: true }))).toBe(3);
+    expect(terminalScriptIndex(press("4", "Digit4", { ctrlKey: true }))).toBeNull();
+    expect(familyDigit("script", currentKeys(true).script, press("4", "Numpad4", { ctrlKey: true, altKey: true }))).toBeNull();
+    expect(familyDigit("member", currentKeys(true).member, press("4", "Numpad4", { metaKey: true }))).toBe(3);
+  });
+
+  it("refuse a key that is not a digit, and take all nine digits from the other actions", () => {
+    expect(setKeys("member", [c("KeyK", { alt: true })], true)).toEqual({ ok: false, why: "digit" });
+    expect(addKey("script", c("Period", { ctrl: true }), true)).toEqual({ ok: false, why: "digit" });
+    // ⌘3 is the team's: every digit with ⌘ is, so another action cannot have one
+    for (let i = 1; i <= 9; i++) expect(setKeys("search", [c(`Digit${i}`, { meta: true })], true)).toEqual({ ok: false, why: "taken", by: "member" });
+    // and a family cannot take a chord another action has, by any one of its nine
+    expect(setKeys("search", [c("Digit4", { alt: true })], true)).toEqual({ ok: true });
+    expect(setKeys("member", [c("Digit1", { alt: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
+    // once the team gives its keys up, the digits are free for another action
+    resetKeys();
+    expect(setKeys("member", [], true)).toEqual({ ok: true });
+    expect(setKeys("search", [c("Digit3", { meta: true })], true)).toEqual({ ok: true });
+    expect(shortcutFor(press("3", "Digit3", { metaKey: true }), true)).toEqual({ kind: "search" });
+  });
+
+  it("may share their modifiers with each other, as they do off macOS: a script that exists wins", () => {
+    expect(takenBy(defaultKeys(false), "member", c("Digit1", { ctrl: true }))).toBeNull();
+    expect(takenBy(defaultKeys(false), "script", c("Digit1", { ctrl: true }))).toBeNull();
+    expect(setKeys("member", [c("Digit1", { ctrl: true })], true)).toEqual({ ok: true });
+  });
+
+  it("are read back as the one chord they keep, and an action that cannot be read keeps its default", () => {
+    expect(parseKeys(JSON.stringify({ member: ["Alt+Digit5"], script: ["Ctrl+Alt+Digit1"] }), true)).toEqual({ member: [c("Digit1", { alt: true })], script: [c("Digit1", { ctrl: true, alt: true })] });
+    expect(parseKeys(JSON.stringify({ member: ["Meta+KeyK"] }), true)).toEqual({});
+    expect(parseKeys(JSON.stringify({ member: [] }), true)).toEqual({ member: [] });
+  });
+});
+
+describe("Stop is a key the person can set, and Esc is its first (item 99)", () => {
+  it("is Esc to begin with, shown as Esc, and never set from a bare Esc press (Esc cancels Change)", () => {
+    expect(defaultKeys(true).stop).toEqual([c("Escape")]);
+    expect(keysText(defaultKeys(true).stop, true)).toBe("Esc");
+    expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "stop" });
+    expect(shortcutFor(press("Escape", "Escape", { metaKey: true }), true)).toBeNull();
+    expect(chordFromEvent(press("Escape", "Escape"))).toBeNull();
+    expect(chordFromEvent(press("Escape", "Escape", { metaKey: true }))).toEqual(c("Escape", { meta: true }));
+    expect(parseChord("Escape")).toEqual(c("Escape"));
+  });
+
+  it("can have another key beside Esc, or instead of it, and gets Esc back from Reset", () => {
+    expect(addKey("stop", c("Backslash", { meta: true }), true)).toEqual({ ok: true });
+    expect(shortcutFor(press("\\", "Backslash", { metaKey: true }), true)).toEqual({ kind: "stop" });
+    expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "stop" });
+    removeKey("stop", c("Escape"), true);
+    expect(shortcutFor(press("Escape", "Escape"), true)).toBeNull();
+    expect(shortcutFor(press("\\", "Backslash", { metaKey: true }), true)).toEqual({ kind: "stop" });
+    forgetKeys();
+    expect(shortcutFor(press("Escape", "Escape"), true)).toBeNull();
+    resetKeys("stop");
+    expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "stop" });
+  });
+
+  it("never takes a key another action has: Esc stays last in the order a press is read", () => {
+    expect(setKeys("stop", [c("KeyK", { meta: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
+  });
+});
+
+describe("an action can hold several keys (item 99)", () => {
+  it("adds one beside the others, ignores one it has, and stops at the most", () => {
+    expect(addKey("details", c("KeyB", { meta: true }), true)).toEqual({ ok: true });
+    expect(keysText(currentKeys(true).details, true)).toBe("⌘. · ⌘B");
+    expect(addKey("details", c("KeyB", { meta: true }), true)).toEqual({ ok: true });
+    expect(currentKeys(true).details).toHaveLength(2);
+    expect(JSON.parse(storage.get(KEYS_KEY)!)).toEqual({ details: ["Meta+Period", "Meta+KeyB"] });
+    expect(addKey("details", c("KeyU", { meta: true }), true)).toEqual({ ok: true });
+    expect(addKey("details", c("KeyI", { meta: true }), true)).toEqual({ ok: true });
+    expect(currentKeys(true).details).toHaveLength(MAX_KEYS);
+    expect(addKey("details", c("KeyO", { meta: true }), true)).toEqual({ ok: false, why: "count" });
+    expect(setKeys("details", [c("KeyB", { meta: true }), c("KeyU", { meta: true }), c("KeyI", { meta: true }), c("KeyO", { meta: true }), c("KeyE", { meta: true })], true)).toEqual({ ok: false, why: "count" });
+    // the same key written twice is one key
+    expect(setKeys("details", [c("KeyB", { meta: true }), c("KeyB", { meta: true })], true)).toEqual({ ok: true });
+    expect(currentKeys(true).details).toEqual([c("KeyB", { meta: true })]);
+  });
+
+  it("checks only the key it adds: the keys it has are the person's, or the defaults", () => {
+    // New chat has ⌘N and ⌘T to begin with; adding a third key does not look at them again
+    expect(addKey("new-session", c("KeyB", { meta: true }), true)).toEqual({ ok: true });
+    expect(keysText(currentKeys(true)["new-session"], true)).toBe("⌘N · ⌘T · ⌘B");
+    expect(addKey("settings", c("KeyK", { meta: true }), true)).toEqual({ ok: false, why: "taken", by: "search" });
+    expect(addKey("settings", c("KeyQ", { meta: true }), true)).toEqual({ ok: false, why: "system" });
+    expect(addKey("settings", c("KeyC", { meta: true }), true)).toEqual({ ok: false, why: "editing" });
+  });
+
+  it("removes one key and leaves the others, down to none, and Reset brings the defaults back", () => {
+    removeKey("new-session", c("KeyT", { meta: true }), true);
+    expect(keysText(currentKeys(true)["new-session"], true)).toBe("⌘N");
+    expect(shortcutFor(press("t", "KeyT", { metaKey: true }), true)).toBeNull();
+    expect(shortcutFor(press("n", "KeyN", { metaKey: true }), true)).toEqual({ kind: "new-session" });
+    removeKey("new-session", c("KeyN", { meta: true }), true);
+    expect(currentKeys(true)["new-session"]).toEqual([]);
+    forgetKeys();
+    expect(currentKeys(true)["new-session"]).toEqual([]);
+    resetKeys("new-session");
+    expect(keysText(currentKeys(true)["new-session"], true)).toBe("⌘N · ⌘T");
+  });
+
+  it("names the actions whose keys are not their defaults", () => {
+    expect(changedKeys(currentKeys(true), defaultKeys(true))).toEqual([]);
+    setKeys("search", [c("KeyO", { meta: true })], true);
+    removeKey("new-session", c("KeyT", { meta: true }), true);
+    expect(changedKeys(currentKeys(true), defaultKeys(true))).toEqual(["search", "new-session"]);
+    resetKeys();
+    expect(changedKeys(currentKeys(true), defaultKeys(true))).toEqual([]);
+  });
+});
+
+describe("a key another action has can be used here instead (item 99)", () => {
+  it("moves the key: the other action loses it, and this one has it, alone when it was changed and with the others when it was added", () => {
+    expect(takeKey("details", c("KeyK", { meta: true }), true, true)).toEqual({ ok: true });
+    expect(currentKeys(true).details).toEqual([c("KeyK", { meta: true })]);
+    expect(currentKeys(true).search).toEqual([]);
+    expect(shortcutFor(press("k", "KeyK", { metaKey: true }), true)).toEqual({ kind: "details" });
+    forgetKeys();
+    expect(currentKeys(true).search).toEqual([]);
+    resetKeys();
+    expect(takeKey("details", c("KeyK", { meta: true }), true)).toEqual({ ok: true });
+    expect(keysText(currentKeys(true).details, true)).toBe("⌘. · ⌘K");
+    expect(currentKeys(true).search).toEqual([]);
+    // the action that had it keeps its other keys: New chat had two, and Search, which lost its only one, has none until it is given one
+    expect(takeKey("search", c("KeyT", { meta: true }), true)).toEqual({ ok: true });
+    expect(keysText(currentKeys(true)["new-session"], true)).toBe("⌘N");
+    expect(keysText(currentKeys(true).search, true)).toBe("⌘T");
+  });
+
+  it("does not take a key of a family, or for one, or one that no action has, or one that is kept", () => {
+    expect(takeKey("details", c("Digit3", { meta: true }), true)).toEqual({ ok: false, why: "taken", by: "member" });
+    expect(takeKey("member", c("KeyK", { meta: true }), true)).toEqual({ ok: false, why: "taken" });
+    expect(takeKey("details", c("KeyB", { meta: true }), true)).toEqual({ ok: false, why: "taken" });
+    expect(takeKey("details", c("KeyQ", { meta: true }), true)).toEqual({ ok: false, why: "taken" });
+    expect(currentKeys(true)).toEqual(defaultKeys(true));
+  });
+
+  it("stops at the most keys, and changes nothing when it refuses", () => {
+    for (const k of ["KeyB", "KeyU", "KeyI"]) expect(addKey("details", c(k, { meta: true }), true)).toEqual({ ok: true });
+    expect(takeKey("details", c("KeyK", { meta: true }), true)).toEqual({ ok: false, why: "count" });
+    expect(currentKeys(true).search).toEqual([c("KeyK", { meta: true })]);
+    expect(takeKey("details", c("KeyK", { meta: true }), true, true)).toEqual({ ok: true });
+    expect(currentKeys(true).details).toEqual([c("KeyK", { meta: true })]);
   });
 });

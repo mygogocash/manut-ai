@@ -86,4 +86,5 @@ export const set: Record<keyof typeof en, string> = {
   "set.updatesStableNote": "나이틀리 빌드는 github.com/mygogocash/manut-ai/releases의 최신 nightly-<date> 릴리스에서 내려받으세요.",
   "set.channelStable": "안정 버전",
   "set.channelNightly": "나이틀리",
+  "set.shortcuts": "단축키",
 };

@@ -11,8 +11,8 @@
 // Only rows that a page draws as it opens belong here. A row that comes with a state (a switch turned on, a sign-in made, a file
 // read) would be counted and not shown, so it is left out; `coverage.test.tsx` holds this file to what the pages draw.
 import type { Key } from "../../i18n";
-import { ACTION_WORDS, fixedKeys, membersKey } from "../../app/keyList";
-import { isMacHere, KEY_ACTIONS } from "../../app/keys";
+import { ACTION_WORDS, FIXED_WHY, fixedKeys, GROUP_OF, GROUP_WORDS } from "../../app/keyList";
+import { isFamily, isMacHere, KEY_ACTIONS, type KeyAction } from "../../app/keys";
 import { isAppStore } from "../../appStore";
 import { isNightlyBuild } from "../../sidebar/updateChannel";
 
@@ -45,11 +45,17 @@ const under = (group: Key | undefined, ...rows: ReadonlyArray<readonly [Key, Key
 const mac = () => isMacHere();
 const direct = () => !isAppStore();
 
-/** The Keyboard list's rows (Settings › General › Keyboard): the keys that open a member, each key the person can set, and the fixed
- *  ones, each by the words the list writes (`keyList.ts`, which the key sheet reads too). */
-function keyboardRows(): Entry[] {
+/** The note a settable key's row says under its name: a family's and Stop's say what their keys are (ShortcutsPage.tsx). */
+const noteOf = (a: KeyAction): Key | undefined => (isFamily(a) ? "key.familyHint" : a === "stop" ? "key.stopHint" : undefined);
+
+/** The rows of Settings › Shortcuts (item 99): each key the person can set and each key that is fixed, by the words the page writes
+ *  (`keyList.ts`, which the key sheet reads too), under the heading of its group, a fixed key with the reason it is. */
+function shortcutRows(): Entry[] {
   const m = isMacHere();
-  return [membersKey(m).what, ...KEY_ACTIONS.map((a) => ACTION_WORDS[a]), ...fixedKeys(m).map((k) => k.what)].map((title) => ({ group: "set.keyboard", title }));
+  return [
+    ...KEY_ACTIONS.map((a): Entry => ({ group: GROUP_WORDS[GROUP_OF[a]], title: ACTION_WORDS[a], hint: noteOf(a) })),
+    ...fixedKeys(m).map((k): Entry => ({ group: GROUP_WORDS[k.group], title: k.what, hint: FIXED_WHY[k.why] })),
+  ];
 }
 
 /** Every page of Settings with an App page's entry in `pages.ts`, in the order of Settings' list: `entries.test.ts` holds the ids,
@@ -104,9 +110,14 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
       ),
       ...under("set.system", ["win.close", mac() ? "win.closeHint" : "win.closeHintOther"], ["awake.title", "awake.hint"]),
       isAppStore() ? { group: "set.system", title: "set.updates", hint: "set.updatesHint" } : { group: "set.system", title: "set.updates", hint: isNightlyBuild() ? "set.updatesChannelNote" : "set.updatesStableNote" },
-      ...keyboardRows(),
       ...under("set.runtime", ["set.connection"]),
     ],
+  },
+  // every keyboard shortcut, by group, with its keys to set, add, remove and reset (item 99)
+  shortcuts: {
+    label: "set.shortcuts",
+    words: ["key.ownHint"],
+    rows: () => shortcutRows(),
   },
   voice: {
     label: "set.voice",
@@ -181,10 +192,12 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
   },
   source: {
     label: "set.source",
+    words: ["src.project.title", "src.project.hint"],
     rows: () => [
       ...under("src.vcs", ["src.git"]),
       ...under("src.providers", ["src.github"], ["src.gitlab"]),
       ...under("src.repos", ["src.pull.title", "src.pull.hint"], ["src.merge.title", "src.merge.hint"], ["src.credits.title", "src.credits.hint"]),
+      ...under("src.project.title", ["src.project.pick"]),
     ],
   },
   artifacts: {

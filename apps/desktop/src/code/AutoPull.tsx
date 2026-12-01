@@ -1,7 +1,8 @@
 // Settings › Source control › Automatically pull, where it shows: one line in the project's own place on the Code page (Kit's
 // panel for that project) saying what the last pull of its default branch did, or why it did nothing. The pull is asked for when
 // the page opens the project and when the window is looked at again, at most once every fifteen minutes for a project and never on
-// a timer (`lib/sourceControl.ts`), and only while the switch is on. The shell decides whether the checkout may move
+// a timer (`lib/sourceControl.ts`), and only while the switch is on for that project: it follows every project's switch unless the
+// project set its own (Settings › Source control › For one project, item 99). The shell decides whether the checkout may move
 // (src-tauri/src/git_pull.rs: clean, on the default branch, a fast-forward only); this file only asks and says.
 //
 // `AutoPullView` draws a given answer so a test can draw each one; `AutoPull` asks the shell and keeps the last answer of each
@@ -51,7 +52,7 @@ const subscribe = (l: () => void) => {
 /** Asks for a pull of `root` when the switch is on and one is due; the answer is kept for the project. */
 export async function pullIfDue(root: string, now: number): Promise<Pulled | null> {
   const host = getHost();
-  if (!root || !host.sourcePull || !sourceSettings().autoPull || !pullDue(now, lastPull(root))) return null;
+  if (!root || !host.sourcePull || !sourceSettings(root).autoPull || !pullDue(now, lastPull(root))) return null;
   markPull(root, now);
   try {
     const got = await host.sourcePull(root);
@@ -69,7 +70,7 @@ export function resetAutoPull(): void {
 }
 
 export function AutoPull({ root }: { root: string }) {
-  const on = useSourceSettings().autoPull;
+  const on = useSourceSettings(root).autoPull;
   useSyncExternalStore(subscribe, () => version, () => version);
   useEffect(() => {
     if (!root || !on) return;
