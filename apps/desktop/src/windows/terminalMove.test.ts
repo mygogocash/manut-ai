@@ -175,6 +175,34 @@ describe("a terminal that cannot move", () => {
     expect(h.r().pty.closes).toEqual([]);
   });
 
+  it("is told it could not be shown, and keeps no binding, when the window ends while it is being bound", async () => {
+    const r = ownerRig();
+    cleanups.push(r.dispose);
+    const closed: string[] = [];
+    let bindings = 0;
+    const mover = createTerminalMover({
+      owner: () => r.owner,
+      open: async (t) => ({ label: "secondary", role: "secondary", target: t, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 }) satisfies Registration,
+      bind: async (_role, owner, options) => {
+        bindings++;
+        // the window closed at once: the display is over before the binding is handed back, and the terminal is the page's again
+        owner.close();
+        options.onEnd?.("lost");
+        return { resync: async () => undefined, stop: async () => void closed.push("stop"), ended: Promise.resolve("lost" as const) };
+      },
+    });
+    const first = await mover.show("a");
+    expect(first).toMatchObject({ ok: false, reason: "window" });
+    expect(mover.placement()).toBe("main");
+    expect(mover.shown()).toBeNull();
+    // nothing is held: taking it back asks nothing of a binding that is gone, and a second ask is a new move
+    await mover.back();
+    expect(closed).toEqual([]);
+    expect(await mover.show("a")).toMatchObject({ ok: false, reason: "window" });
+    expect(bindings).toBe(2);
+    expect(r.pty.closes).toEqual([]);
+  });
+
   it("is refused in the same words however often it is asked, and moves once the state has passed", async () => {
     const h = rig();
     await h.r().port.output("\x1b[?1000h");

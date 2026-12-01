@@ -86,8 +86,9 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
       move("main");
       return refused("window", t("second.termNoWindow"));
     }
+    let made: TerminalBinding;
     try {
-      binding = await deps.bind(role, owner, {
+      made = await deps.bind(role, owner, {
         onEnd: () => {
           binding = null;
           move("main");
@@ -99,8 +100,11 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
       move("main");
       return refused("window", t("second.termNoWindow"));
     }
-    // the display may already have ended while it was being bound (the window closed at once): then it is the main window's again
-    if (at() === "opening") move("secondary");
+    // The display may already have ended while it was being bound (the window closed at once): the terminal is the main window's again
+    // already, there is no binding to keep, and the person is told it could not be shown.
+    if (at() !== "opening") return refused("window", t("second.termNoWindow"));
+    binding = made;
+    move("secondary");
     return { ok: true };
   }
 

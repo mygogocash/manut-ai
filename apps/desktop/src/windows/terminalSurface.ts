@@ -62,7 +62,9 @@ export function createSurface(look: () => "dark" | "light"): Surface {
   return {
     make(cols, rows) {
       const settings = readTermSettings();
-      const term = new Terminal({ ...termOptions(termTheme(look(), settings), settings), cols, rows });
+      // A hyperlink in the program's output (OSC 8) would otherwise be opened by xterm itself, with `window.open`. Opening a link is the
+      // main window's (it checks where it goes, engine-links.ts), so here a click on one does nothing.
+      const term = new Terminal({ ...termOptions(termTheme(look(), settings), settings), cols, rows, linkHandler: { activate: () => undefined } });
       // the grapheme widths the main window's terminals use, active before the first byte is parsed
       term.loadAddon(new UnicodeGraphemesAddon());
       return term;

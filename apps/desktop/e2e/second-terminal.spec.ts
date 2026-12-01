@@ -261,10 +261,12 @@ for (const [message, title, note] of ENDS) {
 test("says the same in the language chosen in the main window", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("manut.lang", "ja"));
   await opened(page, "最後", 3);
+  await expect(page.getByTestId("second-term-return")).toHaveText("メインウインドウに戻す");
   await publish(page, { t: "end", why: "refused", reason: "images" });
   await expect(page.getByTestId("second-term-note")).toContainText("このターミナルはメインウインドウに戻りました");
   await expect(page.getByTestId("second-term-note")).toContainText("画像が表示されていて");
-  await expect(page.getByTestId("second-term-return")).toHaveText("メインウインドウに戻す");
+  // and the button goes with the display, in any language
+  await expect(page.getByTestId("second-term-return")).toHaveCount(0);
 });
 
 test("keeps the terminal on the page and says the window cannot reach main when the shell cannot answer, and types nothing meanwhile", async ({ page }) => {
