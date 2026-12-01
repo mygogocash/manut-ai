@@ -905,6 +905,12 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
         );
         return;
     }
+    // Only what the daemon's code opens in this driver is checked. What the driver holds before that was inherited from
+    // the test process that started it: a Mac has no pipe2, so a parallel test's pipe caught between pipe() and its
+    // close-on-exec there reaches this process and every child it starts, and the whole file failed one run in three
+    // (fds 82, then 20 and 21, on 1 Dec 2026) while the test alone never did.
+    let open_fds = || -> Vec<i32> { (3..4096).filter(|&fd| unsafe { libc::fcntl(fd, libc::F_GETFD) } != -1).collect() };
+    let inherited = open_fds();
     let temp = Temp::new();
     term_daemon::prepare_app_spawn();
     let pid = door::spawn(
@@ -923,13 +929,23 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
         }
     }
     let _reap = Reap(pid);
+    let ours: Vec<i32> = open_fds().into_iter().filter(|fd| !inherited.contains(fd)).collect();
+    assert!(!ours.is_empty(), "the pipe pool was not prepared, so nothing would be checked");
     // The prepared pipe pool is already closed on exec while unrelated app launchers run concurrently.
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
                 let output = Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"]).output().unwrap();
                 assert!(output.status.success());
-                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[]");
+                let seen = String::from_utf8_lossy(&output.stdout).into_owned();
+                let leaked: Vec<i32> = seen
+                    .trim()
+                    .trim_matches(['[', ']'])
+                    .split(',')
+                    .filter_map(|fd| fd.trim().parse().ok())
+                    .filter(|fd| ours.contains(fd))
+                    .collect();
+                assert!(leaked.is_empty(), "the daemon's descriptors {leaked:?} reached an unrelated program (it saw {})", seen.trim());
             });
         }
     });
