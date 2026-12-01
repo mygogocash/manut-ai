@@ -1344,22 +1344,26 @@ mod tests {
         let key = json!({"kind":"terminal-input","generation":3,"data":"k"});
         let mut queued = intent(&i, 1);
         queued["action"] = key;
-        assert_eq!(
-            r.enqueue(SECONDARY, queued, 1000).unwrap().reason,
-            "queued"
-        );
+        assert_eq!(r.enqueue(SECONDARY, queued, 1000).unwrap().reason, "queued");
         let started = r.drain(crate::MAIN, 1000).unwrap().expect("started");
         assert_eq!(started.receipt.reason, "started");
         r.complete(crate::MAIN, completed(&next, 1)).unwrap();
         // queued while sequence 2 was current and started after sequence 3 came: still not stale
         let mut again = intent(&i, 2);
-        again.as_object_mut().unwrap().insert("action".into(), json!({"kind":"terminal-delivered"}));
+        again
+            .as_object_mut()
+            .unwrap()
+            .insert("action".into(), json!({"kind":"terminal-delivered"}));
         r.enqueue(SECONDARY, again, 1000).unwrap();
         let mut third = next.clone();
         third.sequence += 1;
         r.publish(crate::MAIN, terminal_snapshot(&third)).unwrap();
         assert_eq!(
-            r.drain(crate::MAIN, 1000).unwrap().expect("started").receipt.reason,
+            r.drain(crate::MAIN, 1000)
+                .unwrap()
+                .expect("started")
+                .receipt
+                .reason,
             "started"
         );
         // a sequence from the future is a gap for a terminal as for a lane, and the generations still decide who may act
