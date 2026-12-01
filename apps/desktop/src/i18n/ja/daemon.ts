@@ -52,6 +52,7 @@ export const daemon: Record<keyof typeof en, string> = {
   "daemon.kept.endedExit": "Manut AI を閉じている間に終了しました（exit {code}）",
   "daemon.kept.termEnded": "{agent} は Manut AI を閉じている間に終了しました",
   "daemon.kept.termEndedExit": "{agent} は Manut AI を閉じている間に終了しました（exit {code}）",
+  "daemon.kept.unreachable": "このプログラムを保持しているヘルパーに接続できなかったため、何も起動していません。再開すると、もう一度問い合わせます。",
   "daemon.known.title": "一覧にない保持中のターミナル",
   "daemon.known.hint": "ヘルパーはこれらをまだ実行しています。開くと画面を再び表示でき、停止もできます。",
   "daemon.known.open": "開く",

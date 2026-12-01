@@ -52,6 +52,7 @@ export const daemon: Record<keyof typeof en, string> = {
   "daemon.kept.endedExit": "Manut AI가 닫혀 있는 동안 끝났습니다 (exit {code})",
   "daemon.kept.termEnded": "{agent}이(가) Manut AI가 닫혀 있는 동안 끝났습니다",
   "daemon.kept.termEndedExit": "{agent}이(가) Manut AI가 닫혀 있는 동안 끝났습니다 (exit {code})",
+  "daemon.kept.unreachable": "이 프로그램을 유지하는 도우미에 연결할 수 없어 아무것도 시작하지 않았습니다. 이어하기를 누르면 다시 묻습니다.",
   "daemon.known.title": "목록에 없는 유지 중인 터미널",
   "daemon.known.hint": "도우미가 아직 이 프로그램들을 실행 중입니다. 열면 화면을 다시 볼 수 있고, 중지할 수도 있습니다.",
   "daemon.known.open": "열기",

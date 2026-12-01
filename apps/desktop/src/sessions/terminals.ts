@@ -49,6 +49,9 @@ export const loadXterm = () =>
     ([x, f]) => (xtermMods = [x, f]),
   ));
 
+/** The shell's `gone` (a plain string, as every command's error is) and the stand-in's: the helper no longer has the program. */
+const adoptGone = (e: unknown): boolean => e === "gone" || (e instanceof Error && e.message === "gone");
+
 /** A TERMINALS row to take up from the terminal helper instead of starting a program (item 153f). */
 export interface Adoptable {
   /** the helper's name for the program */
@@ -241,9 +244,18 @@ export function createTerminals(d: TerminalsDeps) {
     let a;
     try {
       a = await host.daemonAdopt(kept.daemon, (data) => (gate.drawing ? gate.early.push(data) : live(data)), (code) => (gate.drawing ? void (gate.exit = { code }) : ended(code, false)));
-    } catch {
-      // gone (a restart of the Mac, a stop) or no helper: nothing was changed
-      return false;
+    } catch (e) {
+      // `gone` (a restart of the Mac, a stop): the helper no longer has it, nothing was changed, and the row does what a restart
+      // always did. Any other refusal (no helper to ask, the switch turned off, a refused look, a connection that died, a program
+      // being stopped) does not say the program ended: it may still run in the helper. The row then waits, paused, and says why,
+      // and a Resume asks the helper again, so a Claude Code row never runs `--resume` on a conversation its kept copy is still
+      // writing.
+      if (adoptGone(e)) return false;
+      if (terms.get(id) !== t || t.run !== run) return true;
+      adopts.set(id, kept);
+      t.closed = true;
+      patchRec(id, { status: "exited", exitCode: null, paused: true, error: tr("daemon.kept.unreachable") });
+      return true;
     }
     if (t.run !== run) {
       // replaced while it was taken up (the person pressed Restart): closed as a replaced start is

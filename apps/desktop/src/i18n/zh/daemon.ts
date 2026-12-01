@@ -52,6 +52,7 @@ export const daemon: Record<keyof typeof en, string> = {
   "daemon.kept.endedExit": "在 Manut AI 关闭期间已结束（exit {code}）",
   "daemon.kept.termEnded": "{agent} 在 Manut AI 关闭期间已结束",
   "daemon.kept.termEndedExit": "{agent} 在 Manut AI 关闭期间已结束（exit {code}）",
+  "daemon.kept.unreachable": "无法连接到保留其程序的助手，所以没有启动任何程序。点击继续会再次询问。",
   "daemon.known.title": "不在你列表中的保留终端",
   "daemon.known.hint": "助手仍在运行这些程序。打开可再次看到它的屏幕，也可以停止它。",
   "daemon.known.open": "打开",

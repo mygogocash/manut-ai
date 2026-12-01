@@ -23,7 +23,7 @@ interface Heard {
   exit: (c: number | null) => void;
 }
 
-function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { adopted?: Partial<DaemonAdopted>; before?: (heard: Heard) => void; gone?: boolean; held?: DaemonHeld[]; enabled?: boolean; bare?: boolean; resizeFails?: boolean } = {}) {
+function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { adopted?: Partial<DaemonAdopted>; before?: (heard: Heard) => void; gone?: boolean; refused?: string; held?: DaemonHeld[]; enabled?: boolean; bare?: boolean; resizeFails?: boolean } = {}) {
   const calls: string[] = [];
   const acks: [number, number][] = [];
   const sizes: [number, number, number][] = [];
@@ -35,6 +35,8 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
     daemonAdopt: async (id: string, data: Heard["data"], exit: Heard["exit"]): Promise<DaemonAdopted> => {
       calls.push(`adopt:${id}`);
       if (opts.gone) throw new Error("gone");
+      // the real shell rejects with its error's words, a plain string
+      if (opts.refused !== undefined) throw opts.refused;
       opts.before?.({ data, exit });
       return { id: 41, label: "claude", folder: "/w/shop", cols: 100, rows: 30, startedAtMs: T - 1000, dropped: 0, running: true, modes: plainModes(), replay: enc.encode("first line\r\n"), ...opts.adopted };
     },
@@ -174,6 +176,24 @@ describe("a terminal whose program the helper kept", () => {
     await s.start().catch(() => undefined);
     await flush();
     expect(s.calls).toEqual([`adopt:${ID}`, "start:claude"]);
+  });
+
+  it("when the helper cannot be reached, even a row that would have started by itself waits, paused, says why, and starts nothing", async () => {
+    setLang("en");
+    for (const refused of ["terminal helper unavailable", "closing", "not a kept terminal"]) {
+      const s = setup({ agentSession: "11111111-1111-4111-8111-111111111111", daemon: ID }, { daemon: ID, auto: true, closedAt: T - 60_000 }, { refused });
+      await s.start().catch(() => undefined);
+      await flush();
+      // no `claude --resume` beside a kept copy that may still be writing the conversation
+      expect(s.calls, refused).toEqual([`adopt:${ID}`]);
+      expect(s.rec(), refused).toMatchObject({ status: "exited", exitCode: null, paused: true, daemon: ID, error: t("daemon.kept.unreachable") });
+      expect(s.t.closed).toBe(true);
+      // and a Resume asks the helper again before anything else
+      expect(s.adopts.get("s9")).toEqual({ daemon: ID, auto: true, closedAt: T - 60_000 });
+      await s.start().catch(() => undefined);
+      await flush();
+      expect(s.calls, refused).toEqual([`adopt:${ID}`, `adopt:${ID}`]);
+    }
   });
 
   it("adopts a row once: a second start of the same terminal starts a program as it always did", async () => {

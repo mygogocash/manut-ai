@@ -50,6 +50,7 @@ export const daemon = {
   "daemon.kept.endedExit": "Ended while Manut AI was closed (exit {code})",
   "daemon.kept.termEnded": "{agent} ended while Manut AI was closed",
   "daemon.kept.termEndedExit": "{agent} ended while Manut AI was closed (exit {code})",
+  "daemon.kept.unreachable": "The helper that keeps its program could not be reached, so nothing was started. Resume asks it again.",
   "daemon.known.title": "Kept terminals that are not on your list",
   "daemon.known.hint": "The helper is still running these. Open one to see its screen again, or stop it.",
   "daemon.known.open": "Open",
