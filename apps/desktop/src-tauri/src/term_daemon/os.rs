@@ -706,11 +706,17 @@ mod session_tests {
     #[test]
     fn s10_kqueue_is_close_on_exec_and_a_later_program_has_only_its_three_descriptors() {
         let queue = Wake::new().unwrap();
-        let flags = unsafe { libc::fcntl(queue.0.as_raw_fd(), libc::F_GETFD) };
-        let output = std::process::Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"]).output().unwrap();
-        assert!(output.status.success());
-        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[]");
+        let kq = queue.0.as_raw_fd();
+        let flags = unsafe { libc::fcntl(kq, libc::F_GETFD) };
         assert_ne!(flags & libc::FD_CLOEXEC, 0);
+        // The kqueue stays open while a later program starts, so its number cannot be reused: if it were inherited, the
+        // program would see it. This test process runs other tests on other threads, whose own descriptors may be open for a
+        // moment as the program starts, so "only 0 to 2" is proved where nothing else runs: the real-binary tests in
+        // tests/terminal_daemon.rs, which count a daemon's child's descriptors (CI's macOS runner caught a stray one here).
+        let output = std::process::Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(' '.join(map(str, fds)))"]).output().unwrap();
+        assert!(output.status.success());
+        let seen: Vec<i32> = String::from_utf8_lossy(&output.stdout).split_whitespace().filter_map(|s| s.parse().ok()).collect();
+        assert!(!seen.contains(&kq), "the kqueue ({kq}) reached a later program: {seen:?}");
     }
     #[test]
     fn prepared_pipe_pool_is_bounded_and_main_prepares_before_any_app_workers() {

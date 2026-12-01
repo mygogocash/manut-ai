@@ -306,7 +306,9 @@ mod tests {
         s
     }
     fn wait(mut f: impl FnMut() -> bool) {
-        let until = Instant::now() + Duration::from_secs(10);
+        // A minute, not seconds: CI's macOS runner, three cores under the whole suite, missed ten seconds once. A real stall
+        // still fails, only later.
+        let until = Instant::now() + Duration::from_secs(60);
         while !f() {
             assert!(Instant::now() < until);
             thread::sleep(Duration::from_millis(5));
