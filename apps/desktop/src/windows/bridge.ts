@@ -72,6 +72,13 @@ async function command<T>(name: string, args?: Record<string, unknown>): Promise
   }
 }
 
+/** Asks the shell to make the fixed second window for `target` (src-tauri/src/windows.rs `windows_open_secondary`), which only the main
+ *  window may do and which takes a target and nothing else: no address, label, size or script of a page's choosing makes a window.
+ *  It answers the window's registration, and rejects when the window could not be made (nothing then stays assigned to it). */
+export async function openSecondary(target: Target): Promise<Registration> {
+  return registration(await invoke<unknown>("windows_open_secondary", { target }));
+}
+
 export const shellBridge: WindowBridge = {
   bootstrap: async () => registration(await invoke<unknown>("windows_bootstrap")),
   snapshot: (seen) => command("windows_snapshot", { seen }),

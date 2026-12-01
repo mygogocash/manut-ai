@@ -1,0 +1,242 @@
+// windows/terminalMove.ts (item 163j): moving a terminal to the second window and back, over the real owner of the terminal and a fake
+// host. The count that ends each case is the one that matters: the program is not started (the fake host has no `start`), not closed,
+// and what is told to the person is in words, in four languages.
+import { ImageAddon } from "@xterm/addon-image";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DICT, LANGS } from "../i18n";
+import { attachImages } from "../sessions/term/engine-image";
+import { CAPTURE_REASONS } from "../sessions/term/capture-reasons";
+import type { Registration } from "./bridge";
+import { createViewClient } from "./viewClient";
+import { assignedTo, FakeShell } from "./testkit";
+import { bindTerminalOwner } from "./terminalBinding";
+import { createTerminalDisplay } from "./terminalDisplay";
+import { createTerminalMover, type MoveDeps, type Placement } from "./terminalMove";
+import { ownerRig, rowsOf, until } from "./termkit";
+import { explainRefusal, whyWords } from "./terminalWords";
+import type { Target } from "./protocol";
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  try {
+    for (const dispose of cleanups.splice(0).reverse()) dispose();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+const target = (sessionId: string): Target => ({ kind: "session-terminal", sessionId });
+
+/** The sessions a person has open: each with its owner over a fake host, and the shell's window made for each only if `windowFails` is
+ *  not set. A window's registration is what the fake shell assigns it, so the real binding runs against a real display. */
+function rig(ids = ["a"], options: { windowFails?: boolean; bindFails?: boolean } = {}) {
+  const rigs = new Map(ids.map((id) => [id, ownerRig()]));
+  const shells = new Map<string, FakeShell>();
+  const opened: Target[] = [];
+  const displays: ReturnType<typeof createTerminalDisplay>[] = [];
+  const bound: string[] = [];
+  const deps: MoveDeps = {
+    owner: (id) => rigs.get(id)?.owner ?? null,
+    open: async (t) => {
+      opened.push(t);
+      if (options.windowFails) throw new Error("could not make a window");
+      const id = t.kind === "session-terminal" ? t.sessionId : "";
+      const shell = new FakeShell(assignedTo(t));
+      shells.set(id, shell);
+      const client = createViewClient(shell.assigned, shell.bridgeFor("secondary"));
+      const display = createTerminalDisplay(client, {}, { settleMs: 5, retryMs: 60 });
+      displays.push(display);
+      await client.connect();
+      cleanups.push(() => {
+        display.stop();
+        client.stop();
+      });
+      return { label: "secondary", role: "secondary", target: t, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 } satisfies Registration;
+    },
+    bind: async (role, owner, bindOptions) => {
+      if (options.bindFails) throw new Error("could not bind");
+      const id = role.target?.kind === "session-terminal" ? role.target.sessionId : "";
+      bound.push(id);
+      return bindTerminalOwner(shells.get(id)!.assigned, shells.get(id)!.bridgeFor("main"), owner, { keepaliveMs: 40, pollMs: 15, stallMs: 400, ...bindOptions });
+    },
+  };
+  const mover = createTerminalMover(deps);
+  const placements: Placement[] = [];
+  mover.subscribe(() => placements.push(mover.placement()));
+  cleanups.push(() => {
+    void mover.back();
+    for (const r of rigs.values()) r.dispose();
+  });
+  return { mover, rigs, opened, displays, bound, shells, placements, r: (id = "a") => rigs.get(id)! };
+}
+
+describe("a terminal that can move", () => {
+  it("is shown in one new window made for exactly that terminal, and is the second window's until it is taken back", async () => {
+    const h = rig();
+    await h.r().port.output("hello\r\n");
+    expect(await h.mover.show("a")).toEqual({ ok: true });
+    expect(h.opened).toEqual([target("a")]);
+    expect(h.mover.placement()).toBe("secondary");
+    expect(h.mover.shown()).toBe("a");
+    await until(() => h.displays[0].getSnapshot().kind === "live", "the window to show it");
+    expect(rowsOf(h.displays[0].presentation.term)[0]).toBe("hello");
+    // asking for the one already shown makes no second window
+    expect(await h.mover.show("a")).toEqual({ ok: true });
+    expect(h.opened).toHaveLength(1);
+    await h.mover.back();
+    expect(h.mover.placement()).toBe("main");
+    expect(h.mover.shown()).toBeNull();
+    expect(h.placements).toEqual(["opening", "secondary", "returning", "main"]);
+    // the program was neither started nor closed by any of it, and the keys are the main window's again
+    expect(h.r().pty.closes).toEqual([]);
+    expect(h.r().owner.active).toBe("main");
+    h.r().canonical.input("m", true);
+    expect(h.r().pty.typed).toEqual(["m"]);
+    // and back again, which is a new window and a new display
+    expect(await h.mover.show("a")).toEqual({ ok: true });
+    expect(h.opened).toHaveLength(2);
+  });
+
+  it("sends the first terminal back before it shows another, and the first stays running", async () => {
+    const h = rig(["a", "b"]);
+    await h.mover.show("a");
+    await until(() => h.displays[0].getSnapshot().kind === "live", "the first window");
+    expect(await h.mover.show("b")).toEqual({ ok: true });
+    expect(h.mover.shown()).toBe("b");
+    expect(h.opened).toEqual([target("a"), target("b")]);
+    expect(h.r("a").owner.active).toBe("main");
+    expect(h.r("a").pty.closes).toEqual([]);
+    expect(h.r("b").pty.closes).toEqual([]);
+  });
+
+  it("is the main window's again by itself when the window goes, with nothing asked of it", async () => {
+    const h = rig();
+    await h.mover.show("a");
+    await until(() => h.displays[0].getSnapshot().kind === "live", "the window");
+    h.shells.get("a")!.revoked = true;
+    await until(() => h.mover.placement() === "main", "the terminal to come back");
+    expect(h.mover.shown()).toBeNull();
+    expect(h.r().owner.active).toBe("main");
+    expect(h.r().pty.closes).toEqual([]);
+  });
+});
+
+describe("a terminal that cannot move", () => {
+  const screens: [string, string][] = [
+    ["mouse tracking", "\x1b[?1000h\x1b[?1006h"],
+    ["origin mode", "\x1b[?6h"],
+    ["scroll region", "\x1b[2;8r"],
+    ["synchronized output", "\x1b[?2026h"],
+    ["charset", "\x1b(0"],
+    ["mid sequence", "hello\x1b[3"],
+    ["pending wrap", "x".repeat(60)],
+    ["truncated wrapped scrollback", "x".repeat(60 * 220) + "\r\n"],
+  ];
+  it.each(screens)("makes no window for %s, says why in words, and leaves the terminal exactly as it was", async (reason, text) => {
+    const h = rig();
+    await h.r().port.output(text);
+    const before = rowsOf(h.r().canonical);
+    const result = await h.mover.show("a");
+    expect(result).toMatchObject({ ok: false, reason });
+    if (result.ok) return;
+    expect(result.words).toBe(explainRefusal(reason));
+    expect(result.words).toContain("stays here and keeps running");
+    expect(h.opened).toEqual([]);
+    expect(h.mover.placement()).toBe("main");
+    expect(h.placements).toEqual(["opening", "main"]);
+    expect(rowsOf(h.r().canonical)).toEqual(before);
+    // the keys are the main window's, the program was not touched, and the page may fit the terminal
+    expect(h.r().owner.active).toBe("main");
+    expect(h.r().owner.mayFit()).toBe(true);
+    h.r().canonical.input("m", true);
+    expect(h.r().pty.typed).toEqual(["m"]);
+    expect(h.r().pty.closes).toEqual([]);
+    expect(h.r().pty.resizes).toEqual([]);
+  });
+
+  it("makes no window for a picture in its scrollback, and says so in words about pictures", async () => {
+    vi.stubGlobal("window", Object.assign(Object.create(globalThis), { addEventListener: () => undefined, removeEventListener: () => undefined }));
+    const h = rig();
+    let addon: ImageAddon | null = null;
+    class Probe extends ImageAddon {
+      constructor(o?: ConstructorParameters<typeof ImageAddon>[0]) {
+        super(o);
+        addon = this;
+      }
+    }
+    attachImages(h.r().canonical, Probe, false, () => h.r().owner.pictureAdded());
+    await h.r().port.output("text");
+    (addon as unknown as { _storage: { addImage(i: { width: number; height: number }, o: object): number } })._storage.addImage({ width: 14, height: 28 }, { scrolling: true, layer: "top", zIndex: 0, cursorPos: "vt340" });
+    const result = await h.mover.show("a");
+    expect(result).toEqual({ ok: false, reason: "images", words: explainRefusal("images") });
+    expect(explainRefusal("images")).toMatch(/picture/);
+    expect(h.opened).toEqual([]);
+    expect(h.r().pty.closes).toEqual([]);
+  });
+
+  it("is refused in the same words however often it is asked, and moves once the state has passed", async () => {
+    const h = rig();
+    await h.r().port.output("\x1b[?1000h");
+    const first = await h.mover.show("a");
+    const second = await h.mover.show("a");
+    expect(second).toEqual(first);
+    await h.r().port.output("\x1b[?1000l");
+    expect(await h.mover.show("a")).toEqual({ ok: true });
+  });
+
+  it("is refused when the terminal is not there, and is left alone when the window could not be made or bound", async () => {
+    const none = rig(["a"]);
+    expect(await none.mover.show("missing")).toMatchObject({ ok: false, reason: "closed" });
+    for (const options of [{ windowFails: true }, { bindFails: true }]) {
+      const h = rig(["a"], options);
+      await h.r().port.output("hello");
+      const result = await h.mover.show("a");
+      expect(result).toMatchObject({ ok: false, reason: "window" });
+      expect(h.mover.placement()).toBe("main");
+      expect(h.r().owner.active).toBe("main");
+      expect(h.r().owner.mayFit()).toBe(true);
+      h.r().canonical.input("m", true);
+      expect(h.r().pty.typed).toEqual(["m"]);
+      expect(h.r().pty.closes).toEqual([]);
+    }
+  });
+});
+
+describe("the words", () => {
+  it("explain every reason the owner can give, in every language, with nothing left of the template", () => {
+    for (const reason of CAPTURE_REASONS) {
+      for (const l of LANGS) {
+        const words = explainRefusal(reason, l);
+        expect(words.length, `${l} ${reason}`).toBeGreaterThan(20);
+        expect(words, `${l} ${reason}`).not.toMatch(/[{}]/);
+        if (l !== "en") expect(words, `${l} ${reason}`).not.toBe(explainRefusal(reason, "en"));
+      }
+    }
+    for (const l of LANGS) for (const key of ["second.whyImages", "second.whySelection", "second.whyBusy", "second.whyMode", "second.whyBig", "second.whyFailed"] as const) expect(DICT[l][key]).toBeTruthy();
+    // every word of a terminal's own window is in all four, and only the one that takes a reason has a slot
+    const own = (l: (typeof LANGS)[number]) => Object.keys(DICT[l]).filter((k) => /^second\.(term|why)/.test(k)).sort();
+    expect(own("en").length).toBeGreaterThanOrEqual(20);
+    for (const l of LANGS) {
+      expect(own(l), l).toEqual(own("en"));
+      for (const key of own(l) as (keyof (typeof DICT)["en"])[]) {
+        if (key === "second.termWontMove") expect(DICT[l][key], l).toContain("{why}");
+        else expect(DICT[l][key], `${l} ${key}`).not.toMatch(/[{}]/);
+      }
+    }
+    expect(whyWords("a reason from a newer owner")).toBe(whyWords("serialization failed"));
+  });
+
+  it("keep up with the owner: every reason its capture or its parking check gives is in the list the words are held to", () => {
+    const owner = readFileSync(new URL("../sessions/termOwner.ts", import.meta.url), "utf8");
+    const park = readFileSync(new URL("../sessions/term/park.ts", import.meta.url), "utf8");
+    const named = [...owner.matchAll(/(?:fail|reason: )\(?"([^"]+)"/g)].map((m) => m[1]);
+    const failed = [...owner.matchAll(/fail\("([^"]+)"\)/g)].map((m) => m[1]);
+    const parked = [...(park.split("export function cannotPark")[1].split("\n}\n")[0] ?? "").matchAll(/return "([^"]+)"/g)].map((m) => m[1]);
+    expect(failed.length).toBeGreaterThan(5);
+    expect(parked.length).toBeGreaterThan(4);
+    for (const reason of [...failed, ...parked, ...named.filter((n) => n === "superseded" || n === "closed")]) expect(CAPTURE_REASONS as readonly string[], reason).toContain(reason);
+    // and no reason in the list is a word nothing says
+    for (const reason of CAPTURE_REASONS) expect([...failed, ...parked, "superseded", "closed"], reason).toContain(reason);
+  });
+});

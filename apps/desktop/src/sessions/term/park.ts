@@ -10,6 +10,7 @@
 //
 // What the snapshot cannot carry, a terminal in that state is not parked and stays as it is (see `cannotPark`).
 import type { IModes, Terminal } from "@xterm/xterm";
+import type { CaptureReason } from "./capture-reasons";
 
 /** Off the page at least this long ... */
 export const PARK_HIDDEN_MS = 2 * 60_000;
@@ -47,8 +48,9 @@ export interface Inner {
   ground: boolean;
 }
 
-/** Why a terminal in this state cannot be parked, or null when it can. */
-export function cannotPark(i: Inner): string | null {
+/** Why a terminal in this state cannot be parked, or null when it can. The reasons are the list capture-reasons.ts keeps, which a
+ *  screen copied to another window refuses for too (sessions/termOwner.ts), so a new one is added there first. */
+export function cannotPark(i: Inner): CaptureReason | null {
   if (i.selection) return "selection";
   if (i.modes.mouseTrackingMode !== "none") return "mouse tracking"; // the snapshot keeps the protocol, not its encoding
   if (i.modes.originMode) return "origin mode"; // restoring it moves the cursor home

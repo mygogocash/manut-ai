@@ -300,18 +300,22 @@ fn validate_action(v: &Value, target: &Target) -> Result<()> {
         object(v, &["kind"])?;
         return Ok(());
     }
-    if kind == "terminal-input" || kind == "terminal-resize" {
+    if kind == "terminal-input" || kind == "terminal-resize" || kind == "terminal-delivered" {
         if target.is_lane() {
             return Err(Refusal::WrongTarget);
         }
-        return if kind == "terminal-input" {
-            text(
-                &object(v, &["kind", "data"])?["data"],
-                "terminalBatchBytes",
-                true,
-            )
-        } else {
-            dimensions(object(v, &["kind", "columns", "rows"])?)
+        return match kind {
+            "terminal-input" => {
+                let o = object(v, &["kind", "generation", "data"])?;
+                integer(&o["generation"], 1, SAFE_INTEGER)?;
+                text(&o["data"], "terminalBatchBytes", true)
+            }
+            "terminal-resize" => {
+                let o = object(v, &["kind", "generation", "columns", "rows"])?;
+                integer(&o["generation"], 1, SAFE_INTEGER)?;
+                dimensions(o)
+            }
+            _ => object(v, &["kind"]).map(|_| ()),
         };
     }
     if !target.is_lane() {
@@ -875,11 +879,14 @@ impl Slot {
 impl Intent {
     fn start(&self, current: &Identity, now: u64) -> Result<()> {
         self.seen.generation(current)?;
-        if self.seen.sequence < current.sequence {
-            return Err(Refusal::StaleSequence);
-        }
+        // A lane is acted on as the screen the person saw, so an older sequence is stale. A terminal's screen moves with its
+        // program, not with the person, and its intents name their own stream (`generation` in the action), so only a
+        // sequence from the future is refused for one (item 163j; src/windows/protocol.ts `startRefusal` says the same).
         if self.seen.sequence > current.sequence {
             return Err(Refusal::SequenceGap);
+        }
+        if self.seen.sequence < current.sequence && self.seen.target.is_lane() {
+            return Err(Refusal::StaleSequence);
         }
         if now > SAFE_INTEGER {
             return Err(Refusal::Malformed);
@@ -1106,6 +1113,19 @@ mod tests {
     fn completed(i: &Identity, id: u64) -> Value {
         json!({"kind":"receipt", "operationId":id, "identity":i, "state":"accepted", "reason":"completed"})
     }
+    fn terminal_snapshot(i: &Identity) -> Value {
+        json!({"kind":"snapshot", "identity":i, "view":{"kind":"terminal", "offset":0, "totalBytes":3, "data":"abc", "columns":80, "rows":24}})
+    }
+    fn terminal_registry() -> (Registry, Identity) {
+        let mut r = Registry::default();
+        r.register_secondary(Target::SessionTerminal {
+            session_id: "session-a".into(),
+        })
+        .unwrap();
+        let i = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, terminal_snapshot(&i)).unwrap();
+        (r, i)
+    }
 
     #[test]
     fn protocol_limits_and_version_match_typescript() {
@@ -1315,6 +1335,53 @@ mod tests {
     }
 
     #[test]
+    fn a_terminals_intents_name_their_stream_so_an_older_screen_sequence_is_not_stale() {
+        let (mut r, i) = terminal_registry();
+        let mut next = i.clone();
+        next.sequence += 1;
+        r.publish(crate::MAIN, terminal_snapshot(&next)).unwrap();
+        // typed against the screen of sequence 1 while the program's echo made sequence 2: taken, started, and handed to main
+        let key = json!({"kind":"terminal-input","generation":3,"data":"k"});
+        let mut queued = intent(&i, 1);
+        queued["action"] = key;
+        assert_eq!(
+            r.enqueue(SECONDARY, queued, 1000).unwrap().reason,
+            "queued"
+        );
+        let started = r.drain(crate::MAIN, 1000).unwrap().expect("started");
+        assert_eq!(started.receipt.reason, "started");
+        r.complete(crate::MAIN, completed(&next, 1)).unwrap();
+        // queued while sequence 2 was current and started after sequence 3 came: still not stale
+        let mut again = intent(&i, 2);
+        again.as_object_mut().unwrap().insert("action".into(), json!({"kind":"terminal-delivered"}));
+        r.enqueue(SECONDARY, again, 1000).unwrap();
+        let mut third = next.clone();
+        third.sequence += 1;
+        r.publish(crate::MAIN, terminal_snapshot(&third)).unwrap();
+        assert_eq!(
+            r.drain(crate::MAIN, 1000).unwrap().expect("started").receipt.reason,
+            "started"
+        );
+        // a sequence from the future is a gap for a terminal as for a lane, and the generations still decide who may act
+        let mut ahead = third.clone();
+        ahead.sequence += 1;
+        let mut future = intent(&ahead, 3);
+        future["action"] = json!({"kind":"terminal-delivered"});
+        assert_eq!(
+            r.enqueue(SECONDARY, future, 1000),
+            Err(Refusal::SequenceGap)
+        );
+        let mut other = i.clone();
+        other.display_generation += 1;
+        let mut wrong = intent(&other, 3);
+        wrong["action"] = json!({"kind":"terminal-delivered"});
+        assert_eq!(
+            r.enqueue(SECONDARY, wrong, 1000),
+            Err(Refusal::StaleDisplay)
+        );
+    }
+
+    #[test]
     fn unknown_outcome_holds_serialization_and_revocation_does_not_cancel_started_work() {
         let (mut r, i) = registry();
         r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
@@ -1417,7 +1484,7 @@ mod tests {
             json!({"kind":"invoke","method":"chat_input"}),
             json!({"kind":"dispatch","path":"/tmp/x"}),
             json!({"kind":"send","text":"x","sender":"main"}),
-            json!({"kind":"terminal-input","data":"x"}),
+            json!({"kind":"terminal-input","generation":1,"data":"x"}),
         ] {
             let mut input = intent(&i, 1);
             input["action"] = action;
@@ -1475,8 +1542,9 @@ mod tests {
             let mut terminal = i.clone();
             terminal.target = target;
             for action in [
-                json!({"kind":"terminal-input","data":"a"}),
-                json!({"kind":"terminal-resize","columns":80,"rows":24}),
+                json!({"kind":"terminal-input","generation":1,"data":"a"}),
+                json!({"kind":"terminal-resize","generation":1,"columns":80,"rows":24}),
+                json!({"kind":"terminal-delivered"}),
                 json!({"kind":"focus"}),
                 json!({"kind":"return"}),
             ] {
@@ -1484,6 +1552,22 @@ mod tests {
                 input["action"] = action;
                 assert!(decode_intent(input).is_ok());
             }
+            // a terminal's key and size name the stream they were made against, and a delivery receipt names nothing
+            for action in [
+                json!({"kind":"terminal-input","data":"a"}),
+                json!({"kind":"terminal-input","generation":0,"data":"a"}),
+                json!({"kind":"terminal-input","generation":1,"data":""}),
+                json!({"kind":"terminal-resize","columns":80,"rows":24}),
+                json!({"kind":"terminal-resize","generation":SAFE_INTEGER + 1,"columns":80,"rows":24}),
+                json!({"kind":"terminal-delivered","generation":1}),
+            ] {
+                let mut input = intent(&terminal, 1);
+                input["action"] = action.clone();
+                assert_eq!(decode_intent(input), Err(Refusal::Malformed), "{action}");
+            }
+            let mut lane_delivery = intent(&i, 1);
+            lane_delivery["action"] = json!({"kind":"terminal-delivered"});
+            assert_eq!(decode_intent(lane_delivery), Err(Refusal::WrongTarget));
             assert_eq!(
                 decode_intent(intent(&terminal, 1)),
                 Err(Refusal::WrongTarget)

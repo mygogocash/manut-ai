@@ -41,6 +41,7 @@ import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, on
 import { createSentFiles, type Prepared } from "./sentFiles";
 import { createSteerQueue } from "./steerQueue";
 import { createTerminals, loadXterm, type Xterm } from "./terminals";
+import type { TermOwner } from "./termOwner";
 import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFile, EventOf, Msg } from "../lib/protocol";
 import { settleApproval } from "../chat/cards/respond";
 import { afterBranchRead, beforeBranchRead, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
@@ -2810,6 +2811,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     },
     /** Session `id` has a terminal in this page load (an ended one keeps its output until it is closed). */
     hasTerm: (id: string) => terms.has(id),
+    /** Session `id`'s terminal owner, null while it has no terminal in this page load: what a display of it in another window is
+     *  carried through (item 163j; windows/owner.ts). */
+    terminalOwner: (id: string): TermOwner | null => terminals.ownerFor(id),
     previewHistory,
     /** Changes each time Restart starts session `id`'s terminal program again. */
     termRun: (id: string) => termRuns.get(id) ?? 0,

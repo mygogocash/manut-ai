@@ -77,6 +77,8 @@ interface State {
   undo: () => void;
   /** Settings > Terminal > Show images, as this terminal last read it */
   images: boolean;
+  /** a display of its screen in another window may be reading it: never parked meanwhile (`keepLive`) */
+  pinned: boolean;
 }
 
 /** Makes a parked terminal again: a new `Terminal` at this size with its owner's options and handlers, opened on the
@@ -289,6 +291,7 @@ export function afterOpen(term: Terminal, el: HTMLElement, settings: TermSetting
     el,
     undo: () => undefined,
     images: false,
+    pinned: false,
   };
   states.set(term, s);
   // CJK, emoji (a ZWJ family, a flag, a skin tone: one wide cell) and box drawing take the widths agents' TUIs
@@ -442,6 +445,22 @@ export function programEnded(term: Terminal, el: HTMLElement, o: { agent: boolea
 /** Whether `term` is parked: it has no xterm (nothing to dispose) until `live` makes it again. */
 export const isParked = (term: Terminal): boolean => parked.has(term);
 
+/** The terminal `term` stands for now, without making a parked one again. */
+function current(term: Terminal): Terminal {
+  let t = term;
+  for (let next = remade.get(t); next; next = remade.get(t)) t = next;
+  return t;
+}
+
+/** A terminal whose screen is copied to a display in another window is not parked while it has one (item 163j): the snapshot a
+ *  parked terminal keeps drops a pending wrap, so a display made from the terminal before it would differ from the terminal after.
+ *  `keep` makes a parked terminal again first (a display is being asked for, which reads it anyway) and holds it out of parking;
+ *  letting go leaves a parked terminal as it is. A terminal that is not open (no state) has nothing to hold. */
+export function keepLive(term: Terminal, keep: boolean): void {
+  const s = states.get(keep ? live(term) : current(term));
+  if (s) s.pinned = keep;
+}
+
 /** Whether the program in `term` turned on bracketed paste, read without making a parked terminal again (a parked one
  *  says what it had when it was parked). */
 export function bracketedPaste(term: Terminal): boolean {
@@ -475,7 +494,7 @@ function sweepWhenHidden(): void {
   }
 }
 
-const due = (s: State, now: number) => !s.gone && !s.shown && !!s.remake && s.pending === 0 && !s.held && dueToPark({ hiddenAt: s.hiddenAt, lastOut: s.lastOut, now });
+const due = (s: State, now: number) => !s.gone && !s.shown && !s.pinned && !!s.remake && s.pending === 0 && !s.held && dueToPark({ hiddenAt: s.hiddenAt, lastOut: s.lastOut, now });
 
 function sweep(): void {
   const now = Date.now();

@@ -11,8 +11,10 @@ import { folderName } from "../sessions/agents";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { pickTitle } from "../sessions/titles";
 import { holdAsks } from "./askDisplay";
-import { assignment, shellBridge, type Registration } from "./bridge";
+import { assignment, openSecondary, shellBridge, type Registration } from "./bridge";
 import { bindLaneOwner, type LaneAccess } from "./laneOwner";
+import { bindTerminalOwner } from "./terminalBinding";
+import { createTerminalMover, type TerminalMover } from "./terminalMove";
 
 const NONE: readonly ChatItem[] = Object.freeze([]);
 
@@ -93,4 +95,17 @@ export async function bindOwnerLane(role: Registration) {
     active = false;
     throw error;
   }
+}
+
+let mover: TerminalMover | null = null;
+/** The one place a session terminal is moved to the second window and back (item 163j): the sessions store's owner of the terminal, the
+ *  shell's command that makes the window, and the binding that carries the display. The entry that asks, and tells the person why a
+ *  terminal cannot move, is 163n's: no page calls this yet. */
+// @public Item 163j deliberately exposes this entry for the item that enables the second window for a person.
+export function ownerTerminalMover(sessions: SessionsStore = getSessions()): TerminalMover {
+  return (mover ??= createTerminalMover({
+    owner: (id) => sessions.terminalOwner(id),
+    open: openSecondary,
+    bind: (role, owner, options) => bindTerminalOwner(assignment(role), shellBridge, owner, options),
+  }));
 }

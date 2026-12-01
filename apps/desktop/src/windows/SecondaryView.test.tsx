@@ -91,7 +91,8 @@ describe("the ready screen", () => {
 
 describe("the words", () => {
   it("are in all four dictionaries, with no placeholder left over, and the same six keys in each", () => {
-    const keys = (lang: Lang) => Object.keys(DICT[lang]).filter((k) => k.startsWith("second.")).sort();
+    // the minimal screens' own words; a terminal's window has words of its own (second.term*, second.why*: terminalMove.test.ts)
+    const keys = (lang: Lang) => Object.keys(DICT[lang]).filter((k) => k.startsWith("second.") && !/^second\.(term|why)/.test(k)).sort();
     expect(keys("en")).toEqual(Object.values(WORDS).flat().sort());
     for (const lang of LANGS) {
       expect(keys(lang), lang).toEqual(keys("en"));

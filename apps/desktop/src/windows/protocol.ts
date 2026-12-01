@@ -183,10 +183,15 @@ export function decodeSnapshot(input: unknown): Result<Snapshot> {
 function action(value: unknown, assigned: Target): void {
   const kind = (value as ObjectValue | null)?.kind;
   if (kind === "focus" || kind === "return") { object(value, ["kind"]); return; }
-  if (kind === "terminal-input" || kind === "terminal-resize") {
+  if (kind === "terminal-input" || kind === "terminal-resize" || kind === "terminal-delivered") {
     if (assigned.kind === "lane") refuse("wrong_target");
-    if (kind === "terminal-input") text(object(value, ["kind", "data"]).data, LIMITS.terminalBatchBytes, true);
-    else dimensions(object(value, ["kind", "columns", "rows"]));
+    if (kind === "terminal-input") {
+      const o = object(value, ["kind", "generation", "data"]);
+      integer(o.generation); text(o.data, LIMITS.terminalBatchBytes, true);
+    } else if (kind === "terminal-resize") {
+      const o = object(value, ["kind", "generation", "columns", "rows"]);
+      integer(o.generation); dimensions(o);
+    } else object(value, ["kind"]);
     return;
   }
   if (assigned.kind !== "lane") refuse("wrong_target");
@@ -263,7 +268,10 @@ export function generationRefusal(seen: Generation, current: Generation): Refusa
 export function startRefusal(intent: Intent, current: SnapshotIdentity, now: number): Refusal | null {
   const generation = generationRefusal(intent.seen, current);
   if (generation) return generation;
-  if (intent.seen.sequence !== current.sequence) return intent.seen.sequence < current.sequence ? "stale_sequence" : "sequence_gap";
+  // A lane is acted on as the screen the person saw, so an older sequence is stale. A terminal's screen moves with its program, not
+  // with the person, and its intents name their own stream (types.ts), so only a sequence from the future is refused for one.
+  if (intent.seen.sequence > current.sequence) return "sequence_gap";
+  if (intent.seen.sequence < current.sequence && intent.seen.target.kind === "lane") return "stale_sequence";
   if (!Number.isSafeInteger(now) || now < 0) return "malformed";
   if (intent.startDeadline <= now) return "expired";
   if (intent.startDeadline - now > LIMITS.startWindowMs) return "deadline_too_far";
