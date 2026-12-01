@@ -65,7 +65,11 @@ onboarded in this account) or `E_RECIPIENT_PLAN_RESTRICTED` (the plan sends only
 ### Real model calls (E2)
 
 From the owner: a paid Anthropic account's API key; the rate in whole satang per US dollar (3500 when unset); each shop's
-monthly cap in whole satang (20000, ฿200, when unset); and a go for Buddy's chat and for the team's cloud work.
+monthly cap in whole satang (20000, ฿200, when unset); a go for the team's cloud work; and, before Buddy's chat is turned on,
+answers to its four open questions (`docs/connected-chat.md`, "Open questions for the owner"): whether it is wanted for the
+pilot with each message billed to the shop's cap, the owner only or helpers too, how long chats are kept, and whether Buddy may
+later start the team's work from a chat. The lead records them in `docs/decisions/`; on 1 Dec 2026 they are still open, and
+the chat as built follows the design's recommendations.
 
 1. `npx wrangler secret put ANTHROPIC_API_KEY --env dev`.
 2. The two numbers into `env.dev`'s `"vars"`, then deploy. Leave one out to keep its default.
@@ -80,7 +84,8 @@ monthly cap in whole satang (20000, ฿200, when unset); and a go for Buddy's ch
    }
    ```
 
-3. Switches: Buddy's chat (`buddyChat`), Cloud work (`officeCloud`), and for the check below Routines (`officeRoutines`).
+3. Switches: Cloud work (`officeCloud`), and for the check below Routines (`officeRoutines`). Buddy's chat (`buddyChat`)
+   only once the owner's answers above are recorded.
 
 Every call also needs the shop's consent to cloud work. Today that is given only on a reply link's consent step, which
 the LINE steps below reach; the app has no screen for it, and its words are the owner's (`docs/handoff.md`).
@@ -139,7 +144,7 @@ waits on the review any more: each waits only for what its row below needs from 
 | Google Sheets for Ton's books | secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` | A Google Cloud project of the owner's: the Sheets API on; the consent screen named Manut AI and published out of Testing (in Testing, refresh tokens end after 7 days); a Web client whose one redirect is `https://<API host>/v1/google/callback` | `docs/connectors.md`, 4b |
 | Signed and notarized Mac builds in the release workflow (item 63) | Five Apple secrets in GitHub (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`); without them the workflow still builds, unsigned, and says so | The business's Apple Developer account (an organization): a Developer ID Application certificate, and an app-specific password | `docs/releasing.md`, "Needs the owner" |
 | Real models for the AI team | secret `ANTHROPIC_API_KEY`; vars `MODEL_SATANG_PER_USD` (default 3500, ฿35.00 a dollar) and `MODEL_DEFAULT_CAP_SATANG` (default 20000, ฿200 a shop a month) | Not wanted yet: on 25 Nov 2026 the owner said people bring their own model, by their coding agent's CLI login or their own API key in it. When wanted: a paid Anthropic account; the exchange rate; each shop's monthly cap. Steps for dev (issue #78): "Turning on for Cohort A", above | `docs/model-gateway.md` |
-| Buddy's chat on the API: the owner writes to Buddy from their own session, and each message is one model call billed to the shop's cap (item 102l-1) | `PUT /v1/admin/flags` with `buddyChat` (var `BUDDY_CHAT` is its default, and no environment sets it); until `ANTHROPIC_API_KEY` is set, every message that passes its checks answers `not_configured` | The owner's go, and the key, cap and rate of the row above for real answers. Each shop also needs its owner's consent to cloud work. The desktop's Buddy on Connected uses it since 102l-2 (27 Nov 2026), for an owner whose account is linked to the shop, and no app shows an owner their link code yet ("What turning on does not cover", above). The door's limit (`CHAT_LIMITER`, 60 calls a minute per source address, before the session is checked) is bound in every environment already, counts with the switch off too, and has nothing to set | `docs/pilot-api.md`, "Chat"; `docs/connected-chat.md` |
+| Buddy's chat on the API: the owner writes to Buddy from their own session, and each message is one model call billed to the shop's cap (item 102l-1) | `PUT /v1/admin/flags` with `buddyChat` (var `BUDDY_CHAT` is its default, and no environment sets it); until `ANTHROPIC_API_KEY` is set, every message that passes its checks answers `not_configured` | The owner's go, with answers to the chat's four open questions (`docs/connected-chat.md`, still open on 1 Dec 2026), and the key, cap and rate of the row above for real answers. Each shop also needs its owner's consent to cloud work. The desktop's Buddy on Connected uses it since 102l-2 (27 Nov 2026), for an owner whose account is linked to the shop, and no app shows an owner their link code yet ("What turning on does not cover", above). The door's limit (`CHAT_LIMITER`, 60 calls a minute per source address, before the session is checked) is bound in every environment already, counts with the switch off too, and has nothing to set | `docs/pilot-api.md`, "Chat"; `docs/connected-chat.md` |
 | Routines running, and the team's cloud work | `PUT /v1/admin/flags` with `officeRoutines` and `officeCloud` (the console's operator key) | The owner's go. Each shop also gives its own consent to cloud work, from the owner's app or link | `docs/handoff.md`; `docs/pilot-api.md` |
 | Any write that leaves the app (a reply sent, a form submitted, a sheet appended) | `PUT /v1/admin/flags` with `officeExternalWrites`, as well as each write's own approval | The owner's go-ahead, and for the first browser write on a real site (a Shopee chat reply, say) a supervised trial | `docs/browser-control.md` |
 | LINE messages coming in | `PUT /v1/admin/flags` with `officeInbound` | A LINE Official Account for a test shop, which the owner is making (1 Dec 2026), its channel connected on the console's Messages tab. Steps for dev: "Turning on for Cohort A", above | `docs/connectors.md`, 1 |

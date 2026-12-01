@@ -242,7 +242,10 @@ The console's **Switches** page, last in its side menu (1 Dec 2026), adds no rou
 name in words, the API's name for it and one line on what turning it on lets happen. Turning one on or off asks first, in its row,
 saying what will happen (on: at once, for every shop on this API; off: what it allows stops at once, and nothing done is undone),
 and sends `PUT` naming that switch alone. One change runs at a time, and the switches are read again after every change, whether
-it went through or not, since `PUT` answers only the operator's own record and not what each switch now reads.
+it went through or not, since `PUT` answers only the operator's own record and not what each switch now reads. A row shows on or
+off only from a read that worked: while a read is on its way it says Reading, and after a failed one Not read, with Read again,
+and no switch can be turned until they are read; a failed change says it may or may not have landed. A 403 `feature_disabled`
+anywhere in the console names the switch that is off, and is never taken for a refused key.
 
 The console's **Shops** page, first in its side menu, adds no route. It lists every pilot shop from routes in this table and
 reads them all at once, one request each: `GET /v1/admin/pilot/shops` for the rows, `GET /v1/admin/pilot/gate` for each
