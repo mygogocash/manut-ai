@@ -889,6 +889,13 @@ fn overlong_socket_path_uses_the_checked_temp_fallback() {
     shutdown(&mut daemon);
 }
 
+/// The descriptors this process has open above the three standard ones.
+fn open_descriptors() -> Vec<i32> {
+    (3..4096)
+        .filter(|fd| unsafe { libc::fcntl(*fd, libc::F_GETFD) } != -1)
+        .collect()
+}
+
 #[test]
 fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() {
     const DRIVER: &str = "MANUT_153E_PIPE_DRIVER";
@@ -909,6 +916,11 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
         );
         return;
     }
+    // Whatever the parent test process had open at the moment it started this driver arrives open here, and in every child. Its other
+    // tests run on other threads, and Darwin marks a descriptor close-on-exec only after making it, so a few of theirs can come
+    // through (CI's Mac showed [131, 140, 143, 146] in every probe, the same four each time). That is not what this test is about, so
+    // the probes are held to what was made after this point: the prepared pool, the daemon's own and their own.
+    let inherited = open_descriptors();
     let temp = Temp::new();
     term_daemon::prepare_app_spawn();
     let pid = door::spawn(
@@ -933,7 +945,7 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
     // pool. A file is opened close-on-exec in one step.
     std::thread::scope(|scope| {
         for n in 0..4 {
-            let temp = &temp;
+            let (temp, inherited) = (&temp, &inherited);
             scope.spawn(move || {
                 let out = temp.0.join(format!("probe-{n}.out"));
                 let status = Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"])
@@ -943,7 +955,18 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
                     .status()
                     .unwrap();
                 assert!(status.success());
-                assert_eq!(fs::read_to_string(&out).unwrap().trim(), "[]");
+                let text = fs::read_to_string(&out).unwrap();
+                let seen: Vec<i32> = text
+                    .trim()
+                    .trim_matches(|c| c == '[' || c == ']')
+                    .split(',')
+                    .filter_map(|n| n.trim().parse().ok())
+                    .collect();
+                let made_here: Vec<_> = seen.iter().filter(|fd| !inherited.contains(fd)).collect();
+                assert!(
+                    made_here.is_empty(),
+                    "a program started with the pool live holds {made_here:?} (all it holds: {seen:?}; inherited at the start: {inherited:?})"
+                );
             });
         }
     });
