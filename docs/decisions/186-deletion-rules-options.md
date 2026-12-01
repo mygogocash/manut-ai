@@ -1,11 +1,13 @@
 # Item 186: Deletion rules for the pilot: options for the owner
 
-**Awaiting the owner's choice.** Nothing in this file is decided yet. It covers the two questions of issue #114 (row 186
-of `docs/plan.md`, left by item 16) before the 7 Dec pilot (PRD E5, US5.2), each with options and one recommendation.
-Answer on the issue or to the lead with a letter per question, for example "1C, 2A"; the lead records it in the table at
-the end, By `Owner`, and moves row 186 on. Drafted by Claude on 1 Dec 2026 from the code on `pilot/week-1` at `e0fd8e8e`.
+**Decided on 1 Dec 2026: the owner chose 1B and 2A** (22:54 Bangkok), recorded in the table at the end. 1B is built on
+the same branch (pull request #123): a shop leaves the pilot gate's count once its owner says yes to deleting it, and the
+gate and the console's Pilot gate page name it and why (`docs/pilot-api.md`, "The pilot gate"). 2A needs no code. The
+options are kept below as the owner weighed them, for the two questions of issue #114 (row 186 of `docs/plan.md`, left by
+item 16) before the 7 Dec pilot (PRD E5, US5.2). Drafted by Claude on 1 Dec 2026 from the code on `pilot/week-1` at
+`e0fd8e8e`.
 
-## What the code does today
+## What the code did before the owner's choice
 
 - **A deletion's steps.** An operator asks (`awaiting_owner`). The shop owner says yes, and the wipe runs at once
   (`deleting`, then `deleted`); or says no (`declined`), or lets the link expire. A wipe that stops part way stays
@@ -53,7 +55,14 @@ to delete a shop keeps the record.
 
 ## Decisions
 
-The owner's answers go here, newest first. None yet.
+Newest first: the owner's two answers, then Claude's calls in building 1B.
 
 | Date | Decision | Why | By | Undo by |
 | --- | --- | --- | --- | --- |
+| 1 Dec 2026 | The practice fake leaves the deletion page's demo links out of `leftOut`, telling them apart by their demo tokens rather than by a new field on the record | Those links are about copies of Khao Soi Nimman, a shop the console never lists. Their tokens also tell them apart in a practice world a browser saved before this, so the world's version stays 14 | Claude | Give the demo records a field of their own and raise the world's version |
+| 1 Dec 2026 | A shop someone began to make in the app and never finished, deleted with their account, is named in `leftOut` too | The record does not say whether a shop was ever listed. Leaving it out would need a new fact on the record for a make that stopped, was never tried again, and was then deleted with an account | Claude | Stamp the record with whether the shop was listed when its confirmation opened, and filter on it |
+| 1 Dec 2026 | A shop that never went live, which an operator deletes alone, is not named | Nobody said yes, and such a shop had no trial, so it never counted: naming it would explain no move in the shares | Claude | List records with no confirmation too, under a reason of their own |
+| 1 Dec 2026 | The gate names left-out shops from the records of deletions their owners said yes to (`GET /pilot-deletions/confirmed` on AuthObject), finished ones included, and never reads a left-out shop's own records; a read of those records that fails answers 503 `gate_unavailable` | The usual yes runs the wipe at once and takes the shop off the list, so a gate that named only listed shops would almost never name one. A stopped wipe can leave a shop's records unreadable, which must not fail the gate | Claude | Name only shops still on the registry (`readGate`, `apps/api/src/pilot.ts`) |
+| 1 Dec 2026 | Each `leftOut` entry carries `reason: "deletion_confirmed"`, `confirmedAt` and, once the record says so, `deletedAt`, oldest yes first. The console shows "Deleted (date)" or "Deletion not finished" beside each name, and reads a missing `leftOut` (an API from before) as none | One reason code, so a later reason needs no new field. The two marks are the console's own words for a finished and a stopped deletion | Claude | Drop `deletedAt` and the marks |
+| 1 Dec 2026 | Question 2: 2A, closed as answered, no code | The owner picked 2A from the options above (22:54 Bangkok): item 175 retired the session route, and account deletion keeps the pilot deletion record (item 124) | Owner | A new answer from the owner |
+| 1 Dec 2026 | Question 1: 1B, a shop leaves the pilot gate's count once its owner says yes to deleting it, and `GET /v1/admin/pilot/gate` and the console's Pilot gate page name it and why | The owner picked 1B from the options above (22:54 Bangkok), over A (today's silent drop) and C (keeping three trial facts after the deletion) | Owner | A new answer from the owner; C would add a snapshot to the deletion record |
