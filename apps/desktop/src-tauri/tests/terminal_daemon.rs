@@ -155,8 +155,13 @@ fn wait_closed(stream: &mut UnixStream, seconds: u64) {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+#[track_caller]
 fn client(path: &Path) -> UnixStream {
-    let stream = door::connect(path, Zeroizing::new(KEY)).unwrap();
+    let started = Instant::now();
+    let stream = match door::connect(path, Zeroizing::new(KEY)) {
+        Ok(stream) => stream,
+        Err(error) => panic!("door::connect refused after {:?}: {error:?}", started.elapsed()),
+    };
     stream.set_nonblocking(false).unwrap();
     stream
 }
@@ -795,6 +800,47 @@ fn s11_three_seconds_is_an_absolute_proof_deadline() {
         started.elapsed() < Duration::from_millis(3700),
         "proof deadline exceeded"
     );
+    shutdown(&mut daemon);
+}
+
+/// A daemon that answers late, within its own three seconds for the peer, is still reached: the app's window for the
+/// answer is longer than the daemon's limit, and the daemon's limit is not changed by this test.
+#[test]
+fn a_daemon_that_answers_late_within_its_own_limit_is_still_reached() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let pid = daemon.child.id() as libc::pid_t;
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    let path = temp.0.clone();
+    let connecting = std::thread::spawn(move || door::connect(&path, Zeroizing::new(KEY)));
+    // The daemon is stopped for longer than the three seconds the old window allowed, then accepts the waiting peer.
+    std::thread::sleep(Duration::from_millis(3500));
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    let stream = connecting
+        .join()
+        .unwrap()
+        .expect("a daemon that answers within its own limit must not be refused");
+    drop(stream);
+    shutdown(&mut daemon);
+}
+
+/// A daemon that never answers is a timeout, not a refusal: the caller can tell the two apart.
+#[test]
+fn a_daemon_that_never_answers_is_a_timeout_not_a_refusal() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let pid = daemon.child.id() as libc::pid_t;
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    let started = Instant::now();
+    let error = door::connect(&temp.0, Zeroizing::new(KEY))
+        .expect_err("a stopped daemon must not hand over a connection");
+    let waited = started.elapsed();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{error:?}");
+    assert!(waited >= Duration::from_secs(4), "gave up after {waited:?}");
+    assert!(waited < Duration::from_secs(10), "waited {waited:?}");
     shutdown(&mut daemon);
 }
 

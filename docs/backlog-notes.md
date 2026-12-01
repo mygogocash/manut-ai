@@ -27,20 +27,6 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
   Until then the API's chat answers "not set up" (102l-1), and `buddyChat` stays off in every environment until the
   operator turns it on. Spending on the key is the owner's.
 
-## 108l
-
-- From the lead's review of 108g (1 Dec; nothing there blocked the merge). The port gate checks a number: a preview on `::1`
-  and another program on `127.0.0.1` with the same port can make `localhost` load the wrong one while someone holds control
-  (`preview_view.rs`, `running.rs`); hold the preview's own address.
-- Once the 15 minutes of grace lapse, `serve.ts` asks for a passkey on every picture poll, release and close, so a client
-  that polls fills the shared 16 challenges (`remote-channel/src/decision.ts`) for a minute and Allow and Start are refused;
-  a refused release also leaves the native hold up for its 15-second lease. Reading, letting go and closing should never
-  ask.
-- Smaller: `mac.rs` builds the whole TIFF before its 64 MiB check (test the pixel count first); the process walk in
-  `preview_view.rs` runs on the main thread inside the navigation delegate, and `prepare` walks before the busy check;
-  `views.ts` reports input sent without a hold as done; no `on_download` is set (refuse by name); `Cargo.toml` should name
-  the `NSImage` feature rather than lean on tao's.
-
 ## 108k
 
 - In flight on `feat/web-terminal`: built by Codex on 30 Nov, with its own checks green (web 1,024 tests at

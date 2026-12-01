@@ -22,7 +22,9 @@
 //   revoke    the host's Unpair, at any level; a passkey each time unless removing itself
 //
 // Work's first start or send on each channel, and the first after 15 idle minutes, needs its device's passkey before
-// acting. The challenge binds the channel and exact request; the grace period never answers a lane's asks for it.
+// acting. The challenge binds the channel and exact request; the grace period never answers a lane's asks for it. A preview's
+// picture, a release of its control and its close never ask (`viewQuiet`): past the 15 minutes a picture is refused as
+// `passkey_required`, and the other two are done.
 //
 // Always allow, Allow for the session, Kit's dial, a mode, pairing, Unpair, a road, the switch, the consent, a sign-in,
 // the vault and Settings stay on the Mac whatever a phone sends (levels.ts's `STAYS_ON_MACHINE`), and an ask the card
@@ -65,7 +67,7 @@ import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 import type { MachineManagement, ManageDevices } from "./manage";
 import { MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, type MovePart, type MoveRoad } from "@manut/machine-client";
-import { MachineViews, VIEW_REQUESTS, viewAction } from "./views";
+import { MachineViews, VIEW_REQUESTS, viewAction, viewQuiet } from "./views";
 import type { ViewAction } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
 import type { MachineMoves } from "./moves";
@@ -306,6 +308,8 @@ export class Server {
       }
       if (!mayGive(this.#deps.phones.grant(device)!, grant, name === "set_level" && request.device === device)) return refuse("level");
     }
+    // What a view request does to the person's authority: a picture, a release and a close never ask for a passkey (item 108l).
+    const quiet = viewQuiet(name, name === "view_input" ? (payload as { action: ViewAction }).action : undefined);
     const sessionKey = JSON.stringify([device, sessionId]);
     // The version is taken from this channel's last status, never from an update request. The passkey binds it too.
     const expectedVersion = name === "update" ? this.#statusWatches.get(sessionKey)?.newest : null;
@@ -334,9 +338,13 @@ export class Server {
         const result = name === "view_input" ? await views.action(device, sessionId, p.view, p.action)
           : await views.closeOwned(device, sessionId, p.view) ? {} : null;
         if (may()) return refuse("level");
+        // A page that was still loading took none of it, and the hold stands: its own word, which the viewer reads as keep your
+        // hold, where `not_taken` says that none stands. Like any refusal it renews nothing.
+        if (result === "loading") return refuse("loading");
         if (result === null) return refuse("not_taken");
-        // Looking at a page does not extend permission to act. Real input and opening renew Work's session grace.
-        if (name === "view_open" || name === "view_input" && p.action.kind !== "picture") current.last = this.#deps.now();
+        // Looking at a page does not extend permission to act, and neither does letting go of it, which asks nobody: only an
+        // opening, Take control, a click and typing renew Work's session grace, or a release would re-arm a lapsed one.
+        if (name === "view_open" || name === "view_input" && quiet === null) current.last = this.#deps.now();
         return [{ t: "done", id, ...result }];
       }
       if ((TERMINAL_REQUESTS as readonly string[]).includes(name)) {
@@ -401,7 +409,9 @@ export class Server {
       return [{ t: "done", id }];
     };
     try {
-      if (rule.passkey === "none") return await perform();
+      // Letting go of control and closing a view take authority away, so they are done whenever they come and with whatever
+      // passkey they carry or lack (`viewQuiet`).
+      if (rule.passkey === "none" || quiet === "release") return await perform();
       // The exact request and the channel session are signed, so an assertion can authorize neither changed words nor a reconnect.
       const optionId = await answerOption(JSON.stringify(name === "update" ? [name, payload, expectedVersion] : [name, payload]));
       const bound = { chat: "machine-work", askId: sessionKey, revision: 1, optionId };
@@ -414,6 +424,9 @@ export class Server {
         if (current.last === null || this.#deps.now() < current.last || this.#deps.now() - current.last >= WORK_IDLE_MS) return refuse("passkey_required");
         return perform();
       });
+      // A picture only looks, so once the 15 minutes have passed it is refused here and never challenged: nobody answers a
+      // challenge for a poll, and each one issued would sit among the sixteen that Allow and Start share for a whole minute.
+      if (quiet === "look") return refuse("passkey_required");
       const issued = await this.#deps.challenges.issue({ deviceId: device, requestId: askBinding(bound.chat, bound.askId), revision: 1, optionId }, this.#deps.now());
       return [{ t: "challenge", id, binding: askBinding(bound.chat, bound.askId), revision: 1, option: optionId, nonce: toBase64Url(issued.nonce), expiresAt: issued.expiresAt }];
     } catch {

@@ -26,7 +26,8 @@ export interface Probe {
   pictures: number;
   /** The look of the page: a new number is a new picture. */
   version: number;
-  /** The machine asks for a passkey on a picture, as it does once Work's 15 minutes without an act have passed. */
+  /** The machine refuses a picture for want of a passkey, as it does once Work's 15 minutes without an act have passed. It
+   *  does not ask: nobody answers a challenge for a poll (item 108l). */
   idle: boolean;
   /** The machine refuses to open a window. */
   refuseOpen: boolean;
@@ -83,7 +84,7 @@ const remote = {
       if (name === "view_close") { await views.closeOwned("device", "session", id); return { t: "done" }; }
       const action = viewAction(fields.action);
       if (!action) return { t: "refused", reason: "malformed" };
-      if (probe.idle && action.kind === "picture") return { t: "challenge" };
+      if (probe.idle && action.kind === "picture") return { t: "refused", reason: "passkey_required" };
       const reply = await views.action("device", "session", id, action);
       return reply === null ? { t: "refused", reason: "not_taken" } : { t: "done", ...reply };
     });

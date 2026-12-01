@@ -184,6 +184,9 @@ export function noteFor(reason: unknown): AskNote {
     case "unknown":
       return "late";
     case "not_taken":
+    // A preview's page that could not take a click or typing yet (item 108l): the words this case always had, and never the
+    // default's, which are a passkey's.
+    case "loading":
       return "not_taken";
     case "no_turn":
       return "no_turn";
