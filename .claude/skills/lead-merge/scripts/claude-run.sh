@@ -18,9 +18,12 @@ cd "$wt" || exit 1
 # The API suite's file watchers need more open files than launchd's soft limit of 256 (item 178).
 ulimit -n 65536 2>/dev/null || true
 export CLAUDE_CONFIG_DIR="$cfg"
-# Permission prompts would wait for a person who is not there (the owner, 30 Nov 2026: run every command without asking);
-# the repository's deny rules in .claude/settings.json still hold. Only folders that exist are added.
-dirs=(--add-dir /tmp/lead-cc)
-for dir in "$HOME/.cargo" "$HOME/Developer/manut-ai"; do [ -d "$dir" ] && dirs+=(--add-dir "$dir"); done
-exec "$claude" -p --model "$model" --dangerously-skip-permissions "${dirs[@]}" --output-format json \
+# A permission prompt would wait for a person who is not there (the owner, 30 Nov 2026: run every command without asking),
+# so every tool is allowed by name and dontAsk refuses, rather than asks about, anything else. This is not
+# --dangerously-skip-permissions: the repository's deny rules in .claude/settings.json still hold (checked on 1 Dec 2026: under
+# these flags `gh repo delete --help` was refused and `echo` ran). The briefs in /tmp/lead-cc are the only folder outside the
+# worktree its file tools need; cargo's crate sources are read through Bash.
+exec "$claude" -p --model "$model" --permission-mode dontAsk \
+  --allowedTools "Bash,Read,Edit,Write,NotebookEdit,Glob,Grep,WebFetch,WebSearch" \
+  --add-dir /tmp/lead-cc --output-format json \
   < "$brief" > "$out/$name.json" 2> "$out/$name.stderr"
