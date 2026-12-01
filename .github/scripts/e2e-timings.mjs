@@ -5,19 +5,26 @@
 // spends on it. Files the reports do not measure (a shard that left no report) keep their committed time, and files
 // that are no longer in the spec folder are dropped, so the result always describes the files there are.
 //
+// Several runs give each file the middle of their times (the median). One run's file can take half again as long as
+// the same file in the next run (1 Dec 2026: an eighth to a quarter of the files over five seconds, between two green
+// runs of nearly the same code), from a retry or a slower runner, and a split by one run's times carried that run's
+// luck into every later run. The middle of three runs is a time the file really takes (item 180).
+//
 // Usage:
-//   node .github/scripts/e2e-timings.mjs <run id> [--repo <owner/name>]
-//       The lead: downloads that CI run's shard reports with `gh` and rewrites apps/desktop/e2e/timings.json. Commit the
-//       change when the shards have drifted apart (see what it prints, and `node .github/scripts/e2e-shards.mjs --total 9`).
-//   node .github/scripts/e2e-timings.mjs --reports <dir> --out <file>
-//       CI's all-shards job: the same file, written for the run's `e2e-timings` artifact. Nothing is committed from CI.
+//   node .github/scripts/e2e-timings.mjs <run id> [<run id> ...] [--repo <owner/name>]
+//       The lead: downloads those CI runs' shard reports with `gh` and rewrites apps/desktop/e2e/timings.json. Commit the
+//       change when the shards have drifted apart (see what it prints, and `node .github/scripts/e2e-shards.mjs --total 8`).
+//       Give three green runs of the same code.
+//   node .github/scripts/e2e-timings.mjs --reports <dir> [--reports <dir> ...] --out <file>
+//       CI's all-shards job, with one folder: the same file, written for the run's `e2e-timings` artifact. Nothing is
+//       committed from CI. Each --reports folder holds one run's reports.
 // Both take --dir <spec folder> (default apps/desktop/e2e) and --base <timings file> (default timings.json in it).
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { SPEC_DIR, listSpecFiles, readTimings } from "./e2e-shards.mjs";
+import { SPEC_DIR, listSpecFiles, median, readTimings } from "./e2e-shards.mjs";
 
 /** Every .json file under `dir`: `gh run download` puts each artifact in a folder of its own. */
 function reportFiles(dir) {
@@ -47,12 +54,23 @@ export function timingsOfReport(report) {
   return out;
 }
 
-/** Seconds per spec file over several reports. A file in two reports (two runs given together) keeps the longer. */
+/** Seconds per spec file over one run's reports, a report a shard. A file in two of them (a run's reports given twice)
+ *  keeps the longer. */
 export function timingsOfReports(reports) {
   const out = {};
   for (const report of reports) {
     for (const [file, seconds] of Object.entries(timingsOfReport(report))) out[file] = Math.max(out[file] ?? 0, seconds);
   }
+  return out;
+}
+
+/** Seconds per spec file over several runs: the median of the runs that measured the file, so that one run's slow
+ *  moment does not decide it. A file only some runs measured (one added between them, or in a shard that left no
+ *  report) takes the median of those. */
+export function timingsOfRuns(runs) {
+  const files = new Set(runs.flatMap((run) => Object.keys(run)));
+  const out = {};
+  for (const file of [...files].sort()) out[file] = median(runs.filter((run) => Object.hasOwn(run, file)).map((run) => run[file]));
   return out;
 }
 
@@ -87,7 +105,7 @@ function loadReports(dir) {
 }
 
 /** What changed between two timings, for the person who runs this. */
-function describe(before, after, measured) {
+function describe(before, after, measured, runs) {
   const added = Object.keys(after).filter((file) => !Object.hasOwn(before, file));
   const dropped = Object.keys(before).filter((file) => !Object.hasOwn(after, file));
   const kept = Object.keys(after).filter((file) => !Object.hasOwn(measured, file));
@@ -95,17 +113,19 @@ function describe(before, after, measured) {
   const longest = Object.entries(after).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([file, s]) => `${file} ${s}s`);
   return [
     `${Object.keys(after).length} spec files, ${Math.round(total)}s in all; the longest: ${longest.join(", ")}.`,
-    `${Object.keys(measured).filter((file) => Object.hasOwn(after, file)).length} measured in this run, ${kept.length} kept from before${kept.length ? ` (${kept.slice(0, 5).join(", ")}${kept.length > 5 ? ", ..." : ""})` : ""}, ${added.length} new, ${dropped.length} dropped as no longer there.`,
+    `${Object.keys(measured).filter((file) => Object.hasOwn(after, file)).length} measured in ${runs === 1 ? "this run" : `these ${runs} runs (the median of each file's times)`}, ${kept.length} kept from before${kept.length ? ` (${kept.slice(0, 5).join(", ")}${kept.length > 5 ? ", ..." : ""})` : ""}, ${added.length} new, ${dropped.length} dropped as no longer there.`,
   ].join("\n");
 }
 
 function options(argv) {
-  const out = { positional: [] };
+  const out = { positional: [], reports: [] };
   for (let i = 0; i < argv.length; i++) {
     const match = /^--(reports|out|dir|base|repo)$/.exec(argv[i]);
     if (match) {
       if (argv[i + 1] === undefined) throw new Error(`${argv[i]} needs a value`);
-      out[match[1]] = argv[++i];
+      // Each --reports is one run's folder, so it may come several times; the others are one value each.
+      if (match[1] === "reports") out.reports.push(argv[++i]);
+      else out[match[1]] = argv[++i];
     } else if (argv[i].startsWith("--")) throw new Error(`unknown option ${argv[i]}`);
     else out.positional.push(argv[i]);
   }
@@ -118,29 +138,39 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     const opts = options(process.argv.slice(2));
     const dir = resolve(opts.dir ?? SPEC_DIR);
     const basePath = resolve(opts.base ?? join(dir, "timings.json"));
-    let reportsDir = opts.reports;
+    let folders = opts.reports;
     let out = opts.out;
-    if (!reportsDir) {
-      const run = opts.positional[0];
-      if (!/^\d+$/.test(run ?? "")) throw new Error("usage: e2e-timings.mjs <run id> [--repo <owner/name>], or --reports <dir> --out <file>");
+    if (folders.length === 0) {
+      const ids = opts.positional;
+      if (ids.length === 0 || !ids.every((id) => /^\d+$/.test(id))) {
+        throw new Error("usage: e2e-timings.mjs <run id> [<run id> ...] [--repo <owner/name>], or --reports <dir> [--reports <dir> ...] --out <file>");
+      }
       scratch = mkdtempSync(join(tmpdir(), "e2e-timings-"));
-      // The shards' own reports, not the run's timings artifact, so a run from before that artifact existed works too.
-      execFileSync("gh", ["run", "download", run, "--repo", opts.repo ?? "mygogocash/manut-ai", "--pattern", "playwright-results-*", "--dir", scratch], { stdio: ["ignore", "ignore", "inherit"] });
-      reportsDir = scratch;
+      // Each run's shard reports in a folder of their own, and the reports rather than the run's timings artifact, so a
+      // run from before that artifact existed works too.
+      folders = ids.map((id) => {
+        const folder = join(scratch, id);
+        execFileSync("gh", ["run", "download", id, "--repo", opts.repo ?? "mygogocash/manut-ai", "--pattern", "playwright-results-*", "--dir", folder], { stdio: ["ignore", "ignore", "inherit"] });
+        return folder;
+      });
       out ??= basePath;
     }
     if (!out) throw new Error("--reports needs --out");
-    if (!statSync(reportsDir).isDirectory()) throw new Error(`${reportsDir} is not a folder`);
-    const { reports, problems } = loadReports(reportsDir);
-    for (const problem of problems) console.error(`not read: ${problem}`);
-    if (reports.length === 0) throw new Error(`no Playwright report in ${reportsDir}`);
-    const failed = reports.reduce((sum, report) => sum + (Number(report.stats?.unexpected) || 0), 0);
-    if (failed > 0) console.error(`note: ${failed} test${failed === 1 ? "" : "s"} failed in these reports, so some times include a timeout and a retry.`);
+    const runs = [];
+    for (const folder of folders) {
+      if (!statSync(folder).isDirectory()) throw new Error(`${folder} is not a folder`);
+      const { reports, problems } = loadReports(folder);
+      for (const problem of problems) console.error(`not read: ${problem}`);
+      if (reports.length === 0) throw new Error(`no Playwright report in ${folder}`);
+      const failed = reports.reduce((sum, report) => sum + (Number(report.stats?.unexpected) || 0), 0);
+      if (failed > 0) console.error(`note: ${failed} test${failed === 1 ? "" : "s"} failed in these reports${folders.length > 1 ? ` (${folder})` : ""}, so some times include a timeout and a retry.`);
+      runs.push(timingsOfReports(reports));
+    }
     const { timings: before } = readTimings(basePath);
-    const measured = timingsOfReports(reports);
+    const measured = timingsOfRuns(runs);
     const after = merge(before, measured, listSpecFiles(dir));
     writeFileSync(out, format(after));
-    console.error(`wrote ${out}\n${describe(before, after, measured)}`);
+    console.error(`wrote ${out}\n${describe(before, after, measured, runs.length)}`);
   } catch (error) {
     console.error(`e2e-timings: ${error instanceof Error ? error.message : error}`);
     process.exitCode = 1;
