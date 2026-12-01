@@ -29,6 +29,11 @@ async function standIn(page: Page) {
       completed: [] as any[],
       listeners: new Set<() => void>(),
       target: null as any,
+      // the shell's two focus commands (item 163l): which targets were asked to come forward, whether the shell holds the window for
+      // them, and how often main was brought forward
+      focused: [] as any[],
+      holds: true,
+      mains: 0,
     };
     w.__standIn = state;
     w.__MANUT_DISPLAY_STAND_IN__ = {
@@ -44,7 +49,14 @@ async function standIn(page: Page) {
           state.closed += 1;
           state.view = "revoked";
         },
-        read: async () => (state.view === "gone" ? null : { target: state.target, lifecycle: state.view === "revoked" ? "revoked" : "ready", displayGeneration: 2, viewed: state.view === "viewed" }),
+        read: async () => (state.view === "gone" ? null : { target: state.target, lifecycle: state.view === "revoked" ? "revoked" : "ready", displayGeneration: 2, viewed: state.view === "viewed", focused: false }),
+        focus: async (target: any) => {
+          state.focused.push(target);
+          return state.holds;
+        },
+        focusMain: async () => {
+          state.mains += 1;
+        },
       },
       bridge: {
         bootstrap: async () => {
@@ -100,6 +112,8 @@ const stood = (page: Page) =>
       closed: s.closed as number,
       published: s.published as any[],
       completed: (s.completed as any[]).map((r) => ({ id: r.operationId, state: r.state, reason: r.reason })),
+      focused: s.focused as any[],
+      mains: s.mains as number,
     };
   });
 const ask = (page: Page, action: Record<string, unknown>) => page.evaluate((a) => (window as any).__window.ask(a) as number, action);
@@ -195,7 +209,9 @@ test("the lane in its window has one transcript, one box and one card: main's ch
   // the shell's registration was asked for once, for this lane
   expect((await stood(page)).opened).toEqual([{ kind: "lane", laneId: id }]);
   // a second lane cannot take the window while the first is in it
-  expect(await display(page, "open", id)).toEqual({ ok: false, reason: "busy" });
+  const second = await startLane(page, "Another lane.");
+  expect(await display(page, "open", second)).toEqual({ ok: false, reason: "busy" });
+  expect((await stood(page)).opened).toEqual([{ kind: "lane", laneId: id }]);
 });
 
 test("a draft typed in the window is main's: it is waiting in the box when the lane comes back", async ({ page }) => {
@@ -300,8 +316,10 @@ test("the palette and the lane's More menu bring the lane back, and offer it onl
   await expect(page.getByRole("menuitem", { name: "Try another way from here" })).toBeVisible();
   await expect(page.getByTestId("lane-return")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await display(page, "open", id);
+  // the lane's view is open in main when it moves, so its placeholder is where its chat was; asking for the lane afterwards brings its
+  // window forward and shows nothing in main (item 163l)
   await openSession(page, id);
+  await display(page, "open", id);
   await expect(placeholder(page)).toHaveAttribute("data-phase", "secondary");
   // the More menu has it
   await openCode(page);
@@ -317,6 +335,58 @@ test("the palette and the lane's More menu bring the lane back, and offer it onl
   await openSession(page, id);
   await expect(placeholder(page)).toHaveCount(0);
   await expect(composer(page)).toHaveValue("half typed, not sent");
+});
+
+// item 163l: the window that holds the lane comes forward when the person asks for the lane, and main stays where it is
+test("Show its window, and asking to open the lane that is already there, bring the window forward and move, make and send nothing", async ({ page }) => {
+  const id = await laneWithDraft(page);
+  await display(page, "open", id);
+  await expect(placeholder(page)).toHaveAttribute("data-phase", "secondary");
+  const sentBefore = await sends(page);
+  await page.getByTestId("session-moved-show").click();
+  await expect.poll(async () => (await stood(page)).focused).toEqual([{ kind: "lane", laneId: id }]);
+  // the other way to ask: open the lane again, which the shell answers with the window it already holds
+  expect(await display(page, "open", id)).toEqual({ ok: true });
+  expect((await stood(page)).focused).toHaveLength(2);
+  // nothing moved: main's placeholder is where it was, no window was made or closed, nothing was sent, and main was not raised
+  await expect(placeholder(page)).toHaveAttribute("data-phase", "secondary");
+  const seen = await stood(page);
+  expect(seen.opened).toEqual([{ kind: "lane", laneId: id }]);
+  expect(seen.closed).toBe(0);
+  expect(seen.mains).toBe(0);
+  expect(await sends(page)).toEqual(sentBefore);
+});
+
+test("a window the shell no longer holds gives its lane back when the person asks for it, and the box is there", async ({ page }) => {
+  const id = await laneWithDraft(page);
+  await display(page, "open", id);
+  await expect(placeholder(page)).toHaveAttribute("data-phase", "secondary");
+  await page.evaluate(() => ((window as any).__standIn.holds = false));
+  await page.getByTestId("session-moved-show").click();
+  // the lane is main's again before what was asked for is shown: its box, with its words, and a note that says what happened
+  await expect(placeholder(page)).toHaveCount(0);
+  await expect(composer(page)).toHaveValue("half typed, not sent");
+  await expect(page.getByTestId("session-moved-note")).toContainText("The window was closed. The lane is back here, with what you typed.");
+  expect((await stood(page)).closed).toBe(1);
+  // nothing asked main to come forward: the person was in it
+  expect((await stood(page)).mains).toBe(0);
+});
+
+test("main comes forward for a return the person asked for, and not for a window that was closed", async ({ page }) => {
+  const id = await laneWithDraft(page);
+  await display(page, "open", id);
+  await expect(placeholder(page)).toHaveAttribute("data-phase", "secondary");
+  await page.getByTestId("session-moved-return").click();
+  await expect(placeholder(page)).toHaveCount(0);
+  await expect.poll(async () => (await stood(page)).mains).toBe(1);
+  // the window closed by the person's red button brings the lane back with a note and leaves the keyboard where it is
+  await display(page, "open", id);
+  await expect(placeholder(page)).toHaveAttribute("data-phase", "secondary");
+  await view(page, "view", "revoked");
+  await page.evaluate(() => (window as any).__standIn.listeners.forEach((wake: () => void) => wake()));
+  await expect(placeholder(page)).toHaveCount(0);
+  await page.waitForTimeout(400);
+  expect((await stood(page)).mains).toBe(1);
 });
 
 // LANE_VIEW_SHOTS=<dir> keeps pictures of the main window while the lane is in its own window, and of the note when it could not be.

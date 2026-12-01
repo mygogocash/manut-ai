@@ -217,6 +217,19 @@ export class Server {
     const name = typeof request.t === "string" ? request.t : null;
     const refuse = (reason: Refusal): Message[] => [{ t: "refused", id, request: name !== null && /^[a-z_.]{1,32}$/.test(name) ? name : null, reason }];
     if (name === null || id === null) return refuse("malformed");
+    const replies = await this.#dispatch(deviceId, sessionId, id, name, request, refuse);
+    // Every passkey answer spends the challenge it names, whatever becomes of it (item 108m). One that is checked spends it
+    // in `DecisionChallenges.verify`; one refused before its check spends it here, as an Allow's step two spent its own by
+    // reaching its check before anything the ask did could refuse it. Otherwise an answer to a question closed or reworded
+    // while the person looked at Face ID, a move whose list changed, or a step two from a phone narrowed meanwhile left its
+    // challenge to wait out its minute in the four its device may hold. An Allow carries its passkey answer as `answer`,
+    // every other request as `passkey`.
+    if (replies[0]?.t === "refused") this.#spendUnchecked(deviceId, name === "allow" ? request.answer : request.passkey);
+    return replies;
+  }
+
+  /** `handle` for a message that is a request with a name and an id. */
+  async #dispatch(deviceId: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[]): Promise<Message[]> {
     if (!this.requests.includes(name)) return refuse(STAYS_ON_MACHINE.has(name) ? "stays_on_mac" : "unknown_request");
     // A phone unpaired while its session was open is answered by nothing: the host closes its channels too.
     if (!this.#deps.phones.has(deviceId)) return refuse("unknown_device");
@@ -425,7 +438,8 @@ export class Server {
         return perform();
       });
       // A picture only looks, so once the 15 minutes have passed it is refused here and never challenged: nobody answers a
-      // challenge for a poll, and each one issued would sit among the sixteen that Allow and Start share for a whole minute.
+      // challenge for a poll, and each one issued would hold one of the four places that this device's Allow and Start share
+      // (`DECISION_DEVICE_LIMIT`) for a whole minute.
       if (quiet === "look") return refuse("passkey_required");
       const issued = await this.#deps.challenges.issue({ deviceId: device, requestId: askBinding(bound.chat, bound.askId), revision: 1, optionId }, this.#deps.now());
       return [{ t: "challenge", id, binding: askBinding(bound.chat, bound.askId), revision: 1, option: optionId, nonce: toBase64Url(issued.nonce), expiresAt: issued.expiresAt }];
@@ -701,6 +715,13 @@ export class Server {
   #notTaken(chat: string, askId: string): Refusal {
     const found = this.#approval(chat, askId);
     return typeof found === "string" ? found : "not_taken";
+  }
+
+  /** Spends the challenge a refused passkey answer names, when it waits for this device (`DecisionChallenges.spend`). */
+  #spendUnchecked(deviceId: string, raw: unknown): void {
+    const body = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Message) : null;
+    const challengeId = text(body?.challengeId, 64);
+    if (challengeId !== null) this.#deps.challenges.spend(challengeId, deviceId);
   }
 
   /** Runs one device's step two after its earlier ones, so its passkey counters are stored in the order checked. */

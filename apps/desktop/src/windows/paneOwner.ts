@@ -61,6 +61,10 @@ export interface PanePort {
   buffer(file: FileView): FileEditorFlow;
   /** Whether this host can write a file at all. */
   canSave(): boolean;
+  /** This display is done with `flow`, the buffer it was given for `path` (item 163o): the buffer is let go of when it holds nothing to keep, and
+   *  kept when it is being edited or saved (`releaseBuffer`), so an unsaved edit is never lost to a window that closed. A port that does not
+   *  say has no buffers to let go of. */
+  release?(path: string, flow: FileEditorFlow): void;
   /** `wake` is called when anything the pane shows may have changed; returns how to stop. */
   subscribe(wake: () => void): () => void;
 }
@@ -87,6 +91,8 @@ const FILE_ERRORS: ReadonlySet<string> = new Set<FileError>(["too_large", "path_
 const fileError = (code: string | null): FileError | null => (code === null ? null : FILE_ERRORS.has(code) ? (code as FileError) : "unwritten");
 
 const encoder = new TextEncoder();
+/** The id main gives a list of files (`files:` and eight hex digits of the paths listed, panePages.ts `fileListOf`). */
+const LIST_ID = /^files:[0-9a-f]{8}$/;
 
 interface Buffer {
   readonly id: string;
@@ -416,6 +422,9 @@ export function createPaneOwner(port: PanePort): PaneOwner {
       bump();
       return DONE;
     }
+    // The id of a list main has since replaced (the files changed under it): the window read it before the new one reached it, and reads again,
+    // as it does for the id of a text (item 163o). Any other id names nothing main ever issued.
+    if (LIST_ID.test(id)) return no("stale_sequence");
     return no("not_available");
   }
 
@@ -456,13 +465,44 @@ export function createPaneOwner(port: PanePort): PaneOwner {
     return b.flow.get().error ? no("not_available") : DONE;
   }
 
+  /** Load from disk: the file on disk replaces the buffer's words. Main's own check comes first, as its editor's banner makes it (item 163o):
+   *  words that are not saved are dropped only where the buffer holds a conflict, which is the state the person is offered this choice in.
+   *  Anywhere else the window's prompt would be the only guard, and a stray or an older request would throw an edit away; throwing words
+   *  away on purpose is `file-discard`. A buffer with nothing unsaved loses nothing, and is read again. */
   async function reload(a: Extract<Action, { kind: "file-reload" }>): Promise<Verdict> {
     const b = buffers.get(a.bufferId);
     if (!b) return no("not_available");
     if (a.bufferVersion !== b.version) return no("stale_sequence");
-    if (b.flow.get().busy) return no("not_available");
+    const s = b.flow.get();
+    if (s.busy) return no("not_available");
+    if (s.text !== s.baseline && !s.conflict) return no("not_available");
     await b.flow.loadDisk();
     return b.flow.get().error ? no("not_available") : DONE;
+  }
+
+  /** Close: the editor of a buffer with nothing unsaved is closed, as the main editor's Close does (item 163o), so the buffer is not left open
+   *  in main for a window that closed it. Unsaved words are not dropped by it: the person keeps them or says `file-discard`. */
+  function close(a: Extract<Action, { kind: "file-close" }>): Verdict {
+    const b = buffers.get(a.bufferId);
+    if (!b) return no("not_available");
+    if (a.bufferVersion !== b.version) return no("stale_sequence");
+    const s = b.flow.get();
+    if (s.busy || s.text !== s.baseline) return no("not_available");
+    b.flow.close();
+    return b.flow.get().editing ? no("not_available") : DONE;
+  }
+
+  /** Discard: the person was asked in the window whether to throw the unsaved words away and said yes. Main's buffer goes back to the words
+   *  it last read or saved and its editor closes, as the main editor's Discard does (item 163o). The base the window saw must still be the
+   *  buffer's, so a discard made over an older view (a save or a load moved the buffer since) is refused and read again. */
+  function discard(a: Extract<Action, { kind: "file-discard" }>): Verdict {
+    const b = buffers.get(a.bufferId);
+    if (!b) return no("not_available");
+    if (a.bufferVersion !== b.version) return no("stale_sequence");
+    if (b.flow.get().busy) return no("not_available");
+    b.flow.discard();
+    const s = b.flow.get();
+    return s.editing || s.text !== s.baseline ? no("not_available") : DONE;
   }
 
   return {
@@ -479,6 +519,10 @@ export function createPaneOwner(port: PanePort): PaneOwner {
           return save(action);
         case "file-reload":
           return reload(action);
+        case "file-close":
+          return close(action);
+        case "file-discard":
+          return discard(action);
         default:
           return null;
       }
@@ -492,7 +536,15 @@ export function createPaneOwner(port: PanePort): PaneOwner {
       offPort();
       feed.reader?.stop();
       feed.reader = null;
-      for (const b of buffers.values()) b.off();
+      for (const b of buffers.values()) {
+        b.off();
+        // A buffer that is only open, with nothing changed and no conflict, is closed first, as `bufferFor` closes one it finds, so that letting
+        // it go is a release and not a keep. One being edited or saved stays in main whatever this does (`releaseBuffer`): an unsaved word is
+        // never lost to a window that went (item 163o).
+        const s = b.flow.get();
+        if (s.editing && !s.busy && s.text === s.baseline && !s.conflict) b.flow.close();
+        port.release?.(b.path, b.flow);
+      }
       buffers.clear();
       byPath.clear();
       wakes.clear();

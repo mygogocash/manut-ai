@@ -164,8 +164,9 @@ export interface Env {
   /// documented defaults in model-price.ts; both are the owner's decision.
   /// MODEL_PROVIDER is `stand-in` only for local runs.
   ANTHROPIC_API_KEY?: string;
-  MODEL_SATANG_PER_USD?: string;
-  MODEL_DEFAULT_CAP_SATANG?: string;
+  /// Written in quotes or as a bare number in wrangler.jsonc, and read either way (model-price.ts, `wholeSetting`).
+  MODEL_SATANG_PER_USD?: string | number;
+  MODEL_DEFAULT_CAP_SATANG?: string | number;
   MODEL_PROVIDER?: string;
   /// Google Sheets for Ton's books (google-connect.ts, docs/connectors.md 4b): the owner's own OAuth client, two
   /// Wrangler secrets (`wrangler secret put GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`). Never in config; until both

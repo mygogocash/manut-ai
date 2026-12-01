@@ -91,6 +91,17 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 
 ## 163n
 
+- From the lead's review of 163l (1 Dec): a held Command+W that outlives the second window reaches main as repeats, each a
+  request (`app/menuClose.ts`; main's guard arms only on a keydown that is not a repeat); a link to a lane the window holds
+  raises the window and then main over it (`sessions/termLinkOpen.tsx`); `notifySessionNote` (`state/store.ts`) never asks
+  `secondaryWatching`, so a lane's bell notifies while the person watches it in the window; and both pages hear every
+  `menu-close` (a JS `listen` defaults to target `Any`), which the take still gates.
+- From the lead's review of 163o (1 Dec): the secondary's `allow-unlisten` lets a script bug there remove main's listeners
+  (Tauri's `unlisten_js` removes the id from every window, and ids come from one app-wide counter): drop it, since Tauri
+  removes a closed window's listeners itself. Its `listen` hears every app event, `threads-mcp-call` with its tool and
+  arguments and `app-snapshot` included (a listener's target `Any` matches every `emit_to`): carry those to main by a
+  Channel, not an event. Smaller: Discard is not tied to the version the person confirmed (`paneActions.ts`, rebuilt on a
+  runner retry), and opening a file in the window opens main's hidden pane at once, not at the return (`owner.ts`).
 - From the lead's review of 163k (1 Dec): a pane that comes back to main on its own (its program prints an inline
   picture, or the window stops answering) takes the keyboard (`Panel.tsx`, the focus effect keyed on `away`), so the rest
   of what the person was typing in the chat box, Enter included, runs in the shell. Take the keyboard back only when it is
@@ -98,22 +109,7 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
   theft\", or 163n before the window opens. Smaller: the \"press Return for a new shell\" line now shows in the window, where
   Return does nothing.
 
-- Before anything opens the second window (from the lead's review of 163g, 1 Dec): narrow the `secondary` window's
-  capabilities, which today include `core:default`'s event emit, so a script bug there cannot emit a forged
-  `threads-mcp-call` that main's handler (`threadsMcp/shell.ts`) takes as real; send the window's hints by command.
-- `laneOwner.ts` tells the shell once after `stop()`; if that one `windows_complete` fails, the Rust slot stays active and
-  every later open is refused until a restart. Retry it, bounded.
-- `respond.ts` holds an ask shown in the window against the card, home and notifications, but not the paired phone or Kit's
-  auto-decide; settlement stays single through the per-ask reservation, so the window's later answer reads "elsewhere".
-  Decide whether those two may settle a held ask.
-- From the lead's review of 163h (1 Dec): typing in the window's box pushes the whole box back to main, mask included
-  (`laneProjection.ts` masks the draft, `laneActions.ts` pushes it), so a secret in main's draft is replaced by its mask
-  and Send sends the masked words. Stop pushing the view's copy back, or push only what was typed.
-- A return should land main on Files when the window had a file open (`owner.ts` calls `showFile` without setting the
-  tab), or the unsaved buffer stays hidden; and main's `file-reload` (`paneOwner.ts`) drops unsaved words with only the
-  window's prompt to guard it. Smaller: close and discard stay in the window, a failed bind keeps its listener and
-  subscription, `releaseBuffer` is never called, the receipt poll runs 20 s past dispose, and a stale list is refused as
-  `not_available` where `stale_sequence` would make the runner read again.
+- The points the reviews of 163g and 163h left were fixed in 163o (merged 2 Dec).
 
 ## 177
 

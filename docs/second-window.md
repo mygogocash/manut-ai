@@ -274,7 +274,7 @@ window cannot be made. A secondary that is destroyed, by the red button or a cra
 (`revoke_secondary`). No page calls the command. The More menu, the palette and the display state machine that moves a lane there
 (`main -> opening -> secondary`) and the first call of `bindOwnerLane`, which wants the registration the command returns, are 163g's, below.
 
-`capabilities/default.json` names `main` and `secondary` with the nine permissions it had, and `tauri.conf.json`'s `csp`, `devCsp` and
+`capabilities/default.json` named `main` and `secondary` with the nine permissions it had (163o split it: `default.json` is main's alone and `secondary.json` is the second window's, below), and `tauri.conf.json`'s `csp`, `devCsp` and
 `dangerousDisableAssetCspModification` are as they were: the new window loads the same local assets through Tauri, so it is given the same
 policy. `lib.rs`'s `app_window_guard` holds both windows to `preview::app_window_may_load`, by label (`windows::is_app_window`) and not by
 registration, so a secondary the registry has revoked is held to it as well; the outpost's window keeps its own guard.
@@ -327,7 +327,7 @@ holds no lock while the window closes and does nothing for one that is already g
 **The lane view.** The conversation is the rows main published, as text, newest at the foot (the list follows it while the person is there);
 an ask is one card: its title, the whole of what it asks (wrapped, never cut), and its choices in the words main gave them, Deny then Allow
 once, with no buttons once the ask is going or settled and a line saying which. The box is the owner's draft, typed here: the box starts with
-the draft in the first view and is never given a later view's copy of it back (main masks it), a draft intent follows a pause of 300 ms and by
+the draft in the first view and is never given a later view's copy of it back (main masks it; a draft that holds a key is locked, 163o), a draft intent follows a pause of 300 ms and by
 1.5 s of continuous typing, and Return passes on any words main does not hold before it asks for the lane back and does not return the lane when
 it could not (the window would take them with it). A window that goes before its next draft goes loses that tail and says nothing is saved
 that was not. Send is one operation however often it is pressed (it is off while one goes, and the draft in flight ends first), clears the box
@@ -407,6 +407,105 @@ since the frame is the window's own: Reload makes the frame again and asks main 
 no Quick open, search or file create, rename and delete; a question's answer, Allow for the session and the running turn's agent-edit note are
 not in the wire. The words are in `second.*` (nine, in four languages) and the editor's own `files.*`.
 
+### Review follow-ups, implemented in 163o
+
+The lead's reviews of 163g and 163h left five things to fix before anything opens the second window (163n). Each has a test that fails
+without it; `docs/decisions/163o-window-review-fixes.md` has the calls, what was left and the mutants.
+
+**The secondary's grant is narrower than main's.** `capabilities/default.json` is main's alone, with the nine permissions it had, and
+`capabilities/secondary.json` grants `core:event:allow-listen` and `core:event:allow-unlisten` and nothing else. A script bug in the second
+window cannot emit an event: an event does not say who sent it, and main's handler of `threads-mcp-call` takes one as a real call from a
+program. The window's hint to main goes by command (`windows_hint`, a bridge command: the shell names the event, `windows-changed`, and sends
+it to the other window of the pair with no data, and refuses a `to` that is not that window). `lib.rs` pins both files and asks Tauri's own
+ACL, as the built app resolves it, what each window may reach; `secondary.test.ts` finds no `emit` in anything the window's page reaches.
+
+**The end of a display tells the shell until it hears.** The shell keeps its one active slot until main tells it how the operation it
+started ended, and refuses every later window while it does. While a return has begun or the binding was let go, `laneOwner.ts` tells it
+again, a poll apart, up to `END_TELLS` (3) times, as train 18 did for a terminal's end. A bind that fails part of the way lets go of its
+listener, subscriptions and timer, once.
+
+**The view's copy of a draft is for reading.** Main shows a draft with a key in it as the mask, and the box used to start from that copy
+and push the whole box back, so the key became the mask in main's draft and Send sent the mask. The window now locks its box when the first
+view's draft carries the mask (typing, a Design note and Send are off, Return works, a note says the words stay in the main window), and
+main refuses, in `check()` before any effect, a draft or a send whose words carry the mask while its own draft holds a key. Typing after a
+hidden draft needs a draft action that appends (the wire has none), so it is not offered.
+
+**A return lands on Files, and close and discard reach main.** The window opening a file sets the lane's chip to Files, as a pick in the main
+window's own pane does. The wire grows by two actions, `file-close` and `file-discard`, shaped like `file-reload`. Main closes an editor with
+nothing unsaved and refuses to close one with unsaved words; `file-discard` throws them away and closes. Main's `file-reload` drops unsaved
+words only where its buffer holds a conflict, which is where the editor offers Load from disk, so a request the window's prompt does not
+guard cannot throw an edit away.
+
+**The smaller ones.** The pane's end lets a buffer go (`releaseBuffer`): one that is only open is closed first, and one being edited or saved
+stays in main with its words. A stale list is refused as `stale_sequence`, as a stale text and a stale entry are, so the runner reads again.
+The receipt poll stops when the page's runner is disposed (it ran for 20 s after).
+
+### Focus, keys and Close Window, implemented in 163l
+
+Nothing opens the window for a person yet (item 163n), so these paths are reached from tests and specs. What changed is who a key, a menu
+choice, a notification or a link reaches when two windows exist.
+
+**The shell knows which window has the keyboard** (`src-tauri/src/windows/focus.rs`, part of the registry's one lock). Each app window's own
+focus event is recorded, so the two events of a move from one window to the next may arrive in either order: a window that loses the keyboard
+clears it only if it was the one recorded, and any other window gaining it (the outpost's, a native dialog) means no app window has it. A
+revoked or destroyed secondary never has it, and a new secondary inherits neither the keyboard nor a request of its predecessor's. The
+secondary's focus changes tell main with the one hint every change sends (`windows-changed`), and `windows_display` says whether the window has
+it (`focused`), which main's display reads.
+
+**Close Window is a request, not an event for every window.** `lib.rs`'s menu handler calls `windows::focus::menu_close`: the window that has
+the keyboard now is given one request of its own, and only that window is sent the hint (`menu-close`, as before, but `emit_to` one label).
+With no app window holding the keyboard there is no request and no hint, and it never falls back to a window that had the keyboard before
+(hidden to the tray, behind a dialog, given back). The hint carries nothing and authorises nothing, since an event does not say who emitted
+it: the page asks the shell for its request with `windows_menu_take`, which answers for the webview Tauri says called (main, or the registered
+secondary, no other label), hands the request over once, and drops one older than two seconds. A page that was only emitted at, one that
+hears a held key's repeat of a hint whose request was taken, and one a hint reached by mistake all ask and are told there is none.
+
+**In the main window** (`app/menuClose.ts`) the page acts on the existing rule (a split pane with the keyboard, a lone terminal when it can be
+undone, otherwise the window) only when the shell hands the request over. The press guard reads when the hint came, not when the shell
+answered. **In the second window** (`windows/secondaryMenu.ts`) Close Window is Return: the lane's box and an unsaved edit go to main first, as
+the button's do, then main is asked to give the lane back and closes the window; a return that could not pass the words on leaves the lane
+there and says so, and closing the window instead would lose them, so it never does. A terminal's window gives the terminal back, and closes
+itself (`windows_close_self`, the red button's close, on the bridge for the registered secondary alone) when there is nothing to give back: its
+first screen has not come, or its display has ended. There is no same-press guard in the second window because a return is one return however
+often it is asked. Nothing ends: the agent, the terminal, the preview and the lane stay as they were.
+
+**The window that holds a lane or a terminal comes forward for what a person asks, and main is not moved.** `windows_focus_target` (main's call)
+shows, unminimizes and focuses the secondary only when the registry holds it for exactly that target, and says whether it did; `windows_focus_main`
+is the tray's Open (it also gives the Dock icon back to an app running as a machine). The page side is `windows/holder.ts`, a leaf the store, the
+notification code and the terminal links ask, with the display installing the one forwarder. It is reached by the store's `jumpToAsk` (Needs you,
+Home's Look first, the ask key, Answer Kit) and `openSession` (a row, the palette, a notification for a session, the lane switcher; main's own change of view after something it did, the next session
+once one closes, passes `{ automatic: true }` and moves no window), by a notification's Look first and
+a click (`Handlers.forward`: one click moves one window, and main is not raised first), by the approve fallback, by a terminal link
+(`followTermLink`), by asking to open the lane or terminal that is already in the window ("Asking for the target already there focuses it"), and by
+the placeholder's new button, Show its window. A window the shell cannot bring forward (it is gone, or never came up) gives its lane back first, so
+what was asked for is where main shows it. A return the person asked for (the placeholder's button, the More menu, the palette, the window's own
+Return or Close Window, a terminal's Return or `back`) brings main forward when the lane or terminal is back; one nobody asked for (the window
+closed, the shop changed, the lane went) and the replacing of one terminal by another leave the keyboard where it is.
+
+**Nothing in the background moves a window, or says what the person is looking at.** An ask arriving, output and a finished turn reach no focus
+command: they show one notification (no Approve for a lane the window holds, 163e), and none while the person is in the window that holds the
+lane (`secondaryWatching`: the window holds the lane and has the keyboard), as for a chat in view in main. The second window imports no
+notification code (`secondary.test.ts` names it), so a window cannot show a second notification. A terminal link no longer raises main itself
+once the second window is held (`term_link.rs` `raises_main`): the shell cannot tell which session a link names, so main's page finds the window
+that holds it and brings that one forward, and brings main forward for a terminal main shows and for a link it does not know. With one window
+nothing changed: the shell raised main for a link as it always did.
+
+**The Window menu** lists the app's windows by their titles, which macOS does of the submenu `app_menu.rs` already names `WINDOW_SUBMENU_ID`
+(Tauri registers it as the system Window menu), and the second window's native title is now its lane's title as main published it (already
+masked), set once when it changes (`publish_titled`), so the two do not both read "Manut AI". A terminal's window keeps the product's title: its
+view carries none.
+
+**Not done, on purpose.** The exact card is not focused inside the window: the window comes forward and the ask is its newest row, but the wire
+has no way to name an ask to focus (an optional key of the lane view would be a protocol change of its own). No native "Return to Main Window"
+item, since the window's own Return, Close Window and the palette are there and a localised native label needs a page-to-shell push of its own.
+A held Close Window that outlives the second window reaches main as a new press: the shell sees each repeat of the menu's choice and not the
+key's release, so it cannot tell a repeat from a new press, and a timing guess would drop real presses (163n to see on a Mac how a held key
+behaves after its window closes). A terminal shown in the window is not yet counted as looked at for notifications (the mover is built and no page
+creates one until 163n), and a row of a terminal shown in the window does not yet bring its window forward for the same reason: they call
+`bringForward` with the terminal's target. For the bottom panel's shells (163k) the same two calls apply with `{ kind: "panel-pane", tabId, paneId }`.
+To verify in a built app (163n): macOS's focus events for the key window (the first, after the tray's Open, after Command+Tab, behind a native
+dialog), the Window menu's titles, that a new window takes the keyboard, `show_main` after a return, and a held key.
+
 ### Terminal display transfer needs proof first
 
 Main keeps the live PTY Channel, terminal identity, canonical parser/xterm state, history and activity
@@ -456,6 +555,7 @@ list identical. Today that list is `core:default`, `notification:default`, `dial
 Do not add `*`, an outpost label, a `remote` origin, JavaScript window creation, shell/fs access or a
 new plugin grant. If a grant is genuinely required later, evaluate it for both app windows first.
 A second view of the same app is no reason to acquire authority the main view lacks.
+(163o narrowed the secondary's grant below main's: its own file, `listen` and `unlisten` only. The advice above is the one the narrowing keeps: it never has more than main.)
 
 Plugin capability parity is necessary but insufficient. Locked Tauri allows local custom application
 commands without an app ACL manifest, independently of plugin grants. Extend the existing

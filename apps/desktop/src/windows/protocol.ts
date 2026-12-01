@@ -229,7 +229,7 @@ function action(value: unknown, assigned: Target): void {
       const o = object(value, ["kind", "bufferId", "bufferVersion", "offset", "totalBytes", "text"]);
       id(o.bufferId); integer(o.bufferVersion); chunk(o, "text", LIMITS.fileChunkBytes); break;
     }
-    case "file-save": case "file-reload": {
+    case "file-save": case "file-reload": case "file-close": case "file-discard": {
       const o = object(value, kind === "file-save" ? ["kind", "bufferId", "bufferVersion", "conflict"] : ["kind", "bufferId", "bufferVersion"]);
       id(o.bufferId); integer(o.bufferVersion);
       if (kind === "file-save") choice(o.conflict, ["check", "overwrite"]);

@@ -12,7 +12,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -48,6 +48,12 @@ impl Daemon {
         Self::with_temp(dir, None)
     }
     fn with_temp(dir: &Path, temp: Option<&Path>) -> Self {
+        let (daemon, mut key) = Self::spawn(dir, temp);
+        key.write_all(&KEY).unwrap();
+        daemon
+    }
+    /// The daemon and the write end of its key pipe, still open: it reads its key from the pipe once, whenever it gets there.
+    fn spawn(dir: &Path, temp: Option<&Path>) -> (Self, ChildStdin) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_manut"));
         command
             .args(["--terminal-daemon", "--dir"])
@@ -61,19 +67,27 @@ impl Daemon {
         }
         command.env("MANUT_153D_SYNTHETIC", CANARY);
         let mut child = command.spawn().unwrap();
-        child.stdin.take().unwrap().write_all(&KEY).unwrap();
-        Self {
+        let key = child.stdin.take().unwrap();
+        let daemon = Self {
             child,
             dir: dir.to_owned(),
-        }
+        };
+        (daemon, key)
     }
     fn ready(&mut self) {
         let until = Instant::now() + Duration::from_secs(8);
         while door::inspect(&self.dir).is_err() {
-            assert!(
-                self.child.try_wait().unwrap().is_none(),
-                "daemon exited before its socket was ready"
-            );
+            if let Some(status) = self.child.try_wait().unwrap() {
+                // Item 153l: a daemon that holds its lock and has opened its log says there which startup step ended it.
+                // One that ended before then wrote nothing, so an empty log names no step: another process's lock, a folder
+                // or lock file the checks refuse, an `flock` error, a lock file replaced once it was locked, a refused log
+                // and a key that never came all end a start that way. The status and the folder's names narrow it down.
+                panic!(
+                    "daemon exited before its socket was ready ({status}); its folder holds {:?} and its log says {:?}",
+                    names(&self.dir),
+                    fs::read_to_string(self.dir.join("daemon.log")).unwrap_or_default()
+                );
+            }
             assert!(Instant::now() < until, "socket did not become ready");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -210,6 +224,19 @@ fn proof_start(path: &Path) -> (UnixStream, MutualProof) {
     };
     proof.verify(&mac).unwrap();
     (stream, proof)
+}
+/// The names in a daemon's folder, sorted: no contents, so nothing a test prints can hold more than the names.
+fn names(path: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
 }
 fn contents(path: &Path) -> Vec<u8> {
     let mut out = Vec::new();
@@ -504,6 +531,11 @@ fn s5_answering_socket_without_lock_is_never_replaced_or_sent_a_frame() {
         fs::metadata(temp.0.join("daemon.sock")).unwrap().ino(),
         inode
     );
+    // It held the lock, so it says why it ended (item 153l).
+    assert_eq!(
+        fs::read_to_string(temp.0.join("daemon.log")).unwrap(),
+        "socket_refused\n"
+    );
 }
 
 fn started(pid: u32) -> u64 {
@@ -557,6 +589,127 @@ fn s5_held_lock_without_socket_is_untouched() {
     assert!(!temp.0.join("daemon.sock").exists());
     assert!(!temp.0.join("daemon.log").exists());
     assert!(door::connect(&temp.0, Zeroizing::new(KEY)).is_err());
+}
+
+/// Writes a daemon its key and returns once it has taken it. The daemon closes its end of the pipe as soon as it holds its
+/// 32 bytes, and its next steps are its folder and its lock, so a write here then fails. The bytes written before that stay
+/// in the pipe unread.
+fn key_taken(key: &mut ChildStdin) -> Instant {
+    key.write_all(&KEY).unwrap();
+    let until = Instant::now() + Duration::from_secs(8);
+    while key.write_all(&[0]).is_ok() {
+        assert!(Instant::now() < until, "the daemon did not take its key");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Instant::now()
+}
+
+/// Item 153l. Whatever checks that a daemon is there (the app's wait for one it started, Settings' status, `Daemon::ready`
+/// here) can only test its lock by taking it, so a check made between a starting daemon's creating `daemon.lock` and its
+/// locking it holds the lock for that moment. Once in nine loaded runs of this file a daemon that met one exited before its
+/// socket was ready. Here the lock is held from before the daemon starts until it has read its key and a moment more, so it
+/// meets the lock held: it must still be running when the lock is let go, and come up. A first start finds the file the
+/// check made, with nothing in it; a later one finds the record of the daemon before it, which has ended. Neither names a
+/// running daemon, so both are waited for, and the daemon writes its own record whole from the start of the file
+/// (`Daemon::ready` reads it). A lock held for good, or under a running daemon's record, is still never taken (the tests
+/// above and below).
+#[test]
+fn s5_a_lock_a_check_holds_for_a_moment_at_the_start_is_waited_for() {
+    for after_one_that_ended in [false, true] {
+        let temp = Temp::new();
+        if after_one_that_ended {
+            let mut before = Daemon::start(&temp.0);
+            before.ready();
+            shutdown(&mut before);
+            assert!(fs::metadata(temp.0.join("daemon.lock")).unwrap().len() > 0);
+        }
+        let check = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .open(temp.0.join("daemon.lock"))
+            .unwrap();
+        assert_eq!(
+            unsafe { libc::flock(check.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+            0
+        );
+        let (mut daemon, mut key) = Daemon::spawn(&temp.0, None);
+        key_taken(&mut key);
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            daemon.child.try_wait().unwrap().is_none(),
+            "the daemon gave up on a lock a check held for a moment (after one that ended: {after_one_that_ended}): its \
+             folder holds {:?}",
+            names(&temp.0)
+        );
+        drop(check);
+        daemon.ready();
+        shutdown(&mut daemon);
+    }
+}
+
+/// Item 153l, the lead's review. A new daemon that finds a running daemon's record in the lock file ends at once, as it did
+/// before 153l, and never waits beside it: the daemon that holds the lock may be handing it to its successor, which already
+/// holds that daemon's terminals (153g), and a new daemon still trying when the lock is let go would win it about half the
+/// time and leave them to end (S9, S13). A plain live daemon is one case. The tests cannot sign a successor, so a hand-over
+/// is played by a stand-in predecessor: a lock held under the record of a running process of an older version, as a
+/// predecessor's always is (`Backend::reach` hands over only when the daemon's version is not the app's).
+#[test]
+fn s5_a_new_daemon_that_finds_a_running_daemons_record_ends_at_once() {
+    let temp = Temp::new();
+    let mut live = Daemon::start(&temp.0);
+    live.ready();
+    let lock = fs::read(temp.0.join("daemon.lock")).unwrap();
+    let log = fs::read(temp.0.join("daemon.log")).unwrap();
+    let socket = fs::metadata(temp.0.join("daemon.sock")).unwrap().ino();
+    ends_at_once(&temp.0);
+    assert_eq!(fs::read(temp.0.join("daemon.lock")).unwrap(), lock);
+    assert_eq!(fs::read(temp.0.join("daemon.log")).unwrap(), log);
+    assert_eq!(
+        fs::metadata(temp.0.join("daemon.sock")).unwrap().ino(),
+        socket
+    );
+    shutdown(&mut live);
+
+    let temp = Temp::new();
+    let predecessor = held_lock(&temp.0, 1, "0.0.0", std::process::id());
+    let lock = fs::read(temp.0.join("daemon.lock")).unwrap();
+    ends_at_once(&temp.0);
+    // It touched nothing (S5), and once the predecessor lets go, as it does when it has handed over, the successor takes the
+    // lock as the real one does, trying every 10 ms for up to its five seconds. On a loaded Mac the letting go can reach the
+    // lock a moment after the drop: on 2 Dec a new open found it still held at once while no process had the file open.
+    assert_eq!(names(&temp.0), ["daemon.lock"]);
+    assert_eq!(fs::read(temp.0.join("daemon.lock")).unwrap(), lock);
+    drop(predecessor);
+    let successor = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(temp.0.join("daemon.lock"))
+        .unwrap();
+    let until = Instant::now() + door::SUCCESSOR_LOCK_WAIT;
+    while unsafe { libc::flock(successor.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        assert!(
+            Instant::now() < until,
+            "the successor could not take the lock its predecessor let go of"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Starts a daemon in `dir`, whose lock another holds under a running process's record, and checks that it ends long before
+/// a wait for the lock could (`door::LOCK_WAIT`), counted from the moment it took its key.
+fn ends_at_once(dir: &Path) {
+    let (mut daemon, mut key) = Daemon::spawn(dir, None);
+    let took = key_taken(&mut key);
+    while daemon.child.try_wait().unwrap().is_none() {
+        assert!(
+            took.elapsed() < door::LOCK_WAIT / 2,
+            "a new daemon kept trying beside a running daemon's lock"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!daemon.child.try_wait().unwrap().unwrap().success());
 }
 
 #[test]
@@ -639,6 +792,16 @@ fn s5_symlink_and_hardlinked_lock_log_and_socket_are_refused() {
             assert!(daemon.ended(4));
             assert!(!daemon.child.try_wait().unwrap().unwrap().success());
             assert_eq!(fs::read_to_string(target).unwrap(), CANARY);
+            // Item 153l: a refused lock is never taken, so nothing is written (S5); a refused log is never written to;
+            // a refused socket ends a daemon that holds its lock, which says so.
+            match name {
+                "daemon.lock" => assert!(!temp.0.join("daemon.log").exists()),
+                "daemon.log" => {}
+                _ => assert_eq!(
+                    fs::read_to_string(temp.0.join("daemon.log")).unwrap(),
+                    "socket_refused\n"
+                ),
+            }
         }
     }
 }
@@ -780,6 +943,93 @@ fn s11_two_pending_peers_reject_a_flood_then_release_capacity() {
     drop(second);
     std::thread::sleep(Duration::from_millis(150));
     shutdown(&mut daemon);
+}
+
+/// Item 153l. A connection whose other end has closed holds no place, whatever it sent last that the daemon has yet to read.
+/// `s2_...` lets go of its two connections and opens a third at once for its `shutdown`; once in 30 loaded runs the daemon
+/// took the third before it noticed the two had gone, found both places taken, and closed it without a challenge. An app
+/// that writes its last frame and quits leaves that frame unread for a moment too (the lead's review). Here the daemon is
+/// stopped while it all happens, as a loaded Mac stops it, so it finds it together when it runs again. Two that are still
+/// there keep both places, whatever they have sent (S11).
+///
+/// On a loaded Mac a close can reach the daemon only as it runs again: with both drops made before the SIGCONT, a daemon
+/// instrumented on 2 Dec found a dropped peer open at its first look and gone in the same pass. That is the Mac's timing,
+/// not the daemon's, so each case starts from a daemon that holds no peer and is tried again on a refusal, three times in
+/// all; a daemon that keeps a closed peer's place is refused every time.
+#[test]
+fn s11_a_connection_that_has_closed_holds_no_place() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let pid = daemon.child.id() as i32;
+    // Every peer the daemon has taken; each is logged `peer_closed` once it is gone.
+    let mut taken = 0;
+    for last_frame in [false, true] {
+        let mut refusals = Vec::new();
+        loop {
+            until_peers_closed(&temp.0, taken);
+            let mut first = client(&temp.0);
+            let mut second = client(&temp.0);
+            taken += 2;
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+            if last_frame {
+                write(&mut first, Message::List {}, &[]);
+                write(&mut second, Message::List {}, &[]);
+            }
+            drop(first);
+            drop(second);
+            let mut third = raw(&temp.0);
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+            third
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut prefix = [0; 4];
+            match third.read_exact(&mut prefix) {
+                Ok(()) => {
+                    taken += 1;
+                    break;
+                }
+                Err(error) => refusals.push(error.to_string()),
+            }
+            assert!(
+                refusals.len() < 3,
+                "a new connection was closed for two that had gone, three times (each with a last frame unread: \
+                 {last_frame}): {refusals:?}; the daemon's log says {:?}",
+                fs::read_to_string(temp.0.join("daemon.log")).unwrap_or_default()
+            );
+        }
+    }
+    until_peers_closed(&temp.0, taken);
+    let mut first = client(&temp.0);
+    let mut second = client(&temp.0);
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    write(&mut first, Message::List {}, &[]);
+    write(&mut second, Message::List {}, &[]);
+    let mut excess = raw(&temp.0);
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    wait_closed(&mut excess, 2);
+    // Ended in band: a new connection opened as these two go would meet the same late close.
+    write(&mut first, Message::Shutdown {}, &[]);
+    assert!(daemon.ended(4));
+    assert!(daemon.child.try_wait().unwrap().unwrap().success());
+    drop(second);
+}
+
+/// Waits until the daemon has logged `peer_closed` for `count` peers, so it holds none of those the test has let go of.
+fn until_peers_closed(dir: &Path, count: usize) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while fs::read_to_string(dir.join("daemon.log"))
+        .unwrap_or_default()
+        .matches("peer_closed\n")
+        .count()
+        < count
+    {
+        assert!(
+            Instant::now() < until,
+            "the daemon still holds a peer the test let go of"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -1332,6 +1582,20 @@ fn list(stream: &mut UnixStream) -> Vec<term_daemon::records::SessionRecord> {
         }
     }
 }
+/// Waits until no program the daemon holds still runs, so the `shutdown` that follows is not answered `busy` (S9). A closed
+/// terminal runs until its program has ended and the daemon has read the end of its output, which a loaded Mac reaches later
+/// than any fixed pause: once in 30 loaded runs (item 153l) `s9_failed_auth_...` asked 150 ms after `closed`, was answered
+/// `busy`, and its daemon rightly kept running.
+fn until_none_runs(app: &mut UnixStream) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while list(app)
+        .iter()
+        .any(|r| matches!(r.status, term_daemon::records::SessionState::Running {}))
+    {
+        assert!(Instant::now() < until, "a closed program still runs");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 #[test]
 fn s2_real_pty_detach_wait_attach_shows_one_ask_and_accepts_only_attached_app_input() {
@@ -1535,7 +1799,7 @@ fn s9_failed_auth_newer_version_and_shutdown_busy_leave_kept_session_running() {
         &[],
     );
     assert!(matches!(read(&mut app), Message::Closed { .. }));
-    std::thread::sleep(Duration::from_millis(150));
+    until_none_runs(&mut app);
     drop(app);
     shutdown(&mut daemon);
 }
@@ -1634,7 +1898,7 @@ fn credit_reaches_the_daemon_and_thirty_seconds_without_page_ack_detaches_only_t
         &[],
     );
     while !matches!(read(&mut app), Message::Closed { .. }) {}
-    std::thread::sleep(Duration::from_millis(100));
+    until_none_runs(&mut app);
     drop(app);
     shutdown(&mut daemon);
 }
@@ -1663,7 +1927,7 @@ fn s10_a_program_started_with_other_live_terminals_gets_only_its_three_descripto
         &[],
     );
     while !matches!(read(&mut app), Message::Closed { .. }) {}
-    std::thread::sleep(Duration::from_millis(100));
+    until_none_runs(&mut app);
     drop(app);
     shutdown(&mut daemon);
 }
@@ -1702,8 +1966,8 @@ fn s9_replaced_socket_lock_and_log_never_end_kept_work() {
         &[],
     );
     assert!(matches!(read(&mut app), Message::Closed { .. }));
-    std::thread::sleep(Duration::from_millis(100));
-    // Restore only this test's exact originals so the explicit shutdown can pass its normal checks.
+    // Restore only this test's exact originals so the explicit shutdown can pass its normal checks. They go back before the
+    // closed program has ended: an empty daemon whose five-second check finds a replaced lock or socket ends, as it should.
     for name in ["lock", "sock"] {
         fs::remove_file(temp.0.join(format!("daemon.{name}"))).unwrap();
         fs::rename(
@@ -1713,6 +1977,7 @@ fn s9_replaced_socket_lock_and_log_never_end_kept_work() {
         .unwrap();
     }
     fs::rename(temp.0.join("original.log"), temp.0.join("daemon.log")).unwrap();
+    until_none_runs(&mut app);
     drop(app);
     shutdown(&mut daemon);
 }
@@ -1868,7 +2133,7 @@ fn s9_a_degraded_daemon_says_so_and_ends_nothing_because_of_it() {
         &[],
     );
     assert!(matches!(read(&mut again), Message::Closed { .. }));
-    std::thread::sleep(Duration::from_millis(150));
+    until_none_runs(&mut again);
     drop(again);
     shutdown(&mut daemon);
 }

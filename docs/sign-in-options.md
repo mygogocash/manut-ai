@@ -20,6 +20,9 @@ in the backend and off until the owner turns them on (below); nothing is bought.
 
 ## Recommendation
 
+**Decided (1 Dec 2026): the owner chose codes by email as the pilot's sign-in** (`docs/decisions/2026-12-01-pilot-turn-on.md`).
+The steps to turn them on in dev, and how to check, are in `docs/turning-on.md`, "Turning on for Cohort A".
+
 Codes by email first, Apple second. Codes by email reach owners and helpers on every device at almost no cost, on
 the platform the backend already runs on, and match the canvas's "their own LINE or email". Apple stays for the signed
 Mac app and for App Store builds later; the lifted code is ready for it the day the team exists. LINE Login can follow
@@ -79,7 +82,7 @@ it says "not on yet" wherever the API has the sign-in off, which is every enviro
 
 ## What needs the owner
 
-- Which way, or which first.
+- Which way, or which first. Answered on 1 Dec 2026: codes by email.
 - For Apple: the owner has an Apple Developer account (said on 25 Nov 2026); what is left is adding the app's identifier
   and a Services ID for Sign in with Apple there. The account is the business's, an organization (the owner, 25 Nov 2026),
   which is what Sign in with Apple needs.
