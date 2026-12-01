@@ -11,7 +11,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.termLabel": "전용 창의 터미널",
   "second.termReturn": "메인 창으로 돌려보내기",
   "second.termSyncing": "이 터미널의 화면을 복사하는 중이에요...",
-  "second.termEnded": "이 프로그램은 끝났어요. 위 화면이 끝날 때의 모습이에요.",
+  "second.termEnded": "이 프로그램은 끝났어요. 아래 화면이 끝날 때의 모습이에요.",
   "second.termReturnedTitle": "이 터미널이 메인 창으로 돌아갔어요",
   "second.termReturnedNote": "이 창은 닫아도 돼요.",
   "second.termRemovedTitle": "이 터미널이 닫혔어요",

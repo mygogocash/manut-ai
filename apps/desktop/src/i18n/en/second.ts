@@ -10,7 +10,7 @@ export const second = {
   "second.termLabel": "Terminal in its own window",
   "second.termReturn": "Return to the main window",
   "second.termSyncing": "Copying this terminal's screen...",
-  "second.termEnded": "This program has ended. The screen above is how it finished.",
+  "second.termEnded": "This program has ended. The screen below is how it finished.",
   "second.termReturnedTitle": "This terminal is back in the main window",
   "second.termReturnedNote": "You can close this window.",
   "second.termRemovedTitle": "This terminal was closed",

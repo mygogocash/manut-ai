@@ -178,6 +178,29 @@ describe("showing a terminal in the second window", () => {
     expect(r.pty.typed).toEqual(["fresh"]);
   });
 
+  it("refuses a size asked against a screen that is gone, and a receipt for a page that is not the one waiting, with no effect", async () => {
+    const r = rig();
+    await r.port.output("ready");
+    await r.bind();
+    await r.live();
+    const generation = r.display.presentation.stamp.generation;
+    const seen = r.client.getSnapshot().snapshot!.identity;
+    // These are sent last: an operation id that jumps ahead makes every id below it read as old to the shell, so the window's own
+    // receipts would stop being taken, as they are meant to once a window has used an id.
+    const send = (operationId: number, identity: typeof seen, action: object) =>
+      r.client.send({ kind: "intent", operationId, startDeadline: Date.now() + 5000, seen: identity, action });
+    await send(901, seen, { kind: "terminal-resize", generation: generation + 7, columns: 30, rows: 8 });
+    await send(902, { ...seen, sequence: 1 }, { kind: "terminal-delivered" });
+    await until(() => r.shell.completed.has(901) && r.shell.completed.has(902), "the owner's answers");
+    expect(r.shell.completed.get(901)).toMatchObject({ state: "refused", reason: "stale_display" });
+    expect(r.shell.completed.get(902)).toMatchObject({ state: "refused", reason: "stale_sequence" });
+    // nothing was resized or dropped: the same screen is still the one shown and the one that types
+    expect(r.pty.resizes).toEqual([]);
+    expect([r.canonical.cols, r.canonical.rows]).toEqual([60, 12]);
+    expect(r.owner.active).toBe("presentation");
+    expect(r.display.getSnapshot()).toEqual({ kind: "live", input: true });
+  });
+
   it("takes the window's size for the terminal and the program together, once, then shows the screen the program made at it", async () => {
     const r = rig();
     await r.port.output("ready\r\n");
@@ -349,7 +372,7 @@ describe("the window going, and the terminal coming back", () => {
 });
 
 describe("the program ending while it is shown", () => {
-  it("keeps its final screen in the window, takes no more keys, and the row's removal later ends the display and closes the program once", async () => {
+  it("keeps its final screen in the window, takes no more keys, and the row's removal later ends the display with nothing left to close", async () => {
     const r = rig();
     await r.port.output("working\r\n");
     await r.bind();
@@ -360,14 +383,13 @@ describe("the program ending while it is shown", () => {
     await until(() => r.display.getSnapshot().kind === "live" && !(r.display.getSnapshot() as { input: boolean }).input, "the window to hear that the program ended");
     await until(() => rowsOf(r.display.presentation.term).includes("[claude ended]"), "the window to show the last line");
     r.same();
-    // a key typed in the window now goes nowhere, and says so in the window rather than being lost
+    // a key typed in the window now goes nowhere
     r.type("k");
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(r.pty.writes).toEqual([]);
     expect(r.owner.accepts()).toBe(false);
-    expect(r.pty.closes).toEqual([]);
     expect(r.ends).toEqual([]);
-    // the person closes the row: the store closes the program, once, and the terminal is gone from the window too
+    // the person closes the row: the program is already gone, so the store has nothing to close, and the window is told the terminal is
     r.owner.stopProgram();
     r.owner.dispose();
     await until(() => r.ends.length === 1, "the display to end");
@@ -375,6 +397,21 @@ describe("the program ending while it is shown", () => {
     expect(r.pty.closes).toEqual([]);
     await until(() => r.display.getSnapshot().kind === "end", "the window to say so");
     expect(r.display.getSnapshot()).toEqual({ kind: "end", why: "removed" });
+  });
+
+  it("closes a program that still runs once, when the person closes its row in the main window, and the window is told the terminal is gone", async () => {
+    const r = rig();
+    await r.port.output("working\r\n");
+    await r.bind();
+    await r.live();
+    // the one place a program is closed: the sessions store, on the row's own close. The window being there changes nothing about it.
+    r.owner.stopProgram();
+    r.owner.stopProgram();
+    r.owner.dispose();
+    await until(() => r.ends.length === 1, "the display to end");
+    expect(r.ends).toEqual([["removed", undefined]]);
+    expect(r.pty.closes).toEqual([7]);
+    await until(() => r.display.getSnapshot().kind === "end", "the window to say so");
   });
 
   it("hears of a program that starts again in the same terminal: the window types again", async () => {

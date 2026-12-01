@@ -27,7 +27,7 @@ const SCREEN_WORDS = {
 /** One session terminal in the second window (item 163j): the terminal where the page gives it a box, and over it, in words, what the
  *  person needs to know: the screen is being copied, the program has ended, the window cannot reach the main window, or the main window
  *  took the terminal back. The terminal itself is drawn by xterm; everything else here is text from the dictionaries. Its one button
- *  asks the main window for the terminal back. */
+ *  asks the main window for the terminal back, and goes once the main window has taken it. */
 export function TerminalView({ display, surface, screen }: { display: TerminalDisplay; surface: Surface; screen: Screen }) {
   const phase = useSyncExternalStore(display.subscribe, display.getSnapshot, display.getSnapshot);
   const box = useRef<HTMLDivElement>(null);
@@ -44,9 +44,11 @@ export function TerminalView({ display, surface, screen }: { display: TerminalDi
         <p className="second-term-status" role="status" data-testid="second-term-status">
           {status}
         </p>
-        <button type="button" className="second-term-return" data-testid="second-term-return" onClick={() => display.giveBack()}>
-          {t("second.termReturn")}
-        </button>
+        {phase.kind === "end" ? null : (
+          <button type="button" className="second-term-return" data-testid="second-term-return" onClick={() => display.giveBack()}>
+            {t("second.termReturn")}
+          </button>
+        )}
       </header>
       {over ? (
         <div className="second-term-note" role="alert" data-testid="second-term-note">

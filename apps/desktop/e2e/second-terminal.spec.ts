@@ -165,7 +165,7 @@ test("closes the keys with every new screen and opens them again only for the sc
   await expect.poll(async () => (await intents(page, "terminal-input")).map((i) => `${i.action.generation}:${i.action.data}`)).toEqual(["4:z"]);
   // the program ended: the window says so and takes no more
   await publish(page, live(4, false));
-  await expect(status(page)).toHaveText("This program has ended. The screen above is how it finished.");
+  await expect(status(page)).toHaveText("This program has ended. The screen below is how it finished.");
   await page.keyboard.type("w");
   await page.waitForTimeout(150);
   expect(await intents(page, "terminal-input")).toHaveLength(1);
@@ -250,6 +250,8 @@ for (const [message, title, note] of ENDS) {
     await expect(page.getByTestId("second-term-note")).toContainText(title);
     await expect(page.getByTestId("second-term-note")).toContainText(note);
     await expect(rows(page)).toContainText("last words");
+    // the one button asks for the terminal back, and there is nothing left to ask for
+    await expect(page.getByTestId("second-term-return")).toHaveCount(0);
     await page.keyboard.type("k");
     await page.waitForTimeout(150);
     expect(await intents(page, "terminal-input")).toEqual([]);

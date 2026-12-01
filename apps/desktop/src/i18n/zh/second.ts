@@ -11,7 +11,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.termLabel": "独立界面中的终端",
   "second.termReturn": "返回主界面",
   "second.termSyncing": "正在复制此终端的屏幕...",
-  "second.termEnded": "此程序已结束。上方的屏幕就是它结束时的样子。",
+  "second.termEnded": "此程序已结束。下方的屏幕就是它结束时的样子。",
   "second.termReturnedTitle": "此终端已回到主界面",
   "second.termReturnedNote": "可以关闭此界面。",
   "second.termRemovedTitle": "此终端已关闭",

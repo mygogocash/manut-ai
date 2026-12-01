@@ -11,7 +11,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.termLabel": "専用ウインドウのターミナル",
   "second.termReturn": "メインウインドウに戻す",
   "second.termSyncing": "このターミナルの画面をコピーしています...",
-  "second.termEnded": "このプログラムは終了しました。上の画面が終了時の状態です。",
+  "second.termEnded": "このプログラムは終了しました。下の画面が終了時の状態です。",
   "second.termReturnedTitle": "このターミナルはメインウインドウに戻りました",
   "second.termReturnedNote": "このウインドウは閉じて大丈夫です。",
   "second.termRemovedTitle": "このターミナルは閉じられました",
