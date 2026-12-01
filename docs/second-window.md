@@ -383,7 +383,9 @@ accepted when it ran to its end (saved, or the conflict held in the buffer), ref
 with the editor's three choices, none of which merges: Keep editing hides it here and asks nothing, Load from disk is `file-reload`, and
 Overwrite is a `file-save` that main allows only while its buffer holds a conflict, against the version the conflict named. A file goes to the
 window in one piece (at most one chunk of the wire and the snapshot's room); a longer one is shown from its beginning and read only, as is one
-main masked or mended on the way, since writing back what the window was shown would change the file. The window edits in a plain text field;
+main masked or mended on the way, since writing back what the window was shown would change the file. Main refuses an edit or a save of a
+buffer longer than one page, so a file that grew and was loaded from disk is read only in the window (the editor goes, the words stay to
+read), and a buffer held from an earlier editor is brought up to the file as it is when the window opens it. The window edits in a plain text field;
 CodeMirror comes into the window's modules in a later item.
 
 **A return never loses an unsaved edit.** The window passes the editor's words on before it asks for the lane back, and does not ask when it
