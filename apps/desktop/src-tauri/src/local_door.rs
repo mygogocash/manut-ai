@@ -8,8 +8,8 @@
 //!   (`private_address`), on the one fixed `PORT`. Never `0.0.0.0` or `::`, never loopback (that is the tailnet door's), never
 //!   a public address, and never an address of a tunnel (`tunnel_interface`: a VPN's network is not the one this machine
 //!   sits on). `bind_set` picks the addresses from what this machine has, and `Door::start_local` checks every one again
-//!   before it binds any. It takes a socket only from a private address, and at most 4 waiting from any one source group
-//!   (an IPv4 address or an IPv6 /64, `remote_door::source_group`).
+//!   before it binds any. It takes a socket only from a private address, and at most 4 waiting from any one address
+//!   (`remote_door::source_group`: not a whole IPv6 /64, which every device on the network shares).
 //! - It is never announced: no Bonjour, no mDNS, no broadcast, no packet of any kind goes out from here. The machine's
 //!   addresses are read from the system's own list (`getifaddrs`) and told to paired desktops only inside the encrypted
 //!   channel, in the `road` message (`remote/host.ts`).
