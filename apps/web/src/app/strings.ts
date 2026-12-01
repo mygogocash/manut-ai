@@ -211,8 +211,35 @@ export const previewWords = {
   "close": "Close preview"
 };
 
+/// A machine's phone simulators (item 110, docs/phone-simulators.md): listed, started and shut down with Work, and shown
+/// on 108g's picture screen. Erasing one stays on the machine.
+export const simWords = {
+  "title": "Phone simulators",
+  "help": "The iPhone simulators and Android virtual devices on this machine. Starting one and seeing its screen need your passkey; erasing one is done on the machine itself.",
+  "open": "Show phone simulators",
+  "close": "Hide phone simulators",
+  "loading": "Asking the machine for its simulators...",
+  "failed": "The machine did not list its simulators. Try again.",
+  "none": "This machine has no phone simulators. It needs Xcode or Android Studio.",
+  "iosFailed": "Xcode is on the machine but did not list its simulators.",
+  "androidFailed": "Android Studio is on the machine but did not list its virtual devices.",
+  "empty": "The machine has no simulators yet.",
+  "off": "Off",
+  "starting": "Starting",
+  "on": "On",
+  "stopping": "Stopping",
+  "busy": "Busy",
+  "start": "Start",
+  "stop": "Shut down",
+  "show": "Show screen",
+  "closeScreen": "Close screen",
+  "screenOnly": "An iPhone simulator shows its screen only. Taps and typing work on an Android device.",
+  "openFailed": "The simulator's screen could not open. Check that it is on, then try again."
+};
+
 export type MacStrings = {
   preview: typeof previewWords;
+  sims: typeof simWords;
   terminalTitle: (machine: string) => string;
   terminalHelp: (machine: string) => string;
   terminalOpen: string;
@@ -584,6 +611,7 @@ export const en: AppStrings = {
 
   mac: {
     preview: previewWords,
+    sims: simWords,
     terminalTitle: (machine) => `Terminal on ${machine}`,
     terminalHelp: (machine) => `What you type here runs on ${machine}, as if you sat at it. It closes after 15 minutes without typing, and when the connection drops.`,
     terminalOpen: "Open a terminal",

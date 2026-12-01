@@ -103,3 +103,26 @@ test("a machine's preview shows from memory, Take control is a hold, and Close l
   await expect(page.getByRole("img", { name: "Preview picture from the machine" })).toHaveCount(0);
   expect(await page.evaluate((u) => fetch(u).then(() => "alive", () => "gone"), url)).toBe("gone");
 });
+
+// A machine's phone simulators (item 110, docs/phone-simulators.md). What only a real engine can say: the card fits a phone,
+// Start goes through the pretend machine's passkey, an iPhone simulator's screen decodes as an image from memory and offers
+// no Take control, and nothing is written to the page's storage.
+test("a machine's phone simulators list, start with a passkey, and show an iPhone simulator's screen with no control", async ({ page }, info) => {
+  await page.goto("/app/?demo=machines#mac");
+  await page.getByRole("complementary", { name: "Paired machines" }).getByRole("button", { name: /Practice Mac mini/ }).click();
+  const card = page.getByTestId("machine-simulators");
+  await card.getByRole("button", { name: "Show phone simulators", exact: true }).click();
+  await expect(card.getByTestId("machine-simulator")).toHaveCount(2);
+  await expect(card.getByText(/erase/i)).toHaveCount(0);
+  await card.screenshot({ path: info.outputPath("simulators-list.png") });
+  await card.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(card.getByTestId("machine-simulator").nth(1).getByRole("button", { name: "Shut down", exact: true })).toBeVisible();
+  await card.getByTestId("machine-simulator").first().getByRole("button", { name: "Show screen", exact: true }).click();
+  const image = card.getByRole("img");
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  expect(await image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await expect(card.getByRole("button", { name: "Take control" })).toHaveCount(0);
+  await expect(card.getByText("An iPhone simulator shows its screen only.", { exact: false })).toBeVisible();
+  await card.screenshot({ path: info.outputPath("simulators-screen.png") });
+  expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+});
