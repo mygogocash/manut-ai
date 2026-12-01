@@ -15,6 +15,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ApprovalAsk, AskNote, AskState, AskView, MacRemote, MessageView, Operation, QuestionAsk } from "@manut/machine-client";
 import "./machines.css";
+import { MachinePreviewPanel } from "./Preview";
 import { dayTime } from "../app/time";
 import { answerOf, EMPTY, type Pick } from "../chat/cards/answers";
 import { type Key, t } from "../i18n";
@@ -348,6 +349,7 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
             {chat.messages.some((m) => /https?:\/\//i.test(m.text)) && <p className="help">{t("machines.chat.linksNote")}</p>}
           </section>
         )}
+        {chat && chat.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${chat.chat}`} remote={remote} />}
         {chat && chat.chat.startsWith("agent:") && <SendBox key={chat.chat} remote={remote} />}
         <OperationNote remote={remote} />
         {chat && open && chat.state !== "done" && live && remote.may("stop") && (
@@ -386,5 +388,5 @@ export function MachineChatSheet() {
   if (!open || !remote) return null;
   const view = remote.view;
   const name = view.phase === "paired" ? (view.machine?.status.name ?? "") : "";
-  return <MachineChatView remote={remote} machine={name} onClose={closeMachineChat} />;
+  return <MachineChatView key={open.host} remote={remote} machine={name} onClose={closeMachineChat} />;
 }

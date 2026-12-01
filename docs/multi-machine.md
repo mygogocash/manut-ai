@@ -545,6 +545,89 @@ window at most once a second while the client shows it, and when it changes. Cli
 while the person holds Take control, and the window shows that someone is in control. The page's own scripts run on the
 machine; nothing of it runs in the client's origin. How the shell takes the window's picture is read in 108g.
 
+#### What 108g built (30 Nov 2026)
+
+- **The isolated window.** `apps/desktop/src-tauri/src/preview_view.rs` copies the outpost's window boundary, with the
+  label `preview-view`: no capability names it, and the shell's caller guard refuses it by name (`caller_allowed` in
+  `lib.rs`), whatever a window registry says, as it refuses the outpost's. Pop-ups are denied and navigation is confined to
+  the exact preview origin. The window is incognito, has no inspector, and does not take focus. An opening supplies only a
+  port. The shell builds the localhost address itself, from the live `Previews` roots and `running::lane_ports`:
+  `preview_roots` offers only previews, so a chat's or terminal's listener never qualifies, and `owns_from` answers no when
+  the look at them failed. The port is checked again once the window is built, at every navigation, and at every picture,
+  control and input; the window closes when that preview disappears. One preview window is allowed per machine; another
+  opening is refused as busy. A newly created window waits for its first page load instead of treating its initial blank
+  address as an escape. A page that loads again runs `preview_view_close_all` (beside `preview_close_all`, in
+  `TauriHost.reset`): the names of its views lived in the page's memory, and a window nobody can name would keep the machine
+  busy for good.
+- **How a picture is taken.** The locked sources were read: Tauri 2.12.7's `with_webview` and
+  `PlatformWebview::inner`, wry 0.57.1's native webview handle, and objc2-web-kit 0.3.2's generated `WKWebView.rs`.
+  The binding is `takeSnapshotWithConfiguration_completionHandler`. Its typed wrapper needs the disabled
+  `WKSnapshotConfiguration` feature, but its exact Objective-C selector accepts a null configuration. The existing
+  `objc2::msg_send!` calls `takeSnapshotWithConfiguration:completionHandler:` with that default, through this preview's
+  own WKWebView on the main thread. No new crate or feature is needed. `preview_view/mac.rs` reads the returned
+  `NSImage`'s TIFF representation in the callback, copies only bytes to the worker, then uses ImageIO to bound the pixels
+  and encode PNG in memory. ImageIO declarations and option keys were read in the installed SDK headers; the encoder
+  reuses `computer/mac.rs`'s ImageIO pattern, without any of that module's capture or input paths. A snapshot has a
+  five-second timeout and a late callback is discarded. Sources are limited to 64 MiB and 64 million pixels. This is
+  WKWebView's own content, not the screen: it needs no Screen Recording permission. No screen capture, Accessibility
+  permission, System Settings, or permission-request path was added or called. On other operating systems the small
+  `Snapshot` trait explicitly reports `snapshot_unavailable`, and the client closes with an unavailable message.
+- **The picture boundary.** Native pacing uses a monotonic clock, prevents overlapping captures, and leaves at least
+  one second between a completed capture and the next. Only changed raster bytes and dimensions produce a new picture.
+  The machine's bounded scaler loop reduces pictures above 4 MiB or 4,096 pixels on either side and refuses a producer
+  that cannot shrink them. PNG, JPEG and WebP signatures are checked; SVG is refused. `remote/views.ts` independently
+  checks the raster, cap and dimensions, and sends a stable frame UUID in 32 KiB base64url chunks. The shared client's
+  `MachinePreview` verifies every chunk's frame, offset, size, type and dimensions, then the complete raster signature.
+  The native ImageIO encoder and scaler run headlessly against a synthetic PNG fixture; the webview producer is a stand-in
+  in tests, since a test must not open a window.
+- **Work and Take control.** The existing shared permission table and session passkey path now serve `view_open`,
+  `view_input` and `view_close`. Payloads have exact field lists; no URL, hostname, script, title or shell choice crosses
+  this boundary. The passkey binds the port or action, the device and the channel. Work is checked before a challenge,
+  after asynchronous work and at every action. Views belong to one device on one channel. Looking at pictures never
+  renews the fifteen-minute Work grace; opening and control or input do. Only a held Take control reaches the native
+  window's input route, which checks its own held state too and shows a translated control title. Release stops local
+  input immediately; pending input is checked again. Click coordinates are normalized to this window, and typing is at
+  most 4,096 UTF-8 bytes, passed as JSON values to that webview alone, never as OS input.
+- **The two clients.** The desktop coding chat and the browser coding chat offer View preview at Work, with a port
+  field, an image, a held Take control button and typing. They poll only while their screen is showing, one second after
+  the previous poll completes, and render only a memory Blob URL in an `img`, never an iframe, HTML, SVG or a remote page.
+  Each replacement revokes the old URL. Closing, hiding, switching chats or unmounting erases it and closes the view;
+  a late opening is closed too, and the desktop keys its sheet by machine so identical chat ids cannot reuse another
+  machine's picture. A session ending, Unpair, narrowing Work or switching sharing off closes on the machine.
+  A fifteen-second viewer lease closes even when the final close request is lost. Nothing of a picture goes to a vault,
+  local storage, a journal or a file. Desktop words are in English, Japanese, Korean and Chinese dictionaries; the web
+  app currently has only its English dictionary.
+- **Proof and limits.** Rust: `preview_view.rs` (33 tests, in Tauri's mock runtime and over stand-ins for the process
+  table and the webview's snapshot) and the caller guard's three in `lib.rs`. They hold the port decision in layers
+  (`allowed_port`, `preview_roots`, `owns_from`, the opening, its recheck once the window is built, navigation, every
+  look at the window), the hold (`set_control`, `deliver`, and the real `input` through a window), the pace and changed
+  content on a clock the test sets, the 4 MiB and 4,096 pixel caps with a scaler that does not shrink, SVG under every
+  label, the input bounds, and the slot's life with its window; the ImageIO encoder and scaler run on a real PNG with no
+  window, and a test reads `mac.rs` for any screen-capture or permission call. TypeScript: `views.test.ts` (the
+  machine's half over the real `Server`: Work, the passkey's exact words, malformed fields, a refused port, other
+  devices and channels, the hold, pace, chunking, a late opening or capture, a lease that ran out during a capture,
+  release during pending input, every closing path), `viewsHost.test.ts` (the same over the real encrypted `RemoteMac`),
+  `machine-client`'s `preview.test.ts`, the two Preview components' tests, `apps/api/test/remote-mac.test.ts` (no
+  picture or typing marker in any frame the real relay carries), and two Playwright specs:
+  `apps/desktop/e2e/machine-preview.spec.ts` (the app's own `MachineViews` with a recorder for the window) and
+  `apps/web/e2e/machines.spec.ts` (the web demo's pretend machine, in four phone-sized browsers). Sixty-two mutants were
+  each run alone against the tests that name them, and 61 fail them. Port check: twelve in `preview_view.rs` (the kind
+  filter or the port dropped, port 0 allowed, the opening or its recheck skipped, navigation asking nobody or comparing
+  only the host, a look or a view's check ignoring the preview's end, a failed look saying yes, the roots not marked as
+  previews, the shell's answer always yes) and four in `serve.ts` and `views.ts` (port 0, a fractional port, an address
+  field, a refused port opened anyway). Take control: eleven in the shell (input delivered without the hold, after its
+  sender gave up, to a loading page or another view's name; arming a loading page, or before the title says so; release
+  not releasing; the title never saying control) and eight in TypeScript (the machine's early return and its queued
+  check of the hold, alone and together; release; the client's click, typing, local release and acknowledgement). The
+  caller guard: four (the preview's or the outpost's name dropped, the registry asked first or never). Also Work (Take
+  control and opening at Watch), SVG, the size caps, the pace, and every way a view closes. One survives, and is
+  equivalent: the machine's early return for input without a hold (`views.ts`), whose check the queued input repeats;
+  with both gone the tests fail. A first pass left one more alive (a picture that finished after the viewer's lease ran
+  out was still sent); a test was added and it died. Every file was restored. The app was never started and no window of
+  it opened; headless browsers ran the two specs, and no permission prompt was raised. Not checked here, for the lead
+  and the owner: the real WKWebView snapshot callback, how a real page answers the injected click and typing, the
+  window's title and look on a real screen, and a second machine.
+
 ### 8. The machines page
 
 On the client (the browser page and the desktop), one row per machine:
@@ -1103,7 +1186,7 @@ a workflow the person allowed, and never opens a terminal, moves a project or up
 - How a login item is best made for this app (Tauri's autostart plugin or macOS's own service), and how a hidden start
   with no Dock icon is set in Tauri 2; read in 108a.
 - Whether passkeys work in the desktop's web view; read in 108e.
-- How the shell takes a picture of a webview window; read in 108g.
+- 108g read and implemented the locked native snapshot selector without adding a feature, and tested ImageIO encoding/scaling headlessly. The actual WKWebView callback and visual/input behavior need a real-window check by the lead or owner (part 7).
 - How iCloud Keychain shows several passkeys for one site, one per machine paired.
 - The relay's real cost with terminals and pictures; 78's figures counted only a phone watching.
 - What `tailscale serve` does with a WebSocket on port 47100 on a real tailnet (78f's open check).
