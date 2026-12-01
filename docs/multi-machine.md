@@ -357,12 +357,13 @@ The local road, desktop to machine, off until a person turns it on under its own
   request's head off at 64 KiB. At most 8 sockets wait for a hello. It takes a socket only from a private address, by the
   same filter, since a router that forwards the port or a VPN's route can carry others to it, and at most 4 waiting from
   any one address. The relay counts an IPv6 peer by its /64 (RT-2), but on a home or shop network the /64 is the
-  network's own and every device on it shares it, so here each address is a group of its own. A ninth socket evicts the
-  oldest of the group that holds the most places, so a device with up to six addresses (an IPv4 one and several in the
-  /64) that fills all 8 and goes on opening sockets never evicts a paired desktop's one waiting socket. That takes eight
-  addresses holding one place each: a device with seven or more, opening a socket on each before the desktop says its
-  hello one round trip after its upgrade, which costs the desktop the local road and leaves it the others. A device that
-  says nothing for three minutes is closed, and a `ping` counts as saying something.
+  network's own and every device on it shares it, so here each address is a group of its own. A full pool gives up a
+  socket for a ninth only once that socket has waited two seconds for its hello, the oldest such of the address that holds
+  the most places, and refuses the ninth while none has (108m, in part 7 below). A desktop says its hello within
+  milliseconds, so however many addresses a device takes it never evicts a desktop in its hello, and to keep the road
+  shut it must win all eight places again within every two seconds, which costs the desktop the local road and leaves it
+  the others.
+  A device that says nothing for three minutes is closed, and a `ping` counts as saying something.
 - **What it carries, and what it holds for a peer that stops reading (after the lead's second review, 1 Dec).** A message
   of any size crosses whole both ways: a project move's 2 MiB chunk is about 43 frames and the channel's largest message
   65. The door's queue for a device is counted in bytes, at most four of the largest messages (about 17 MB), so no
@@ -830,7 +831,7 @@ per-click approval was added.
   keeps the address and port it opened on: every look and every navigation finds a preview still listening there, or the
   window goes. What this does not close: a preview on a wildcard can still be shadowed by another program binding a
   loopback address of the same port, which only a look at other programs' sockets could tell, and the walk reads nothing
-  but the previews' own trees.
+  but the previews' own trees (108m below closes it).
 - **Reading, letting go and closing never ask.** `viewQuiet` (`remote/views.ts`) says which view requests may never issue a
   challenge. A close and a release of control are done whenever they come, with whatever passkey they carry or lack, so a
   refusal can no longer leave the native hold up until the viewer's lease ran out; and a release no longer renews the 15
@@ -904,6 +905,145 @@ per-click approval was added.
   `remote.ts` `noteFor` not knowing the word, and a release asking for a passkey like any act. Not checked here: that a real
   WebKit answers a download action with no hook as wry's source says (read, not run), and a click on a real page while it
   loads.
+
+#### What 108m changed (1 Dec 2026)
+
+Three points the lead's reviews of 108j and 108l left, in what lets another machine's preview and the local road reach a
+machine. Each is closed with a test that fails without it.
+
+- **Another program on the preview's loaded address keeps the window shut.** A preview that listens on a wildcard (`::`,
+  as Next.js and Express do) is loaded at `[::1]`. On macOS another program the same user runs can bind exactly `::1` with
+  the same port beside the wildcard (SO_REUSEADDR, which Node's libuv sets on every server, lets it), and the kernel then
+  hands it every connection to that address, since a socket on an exact address is chosen before a wildcard; each look
+  and navigation still found the preview listening, because only the preview's own sockets were read (108l above named
+  this as what it did not close). Each look now also reads, after the previews' own sockets, every socket listening on the
+  port that a read can find (`running::listening_on`), and the gate (`alone_at` in `preview_view.rs`) refuses when one that is
+  not the preview's would take or share the loaded address's connections: one on exactly that address, or, when the
+  preview reaches it only by a wildcard, one on the same wildcard (two sockets that both set SO_REUSEPORT share). Another
+  program's wildcard is never chosen before a preview's own exact socket, so it refuses nothing. A socket is the preview's
+  only when the previews' own read found that very socket by the kernel's name for it, which every `Listener` now
+  carries: the inode on Linux, and on macOS `soi_so` from `proc_pidfdinfo` (offset 160 of `socket_fdinfo`, from `offsetof`
+  on the SDK's structure), which XNU's `fill_socketinfo` writes as a keyed hash of the socket's kernel address, the same
+  whichever process is asked. The opening, every look and so what the navigation hook believes (`Standing`) all hold to
+  it, and a window already open is closed at the next look, about a second later while anyone watches.
+- **A bind at the loaded address finds what no read can see (round two, after the lead's second review).** On macOS the
+  read finds only sockets in a descriptor table (next point), so a program of the same user's could bind exactly `::1`
+  beside a preview's wildcard, keep the socket out of every table, take every connection to `[::1]` and pass every look.
+  Where a preview reaches the loaded address by a wildcard alone, each look now also binds a fresh socket to exactly that
+  address and port, with SO_REUSEADDR and without SO_REUSEPORT, never listens on it and closes it at once (`taken_at` and
+  `bound_at` in `preview_view.rs`). macOS lets such a bind beside a wildcard and refuses it with EADDRINUSE while any socket
+  of any user sits on exactly that address and port, however it is held (XNU's `in_pcbbind` and `in6_pcbbind`, whose last
+  lookup is of the exact address alone), so EADDRINUSE, or any other failure, refuses the window. Probes bind one at a
+  time, since two at once would each find the other, and only a socket this process alone holds (`lone_socket`): a bound
+  socket that does not listen drops every new connection to its address, and macOS cannot make a socket close-on-exec as
+  it makes it, so a copy taken by a program started at that moment would keep the preview cut off at that address for the
+  program's life (the whole Rust suite, which starts git all the time, met it twice in one run). Each socket is made
+  close-on-exec and close-on-fork, after which no `fork` or `posix_spawn` gets it, and is used only if no other holder
+  took it first (`running::socket_shared`, from `PROC_FP_SHARED`); one that was taken is closed unbound. A system that
+  drops `FD_CLOFORK` (the one on CI's macOS runner takes the flag and keeps only close-on-exec) leaves a moment more: a
+  program started while a probe's socket is open holds it until it runs its own program, about a millisecond. A preview on
+  exactly the address is not probed, since its own socket is what a bind there finds, and Linux runs no probe: it refuses
+  an exact bind beside a listening wildcard whoever asks, unless both set SO_REUSEPORT, and its table lists every socket.
+  The probe is asked first, as one bind against the read's walk of every process. What it costs: a connection that begins
+  in the microseconds a probe is bound finds it and waits for its first resend.
+- **How every listener is read.** Linux reads `/proc/net/tcp` and `tcp6`, which list every socket on the machine, and a row
+  it cannot read refuses the whole table. macOS has such a list, `net.inet.tcp.pcblist_n` (and `pcblist64`), but on macOS
+  27.2.1 it gives a program without Apple's private `com.apple.private.network.statistics` entitlement, which `netstat`
+  holds, its own sockets only: a probe outside any sandbox got 3 records of the 358 its header counted, while `netstat`
+  listed 35 listening sockets. A gate built on it
+  would pass every test whose sockets are all its own and never see another program's. So macOS reads every process this
+  user runs instead (`proc_listpids` for the effective user, then each one's descriptors and sockets, as the previews' own
+  are read). A program of another user cannot bind over a socket of this user's: XNU's `in_pcbbind` and `in6_pcbbind`
+  refuse a non-root binder when a wildcard lookup finds a socket of a different user, and root can do anything here
+  anyway. The read took about 3 ms for 1,475 sockets in 689 processes on this Mac. It is bounded (8,192 processes, 32,768
+  sockets, 262,144 descriptors in one process, 16 MiB a Linux table) and fails closed: past a bound, on a list that may
+  have been cut short (one that fills the room it was given), or on a process of this user's that refuses to be read, the
+  read is refused whole and the window with it. A process that has ended or waits to be reaped (`ESRCH`; a zombie answers
+  so) and a descriptor closed or replaced since its process was read (`EBADF`, `ENOTSOCK`) hold nothing and are skipped.
+  So is a process that refuses (`EPERM`) because it now runs as another user, which the read asks of the system
+  (`PROC_PIDT_SHORTBSDINFO`, given for any process): one that started a setuid program since the list was made, as `ps`,
+  `top` and `sudo` are on macOS and as dev tools run `ps` all the time, which would otherwise have closed an open window
+  now and then. The read runs with the looks, off the main thread, and only for a port one of the previews listens on;
+  the navigation hook still asks only the newest look. What the macOS read cannot see is a socket in no descriptor table
+  it reads, which still takes connections: one a program keeps as a Mach fileport (`fileport_makeport`, then a close), one
+  inside an SCM_RIGHTS message nobody has received, one handed to a setuid program it started. The bind above finds such
+  a socket on the loaded address. What stays the read's alone is a socket that shares the preview's own by SO_REUSEPORT,
+  which needs the preview's server to set it; one of those kept out of every table goes unseen.
+- **One device's challenges refuse that device and no other.** Every ask that needs a passkey (Allow, an answer, Start, a
+  move) takes a decision challenge, and an unanswered one waits out its minute, so one device that asked and never
+  answered filled the 16 and refused every other device's Allow and Start. A device now holds at most 4 at once
+  (`DECISION_DEVICE_LIMIT` in `packages/remote-channel/src/decision.ts`), and all of them together 28 (`DECISION_LIMIT`,
+  which was 16): the seven devices a Mac pairs at most, at four each, so a full share is refused to its device and to no
+  other. Two a device inside the 16 was tried first and refused a sequence the serve tests already had: a second step
+  refused before its passkey is read (a question reworded or closed while the person looked at Face ID, a move whose list
+  changed) leaves its challenge to wait out its minute, as a cancelled passkey sheet does, so four leaves room for three of
+  those and the one being answered. Round two: such a step no longer leaves its challenge waiting. An answer the machine
+  refuses before its check (a question closed or reworded while the person looked at Face ID, a move whose list changed,
+  a level narrowed meanwhile) spends the challenge it names as a checked one does: `Server.handle` calls
+  `DecisionChallenges.spend` for a refused request's passkey answer (an Allow's `answer`, every other request's
+  `passkey`), which drops the challenge only when it waits for that same device. Once in `handle`, so no handler's early
+  refusal has to remember it.
+- **A full local-door pool gives up only a socket that has waited two seconds.** A device holding seven addresses or more
+  could make every group of the waiting pool hold one place, and a full pool then gave up the oldest of all, so the device
+  evicted a paired desktop's waiting socket by opening sockets until the desktop's was the oldest. The first round's
+  answer, never to give up a socket alone at its address and to refuse a newcomer once every address held one, let eight
+  silent sockets on eight addresses keep a desktop out, each place won again only when its 10-second wait ended, a time the
+  device knows: cheaper and steadier than the eviction, since link-local and ULA addresses cost nothing (the lead's second
+  review). A full pool now gives up a socket only once it has waited `EVICT_AFTER` for its hello, two seconds from its
+  accept, the oldest such of the address that holds the most places, and refuses a newcomer only while no waiting socket
+  is that old (`Unauth::admit_at` in `remote_door.rs`). No address holds more than its 4, as before. A desktop sends its
+  upgrade as it connects and its hello one round trip after the answer, milliseconds on a home network and a few hundred
+  on a crowded Wi-Fi, and a lost packet goes again after RFC 6298's floor of one second, so two seconds covers one loss
+  and a desktop in its hello is never evicted; one second would have covered none. What it costs: a device that renews
+  all eight places within every two seconds, and wins each race against the desktop's next try, still keeps it off the
+  local road, five times the work of the 10-second wait, and now a device with only a few addresses can try that too,
+  where the first round left it no way; and a socket that waits two seconds without its hello can be given up, which a
+  desktop in its hello never is. Either costs that road only, and the desktop goes by the tailnet or the relay. A desktop
+  that dialled two of the machine's addresses from one of its own keeps both through its hello. The tailnet's door, whose
+  every peer is 127.0.0.1, gives up its oldest as before.
+- **Proof and limits.** Rust: `running.rs` 43 to 47 tests (the whole table's parser; the macOS read's rules and its bounds
+  over a stand-in table, on any unix; and a real one, in which a child process holds a second socket on the test's own
+  address and port, found by the read of every listener and named apart from the test's), `preview_view.rs` 40 to 42 (the
+  gate's rule, and a window kept shut and then closed when another program stands on `::1`) and `remote_door.rs` 43 to 44
+  (a device with forty addresses at a waiting desktop; the twelve-address case now refuses the ninth and later rather than
+  evict), and the lane row's test, which now says one socket held by two processes is one listener and two sockets on one
+  address are two. TypeScript: `decision.test.ts` 15 to 16 (a device's share; the 28 filled by seven shares), and
+  `serve.test.ts`'s sixteen-challenge test made the end-to-end one: a phone holds its four and is refused twenty more while
+  the other phone's Allow is settled, and `MAX_PHONES` times the share fits in the total. Eighteen mutants, each run alone
+  against the tests that name it, all died: the gate ignoring other sockets, naming a socket by address and port alone,
+  counting a wildcard against an exact socket, a failed read saying yes, the opening skipping the read, the macOS read
+  seeing this process only (as `pcblist_n` does), a process that will not be read skipped, a read past its bound cut short,
+  the socket's name not read, a process that refuses always left out, and one that left this user, or a socket of one,
+  still refusing the read; no device share, a share one larger, every device's challenges counted as one's, the share
+  counted before the expired are cleared, and the total back at 16; and a full pool evicting a socket alone at its
+  address. Not checked here: a real dev server and a real intruder before a real WKWebView, and the Linux reads, which only
+  CI's Linux runner runs (their parsers' tests run on any unix).
+- **Proof and limits, round two.** Rust: `preview_view` 48 to 53 tests (the gate with a socket no read can see, a probe
+  that failed, and a preview on exactly its address never probed; and, against real sockets on the Mac's loopback, the
+  probe in both families, beside a shadow that also sets SO_REUSEPORT, and for an address the Mac does not have; a shadow
+  on exactly `::1` kept as a fileport by the test's own process, and one kept unread in an SCM_RIGHTS message by a `sleep`
+  child, each taking the connection to `[::1]` while the read of every listener misses it and the bind finds it; a probe
+  asked while another holds the lock waiting for it; and the probe's socket made close-on-exec, and close-on-fork where
+  the system keeps that, another holder seen while a duplicate or an inheriting program has it, and one another holder
+  got first never used; the tests wait a few seconds at most wherever they expect an address free, since on CI's runner a
+  program another test starts holds the test's sockets until it runs its own program) and
+  `remote_door` 44 to 45 (the old flood from forty addresses never evicts a desktop in its hello, and a socket that
+  waited the grace goes; a desktop refused while a device's sockets are young gets in at exactly the grace and stays; the
+  address holding the most gives up its oldest before an older lone socket; staying full costs eight new sockets each
+  grace, and seven let the desktop in). TypeScript: `decision.test.ts` 16 to 17 (`spend` frees its own device's place and
+  no other's), `serve.test.ts` 37 to 38 (four answers refused as their questions closed or changed leave the device's
+  share free, and a fifth goes through; an Allow refused for a narrowed level leaves nothing waiting) and
+  `moves.test.ts` (a move refused for a changed list leaves nothing waiting). Twenty-five mutants, each run alone against
+  the tests that name it, all died: the gate ignoring the probe, probing a preview on exactly its address, a failed probe
+  saying nobody, the probe without SO_REUSEADDR, the probe with SO_REUSEPORT, any failed bind counted free, probes not
+  one at a time, the app's probe never binding, the read dropped for the probe alone, a socket another holder has used
+  anyway, the probe's socket not close-on-fork, and the shared check always saying no or reading the wrong field; the
+  pool with no grace, a pool that grows instead of refusing, the grace's edge read as more than, no preference for the
+  address holding the most, the newest old socket going first, the tailnet's door waiting the grace, and no cap of four an
+  address; a refused answer spending nothing, an Allow's answer looked for under `passkey`, `spend` dropping another
+  device's challenge, `spend` dropping nothing, and only a move's refusal spending. Not checked here: a setuid child
+  holding the socket (a test would need a setuid program of its own), and a real dev server and intruder before a real
+  WKWebView.
 
 ### 8. The machines page
 
@@ -1321,9 +1461,12 @@ seconds, bound to the device, the request, its revision and the choice) and acts
 desktop's key, answers it with the person's touch: for Allow once and every answer, as today; for each terminal opened
 (the choice names the folder); for the first Work request of a session and the first after 15 minutes without one; for a
 move, on each side (the choice is a digest of the list shown); for an update (the version); and for approving a device,
-changing a level and revoking another device. No and Stop need none: they only hold back. *Tests:* each of those
-without a valid answer is refused; a terminal's challenge answered for an Allow is refused; a Work challenge older than
-15 minutes is refused; No and Stop pass without one. [108c, 108f, 108h, 108i]
+changing a level and revoking another device. No and Stop need none: they only hold back. A device holds at most four
+challenges at once and all devices together 28, seven shares, so one that asks and never answers is refused itself and
+refuses no other device, and an answer refused before its check still spends its challenge (108m). *Tests:* each of
+those without a valid answer is refused; a terminal's challenge answered for an Allow is refused; a Work challenge older
+than 15 minutes is refused; No and Stop pass without one; a phone at its full share is refused while the other phone's
+Allow is settled; answers refused as their questions closed leave the share free. [108c, 108f, 108h, 108i, 108m]
 
 **R7. A lost or stolen device opens little, and is shut out from anywhere.** Without the device's own unlock at each act
 (R6), an unlocked device with the page open can watch, say No and Stop, and nothing else. An open terminal closes after
@@ -1347,8 +1490,9 @@ relay. 78f's door listens on 127.0.0.1 only, reached through `tailscale serve`, 
 door (108j) exists only while its own switch is on, binds only to the machine's private addresses (10.0.0.0/8,
 172.16.0.0/12, 192.168.0.0/16, fd00::/8 and link-local, never a tunnel's), on one fixed port, answers nothing but its own
 hello within 10 seconds, holds at most 8 sockets before a hello and 4 from any one address (a home network's IPv6 /64
-is every device's on it, so it is no one peer's), evicting from the address that holds the most, takes a socket only from a
-private address, closes a silent device after three minutes, and is never announced on the network. Its hello carries a
+is every device's on it, so it is no one peer's), evicting only a socket that has waited two seconds for its hello, the
+oldest of the address that holds the most (108m), takes a socket only from a private address, closes a silent device
+after three minutes, and is never announced on the network. Its hello carries a
 proof made from the device's token and never the token, which would cross the network in the clear; the door takes it
 within two minutes of its clock and never again in the app's run, even after the road is turned off and on
 (`docs/relay-protocol-v1.md`, section 4, "The local road's hello", which also says what that does not give). The browser
@@ -1381,11 +1525,15 @@ move over the relay is refused with its reason. [108i]
 
 **R13. What comes from a machine is shown, never run, on the client.** A picture is PNG, JPEG or WebP, decoded as an
 image; SVG is refused. A lane's preview runs on the machine, in a window with no app commands, only on ports that
-machine's previews opened, and reaches the client as pictures; input reaches it only while the person holds Take
+machine's previews opened and only while no other program's socket would take the connections to the address it is
+loaded at (108m), and reaches the client as pictures; input reaches it only while the person holds Take
 control. Links in a chat's text stay plain text (78c). A terminal's output goes into the terminal only, and a program's
 request to write the clipboard is refused. *Tests:* an SVG picture is refused; `view_open` naming a port the machine's
-previews did not open is refused; the preview window has no capability (the outpost's capability test extended); input
-without Take control is dropped; a clipboard sequence in a terminal's output does not reach the clipboard. [108f, 108g]
+previews did not open is refused; a window is refused, and an open one closed, while another program listens on its
+loaded address and port, a socket kept in no descriptor table included (a bind there finds it); the preview window has
+no capability (the outpost's capability test extended); input
+without Take control is dropped; a clipboard sequence in a terminal's output does not reach the clipboard. [108f, 108g,
+108m]
 
 ## The threat model
 

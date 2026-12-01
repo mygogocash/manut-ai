@@ -257,10 +257,14 @@ adopted (or handed over, below). If nothing answers and nobody holds the lock, t
 --terminal-daemon --dir <folder>` in a new session (`posix_spawn` with `POSIX_SPAWN_SETSID`, avoiding a fork during AppKit startup),
 with its environment cleared to what it needs, its standard input a pipe carrying the key, its output to the log, and waits up
 to 5 s for the socket. The daemon raises its soft file limit (a GUI app starts at 256, Paradev records; **to verify** what
-a process started this way can reach), takes `daemon.lock` with `flock` without waiting and, if it cannot, exits and
-touches nothing (a second daemon never replaces a live one), writes its pid, start time and version into the lock file,
-binds, and serves. A daemon that fails to start twice in a row is not tried again until the next launch, and Settings says
-why, so a broken helper never loops; the terminals then run in the app, as today.
+a process started this way can reach), takes `daemon.lock` with `flock`, waiting up to a second for it while the lock file
+names no running daemon (anything that checks a daemon is there takes a free lock for a moment, "What 153l changed"), and,
+if the file names one or the lock stays held, exits and touches nothing (a second daemon never replaces a live one, nor takes
+the lock a live one is handing to its successor), writes its pid, start time and version into the lock file, binds, and
+serves. From the moment it holds the lock and has opened its log, a step that ends its startup writes its one event there
+first. A daemon that
+fails to start twice in a row is not tried again until the next launch, and Settings says why, so a broken helper never
+loops; the terminals then run in the app, as today.
 
 It ends when it holds no session and no app has been attached for 60 s, when an attached app sends `shutdown` after
 closing its sessions (the quit card's Stop and Stop everything), or on SIGTERM (it closes its sessions with a hang-up
@@ -1031,6 +1035,83 @@ fail, which is what Paradev reports), what the daemon does at a logout, and a re
 daemon that was healthy and later loses the service (after a logout and login) still says `healthy`; 153j's logout check says
 whether that needs a periodic probe. The certificate roots end in 2035 and 2039. Decisions, receipts and mutation checks are in
 `decisions/153i-daemon-health.md`.
+
+### What 153l changed
+
+**The cause.** Once in nine runs of `tests/terminal_daemon.rs` with three copies side by side (1 Dec), a daemon exited during
+its startup before its socket was ready. The step that gave up was the lock. Anything that checks a daemon is there can test
+its `flock` only by taking it (`held` in `door.rs`), and lets it go at once: the app before it sends a frame and every 20 ms
+while it waits for a daemon it started (`Backend::reach`), Settings' status (`settings::status`), the tests' readiness poll. A
+starting daemon creates `daemon.lock` and then locks it, and a check made between the two held the lock for that moment; the
+daemon took the holder for a live daemon and exited, touching nothing, as S5 asks. Reproduced at the base commit: with the
+lock held for 150 ms as the daemon starts, 4 of 5 daemons exited with status 1 within 3 ms, leaving a `daemon.lock` and no
+log; with nothing but the real readiness check, polling faster than the tests do (every 0.1 ms, or with no pause), 5 of 1,920
+starts under load exited the same way (none of 960 at the tests' own 10 ms). This was the product's start, not only the
+tests': the app's wait for a daemon it started makes the same check, so a loaded Mac could lose a start, and after two keep
+its terminals in the app for the rest of the launch.
+
+**The fix.** A starting daemon that finds its lock held waits up to a second for it (`LOCK_WAIT`, `door::take`), trying again
+every 10 ms, but only while the lock file names no running process (`door::waitable`). The file is empty from a starting
+daemon's creating it until that daemon writes its record, and names a process that has ended once its daemon is gone; either
+way what holds the lock is a check, which lets go at once, or a daemon still starting. A record of a running process is a live
+daemon's, whatever its version, and a new daemon that finds one exits at once and touches nothing, as before (S5). The lead's
+review found why that matters: the daemon holding the lock may be handing it to its successor (153g), which already holds its
+terminals. A new daemon still trying when the old one let go would win the lock about half the time, the successor would give
+up after its five seconds and the terminals would end, and the app's `reconnect` would reach the new daemon and report success
+(S9, S13). The version does not count because a hand-over begins only when the daemon's version is not the app's
+(`Backend::reach`), so a predecessor's record never passes `record`. A file that cannot be read as a record is left alone too.
+The file is read with `read_at`, so the offset the daemon writes its own record from stays at the start. A successor keeps its
+five seconds and waits whatever the file says; a SIGTERM ends any wait. The second and the trust probe's three fit inside the
+five an app waits for the socket (`the_lock_wait_fits_the_start_an_app_waits_for`). With the first round's fix, none of 1,920
+starts in the same two fast-polling runs exited; each of those starts met a file with nothing in it, which the second round
+still waits for. One narrow case is left as it was before 153l: a new daemon that arrives in the moment between the old
+daemon's letting go and the successor's next try (at most 10 ms) can still take the lock, whether it finds it free or held by a
+check under a record that has just gone stale.
+
+**The startup says why it ended.** Once a daemon holds its lock it opens its log before anything else, and a step that ends
+its startup writes one event name first: `enter_failed` (it could not enter its folder), `socket_refused` (a socket it may
+not replace: one that answers, is not this user's private socket, or changed while it was looked at), `bind_fallback` (the
+bind needs the temporary folder, where it goes on), `bind_failed`, `record_failed` (its own start time could not be read or
+written into the lock). Before it holds the lock nothing can be written: a daemon that never held it touches nothing (S5;
+`s5_held_lock_without_socket_is_untouched` still finds no log), and a refused folder, lock file or log stays as it was found.
+So a daemon that ends with nothing in its log ended before it could write there, and the log does not say which step: before
+it held its lock (another process held it; its folder or lock file was refused; `flock` failed; its key never came, which
+ends it before it opens the folder at all) or just after (its lock file had been replaced, or its log was refused). The
+tests' `Daemon::ready` prints the exit status, the folder's names and the log when a daemon ends early, which narrow it down.
+A daemon that takes a lock it first found busy writes nothing about it: every test that polls for readiness can meet that, and
+an event for it would come and go in the event lists S6 and 153i's tests pin.
+
+**Two more races the same loaded runs found.** Ten loaded runs of the file at the base commit (30 copies) failed twice, both
+at a test's end and neither at the startup:
+- `s2_...` lets go of its two connections and at once opens a third for its `shutdown`. The daemon accepts before it reads its
+  peers, so it took the third while the two that had gone still held both places, and closed it without a challenge ("read:
+  peer closed the connection" after 18 ms). A peer whose other end has closed now holds no place (`door::room`, with
+  `os::closed`: `poll`'s hang-up, which reads nothing), whatever it sent last that the daemon has yet to read, so an app that
+  writes its last frame and quits at once frees its place too (the lead's review: a peek saw the end only once every byte
+  was read). A closed peer can send nothing more, so it can never prove itself; its last frames are still read, and each
+  that leaves unproven still counts toward the pause. Peers that are still there keep the limit as before, whatever they have
+  sent (S11). `s11_a_connection_that_has_closed_holds_no_place` stops the daemon (SIGSTOP) while it all happens, so it finds
+  it together, as a loaded Mac makes it.
+- `s9_failed_auth_...` asked for `shutdown` 150 ms after its terminal's `closed`. A closed terminal runs until its program has
+  ended and the daemon has read the end of its output, so the daemon answered `busy` and kept running, as S9 asks. That was the
+  test's setup, not the product: five tests now wait on the daemon's own list (`until_none_runs`) instead of a fixed pause.
+
+**Closes that land late (the second round's loaded runs).** On this Mac a close does not always reach the other side at once,
+and tests that counted on it at once failed under load; none of these failures was the daemon's doing. In the library's tests a
+sibling test starts terminals through portable-pty, which forks, and a fork copies every descriptor of the process until the
+child runs its own program, so an `flock` lasts, and a socket's end stays open, a moment after the test lets go: the first
+round's `os::closed` test failed 6 of 10 runs beside those tests and passed 20 of 20 alone. In `tests/terminal_daemon.rs`,
+where nothing forks, a daemon instrumented on 2 Dec found two connections the test had closed before its SIGCONT still open at
+its first look, and closed within the same pass; and a lock the test had let go of was still held at once 4 times in 48 loaded
+runs while `lsof` showed no process with the file open. So those tests now wait for a drop to land, with a bound, as the
+product does (a successor tries every 10 ms for five seconds), and `s11_a_connection_that_has_closed_holds_no_place` starts
+each case from a daemon that holds no peer and tries a refused case again, three times in all: a daemon that keeps a closed
+peer's place is refused every time. The daemon cannot free a place for a close the Mac has not yet delivered; an app refused
+for one goes on trying the daemon every 20 ms for five seconds (`Backend::reach`).
+
+**Loaded runs of the whole file** (ten rounds of three copies side by side, with 18 busy loops on the Mac's 18 cores): at the
+base commit 28 of 30 passed (the two races above); with this item's changes 30 of 30 passed. Decisions, receipts and
+mutation checks are in `decisions/153l-daemon-startup.md`.
 
 ## Safety rules
 
