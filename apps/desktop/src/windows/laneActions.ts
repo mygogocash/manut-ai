@@ -1,6 +1,9 @@
 import type { WindowBridge } from "./bridge";
-import { decodeReceipt, type Action, type Intent, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
+import { createIntentRunner, type IntentRunner, type Outcome } from "./intentRunner";
+import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
 import type { ViewState } from "./viewClient";
+
+export { DEADLINE_MS, SETTLE_MS, type Outcome } from "./intentRunner";
 
 // What a person does in a lane's window, as checked intents for main to carry out (item 163g, docs/second-window.md "A small shell
 // bridge, not arbitrary remote method calls"). Nothing here sends a message, stops an agent or answers an ask: it asks main to, through
@@ -17,27 +20,13 @@ import type { ViewState } from "./viewClient";
 export const DRAFT_MS = 300;
 /** And at least this often while the person keeps typing, so a window that goes loses at most this much of what was typed. */
 export const DRAFT_MAX_MS = 1_500;
-/** By when main must have begun an intent, or it refuses it with no effect. The shell allows 30 s at most (`startWindowMs`). */
-export const DEADLINE_MS = 15_000;
-/** How long the page waits for main to finish an intent it has begun. Past it the outcome is unknown, and nothing is sent again. */
-export const SETTLE_MS = 20_000;
-/** How often a refused-before-it-began intent is made again against a view read again. */
-const ATTEMPTS = 3;
 /** How long a return waits for the words in the box to reach main before it gives up and leaves the lane where it is. */
 export const FLUSH_MS = 3_000;
 /** The most the box holds, which is what main's own draft keeps (app/drafts.ts, held equal by laneActions.test.ts). */
 export const MAX_DRAFT_CHARS = 20_000;
 
-/** What became of one action. `done` is main's word that it carried it out; `refused` that it did nothing; `unknown` that it may or may not
- *  have; and `unavailable` that the view could not carry it at all, so nothing was asked. */
-export type Outcome =
-  | { readonly kind: "done" }
-  | { readonly kind: "refused"; readonly reason: Refusal }
-  | { readonly kind: "unknown" }
-  | { readonly kind: "unavailable" };
-
 /** What a person is told beside the box, by the key `second.note*` of its words. */
-export type BoxNote = "not_sent" | "unconfirmed" | "not_saved" | "nothing_to_stop" | "return_failed";
+export type BoxNote = "not_sent" | "unconfirmed" | "not_saved" | "not_kept" | "nothing_to_stop" | "return_failed";
 /** What a person is told beside an ask's buttons. */
 export type AskNote = "not_taken" | "unconfirmed";
 
@@ -60,6 +49,9 @@ export interface LaneActions {
   subscribe(listener: () => void): () => void;
   /** The box's text changed. Held here at once, and passed on to main as the draft shortly. */
   type(text: string): void;
+  /** Adds words after what is in the box, as a paragraph of their own, and says whether the box had room for them. Nothing is sent: they are
+   *  the box's words like any other, which the person reads, changes and sends when they choose (a Design note from the pane, item 163h). */
+  append(words: string): boolean;
   /** Sends the box's words. One at a time: a press while a send is going does nothing. */
   send(): Promise<Outcome>;
   stop(): Promise<Outcome>;
@@ -84,13 +76,14 @@ interface LaneActionsDeps {
    *  only thing that changes it, so a later view's words (which main masks) are never taken back into the box. */
   readonly draft: string;
   readonly now?: () => number;
+  /** The one runner of the window's intents. The pane beside the lane shares it, so that the window's operation ids count up together and its
+   *  intents go in their turn; a lane that has no pane makes its own. */
+  readonly runner?: IntentRunner;
+  /** Called before the lane is asked back, after the words in the box have reached main: what else the window holds that main does not, which
+   *  is the pane's unsaved edit. False when it could not be passed on, and then the lane is not returned, since the window would take it. */
+  readonly beforeReturn?: () => Promise<boolean>;
 }
 
-// Refusals that mean the intent was not carried out and the view was simply older than main's: read it again and make the intent against
-// what it holds. Every other refusal is passed on as it is.
-const AGAIN: ReadonlySet<Refusal> = new Set<Refusal>(["stale_sequence", "sequence_gap", "snapshot_required", "expired"]);
-
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const none: readonly string[] = Object.freeze([]);
 const noNotes: Readonly<Record<string, AskNote>> = Object.freeze({});
 
@@ -104,11 +97,8 @@ function askOf(snapshot: Snapshot, itemId: string): Extract<ViewItem, { kind: "a
 export function createLaneActions(deps: LaneActionsDeps): LaneActions {
   const { client, bridge } = deps;
   const now = deps.now ?? Date.now;
-  // Operation ids only grow within a window's registration, and the shell refuses one it has already passed as unknown, never running it. A
-  // page that is loaded again starts counting again, so the count starts from the clock (in microseconds, which stays under the safe
-  // integers until the year 2255) and never from one: whatever the last page used is behind it.
-  let operation = Math.floor(now() * 1000);
-  const next = () => ++operation;
+  const runner = deps.runner ?? createIntentRunner({ client, bridge, now });
+  const run = runner.run;
 
   let state: LaneState = Object.freeze({ text: deps.draft, sending: false, stopping: false, returning: false, note: null, answering: none, askNotes: noNotes });
   const listeners = new Set<() => void>();
@@ -127,60 +117,6 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
   let pumping: Promise<boolean> | null = null;
   let failures = 0;
   let disposed = false;
-
-  // Intents go one at a time from this page, each made against what the view holds when its turn comes: the shell hands main one at a
-  // time anyway, and one made earlier would be refused for an older sequence as soon as the one before it changed the lane.
-  let tail: Promise<unknown> = Promise.resolve();
-  const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
-    const run = tail.then(task, task);
-    tail = run.catch(() => {});
-    return run;
-  };
-
-  /** Reads a queued intent's receipt until it is final, or until the wait is over, when it is unknown to this page. */
-  async function finish(intent: Intent, first: Receipt): Promise<Receipt> {
-    let receipt = first;
-    const until = now() + SETTLE_MS;
-    for (let wait = 40; receipt.state === "pending" && now() < until; wait = Math.min(wait * 2, 400)) {
-      await pause(wait);
-      const read = await bridge.receipt(intent.seen, intent.operationId);
-      if (!read.ok) continue;
-      const decoded = decodeReceipt(read.value);
-      if (decoded.ok && decoded.value.operationId === intent.operationId) receipt = decoded.value;
-    }
-    return receipt;
-  }
-
-  /** One action as one operation. `make` builds it from the view held at the moment it is made, and says nothing when what it was about is
-   *  gone, so every attempt carries what the person can see now and never what they saw first. */
-  function run(make: (view: Snapshot) => Action | null): Promise<Outcome> {
-    return inTurn(async () => {
-      for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-        const view = client.getSnapshot();
-        if (!view.ready || !view.snapshot) return { kind: "unavailable" };
-        const action = make(view.snapshot);
-        if (!action) return { kind: "refused", reason: "not_available" };
-        const intent = { kind: "intent", operationId: next(), startDeadline: now() + DEADLINE_MS, seen: view.snapshot.identity, action } as Intent;
-        const queued = await client.send(intent);
-        let receipt: Receipt;
-        if (queued.ok) receipt = queued.value.state === "pending" ? await finish(intent, queued.value) : queued.value;
-        else receipt = { kind: "receipt", operationId: intent.operationId, identity: intent.seen as SnapshotIdentity, state: "refused", reason: queued.reason };
-        if (receipt.state === "accepted") return { kind: "done" };
-        if (receipt.state === "refused") {
-          // nothing was carried out, so making the intent again against a view read again is safe, and a refusal that is not about an older
-          // view ends the action
-          if (AGAIN.has(receipt.reason) && attempt + 1 < ATTEMPTS) {
-            await client.resync();
-            continue;
-          }
-          return { kind: "refused", reason: receipt.reason };
-        }
-        // pending past the wait, or unknown: it may have been carried out, and it is not made again
-        return { kind: "unknown" };
-      }
-      return { kind: "refused", reason: "stale_sequence" };
-    });
-  }
 
   // ---- the box --------------------------------------------------------------------------------------------------------
 
@@ -261,6 +197,13 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       set({ text: words, ...(state.note === "not_sent" || state.note === "unconfirmed" ? { note: null } : {}) });
       typed();
     },
+    append(words) {
+      if (disposed || !words) return false;
+      const next = state.text.trim() ? `${state.text.replace(/\s+$/, "")}\n\n${words}` : words;
+      if (next.length > MAX_DRAFT_CHARS) return false;
+      actions.type(next);
+      return true;
+    },
     async send() {
       const words = state.text;
       if (state.sending || !words.trim()) return { kind: "unavailable" };
@@ -314,6 +257,11 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
         // the words in the box reach main first: the window takes whatever is not there with it
         if (!(await flush())) {
           set({ note: "not_saved" });
+          return { kind: "unavailable" };
+        }
+        // and so does an edit of a file, which main holds in its buffer and must hold whole before the lane goes
+        if (deps.beforeReturn && !(await deps.beforeReturn())) {
+          set({ note: "not_kept" });
           return { kind: "unavailable" };
         }
         const outcome = await run(() => ({ kind: "return" }));

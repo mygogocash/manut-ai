@@ -88,6 +88,7 @@ const noActions: LaneActions = {
   getState: () => idle,
   subscribe: () => () => {},
   type() {},
+  append: () => false,
   send: async () => ({ kind: "unavailable" }),
   stop: async () => ({ kind: "unavailable" }),
   answer: async () => ({ kind: "unavailable" }),

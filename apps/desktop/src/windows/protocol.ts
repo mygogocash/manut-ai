@@ -146,27 +146,50 @@ function chunk(o: ObjectValue, field: "text" | "data", max: number): void {
 function dimensions(o: ObjectValue): void {
   integer(o.columns, 1, LIMITS.dimension); integer(o.rows, 1, LIMITS.dimension);
 }
+const fileStates = ["clean", "dirty", "busy", "saved"];
+const fileErrors = ["too_large", "path_refused", "not_a_lane", "already_exists", "untracked", "not_editable", "write_unsupported", "unwritten"];
+function pane(value: unknown): void {
+  const o = object(value, ["kind", "pane", "resourceId", "offset", "hasMore", "text", "frame", "entries"]);
+  choice(o.pane, panes); id(o.resourceId); integer(o.offset, 0, LIMITS.viewBytes);
+  choice(o.hasMore, [true, false]); text(o.text, LIMITS.textBytes);
+  if (o.frame !== null) text(o.frame, LIMITS.labelBytes, true);
+  array(o.entries, LIMITS.items);
+  const ids = new Set<unknown>();
+  for (const entry of o.entries) {
+    const p = object(entry, ["id", "label"]);
+    id(p.id); text(p.label, LIMITS.labelBytes, true);
+    if (ids.has(p.id)) refuse("malformed");
+    ids.add(p.id);
+  }
+}
+function file(value: unknown): void {
+  const o = object(value, ["kind", "bufferId", "bufferVersion", "offset", "totalBytes", "text", "path", "editable", "cut", "state", "conflict", "error"]);
+  id(o.bufferId); integer(o.bufferVersion); chunk(o, "text", LIMITS.fileChunkBytes);
+  text(o.path, LIMITS.labelBytes, true); choice(o.editable, [true, false]); choice(o.cut, [true, false]); choice(o.state, fileStates);
+  if (o.conflict !== null) id(o.conflict);
+  if (o.error !== null) choice(o.error, fileErrors);
+}
 function view(value: unknown, assigned: Target): void {
   const kind = (value as ObjectValue | null)?.kind;
   if ((kind === "terminal") !== (assigned.kind !== "lane")) refuse("wrong_target");
   switch (kind) {
     case "lane": {
-      const o = object(value, ["kind", "title", "draft", "offset", "hasMore", "items"]);
+      // `side` is the pane beside the lane (item 163h): absent when main publishes none, and when there it is a pane page or a file, never
+      // another lane view and never null, so a view has one way to say it has no pane
+      const base = ["kind", "title", "draft", "offset", "hasMore", "items"];
+      const o = object(value, (value as ObjectValue | null) && Object.hasOwn(value as object, "side") ? [...base, "side"] : base);
       text(o.title, LIMITS.labelBytes); text(o.draft, LIMITS.draftBytes); integer(o.offset, 0, LIMITS.viewBytes);
       choice(o.hasMore, [true, false]); array(o.items, LIMITS.items); o.items.forEach(item);
       const ids = o.items.map((i) => (i as ObjectValue).itemId);
       if (new Set(ids).size !== ids.length) refuse("malformed");
+      if (Object.hasOwn(o, "side")) {
+        const side = (o.side as ObjectValue | null)?.kind;
+        if (side === "pane") pane(o.side); else if (side === "file") file(o.side); else refuse("malformed");
+      }
       break;
     }
-    case "pane": {
-      const o = object(value, ["kind", "pane", "resourceId", "offset", "hasMore", "text"]);
-      choice(o.pane, panes); id(o.resourceId); integer(o.offset, 0, LIMITS.viewBytes);
-      choice(o.hasMore, [true, false]); text(o.text, LIMITS.textBytes); break;
-    }
-    case "file": {
-      const o = object(value, ["kind", "bufferId", "bufferVersion", "offset", "totalBytes", "text"]);
-      id(o.bufferId); integer(o.bufferVersion); chunk(o, "text", LIMITS.fileChunkBytes); break;
-    }
+    case "pane": pane(value); break;
+    case "file": file(value); break;
     case "terminal": {
       const o = object(value, ["kind", "offset", "totalBytes", "data", "columns", "rows"]);
       chunk(o, "data", LIMITS.terminalBatchBytes); dimensions(o); break;

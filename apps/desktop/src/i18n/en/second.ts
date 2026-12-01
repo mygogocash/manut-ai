@@ -38,4 +38,16 @@ export const second = {
   "second.noteClosed": "The window was closed. The lane is back here, with what you typed.",
   "second.noteScope": "The shop or the connection changed, so the lane is back here.",
   "second.dismiss": "Dismiss",
+
+  // The pane beside a lane in its own window (item 163h, src/windows/PaneView.tsx).
+  "second.panePreviewStart": "Start and stop the preview from the main window.",
+  "second.paneMore": "Show more",
+  "second.paneWaiting": "Asking the main window…",
+  "second.filesBack": "Back to the files",
+  "second.fileReading": "Reading this file…",
+  "second.fileNotKept": "Your edit could not reach the main window yet. It is kept in this editor.",
+  "second.designUnsent": "Added to the box below. Edit it or send it when you are ready.",
+  "second.paneNotRead": "That could not be read just now. Try again.",
+  "second.designHint": "Add the note to the box below, then send it when you are ready.",
+  "second.designAdd": "Add to the box",
 };

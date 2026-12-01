@@ -7,7 +7,7 @@ import { answerSoFar } from "../state/activity";
 import { askOpen } from "../state/selectors";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import type { Stamp } from "./askReceipts";
-import { byteLength, decodeSnapshot, LIMITS, type Result, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
+import { byteLength, decodeSnapshot, LIMITS, type Result, type Side, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
 
 /** What main reads of one lane to publish it: words and nothing that does anything. */
 export interface LanePresentation {
@@ -189,11 +189,21 @@ const shownKinds = new Set<ChatItem["kind"]>(["user", "assistant", "system", "ac
 /** The newest rows of a lane that fit one snapshot, as read-only text. Explicit fields, built one at a time, so a closure, a tool's
  *  payload, a credential or another chat's row cannot ride along by being on the object. An ask over the cap refuses the whole view,
  *  and nothing is cut to fit but a row that is not an ask. */
-export function projectLane(identity: SnapshotIdentity, lane: LanePresentation, asks?: AskStamper): Result<Snapshot> {
+export function projectLane(identity: SnapshotIdentity, lane: LanePresentation, asks?: AskStamper, side?: Side): Result<Snapshot> {
+  // The pane beside the lane (item 163h) takes its room out of the snapshot before the rows do, and is the first to go: a page the wire
+  // cannot take is left out, and the conversation and its asks are published without it, since an ask must never wait on a pane.
+  if (side) {
+    const withSide = projectWith(identity, lane, asks, side);
+    if (withSide.ok) return withSide;
+  }
+  return projectWith(identity, lane, asks, undefined);
+}
+
+function projectWith(identity: SnapshotIdentity, lane: LanePresentation, asks: AskStamper | undefined, side: Side | undefined): Result<Snapshot> {
   if (identity.target.kind !== "lane") return { ok: false, reason: "wrong_target" };
   const title = clip(maskSecrets(wellFormed(lane.title)), LIMITS.labelBytes);
   const draft = clip(maskSecrets(wellFormed(lane.draft)), LIMITS.draftBytes);
-  let room = LIMITS.snapshotBytes - FRAMING - byteLength(JSON.stringify([identity, title, draft]));
+  let room = LIMITS.snapshotBytes - FRAMING - byteLength(JSON.stringify([identity, title, draft])) - (side ? byteLength(JSON.stringify(side)) + 16 : 0);
   const page: ViewItem[] = [];
   const ids = new Set<string>();
   const ctx: Ctx = { items: lane.items, ...(asks ? { asks } : {}) };
@@ -215,5 +225,5 @@ export function projectLane(identity: SnapshotIdentity, lane: LanePresentation, 
   // the rows older than the page that the view could have shown: Show older is a later item's, but the page says they exist
   let omitted = 0;
   for (let j = 0; j <= i; j++) if (shownKinds.has(lane.items[j].kind) && !ids.has(lane.items[j].id)) omitted++;
-  return decodeSnapshot({ kind: "snapshot", identity, view: { kind: "lane", title, draft, offset: omitted, hasMore: omitted > 0, items: page } });
+  return decodeSnapshot({ kind: "snapshot", identity, view: { kind: "lane", title, draft, offset: omitted, hasMore: omitted > 0, items: page, ...(side ? { side } : {}) } });
 }

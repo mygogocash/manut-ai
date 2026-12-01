@@ -38,4 +38,16 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteClosed": "창이 닫혔어요. 입력한 내용과 함께 레인이 여기로 돌아왔어요.",
   "second.noteScope": "숍이나 연결이 바뀌어서 레인이 여기로 돌아왔어요.",
   "second.dismiss": "닫기",
+
+  // The pane beside a lane in its own window (item 163h, src/windows/PaneView.tsx).
+  "second.panePreviewStart": "미리보기 시작과 중지는 메인 창에서 해요.",
+  "second.paneMore": "더 보기",
+  "second.paneWaiting": "메인 창에 물어보는 중…",
+  "second.filesBack": "파일 목록으로 돌아가기",
+  "second.fileReading": "이 파일을 읽는 중…",
+  "second.fileNotKept": "편집한 내용을 아직 메인 창에 전달하지 못했어요. 이 편집기에는 그대로 남아 있어요.",
+  "second.designUnsent": "아래 입력란에 추가했어요. 내용을 고치거나 준비되면 보내세요.",
+  "second.paneNotRead": "지금은 읽을 수 없었어요. 다시 시도해 주세요.",
+  "second.designHint": "메모를 아래 입력란에 추가해요. 준비되면 보내세요.",
+  "second.designAdd": "입력란에 추가",
 };

@@ -157,3 +157,208 @@
 .lane-act:disabled {
   opacity: 0.5;
 }
+
+/* The lane beside its pane (item 163h): the conversation and its box in one column, the pane in the other, side by side while the window is
+   wide and one above the other when it is not. The pane's own classes are the window's tokens; the preview's frame and the Design panel are
+   the main window's component (code/designFrame.tsx), drawn here with the classes it carries. */
+.lane-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.lane-body.with-pane {
+  grid-template-columns: minmax(300px, 1fr) minmax(300px, 44%);
+}
+.lane-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.second-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+}
+.second-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.second-chip[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--hover);
+  border-color: var(--ink);
+}
+.second-pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+.second-pane-note {
+  color: var(--muted);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.second-pane-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--aui-font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--body);
+}
+.second-pane .mono {
+  font-family: var(--aui-font-mono);
+}
+.pd-add {
+  color: var(--ok);
+}
+.pd-del {
+  color: var(--danger);
+}
+.pd-hunk {
+  color: var(--muted);
+}
+.second-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.second-file {
+  width: 100%;
+  padding: 3px 6px;
+  text-align: start;
+  font-size: 12px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  border-radius: var(--rad-sm);
+}
+.second-file:hover {
+  background: var(--hover);
+}
+.second-file:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.second-file-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.second-file-path {
+  align-self: center;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.second-editor {
+  width: 100%;
+  min-height: 260px;
+  resize: vertical;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+  tab-size: 2;
+  color: var(--ink);
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+}
+.second-editor:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.second-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--raise);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--rad);
+}
+.second-pane .lp-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* the main window's Design buttons, in the window's own button look */
+.second-pane .btn {
+  padding: 5px 12px;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--rad-sm);
+}
+.second-pane .btn.dark {
+  color: var(--aui-on-primary);
+  background: var(--aui-primary);
+  border-color: var(--aui-primary);
+}
+.second-pane .btn:disabled {
+  opacity: 0.5;
+}
+.second-pane .lp-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+}
+.second-pane .lp-box p,
+.second-pane .lp-box pre {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.second-pane .lp-design-note textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--rad-sm);
+}
+.second-pane .lp-page {
+  display: flex;
+  min-height: 320px;
+  overflow: hidden;
+}
+.second-pane .lp-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #fff;
+}
+.second-pane .lp-frame-note {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .lane-body.with-pane {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(260px, 1fr) minmax(260px, 1fr);
+    overflow-y: auto;
+  }
+  .second-pane {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}

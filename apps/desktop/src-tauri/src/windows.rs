@@ -398,6 +398,90 @@ fn validate_action(v: &Value, target: &Target) -> Result<()> {
         _ => Err(Refusal::Malformed),
     }
 }
+/// One page of a pane (item 163h): text for the Diff, Tests and Preview, entries for the file list, and for the Preview the address its
+/// page may be drawn at. The shapes are `types.ts`'s `PaneView`.
+fn validate_pane(v: &Value) -> Result<()> {
+    let o = object(
+        v,
+        &[
+            "kind",
+            "pane",
+            "resourceId",
+            "offset",
+            "hasMore",
+            "text",
+            "frame",
+            "entries",
+        ],
+    )?;
+    choice(&o["pane"], &["diff", "preview", "tests", "files"])?;
+    text(&o["resourceId"], "idBytes", true)?;
+    integer(&o["offset"], 0, limit("viewBytes") as u64)?;
+    if !o["hasMore"].is_boolean() {
+        return Err(Refusal::Malformed);
+    }
+    text(&o["text"], "textBytes", false)?;
+    if !o["frame"].is_null() {
+        text(&o["frame"], "labelBytes", true)?;
+    }
+    let mut ids = std::collections::HashSet::new();
+    for entry in array(&o["entries"], "items")? {
+        let p = object(entry, &["id", "label"])?;
+        text(&p["id"], "idBytes", true)?;
+        text(&p["label"], "labelBytes", true)?;
+        if !ids.insert(p["id"].as_str().unwrap()) {
+            return Err(Refusal::Malformed);
+        }
+    }
+    Ok(())
+}
+/// A text file of the lane and the edit buffer main holds for it (item 163h): `types.ts`'s `FileView`.
+fn validate_file(v: &Value) -> Result<()> {
+    let o = object(
+        v,
+        &[
+            "kind",
+            "bufferId",
+            "bufferVersion",
+            "offset",
+            "totalBytes",
+            "text",
+            "path",
+            "editable",
+            "cut",
+            "state",
+            "conflict",
+            "error",
+        ],
+    )?;
+    text(&o["bufferId"], "idBytes", true)?;
+    integer(&o["bufferVersion"], 1, SAFE_INTEGER)?;
+    chunk(o, "text", "fileChunkBytes")?;
+    text(&o["path"], "labelBytes", true)?;
+    if !o["editable"].is_boolean() || !o["cut"].is_boolean() {
+        return Err(Refusal::Malformed);
+    }
+    choice(&o["state"], &["clean", "dirty", "busy", "saved"])?;
+    if !o["conflict"].is_null() {
+        text(&o["conflict"], "idBytes", true)?;
+    }
+    if !o["error"].is_null() {
+        choice(
+            &o["error"],
+            &[
+                "too_large",
+                "path_refused",
+                "not_a_lane",
+                "already_exists",
+                "untracked",
+                "not_editable",
+                "write_unsupported",
+                "unwritten",
+            ],
+        )?;
+    }
+    Ok(())
+}
 fn validate_view(v: &Value, target: &Target) -> Result<()> {
     let kind = v["kind"].as_str().ok_or(Refusal::Malformed)?;
     if (kind == "terminal") == target.is_lane() {
@@ -405,7 +489,17 @@ fn validate_view(v: &Value, target: &Target) -> Result<()> {
     }
     match kind {
         "lane" => {
-            let o = object(v, &["kind", "title", "draft", "offset", "hasMore", "items"])?;
+            // `side` is the pane beside the lane (item 163h): absent when main publishes none, and when there it is a pane page or a
+            // file, never another lane view and never null, so a view has one way to say it has no pane
+            let has_side = v.as_object().is_some_and(|o| o.contains_key("side"));
+            let o = if has_side {
+                object(
+                    v,
+                    &["kind", "title", "draft", "offset", "hasMore", "items", "side"],
+                )?
+            } else {
+                object(v, &["kind", "title", "draft", "offset", "hasMore", "items"])?
+            };
             text(&o["title"], "labelBytes", false)?;
             text(&o["draft"], "draftBytes", false)?;
             integer(&o["offset"], 0, limit("viewBytes") as u64)?;
@@ -460,37 +554,17 @@ fn validate_view(v: &Value, target: &Target) -> Result<()> {
                     return Err(Refusal::Malformed);
                 }
             }
+            if has_side {
+                match o["side"]["kind"].as_str() {
+                    Some("pane") => validate_pane(&o["side"])?,
+                    Some("file") => validate_file(&o["side"])?,
+                    _ => return Err(Refusal::Malformed),
+                }
+            }
             Ok(())
         }
-        "pane" => {
-            let o = object(
-                v,
-                &["kind", "pane", "resourceId", "offset", "hasMore", "text"],
-            )?;
-            choice(&o["pane"], &["diff", "preview", "tests", "files"])?;
-            text(&o["resourceId"], "idBytes", true)?;
-            integer(&o["offset"], 0, limit("viewBytes") as u64)?;
-            if !o["hasMore"].is_boolean() {
-                return Err(Refusal::Malformed);
-            }
-            text(&o["text"], "textBytes", false)
-        }
-        "file" => {
-            let o = object(
-                v,
-                &[
-                    "kind",
-                    "bufferId",
-                    "bufferVersion",
-                    "offset",
-                    "totalBytes",
-                    "text",
-                ],
-            )?;
-            text(&o["bufferId"], "idBytes", true)?;
-            integer(&o["bufferVersion"], 1, SAFE_INTEGER)?;
-            chunk(o, "text", "fileChunkBytes")
-        }
+        "pane" => validate_pane(v),
+        "file" => validate_file(v),
         "terminal" => {
             let o = object(
                 v,
@@ -1587,16 +1661,158 @@ mod tests {
             p["view"]["rows"] = json!(1001);
             assert_eq!(decode_snapshot(p), Err(Refusal::Malformed));
         }
-        for view in [
-            json!({"kind":"pane","pane":"tests","resourceId":"r","offset":0,"hasMore":true,"text":"hi"}),
-            json!({"kind":"file","bufferId":"b","bufferVersion":1,"offset":0,"totalBytes":3,"text":"猫"}),
-        ] {
+        for view in [pane_view(), file_view()] {
             let mut p = snapshot(&i);
             p["view"] = view;
             assert!(decode_snapshot(p.clone()).is_ok());
             p["view"]["privateState"] = json!(true);
             assert_eq!(decode_snapshot(p), Err(Refusal::Malformed));
         }
+    }
+
+    fn pane_view() -> Value {
+        json!({"kind":"pane","pane":"tests","resourceId":"r","offset":0,"hasMore":true,"text":"hi","frame":null,"entries":[]})
+    }
+    fn file_view() -> Value {
+        json!({"kind":"file","bufferId":"b","bufferVersion":1,"offset":0,"totalBytes":3,"text":"猫","path":"src/a.ts",
+            "editable":true,"cut":false,"state":"clean","conflict":null,"error":null})
+    }
+    fn with_side(i: &Identity, side: Value) -> Value {
+        let mut p = snapshot(i);
+        p["view"]["side"] = side;
+        p
+    }
+
+    // `types.ts`'s decoders say the same of each case, in `protocol.test.ts` ("the pane beside a lane (item 163h)").
+    #[test]
+    fn the_pane_beside_a_lane_is_optional_and_when_there_is_a_pane_page_or_a_file_and_nothing_else() {
+        let (_, i) = registry();
+        assert!(decode_snapshot(snapshot(&i)).is_ok());
+        for side in [pane_view(), file_view()] {
+            assert!(decode_snapshot(with_side(&i, side)).is_ok());
+        }
+        // no second way to say there is none, no lane inside a lane, no terminal beside a lane, and nothing that is not a view
+        let lane = snapshot(&i)["view"].clone();
+        let terminal = json!({"kind":"terminal","offset":0,"totalBytes":0,"data":"","columns":80,"rows":24});
+        for side in [json!(null), json!("pane"), json!(1), json!([]), json!({}), lane, terminal] {
+            assert_eq!(
+                decode_snapshot(with_side(&i, side.clone())),
+                Err(Refusal::Malformed),
+                "{side}"
+            );
+        }
+        for mut side in [pane_view(), file_view()] {
+            side["privateState"] = json!(true);
+            assert_eq!(
+                decode_snapshot(with_side(&i, side)),
+                Err(Refusal::Malformed)
+            );
+        }
+    }
+
+    #[test]
+    fn a_pane_page_carries_bounded_text_an_address_or_nothing_and_entries_with_their_own_ids() {
+        let (_, i) = registry();
+        let page = |change: &dyn Fn(&mut Value)| {
+            let mut side = pane_view();
+            change(&mut side);
+            decode_snapshot(with_side(&i, side))
+        };
+        assert!(page(&|s| s["frame"] = json!("http://localhost:5173/")).is_ok());
+        for frame in [json!(""), json!(1), json!(false)] {
+            assert_eq!(page(&|s| s["frame"] = frame.clone()), Err(Refusal::Malformed));
+        }
+        assert_eq!(
+            page(&|s| s["frame"] = json!("x".repeat(limit("labelBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        // a key that is missing is as refused as one that is not known
+        assert_eq!(page(&|s| { s.as_object_mut().unwrap().remove("frame"); }), Err(Refusal::Malformed));
+        assert_eq!(page(&|s| { s.as_object_mut().unwrap().remove("entries"); }), Err(Refusal::Malformed));
+        assert_eq!(
+            page(&|s| s["text"] = json!("x".repeat(limit("textBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        let entries = |n: usize| -> Vec<Value> {
+            (0..n).map(|k| json!({"id": format!("e:a1.{k}"), "label": format!("src/f{k}.ts")})).collect()
+        };
+        assert!(page(&|s| s["entries"] = json!(entries(limit("items")))).is_ok());
+        assert_eq!(
+            page(&|s| s["entries"] = json!(entries(limit("items") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        let one = entries(1);
+        assert_eq!(
+            page(&|s| s["entries"] = json!([one[0].clone(), one[0].clone()])),
+            Err(Refusal::Malformed)
+        );
+        for bad in [
+            json!({"id":"","label":"x"}),
+            json!({"id":"a","label":""}),
+            json!({"id":"a"}),
+            json!({"id":"a","label":"x","path":"/etc/passwd"}),
+            json!({"id":1,"label":"x"}),
+            json!(null),
+        ] {
+            assert_eq!(page(&|s| s["entries"] = json!([bad.clone()])), Err(Refusal::Malformed), "{bad}");
+        }
+        for pane in ["diff", "preview", "tests", "files"] {
+            assert!(page(&|s| s["pane"] = json!(pane)).is_ok());
+        }
+        for pane in [json!(""), json!("Diff"), json!(1), json!(null)] {
+            assert_eq!(page(&|s| s["pane"] = pane.clone()), Err(Refusal::Malformed));
+        }
+    }
+
+    #[test]
+    fn a_file_carries_a_closed_state_a_conflict_token_and_an_error_from_the_editors_own_list() {
+        let (_, i) = registry();
+        let file = |change: &dyn Fn(&mut Value)| {
+            let mut side = file_view();
+            change(&mut side);
+            decode_snapshot(with_side(&i, side))
+        };
+        for state in ["clean", "dirty", "busy", "saved"] {
+            assert!(file(&|s| s["state"] = json!(state)).is_ok());
+        }
+        for state in [json!(""), json!("conflict"), json!("Saved"), json!(null), json!(1)] {
+            assert_eq!(file(&|s| s["state"] = state.clone()), Err(Refusal::Malformed));
+        }
+        for error in [
+            "too_large",
+            "path_refused",
+            "not_a_lane",
+            "already_exists",
+            "untracked",
+            "not_editable",
+            "write_unsupported",
+            "unwritten",
+        ] {
+            assert!(file(&|s| s["error"] = json!(error)).is_ok());
+        }
+        for error in [json!("EACCES: /Users/x/.ssh"), json!(""), json!(1)] {
+            assert_eq!(file(&|s| s["error"] = error.clone()), Err(Refusal::Malformed));
+        }
+        assert!(file(&|s| s["conflict"] = json!("a".repeat(64))).is_ok());
+        assert_eq!(file(&|s| s["conflict"] = json!("")), Err(Refusal::Malformed));
+        assert_eq!(
+            file(&|s| s["conflict"] = json!("a".repeat(limit("idBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        for field in ["editable", "cut"] {
+            for bad in [json!("yes"), json!(1), json!(null)] {
+                assert_eq!(file(&|s| s[field] = bad.clone()), Err(Refusal::Malformed));
+            }
+        }
+        assert_eq!(file(&|s| s["path"] = json!("")), Err(Refusal::Malformed));
+        assert_eq!(
+            file(&|s| s["path"] = json!("x".repeat(limit("labelBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        assert_eq!(file(&|s| s["bufferVersion"] = json!(0)), Err(Refusal::Malformed));
+        // a chunk stays inside its total
+        assert!(file(&|s| { s["offset"] = json!(3); s["totalBytes"] = json!(6); }).is_ok());
+        assert_eq!(file(&|s| { s["offset"] = json!(4); s["totalBytes"] = json!(6); }), Err(Refusal::Malformed));
     }
 
     #[test]

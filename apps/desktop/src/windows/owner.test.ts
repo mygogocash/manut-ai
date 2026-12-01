@@ -2,13 +2,16 @@
 // always the one named, never the chat in view, and every action goes through the path the main window's own composer uses.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts, getDraft, MAX_DRAFT, setDraft } from "../app/drafts";
+import { forgetBuffers, heldBuffer } from "../code/editBuffers";
+import { filesState } from "../code/fileStore";
 import { resetLanes } from "../code/laneStore";
+import { forgetPane, setPaneView } from "../code/paneState";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
-import { createSessions } from "../sessions/sessions";
+import { createSessions, type SessionsStore } from "../sessions/sessions";
 import { settleApproval } from "../chat/cards/respond";
-import { createStore, type ApprovalItem, type BridgeLike } from "../state/store";
+import { createStore, type ApprovalItem, type BridgeLike, type Store } from "../state/store";
 import { askDisplay, resetAskDisplay } from "./askDisplay";
-import { ownerLaneAccess } from "./owner";
+import { ownerLaneAccess, ownerPanePort } from "./owner";
 import { bindLaneOwner } from "./laneOwner";
 import { assignedTo, FakeShell, lane } from "./testkit";
 import { createViewClient } from "./viewClient";
@@ -339,5 +342,88 @@ describe("the window's send uses the draft up, and the display's Return is lent 
     lent.requestReturn!({ kind: "lane", laneId: "any" });
     expect(asked).toEqual(["return"]);
     expect(t.inputs).toEqual([]);
+  });
+});
+
+describe("the pane beside a lane, by the lane's id (item 163h)", () => {
+  // Two lanes with folders of their own and a chat each. The chat in view is B's, which is what the main window's pane would read; the port is
+  // made for A, and every read and write it makes must be of A.
+  function twoLanes() {
+    const chats: Record<string, unknown> = { "agent:A": { items: [], turn: null }, "agent:B": { items: [], turn: { id: "t" } } };
+    const sessions = {
+      chatKey: (id: string | null) => ({ A: "agent:A", B: "agent:B", T: "term:T", D: "agent:D" })[id ?? ""] ?? null,
+      getState: () => ({ list: [{ id: "A", lane: { dir: "/w/lane-a" } }, { id: "B", lane: { dir: "/w/lane-b" } }, { id: "T" }, { id: "D", lane: undefined }] }),
+      subscribe: () => () => {},
+    } as unknown as SessionsStore;
+    const store = { getState: () => ({ chats, ui: { session: "B" } }), subscribe: () => () => {} } as unknown as Store;
+    const calls = { diff: [] as string[], list: [] as string[], read: [] as string[][] };
+    const host = {
+      laneDiff: async (dir: string) => (calls.diff.push(dir), { files: [], moreFiles: 0 }),
+      laneFiles: async (dir: string) => (calls.list.push(dir), { paths: ["a.ts"], cut: false }),
+      laneFile: async (dir: string, path: string) => (calls.read.push([dir, path]), { path, kind: "text", content: "x", cut: false, hash: "a".repeat(64) }),
+      laneFileSave: async () => ({ status: "saved", hash: "b".repeat(64) }),
+    } as unknown as SessionHost;
+    return { sessions, store, calls, host, port: (id: string) => ownerPanePort(store, sessions, id, () => host) };
+  }
+  beforeEach(() => forgetBuffers());
+  afterEach(() => forgetPane());
+
+  it("is the named lane's folder, chip and chat events, whichever chat is in view", () => {
+    const t = twoLanes();
+    setPaneView("agent:A", "files");
+    setPaneView("agent:B", "tests");
+    expect(t.port("A").folder()).toBe("/w/lane-a");
+    expect(t.port("B").folder()).toBe("/w/lane-b");
+    expect(t.port("A").chip()).toBe("files");
+    expect(t.port("B").chip()).toBe("tests");
+    // A's chat is idle and B's has a turn running, and each says so for itself
+    expect(t.port("A").events().mark).toBe("idle");
+    expect(t.port("B").events().mark).toBe("run");
+  });
+
+  it("reads the named lane's folder, its list and its files, and no other lane's", async () => {
+    const t = twoLanes();
+    const a = t.port("A");
+    await a.readFolder();
+    await a.loadFiles();
+    await a.showFile("a.ts");
+    expect(t.calls.diff).toEqual(["/w/lane-a"]);
+    expect(t.calls.list).toEqual(["/w/lane-a"]);
+    expect(t.calls.read).toEqual([["/w/lane-a", "a.ts"]]);
+    expect(filesState("/w/lane-a").files?.paths).toEqual(["a.ts"]);
+    expect(filesState("/w/lane-a").file?.path).toBe("a.ts");
+    expect(filesState("/w/lane-b").files).toBeNull();
+    expect(filesState("/w/lane-b").file).toBeNull();
+  });
+
+  it("keeps an edit buffer under the lane's own folder, so the same path in another lane is another buffer", async () => {
+    const t = twoLanes();
+    await t.port("A").loadFiles();
+    await t.port("A").showFile("a.ts");
+    const buffer = t.port("A").buffer(filesState("/w/lane-a").file!);
+    expect(heldBuffer("/w/lane-a", "a.ts")).toBe(buffer);
+    expect(heldBuffer("/w/lane-b", "a.ts")).toBeUndefined();
+    expect(t.port("A").canSave()).toBe(true);
+  });
+
+  it("is nothing for a session that is not a lane that runs as a chat, or one that is gone, and a lane with no folder of its own has none", () => {
+    const t = twoLanes();
+    expect(t.port("T").folder()).toBeUndefined();
+    expect(t.port("nope").folder()).toBeUndefined();
+    expect(t.port("").folder()).toBeUndefined();
+    // a lane in the developer's own folder: a chat, and no folder to read, edit or preview
+    expect(t.port("D").folder()).toBeNull();
+    expect(() => t.port("D").buffer({ path: "a.ts", kind: "text", content: "x", cut: false, hash: "a".repeat(64) })).toThrow("lane_unavailable");
+  });
+
+  it("makes a pane for a lane and for nothing else, and the pane ends cleanly", async () => {
+    const t = twoLanes();
+    const access = ownerLaneAccess(t.store, t.sessions);
+    for (const id of ["T", "nope", ""]) expect(access.pane!({ kind: "lane", laneId: id }), id).toBeNull();
+    const pane = access.pane!({ kind: "lane", laneId: "A" });
+    expect(pane).not.toBeNull();
+    expect(pane!.side()).toBeDefined();
+    pane!.stop();
+    expect(pane!.side()).toBeUndefined();
   });
 });

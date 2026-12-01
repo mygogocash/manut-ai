@@ -2,7 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
 import type { WindowBridge } from "./bridge";
+import { createIntentRunner } from "./intentRunner";
 import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
+import { createPaneActions, type PaneActions } from "./paneActions";
+import { PaneView } from "./PaneView";
 import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
 import type { ViewState } from "./viewClient";
 
@@ -14,6 +17,7 @@ const BOX_NOTES: Record<BoxNote, Key> = {
   not_sent: "second.noteNotSent",
   unconfirmed: "second.noteUnconfirmed",
   not_saved: "second.noteNotSaved",
+  not_kept: "second.fileNotKept",
   nothing_to_stop: "second.noteNothingToStop",
   return_failed: "second.noteReturnFailed",
 };
@@ -155,7 +159,7 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
 /** One lane in its own window (item 163g): its title and Return, its conversation, and its message box. It draws what main published and
  *  asks main to do the rest through `actions`; it holds no lane, no ask and no draft of its own beyond the words typed in the box, which
  *  are on their way to main as the draft. `waiting` is main not answering for now: the view stays and its buttons wait. */
-export function LaneView({ view, state, waiting, actions }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions }) {
+export function LaneView({ view, state, waiting, actions, pane, scope = "lane" }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string }) {
   return (
     <main className="second lane" data-testid="second-window" data-screen="ready" aria-busy={waiting}>
       <header className="lane-head">
@@ -171,8 +175,14 @@ export function LaneView({ view, state, waiting, actions }: { view: LaneSnapshot
           {t("second.noteWaiting")}
         </p>
       )}
-      <Transcript view={view} state={state} waiting={waiting} actions={actions} />
-      <Box state={state} waiting={waiting} actions={actions} />
+      <div className={pane && view.side ? "lane-body with-pane" : "lane-body"}>
+        <div className="lane-col">
+          <Transcript view={view} state={state} waiting={waiting} actions={actions} />
+          <Box state={state} waiting={waiting} actions={actions} />
+        </div>
+        {/* the pane beside the lane (item 163h): drawn when main publishes one, from what it published */}
+        {pane && view.side && <PaneView pane={pane} scope={scope} onNote={(words) => actions.append(words)} />}
+      </div>
     </main>
   );
 }
@@ -190,16 +200,28 @@ export interface LaneClient {
  *  that replaces it; it ends, with its timers, when the window is not the lane's any more. */
 export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge: Pick<WindowBridge, "receipt">; stale: boolean }) {
   const held = useSyncExternalStore(client.subscribe, client.getSnapshot, client.getSnapshot);
-  const [actions] = useState<LaneActions | null>(() => {
+  // the box and the pane beside it share one runner, so the window's operation ids count up together and its requests go in their turn, and
+  // a return waits for an edit of a file that main does not hold yet as well as for the words in the box
+  const [kit] = useState<{ actions: LaneActions; pane: PaneActions } | null>(() => {
     const view = held.snapshot?.view;
-    return view?.kind === "lane" ? createLaneActions({ client, bridge, draft: view.draft }) : null;
+    if (view?.kind !== "lane") return null;
+    const runner = createIntentRunner({ client, bridge });
+    const pane = createPaneActions({ client, runner });
+    return { pane, actions: createLaneActions({ client, bridge, draft: view.draft, runner, beforeReturn: () => pane.flush() }) };
   });
+  const actions = kit?.actions ?? null;
   const state = useSyncExternalStore(actions?.subscribe ?? NO_SUBSCRIPTION, actions?.getState ?? NO_STATE, actions?.getState ?? NO_STATE);
-  useEffect(() => () => actions?.dispose(), [actions]);
+  useEffect(
+    () => () => {
+      kit?.actions.dispose();
+      kit?.pane.dispose();
+    },
+    [kit],
+  );
   const view = held.snapshot?.view;
   // a view that is not a lane's (a terminal's, until item 163j) is an empty landmark, as the ready screen was
-  if (!actions || view?.kind !== "lane") return <main className="second" data-testid="second-window" data-screen="ready" />;
-  return <LaneView view={view} state={state} waiting={stale} actions={actions} />;
+  if (!kit || view?.kind !== "lane") return <main className="second" data-testid="second-window" data-screen="ready" />;
+  return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} />;
 }
 
 const NO_SUBSCRIPTION = () => () => {};
