@@ -486,6 +486,36 @@ fn an_ended_lane_is_a_bounded_tombstone_that_attaches_with_its_exit_and_closes_w
 }
 
 #[test]
+fn an_agent_that_fails_at_once_still_opens_and_its_error_and_exit_reach_the_app() {
+    let mut t = Terminals::default();
+    for _ in 0..5 {
+        let id = open(&mut t, "printf 'not signed in\\n' >&2; exit 7");
+        let (mut error, mut code) = (vec![], None);
+        until(&mut t, |out| {
+            error.extend(bytes(out, Stream::Stderr));
+            for d in out {
+                if let Message::Exit { code: c, .. } = d.message {
+                    code = Some(c);
+                }
+            }
+            code.is_some()
+        });
+        assert_eq!(code, Some(Some(7)));
+        assert_eq!(error, b"not signed in\n");
+        t.command(
+            1,
+            Message::Close {
+                id,
+                signal: CloseSignal::Hangup,
+            },
+            &[],
+            Instant::now(),
+        );
+        assert!(t.list().is_empty());
+    }
+}
+
+#[test]
 fn lane_handover_preserves_three_pipes_stderr_tape_and_unknown_exit_without_signalling() {
     if super::handover::isolate(
         module_path!(),

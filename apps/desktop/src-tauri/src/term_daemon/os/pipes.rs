@@ -28,6 +28,7 @@ fn nonblocking(fd: RawFd) -> io::Result<()> {
 impl Pipes {
     pub fn spawn(request: &OpenRequest) -> io::Result<Self> {
         let (program, args) = request.launch.argv.split_first().ok_or_else(refused)?;
+        let before = spawn_clock();
         let mut child = Command::new(program)
             .args(args)
             .current_dir(&request.folder)
@@ -41,10 +42,11 @@ impl Pipes {
         let input = File::from(OwnedFd::from(child.stdin.take().ok_or_else(refused)?));
         let output = File::from(OwnedFd::from(child.stdout.take().ok_or_else(refused)?));
         let error = File::from(OwnedFd::from(child.stderr.take().ok_or_else(refused)?));
-        let identity = ProcessIdentity {
-            pid: child.id(),
-            started: crate::running::process_start(child.id()).ok_or_else(refused)?,
-        };
+        // An agent that fails at once (no sign-in, a bad flag) can end before its start time is read; its output and
+        // exit then still reach the app, as a local lane's would.
+        let pid = child.id();
+        let (started, reaped) = started_or_ended(pid, before, || matches!(child.try_wait(), Ok(Some(_))))?;
+        let identity = ProcessIdentity { pid, started };
         for fd in [input.as_raw_fd(), output.as_raw_fd(), error.as_raw_fd()] {
             nonblocking(fd)?;
         }
@@ -56,7 +58,7 @@ impl Pipes {
             identity,
             output_eof: false,
             error_eof: false,
-            reaped: false,
+            reaped,
         })
     }
     pub fn adopt(fds: [OwnedFd; 3], identity: ProcessIdentity) -> io::Result<Self> {
