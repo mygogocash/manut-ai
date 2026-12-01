@@ -144,4 +144,77 @@ the xterm, runs, and meanwhile the messages after it wait in the owner's queue i
 What this item does not do, and 163j must: move a terminal to another window; keep a terminal with a connected display from
 parking in main (parking keeps no pending wrap, which the display may still have); mark a row used from a display's input
 (the `input` hook is there for it); decide what a display does when a program enters a state the matrix refuses after it
-connected; explain a refusal in words.
+connected; explain a refusal in words. Item 163j, below, does each.
+
+## Item 163j: a session terminal in the second window
+
+A session terminal can be carried to the fixed second window and taken back, with its program untouched. It is **not enabled for a
+person**: nothing in the app calls it, and the entry that does (a row's menu, the palette) and shows the person the words below is
+163n's. `ownerTerminalMover()` (`windows/owner.ts`) is the one handle: `show(sessionId)` and `back()`.
+
+### The pieces
+
+| File | Where | What it is |
+| --- | --- | --- |
+| `windows/terminalMove.ts` | main | The display state machine `main -> opening -> secondary -> returning -> main` for one terminal. It asks the owner whether the screen can be copied at all (`capture`) before any window exists, so a terminal that cannot move makes no window and comes back with its reason in the person's words. Then it makes the window (`windows_open_secondary`) and binds. One second window shows one terminal: another is sent back first. |
+| `windows/terminalBinding.ts` | main | The carrier. It publishes the owner's screen and then each run of output, and carries out what the window asks, through the owner and nothing else. It ends the display for any reason with `finish`. |
+| `windows/terminalWire.ts` | both | A message (frames, a state, an end) as JSON, UTF-8 and base64, cut into pages of the protocol's `terminal` view, and the window's reassembly of them. It imports nothing of either end. |
+| `windows/terminalDisplay.ts` | window | The display's logic, with no DOM: takes in pages, drives the passive terminal, gates the person's keys, pastes and size, sends receipts. |
+| `windows/terminalPresentation.ts` | window | The passive xterm of 163a, now free of the owner (so the window can reach it). A snapshot is parsed into a new terminal and shown only once whole. |
+| `windows/terminalSurface.ts`, `TerminalView.tsx`, `terminalPage.tsx` | window | The page's own terminal (the main window's options, input method and multi-line paste confirm), its one button, and the words over the last screen. Loaded only for a terminal window (`secondary.ts`). |
+| `windows/terminalWords.ts`, `sessions/term/capture-reasons.ts` | both | The refusal reasons, in one list, and the person's words for each (`second.why*`, `second.termWontMove`), in four languages. |
+
+The owner (`sessions/termOwner.ts`) gains `subscribe` (a wake-up when a frame waits, the screen ended, or the display was taken back),
+`peek` (a run of frames without removing them), `size`, `gone`, and a hold on parking while a display is connected. Nothing else of it
+changed, and the owner still has no way to start a program.
+
+### How a screen and its output travel
+
+The shell holds one snapshot at a time and limits each (`types.ts` `LIMITS`: 256 KiB a snapshot, 32 KiB a terminal page, 16 MiB a
+view), while a screen can be several MiB. So a message is paged and each page is published as its own snapshot, **stop and wait**:
+the next page goes out only after the window's `terminal-delivered` for the one in the slot, an intent whose `seen.sequence` names the
+page it took in (a receipt for any other page is refused, `stale_sequence`). A screen goes first, alone; then each run of output
+(up to 16 KiB of program bytes a message, which stay bytes: base64, not text); then, once the owner agrees nothing waits (`ready`),
+a `state` saying the window holds the keys. The owner drops a frame only when the whole message that carried it was taken in, so a
+slow window holds no more than the owner's own bounds (64 KiB, 32 frames) and past them is sent a fresh screen. The window decodes
+nothing on trust (`decode`): a page out of order, or a message it does not write, makes it ask for the terminal back and say so.
+
+A terminal's intents name their stream, not a screen: `terminal-input` and `terminal-resize` carry the owner's `generation` and
+are **not refused for an older screen sequence** (a lane's are). The program prints while the person types, so a key made against the
+last screen would otherwise be refused as stale almost every time the program echoes it. Only a sequence from the future is still a
+gap. The owner decides the rest: `user` and `userResize` refuse a display that is not the active one and a generation that has moved
+on. The same rule is in `windows.rs` `Intent::start` and in `protocol.ts` `startRefusal`, with a test in each.
+
+### Rules, and where each is enforced
+
+| Rule | Enforced in | Tested in |
+| --- | --- | --- |
+| The display only shows: no ack, no reply to a query, no start, no close, no signal | The window's files import no host and no owner (`windows/secondary.test.ts` reads the import graph); the passive terminal's replies are never forwarded (`terminalInput`, and stdin off while a screen is parsed) | `terminalWindow.test.ts` (one answer to each query, one ack per message), `terminalDisplay.test.ts` |
+| One writer | The owner's `user` (the page's keys refused while the window holds them, a stale generation refused), the binding (the window's keys only through `user`), the window (no key before the owner says so, none on a screen it has not been told it holds, none once the program ended) | `termOwner.test.ts`, `terminalWindow.test.ts`, `terminalDisplay.test.ts`, mutants W1 to W14 |
+| One resize authority | `userResize` and the owner's `mayFit`; the window asks once per screen for the size its box can hold | the same, `second-terminal.spec.ts` |
+| The paste gate | The window reuses the main window's multi-line paste confirm (`paste-guard.ts`) and xterm's own bracketing; every paste is a `terminal-input` through the one writer gate, and a paste from the page is refused while the window holds the keys | `second-terminal.spec.ts` (confirm, cancel, one marked paste), `terminalWindow.test.ts` (a 6,000 line paste arrives whole, in order, bracketed once) |
+| A state that cannot move is told in words, and the terminal stays | `terminalMove.show` returns `{ ok: false, reason, words }` with no window made; the window shows the same words if the owner later ends it for one (a picture placed while shown) | `terminalMove.test.ts` (every reason the owner has, four languages) |
+| Nothing is started, nothing is closed by a display coming or going | `finish` only gives the keys and the size back; `stopProgram` is the sessions store's alone | every end case in `terminalWindow.test.ts` counts `closes`; mutants C1 to C8 |
+| A terminal with a connected display is not parked in main | `keepLive` in `term/engine.ts`, set when the owner copies its screen and released when the display goes | `term-park.spec.ts` |
+
+### Closing, crashing, hanging and ending
+
+| What happens | What the owner does | What the person sees |
+| --- | --- | --- |
+| The window asks for the terminal back (its button, or a failure it detected) | `finish("returned")`: keys and size are main's | The window says it is back, and has no button |
+| The window is closed or crashes | The shell revokes it; the next page main publishes is refused, which the keepalive (every 2 s) brings about within seconds: `finish("lost")` after three refusals | Nothing in the window; the terminal is main's again |
+| The window is hung (nothing it was sent is taken in) | The page in the slot is not acknowledged for 30 s: `finish("lost")` | As above |
+| The program ends while shown | The owner draws the app's line, the window gets it as output and a state with `input: false` | The final screen, and "This program has ended" |
+| The row is closed | The store closes the program (once) and disposes the owner: `finish("removed")` | The window says the terminal was closed |
+| A picture is placed while shown | `pictureAdded` ends the screen; a fresh copy is refused (`images`): `finish("refused", "images")` | The terminal is main's again, and the window says why |
+
+### What was not checked, and what is left
+
+Everything above ran over the fake shell with real xterms, and in Chromium against a stood-in shell. Not run: a real second window
+(creation, the delivery order of the shell's hints between two webviews, how fast one page per snapshot goes through the real IPC,
+focus on open, an input method typed in the window), a screen of several MiB, sustained output at a display that cannot keep up
+(it is sent a fresh screen again and again, and never becomes the one that types while output outruns it), and main hidden.
+Those are 163n's list. Not built: main's "Open in other window" placeholder (while shown, the terminal stays drawn in main and its
+keys are refused), closing the window when the terminal goes back (the shell has no command for it; 163l and 163m), panel shells
+(163k), and the font, find and macOS line-editing keys in the window (they write settings or reach other owners). A copy never sends
+the terminal's own reports (a focus report, a cursor position): those are the owner's terminal's.

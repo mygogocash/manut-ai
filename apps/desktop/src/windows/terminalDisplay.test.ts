@@ -260,6 +260,22 @@ describe("the keys", () => {
     expect(s.of("terminal-input")).toHaveLength(1);
   });
 
+  it("never carry a report the copy's terminal makes by itself when it takes no output, such as a focus report", async () => {
+    const s = script();
+    const d = display(s);
+    s.publish({ t: "frames", frames: [snapshotFrame(3, 1, "ready\x1b[?1004h")] });
+    await flush();
+    s.publish(live(3));
+    await flush();
+    // the terminal is interactive here (the keys are open), and its focus report is a data event of its own, not the person's
+    (d.presentation.term as unknown as { _core: { coreService: { triggerDataEvent(data: string, user?: boolean): void } } })._core.coreService.triggerDataEvent("\x1b[I");
+    await flush();
+    expect(s.of("terminal-input")).toHaveLength(0);
+    d.presentation.term.input("k", true);
+    await flush();
+    expect(s.of("terminal-input")).toHaveLength(1);
+  });
+
   it("wait their turn when the shell's queue is full, are sent again with a new id, and keep their order", async () => {
     let refuse = 2;
     const s = script({

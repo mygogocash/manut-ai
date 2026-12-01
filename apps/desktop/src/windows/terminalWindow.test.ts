@@ -178,8 +178,9 @@ describe("showing a terminal in the second window", () => {
     expect(r.pty.typed).toEqual(["fresh"]);
   });
 
-  it("refuses a size asked against a screen that is gone, and a receipt for a page that is not the one waiting, with no effect", async () => {
-    const r = rig();
+  it("refuses a size or a key made against a screen that is gone, and a receipt for a page that is not the one waiting, with no effect", async () => {
+    // a stall long enough that the quiet window below is not given up on while this runs
+    const r = rig({ binding: { stallMs: 5000 } });
     await r.port.output("ready");
     await r.bind();
     await r.live();
@@ -189,16 +190,24 @@ describe("showing a terminal in the second window", () => {
     // receipts would stop being taken, as they are meant to once a window has used an id.
     const send = (operationId: number, identity: typeof seen, action: object) =>
       r.client.send({ kind: "intent", operationId, startDeadline: Date.now() + 5000, seen: identity, action });
+    // the window goes quiet first, so the page waiting in the shell's slot stays the one waiting, and what main would do on a wrong
+    // receipt (send the next page) can be seen not to happen
+    r.display.stop();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const published = r.shell.published.length;
     await send(901, seen, { kind: "terminal-resize", generation: generation + 7, columns: 30, rows: 8 });
     await send(902, { ...seen, sequence: 1 }, { kind: "terminal-delivered" });
-    await until(() => r.shell.completed.has(901) && r.shell.completed.has(902), "the owner's answers");
+    await send(903, seen, { kind: "terminal-input", generation: generation + 7, data: "late" });
+    await until(() => [901, 902, 903].every((id) => r.shell.completed.has(id)), "the owner's answers");
     expect(r.shell.completed.get(901)).toMatchObject({ state: "refused", reason: "stale_display" });
     expect(r.shell.completed.get(902)).toMatchObject({ state: "refused", reason: "stale_sequence" });
-    // nothing was resized or dropped: the same screen is still the one shown and the one that types
+    expect(r.shell.completed.get(903)).toMatchObject({ state: "refused", reason: "stale_display" });
+    // nothing was resized, typed or sent on: the same screen is still the one that types, and no page went out on a wrong receipt
+    expect(r.shell.published).toHaveLength(published);
+    expect(r.pty.typed).toEqual([]);
     expect(r.pty.resizes).toEqual([]);
     expect([r.canonical.cols, r.canonical.rows]).toEqual([60, 12]);
     expect(r.owner.active).toBe("presentation");
-    expect(r.display.getSnapshot()).toEqual({ kind: "live", input: true });
   });
 
   it("takes the window's size for the terminal and the program together, once, then shows the screen the program made at it", async () => {
