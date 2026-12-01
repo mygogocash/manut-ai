@@ -504,6 +504,10 @@ describe("what the window may edit is what it was shown whole", () => {
     expect((await t.win.save()).kind).toBe("unavailable");
     await flush(FILE_MS + 1_500);
     expect(t.asked.length).toBe(asked);
+    // and main, which still holds the buffer open, takes no save of it either: it is longer than the page the window was shown
+    const view = t.shell.snapshot!.view;
+    if (view.kind !== "lane" || view.side?.kind !== "file") throw new Error("a file page was expected");
+    expect((await t.raw({ kind: "file-save", bufferId: view.side.bufferId, bufferVersion: view.side.bufferVersion, conflict: "check" })).kind).toBe("refused");
     expect(heldBuffer(t.dir, "src/a.ts")!.get().text).toBe(big);
     expect(t.host.disk.get("src/a.ts")).toBe(big);
     expect(t.host.calls.save).toHaveLength(1);
