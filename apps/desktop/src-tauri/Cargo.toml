@@ -73,8 +73,10 @@ objc2-avf-audio = { version = "0.3", default-features = false, features = ["std"
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
 # Computer use (computer/mac.rs): a running program's bundle identifier as the system knows it
 # (NSRunningApplication's `bundleIdentifier`), for any kind of bundle, so macOS's own prompts that are not `.app`s are
-# recognised. The objc2 project's AppKit bindings, already in the tree through objc2-web-kit; only this class is named.
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSRunningApplication"] }
+# recognised. The objc2 project's AppKit bindings, already in the tree through objc2-web-kit; only this class is named,
+# besides `NSImage`: the preview window's snapshot (preview_view/mac.rs) reads the picture WKWebView answers with, and
+# objc2-web-kit, tauri and tao already turn that feature on, so nothing new is built.
+objc2-app-kit ={ version = "0.3", default-features = false, features = ["std", "libc", "NSRunningApplication"] }
 # A snapshot of any app (computer/snap.rs, item 104): the key the person sets in Settings › Computer, registered with
 # macOS only while they have it on. Tauri's own plugin (Apache-2.0 OR MIT), which on macOS registers a Carbon hot key
 # (`RegisterEventHotKey`, through global-hotkey 0.8): that asks for no permission. Only letters and digits are ever

@@ -2396,6 +2396,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         preview_view::preview_view_control,
         preview_view::preview_view_input,
         preview_view::preview_view_close,
+        preview_view::preview_view_close_all,
         windows::windows_bootstrap,
         windows::windows_publish,
         windows::windows_snapshot,

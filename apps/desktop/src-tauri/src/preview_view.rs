@@ -31,12 +31,20 @@ fn allowed_port(port: u16, rows: &[PortRow]) -> bool {
     port != 0 && rows.iter().any(|row| row.kind == Kind::Preview && row.ports.contains(&port))
 }
 
+/// The previews this shell started, as the roots whose process trees are looked at for listeners. Only previews are offered:
+/// a terminal's or a chat's program never is, whatever port it listens on.
+fn preview_roots(started: Vec<(u32, u32, std::path::PathBuf, Option<u64>)>) -> Vec<Root> {
+    started.into_iter().map(|(session, pid, folder, started)| Root { kind: Kind::Preview, session, pid, folder, started }).collect()
+}
+
 fn ports(previews: &Previews) -> Result<Vec<PortRow>, String> {
-    // Only preview roots are inspected. A terminal or chat that happens to own the requested port never qualifies.
-    let roots: Vec<_> = previews.roots().into_iter().map(|(session, pid, folder, started)| Root {
-        kind: Kind::Preview, session, pid, folder, started,
-    }).collect();
-    crate::running::lane_ports(&crate::user_home()?, &roots)
+    crate::running::lane_ports(&crate::user_home()?, &preview_roots(previews.roots()))
+}
+
+/// The answer to "is this one of the previews' ports" from what a look at them found. A look that failed (no home folder, no
+/// reader for the process table) answers no and never yes, so a shell that cannot see its previews opens nothing.
+fn owns_from(rows: Result<Vec<PortRow>, String>, port: u16) -> bool {
+    rows.is_ok_and(|rows| allowed_port(port, &rows))
 }
 
 /// Whether a port is one this machine's own previews listen on, asked afresh each time since a preview can end at any
@@ -47,7 +55,7 @@ trait PreviewPorts: Send + Sync {
 }
 impl PreviewPorts for Previews {
     fn owns(&self, port: u16) -> bool {
-        ports(self).is_ok_and(|rows| allowed_port(port, &rows))
+        owns_from(ports(self), port)
     }
 }
 
@@ -360,6 +368,17 @@ impl Views {
         if window.is_some() && !sent { return Err("no_view".into()); }
         Ok(())
     }
+
+    /// Every window and slot there is, whoever opened it: the app ending, or a page that loaded again and so lost the names of
+    /// its views with the rest of its memory. A window nobody can name any more would keep this machine busy for good. The
+    /// slot goes with its window, as in `close`.
+    fn close_all<R: Runtime>(&self, app: &AppHandle<R>) {
+        let window = app.get_webview_window(LABEL);
+        let sent = window.as_ref().is_some_and(|w| w.destroy().is_ok());
+        if slot_free_now(window.is_some(), sent) {
+            *self.live.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
 }
 
 /// Tauri destroys a window asynchronously, and `window_event` frees the slot when the window's own `Destroyed` event
@@ -400,10 +419,15 @@ pub fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 }
 
 pub fn shutdown(app: &AppHandle) {
-    if let Some(views) = app.try_state::<Arc<Views>>() {
-        *views.live.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
-    if let Some(window) = app.get_webview_window(LABEL) { let _ = window.destroy(); }
+    if let Some(views) = app.try_state::<Arc<Views>>() { views.close_all(app); }
+}
+
+/// The page runs this as it loads, beside `session_close_all` and `preview_close_all` (`TauriHost.reset`): the views it had
+/// opened are gone from its memory, and their windows must not outlive it.
+#[tauri::command]
+pub async fn preview_view_close_all(app: AppHandle) -> Result<(), String> {
+    shutdown(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -458,6 +482,19 @@ mod tests {
         let rows = [row(Kind::Preview, vec![5173]), row(Kind::Pty, vec![9999]), row(Kind::Chat, vec![8888])];
         assert!(allowed_port(5173, &rows)); assert!(!allowed_port(5174, &rows)); assert!(!allowed_port(9999, &rows));
         assert!(!allowed_port(8888, &rows)); assert!(!allowed_port(5173, &[])); assert!(!allowed_port(0, &[row(Kind::Preview, vec![0])]));
+    }
+    #[test]
+    fn only_previews_are_offered_and_a_look_that_failed_opens_nothing() {
+        // A preview's program is looked at as a preview, with its own folder and start; no other kind is ever offered.
+        assert_eq!(
+            preview_roots(vec![(7, 4242, "/lane".into(), Some(99)), (8, 4243, "/other".into(), None)]),
+            [Root { kind: Kind::Preview, session: 7, pid: 4242, folder: "/lane".into(), started: Some(99) },
+             Root { kind: Kind::Preview, session: 8, pid: 4243, folder: "/other".into(), started: None }]);
+        assert!(preview_roots(vec![]).is_empty());
+        // What the look found decides, and a look that could not be made never says yes.
+        let found = || Ok(vec![row(Kind::Preview, vec![5173]), row(Kind::Pty, vec![9999])]);
+        assert!(owns_from(found(), 5173)); assert!(!owns_from(found(), 9999)); assert!(!owns_from(found(), 5174));
+        for failed in ["no home folder", "unsupported"] { assert!(!owns_from(Err(failed.into()), 5173), "{failed}"); }
     }
     #[test]
     fn input_without_take_control_is_dropped() {
@@ -891,6 +928,24 @@ mod tests {
         views.close(&handle, &id).unwrap();
         assert!(views.live.lock().unwrap().is_none());
         assert_eq!(views.close(&handle, &id).err().as_deref(), Some("no_view"));
+    }
+    #[test]
+    fn a_page_that_loads_again_closes_the_views_it_can_no_longer_name() {
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let views = Views::default();
+        // Nothing open is nothing to do, and a slot whose window never came is freed.
+        views.close_all(&handle);
+        views.prepare(&Listening::on(&[5173]), 5173, "Preview".into(), "Taking control".into()).unwrap();
+        views.close_all(&handle);
+        assert!(views.live.lock().unwrap().is_none());
+        // A view with its window: the window is asked to go, and its slot waits for the window's own end, as in `close`, so a
+        // new opening in between is refused as busy and cannot lose its slot to that late event.
+        let owned: Arc<dyn PreviewPorts> = Arc::new(Listening::on(&[5173]));
+        views.open(&handle, &owned, 5173, "Preview".into(), "Taking control".into()).unwrap();
+        assert!(handle.get_webview_window(LABEL).is_some());
+        views.close_all(&handle);
+        assert!(views.live.lock().unwrap().is_some());
+        assert_eq!(views.open(&handle, &owned, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("busy"));
     }
     #[test]
     fn the_navigation_hook_asks_the_preview_and_the_load_hook_needs_a_finished_page_on_the_origin() {

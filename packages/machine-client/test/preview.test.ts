@@ -18,7 +18,10 @@ it("accepts only bounded raster types with their own signatures, never SVG even 
   expect(validateRaster("image/webp", bytesOf("RIFF1234WEBP"))).toBe(true);
   expect(validateRaster("image/svg+xml", bytesOf("<svg onload='alert(1)'/>"))).toBe(false);
   expect(validateRaster("image/png", bytesOf("<svg onload='alert(1)'/>"))).toBe(false);
-  expect(validateRaster("image/png", new Uint8Array(PREVIEW_MAX_BYTES + 1))).toBe(false);
+  // One byte over the cap with a real signature: only its size refuses it, and the same bytes at the cap are a raster.
+  const over = new Uint8Array(PREVIEW_MAX_BYTES + 1); over.set(PNG);
+  expect(validateRaster("image/png", over)).toBe(false);
+  expect(validateRaster("image/png", over.subarray(0, PREVIEW_MAX_BYTES))).toBe(true);
 });
 it("drops input until control is acknowledged, bounds it, and drops it synchronously on release", async () => {
   const sent: [string, Message][] = []; let release!: (m: Message) => void;
@@ -34,6 +37,13 @@ it("drops input until control is acknowledged, bounds it, and drops it synchrono
   release({ t: "done" }); await dropping;
   await p.close(); expect(p.closed).toBe(true); expect(await p.text("after")).toBe(false);
   expect(sent.map((s) => s[0])).toEqual(["view_input","view_input","view_input","view_close"]);
+});
+it("a Take control the machine refused is not held, so no click or typing is sent", async () => {
+  const sent: string[] = [];
+  const p = new MachinePreview(ID, async (name) => { sent.push(name); return { t: "refused", reason: "not_taken" }; });
+  expect(await p.control(true)).toBe(false); expect(p.held).toBe(false);
+  expect(await p.click(0.5, 0.5)).toBe(false); expect(await p.text("x")).toBe(false);
+  expect(sent).toEqual(["view_input"]);
 });
 it("a late Take control acknowledgement cannot restore a released hold", async () => {
   const answers: ((m: Message) => void)[] = [];

@@ -67,6 +67,22 @@ it("rejects addresses, unknown fields, invalid ports and arbitrary scripts befor
     expect(await s.send({t:"view_input",view:"v",action})).toMatchObject({t:"refused",reason:"malformed"});
   expect(s.host.open).not.toHaveBeenCalled();
 });
+it("a port the shell says none of this machine's previews listen on is refused, opens nothing and leaves nothing to act on", async () => {
+  const s = await setup();
+  // Which ports its own previews listen on is the shell's to say (preview_view.rs), and it answers a stranger's with a word.
+  s.host.open.mockRejectedValueOnce("no_preview");
+  expect(await s.act({ t: "view_open", port: 22 })).toMatchObject({ t: "refused", reason: "not_taken" });
+  expect(s.host.open).toHaveBeenCalledWith(22);
+  expect(s.host.close).not.toHaveBeenCalled();
+  // No view exists, so there is nothing to take control of or to look at, under any name.
+  for (const action of [{ kind: "control", held: true }, { kind: "picture", frame: null, offset: 0 }]) {
+    expect(await s.input("11111111-2222-4333-8444-555555555555", action)).toMatchObject({ t: "refused", reason: "not_taken" });
+  }
+  expect(s.host.control).not.toHaveBeenCalled();
+  expect(s.host.picture).not.toHaveBeenCalled();
+  // The refusal leaves the machine as it was: the next opening, of a port its previews do listen on, is served.
+  expect(await s.opened()).toMatch(/^[0-9a-f-]{36}$/);
+});
 it("drops clicks and typing unless Take control is held, and rejects other devices and channels", async () => {
   const s = await setup(), view = await s.opened();
   for (const action of [{kind:"click",x:0.5,y:0.5},{kind:"text",text:"hello"}]) await s.input(view,action);
@@ -92,9 +108,11 @@ it("sends no second picture within a second, skips unchanged bytes and sends cha
   s.clock.advance(1000); expect((await s.picture(view)).picture).toMatchObject({total:PNG.length+1});
 });
 it("refuses SVG, a lying MIME, oversize rasters and excessive dimensions", async () => {
+  // One byte over 4 MiB, with a real PNG signature: only its size can refuse it.
+  const overCap = new Uint8Array(4*1024*1024+1); overCap.set(PNG);
   for (const raw of [{mime:"image/svg+xml",data:toBase64Url(new TextEncoder().encode("<svg/>")),width:1,height:1},
     {mime:"image/png",data:toBase64Url(new TextEncoder().encode("<svg/>")),width:1,height:1},
-    {mime:"image/png",data:toBase64Url(new Uint8Array(4*1024*1024+1)),width:1,height:1},
+    {mime:"image/png",data:toBase64Url(overCap),width:1,height:1},
     {mime:"image/png",data:toBase64Url(PNG),width:100000,height:100000}]) {
     const s=await setup(),view=await s.opened();s.setRaw(raw);
     expect(await s.picture(view)).toMatchObject({t:"refused",reason:"not_taken"});
@@ -132,6 +150,18 @@ it("closes an opening or capture that completes after the channel leaves", async
   await vi.waitFor(()=>expect(t.host.picture).toHaveBeenCalled());
   t.server.endSession(A,"one");finish({mime:"image/png",data:toBase64Url(PNG),width:100,height:80});
   expect(await capture).toMatchObject({t:"refused"});
+});
+it("a picture that finishes after its viewer's lease ran out is not sent, though the channel itself is still there", async () => {
+  const s=await setup(),view=await s.opened();
+  let finish!:(p:{mime:string;data:string;width:number;height:number})=>void;
+  s.host.picture.mockImplementationOnce(()=>new Promise((r)=>{finish=r;}));
+  const capture=s.picture(view);
+  await vi.waitFor(()=>expect(s.host.picture).toHaveBeenCalled());
+  // Nothing else asked for 15 seconds, so the view and its window go; the session is untouched, so only the view's own check can stop the late picture.
+  s.clock.advance(VIEW_LEASE_MS);
+  expect(s.host.close).toHaveBeenCalledWith(s.native);
+  finish({mime:"image/png",data:toBase64Url(PNG),width:100,height:80});
+  expect(await capture).toMatchObject({t:"refused",reason:"not_taken"});
 });
 it("spaces pictures from a slow capture and never overlaps snapshot calls", async () => {
   const s=await setup(),view=await s.opened();
@@ -190,4 +220,19 @@ it("any other failure to arm Take control ends the view and leaves nothing armed
   expect(s.host.close).toHaveBeenCalledWith(s.native);
   expect(await s.input(view, { kind: "text", text: "late" })).toMatchObject({ t: "refused", reason: "not_taken" });
   expect(s.host.input).not.toHaveBeenCalled();
+});
+it("watching does not renew Work's 15 minutes: a view only watched is asked for a passkey at the 15th minute, and closes with its lease", async () => {
+  const s = await setup(), view = await s.opened();
+  const poll = () => s.send({ t: "view_input", view, action: { kind: "picture", frame: null, offset: 0 } });
+  // A picture every ten seconds for 14 minutes 50 seconds: each is served, and the lease is renewed by each.
+  for (let seconds = 10; seconds <= 890; seconds += 10) {
+    s.clock.advance(10_000);
+    expect(await poll(), `${seconds} s`).toMatchObject({ t: "done" });
+  }
+  s.clock.advance(10_000);
+  expect(await poll()).toMatchObject({ t: "challenge" });
+  expect(s.host.close).not.toHaveBeenCalled();
+  // Nobody answers it, so the picture requests that would renew the lease stop, and the window goes with the lease.
+  s.clock.advance(15_000);
+  expect(s.host.close).toHaveBeenCalledWith(s.native);
 });
