@@ -35,8 +35,15 @@
 //! as this machine. So the token never crosses that network: the desktop's shell says a hello that carries a proof made
 //! with the token's SHA-256 (`local_proof`), which is the hash this door already holds, bound to this door's host id, the
 //! device, the desktop's clock and a fresh nonce (`local_hello_ok`). A hello is good within `HELLO_SKEW` of this machine's
-//! clock and once: the door keeps the nonces of the hellos it took while they could still be in time (`Nonces`). A hello
-//! that carries a token is refused here, whatever else it says. It takes a socket only from a private address, holds at
+//! clock, and the door refuses a nonce it took for that device while the hello could still be in time (`Nonces`), in a
+//! record the local road's switch keeps for the whole run of the app and hands each door it makes, so turning the road off
+//! and on forgets none. A hello that carries a token is refused here, whatever else it says.
+//!
+//! What a nonce taken once does not give is first delivery. The door says nothing before a hello, so it has no challenge of
+//! its own for a hello to answer, and a hello is good on whichever socket brings it first: someone on the network who holds
+//! back the desktop's hello and says it themselves gets a stream as that device. The channel's handshake still needs K, so
+//! they read and send nothing; what they cost is the desktop's local road for a while (the newer socket of a device replaces
+//! the older), and a moment in which the machine shows that device connected. It takes a socket only from a private address, holds at
 //! most `PEER_WAITING_MAX` waiting sockets from any one source group (an IPv4 address or an IPv6 /64, as the relay counts
 //! them), and when full evicts from the group that holds the most, so one device cannot evict a paired desktop's socket.
 //!
@@ -85,9 +92,10 @@ const TICK: Duration = Duration::from_millis(50);
 pub const LOCAL_HELLO_WORDS: &[u8] = b"manut local hello v1";
 /// How far a local hello's `ts` may be from this machine's clock, either way, in seconds.
 pub const HELLO_SKEW: u64 = 120;
-/// The most nonces the local door keeps of the hellos it took. Only a hello with a good proof is kept, so only the holder of
-/// a device's key can fill it, and a desktop says one hello for each local address it dials.
-pub const NONCES_MAX: usize = 256;
+/// The most nonces the local door keeps for one device. Only a hello with a good proof is kept, so only the holder of that
+/// device's key can fill its share, and a full share refuses that device's hellos and no other's. A desktop says one hello
+/// for each of the machine's addresses it reaches, each time it opens a session, and retries from a second apart.
+pub const NONCES_PER_DEVICE: usize = 256;
 /// The most sockets one source group (`source_group`: an IPv4 address or an IPv6 /64) may hold before a hello on the local
 /// door, as the relay holds one to 4 (threat model RT-2). With `UNAUTH_MAX` at 8, one group can never fill the pool; what
 /// keeps a device that holds two groups from evicting a paired desktop's socket is the order `Unauth::admit` evicts in.
@@ -209,8 +217,9 @@ struct Inner {
     phones: Mutex<HashMap<u32, Phone>>,
     /// Each socket waiting for its hello, with the source group it came from (`source_group`).
     unauth: Mutex<VecDeque<(Arc<TcpStream>, IpAddr)>>,
-    /// The local door's record of the hellos it took (`local_hello_ok`). Locked only inside `devices`' lock.
-    nonces: Mutex<Nonces>,
+    /// The local doors' record of the hellos they took (`local_hello_ok`), shared with the doors made before and after this
+    /// one. Locked only inside `devices`' lock, and never the other way round.
+    nonces: Hellos,
     /// Whether a socket from this address may be held at all. The local door takes private addresses only.
     peer_ok: fn(IpAddr) -> bool,
     state: Mutex<(HostState, u64)>,
@@ -221,22 +230,33 @@ struct Inner {
     idle: Duration,
 }
 
-/// The nonces of the local hellos a door took, each kept while its hello's `ts` could still be in time, so the same hello
-/// played again on another socket is refused (threat model RT-8's rule for a hello, on a road with no TLS to hide it).
+/// The nonces of the local hellos taken, for each device, each kept while its hello's `ts` could still be in time, so the
+/// same hello played again on another socket is refused (threat model RT-8's rule for a hello, on a road with no TLS to
+/// hide it).
 #[derive(Default)]
-struct Nonces(VecDeque<(u64, String, [u8; 32])>);
+pub struct Nonces(HashMap<String, VecDeque<(u64, [u8; 32])>>);
+
+/// The record of hellos taken that doors share. The local road's switch keeps one for the whole run of the app and hands it
+/// to each door it makes (`local_door::Switch`): a door made afresh with an empty record would take again, for as long as
+/// it is in time, a hello its predecessor took a moment before.
+pub type Hellos = Arc<Mutex<Nonces>>;
 
 impl Nonces {
-    /// Takes `nonce` for `device` at `now`, or refuses it: seen for that device while still in time, or the cache full of
-    /// hellos still in time. A full cache refuses rather than forgets one early, which would let that one be played again;
-    /// only the holder of a device's key can fill it, and it empties as its hellos age out.
+    /// Takes `nonce` for `device` at `now`, or refuses it: seen for that device while still in time, or that device's share
+    /// full of hellos still in time. A full share refuses rather than forgets one early, which would let that one be played
+    /// again; only the holder of that device's key can fill it, it holds back no other device's hellos, and it empties as
+    /// its hellos age out.
     fn take(&mut self, device: &str, nonce: [u8; 32], ts: u64, now: u64) -> bool {
         // A hello is in time while `now <= ts + HELLO_SKEW`, so one kept until then is kept for as long as it could be played.
-        self.0.retain(|(until, _, _)| *until >= now);
-        if self.0.len() >= NONCES_MAX || self.0.iter().any(|(_, d, n)| d == device && *n == nonce) {
+        self.0.retain(|_, kept| {
+            kept.retain(|(until, _)| *until >= now);
+            !kept.is_empty()
+        });
+        let kept = self.0.entry(device.to_string()).or_default();
+        if kept.len() >= NONCES_PER_DEVICE || kept.iter().any(|(_, n)| *n == nonce) {
             return false;
         }
-        self.0.push_back((ts.saturating_add(HELLO_SKEW), device.to_string(), nonce));
+        kept.push_back((ts.saturating_add(HELLO_SKEW), nonce));
         true
     }
 }
@@ -463,29 +483,34 @@ impl Door {
             return Err("that is not the phone page's origin".into());
         }
         let listener = TcpListener::bind(addr).map_err(|e| format!("the door could not open its port: {e}"))?;
-        // Every peer of the tailnet's door is `tailscale serve` on 127.0.0.1, so there is no address to judge.
-        Self::from_listeners(vec![listener], host_id, origin, events, auth_wait, false, IDLE, |_| true)
+        // Every peer of the tailnet's door is `tailscale serve` on 127.0.0.1, so there is no address to judge, and its hello
+        // is the relay's, so its record of local hellos is never used.
+        Self::from_listeners(vec![listener], host_id, origin, events, auth_wait, false, IDLE, |_| true, Hellos::default())
     }
 
     /// The local network's door (item 108j, R9): one listener on each of this machine's private addresses, all on the one
-    /// fixed port and sharing one pool of waiting sockets. Every address is checked before any is bound, so a list with one
-    /// public or wildcard address in it opens nothing, and one that cannot all be bound opens nothing either.
-    pub fn start_local(addrs: &[SocketAddr], host_id: &str, events: Arc<dyn DoorEvents>) -> Result<Door, String> {
+    /// fixed port and sharing one pool of waiting sockets, and `hellos`, the record of local hellos the doors before it
+    /// took. Every address and the host id are checked before any port is bound, so a list with one public or wildcard
+    /// address in it opens nothing, and one that cannot all be bound opens nothing either.
+    pub fn start_local(addrs: &[SocketAddr], host_id: &str, events: Arc<dyn DoorEvents>, hellos: Hellos) -> Result<Door, String> {
         if addrs.is_empty() || addrs.iter().any(|a| !crate::local_door::local_address(*a)) {
             return Err("no private address for the local door".into());
+        }
+        if !host_ok(host_id) {
+            return Err("invalid host id".into());
         }
         let listeners = addrs.iter().map(TcpListener::bind).collect::<Result<Vec<_>, _>>()
             .map_err(|_| "the local door could not open its port".to_string())?;
         // A listener on a private address can still be reached from elsewhere wherever a route leads to it (a router that
         // forwards the port, a VPN's route into the network), so each peer's own address is checked too.
-        Self::from_listeners(listeners, host_id, "", events, LOCAL_AUTH_WAIT, true, IDLE, crate::local_door::private_address)
+        Self::from_listeners(listeners, host_id, "", events, LOCAL_AUTH_WAIT, true, IDLE, crate::local_door::private_address, hellos)
     }
 
     /// Whatever the listeners are, the door's behavior is the same; `local` selects the stricter front described above,
     /// and `peer_ok` the addresses a socket may come from. The tests call this with a loopback listener as a stand-in
     /// interface.
     #[allow(clippy::too_many_arguments)]
-    fn from_listeners(listeners: Vec<TcpListener>, host_id: &str, origin: &str, events: Arc<dyn DoorEvents>, auth_wait: Duration, local: bool, idle: Duration, peer_ok: fn(IpAddr) -> bool) -> Result<Door, String> {
+    fn from_listeners(listeners: Vec<TcpListener>, host_id: &str, origin: &str, events: Arc<dyn DoorEvents>, auth_wait: Duration, local: bool, idle: Duration, peer_ok: fn(IpAddr) -> bool, hellos: Hellos) -> Result<Door, String> {
         if !host_ok(host_id) { return Err("invalid host id".into()); }
         let addr = listeners.first().ok_or("no listener")?.local_addr().map_err(|_| "no listener address")?;
         for listener in &listeners { listener.set_nonblocking(true).map_err(|_| "listener did not start")?; }
@@ -495,7 +520,7 @@ impl Door {
             devices: Mutex::new(HashMap::new()),
             phones: Mutex::new(HashMap::new()),
             unauth: Mutex::new(VecDeque::new()),
-            nonces: Mutex::new(Nonces::default()),
+            nonces: hellos,
             peer_ok,
             state: Mutex::new((HostState::Available, now_secs())),
             events,
@@ -912,9 +937,14 @@ impl Door {
     /// open a port on this machine's real network. Everything after the bind is the door `start_local` makes, `local` set,
     /// with loopback standing in for a private peer address too (`private_address` itself refuses loopback).
     pub(crate) fn stand_in(wait: Duration, idle: Duration) -> (Door, Arc<Heard>) {
+        Door::stand_in_with(wait, idle, Hellos::default())
+    }
+
+    /// `stand_in` with the record of hellos the doors before it took, as the local road's switch hands each door it makes.
+    pub(crate) fn stand_in_with(wait: Duration, idle: Duration, hellos: Hellos) -> (Door, Arc<Heard>) {
         let heard = Arc::new(Heard::default());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let door = Door::from_listeners(vec![listener], &"A".repeat(43), "", heard.clone(), wait, true, idle, |ip| ip.is_loopback()).unwrap();
+        let door = Door::from_listeners(vec![listener], &"A".repeat(43), "", heard.clone(), wait, true, idle, |ip| ip.is_loopback(), hellos).unwrap();
         (door, heard)
     }
 }
@@ -1203,15 +1233,15 @@ mod tests {
             "192.168.1.1:0", "192.168.1.1:80", "192.168.1.1:443", "192.168.1.1:47100", "10.0.0.1:47100", "[fd12::1]:47100",
         ];
         for addr in refused {
-            let opened = Door::start_local(&[addr.parse().unwrap()], HOST, Arc::new(Heard::default()));
+            let opened = Door::start_local(&[addr.parse().unwrap()], HOST, Arc::new(Heard::default()), Hellos::default());
             assert!(opened.is_err(), "{addr} must not open a door");
         }
         // an empty list opens nothing, and one bad address in a list refuses the whole of it
-        assert!(Door::start_local(&[], HOST, Arc::new(Heard::default())).is_err());
+        assert!(Door::start_local(&[], HOST, Arc::new(Heard::default()), Hellos::default()).is_err());
         let mixed = ["192.168.1.1:47101".parse().unwrap(), "0.0.0.0:47101".parse().unwrap()];
-        assert!(Door::start_local(&mixed, HOST, Arc::new(Heard::default())).is_err());
+        assert!(Door::start_local(&mixed, HOST, Arc::new(Heard::default()), Hellos::default()).is_err());
         // and a host id that is not one opens nothing
-        assert!(Door::start_local(&["192.168.1.1:47101".parse().unwrap()], "short", Arc::new(Heard::default())).is_err());
+        assert!(Door::start_local(&["192.168.1.1:47101".parse().unwrap()], "short", Arc::new(Heard::default()), Hellos::default()).is_err());
     }
 
     #[test]
@@ -1527,7 +1557,7 @@ mod tests {
         // private network of this machine's (`private_address` refuses loopback), so it is shut as it is accepted.
         let heard = Arc::new(Heard::default());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let d = Door::from_listeners(vec![listener], HOST, "", heard.clone(), Duration::from_secs(5), true, IDLE, crate::local_door::private_address).unwrap();
+        let d = Door::from_listeners(vec![listener], HOST, "", heard.clone(), Duration::from_secs(5), true, IDLE, crate::local_door::private_address, Hellos::default()).unwrap();
         d.set_devices(&[DeviceEntry { id: DEVICE.into(), token_hash: token(1).2 }]);
         let mut bare = TcpStream::connect(d.addr()).unwrap();
         assert!(ended(&mut bare));
@@ -1717,17 +1747,47 @@ mod tests {
         assert!(nonces.take(OTHER, n, now, now), "the same bytes for another device are its own nonce");
         // once its hello is out of time the nonce is let go, since the hello is refused for its clock anyway
         assert!(nonces.take(DEVICE, nonce(), now, now + HELLO_SKEW + 1));
-        assert_eq!(nonces.0.len(), 1);
-        // full of hellos still in time: it refuses rather than forget one early, and takes again as they age out
+        assert_eq!(nonces.0.values().map(VecDeque::len).sum::<usize>(), 1, "only the newest is kept, and no device is kept empty");
+        // one device's share full of hellos still in time: it refuses rather than forget one early and takes again as they
+        // age out, and meanwhile it holds back no other device's hello
         let mut full = Nonces::default();
-        for _ in 0..NONCES_MAX {
+        for _ in 0..NONCES_PER_DEVICE {
             assert!(full.take(DEVICE, nonce(), now, now));
         }
-        let first = full.0[0].2;
-        assert!(!full.take(DEVICE, nonce(), now, now), "a full cache took one more");
+        let first = full.0[DEVICE][0].1;
+        assert!(!full.take(DEVICE, nonce(), now, now), "a full share took one more");
         assert!(!full.take(DEVICE, first, now, now), "and still knows the first");
+        assert!(full.take(OTHER, nonce(), now, now), "one device's hellos held back another's");
         assert!(full.take(DEVICE, nonce(), now + 10, now + HELLO_SKEW + 1));
-        assert_eq!(full.0.len(), 1);
+        assert_eq!((full.0.len(), full.0[DEVICE].len()), (1, 1));
+    }
+
+    /// The review found it: the record lived in each door, and the road makes a new door each time it is turned on, so a
+    /// hello taken just before was taken again after. Doors that share one record, as every door the local road's switch
+    /// makes does (`local_door.rs`), refuse it: the road turned off and on, and the same hello said again within its time.
+    #[test]
+    fn a_hello_a_door_took_is_refused_by_the_next_door_that_shares_its_record() {
+        let hellos = Hellos::default();
+        let devices = [DeviceEntry { id: DEVICE.into(), token_hash: token(1).2 }];
+        let said = proof(DEVICE, 1, now_secs());
+        let (first, heard) = Door::stand_in_with(Duration::from_secs(5), IDLE, hellos.clone());
+        first.set_devices(&devices);
+        let mut ws = dial(&first, &route(), None).unwrap();
+        ws.send(Message::Text(said.clone().into())).unwrap();
+        assert!(next(&mut ws).contains("ready"));
+        assert_eq!(heard.wait(1).len(), 1);
+        drop(first);
+        // turned on again: another door, on another port, with the same record
+        let (second, heard) = Door::stand_in_with(Duration::from_secs(5), IDLE, hellos);
+        second.set_devices(&devices);
+        let mut again = dial(&second, &route(), None).unwrap();
+        again.send(Message::Text(said.into())).unwrap();
+        assert_eq!(listen(&mut again, Duration::from_secs(3)), Reply::Silence, "the hello was taken again after the road was turned on again");
+        assert!(heard.all().is_empty());
+        // the device itself, with a hello of its own, still comes in
+        let mut fresh = dial(&second, &route(), None).unwrap();
+        local_hi(&mut fresh, DEVICE, 1);
+        assert!(next(&mut fresh).contains("ready"));
     }
 
     #[test]

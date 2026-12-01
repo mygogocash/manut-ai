@@ -28,7 +28,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use serde_json::Value;
 
 use crate::lock::LockOrRecover;
-use crate::remote_door::{ChannelEvents, DeviceEntry, Door, HostState};
+use crate::remote_door::{ChannelEvents, DeviceEntry, Door, Hellos, HostState};
 
 /// The one port the door listens on, on every address: `47100` is the tailnet door's, and this is the next number.
 pub const PORT: u16 = 47101;
@@ -150,19 +150,23 @@ fn assigned() -> Vec<IpAddr> {
 #[derive(Default)]
 struct Switch {
     door: Mutex<Option<Door>>,
+    /// The record of the local hellos taken, kept for as long as the switch (the app's run, for `ROAD`) and handed to every
+    /// door it makes, so a hello one door took is refused by the next while it is in time (`remote_door::Nonces`).
+    hellos: Hellos,
 }
 
 impl Switch {
-    /// Turns the door on. `factory` is what makes the listeners: it is not called unless the page named the consent it
-    /// shows, and an old door is always closed first, so a start that fails leaves no door at all.
-    fn on(&self, consent: u32, factory: impl FnOnce() -> Result<(Door, Vec<String>), String>) -> Result<Vec<String>, String> {
+    /// Turns the door on. `factory` is what makes the listeners, given the switch's record of hellos: it is not called
+    /// unless the page named the consent it shows, and an old door is always closed first, so a start that fails leaves no
+    /// door at all.
+    fn on(&self, consent: u32, factory: impl FnOnce(Hellos) -> Result<(Door, Vec<String>), String>) -> Result<Vec<String>, String> {
         let mut slot = self.door.lock_or_recover();
         // Taking the door runs `Door::stop`: every upgraded, waiting and half-made socket of the old one is shut.
         slot.take();
         if consent != CONSENT_VERSION {
             return Err("the local door needs the person's consent first".into());
         }
-        let (door, addresses) = factory()?;
+        let (door, addresses) = factory(self.hellos.clone())?;
         *slot = Some(door);
         Ok(addresses)
     }
@@ -191,9 +195,9 @@ pub fn shutdown() {
 #[tauri::command]
 pub async fn local_door_on(host_id: String, consent: u32, on_event: tauri::ipc::Channel<Value>) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        ROAD.on(consent, || {
+        ROAD.on(consent, |hellos| {
             let addresses = bind_set(&assigned());
-            let door = Door::start_local(&addresses, &host_id, Arc::new(ChannelEvents(on_event)))?;
+            let door = Door::start_local(&addresses, &host_id, Arc::new(ChannelEvents(on_event)), hellos)?;
             Ok((door, addresses.iter().map(ToString::to_string).collect()))
         })
     })
@@ -347,7 +351,7 @@ mod tests {
         assert!(switch.with(|_| ()).is_none());
         switch.off();
         for consent in [0, CONSENT_VERSION + 1, u32::MAX] {
-            let refused = switch.on(consent, || {
+            let refused = switch.on(consent, |_| {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Err("must not be called".into())
             });
@@ -357,15 +361,34 @@ mod tests {
         assert!(switch.with(|_| ()).is_none());
     }
 
+    /// The review found that the record of hellos lived in each door, so turning the road off and on forgot it. The switch
+    /// keeps one for as long as it lives (the app's run, for `ROAD`) and hands that same one to every door it makes; that
+    /// doors sharing it refuse each other's hellos is `remote_door.rs`'s test.
+    #[test]
+    fn every_door_the_switch_makes_is_handed_its_one_record_of_hellos() {
+        let switch = Switch::default();
+        let mut handed: Vec<Hellos> = Vec::new();
+        for _ in 0..3 {
+            switch.on(CONSENT_VERSION, |hellos| {
+                handed.push(hellos.clone());
+                let (door, _heard) = Door::stand_in_with(Duration::from_secs(5), Duration::from_secs(60), hellos);
+                Ok((door, vec!["192.168.1.20:47101".into()]))
+            }).unwrap();
+            switch.off();
+        }
+        assert_eq!(handed.len(), 3);
+        assert!(handed.iter().all(|h| Arc::ptr_eq(h, &switch.hellos)), "a door was handed a record of its own");
+    }
+
     #[test]
     fn a_failed_start_leaves_no_door_and_closes_the_old_one() {
         let switch = Switch::default();
         let (door, _heard) = Door::stand_in(Duration::from_secs(5), Duration::from_secs(60));
         let addr = door.addr();
-        switch.on(CONSENT_VERSION, || Ok((door, vec!["192.168.1.20:47101".into()]))).unwrap();
+        switch.on(CONSENT_VERSION, |_| Ok((door, vec!["192.168.1.20:47101".into()]))).unwrap();
         assert!(switch.with(|_| ()).is_some());
         // a second start that fails (no private address) closes the first and leaves nothing running
-        assert!(switch.on(CONSENT_VERSION, || Err("no private address for the local door".into())).is_err());
+        assert!(switch.on(CONSENT_VERSION, |_| Err("no private address for the local door".into())).is_err());
         assert!(switch.with(|_| ()).is_none());
         assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_err(), "the old door's port is closed");
     }
@@ -377,7 +400,7 @@ mod tests {
         let (door, _heard) = Door::stand_in(Duration::from_secs(8), Duration::from_secs(60));
         let addr = door.addr();
         let calls = AtomicUsize::new(0);
-        let told = switch.on(CONSENT_VERSION, || {
+        let told = switch.on(CONSENT_VERSION, |_| {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok((door, vec!["192.168.1.20:47101".into()]))
         });
