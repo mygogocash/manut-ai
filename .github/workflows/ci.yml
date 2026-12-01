@@ -342,7 +342,9 @@ jobs:
     # workers against stand-ins of their own (apps/desktop/playwright.config.ts). Playwright's own --shard splits by test
     # count, and a few files are far longer than the rest: on 26 Nov 2026 its six shards took from 6 to 17 minutes. So
     # each shard runs whole spec files chosen by their measured time (.github/scripts/e2e-shards.mjs, reading
-    # apps/desktop/e2e/timings.json). A failing test fails its shard and the run.
+    # apps/desktop/e2e/timings.json), played out in the order Playwright runs them: by name, except that a file setting
+    # a worker-level option (chat-drawing.spec.ts's launchOptions) needs a worker of its own and runs after the files
+    # before it share theirs. A failing test fails its shard and the run.
     #
     # Why eight of three (item 180, 1 Dec 2026). Almost all of a shard's time is its tests: checkout, install and the
     # browser take under a minute and the stand-ins start in under ten seconds, so more shards is what shortens the run.
