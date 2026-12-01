@@ -3273,26 +3273,75 @@ mod tests {
         assert_eq!(body.matches("page_gone()").count(), 1);
     }
 
+    /// The event of each emit in `code`: the first argument of `emit`, `emit_str`, `emit_filter` and `emit_str_filter`, the second of
+    /// `emit_to` and `emit_str_to`. What the two pins below read a source with.
+    fn events(code: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for (needle, index) in [(".emit(", 0), (".emit_str(", 0), (".emit_filter(", 0), (".emit_str_filter(", 0), (".emit_to(", 1), (".emit_str_to(", 1)] {
+            let mut from = 0;
+            while let Some(at) = code[from..].find(needle) {
+                let start = from + at + needle.len();
+                out.push(argument(&code[start..], index));
+                from = start;
+            }
+        }
+        out
+    }
+
+    fn argument(args: &str, index: usize) -> String {
+        let (mut depth, mut n, mut begin, mut quoted, mut escaped) = (0usize, 0usize, 0usize, false, false);
+        for (i, c) in args.char_indices() {
+            if quoted {
+                (quoted, escaped) = (escaped || c != '"', !escaped && c == '\\');
+                continue;
+            }
+            match c {
+                '"' => quoted = true,
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth > 0 => depth -= 1,
+                ',' | ')' if depth == 0 => {
+                    if n == index {
+                        return args[begin..i].trim().to_string();
+                    }
+                    n += 1;
+                    begin = i + 1;
+                }
+                _ => {}
+            }
+        }
+        panic!("an emit's arguments could not be read: {}", &args[..args.len().min(80)]);
+    }
+
+    /// Every Rust file under `dir`.
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
     /// Item 163n: every app event the shell emits, by file and by the event as the source names it, and what it carries. A page's listener
     /// whose target is Any hears every emit, `emit_to` another window included (locked tauri 2.12.7, src/event/listener.rs:360,
     /// `match_any_or_filter`), and the ACL cannot narrow `listen` by name: so the second window's page, which may listen for the shell's two
     /// hints, could hear any of these if a script there asked for it by name (its own source asks for two, `secondary.test.ts`). None is
     /// read anywhere as a command, an answer or an approval, and no page can emit one. A new emit fails here until it is classed: one that
     /// carries a person's words, a program's call or another window's content goes on a channel main's page makes instead, as the door's
-    /// calls and the snapshot have since item 163p. Tauri's own window events are not the shell's source and are not here (main's
-    /// `dragDropEnabled` is false, so no dropped path is one of them).
+    /// calls and the snapshot have since item 163p, and dictation's words since the lead's review of 163n (`voice.rs`, which emits nothing
+    /// now). Tauri's own window events are not the shell's source and are not here (main's `dragDropEnabled` is false, so no dropped path
+    /// is one of them); the plugins' emits are the next pin's.
     #[test]
     fn every_app_event_the_shell_emits_is_known_and_classed() {
         // (file, the event as its emit names it, what it carries)
-        let classed: [(&str, &str, &str); 12] = [
+        let classed: [(&str, &str, &str); 9] = [
             ("disk.rs", "EVENT", "data: the home volume's free bytes, where it is mounted and a level (`disk-level`)"),
             ("lib.rs", "\"session-fg\"", "data: a terminal session's number and the agent program in front in it, such as `claude`"),
             ("term_daemon/page.rs", "\"daemon-quit-ask\"", "data: how many terminals and agents the helper keeps running"),
             ("term_link.rs", "\"term-link\"", "data: the terminal id a `manut://` link named, sent to main"),
             ("tray.rs", "HIDDEN_EVENT", "nothing (`window-hidden`)"),
-            ("voice.rs", "ENDED_EVENT", "data: a dictation's number, and an error code at most, never words (`voice-ended`)"),
-            ("voice.rs", "ENDED_EVENT", "the same, when dictation could not start"),
-            ("voice.rs", "HEARD_EVENT", "data: the words dictation heard, as the person speaks (`voice-heard`)"),
             ("windows.rs", "\"windows-changed\"", "nothing: the other window's hint to read again"),
             ("windows.rs", "\"windows-changed\"", "nothing: main's hint that its second window was destroyed"),
             ("windows/focus.rs", "MENU_HINT", "nothing (`menu-close`): the request itself is taken once by command"),
@@ -3300,55 +3349,7 @@ mod tests {
         ];
         assert_eq!(crate::disk::EVENT, "disk-level");
         assert_eq!(crate::tray::HIDDEN_EVENT, "window-hidden");
-        assert_eq!((crate::voice::HEARD_EVENT, crate::voice::ENDED_EVENT), ("voice-heard", "voice-ended"));
         assert_eq!(focus::MENU_HINT, "menu-close");
-        /// The event of each emit in `code`: the first argument of `emit`, `emit_str`, `emit_filter` and `emit_str_filter`, the second of
-        /// `emit_to` and `emit_str_to`.
-        fn events(code: &str) -> Vec<String> {
-            let mut out = Vec::new();
-            for (needle, index) in [(".emit(", 0), (".emit_str(", 0), (".emit_filter(", 0), (".emit_str_filter(", 0), (".emit_to(", 1), (".emit_str_to(", 1)] {
-                let mut from = 0;
-                while let Some(at) = code[from..].find(needle) {
-                    let start = from + at + needle.len();
-                    out.push(argument(&code[start..], index));
-                    from = start;
-                }
-            }
-            out
-        }
-        fn argument(args: &str, index: usize) -> String {
-            let (mut depth, mut n, mut begin, mut quoted, mut escaped) = (0usize, 0usize, 0usize, false, false);
-            for (i, c) in args.char_indices() {
-                if quoted {
-                    (quoted, escaped) = (escaped || c != '"', !escaped && c == '\\');
-                    continue;
-                }
-                match c {
-                    '"' => quoted = true,
-                    '(' | '[' | '{' => depth += 1,
-                    ')' | ']' | '}' if depth > 0 => depth -= 1,
-                    ',' | ')' if depth == 0 => {
-                        if n == index {
-                            return args[begin..i].trim().to_string();
-                        }
-                        n += 1;
-                        begin = i + 1;
-                    }
-                    _ => {}
-                }
-            }
-            panic!("an emit's arguments could not be read: {}", &args[..args.len().min(80)]);
-        }
-        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    walk(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    out.push(path);
-                }
-            }
-        }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         walk(&root, &mut files);
@@ -3374,10 +3375,77 @@ mod tests {
             }
         }
         emitting.sort();
-        assert_eq!(emitting, ["disk.rs", "lib.rs", "term_daemon/page.rs", "term_link.rs", "tray.rs", "voice.rs", "windows.rs", "windows/focus.rs"]);
+        assert_eq!(emitting, ["disk.rs", "lib.rs", "term_daemon/page.rs", "term_link.rs", "tray.rs", "windows.rs", "windows/focus.rs"]);
         found.sort();
         let mut expected: Vec<(String, String)> = classed.iter().map(|(file, event, _)| (file.to_string(), event.to_string())).collect();
         expected.sort();
         assert_eq!(found, expected);
+    }
+
+    /// Item 163n, the lead's review of it: the pin above reads the shell's own source, and a plugin's emits are not there. Every Tauri plugin
+    /// the app is built with (`Cargo.toml`) is listed here with the version `Cargo.lock` holds and the app events its source emits at that
+    /// version, so a new plugin or a new version of one fails here until its source is read again. Wherever Cargo has a plugin's source
+    /// (it unpacks every crate it builds into its registry, so on any computer that built this test, every plugin built for its system),
+    /// the events are read from it as well, with the same reader as the shell's. One plugin emits: the deep-link plugin broadcasts every
+    /// URL opened with the app's scheme, whole, as `deep-link://new-url`, before the app reads it (an `app.emit` in its `on_event` on macOS,
+    /// and in `handle_cli_arguments`, which the single-instance plugin calls, on Windows and Linux; neither takes a target or an option), so
+    /// the second window's page could hear it by name. It cannot be aimed at main, and is a condition on turning the second window's switch
+    /// on (`docs/decisions/163n-window-final.md`).
+    #[test]
+    fn every_plugin_the_app_is_built_with_is_known_with_the_app_events_it_emits() {
+        // (crate, the version Cargo.lock holds, the events its source emits as each emit names them)
+        let known: [(&str, &str, &[&str]); 8] = [
+            ("tauri-plugin-deep-link", "2.6.3", &["\"deep-link://new-url\""]),
+            ("tauri-plugin-dialog", "2.8.4", &[]),
+            ("tauri-plugin-global-shortcut", "2.4.1", &[]),
+            ("tauri-plugin-notification", "2.8.1", &[]),
+            ("tauri-plugin-opener", "2.7.3", &[]),
+            ("tauri-plugin-process", "2.4.0", &[]),
+            // emits nothing itself: on Windows and Linux it hands a second launch's link to the deep-link plugin, which broadcasts it
+            ("tauri-plugin-single-instance", "2.5.5", &[]),
+            ("tauri-plugin-updater", "2.14.1", &[]),
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        let mut built: Vec<&str> = manifest
+            .lines()
+            .filter_map(|l| l.split_once(" = ").map(|(name, _)| name.trim()))
+            .filter(|name| name.starts_with("tauri-plugin-"))
+            .collect();
+        built.sort();
+        built.dedup();
+        assert_eq!(built, known.iter().map(|k| k.0).collect::<Vec<_>>(), "a plugin was added or taken away: read its source for app events");
+        let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+        let locked = |name: &str| {
+            let head = format!("name = \"{name}\"\nversion = \"");
+            let rest = &lock[lock.find(&head).unwrap_or_else(|| panic!("{name} is not in Cargo.lock")) + head.len()..];
+            rest[..rest.find('"').unwrap()].to_string()
+        };
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".cargo"));
+        let registries: Vec<std::path::PathBuf> =
+            std::fs::read_dir(cargo_home.join("registry").join("src")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        let mut read = Vec::new();
+        for (name, version, emits) in known {
+            assert_eq!(locked(name), version, "{name} is at another version now: read its source for app events again, then change this list");
+            let Some(source) = registries.iter().map(|r| r.join(format!("{name}-{version}")).join("src")).find(|p| p.is_dir()) else { continue };
+            let mut files = Vec::new();
+            walk(&source, &mut files);
+            let mut found: Vec<String> = files
+                .iter()
+                .flat_map(|file| {
+                    // what runs, without the comments that describe an event by name
+                    let code: String = std::fs::read_to_string(file).unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+                    events(&code)
+                })
+                .collect();
+            found.sort();
+            found.dedup();
+            assert_eq!(found, emits.iter().map(|e| e.to_string()).collect::<Vec<_>>(), "{name} {version}");
+            read.push(name);
+        }
+        // the deep-link plugin is built on every system, so its source is always there to read; were it not found, nothing was read
+        assert!(read.contains(&"tauri-plugin-deep-link"), "no plugin's source was found under {}: set CARGO_HOME", cargo_home.display());
     }
 }

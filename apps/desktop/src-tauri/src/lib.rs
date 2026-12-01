@@ -3131,8 +3131,9 @@ mod tests {
     fn run_installs_the_guard_the_hook_and_the_command_and_builds_main_through_the_one_builder() {
         // main's to call: the caller guard gives a registered secondary only the bridge, and none of these is on it (item 163g adds the
         // two that give the display back and read it, and item 163l the two that bring a window forward)
-        // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen"] {
+        // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
+        // review of 163n the one that hands it dictation's words on one
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }

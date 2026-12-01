@@ -1,6 +1,8 @@
 // The two halves voice needs, behind interfaces the tests drive with stand-ins (mic.test.ts, mode.test.ts):
-// - Ears: the shell's listening (src-tauri/src/voice.rs): `voice_status`, `voice_listen`, `voice_stop`, and the words as
-//   `voice-heard` events until `voice-ended`. The page never touches the audio; it hears only the words.
+// - Ears: the shell's listening (src-tauri/src/voice.rs): `voice_status`, `voice_listen`, `voice_stop`, and the words, then
+//   the end, on a channel this page makes for each recognition and gives `voice_listen`. The page never touches the audio; it
+//   hears only the words. Never an app event (item 163n, the lead's review): one reaches every window whose page listens for
+//   its name, the second window's included, and these are the person's words (engine.test.ts).
 // - Mouth: reading aloud with the web view's own speechSynthesis, which speaks with the Mac's own voices, on the Mac.
 // In a plain browser (dev, e2e) with `window.__manutVoiceMock` set, a stand-in pair records every call in
 // `window.__manutVoice` and lets a test say words and finish speaking; without it the box offers no voice there.
@@ -56,18 +58,11 @@ export const voiceOffered = (): boolean => (inTauri() && isMacPlatform()) || moc
 /** How long the page waits for the end after `stop` before it calls the recognition over itself. */
 const STOP_GRACE_MS = 4_000;
 
-interface HeardPayload {
-  id: number;
-  text: string;
-  final: boolean;
-}
-interface EndedPayload {
-  id: number;
-  error: string | null;
-}
+/** What the shell says about one recognition on its channel (voice.rs `Said`): the words so far, then the end. */
+type Said = { kind: "heard"; id: number; text: string; final: boolean } | { kind: "ended"; id: number; error: string | null };
 
-/** The shell's listening. Events are taken from before the start, so none is missed between the shell's answer and the
- *  page reading it, and each is matched to the recognition's id. */
+/** The shell's listening. The channel is made before the start, so nothing said between the shell's answer and the page
+ *  reading it is missed, and each message is matched to the recognition's id. */
 function tauriEars(): Ears {
   return {
     async status(lang) {
@@ -75,37 +70,36 @@ function tauriEars(): Ears {
       return invoke<HearStatus>("voice_status", { lang });
     },
     async listen(lang, apple, on) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const { listen } = await import("@tauri-apps/api/event");
+      const { invoke, Channel } = await import("@tauri-apps/api/core");
       let id: number | null = null;
       let over = false;
       let grace: ReturnType<typeof setTimeout> | null = null;
-      const early: (["heard", HeardPayload] | ["ended", EndedPayload])[] = [];
-      const offs: (() => void)[] = [];
+      const early: Said[] = [];
+      const said = new Channel<Said>();
       const finish = () => {
         over = true;
         if (grace) clearTimeout(grace);
-        offs.forEach((off) => off());
+        said.onmessage = () => {};
       };
-      const take = (kind: "heard" | "ended", p: HeardPayload | EndedPayload) => {
-        if (over || p.id !== id) return;
-        if (kind === "heard") on.heard((p as HeardPayload).text, (p as HeardPayload).final);
+      const take = (s: Said) => {
+        if (over || s.id !== id) return;
+        if (s.kind === "heard") on.heard(s.text, s.final);
         else {
           finish();
-          on.ended((p as EndedPayload).error ?? undefined);
+          on.ended(s.error ?? undefined);
         }
       };
-      offs.push(await listen<HeardPayload>("voice-heard", (e) => (id === null ? early.push(["heard", e.payload]) : take("heard", e.payload))));
-      offs.push(await listen<EndedPayload>("voice-ended", (e) => (id === null ? early.push(["ended", e.payload]) : take("ended", e.payload))));
+      // set before the channel goes to the shell: a message that comes before a handler is set is not replayed
+      said.onmessage = (s) => (id === null ? early.push(s) : take(s));
       let started: { id: number; route: Route };
       try {
-        started = await invoke<{ id: number; route: Route }>("voice_listen", { lang, apple });
+        started = await invoke<{ id: number; route: Route }>("voice_listen", { lang, apple, onSaid: said });
       } catch (e) {
         finish();
         throw e;
       }
       id = started.id;
-      for (const [kind, p] of early) take(kind, p);
+      for (const s of early) take(s);
       return {
         route: started.route,
         stop() {

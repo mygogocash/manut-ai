@@ -5,7 +5,13 @@
 //! macOS: the Speech framework's `SFSpeechRecognizer`, fed from `AVAudioEngine`'s input node through a tap whose
 //! buffers go straight into an `SFSpeechAudioBufferRecognitionRequest`, in memory. Nothing of the audio is ever written:
 //! there is no file, no `AVAudioFile` and no recorder here, and neither the audio nor the words heard go to a log; the
-//! words go only to the page, in the `voice-heard` event. The test at the bottom reads this file and holds it to that.
+//! words go only to the page that started the recognition, on the channel it gave `voice_listen`. The tests at the bottom
+//! read this file and hold it to that.
+//!
+//! Never an app event (item 163n, the lead's review): an event reaches every window whose page listens for its name, and the
+//! second window's page may listen (its grant cannot name which events), so a script there could have heard every word
+//! dictated in main as it was spoken. A channel reaches the page that made it alone, and only main's page may call
+//! `voice_listen` (the caller guard gives the second window the bridge and no other command).
 //!
 //! Where the words are made. Apple's documentation says a request keeps its audio on the Mac when
 //! `requiresOnDeviceRecognition` is set, and that the setting is honored only while the recognizer's
@@ -18,16 +24,11 @@
 //! (Windows, Linux) there is no voice, and every command says so.
 
 use serde::Serialize;
+use tauri::ipc::Channel;
 
 /// The languages a person may speak to the box, as the Speech framework names them. Thai and English are the two the
 /// owner asked for; US English is the English this Mac recognizes on its own (docs/voice.md).
 pub const LANGS: [&str; 2] = ["th-TH", "en-US"];
-
-/// What the page hears about one recognition as the words come: the text heard so far (the recognizer revises it as it
-/// goes, so each event replaces the last), and whether it is the last one.
-pub const HEARD_EVENT: &str = "voice-heard";
-/// The recognition ended: by the person, by the recognizer (its own end, an error, a minute's limit) or by a cancel.
-pub const ENDED_EVENT: &str = "voice-ended";
 
 /// Whether the person let this app use the microphone or speech recognition, as macOS keeps it.
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,6 +97,8 @@ pub struct Started {
     pub route: Route,
 }
 
+/// The words heard so far in one recognition (the recognizer revises them as it goes, so each replaces the last), and
+/// whether they are the last.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Heard {
@@ -105,6 +108,7 @@ pub struct Heard {
     pub done: bool,
 }
 
+/// The recognition ended: by the person, by the recognizer (its own end, an error, a minute's limit) or by a cancel.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Ended {
@@ -112,6 +116,16 @@ pub struct Ended {
     /// Why it ended badly, as a code the page puts into words (`failed`, `input`); none when it simply ended. It never
     /// carries what was heard.
     pub error: Option<String>,
+}
+
+/// What one recognition tells the page that started it, on the channel that page gave `voice_listen` (item 163n): its words
+/// as they come, then its end. Both go on the one channel, in the order they were sent, so the last words never arrive after
+/// the end that would have the page drop them.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Said {
+    Heard(Heard),
+    Ended(Ended),
 }
 
 /// One of the languages offered (`LANGS`); anything else is refused before a recognizer is made.
@@ -166,10 +180,11 @@ pub async fn voice_status(app: tauri::AppHandle, lang: String) -> Result<Status,
 }
 
 /// Start listening in `lang`: macOS's own prompts for the microphone and speech recognition show here the first time,
-/// then the recognition starts on this Mac, or on Apple's servers only with `apple` (the person's yes). The words come
-/// as `voice-heard` events until `voice-ended`.
+/// then the recognition starts on this Mac, or on Apple's servers only with `apple` (the person's yes). The words come on
+/// `on_said`, the channel the page made for this recognition, until its end comes on it too. A command of main's alone
+/// (the caller guard gives a registered second window the bridge and no other), so the words reach main's page alone.
 #[tauri::command]
-pub async fn voice_listen(app: tauri::AppHandle, lang: String, apple: bool) -> Result<Started, String> {
+pub async fn voice_listen(app: tauri::AppHandle, lang: String, apple: bool, on_said: Channel<Said>) -> Result<Started, String> {
     if !lang_ok(&lang) {
         return Err("unsupported".into());
     }
@@ -184,24 +199,22 @@ pub async fn voice_listen(app: tauri::AppHandle, lang: String, apple: bool) -> R
         if mic == Access::NotAsked {
             wait(on_main(&app, mac::ask_mic).await?).await?;
         }
-        let handle = app.clone();
-        on_main(&app, move || mac::start(handle, &lang, apple)).await?
+        on_main(&app, move || mac::start(on_said, &lang, apple)).await?
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, apple);
+        let _ = (app, apple, on_said);
         Err("not-here".into())
     }
 }
 
-/// Stop recognition `id`. With `keep` the words heard so far are finished and the last `voice-heard` comes; without it
-/// they are dropped at once. Either way `voice-ended` follows, and a recognition that already ended is left alone.
+/// Stop recognition `id`. With `keep` the words heard so far are finished and the last of them come; without it they are
+/// dropped at once. Either way its end follows on its channel, and a recognition that already ended is left alone.
 #[tauri::command]
 pub async fn voice_stop(app: tauri::AppHandle, id: u32, keep: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let handle = app.clone();
-        on_main(&app, move || mac::stop(&handle, id, keep)).await
+        on_main(&app, move || mac::stop(id, keep)).await
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -234,7 +247,7 @@ async fn wait(rx: std::sync::mpsc::Receiver<()>) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{may_listen, same_locale, Access, Ended, Heard, Route, Started, Status, ENDED_EVENT, HEARD_EVENT};
+    use super::{may_listen, same_locale, Access, Ended, Heard, Route, Said, Started, Status};
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::{Bool, NSObjectProtocol};
@@ -249,16 +262,17 @@ mod mac {
     use std::cell::{Cell, RefCell};
     use std::ptr::NonNull;
     use std::sync::mpsc::{channel, Receiver};
-    use tauri::{AppHandle, Emitter};
+    use tauri::ipc::Channel;
 
     /// The one recognition that runs, and everything it holds: the engine and its tap, the request the tap feeds, the
-    /// task and its recognizer. Dropping it lets them all go.
+    /// task and its recognizer, and the channel of the page that started it. Dropping it lets them all go.
     struct Live {
         id: u32,
         engine: Retained<AVAudioEngine>,
         request: Retained<SFSpeechAudioBufferRecognitionRequest>,
         task: Retained<SFSpeechRecognitionTask>,
         _recognizer: Retained<SFSpeechRecognizer>,
+        said: Channel<Said>,
     }
 
     thread_local! {
@@ -327,8 +341,9 @@ mod mac {
     }
 
     /// Ends the live recognition `id`, if it is still the live one: the engine stops and the tap comes off, so no more
-    /// audio is taken, and the request is told no more is coming. `cancel` also drops what was heard.
-    fn end(id: u32, cancel: bool) -> bool {
+    /// audio is taken, and the request is told no more is coming. `cancel` also drops what was heard. The channel of the
+    /// page that started it, when it was still live.
+    fn end(id: u32, cancel: bool) -> Option<Channel<Said>> {
         let live = LIVE.with(|l| {
             let mut l = l.borrow_mut();
             if l.as_ref().is_some_and(|x| x.id == id) {
@@ -336,8 +351,7 @@ mod mac {
             } else {
                 None
             }
-        });
-        let Some(live) = live else { return false };
+        })?;
         unsafe {
             live.engine.stop();
             live.engine.inputNode().removeTapOnBus(0);
@@ -348,17 +362,18 @@ mod mac {
                 live.task.finish();
             }
         }
-        true
+        Some(live.said)
     }
 
-    pub fn stop(app: &AppHandle, id: u32, keep: bool) {
-        if end(id, !keep) && !keep {
+    pub fn stop(id: u32, keep: bool) {
+        let Some(said) = end(id, !keep) else { return };
+        if !keep {
             // a cancelled task may report nothing more, so the page hears the end from here
-            let _ = app.emit(ENDED_EVENT, Ended { id, error: None });
+            let _ = said.send(Said::Ended(Ended { id, error: None }));
         }
     }
 
-    pub fn start(app: AppHandle, lang: &str, apple: bool) -> Result<Started, String> {
+    pub fn start(said: Channel<Said>, lang: &str, apple: bool) -> Result<Started, String> {
         if LIVE.with(|l| l.borrow().is_some()) {
             return Err("busy".into());
         }
@@ -409,23 +424,24 @@ mod mac {
                 return Err("input".into());
             }
 
-            let sink = app.clone();
+            // the words and the end go on the page's own channel, in order, and to no other page
+            let sink = said.clone();
             let handler = RcBlock::new(move |result: *mut SFSpeechRecognitionResult, error: *mut NSError| {
                 let mut done = !error.is_null();
                 if let Some(result) = result.as_ref() {
                     done |= result.isFinal();
                     let text = result.bestTranscription().formattedString().to_string();
-                    let _ = sink.emit(HEARD_EVENT, Heard { id, text, done: result.isFinal() });
+                    let _ = sink.send(Said::Heard(Heard { id, text, done: result.isFinal() }));
                 }
                 if done {
                     end(id, false);
                     // only the error's kind goes to the page, never its message
                     let error = error.as_ref().map(|e| format!("failed:{}:{}", e.domain(), e.code()));
-                    let _ = sink.emit(ENDED_EVENT, Ended { id, error });
+                    let _ = sink.send(Said::Ended(Ended { id, error }));
                 }
             });
             let task = recognizer.recognitionTaskWithRequest_resultHandler(&request, &handler);
-            LIVE.with(|l| *l.borrow_mut() = Some(Live { id, engine, request, task, _recognizer: recognizer }));
+            LIVE.with(|l| *l.borrow_mut() = Some(Live { id, engine, request, task, _recognizer: recognizer, said }));
             Ok(Started { id, route })
         }
     }
@@ -488,10 +504,13 @@ mod tests {
 
     #[test]
     fn tells_the_page_the_words_and_the_end_in_its_own_names() {
-        let heard = serde_json::to_value(Heard { id: 3, text: "สวัสดี".into(), done: true }).unwrap();
-        assert_eq!(heard, serde_json::json!({ "id": 3, "text": "สวัสดี", "final": true }));
-        let ended = serde_json::to_value(Ended { id: 3, error: None }).unwrap();
-        assert_eq!(ended, serde_json::json!({ "id": 3, "error": null }));
+        // on the page's channel, each says which it is (`engine.ts` reads `kind`)
+        let heard = serde_json::to_value(Said::Heard(Heard { id: 3, text: "สวัสดี".into(), done: true })).unwrap();
+        assert_eq!(heard, serde_json::json!({ "kind": "heard", "id": 3, "text": "สวัสดี", "final": true }));
+        let ended = serde_json::to_value(Said::Ended(Ended { id: 3, error: None })).unwrap();
+        assert_eq!(ended, serde_json::json!({ "kind": "ended", "id": 3, "error": null }));
+        let failed = serde_json::to_value(Said::Ended(Ended { id: 4, error: Some("failed:kAFAssistantErrorDomain:1110".into()) })).unwrap();
+        assert_eq!(failed, serde_json::json!({ "kind": "ended", "id": 4, "error": "failed:kAFAssistantErrorDomain:1110" }));
         let s = serde_json::to_value(status(true)).unwrap();
         assert_eq!(s["onDevice"], true);
         assert_eq!(s["mic"], "allowed");
@@ -551,7 +570,34 @@ mod tests {
         for banned in ["std::fs", "File::", "AVAudioFile", "AVAudioRecorder", "println!", "eprintln!", "dbg!", "log::", "tracing::", "write!", "writeln!", ".write("] {
             assert!(!code.contains(banned), "{banned}");
         }
-        // the words go to the page in one event and nowhere else
-        assert_eq!(code.matches("HEARD_EVENT, Heard").count(), 1);
+        // the words go to the page in one place and nowhere else
+        assert_eq!(code.matches("Said::Heard(").count(), 1);
+    }
+
+    /// Item 163n, the lead's review: the words dictated in main reach main's page alone. They go on the channel the page that
+    /// started the recognition gave `voice_listen`, with the end on the same channel, and never as an app event, which the second
+    /// window's page could hear by asking for its name (Tauri lets a listener whose target is Any hear every emit, `emit_to` main
+    /// included, and the window's grant to listen cannot name which events). The guard that keeps `voice_listen` main's alone is
+    /// `lib.rs`'s; the shell's list of app events (`windows.rs`) has nothing of this file's.
+    #[test]
+    fn the_words_go_on_the_channel_of_the_page_that_listens_and_never_as_an_app_event() {
+        let src = include_str!("voice.rs");
+        let code: String = src[..src.find("#[cfg(test)]\nmod tests").unwrap()]
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        // nothing here can emit: an emit needs Tauri's `Emitter` in scope, by name
+        for banned in ["Emitter", ".emit(", ".emit_to(", ".emit_filter(", ".emit_str(", "tauri::*", "tauri::{*"] {
+            assert!(!code.contains(banned), "{banned}");
+        }
+        // the command takes the page's channel, the live recognition keeps it, and every word and end is sent on it
+        assert!(code.contains("pub async fn voice_listen(app: tauri::AppHandle, lang: String, apple: bool, on_said: Channel<Said>)"));
+        assert!(code.contains("mac::start(on_said, &lang, apple)"));
+        assert!(code.contains("said: Channel<Said>,"));
+        assert_eq!(code.matches("sink.send(Said::Heard(").count(), 1);
+        assert_eq!(code.matches("sink.send(Said::Ended(").count(), 1);
+        // a cancel's end goes on the channel of the recognition it ended
+        assert_eq!(code.matches("said.send(Said::Ended(").count(), 1);
     }
 }

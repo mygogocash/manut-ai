@@ -632,9 +632,14 @@ bridge commands and `plugin:event|listen` and nothing else; a framed or remote p
 included, and nothing runs; a frame's channel fetch is refused; a revoked window's page reaches no bridge command. Events go further than
 the ACL: Tauri lets a listener with target `Any` hear every emit, `emit_to` included (2.12.7 `event/listener.rs` `match_any_or_filter`),
 and its event permission has no scope by name, so `windows.rs`'s `every_app_event_the_shell_emits_is_known_and_classed` pins every
-app-wide event the shell emits, each classed: a new one fails until it is judged. Five carry data a script bug in the second window's
-page could hear by listening for their names (`voice-heard`'s dictated words, `session-fg`, `term-link`, `disk-level`, `daemon-quit-ask`);
-none is read as a command or an answer, and the window's page listens for two names only (`secondary.test.ts`).
+app-wide event the shell emits, each classed: a new one fails until it is judged. Four carry data a script bug in the second window's
+page could hear by listening for their names (`session-fg`, `term-link`, `disk-level`, `daemon-quit-ask`); none is read as a command or
+an answer, and the window's page listens for two names only (`secondary.test.ts`). Dictation's words were a fifth (`voice-heard`): since
+the lead's review of 163n they go, with dictation's end, on a channel main's page makes for each recognition and gives `voice_listen`
+(`voice.rs`, `voice/engine.ts`). The plugins' emits are pinned beside the shell's, each plugin by its locked version and read from its
+source where Cargo has it (`every_plugin_the_app_is_built_with_is_known_with_the_app_events_it_emits`). One emits: the deep-link plugin
+broadcasts every URL opened with the app's scheme, whole, as `deep-link://new-url`, with no way to aim it at main, so it is a condition on
+turning the switch on (`docs/decisions/163n-window-final.md`).
 
 **Packaged content policies.** The second window's page uses nothing the release policy refuses, read from every module it can reach
 and its stylesheets (`secondary.test.ts`): no code from a string, no markup written as text, no request but the shell's, no other site's
