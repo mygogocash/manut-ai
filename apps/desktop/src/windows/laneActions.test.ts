@@ -330,6 +330,24 @@ describe("a message is sent once", () => {
   });
 });
 
+describe("typing after a return that did not go", () => {
+  it("is not a draft for each key, however long ago the person began typing before the return flushed the pause", async () => {
+    // main refuses the return, so the window stays and the person goes on typing
+    const { actions } = await rig({}, (b) => ({ ...b, enqueue: async (i) => (i.action.kind === "return" ? { ok: false, reason: "queue_full" } : b.enqueue(i)) }));
+    types(actions, "one");
+    await drive(actions.giveBack());
+    expect(actions.getState().note).toBe("return_failed");
+    await flush(DRAFT_MAX_MS * 2);
+    effects.length = 0;
+    for (const text of ["one x", "one xy", "one xyz"]) {
+      types(actions, text);
+      await flush(50);
+    }
+    await flush(DRAFT_MS + 100);
+    expect(effects.filter((e) => e.op === "draft")).toEqual([{ op: "draft", text: "one xyz" }]);
+  });
+});
+
 describe("a draft is retained", () => {
   it("reaches main before the lane is given back, and the return is asked only then", async () => {
     const { actions } = await rig();

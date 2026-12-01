@@ -136,24 +136,24 @@
   align-items: center;
   gap: 8px;
 }
-.lane-btn {
+.lane-act {
   padding: 5px 12px;
   color: var(--ink);
   border: 1px solid var(--line-strong);
   border-radius: var(--rad-sm);
 }
-.lane-btn:hover:not(:disabled) {
+.lane-act:hover:not(:disabled) {
   background: var(--hover);
 }
-.lane-btn.primary {
+.lane-act.primary {
   color: var(--aui-on-primary);
   background: var(--aui-primary);
   border-color: var(--aui-primary);
 }
-.lane-btn:focus-visible {
+.lane-act:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.lane-btn:disabled {
+.lane-act:disabled {
   opacity: 0.5;
 }

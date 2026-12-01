@@ -298,6 +298,9 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           completion = await execute(next.value);
           told = false;
           dirty = true;
+          // An effect that ended after the binding was let go (the display gave up waiting for it, item 163g) still tells the shell how it
+          // ended, once: the shell's one slot is held until main does, and no later window could be made. Nothing is run again.
+          if (stopped) await tell();
         }
       }
       if (!stopped && !closing) await publish();

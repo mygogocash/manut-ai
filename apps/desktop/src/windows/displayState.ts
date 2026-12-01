@@ -12,7 +12,7 @@ export type Phase = "main" | "opening" | "secondary" | "returning";
 /** Why the last move ended with the lane in main, when the person did not ask for it: the words each has are `second.note*`. */
 export type Note = "open_failed" | "not_ready" | "closed" | "scope";
 
-export interface DisplayState {
+interface DisplayState {
   readonly phase: Phase;
   /** The lane being moved, or whose note is being said. */
   readonly laneId: string | null;

@@ -563,6 +563,26 @@ describe("ending what main runs for the window (item 163g)", () => {
     expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "maybe" }]);
   });
 
+  it("tells the shell how an effect that ended after the binding was let go ended, once, and runs nothing again", async () => {
+    let finish!: (sent: boolean) => void;
+    const t = setup({ sendResult: () => new Promise<boolean>((resolve) => (finish = resolve)) });
+    const inner = shell.bridgeFor("main");
+    const complete = vi.fn(inner.complete);
+    const binding = await ownerFor(t.access, { ...inner, complete });
+    const client = await viewOf();
+    const sending = intentFor(client, { kind: "send", text: "late" });
+    await client.send(sending);
+    await flush();
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "late" }]);
+    // the display gave up waiting for it and let the binding go, and then the effect ends
+    binding.stop();
+    finish(true);
+    await flush(POLL_MS * 3);
+    expect(finalOf(sending.operationId)).toEqual({ state: "accepted", reason: "completed" });
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(t.calls).toHaveLength(1);
+  });
+
   it("is nothing to wait for when nothing runs, and stops cleanly after", async () => {
     const t = setup();
     const binding = await ownerFor(t.access);

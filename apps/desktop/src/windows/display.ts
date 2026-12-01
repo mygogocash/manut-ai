@@ -28,7 +28,7 @@ export const RETURN_WAIT_MS = 5_000;
 /** How long the note of an unrequested return is said. */
 export const NOTE_MS = 8_000;
 
-export type OpenResult =
+type OpenResult =
   | { readonly ok: true }
   // `busy`: a lane is already in the window or on its way, and the shell has one; `not_a_lane`: no such lane runs as a chat here;
   // `not_available`: the window could not be made (the lane is where it was)
@@ -40,7 +40,7 @@ export interface DisplayBinding {
   stop(): void;
 }
 
-export interface DisplayDeps {
+interface DisplayDeps {
   readonly shell: DisplayShell;
   /** The lane as main has it: whether it runs as a chat, and the runtime and shop it is under. */
   readonly access: Pick<LaneAccess, "scope" | "read">;

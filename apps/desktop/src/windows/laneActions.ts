@@ -22,7 +22,7 @@ export const DEADLINE_MS = 15_000;
 /** How long the page waits for main to finish an intent it has begun. Past it the outcome is unknown, and nothing is sent again. */
 export const SETTLE_MS = 20_000;
 /** How often a refused-before-it-began intent is made again against a view read again. */
-export const ATTEMPTS = 3;
+const ATTEMPTS = 3;
 /** How long a return waits for the words in the box to reach main before it gives up and leaves the lane where it is. */
 export const FLUSH_MS = 3_000;
 /** The most the box holds, which is what main's own draft keeps (app/drafts.ts, held equal by laneActions.test.ts). */
@@ -72,7 +72,7 @@ export interface LaneActions {
   dispose(): void;
 }
 
-export interface LaneActionsDeps {
+interface LaneActionsDeps {
   readonly client: {
     getSnapshot(): ViewState;
     send(input: unknown): Promise<Result<Receipt>>;
@@ -234,6 +234,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
   async function flush(): Promise<boolean> {
     clearTimeout(timer);
     timer = undefined;
+    typingSince = null;
     let give: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<boolean>((resolve) => (give = setTimeout(() => resolve(false), FLUSH_MS)));
     // a pump that is going is awaited, and one more is started for words typed while it ran
@@ -266,6 +267,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       set({ sending: true, note: null });
       clearTimeout(timer);
       timer = undefined;
+      typingSince = null;
       // the draft in flight, if any, ends first: it is the same words, and main's send uses the draft up
       if (pumping) await pumping;
       const outcome = await run(() => ({ kind: "send", text: words }));

@@ -38,7 +38,7 @@ function AskCard({ row, state, waiting, actions }: { row: AskRow; state: LaneSta
             <button
               key={option.id}
               type="button"
-              className={`lane-btn${option.id === "deny" ? "" : " primary"}`}
+              className={`lane-act${option.id === "deny" ? "" : " primary"}`}
               disabled={busy || waiting}
               data-testid={`second-ask-${option.id}`}
               onClick={() => void actions.answer(row.itemId, option.id)}
@@ -141,10 +141,10 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
         <p className="lane-note" role="status" data-testid="second-note">
           {state.note ? t(BOX_NOTES[state.note]) : ""}
         </p>
-        <button type="button" className="lane-btn" disabled={state.stopping || waiting} data-testid="second-stop" onClick={() => void actions.stop()}>
+        <button type="button" className="lane-act" disabled={state.stopping || waiting} data-testid="second-stop" onClick={() => void actions.stop()}>
           {t("second.stop")}
         </button>
-        <button type="submit" className="lane-btn primary" disabled={state.sending || waiting || empty} aria-busy={state.sending} data-testid="second-send">
+        <button type="submit" className="lane-act primary" disabled={state.sending || waiting || empty} aria-busy={state.sending} data-testid="second-send">
           {t("second.send")}
         </button>
       </div>
@@ -162,7 +162,7 @@ export function LaneView({ view, state, waiting, actions }: { view: LaneSnapshot
         <h1 className="second-title lane-title" title={view.title} data-testid="second-title">
           {view.title}
         </h1>
-        <button type="button" className="lane-btn" disabled={state.returning || waiting} data-testid="second-return" onClick={() => void actions.giveBack()}>
+        <button type="button" className="lane-act" disabled={state.returning || waiting} data-testid="second-return" onClick={() => void actions.giveBack()}>
           {state.returning ? t("second.returning") : t("second.return")}
         </button>
       </header>
