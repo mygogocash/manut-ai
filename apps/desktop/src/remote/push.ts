@@ -11,6 +11,7 @@
 //   that opens inside that gap is not pushed for: the phone was told less than two minutes ago and that notification
 //   still stands. Asks already open when the switch turns on are never pushed for, since the person was just at the Mac.
 import { pushAddressOk } from "@manut/remote-channel";
+import type { Told } from "../lib/askTold";
 
 /** The least time between two pushes from this Mac. The relay allows one Mac 30 an hour (`RelayObject.pushesPerHour`), so
  *  this Mac never reaches that. */
@@ -77,6 +78,11 @@ export class PushPlan {
   #seen = new Set<string>();
   #last = Number.NEGATIVE_INFINITY;
 
+  /** `told` is the ledger of asks an earlier life of this page told the phones of (item 153i): while the terminal helper is on,
+   *  a lane it kept comes back after a restart with its waiting ask rebuilt under the same request id, and that ask is not
+   *  pushed for twice. With no ledger, or the helper off, an ask is new to every life, as before. */
+  constructor(private readonly told?: Told) {}
+
   /** The asks open now are taken as already told: the switch just turned on, with the person at the Mac. */
   seed(open: Iterable<string>): void {
     this.#seen = new Set(open);
@@ -86,8 +92,14 @@ export class PushPlan {
    *  push should go now: an ask opened that was not seen before, and the last push was at least `PUSH_GAP_MS` ago. Every
    *  ask open now counts as seen afterwards, pushed for or not, and asks no longer open are let go. */
   consider(open: Iterable<string>, now: number, canPush: boolean): boolean {
+    // The ledger of what an earlier life told is read once, with the saved switch (`toldReady`, as `askTold.ts` asks). Until then
+    // nothing is weighed or counted as seen, so an ask that came first is weighed against it once it is read, and kept in it,
+    // never pushed for a second time (153i review).
+    if (this.told && !this.told.started()) return false;
     const asks = new Set(open);
-    const fresh = [...asks].some((ask) => !this.#seen.has(ask));
+    const unseen = [...asks].filter((ask) => !this.#seen.has(ask));
+    const fresh = unseen.some((ask) => !this.told?.earlier(ask));
+    for (const ask of unseen) this.told?.keep(ask);
     this.#seen = asks;
     if (!fresh || !canPush || now - this.#last < PUSH_GAP_MS) return false;
     this.#last = now;

@@ -17,11 +17,30 @@ const WORDS = {
 export function SecondaryView({ model, client, bridge }: { model: SecondaryModel; client: LaneClient; bridge: Pick<WindowBridge, "receipt"> }) {
   const screen = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   if (screen.kind === "ready") return <LaneHost client={client} bridge={bridge} stale={screen.stale} />;
-  const [title, note] = WORDS[screen.kind];
+  return <Message kind={screen.kind} />;
+}
+
+/** The screens a window draws before its view can be: item 163f's messages, and once main has answered the ready screen's landmark with
+ *  the view's title. A terminal's window draws this until its display has taken in the first screen (item 163j, terminalPage.tsx), so it
+ *  holds no lane client and reads no receipt (merged onto 163g's lane view in train 18). */
+export function WaitScreen({ model }: { model: SecondaryModel }) {
+  const screen = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
+  if (screen.kind === "ready") {
+    return (
+      <main className="second" data-testid="second-window" data-screen="ready">
+        {screen.title ? <h1 className="second-title">{screen.title}</h1> : null}
+      </main>
+    );
+  }
+  return <Message kind={screen.kind} />;
+}
+
+function Message({ kind }: { kind: keyof typeof WORDS }) {
+  const [title, note] = WORDS[kind];
   return (
-    <main className="second" data-testid="second-window" data-screen={screen.kind} aria-busy={screen.kind === "loading"}>
+    <main className="second" data-testid="second-window" data-screen={kind} aria-busy={kind === "loading"}>
       <h1 className="second-title">{t(title)}</h1>
-      <p className="second-note" role={screen.kind === "failed" ? "alert" : "status"}>
+      <p className="second-note" role={kind === "failed" ? "alert" : "status"}>
         {t(note)}
       </p>
     </main>

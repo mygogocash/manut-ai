@@ -54,6 +54,8 @@ function snapshot(): ResumeSnap {
       sessions: list.map((r) => ({
         id: r.id,
         ...(r.linkId ? { linkId: r.linkId } : {}),
+        // the helper's name for the program it keeps for this row (a terminal that runs), so the next load takes it up again
+        ...(r.daemon && r.view === "terminal" && (r.status === "running" || r.status === "starting") ? { daemon: r.daemon } : {}),
         agent: r.agent,
         cwd: r.cwd,
         startedAt: r.startedAt,
@@ -149,7 +151,7 @@ export function bootResume(): void {
     // A remote restart restores each running row as paused; no agent, terminal or folder chat starts by itself.
     let manual = false;
     try { manual = localStorage.getItem(MACHINE_UPDATE_HOLD) === "1"; } catch { manual = true; }
-    getSessions().restore(previous.sessions, manual);
+    getSessions().restore(previous.sessions, manual, previous.at);
     try { localStorage.removeItem(MACHINE_UPDATE_HOLD); } catch { /* A later boot stays conservative. */ }
   } else {
     getSessions().restore([]);

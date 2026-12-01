@@ -18,7 +18,15 @@ async function edit(page: Page, text: string) {
   await page.getByTestId("lane-file-edit-start").click();
   const source = page.getByRole("textbox", { name: "File source", exact: true });
   await expect(source).toBeVisible();
-  await source.fill(text);
+  // Playwright's `fill` on CodeMirror's editable text sometimes keeps the file's last, empty line on a loaded machine (2 runs in 60
+  // here on 1 Dec 2026, and both tries of train 18's CI run): the draft is then the text and a newline, and an Overwrite writes that.
+  // A person's select-all and typing go through CodeMirror itself. So the editor's lines are counted back, and the fill is done
+  // again until they are the text's, and every case starts from the very draft it names.
+  const lines = text.split("\n").length;
+  await expect(async () => {
+    await source.fill(text);
+    expect(await page.locator(".cm-content .cm-line").count()).toBe(lines);
+  }).toPass({ timeout: 10_000 });
   await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
 }
 async function disk(page: Page, path: string, content: string) {

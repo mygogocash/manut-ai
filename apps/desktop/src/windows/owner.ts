@@ -20,8 +20,12 @@ import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { pickTitle } from "../sessions/titles";
 import { holdAsks } from "./askDisplay";
 import { assignment, shellBridge, type Registration, type WindowBridge } from "./bridge";
+import { shellDisplay, type DisplayShell } from "./displayShell";
 import { bindLaneOwner, type LaneAccess } from "./laneOwner";
 import { createPaneOwner, type PanePort } from "./paneOwner";
+import { bindTerminalOwner } from "./terminalBinding";
+import { createTerminalMover, type TerminalMover } from "./terminalMove";
+import { sameTarget, type Target } from "./protocol";
 
 const NONE: readonly ChatItem[] = Object.freeze([]);
 
@@ -177,4 +181,27 @@ export async function bindOwnerLane(role: Registration, hooks: OwnerHooks = {}, 
     active = false;
     throw error;
   }
+}
+
+/** Gives back the second window when the shell holds it for `target`, and nothing otherwise: the one second window may be showing a
+ *  lane (item 163g's display), which only its own return gives back (merged in train 18). */
+export async function giveBackWindowOf(shell: Pick<DisplayShell, "read" | "close">, target: Target): Promise<void> {
+  const held = await shell.read().catch(() => null);
+  if (held && sameTarget(held.target, target)) await shell.close();
+}
+
+let mover: TerminalMover | null = null;
+/** The one place a session terminal is moved to the second window and back (item 163j): the sessions store's owner of the terminal, the
+ *  shell's command that makes the window, and the binding that carries the display. The entry that asks, and tells the person why a
+ *  terminal cannot move, is 163n's: no page calls this yet. */
+// @public Item 163j deliberately exposes this entry for the item that enables the second window for a person.
+export function ownerTerminalMover(sessions: SessionsStore = getSessions()): TerminalMover {
+  return (mover ??= createTerminalMover({
+    owner: (id) => sessions.terminalOwner(id),
+    // the window is made through main's own display shell (item 163g's `displayShell.ts`), the one module holding main's commands about
+    // the second window, so they stay out of a secondary page's module graph (merged in train 18)
+    open: (target) => shellDisplay.open(target),
+    close: (target) => giveBackWindowOf(shellDisplay, target),
+    bind: (role, owner, options) => bindTerminalOwner(assignment(role), shellBridge, owner, options),
+  }));
 }

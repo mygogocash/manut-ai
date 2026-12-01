@@ -80,7 +80,8 @@ describe("bounded JSON and closed contracts", () => {
     [{ kind: "preview-reload", resourceId: "preview-1" }, lane],
     [{ kind: "approval-response", ...reference, choiceId: "yes" }, lane],
     [{ kind: "clarification-response", ...reference, choiceId: "answer", text: "a reply" }, lane],
-    [{ kind: "terminal-input", data: "\u0000\r" }, session], [{ kind: "terminal-resize", columns: 80, rows: 24 }, panel],
+    [{ kind: "terminal-input", generation: 1, data: "\u0000\r" }, session], [{ kind: "terminal-resize", generation: 2, columns: 80, rows: 24 }, panel],
+    [{ kind: "terminal-delivered" }, session], [{ kind: "terminal-delivered" }, panel],
     [{ kind: "return" }, lane], [{ kind: "focus" }, session],
   ];
   it.each(actions)("accepts the explicit action %j for %j", (action, target) => {
@@ -94,11 +95,20 @@ describe("bounded JSON and closed contracts", () => {
     { kind: "approval-response", ...reference, choiceId: "yes", command: "replacement" },
     { kind: "approval-response", ...reference, choiceId: "yes", renderReceipt: "" },
     { kind: "approval-response", ...reference, choiceId: "yes", presentationVersion: 0 },
-    { kind: "terminal-resize", columns: 0, rows: 24 }, { kind: "terminal-resize", columns: 80, rows: LIMITS.dimension + 1 },
+    { kind: "terminal-resize", generation: 1, columns: 0, rows: 24 }, { kind: "terminal-resize", generation: 1, columns: 80, rows: LIMITS.dimension + 1 },
   ])("refuses arbitrary dispatch, authority and malformed action fields: %j", (action) => {
     expect(decodeIntent({ ...intent(), action }).ok).toBe(false);
   });
-  it.each([[{ kind: "terminal-input", data: "x" }, lane], [{ kind: "send", text: "x" }, session], [{ kind: "interrupt" }, panel]] as const)("refuses an action for the wrong target: %j", (action, target) => {
+  // a terminal's key and size name the stream they were made against (types.ts), and a delivery receipt names nothing but the page it saw
+  it.each([
+    { kind: "terminal-input", data: "x" }, { kind: "terminal-input", generation: 0, data: "x" }, { kind: "terminal-input", generation: 1.5, data: "x" },
+    { kind: "terminal-input", generation: Number.MAX_SAFE_INTEGER + 1, data: "x" }, { kind: "terminal-input", generation: 1, data: "" },
+    { kind: "terminal-resize", columns: 80, rows: 24 }, { kind: "terminal-resize", generation: "1", columns: 80, rows: 24 },
+    { kind: "terminal-delivered", generation: 1 }, { kind: "terminal-delivered", sequence: 1, offset: 0 },
+  ])("refuses a terminal action without its stream or with one it does not take: %j", (action) => {
+    for (const target of [session, panel]) expect(decodeIntent(intent(1, action as Action, target)), JSON.stringify(action)).toEqual({ ok: false, reason: "malformed" });
+  });
+  it.each([[{ kind: "terminal-input", generation: 1, data: "x" }, lane], [{ kind: "terminal-delivered" }, lane], [{ kind: "send", text: "x" }, session], [{ kind: "interrupt" }, panel]] as const)("refuses an action for the wrong target: %j", (action, target) => {
     expect(decodeIntent(intent(1, action, target))).toEqual({ ok: false, reason: "wrong_target" });
   });
 
@@ -125,7 +135,8 @@ describe("bounded JSON and closed contracts", () => {
     ["pane page", LIMITS.textBytes, (s: string) => ({ ...snapshot(), view: paneView({ text: s }) }), decodeSnapshot],
     ["pane beside the lane", LIMITS.textBytes, (s: string) => withSide(paneView({ text: s })), decodeSnapshot],
     ["file beside the lane", LIMITS.fileChunkBytes, (s: string) => withSide(fileView({ totalBytes: LIMITS.viewBytes, text: s })), decodeSnapshot],
-    ["terminal", LIMITS.terminalBatchBytes, (s: string) => intent(1, { kind: "terminal-input", data: s }, session), decodeIntent],
+    // a terminal's input names the generation of the owner's stream it is for (item 163j)
+    ["terminal", LIMITS.terminalBatchBytes, (s: string) => intent(1, { kind: "terminal-input", generation: 1, data: s }, session), decodeIntent],
   ] as const)("enforces the %s field's UTF-8 byte limit at both boundaries", (_, max, make, decode) => {
     expect(decode(make("x".repeat(max))).ok).toBe(true);
     expect(decode(make("x".repeat(max + 1)))).toEqual({ ok: false, reason: "too_large" });
@@ -165,8 +176,8 @@ describe("bounded JSON and closed contracts", () => {
 
   it.each([0, -1, 1.5, LIMITS.dimension + 1])("bounds terminal dimensions for terminal targets: %j", (dimension) => {
     for (const target of [session, panel]) {
-      expect(decodeIntent(intent(1, { kind: "terminal-resize", columns: dimension, rows: 24 }, target)).ok).toBe(false);
-      expect(decodeIntent(intent(1, { kind: "terminal-resize", columns: 80, rows: dimension }, target)).ok).toBe(false);
+      expect(decodeIntent(intent(1, { kind: "terminal-resize", generation: 1, columns: dimension, rows: 24 }, target)).ok).toBe(false);
+      expect(decodeIntent(intent(1, { kind: "terminal-resize", generation: 1, columns: 80, rows: dimension }, target)).ok).toBe(false);
     }
   });
 
@@ -321,12 +332,44 @@ describe("snapshot freshness and mutation generations", () => {
   ] as const)("rechecks what the person saw against current owner state: %j", (overrides, reason) => {
     expect(startRefusal(value(decodeIntent(intent())), identity(overrides), now)).toBe(reason);
   });
+  it("judges a lane by the screen it saw and a terminal by its stream: only the lane's older sequence is stale, and the future is a gap for both", () => {
+    const decode = (action: Action, target: Target, sequence: number) => value(decodeIntent({ ...intent(1, action, target), seen: identity({ target, sequence }) }));
+    const key: Action = { kind: "terminal-input", generation: 3, data: "k" };
+    for (const target of [session, panel]) {
+      // typed against the screen of sequence 4 while the program's echo made 9
+      expect(startRefusal(decode(key, target, 4), identity({ target, sequence: 9 }), now)).toBeNull();
+      expect(startRefusal(decode({ kind: "terminal-delivered" }, target, 4), identity({ target, sequence: 9 }), now)).toBeNull();
+      expect(startRefusal(decode({ kind: "return" }, target, 4), identity({ target, sequence: 9 }), now)).toBeNull();
+      expect(startRefusal(decode(key, target, 10), identity({ target, sequence: 9 }), now)).toBe("sequence_gap");
+      // the generations still decide who may act
+      expect(startRefusal(decode(key, target, 4), identity({ target, sequence: 9, displayGeneration: 2 }), now)).toBe("stale_display");
+    }
+    expect(startRefusal(decode({ kind: "send", text: "x" }, lane, 4), identity({ sequence: 9 }), now)).toBe("stale_sequence");
+    expect(startRefusal(decode({ kind: "send", text: "x" }, lane, 10), identity({ sequence: 9 }), now)).toBe("sequence_gap");
+  });
   it("checks start deadlines at the boundary and caps a queued mutation's lifetime", () => {
     const decoded = value(decodeIntent(intent()));
     expect(startRefusal(decoded, identity(), now + 999)).toBeNull();
     expect(startRefusal(decoded, identity(), now + 1000)).toBe("expired");
     expect(startRefusal({ ...decoded, startDeadline: now + LIMITS.startWindowMs }, identity(), now)).toBeNull();
     expect(startRefusal({ ...decoded, startDeadline: now + LIMITS.startWindowMs + 1 }, identity(), now)).toBe("deadline_too_far");
+  });
+});
+
+describe("a terminal's intents in the ledger", () => {
+  it("are queued and started whatever screen sequence they saw, so a key typed while the program echoes is not refused", () => {
+    const at = (sequence: number) => identity({ target: session, sequence });
+    const ledger = new IntentLedger(at(1));
+    const key = (operationId: number, sequence: number) => ({ ...intent(operationId, { kind: "terminal-input", generation: 2, data: "k" }, session), seen: at(sequence) });
+    expect(value(ledger.enqueue(key(1, 3), at(8), now))).toMatchObject({ state: "pending", reason: "queued" });
+    expect(value(ledger.enqueue(key(2, 8), at(8), now))).toMatchObject({ state: "pending", reason: "queued" });
+    // the screen moved on again before the first was started
+    expect(ledger.startNext(at(11), now)).toMatchObject({ receipt: { state: "pending", reason: "started" }, intent: { operationId: 1 } });
+    value(ledger.complete({ ...receipt(1), identity: at(11) }));
+    expect(ledger.startNext(at(11), now)?.intent.operationId).toBe(2);
+    value(ledger.complete({ ...receipt(2), identity: at(11) }));
+    // from the future it is still refused, and the receipt says so
+    expect(value(ledger.enqueue(key(3, 12), at(11), now))).toMatchObject({ state: "refused", reason: "sequence_gap" });
   });
 });
 

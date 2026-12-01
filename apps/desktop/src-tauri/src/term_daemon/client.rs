@@ -1,8 +1,8 @@
 //! Native client only. Page output credit is forwarded explicitly; receipt on this socket grants no credit.
 use super::door::{self, Incoming};
-use super::messages::{self, Envelope, Message};
+use super::messages::{self, Envelope, Health, Message};
 use super::records::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -37,14 +37,39 @@ pub enum LaneOut {
 }
 type LaneSink = Arc<Mutex<Box<dyn FnMut(LaneOut) + Send>>>;
 type Reply = mpsc::SyncSender<Result<Message, String>>;
+
+/// What the reader thread has filed for a session the page is attaching. The replay is whatever `output` frames come
+/// before that session's `replay_end`, so the thread, which sees the frames in the order the helper wrote them, is the one
+/// place that can cut between replay and live output without a race.
+enum Replay {
+    /// Before `replay_end`: each frame is replay, and none reaches the session's sink.
+    Collecting(Vec<Vec<u8>>),
+    /// After it: later frames are live output and go to the sink, while the frames already filed wait for the attach.
+    Done(Vec<Vec<u8>>),
+}
+
 struct Inner {
     write: Mutex<UnixStream>,
     serial: Mutex<()>,
     waiting: Mutex<Option<Reply>>,
     sinks: Mutex<HashMap<String, Sink>>,
     lanes: Mutex<HashMap<String, LaneSink>>,
+    replay: Mutex<HashMap<String, Replay>>,
+    /// Programs this connection closed that the helper may still list while it hangs them up. The helper refuses to attach one of
+    /// those (`busy`), and a refusal fails the whole connection, so none of them is ever attached again (item 153f).
+    closing: Mutex<HashSet<String>>,
     dead: AtomicBool,
     io: AtomicU64,
+}
+
+/// What attaching a kept terminal for the page gives back: its record, the screen's replay in the order the helper sent
+/// it, the modes at the moment of attach and how many bytes the helper's ring had already dropped. Nothing here is a
+/// frame, a path of the helper or a descriptor.
+pub struct Attached {
+    pub record: SessionRecord,
+    pub replay: Vec<Vec<u8>>,
+    pub modes: super::modes::TerminalModesSnapshot,
+    pub dropped: u64,
 }
 impl Drop for Inner {
     fn drop(&mut self) {
@@ -55,12 +80,19 @@ impl Drop for Inner {
 }
 pub struct Client {
     inner: Arc<Inner>,
+    /// What the daemon said of its own context in `hello-ack`. It asks once, as it starts, so it holds for the connection.
+    health: Health,
 }
 impl Client {
     pub fn connect(path: &Path, key: Zeroizing<[u8; 32]>) -> Result<Arc<Self>, String> {
-        Self::from_stream(door::connect_app(path, key).map_err(|_| failed())?)
+        let (stream, health) = door::connect_app_health(path, key).map_err(|_| failed())?;
+        Self::from_stream_with(stream, health)
     }
+    #[cfg(test)]
     pub(crate) fn from_stream(stream: UnixStream) -> Result<Arc<Self>, String> {
+        Self::from_stream_with(stream, Health::Healthy)
+    }
+    pub(crate) fn from_stream_with(stream: UnixStream, health: Health) -> Result<Arc<Self>, String> {
         stream.set_nonblocking(true).map_err(|_| failed())?;
         let read = stream.try_clone().map_err(|_| failed())?;
         let inner = Arc::new(Inner {
@@ -69,6 +101,8 @@ impl Client {
             waiting: Mutex::new(None),
             sinks: Mutex::new(HashMap::new()),
             lanes: Mutex::new(HashMap::new()),
+            replay: Mutex::new(HashMap::new()),
+            closing: Mutex::new(HashSet::new()),
             dead: AtomicBool::new(false),
             io: AtomicU64::new(0),
         });
@@ -77,10 +111,15 @@ impl Client {
             .name("manut-daemon-output".into())
             .spawn(move || read_loop(read, weak))
             .map_err(|_| failed())?;
-        Ok(Arc::new(Self { inner }))
+        Ok(Arc::new(Self { inner, health }))
     }
     pub fn alive(&self) -> bool {
         !self.inner.dead.load(Ordering::Acquire)
+    }
+    /// A degraded daemon is still this app's own and keeps everything it holds. The value decides only where new terminals
+    /// go and what the page says (rule S9).
+    pub fn health(&self) -> Health {
+        self.health
     }
     pub fn io(&self) -> u64 {
         self.inner.io.load(Ordering::Relaxed)
@@ -188,9 +227,47 @@ impl Client {
             Message::Closed { id: reply } if reply == id => {},
             _ => return Err(failed()),
         }
+        self.inner.closing.lock().unwrap().insert(id.into());
         self.inner.sinks.lock().unwrap().remove(id);
         self.inner.lanes.lock().unwrap().remove(id);
         Ok(())
+    }
+    /// Hang up one session at a person's press (Stop everything, a degraded helper's Restart). When the helper answers
+    /// `closed`, the page's terminal or lane for it hears that it ended, and its sink goes: the helper lets the app go of a
+    /// session before it signals it, so no `exit` of its own would ever come, and the app's count of what runs would stay where
+    /// it was (153i review). A lane would otherwise hear only the connection's end after the empty helper exits, and show
+    /// "Running without history" for an agent that was stopped (train 18 review). True when the helper answered `closed`.
+    pub fn hang_up(&self, id: &str) -> bool {
+        self.inner.closing.lock().unwrap().insert(id.into());
+        let closed = matches!(
+            self.request(Message::Close {
+                id: id.into(),
+                signal: messages::CloseSignal::Hangup,
+            }),
+            Ok(Message::Closed { .. })
+        );
+        if closed {
+            let sink = self.inner.sinks.lock().unwrap().remove(id);
+            if let Some(sink) = sink {
+                (sink.lock().unwrap())(crate::sessions::Output::Exit(None));
+            }
+            let lane = self.inner.lanes.lock().unwrap().remove(id);
+            if let Some(lane) = lane {
+                (lane.lock().unwrap())(LaneOut::Exit(None));
+            }
+        }
+        closed
+    }
+    /// Ask a daemon that holds no running terminal to end. One that does refuses with `busy`, which fails this connection
+    /// as every refusal does (the session stays in the daemon, and a later connection reaches it); one that is empty exits,
+    /// which ends the connection. True when the connection has ended.
+    pub fn shutdown(&self) -> bool {
+        let _ = self.request(Message::Shutdown {});
+        let until = Instant::now() + Duration::from_secs(2);
+        while self.alive() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        !self.alive()
     }
     pub fn detach(&self, id: &str) -> Result<(), String> {
         let terminal = self.inner.sinks.lock().unwrap().remove(id).is_some();
@@ -218,6 +295,81 @@ impl Client {
             Ok(Message::OpenOk { session }) if session.id == id => Ok(session),
             _ => {
                 self.inner.lanes.lock().unwrap().remove(&id);
+                Err(failed())
+            }
+        }
+    }
+    /// Attach session `id` for a page that has a fresh terminal: the replay and the modes come back to the caller, and
+    /// only the output that follows `replay_end` reaches `sink`, so the page can apply the modes and draw the replay
+    /// before any live byte (153c's `attachFromDaemon`). The reader thread makes that cut, so there is no moment when
+    /// live bytes can overtake it.
+    ///
+    /// The helper refuses an `attach` it cannot find, and a refusal fails this whole connection (an unanswered error
+    /// cannot be told from the reply to a later request), so the id is looked up first: a session that is gone is
+    /// `Err("gone")` and the connection is untouched.
+    pub fn attach_page<F>(&self, id: &str, sink: F) -> Result<Attached, String>
+    where
+        F: FnMut(crate::sessions::Output) + Send + 'static,
+    {
+        // A page that reloaded still holds the old attachment here. Let go of it before asking for the list: the list's
+        // reply cannot pass a frame the helper wrote for this session before it saw the detach, so none of those old
+        // live bytes can be taken for the start of the replay. (They are in the ring as well, so the replay holds them
+        // once.)
+        let taken = self.inner.sinks.lock().unwrap().get(id).cloned();
+        if let Some(old) = taken {
+            self.detach(id)?;
+            // The terminal that held it (a page that reloaded, or the bottom panel's tab) is told that it ended, so it never freezes
+            // in silence: the program is the new terminal's now (item 153f).
+            (old.lock().unwrap())(crate::sessions::Output::Exit(None));
+        }
+        let listed = self.list()?;
+        // what is no longer listed has ended: nothing to keep refusing
+        self.inner
+            .closing
+            .lock()
+            .unwrap()
+            .retain(|closed| listed.iter().any(|r| &r.id == closed));
+        let record = listed
+            .into_iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| "gone".to_string())?;
+        // A program this app closed may still be in its hang-up, when the helper answers an `attach` with `busy`, and an answer it
+        // cannot attribute fails the connection and every terminal on it. It is refused here instead, before anything is sent.
+        if self.inner.closing.lock().unwrap().contains(id) {
+            return Err("closing".into());
+        }
+        // A lane (item 153h) is an agent on pipes whose every input goes through its adapter and approval-core. It is never a page's
+        // terminal, whose bytes would reach the agent's standard input raw, so it is refused here, before anything is sent.
+        if record.kind != SessionKind::Terminal {
+            return Err("not a kept terminal".into());
+        }
+        self.inner
+            .replay
+            .lock()
+            .unwrap()
+            .insert(id.into(), Replay::Collecting(Vec::new()));
+        let reply = self.attach(id, sink);
+        let filed = self.inner.replay.lock().unwrap().remove(id);
+        match reply {
+            Ok(Message::ReplayEnd { dropped, modes, .. }) => {
+                let replay = match filed {
+                    Some(Replay::Done(chunks)) => chunks,
+                    _ => Vec::new(),
+                };
+                let modes = match modes {
+                    Some(record) => super::modes::TerminalModesSnapshot::decode(&record)
+                        .map_err(|_| failed())?,
+                    None => super::modes::TerminalModesSnapshot::default(),
+                };
+                Ok(Attached {
+                    record,
+                    replay,
+                    modes,
+                    dropped,
+                })
+            }
+            _ => {
+                self.inner.sinks.lock().unwrap().remove(id);
                 Err(failed())
             }
         }
@@ -283,7 +435,8 @@ impl Client {
             &[],
         );
     }
-    /// 153f supplies a fresh terminal and handles the modes before releasing its queued replay to xterm.
+    /// The lower step of an attach: registers `sink`, asks, and returns the helper's `replay_end`. The caller must
+    /// know the session exists (see [`Client::attach_page`]). The replay's own `output` frames reach `sink`.
     pub fn attach<F>(&self, id: &str, sink: F) -> Result<Message, String>
     where
         F: FnMut(crate::sessions::Output) + Send + 'static,
@@ -321,7 +474,17 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                             (sink.lock().unwrap())(LaneOut::Data(stream, tail.to_vec()));
                             continue;
                         }
-
+                        // Before an attach's `replay_end` the frame is replay: it is filed for the attach, never sunk.
+                        let filed = match inner.replay.lock().unwrap().get_mut(&id) {
+                            Some(Replay::Collecting(chunks)) => {
+                                chunks.push(tail.to_vec());
+                                true
+                            }
+                            _ => false,
+                        };
+                        if filed {
+                            continue;
+                        }
                         let sink = inner.sinks.lock().unwrap().get(&id).cloned();
                         if let Some(sink) = sink {
                             (sink.lock().unwrap())(crate::sessions::Output::Data(tail.to_vec()));
@@ -351,6 +514,15 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                         if let Some(sink) = lane {
                             (sink.lock().unwrap())(LaneOut::ReplayEnd { complete });
                         }
+                        {
+                            // A page's terminal: from here the session's frames are live output. The cut is made here, on
+                            // the one thread that reads the socket, before the next frame is looked at and before the
+                            // attach hears its reply (item 153f).
+                            let mut replays = inner.replay.lock().unwrap();
+                            if let Some(Replay::Collecting(chunks)) = replays.remove(&id) {
+                                replays.insert(id.clone(), Replay::Done(chunks));
+                            }
+                        }
                         if let Some(tx) = inner.waiting.lock().unwrap().take() {
                             let _ = tx.send(Ok(Message::ReplayEnd {
                                 id,
@@ -379,7 +551,10 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                 }
             }
             // A frame larger than one read's chunk (most output, and a lane's whole replay) arrives over many calls:
-            // wait only when a call found nothing, or a 64 KiB frame would cost sixteen sleeps.
+            // wait only when a call found nothing, or a 64 KiB frame would cost sixteen sleeps. `read` takes one 8 KiB
+            // chunk and answers None until the frame is whole; a wait of two milliseconds per chunk held a flood to 4 MB/s
+            // on an idle Mac and to a crawl on a busy one (CI's, where a frame of 64 KiB took longer than the helper's
+            // 30 second rule).
             Ok(None) if input.held() != held => {}
             Ok(None) => {
                 drop(inner);
@@ -413,13 +588,22 @@ pub struct Backend {
     home: PathBuf,
     client: Option<Arc<Client>>,
     attempts: u8,
+    /// When a look for a running helper last failed (see [`Backend::existing`]).
+    refused: Option<Instant>,
+    /// An empty degraded helper has been replaced once since the last press: a fresh one that is degraded too is not
+    /// replaced again, since asking again would only repeat the answer and each ask costs a start.
+    replaced: bool,
 }
+/// How long a refused look for a running helper is remembered.
+const REFUSED_FOR: Duration = Duration::from_secs(30);
 impl Backend {
     pub fn new(home: PathBuf) -> Self {
         Self {
             home,
             client: None,
             attempts: 0,
+            refused: None,
+            replaced: false,
         }
     }
     #[cfg(test)]
@@ -428,12 +612,97 @@ impl Backend {
             home: PathBuf::new(),
             client: Some(client),
             attempts: 2,
+            refused: None,
+            replaced: false,
         }
     }
-    pub fn get(&mut self) -> Option<Arc<Client>> {
+    /// The helper this app is already connected to, or one that is already running and that the saved switch allows.
+    /// Never starts one: reading what is kept (the page's adoption, Settings, the quit card) must not make a helper
+    /// where there is none. A refused connection is not tried again for [`REFUSED_FOR`], so a page that polls cannot
+    /// make the app read the keychain over and over.
+    pub fn existing(&mut self) -> Option<Arc<Client>> {
         if let Some(client) = &self.client {
             return client.alive().then(|| client.clone());
         }
+        if crate::app_store::APP_STORE || !super::settings::enabled(&self.home) {
+            return None;
+        }
+        if self.refused.is_some_and(|at| at.elapsed() < REFUSED_FOR) {
+            return None;
+        }
+        let paths = [self.home.join(".manut/term-daemon"), super::os::fallback()];
+        if !paths.iter().any(|p| super::door::inspect(p).is_ok()) {
+            return None;
+        }
+        let connected = key().ok().and_then(|key| {
+            paths
+                .iter()
+                .find_map(|path| Client::connect(path, Zeroizing::new(*key)).ok())
+        });
+        match connected {
+            Some(client) => {
+                self.client = Some(client.clone());
+                Some(client)
+            }
+            None => {
+                self.refused = Some(Instant::now());
+                None
+            }
+        }
+    }
+    /// The connection this launch already has, if it is still up. It never connects, starts or replaces anything, so a
+    /// status read is read only.
+    pub fn live(&self) -> Option<Arc<Client>> {
+        self.client.as_ref().filter(|c| c.alive()).cloned()
+    }
+    /// After a person's Stop everything or a degraded helper's Restart: the helper is gone, so the next kept terminal may
+    /// start a fresh one. The press is a new decision, so the failed-start count and the one replacement begin again.
+    pub fn reset(&mut self) {
+        self.client = None;
+        self.attempts = 0;
+        self.replaced = false;
+    }
+    /// The helper to attach to terminals it already keeps. A degraded helper is still this app's own and keeps what it holds,
+    /// so it is reached all the same: only a new terminal is kept from it (`get`).
+    pub fn get_existing(&mut self) -> Option<Arc<Client>> {
+        if self.client.is_none() {
+            self.client = self.reach();
+        }
+        self.client.clone().filter(|c| c.alive())
+    }
+    /// The helper for a new kept terminal, or none (the terminal then runs in the app, as it does with the switch off).
+    pub fn get(&mut self) -> Option<Arc<Client>> {
+        let client = self.get_existing()?;
+        if client.health() == Health::Healthy {
+            return Some(client);
+        }
+        self.degraded(client)
+    }
+    /// A degraded helper keeps what it holds, because nothing ends on a health result (rule S9), and is given nothing new:
+    /// a terminal started in it would have the broken certificate check the person was told of. While it keeps any
+    /// running terminal, new ones run in the app. When it keeps none there is nothing to protect, so it is asked to end (it
+    /// refuses while a terminal runs) and one fresh start is made from this app's own context, which is the attended one.
+    fn degraded(&mut self, client: Arc<Client>) -> Option<Arc<Client>> {
+        if self.replaced {
+            return None;
+        }
+        let running = client
+            .list()
+            .ok()?
+            .iter()
+            .filter(|r| matches!(r.status, SessionState::Running {}))
+            .count();
+        if running > 0 || !client.shutdown() {
+            return None;
+        }
+        self.replaced = true;
+        self.client = self.reach();
+        let fresh = self.client.clone()?;
+        (fresh.alive() && fresh.health() == Health::Healthy).then_some(fresh)
+    }
+    /// Connect to the daemon that is there, or start one (two tries for each launch). The new connection is the caller's
+    /// to keep.
+    fn reach(&mut self) -> Option<Arc<Client>> {
         if self.attempts >= 2
             || crate::app_store::APP_STORE
             || !super::settings::enabled(&self.home)
@@ -453,8 +722,8 @@ impl Backend {
         for path in &paths {
             if let Ok(connection) = door::connect_update(path, Zeroizing::new(*key), false, signed)
             {
-                let stream = if connection.lock.version == super::app_version() {
-                    connection.stream
+                let (stream, health) = if connection.lock.version == super::app_version() {
+                    (connection.stream, connection.health)
                 } else {
                     // A failed update is retried only by a new app launch. It never grants kill authority.
                     self.attempts = 2;
@@ -463,6 +732,9 @@ impl Backend {
                         return None;
                     }
                     let exe = std::env::current_exe().ok()?;
+                    // The successor runs its own trust probe (item 153i): its health is what it says to the connection
+                    // made after it owns the lock, not what the old daemon said.
+                    let mut health = Health::Healthy;
                     let stream = super::handover::upgrade(
                         connection.stream,
                         &key,
@@ -474,15 +746,16 @@ impl Backend {
                         || {
                             // Metadata polling consumes no prepared socket. Connect only after S owns the lock.
                             door::inspect(path)?;
-                            door::connect_app(path, Zeroizing::new(*key))
+                            let (stream, said) = door::connect_app_health(path, Zeroizing::new(*key))?;
+                            health = said;
+                            Ok(stream)
                         },
                     )
                     .ok()?;
                     super::settings::HANDOVER_PENDING.store(false, Ordering::Release);
-                    stream
+                    (stream, health)
                 };
-                let client = Client::from_stream(stream).ok()?;
-                self.client = Some(client.clone());
+                let client = Client::from_stream_with(stream, health).ok()?;
                 return Some(client);
             }
         }
@@ -499,7 +772,6 @@ impl Backend {
             while Instant::now() < until {
                 for path in &paths {
                     if let Ok(client) = Client::connect(path, Zeroizing::new(*key)) {
-                        self.client = Some(client.clone());
                         return Some(client);
                     }
                 }
@@ -602,5 +874,277 @@ mod tests {
         );
         assert_eq!(client.list().unwrap().len(), 2);
         client.close(&b.id);
+    }
+
+    fn numbers(bytes: &[u8]) -> Vec<u64> {
+        String::from_utf8_lossy(bytes)
+            .split(['\r', '\n'])
+            // the replay starts with the helper's attribute reset
+            .filter_map(|line| {
+                line.trim_start_matches("\u{1b}[0m")
+                    .strip_prefix('n')?
+                    .parse()
+                    .ok()
+            })
+            .collect()
+    }
+    fn consecutive(numbers: &[u64], what: &str) {
+        assert!(numbers.len() >= 20, "{what}: only {} lines", numbers.len());
+        assert_eq!(numbers[0], 0, "{what}: the replay starts at the first line");
+        for pair in numbers.windows(2) {
+            assert_eq!(
+                pair[1],
+                pair[0] + 1,
+                "{what}: a line was doubled or lost at {pair:?}"
+            );
+        }
+    }
+    /// How much a loaded machine prints in a moment varies, so the tests wait for the lines they need instead of guessing a time.
+    fn until_lines(live: &Arc<Mutex<Vec<u8>>>, at_least: usize) {
+        let until = Instant::now() + Duration::from_secs(60);
+        while numbers(&live.lock().unwrap()).len() < at_least {
+            assert!(Instant::now() < until, "the program printed too little");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn the_replay_and_the_live_output_meet_exactly_once_even_while_the_program_prints() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let a = client
+            .open(
+                request(
+                    1,
+                    "i=0; while :; do echo n$i; i=$((i+1)); sleep 0.01; done",
+                    true,
+                ),
+                |_| {},
+            )
+            .unwrap();
+        // nobody is attached while it prints, so the helper's ring holds the screen
+        client.detach(&a.id).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let first = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let seen = first.clone();
+        let attached = client
+            .attach_page(&a.id, move |o| {
+                if let crate::sessions::Output::Data(bytes) = o {
+                    seen.lock().unwrap().extend(bytes);
+                }
+            })
+            .unwrap();
+        assert_eq!(attached.record.id, a.id);
+        assert_eq!(attached.dropped, 0);
+        assert!(!numbers(&attached.replay.concat()).is_empty());
+        until_lines(&first, 20);
+        // the replay then the live bytes are one unbroken screen: nothing lost at the cut and nothing shown twice
+        let all = [attached.replay.concat(), first.lock().unwrap().clone()].concat();
+        consecutive(&numbers(&all), "first attach");
+        // a page that reloads attaches again on the same connection: the old attachment is let go of first, and the
+        // old live frames still on the socket are never taken for the start of the new replay
+        let second = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let seen = second.clone();
+        let again = client
+            .attach_page(&a.id, move |o| {
+                if let crate::sessions::Output::Data(bytes) = o {
+                    seen.lock().unwrap().extend(bytes);
+                }
+            })
+            .unwrap();
+        until_lines(&second, 20);
+        let before = first.lock().unwrap().len();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            before,
+            first.lock().unwrap().len(),
+            "the old sink heard nothing after it was let go of"
+        );
+        let all = [again.replay.concat(), second.lock().unwrap().clone()].concat();
+        consecutive(&numbers(&all), "second attach");
+        assert!(client.alive());
+        client.close(&a.id);
+    }
+
+    #[test]
+    fn a_hang_up_the_helper_answers_tells_the_terminal_it_ended_at_once() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let ends = Arc::new(Mutex::new(Vec::new()));
+        let heard = ends.clone();
+        // it ignores the hang-up, so the helper is still ending it when its answer comes
+        let a = client
+            .open(request(1, "trap '' HUP; sleep 30", true), move |o| {
+                if let crate::sessions::Output::Exit(code) = o {
+                    heard.lock().unwrap().push(code);
+                }
+            })
+            .unwrap();
+        assert!(client.hang_up(&a.id));
+        assert_eq!(*ends.lock().unwrap(), vec![None], "the terminal hears one end, with no code, when the helper answers");
+        // and no more: its sink is gone
+        assert!(client.send(Message::Ack { id: a.id.clone(), bytes: 1 }, &[]).is_err());
+        assert!(client.alive());
+    }
+
+    /// Train 18 review: Stop everything hangs up the helper's lanes too, and a lane hears it as a terminal does, so its row says it
+    /// ended rather than that it runs without history once the empty helper's end closes the connection.
+    #[test]
+    fn a_hang_up_the_helper_answers_tells_a_lane_it_ended_at_once() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+        let into = heard.clone();
+        let mut lane = request(1, "trap '' HUP; sleep 30", true);
+        lane.kind = SessionKind::Lane;
+        lane.label = "stand-in".into();
+        lane.reconstruction = b"seed".to_vec();
+        let lane = client
+            .open_lane(lane, move |out| match out {
+                LaneOut::Exit(code) => into.lock().unwrap().push(format!("exit {code:?}")),
+                LaneOut::Unavailable => into.lock().unwrap().push("unavailable".into()),
+                _ => {}
+            })
+            .unwrap();
+        assert!(client.hang_up(&lane.id));
+        assert_eq!(*heard.lock().unwrap(), ["exit None"], "the lane hears one end, with no code, when the helper answers");
+        // and no more: its sink is gone, so the connection's end later tells it nothing
+        assert!(client.send(Message::Input { id: lane.id.clone(), tape: 0 }, b"x\n").is_err());
+        assert!(client.alive());
+    }
+
+    #[test]
+    fn a_terminal_whose_program_another_attach_takes_hears_that_it_ended() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let ends = Arc::new(Mutex::new(Vec::new()));
+        let heard = ends.clone();
+        let a = client
+            .open(request(1, "read end", true), move |o| {
+                if let crate::sessions::Output::Exit(code) = o {
+                    heard.lock().unwrap().push(code);
+                }
+            })
+            .unwrap();
+        let taken = client.attach_page(&a.id, |_| {}).unwrap();
+        assert_eq!(taken.record.id, a.id);
+        assert_eq!(*ends.lock().unwrap(), vec![None], "the old terminal hears one end, with no code");
+        assert!(client.alive());
+        client.close(&a.id);
+    }
+
+    #[test]
+    fn a_program_this_app_closed_is_never_attached_again_and_the_connection_stays() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        // it ignores the hang-up, so the helper holds it closing for its grace
+        let a = client.open(request(1, "trap '' HUP; sleep 30", true), |_| {}).unwrap();
+        let b = client.open(request(2, "read end", true), |_| {}).unwrap();
+        client.close(&a.id);
+        assert_eq!(client.attach_page(&a.id, |_| {}).err().as_deref(), Some("closing"));
+        assert!(client.alive(), "no refusal was sent that would fail the connection");
+        assert!(client
+            .list()
+            .unwrap()
+            .iter()
+            .any(|r| r.id == b.id && matches!(r.status, SessionState::Running {})));
+        client.close(&b.id);
+    }
+
+    #[test]
+    fn a_lane_is_never_attached_as_a_pages_terminal_and_the_connection_stays() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let mut lane = request(1, "read line; echo got:$line; read end", true);
+        lane.kind = SessionKind::Lane;
+        lane.label = "claude".into();
+        lane.reconstruction = b"seed".to_vec();
+        let lane = client.open_lane(lane, |_| {}).unwrap();
+        client.detach(&lane.id).unwrap();
+        let heard = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let into = heard.clone();
+        assert_eq!(
+            client
+                .attach_page(&lane.id, move |o| {
+                    if let crate::sessions::Output::Data(bytes) = o {
+                        into.lock().unwrap().extend(bytes);
+                    }
+                })
+                .err()
+                .as_deref(),
+            Some("not a kept terminal")
+        );
+        assert!(client.alive(), "the refusal was the app's own, before any frame");
+        assert!(heard.lock().unwrap().is_empty(), "no byte of the agent's reached a page's terminal");
+        // and nothing was attached: an input for it is refused before it is sent
+        assert!(client.send(Message::Input { id: lane.id.clone(), tape: 0 }, b"x\n").is_err());
+        client.close(&lane.id);
+    }
+
+    /// Train 18 review, end to end through the real read loop: a lane whose queue cannot take an input is let go of alone, and the
+    /// connection and every other lane on it stay; the list after the inputs comes back (an error would come before it and end the
+    /// connection). Whether the input's later frames reach the helper before the app hears the detach is a race here, so the
+    /// helper's own tests pin those frames: `lanes_tests::the_frames_of_an_input_after_its_lane_was_let_go_of_are_dropped_for_that_lane_alone`.
+    #[test]
+    fn one_lanes_full_queue_in_the_middle_of_an_input_never_ends_the_connection() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let lane = |n: usize, script: &str| {
+            let mut lane = request(n, script, true);
+            lane.kind = SessionKind::Lane;
+            lane.label = "stand-in".into();
+            lane.reconstruction = b"seed".to_vec();
+            lane
+        };
+        // an agent that reads nothing, and one that answers each line
+        let full = client.open_lane(lane(1, "exec sleep 30"), |_| {}).unwrap();
+        let heard = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let into = heard.clone();
+        let other = client
+            .open_lane(lane(2, "while IFS= read -r line; do printf 'got:%s\\n' \"$line\"; done"), move |out| {
+                if let LaneOut::Data(Stream::Output, bytes) = out {
+                    into.lock().unwrap().extend(bytes);
+                }
+            })
+            .unwrap();
+        // the stalled agent's pipe fills and the rest of that input waits in the helper's queue, behind which every later input
+        // waits too, until the queue holds as many as it takes
+        client.lane_input(&full.id, &vec![b'x'; LANE_PART], b"").unwrap();
+        for _ in 1..crate::sessions::INPUT_QUEUE {
+            client.lane_input(&full.id, b"x\n", b"").unwrap();
+        }
+        // an input of several frames that the queue cannot take: the app may hear the detach before it sends them all
+        let _ = client.lane_input(&full.id, &vec![b'y'; 3 * LANE_PART], b"entry");
+        let listed = client.list().expect("one lane's full queue ended the connection");
+        assert!(client.alive());
+        assert!(listed.iter().any(|r| r.id == full.id && !r.attached), "the stalled lane's queue never filled");
+        client.lane_input(&other.id, b"hello\n", b"").unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while !String::from_utf8_lossy(&heard.lock().unwrap()).contains("got:hello") {
+            assert!(Instant::now() < until, "the other lane no longer answered");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        client.close(&full.id);
+        client.close(&other.id);
+    }
+
+    #[test]
+    fn attaching_a_program_the_helper_does_not_have_is_gone_and_does_not_fail_the_connection() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let a = client.open(request(1, "read end", true), |_| {}).unwrap();
+        assert_eq!(
+            client
+                .attach_page("s9-0123456789abcdef", |_| {})
+                .err()
+                .as_deref(),
+            Some("gone")
+        );
+        assert!(
+            client.alive(),
+            "a refusal that would have failed the connection was never sent"
+        );
+        assert_eq!(client.list().unwrap().len(), 1);
+        client.close(&a.id);
     }
 }

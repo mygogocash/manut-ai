@@ -400,7 +400,7 @@ fn new_app_prepares_starts_successor_with_pipe_material_and_reconnects_using_sta
                 app_version: "0.1.1".into(),
                 daemon_pid: std::process::id(),
                 handover: true,
-                trustd_healthy: false,
+                health: crate::term_daemon::messages::Health::Healthy,
             },
             &[],
             &[],

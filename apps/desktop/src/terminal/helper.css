@@ -1,0 +1,55 @@
+/* The degraded-helper card (HelperCard.tsx): a decision in the page's flow, as the machine consent sheet is. */
+.hp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-xl);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.hp-card p {
+  margin: 0;
+}
+.hp-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.hp-ends,
+.hp-note {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.hp-acts {
+  display: flex;
+  gap: 8px;
+}
+/* The press is drawn here, not by the page's own `.btn`: Settings and the Code page style that class differently, and the card
+   is on both. It matches the dark button of the pages' own decisions. */
+.hp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--aui-primary);
+  border-radius: var(--rad);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.hp-btn:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.hp-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

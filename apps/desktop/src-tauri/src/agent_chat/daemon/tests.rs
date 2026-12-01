@@ -328,6 +328,60 @@ fn a_tape_keeps_a_pictures_path_and_type_but_never_its_bytes() {
     );
 }
 
+/// 153h review, blocker: a start or Resume of a session whose lane the helper keeps never runs a local agent beside it when the
+/// helper cannot be asked, and a degraded helper (item 153i), which keeps what it holds, still hands its lane back.
+#[test]
+fn a_kept_lanes_start_never_runs_a_second_agent_when_the_helper_cannot_be_reached() {
+    let home = Scratch::new("unreachable");
+    let (chats, client) = connected();
+    // the stand-in agent the helper keeps for session s8, waiting
+    spawn(&chats, &client, &home.0, "s8", "IFS= read -r init; while :; do sleep 1; done", Arc::new(Mutex::new(vec![])));
+    // The app then cannot reach the helper: the switch turned off, a refused hand-over, two failed starts. A backend with no
+    // switch saved is all of those to `get_existing`, and so is no backend at all.
+    for away in [ChatSessions::default(), {
+        let c = ChatSessions::default();
+        *c.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::new(home.0.clone()));
+        c
+    }] {
+        for (adopt_only, kept) in [(false, true), (true, false), (true, true)] {
+            let err = away
+                .start_lane_with("claude", &home.0, None, &[], None, false, None, false, Some("s8"), adopt_only, kept, |_| {})
+                .unwrap_err();
+            assert_eq!(err, KEPT_UNREACHABLE, "adopt_only {adopt_only}, kept {kept}");
+            assert_eq!(away.count(), 0, "no agent was started in the app beside the kept one");
+        }
+    }
+    assert_eq!(client.list().unwrap().iter().filter(|r| matches!(r.status, SessionState::Running {})).count(), 1);
+    // A degraded helper keeps its lane and hands it back: a Resume reaches it, as a new terminal would not
+    let degraded = crate::term_daemon::terminals::test_client_with(crate::term_daemon::messages::Health::Degraded);
+    let owner = ChatSessions::default();
+    *owner.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::connected(degraded.clone()));
+    spawn(&owner, &degraded, &home.0, "s9", "IFS= read -r init; while :; do sleep 1; done", Arc::new(Mutex::new(vec![])));
+    owner.reset();
+    let back = ChatSessions::default();
+    *back.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::connected(degraded.clone()));
+    let shown: Seen = Arc::new(Mutex::new(vec![]));
+    back.try_attach_lane("claude", &home.0, "s9", &[], false, true, collect(shown)).unwrap().unwrap();
+    back.close_all();
+    chats.close_all();
+}
+
+/// Train 18 review: the one answer after which the page lets go of a session's kept flag is a helper that was asked and keeps no
+/// lane of it at all. The page compares with this text (`KEPT_GONE` in `sessions/term/daemon.ts`); any other failure keeps the flag.
+#[test]
+fn an_adoption_of_a_session_the_helper_keeps_no_lane_of_answers_gone_and_starts_nothing() {
+    let home = Scratch::new("gone");
+    let (chats, client) = connected();
+    for kept in [false, true] {
+        let err = chats
+            .start_lane_with("claude", &home.0, None, &[], None, false, None, false, Some("s11"), true, kept, |_| {})
+            .unwrap_err();
+        assert_eq!(err, ChatSessions::KEPT_GONE, "kept {kept}");
+        assert_eq!(chats.count(), 0, "an adoption never starts an agent");
+    }
+    assert!(client.list().unwrap().is_empty());
+}
+
 #[test]
 fn lane_backend_preserves_allowlist_and_permission_refusals_before_any_open() {
     let client = crate::term_daemon::terminals::test_client();
@@ -346,13 +400,13 @@ fn lane_backend_preserves_allowlist_and_permission_refusals_before_any_open() {
             ("claude", None, Some("not-a-uuid"), true),
         ] {
             assert!(chats.start_agent_fork_for_lane(agent, cwd, resume, &[], None, false, mode, fork, &mine, Some("s1"), |_|{}).is_err(), "{agent}");
-            assert!(chats.start_lane_with(agent, cwd, resume, &[], None, false, mode, fork, Some("s1"), true, |_|{}).is_err(), "{agent} adoption");
+            assert!(chats.start_lane_with(agent, cwd, resume, &[], None, false, mode, fork, Some("s1"), true, false, |_|{}).is_err(), "{agent} adoption");
         }
         let off = crate::providers::Stored { off: true, ..Default::default() };
         assert!(chats.start_agent_fork_for_lane("claude",cwd,None,&[],None,false,None,false,&off,Some("s1"),|_|{}).unwrap_err().contains("turned off"));
         assert_eq!(chats.count(),0);
         assert!(client.list().unwrap().is_empty());
-        assert!(chats.start_lane_with("claude",cwd,None,&[],None,false,None,false,Some("s1"),true,|_|{}).is_err());
+        assert!(chats.start_lane_with("claude",cwd,None,&[],None,false,None,false,Some("s1"),true,false,|_|{}).is_err());
         assert_eq!(chats.count(),0,"adopt-only never launches when the helper has no matching lane");
     }
 }
@@ -403,7 +457,7 @@ exec cat >> received
     for _ in 0..2 {
         let replayed: Seen = Arc::new(Mutex::new(vec![]));
         let attached = chats
-            .try_attach_lane("claude", &home.0, "s153", &[], true, collect(replayed.clone()))
+            .try_attach_lane("claude", &home.0, "s153", &[], true, true, collect(replayed.clone()))
             .unwrap()
             .unwrap();
         let ids: Vec<_> = cards(&replayed).iter().map(|c| s(c, "request_id")).collect();
@@ -467,9 +521,9 @@ fn a_new_start_clears_ended_or_closed_records_but_never_runs_beside_a_running_la
     assert!(!events(&ended).iter().any(|e| s(e, "event") == "session.kept" && e["history_missing"] == true));
     chats.reset();
     let blank: Seen = Arc::new(Mutex::new(vec![]));
-    assert!(chats.try_attach_lane("claude", &home.0, "s7", &[], false, collect(blank.clone())).is_none());
+    assert!(chats.try_attach_lane("claude", &home.0, "s7", &[], false, false, collect(blank.clone())).is_none());
     let shown: Seen = Arc::new(Mutex::new(vec![]));
-    chats.try_attach_lane("claude", &home.0, "s7", &[], true, collect(shown.clone())).unwrap().unwrap();
+    chats.try_attach_lane("claude", &home.0, "s7", &[], true, true, collect(shown.clone())).unwrap().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !shown.lock().unwrap().iter().any(|o| matches!(o, ChatOut::Exit(Some(4), _))) {
         assert!(Instant::now() < deadline, "the ended lane's exit was not handed back");
@@ -556,4 +610,65 @@ fn an_input_that_cannot_reach_the_daemon_leaves_the_lane_without_history_and_sho
     thread::sleep(Duration::from_millis(150));
     assert!(!home.0.join("sent").exists());
     chats.close_all();
+}
+
+/// 153h review: an input whose write could pass the lane's limit is refused before the adapter takes it, as its tape entry is,
+/// so the lane stays live and its next message goes. Two pictures of 3 MiB, sent inline by Claude Code, pass 8 MiB in base64.
+#[test]
+fn an_oversize_input_is_refused_before_the_adapter_takes_it_and_the_lane_stays_live() {
+    let home = Scratch::new("oversize");
+    let (chats, client) = connected();
+    let id = spawn(&chats, &client, &home.0, "s10", STANDIN_START, Arc::new(Mutex::new(vec![])));
+    home.wait("ready");
+    let picture = |n: u8| crate::agent_chat::Picture { path: format!("/h/.manut/session-files/s10/{n}.png"), mime: "image/png".into(), data: "A".repeat(LANE_INPUT_MAX / 2 + 1) };
+    let big = Input::Send { text: "look".into(), images: vec![picture(1), picture(2)], id: String::new() };
+    assert_eq!(chats.input(id, big).unwrap_err(), "lane input is too large for the terminal helper");
+    thread::sleep(Duration::from_millis(150));
+    assert!(!home.0.join("sent").exists(), "nothing reached the agent");
+    // the adapter is as it was: the lane is live, and the next message is the one the agent takes
+    chats.input(id, Input::send("small")).unwrap();
+    home.wait("sent");
+    chats.close_all();
+}
+
+/// Claude Code's `rate_limit_event`, with a reset far ahead so the record keeps its window.
+const RATE_EVENT: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"utilization":0.06,"resetsAt":4102444800,"status":"allowed"}}}}"#;
+
+/// 153h review: a Claude Code lane in the helper keeps its usage record, as a local chat does through `UsageTap`, so the
+/// sidebar's meter goes on with the switch on. The stand-in prints Claude Code's rate-limit line once it is told to.
+#[test]
+fn a_daemon_claude_lane_records_its_live_usage_as_a_local_chat_does() {
+    let home = Scratch::new("usage");
+    let (chats, client) = connected();
+    let script = format!("{STANDIN_START}while [ ! -e go ]; do sleep 0.02; done; printf '%s\\n' '{RATE_EVENT}'; while :; do sleep 1; done");
+    let id = spawn(&chats, &client, &home.0, "s11", &script, Arc::new(Mutex::new(vec![])));
+    home.wait("ready");
+    // the record goes to this test's own folder, never the person's
+    let records = home.0.join("records");
+    chats.remote.lock().unwrap().get(&id).unwrap().state.lock().unwrap().usage = Some((records.clone(), "default".into()));
+    chats.input(id, Input::send("hi")).unwrap();
+    home.wait("sent");
+    std::fs::write(home.0.join("go"), b"").unwrap();
+    let file = crate::claude_usage::record_path(&records, "default").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !file.exists() {
+        assert!(Instant::now() < deadline, "the lane's usage was not recorded");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let record: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(record["windows"]["seven_day"]["used_percent"], json!(6.0));
+    chats.close_all();
+}
+
+/// A replay rebuilds a lane from its history: an old usage line in it is not recorded again as if it were new.
+#[test]
+fn a_replayed_usage_line_is_not_recorded_and_a_live_one_is() {
+    let records = Scratch::new("usage-replay");
+    let (mut state, _) = State::new(seed("claude"), true).unwrap();
+    state.usage = Some((records.0.clone(), "default".into()));
+    let file = crate::claude_usage::record_path(&records.0, "default").unwrap();
+    state.lines(format!("{RATE_EVENT}\n").as_bytes(), false);
+    assert!(!file.exists(), "a replayed line was recorded");
+    state.lines(format!("{RATE_EVENT}\n").as_bytes(), true);
+    assert!(file.exists(), "a live line was not recorded");
 }

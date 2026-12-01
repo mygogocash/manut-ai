@@ -1,23 +1,14 @@
-// The display side of a session terminal's copy in another window (item 163a's proof, built on by 163i). The live engine never
-// moves or restarts. The canonical side, which owns the program and everything it is acknowledged, answered and typed to, is
-// sessions/termOwner.ts; this file is a passive copy of the screen, plus the stand-in the proof's tests drive the owner with.
-import { Terminal, type IDisposable } from "@xterm/xterm";
-import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
-import { putCarried } from "../sessions/term/park";
+// The stand-in the proof's tests drive the owner with (item 163a, built on by 163i and 163j). The live engine never moves or
+// restarts. The canonical side, which owns the program and everything it is acknowledged, answered and typed to, is
+// sessions/termOwner.ts; the passive copy of the screen is windows/terminalPresentation.ts, re-exported here for those tests.
+import type { IDisposable, Terminal } from "@xterm/xterm";
 import { terminalInput } from "../sessions/term/input-origin";
 import { TRANSFER_LIMITS, TermOwner, type Capture, type TransferFrame } from "../sessions/termOwner";
+import { TransferPresentation, transferTerminal } from "./terminalPresentation";
 
-export { TRANSFER_LIMITS, terminalInput };
+// The presentation lives in terminalPresentation.ts, which imports no owner, so the second window can reach it (item 163j).
+export { TRANSFER_LIMITS, TransferPresentation, terminalInput, transferTerminal };
 export type { Capture, TransferFrame };
-
-type Stamp = { generation: number; sequence: number };
-
-/** Both sides use the engine's grapheme and Kitty configuration, without opening a DOM renderer. */
-export function transferTerminal(cols = 60, rows = 12): Terminal {
-  const term = new Terminal({ cols, rows, scrollback: 200, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } });
-  term.loadAddon(new UnicodeGraphemesAddon());
-  return term;
-}
 
 type Effects = {
   credit(bytes: number): void;
@@ -59,47 +50,4 @@ export class TerminalTransfer extends TermOwner {
     super.dispose();
     this.watching.dispose();
   }
-}
-
-/** A passive parser, never afterOpen: no history, bell, clipboard, links, PTY credit or host resize wiring. */
-export class TransferPresentation {
-  term = transferTerminal();
-  private generation = -1;
-  private sequence = -1;
-  private inputWatch: IDisposable | null = null;
-  private receiving = false;
-  private closed = false;
-
-  constructor(private user: (generation: number, data: string) => void) {}
-
-  async receive(frame: TransferFrame): Promise<Stamp> {
-    if (this.closed) throw new Error("Display is closed");
-    if (this.receiving) throw new Error("Display delivery already in progress");
-    if (frame.generation < this.generation) throw new Error("Stale display generation");
-    if (frame.generation === this.generation && frame.sequence <= this.sequence) return { generation: this.generation, sequence: this.sequence };
-    if (frame.kind === "snapshot") {
-      this.inputWatch?.dispose();
-      this.term.dispose();
-      this.term = transferTerminal(frame.cols, frame.rows);
-      this.inputWatch = terminalInput(this.term, (data, origin) => {
-        if (origin === "user") this.user(this.generation, data);
-      });
-      this.generation = frame.generation;
-    } else if (frame.generation !== this.generation || frame.sequence !== this.sequence + 1) {
-      throw new Error("Display requires a fresh snapshot");
-    }
-    this.receiving = true;
-    this.term.options.disableStdin = true;
-    try {
-      await new Promise<void>((done) => this.term.write(frame.data, done));
-      if (frame.kind === "snapshot") putCarried(this.term, frame.carried);
-      this.sequence = frame.sequence;
-      return { generation: this.generation, sequence: this.sequence };
-    } finally {
-      this.receiving = false;
-      this.term.options.disableStdin = false;
-    }
-  }
-
-  dispose(): void { this.closed = true; this.inputWatch?.dispose(); this.term.dispose(); }
 }

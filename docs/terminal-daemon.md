@@ -748,6 +748,20 @@ the agent. Bytes of a logical input reaching the agent before the frame with its
 incomplete at a detach. A lane's queue holds 16 MiB (a terminal's 256 KiB). A refused frame ends the whole connection
 (an error carries no request id), so the app checks first: it refuses a logical input over 8 MiB, or an entry over
 1 MiB less 4 KiB, before anything is sent, and leaves the lane "Running without history" when an input cannot be sent.
+Since train 18 (the lead's review) what concerns one lane is no longer a refusal: an input to a lane whose queue is full
+(its agent stopped reading) lets that lane alone go (its queue emptied, the app told `detach`, so it shows the lane without
+history); an input that races the agent's exit is dropped, the exit explaining it; and a late `ack` for a session the app no
+longer holds is dropped. In its second round train 18 drops every other frame the app sends without waiting for an answer
+when it concerns one program alone: an input, a resize or a detach for a program the app does not hold (the helper let it go,
+another app took it, it is gone), the frames of an input after the one that let its lane go included, whatever their number,
+and an input a terminal's full queue cannot take, which a terminal in the app refuses too (`Sessions::write`). Nothing of such a
+frame is queued or written, so S1 and S2 hold as before: input reaches a program only from the app attached to it, and nothing
+is written while none is. None ends the connection, whose end left every kept terminal ended on the page and every kept lane
+without history until the next launch, since the app does not reconnect during a run (153e's rule, kept). S9 holds as before:
+what such a frame concerns is told by the detach, exit or close the helper sends anyway, and nothing ends a program. What still
+ends the connection is a refusal of a request the app waits for (`open` past the session cap or a start the system refuses,
+`attach` of a program that is gone or closing, which the app checks first, `shutdown` while a program runs) and a frame no
+correct app sends (an entry longer than its frame, an entry for a terminal, credit beyond what was sent).
 
 **The retention and block rules.** Standard output is kept whole from the process's start, up to 16 MiB. While no app
 is attached the daemon reads only up to that exact bound, so the agent blocks on its next write and no protocol line is
@@ -775,8 +789,9 @@ refusal of a hook request) leaves the lane without a live history, as does a his
 tape that does not match, or an input that could not be sent. An unsent read the app asks of the agent (its context or
 settings) does not: the agent never waits for it, so a turn that ended while the app was closed comes back live, its
 answer in the chat. Without a live history the lane takes no input through its adapter, a Stop of its turn included. If
-the rebuilt adapter proves it idle (no turn, no ask, no background work), the page closes it and resumes the
-conversation with `--resume`, which loses nothing. Otherwise it shows "Running without history" with Stop and Resume,
+its history reached back whole and the rebuilt adapter proves it idle (no turn, no ask, no background work, no message
+waiting), the page closes it and resumes the conversation with `--resume`, which loses nothing; a lane whose history no
+longer reaches back is never closed by itself, since nothing proves it idle. Otherwise it shows "Running without history" with Stop and Resume,
 and nothing ends until the person presses one. An ended lane comes back ended, with its exit.
 
 **Which agents.** Claude Code without computer use and Codex run in the daemon behind its saved switch. Claude Code with
@@ -790,7 +805,9 @@ runs in the daemon hands that lane back, never a second agent beside it, after t
 only an adoption-only start (the page coming back) may attach one that ended, to show its exit, and it never starts a
 process. Restart and Resume clear the session's ended records and pass over lanes this app closed, which are being
 ended. On load the page tries adoption only for a session it saved as kept, only with the switch on, and otherwise
-keeps today's paused Resume. `chat_close_all` and the app's exit detach kept lanes. No daemon path, key, frame or
+keeps today's paused Resume. Since train 18 any start of a session saved as kept says so (`chat_start`'s `kept`), and when the
+helper cannot be asked (the switch off, a refused hand-over, two failed starts) the shell starts nothing (`kept lane
+unreachable`): the row stays paused with its flag and says so, and a Resume asks again. A degraded helper is reached for its lanes. The page keeps that flag through every failure of a start, a list or an attach that fails partway included, since the connection that failed stays dead for the launch and nothing proves the kept agent ended; it goes only when the helper, asked, keeps no lane of the session (`kept lane unavailable; Resume to continue`) or when the new process's first event is not `session.kept`, which every lane of the helper's sends first. `chat_close_all` and the app's exit detach kept lanes. No daemon path, key, frame or
 descriptor reaches the page.
 
 **Hand-over.** A lane's three pipe ends and all three of its retained streams move in the existing authenticated
@@ -798,12 +815,213 @@ transaction; the successor checks pipe types and access modes, the process's sta
 mode, and a failed transfer leaves the old daemon serving. Queued input is not moved, so a lane with part of a line
 written is marked as not reaching back.
 
-**Left for later.** 153f's quit card must route lanes too: until then, with the switch on, every quit keeps them. After
-the client's connection dies the app does not reconnect during that run (153e's rule), so a lane shows "Running without
+**Left for later.** After the client's connection dies the app does not reconnect during that run (153e's rule), so a lane shows "Running without
 history" and its Stop works again after the next launch. A tape entry over about 1 MiB (a pasted text that long) is
 refused for a daemon lane. Tests, the stand-in agent and the mutation checks are in
 [`decisions/153h-daemon-lanes.md`](decisions/153h-daemon-lanes.md); `e2e/daemon-lanes.spec.ts` covers the page's side
 with the mock host. The switch stays off by default.
+
+### What 153f built
+
+The page's side, behind the switch that is still off. With the switch off, or on a shell older than this item, nothing a person
+sees changes: the page asks the shell nothing about a helper, and every terminal lives and ends with the app as it always did.
+Everything the lead asked for is here except what "What was not run" below names. The code is `src-tauri/src/term_daemon/page.rs`
+(the page's side of the helper), the `daemon_*` commands in `lib.rs`, `sessions/daemon.rs`, and on the page `sessions/term/daemon*.ts`,
+`terminals.ts` (`adoptKept`), `sessions.ts` (`restore`, `openKept`, `stopKept`), `settings/terminal/DaemonSettings.tsx`,
+`sessions/term/DaemonCards.tsx` and `running/KeptTerminals.tsx`. Decisions, with the mutants and the commands, are in
+`decisions/153f-page-adopts.md`.
+
+**The commands the page may call (rule S12).** Five `daemon_*` commands, all in `lib.rs` and nowhere else:
+
+| Command | What it does | What it answers |
+| --- | --- | --- |
+| `daemon_status` | Read only. Still starts nothing and creates nothing. When the switch is on and a helper already runs, it connects to that helper (the app's own connection, or a new one by the keychain key) to list what it keeps. 153d's text said it never connects; this is the one change to it | The saved switch and quit answer, the helper's state and version from its own files, how many programs run (the helper's own count, which is what a stop compares with), each program it holds as `Held` (below), and 153i's `health` |
+| `daemon_adopt` | Takes up a kept terminal the helper names, for a new page (below) | The terminal's replay and modes, and the shell's id for it |
+| `daemon_stop` | Stop everything, with `count`, the number the page's card named. It is 153i's command, which a degraded helper's Restart presses too: 153f built its own `daemon_stop_all`, and train 18 made the two one, as 153i's decisions asked | `stopped` with how many ended, `count_changed` with the number that runs now, `still_running` with how many did not end in time, or `no_helper` |
+| `daemon_set` | The saved switch and the quit answer, nothing else | The two as saved |
+| `daemon_quit` | The quit card's answer: `keep`, `stop` or `cancel`, and whether to save it | Nothing; the app then asks to exit again |
+
+`session_close_all` keeps its name and arguments and no longer ends the helper's terminals: it ends the sessions the helper does not
+keep and lets go of the ones it does (`Sessions::close_unkept`). The lead's reading of S12 was "a read-only status and Stop
+everything". The switch, the adoption and the quit answer cannot be done without a command each (the page cannot write the saved
+file, take up a terminal or answer the shell), so they are in the pinned list with the reasons in the decisions file. None hands the
+page a path, a key, a frame or a descriptor, and none gives it authority it had no way to use before: `daemon_adopt` attaches only
+what this same app started and kept, `daemon_stop` ends what the page could already close one by one with `session_close`,
+and `daemon_quit` is taken only after the shell itself asked (below), so the page cannot make the app quit.
+
+`Held` is `id` (the helper's name for the program: `s12-` and 16 random digits), `label` (`shell` or the agent's id), `folder`,
+`startedAtMs`, `cols`, `rows`, `running`, `exitCode` (null after a signal, or when the helper did not start the program: different from
+0), `attached` and `local` (the shell's id for it when this app holds it, which is how a terminal the page started is matched with the
+helper's name for it). The test pins those keys exactly and refuses, in every answer, a key named `path`, `key`, `socket`, `fd`,
+`descriptor`, `pid`, `frame`, `token`, `secret`, `lock`, `mac`, `nonce`, `env`, `argv`, `meta` or `process`, any text with the
+helper's file names, and 64 hex digits. The page's readers (`sessions/term/daemon.ts`) take only those fields and drop a program
+they cannot read whole.
+
+**Adoption.** `Client::attach_page` (a Codex helper's unfinished idea, rewritten: its draft did not compile and did not cover a page that
+reloads) looks the session up first, because the helper answers an `attach` for an id it does not have with an error, and the client
+fails the whole connection on any unattributed error; a program that is gone is `Err("gone")` and touches nothing. Then the reader
+thread, which sees the frames in the order the helper wrote them, files each `output` frame before the session's `replay_end` as replay
+and sends the later ones to the sink, so there is no moment when live bytes can overtake the cut. A page that reloaded is still
+attached on the same connection: it is let go of first, and a `list` follows, whose reply cannot pass a frame the helper wrote before it
+saw the detach, so an old live frame is never taken for the start of the replay. The test prints numbered lines while it attaches
+twice and checks that the replay and the live bytes make one unbroken run. The answer is the length of the JSON as four big-endian
+bytes, the JSON (`Adopted`, with the decoded modes, which 153c's `attachFromDaemon` takes), then the replay as raw bytes, so a
+512 KiB screen is not a JSON array of numbers. The replay counts as sent and unacknowledged at the helper, and it reaches the page in
+this answer and not on its output channel, so the shell returns its credit once, for exactly those bytes. The page buffers the
+program's output and its end until the replay is drawn, because both can reach it before the answer does (`adoptKept`). A program that
+had ended is its tombstone: its last screen, then its exit. The answer says whether the program still ran, so the page sends an
+ended program no size, and `Sessions::resize` of an ended terminal does nothing. (The helper refused such a size, which ended the
+connection, until train 18; it now drops it.)
+
+**The page.** `reset()` calls the same three commands as before, and `session_close_all` now spares the helper's terminals, so a
+reloaded page ends nothing the helper keeps. The resume snapshot saves `daemon` for a terminal row that runs and that the helper
+holds, and reads back only a name the helper could have made. The page learns that name after a start from `daemon_status`'s `local`.
+At restore, a row with a name is put back as `starting` (not `paused`), and its terminal takes the program up when it starts; a
+terminal the helper no longer has does what a restart always did (a row that would have started by itself, a Claude Code or Codex
+terminal with its conversation, starts as before; any other is `paused` for Resume), and nothing is started that the person did
+not ask for. A taken-up terminal draws no dimmed history, because it has its own screen back. It stays a TERMINALS row for life:
+a program that ends meanwhile stays on its row with its last screen and "ended while Manut AI was closed (exit N)" (exit omitted when
+the code is unknown) until the person closes it, and a program that ends while the page watches ends as any terminal's does. The
+row's quiet line "Kept running while Manut AI was closed (2 h 10 min)" is said only for a stay of a minute or more (a page that
+reloaded was not closed), and ends at the person's first key. A kept program the page has no row for (its record was cleared) is
+offered in What keeps running under Kit's panel, "Kept terminals that are not on your list", with Open (a new TERMINALS row that takes it
+up) and Stop (a press on that one program); only programs that run are offered, and one with a row is never listed. The bottom
+panel's shell tabs are not rows and have no resume snapshot of their own here, so they run in the app and not in the helper
+(train 18, `shell_start`'s `kept`, which only a TERMINALS Shell row sends): a reload or a quit with Keep ends them as it always
+did, and none is left running with no owner. Adopting panel tabs themselves is for a later item.
+
+**Lanes (merged with 153h in train 18).** The helper's list holds 153h's lanes too. The quit card counts a running lane as an agent
+and routes it with the terminals: Keep lets go of it (`ChatSessions::reset`), and Stop, the card's or the saved one, ends it
+(`ChatSessions::close_all`, and `close_kept`, which ends every program the helper lists). A lane is never a page's terminal:
+`Held` lists only terminals (`page::held_for_page`), and `Client::attach_page` refuses a lane's id before it sends anything, since
+the page's bytes would reach the agent's standard input raw, past its adapter and approval-core.
+
+**Reload, quit and stop.** A page load lets go of what the helper keeps (`close_unkept`), ends the rest as it always did, and adopts again.
+`Sessions::quit(keep)` is what `RunEvent::Exit` now calls: Keep lets go and ends the app's own other sessions; Stop is `close_all`,
+which now ends every program the helper holds, attached or not, because the card named all of them. `ExitRequested` goes through
+`page::exit_requested`: an update's restart never asks and keeps everything; a quit with nothing running in the helper, a saved
+answer of Keep or Stop, an answer already given, or no window to ask in goes ahead; otherwise the exit is held (`prevent_exit`), the
+window is shown and the page is told (`daemon-quit-ask`, with how many terminals and how many agents). The card's answer
+(`daemon_quit`) is taken only after the shell asked and only for ten minutes, it saves the answer for good when the person ticked
+"Do this every time", and it asks to exit again, which now goes ahead. What an exit that goes ahead does with the helper's programs
+is `exit_choice`: only an answer, or the saved Stop, ever ends them. An unanswered quit, a window that was already gone and an
+update keep them (rule S9). The card says "Asks still wait for you: nothing is allowed while Manut AI is closed", its focus starts on
+Keep running and quit, and Stop and quit is the only button that ends anything.
+
+**Settings, Terminal** gains "Terminals that keep running": the switch (On or Off; turning it off ends nothing, and says so), When I
+quit (Ask me, Keep them running, Stop them), the helper's state ("Running", its version, "Keeping 3 programs") and Stop everything.
+The group is drawn only where the shell says something of a helper (its rows are not in the Settings search index, which the search spec
+holds to the rows a plain browser draws), and with the switch off Settings says terminals end when Manut AI quits. The saved file `~/.manut/term-daemon.json` now also holds `quit`; it is written beside the file at 0600 and renamed over it,
+and read with the same bounded, link-refusing open as the switch, so anything unreadable is off and Ask. Stop everything is two
+steps (`sessions/term/stopFlow.ts`): the press reads how many run now and opens a card that names them, and stops nothing; only the
+card's Stop calls `daemon_stop`, with that number, and the shell stops nothing if another number runs by then and answers
+how many do. Each program it hangs up is told so on the page at once, a terminal's tab and a lane's row alike (`Client::hang_up`),
+so a stopped lane says it ended rather than that it runs without history (train 18).
+
+**Words.** `daemon.*` in all four dictionaries, in their own area files.
+
+**What was not run.** No app window was opened and no keychain, signed build or LaunchServices start was used. The lead's review
+found that the system's Quit item sends `terminate:`, which tao turns straight into `RunEvent::Exit` with no `ExitRequested`; since
+train 18 the menu's Quit (and Command+Q) is the app's own item, which quits through `AppHandle::exit` as the tray's Quit does, so
+`ExitRequested` runs (`app_menu.rs`). The Dock's Quit still sends `terminate:` and keeps what the helper holds without asking (S9
+holds: nothing ends); asking there needs `applicationShouldTerminate:`, which tao's delegate does not have and which logout and
+shutdown reach too, so it is left for the owner's call with 153j. Command+Q reaching the card in the real app (**to verify**, 153j with the owner), and a quit with Keep through a real
+second launch that adopts, are checked only by their pure decision and by the page's specs over the mock host. The shell's side is
+tested with a real pseudo-terminal behind the same framed client as production and with the real daemon binary's existing tests; the
+page's side with real xterm and the mock host. `UPDATE_I18N_SNAPSHOT=1` was run and wrote nothing: this tree has no
+`src/i18n/snapshot` and no test reads that variable.
+
+### What 153i built
+
+All of it is behind the switch, which is off: with it off the page reads a helper that is not there, draws nothing of it,
+and the notify path keeps no memory beyond a page's own life.
+
+**The probe.** `term_daemon/health.rs` asks Apple's trust service from the daemon's own context, as the programs a terminal
+runs would: `/usr/bin/security verify-cert -c /dev/stdin -p basic -N -L -q`, a child of the daemon (so it has the daemon's
+bootstrap), with an empty environment, one for each of two system roots, Apple Root CA (ends 2035) and Apple Root CA - G3
+(ends 2039), embedded as PEM in `term_daemon/trust/` and pinned by their SHA-256 fingerprints. The root goes on the child's
+standard input, so nothing is written to disk; `-N` and `-L` leave out the keychain search list and the network, so the probe
+can neither prompt nor wait on a host; `-p basic`, because a root fails the `ssl` policy for its key usage whatever trustd
+says. The verdict is `Trusted` when any root verified, `Untrusted` only when every root was refused within the 3 s, and
+`Inconclusive` for anything else (a program that would not start, a signal, a timeout, a mixed result), which the wire reports
+as `healthy`: only evidence raises the card. A child still running at the deadline is killed and reaped. The in-process
+`SecTrustEvaluateWithError` that the design allowed is not built: nothing here shows it fails as the child does, and the
+child's failure was seen (below).
+
+**Where it runs.** Once for the life of the process (`door::serve`, a `OnceLock`), after the lock is held (a second daemon
+exits before it spends time here) and before the socket exists, so every `hello-ack` carries the final answer and no app can
+read a half-known one. It takes some 30 ms when the service answers and at most 3 s when it does not, inside the 5 s an app
+waits for the socket. The design said "after it binds"; a probe after the bind would leave a window in which an app that
+connected at once was told `healthy` with no later way to be told otherwise. A degraded verdict writes one fixed event name,
+`degraded`, to `daemon.log`.
+
+**On the wire.** `hello-ack`'s `trustd_healthy: bool` (153b's placeholder, always false in 153d) is `health: "healthy" |
+"degraded"`, in the unreleased v1: the golden fixture changed with it, the message list (S1) did not. A word this build does
+not know is refused, never read as healthy, and the old field is refused too. The app's `Client` keeps what its connection
+was told (`Client::health`), since the daemon asks once, as it starts.
+
+**What a degraded helper does and does not do (S9).** Nothing ends because of a health result. `Backend::get`, the helper for
+a new kept terminal, hands none out while the helper is degraded and keeps any terminal, so a new terminal runs in the app,
+in its healthy context, as it does with the switch off. A degraded helper that keeps nothing has nothing to protect: it is
+asked to end (it refuses while a terminal runs) and one fresh start is made from the attended app, once; a fresh one that is
+degraded too is left alone. A degraded helper is still reached to hand back what it keeps: 153f's adoption
+(`Sessions::adopt`, through `Backend::existing`, which took the place of `attach_terminal` in train 18) and `daemon_status`
+read it.
+
+**What the page may read and press (S12).** `daemon_status` (now async, no argument from the page) returns the saved switch,
+its state, its version, how many running terminals this app holds in the helper and `health` (`healthy`, `degraded`, or
+`unknown` while there is no connection), from metadata and what the app already knows (`Sessions::helper_status`): this read
+never connects, starts, asks or reads the keychain, and does not wait on a helper that is starting. Merged with 153f in train
+18, `daemon_status` is 153f's command in `lib.rs`: it is this read, and then, only with the switch on and a helper running,
+153f's list of what the helper keeps, whose count replaces this app's own (a card then names what a press can end). `machine_status` gains the same block as `helper`, off with
+nothing to ask. The one new command is `daemon_stop(count)`, the press both a degraded helper's Restart and a Stop everything
+make: it reads the helper's own list first and ends exactly `count` running terminals or none. A different number answers
+`count_changed` with the new one and ends nothing, so a stale card cannot end more than it named. Each running terminal is hung
+up (the helper checks its own process first, S8), the page hears each `exit` through the sink it already has, and when none runs
+the empty helper is asked to end and the next kept terminal starts a fresh one. The answer is a word and counts
+(`stopped`, `count_changed`, `still_running`, `no_helper`), never an identity. The page's command list for the helper is pinned
+to exactly `daemon_status` and `daemon_stop` (a test in `lib.rs`), and the shape of what each returns is pinned to words and
+numbers. With 153f merged (train 18) both pins, `lib.rs`'s and `term_daemon/page.rs`'s, list the same five: these two and 153f's
+`daemon_adopt`, `daemon_set` and `daemon_quit`, and Settings' Stop everything presses `daemon_stop` too.
+
+**The card.** `src/terminal/HelperCard.tsx` shows on Settings, Terminal and at the top of the Code page, only while the switch
+is on, the helper is degraded and it keeps terminals: "Terminals started before cannot reach Apple's certificate service",
+what fails (`gh`, Codex), that new terminals run in the app, that nothing is ended unless Restart is pressed, and one button
+that names the count ("Restart these 3 terminals"). A press that finds another number draws the card again with it.
+`src/terminal/helper.ts` reads the status and makes the press, with a stand-in for browsers and specs
+(`manut.mock.helper`) that answers as the shell does. The words are the `daemon` area in all four dictionaries.
+
+**The machine.** Settings, Sharing and access shows a "Terminal helper" row (running and how many it keeps, on and not started,
+or degraded) only while the switch is on, and the machine's consent sheet gains one line, "Terminals and agents keep running
+while Manut AI restarts or updates", only then too (it would not be true otherwise). The owner kept these words
+on 1 Dec 2026 and asked for the consent's version to go up with them (train 18): the sheet with the line is version 2 on both
+sides (`run_as_machine::CONSENT_VERSION`, `MACHINE_CONSENT_VERSION`), and it is asked for only while the switch is on. With the
+switch off the sheet reads as version 1 did, so a yes to version 1 stands and a Mac that runs as a machine on one keeps doing so
+after the update; a yes given then is to version 1, the sheet shown. Turning the switch on asks again of a version-1 yes: the
+machine waits, its tray item and keep-awake told so at once (`daemon_set`), until the person reads the sheet with the line and
+says yes (`run_as_machine::sheet_version`, the page's `sheetVersion`).
+
+**Once for each request id.** A lane the helper keeps waits on an ask across a restart, and the page that comes back is handed
+the ask rebuilt under the agent's own request id (S3). `lib/askTold.ts` keeps, for each channel that tells the person (`note`,
+the system notification; `push`, the wake-up to a paired phone), the last 200 request ids it told, in local storage, and only
+while the switch is on; the first ask of a new life is read against what the last life kept. `showNote` and `PushPlan` ask it,
+so an ask told before the restart is not told again on either channel, and an ask never told (one that arrived while the app
+was closed) is told once. Within a life the in-memory set `showNote` already had is unchanged.
+
+**Item 108's update rule is left as it is.** `MachineUpdater` still installs only when no turn runs and no ask waits, and
+nothing on the update path reads the helper: a test runs it with a helper keeping three terminals and a turn, and with an ask,
+and it waits; another reads `update.ts`, `updateGate.ts` and `work.ts` for any mention of the helper. Relaxing it is question 6,
+after 153j.
+
+**What was checked for real and what was not.** The degraded context is real: the actual binary and the actual `security`
+under a sandbox (`sandbox-exec`) that denies the one lookup of `com.apple.trustd.agent`. With nothing denied both roots
+verify (exit 0, some 30 ms); with the lookup denied both are refused (exit 1) and the daemon says `degraded` in `hello-ack`,
+keeps its terminal through a second hello, a refused shutdown, a dropped connection and a new one, and logs the one event name.
+Not checked: that this is what an updater relaunch or a dead login session does to a daemon (the sandbox makes the same lookup
+fail, which is what Paradev reports), what the daemon does at a logout, and a re-probe: the daemon asks once, as it starts, so a
+daemon that was healthy and later loses the service (after a logout and login) still says `healthy`; 153j's logout check says
+whether that needs a periodic probe. The certificate roots end in 2035 and 2039. Decisions, receipts and mutation checks are in
+`decisions/153i-daemon-health.md`.
 
 ## Safety rules
 
@@ -841,7 +1059,7 @@ mutation-check recipe).
 | 9 | A peer floods or lies about a length | Memory or the loop | Frame, connection, session and retention caps; 3 s to prove | The cost of a refused connection |
 | 10 | The daemon crashes or is killed | The terminals end | Same as a crash of the app today; the app sees the end of the connection, marks them ended and falls back to Resume | Work in a terminal is lost, as today |
 | 11 | A hand-over fails halfway | Lost sessions | The old daemon owns until `adopted`; a short window while descriptors move | A crash of P in that window ends the sessions |
-| 12 | An agent left running with no app | A turn spends the person's plan | It can only run to its next ask, and the dial and every card are in the app; the quit card says it; no ceiling is needed for a lane (question 3) | A long turn with no tool use finishes |
+| 12 | An agent left running with no app | A turn spends the person's plan | It runs only to its next ask, or until its output passes the 16 MiB a detached lane's history holds, when the helper stops reading it and it waits on its next write; the dial and every card are in the app; the quit card says it; no ceiling is needed for a lane (question 3) | A long turn with no tool use finishes, within that output |
 | 13 | A program runs `manut --terminal-daemon --successor` by hand | Take the sessions | It needs the key (keychain), the one-time token and a live hand-over window; and it is the app's own code | A denial of service |
 | 14 | The daemon's bootstrap cannot reach `trustd` | Terminals fail TLS checks | Below | Terminals that were started in that context stay broken until the person restarts them |
 | 15 | A descriptor leaks to a child | A program reads another's terminal | Close-on-exec on everything but the program's own, set at receipt in a successor | A window between receipt and the flag (**to verify**) |
@@ -858,15 +1076,15 @@ mutation-check recipe).
   stopped), and its first ask waits for a person. Relaxing part 9 is question 6.
 - **Asks from a phone.** An ask is the machine's own approval-core request, settled by a passkey press, as now. While the app is
   down the phone cannot answer, and the lane waits: "nothing is allowed while it is closed". When the app returns the card is
-  rebuilt (rule S3), and the notification for an ask must not be sent twice for the same request id (153i reads the notify
-  rules for this).
+  rebuilt (rule S3), and the notification for an ask must not be sent twice for the same request id (153i, `lib/askTold.ts`:
+  see "What 153i built").
 - **The open risk of 108a** (whether the page's socket and timers hold while the window is hidden) is unaffected, and if
   `link.ts` moves into the Rust shell it is still the app's shell, never the daemon, which holds no relay key, pairing, K,
   token or network.
 - **A terminal from afar** (108f) is not kept: its sessions belong to their connection and close when it drops, as part 6
   says, so a restart closes them.
-- **Status.** `machine_status` gains the helper's state and the number it keeps (153i), so the machines page can say "3 lanes
-  kept". The resource panel and What keeps running read the daemon's list (above). The helper holds no power assertion
+- **Status.** `machine_status` gains the helper's state and the number it keeps (153i, built), so the machines page can say
+  "3 lanes kept" (today the terminals it keeps; lanes come with 153h). The resource panel and What keeps running read the daemon's list (above). The helper holds no power assertion
   (question 5): a machine keeps its own.
 - **Order.** 153 does not block 108: 108a is merged and its hour hidden is independent. A machine's real value from 153 comes
   with 153g and 153h.

@@ -362,3 +362,73 @@
     border-top: 1px solid var(--line);
   }
 }
+
+/* A session terminal in the second window (item 163j, TerminalView.tsx): a bar with one button, a note when there is something to say,
+   and the terminal filling the rest. The box and its host are sessions.css's `.term-wrap`, `.term-box` and `.term-host`, which this
+   window does not load; applyLook (term/look.ts) sets --term-pad and --term-bg on the wrap, as it does in the main window. */
+.second-term {
+  display: flex;
+  flex-direction: column;
+  place-content: initial;
+  justify-items: initial;
+  gap: 0;
+  padding: 0;
+  text-align: left;
+}
+.second-term-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line, color-mix(in srgb, var(--ink) 12%, transparent));
+}
+.second-term-status {
+  min-height: 1.4em;
+  color: var(--muted);
+}
+.second-term-return {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--line, color-mix(in srgb, var(--ink) 20%, transparent));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.second-term-return:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.second-term-note {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--ink) 6%, var(--bg));
+}
+.second-term .term-wrap {
+  --term-pad: 16px;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: calc(var(--term-pad) * 0.875) calc(var(--term-pad) * 0.375) calc(var(--term-pad) * 0.5) var(--term-pad);
+  background: var(--term-bg, var(--bg));
+}
+.second-term .term-box {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+.second-term .term-host {
+  position: absolute;
+  inset: 0;
+}
+.second-term .term-host .xterm {
+  height: 100%;
+}
+.second-term .term-host .xterm:not(.allow-transparency) .xterm-viewport {
+  background-color: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}

@@ -1,0 +1,15 @@
+/* The terminal helper's quit card (item 153f). Three answers do not fit one row of the dialog's 380px, and the dialog's buttons are a
+   fixed 26px high, so the third was cut off: here the row wraps and each button keeps its words on one line. */
+.dq-foot {
+  flex-wrap: wrap;
+}
+.dq-foot .upd-dlg-btn {
+  white-space: nowrap;
+}
+.dq-always {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--muted);
+}

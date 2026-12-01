@@ -187,11 +187,26 @@ struct State {
     exited: bool,
     id: String,
     event_seq: u64,
+    /// Where a Claude Code lane's live `rate_limit_event`s are recorded (the person's home, the account), as a local chat's are
+    /// through `UsageTap`, so the sidebar's meter goes on with the switch on (153h review).
+    usage: Option<(PathBuf, String)>,
 }
+
+/// The person's home and the account a Claude Code lane's folder names, for its usage record; none for Codex.
+fn usage_target(seed: &Seed) -> Option<(PathBuf, String)> {
+    if seed.agent != "claude" {
+        return None;
+    }
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
+    let env: Vec<(String, String)> = seed.account_home.iter().map(|dir| ("CLAUDE_CONFIG_DIR".to_string(), dir.clone())).collect();
+    Some((PathBuf::from(home), crate::claude_usage::account_of(&env)?))
+}
+
 impl State {
     fn new(seed: Seed, replaying: bool) -> Result<(Self, Step), String> {
         let mut adapter = seed.adapter()?;
         let first = adapter.start();
+        let usage = usage_target(&seed);
         Ok((
             Self {
                 expected: seed,
@@ -206,6 +221,7 @@ impl State {
                 exited: false,
                 id: String::new(),
                 event_seq: 0,
+                usage,
             },
             first,
         ))
@@ -222,7 +238,9 @@ impl State {
             .collect()
     }
 
-    fn lines(&mut self, bytes: &[u8]) -> Vec<(u64, Step)> {
+    /// The whole lines in `bytes`, through the adapter. `live`: the agent printed them now, not in a replay of its history, so a
+    /// Claude Code line of its usage is recorded (a replayed one is old, and would be recorded as if new).
+    fn lines(&mut self, bytes: &[u8], live: bool) -> Vec<(u64, Step)> {
         self.pending.extend_from_slice(bytes);
         let mut out = Vec::new();
         let mut consumed = 0;
@@ -233,6 +251,9 @@ impl State {
             let line = String::from_utf8_lossy(&self.pending[consumed..index]);
             let mut step = Step::default();
             for message in protocol_lines(line.trim_end_matches('\r')) {
+                if let (true, Some((home, account))) = (live, &self.usage) {
+                    crate::claude_usage::record_chat_line(home, account, message);
+                }
                 let next = self.adapter.on_line(message);
                 step.write.extend(next.write);
                 step.events.extend(next.events);
@@ -277,7 +298,7 @@ impl State {
             if offset < last_offset || offset > history.len() {
                 return Err("lane reconstruction has a gap".into());
             }
-            for (at, step) in fresh.lines(&history[position..offset]) {
+            for (at, step) in fresh.lines(&history[position..offset], false) {
                 if !step.write.is_empty() {
                     automatic.push_back(Automatic {
                         offset: at,
@@ -302,7 +323,7 @@ impl State {
                 }
             }
         }
-        for (at, step) in fresh.lines(&history[position..]) {
+        for (at, step) in fresh.lines(&history[position..], false) {
             if !step.write.is_empty() {
                 automatic.push_back(Automatic {
                     offset: at,
@@ -460,7 +481,7 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
                         return;
                     }
                     let mut events = vec![];
-                    for (offset, step) in state.lines(&data) {
+                    for (offset, step) in state.lines(&data, true) {
                         // A live reply that could not be sent leaves this adapter ahead of the agent: stop reading
                         // its lines as live, and never retry the reply on our own.
                         if !state.history_missing && automatic(client, id, offset, &step.write).is_err() {
@@ -520,6 +541,28 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
     }
 }
 
+/// The most an input's write to agent `agent` can hold, known before the adapter takes the input: its text as JSON escapes it
+/// and, for Claude Code, which sends a picture inline, each picture's base64 (Codex reads the saved copy itself, by its path),
+/// with room for the line around them and anything the adapter writes with it.
+fn write_bound(agent: &str, input: &Input) -> usize {
+    const ROOM: usize = 64 * 1024;
+    let escaped = |text: &str| serde_json::to_string(text).map_or(usize::MAX, |s| s.len());
+    let body = match input {
+        Input::Send { text, images, .. } => images.iter().fold(escaped(text), |n, p| {
+            let inline = if agent == "claude" { p.data.len().saturating_add(p.mime.len()) } else { 0 };
+            n.saturating_add(escaped(&p.path)).saturating_add(inline)
+        }),
+        Input::Steer { text, .. } => escaped(text),
+        Input::Clarify { answer, .. } => serde_json::to_string(answer).map_or(usize::MAX, |s| s.len()),
+        _ => 0,
+    };
+    body.saturating_add(ROOM)
+}
+
+/// The refusal of a start for a session whose lane the helper may keep, when the helper cannot be asked: the page keeps the
+/// row paused, with its flag, and says so (`daemon.kept.unreachable`).
+pub(crate) const KEPT_UNREACHABLE: &str = "kept lane unreachable";
+
 impl ChatSessions {
     /// The daemon's records of one page session, without those this app already closed: their hang-up and kill are
     /// under way, and they hold no work a new start could duplicate.
@@ -561,6 +604,11 @@ impl ChatSessions {
         self.closed_lanes.lock().unwrap().insert(remote.record.id.clone());
     }
 
+    /// The lane the helper keeps for session `key`, handed back. `must_reach`: the page knows the helper may keep it (it saved
+    /// the session as kept, or it is coming back to it), so a helper that cannot be asked (the switch turned off, a refused
+    /// hand-over, two failed starts, a dead connection) answers [`KEPT_UNREACHABLE`] and the caller starts nothing: never a
+    /// second agent beside a kept one. A degraded helper (item 153i) is reached all the same, since it keeps what it holds.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn try_attach_lane(
         &self,
         agent: &str,
@@ -568,6 +616,7 @@ impl ChatSessions {
         key: &str,
         account_env: &[(String, String)],
         ended_too: bool,
+        must_reach: bool,
         sink: Sink,
     ) -> Option<Result<u32, String>> {
         if !matches!(agent, "claude" | "codex") {
@@ -578,7 +627,10 @@ impl ChatSessions {
             .lock()
             .unwrap()
             .as_mut()
-            .and_then(|backend| backend.get())?;
+            .and_then(|backend| backend.get_existing());
+        let Some(client) = client else {
+            return must_reach.then(|| Err(KEPT_UNREACHABLE.into()));
+        };
         let records = match self.lane_records(&client, key) {
             Ok(v) => v,
             Err(e) => return Some(Err(e)),
@@ -763,8 +815,11 @@ impl ChatSessions {
             Ok(b) => b,
             Err(e) => return Some(Err(e.to_string())),
         };
-        // Refused before the adapter changes, so a message that cannot travel leaves the lane exactly as it was.
-        if tape.len() > crate::term_daemon::client::LANE_TAPE_MAX {
+        // Refused before the adapter changes, so a message that cannot travel leaves the lane exactly as it was: its entry, and
+        // what its write to the agent can hold at most (153h review), against the limits `lane_input` checks.
+        if tape.len() > crate::term_daemon::client::LANE_TAPE_MAX
+            || write_bound(&remote.record.label, &input).saturating_add(tape.len()) > crate::term_daemon::client::LANE_INPUT_MAX
+        {
             return Some(Err("lane input is too large for the terminal helper".into()));
         }
         let step = match state.adapter.on_input(input) {
