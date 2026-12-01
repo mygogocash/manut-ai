@@ -202,7 +202,8 @@ function HookPanel(props: {
   else if (relay === null) status = t("wf.hook.serverOff");
   else if (!hit && !allowed) status = t("wf.hook.allowFirst");
   else if (lost) status = t("wf.hook.lost");
-  else if (hit?.binding.kept) status = t("wf.hook.ready");
+  // an address on a workflow not allowed as its file is now starts nothing: the card's standing line says why, not "Ready"
+  else if (hit?.binding.kept && allowed) status = t("wf.hook.ready");
   return (
     <div className="wf-hook" data-testid="workflow-hook" data-hook={hit ? (lost ? "lost" : hit.binding.kept ? "kept" : "waiting") : "none"}>
       <div className="wf-hist-h">{t("wf.hook.title")}</div>

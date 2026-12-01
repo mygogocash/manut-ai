@@ -284,6 +284,10 @@ describe("Settings › Workflows", () => {
       expect(lost).toContain('data-hook="lost"');
       // a stopped switch or another computer still lets it be stopped
       expect(card(draw({ files: hookFiles, hooks, relayHooks: "down" }), "pr.json")).toContain('data-testid="workflow-hook-stop"');
+      // a file changed since it was allowed is not "Ready": its standing line says why a delivery starts nothing
+      const changed = card(draw({ files: hookFiles, allowed: { ...allowedHooks, "pr.json": { ...allowedHooks["pr.json"], digest: "0".repeat(64) } }, hooks, relayHooks: [ID] }), "pr.json");
+      expect(words(changed)).not.toContain("Ready.");
+      expect(words(changed)).toContain("This workflow's file changed. Look at it again.");
     });
 
     it("shows GitHub's secret once, with where it goes, until Done", () => {
