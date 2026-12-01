@@ -26,8 +26,9 @@ export const HOOK_KINDS: ReadonlySet<string> = new Set(Object.keys(HOOK_EVENTS))
 /// An address's id: base64url of 32 bytes, always 43 characters, as a host id is.
 export const HOOK_ID = /^[A-Za-z0-9_-]{43}$/;
 
-/// A sender's own id for one delivery: GitHub's `X-GitHub-Delivery` (a GUID) or Stripe's event id (`evt_...`). The
-/// address remembers it to refuse a second copy, and the Mac hears it.
+/// One delivery's id, always signed content: Stripe's event id (`evt_...`), or for GitHub the hex SHA-256 of its signed
+/// body, since GitHub signs no header (hook-object.ts `checkGitHub`). The address remembers it to refuse a second copy,
+/// and the Mac hears it.
 export const DELIVERY_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /// What an address's secret may be: printable ASCII, no spaces, 16 to 256 characters. The Mac makes GitHub's (43
@@ -38,7 +39,7 @@ export const HOOK_SECRET = /^[\x21-\x7e]{16,256}$/;
 export const MAX_HOOK_BODY_BYTES = 256 * 1024;
 
 /// The only request headers handed to an address's object: what its checks read, and nothing else of the request.
-export const HOOK_HEADERS = ["x-hub-signature-256", "x-github-event", "x-github-delivery", "stripe-signature"] as const;
+export const HOOK_HEADERS = ["x-hub-signature-256", "x-github-event", "stripe-signature"] as const;
 
 const HOOK_PATH = /^\/v1\/inbound\/hook\/([^/]*)$/;
 

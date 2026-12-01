@@ -381,11 +381,13 @@ describe("a webhook address made on the Mac, through the real relay and the real
     expect((await post(`sha256=${"0".repeat(64)}`)).status).toBe(401);
     expect((await post(`sha256=${signature}`)).status).toBe(200);
     await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 5_000 });
-    expect(delivered[0]).toEqual({ hook: id, id: "e2e-delivery-1", event: "github.pull_request.opened", at: expect.any(Number) });
+    // GitHub signs the body and not its headers, so the delivery's id is the SHA-256 of the signed body
+    const bodyId = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))));
+    expect(delivered[0]).toEqual({ hook: id, id: bodyId, event: "github.pull_request.opened", at: expect.any(Number) });
     // the Mac said it took it, so the relay sends it no more
     const sentTexts = () => carried.flatMap((c) => (c.side === "mac" && c.way === "sent" && typeof c.data === "string" ? [c.data] : []));
     await vi.waitFor(() => expect(sentTexts().some((text) => text.includes('"t":"taken"'))).toBe(true), { timeout: 5_000 });
-    // a redelivery (GitHub keeps its id) is taken at the door and never reaches the Mac
+    // a redelivery, or the same body replayed with any X-GitHub-Delivery, is taken at the door and never reaches the Mac
     expect((await post(`sha256=${signature}`)).status).toBe(200);
     remote.turnOff();
     expect(delivered).toHaveLength(1);

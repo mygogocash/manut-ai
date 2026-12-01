@@ -113,13 +113,22 @@ async function macWithHook(kind = "github") {
   return { host, mac, id };
 }
 
-function pullRequest(openedAt = new Date(), action = "opened"): string {
+let pulls = 0;
+
+/// A signed body GitHub could send. Each call is another pull request, so two calls are two deliveries; a test that means
+/// the same delivery twice sends the same body.
+function pullRequest(openedAt = new Date(), action = "opened", number = ++pulls): string {
   return JSON.stringify({
     action,
-    number: 7,
-    pull_request: { number: 7, created_at: openedAt.toISOString(), title: TITLE, body: NOTE },
+    number,
+    pull_request: { number, created_at: openedAt.toISOString(), title: TITLE, body: NOTE },
     repository: { full_name: "shop/site" },
   });
+}
+
+/// A GitHub delivery's id as the address's object makes it: the hex SHA-256 of the signed body (hook-object.ts `bodyId`).
+async function idOf(body: string): Promise<string> {
+  return hex(await crypto.subtle.digest("SHA-256", encoder.encode(body)));
 }
 
 type GitHubOptions = { secret?: string; delivery?: string; event?: string; signature?: string | null; type?: string };
@@ -268,7 +277,7 @@ describe("webhook addresses are switched off until the owner turns them on", () 
     });
     expect(fixture.forwarded).toHaveLength(1);
     expect(fixture.forwarded[0]!.headers.map(([name]) => name).sort()).toEqual(
-      ["stripe-signature", "x-github-delivery", "x-github-event", "x-hub-signature-256"]);
+      ["stripe-signature", "x-github-event", "x-hub-signature-256"]);
     expect(fixture.forwarded[0]!.url).toBe("https://hook/delivery");
   });
 
@@ -285,10 +294,10 @@ describe("webhook addresses are switched off until the owner turns them on", () 
 describe("a delivery is signed with its address's secret", () => {
   it("reaches the Mac as its address, its id, its event and the time, and nothing of its body is kept or sent", async () => {
     const { host, mac, id } = await macWithHook();
-    const delivery = crypto.randomUUID();
-    await bare(await deliverGitHub(id, pullRequest(), { delivery }), 200);
+    const body = pullRequest();
+    await bare(await deliverGitHub(id, body), 200);
     const message = (await mac.next()) as Message;
-    expect(message).toEqual({ t: "delivery", v: 1, hook: id, id: delivery, event: "github.pull_request.opened", at: expect.any(Number) });
+    expect(message).toEqual({ t: "delivery", v: 1, hook: id, id: await idOf(body), event: "github.pull_request.opened", at: expect.any(Number) });
     expect(Math.abs((message.at as number) - Date.now() / 1000)).toBeLessThan(60);
     for (const stored of [await storedIn(relayStub(host.hostID)), await storedIn(hookStub(id))]) {
       expect(JSON.stringify(stored)).not.toContain("SENTINEL");
@@ -314,9 +323,8 @@ describe("a delivery is signed with its address's secret", () => {
     ];
     for (const response of await Promise.all(refused)) await bare(response, 401);
     // Nothing reached the Mac before this one.
-    const delivery = crypto.randomUUID();
-    await bare(await deliverGitHub(id, body, { delivery }), 200);
-    expect(((await mac.next()) as Message).id).toBe(delivery);
+    await bare(await deliverGitHub(id, body), 200);
+    expect(((await mac.next()) as Message).id).toBe(await idOf(body));
   });
 
   it("from Stripe holds when any v1 is the HMAC of its time and body, and is refused otherwise", async () => {
@@ -343,17 +351,20 @@ describe("a delivery is signed with its address's secret", () => {
 });
 
 describe("a delivery is taken once", () => {
-  it("answers a second copy (a redelivery keeps its id) with an empty 200 that starts nothing", async () => {
+  it("answers a second copy with an empty 200 that starts nothing: GitHub's redelivery, and a replay with a new X-GitHub-Delivery alike", async () => {
     const { mac, id } = await macWithHook();
     const body = pullRequest();
-    const delivery = crypto.randomUUID();
-    await bare(await deliverGitHub(id, body, { delivery }), 200);
-    await bare(await deliverGitHub(id, body, { delivery }), 200);
-    expect(((await mac.next()) as Message).id).toBe(delivery);
-    const after = crypto.randomUUID();
-    await bare(await deliverGitHub(id, body, { delivery: after }), 200);
-    // The repeat sent nothing between the two.
-    expect(((await mac.next()) as Message).id).toBe(after);
+    await bare(await deliverGitHub(id, body, { delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958" }), 200);
+    // GitHub's redelivery keeps its header and its body
+    await bare(await deliverGitHub(id, body, { delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958" }), 200);
+    // a captured body sent again with a header of the sender's choosing: GitHub signs the body and not the header
+    await bare(await deliverGitHub(id, body, { delivery: crypto.randomUUID() }), 200);
+    await bare(await deliverGitHub(id, body, { delivery: "" }), 200);
+    expect(((await mac.next()) as Message).id).toBe(await idOf(body));
+    const after = pullRequest();
+    await bare(await deliverGitHub(id, after), 200);
+    // The repeats sent nothing between the two.
+    expect(((await mac.next()) as Message).id).toBe(await idOf(after));
   });
 
   it("refuses a pull request opened more than a day ago, or ahead of the clock, like a forged one, signed or not", async () => {
@@ -362,9 +373,9 @@ describe("a delivery is taken once", () => {
     await bare(await deliverGitHub(id, pullRequest(new Date(Date.now() + AHEAD_MS + 60_000))), 401);
     const missing = JSON.stringify({ action: "opened", pull_request: { title: TITLE } });
     await bare(await deliverGitHub(id, missing), 401);
-    const fresh = crypto.randomUUID();
-    await bare(await deliverGitHub(id, pullRequest(new Date(Date.now() - GITHUB_FRESH_MS + 60_000)), { delivery: fresh }), 200);
-    expect(((await mac.next()) as Message).id).toBe(fresh);
+    const fresh = pullRequest(new Date(Date.now() - GITHUB_FRESH_MS + 60_000));
+    await bare(await deliverGitHub(id, fresh), 200);
+    expect(((await mac.next()) as Message).id).toBe(await idOf(fresh));
   });
 
   it("refuses a Stripe delivery signed more than five minutes away, and takes a retry signed afresh only once", async () => {
@@ -386,9 +397,10 @@ describe("a delivery is taken once", () => {
     expect(SEEN_MS).toBeGreaterThan(GITHUB_FRESH_MS + AHEAD_MS);
     expect(SEEN_MS).toBeGreaterThan(STRIPE_TOLERANCE_S * 1000);
     const { id } = await macWithHook();
-    const delivery = crypto.randomUUID();
+    const body = pullRequest();
+    const delivery = await idOf(body);
     const before = Date.now();
-    await bare(await deliverGitHub(id, pullRequest(), { delivery }), 200);
+    await bare(await deliverGitHub(id, body), 200);
     const until = (await storedIn(hookStub(id)))[`seen:${delivery}`] as number;
     expect(until).toBeGreaterThanOrEqual(before + SEEN_MS);
     expect(until).toBeLessThanOrEqual(Date.now() + SEEN_MS);
@@ -423,9 +435,9 @@ describe("a delivery starts only what its address is for", () => {
     await bare(await deliverStripe(stripe.id, payment(undefined, "charge.refunded").body), 200);
     await bare(await deliverStripe(stripe.id, payment(undefined, "payment_intent.created").body), 200);
     // Neither Mac heard anything before these.
-    const delivery = crypto.randomUUID();
-    await bare(await deliverGitHub(id, pullRequest(), { delivery }), 200);
-    expect(((await mac.next()) as Message).id).toBe(delivery);
+    const opened = pullRequest();
+    await bare(await deliverGitHub(id, opened), 200);
+    expect(((await mac.next()) as Message).id).toBe(await idOf(opened));
     const paid = payment();
     await bare(await deliverStripe(stripe.id, paid.body), 200);
     expect(((await stripe.mac.next()) as Message).id).toBe(paid.event);
@@ -440,9 +452,9 @@ describe("a delivery starts only what its address is for", () => {
     expect(await keepHook(second.mac, id, "github", "another-mac-secret-0123456789")).toEqual({ t: "error", v: 1, code: "hook_taken", id });
     second.mac.send({ t: "unhook", v: 1, id });
     // Still the first Mac's, with its own secret.
-    const delivery = crypto.randomUUID();
-    await bare(await deliverGitHub(id, pullRequest(), { delivery }), 200);
-    expect(((await mac.next()) as Message).id).toBe(delivery);
+    const body = pullRequest();
+    await bare(await deliverGitHub(id, body), 200);
+    expect(((await mac.next()) as Message).id).toBe(await idOf(body));
     expect(((await storedIn(hookStub(id))).claim as { host: string }).host).toBe(host.hostID);
   });
 
@@ -479,10 +491,12 @@ describe("a delivery waits for the Mac for up to a day", () => {
   it("comes after the Mac's next ready while it was away, and again until the Mac says it took it", async () => {
     const { host, mac, id } = await macWithHook();
     await away(host, mac);
-    const first = crypto.randomUUID();
-    const second = crypto.randomUUID();
-    await bare(await deliverGitHub(id, pullRequest(), { delivery: first }), 200);
-    await bare(await deliverGitHub(id, pullRequest(), { delivery: second }), 200);
+    const firstBody = pullRequest();
+    const secondBody = pullRequest();
+    const first = await idOf(firstBody);
+    const second = await idOf(secondBody);
+    await bare(await deliverGitHub(id, firstBody), 200);
+    await bare(await deliverGitHub(id, secondBody), 200);
     const back = await connectMac(host);
     expect(back.ready).toEqual({ t: "ready", v: 1, devices: [], hooks: [id] });
     const heard = [(await back.mac.next()) as Message, (await back.mac.next()) as Message];
@@ -514,9 +528,10 @@ describe("a delivery waits for the Mac for up to a day", () => {
     await away(host, mac);
     const sent: string[] = [];
     for (let i = 0; i < 12; i++) {
-      const delivery = `d-${i.toString().padStart(2, "0")}`;
+      const body = pullRequest();
+      const delivery = await idOf(body);
       sent.push(delivery);
-      await bare(await deliverGitHub(id, pullRequest(), { delivery }), 200);
+      await bare(await deliverGitHub(id, body), 200);
       // Each a second apart in the relay's own record, so which is oldest is plain.
       await runInDurableObject(relayStub(host.hostID), async (_instance, state) => {
         const key = `held:${id}:${delivery}`;
@@ -525,7 +540,7 @@ describe("a delivery waits for the Mac for up to a day", () => {
       });
     }
     const held = Object.keys(await storedIn(relayStub(host.hostID))).filter((key) => key.startsWith("held:")).sort();
-    expect(held).toEqual(sent.slice(2).map((delivery) => `held:${id}:${delivery}`));
+    expect(held).toEqual(sent.slice(2).map((delivery) => `held:${id}:${delivery}`).sort());
   });
 
   it("is dropped with its address when the Mac stops it, and the address's object forgets the Mac and the secret", async () => {

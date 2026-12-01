@@ -7,9 +7,10 @@ import { RELAY_DIGEST } from "./relay";
 /// authenticated socket; and `seen:<delivery id>`, the senders' own ids it took, each for SEEN_MS.
 ///
 /// A delivery is checked in this order, and nothing of its body is trusted, or even parsed, before its signature holds:
-/// the signature, with the address's secret, compared in constant time by `crypto.subtle.verify`; the sender's delivery
-/// id; the event (a ping and every event the address does not start on are answered and dropped); the freshness, from a
-/// time inside the signed body; and last the id, never taken twice. Then the Mac's relay object is handed the address,
+/// the signature, with the address's secret, compared in constant time by `crypto.subtle.verify`; the event (a ping and
+/// every event the address does not start on are answered and dropped); the freshness, from a time inside the signed body;
+/// and last its id, never taken twice. The id is always signed content: Stripe's event id, or for GitHub the SHA-256 of
+/// the signed body, since GitHub signs no header and a replayed body could carry any `X-GitHub-Delivery`. Then the Mac's relay object is handed the address,
 /// the delivery's id, its event and the time, and nothing else: no title, no amount, no word of the body. The object logs
 /// nothing.
 ///
@@ -72,15 +73,15 @@ function readObject(raw: ArrayBuffer): Record<string, unknown> | null {
 }
 
 /// A GitHub delivery to an address that starts on "a pull request opened". `X-Hub-Signature-256` is `sha256=` and the
-/// hex HMAC-SHA256 of the exact body under the secret (GitHub's "Validating webhook deliveries"). `X-GitHub-Delivery` is
-/// the delivery's id, which a redelivery keeps. GitHub must send the body as `application/json`.
+/// hex HMAC-SHA256 of the exact body under the secret (GitHub's "Validating webhook deliveries"). It covers the body
+/// only, so `X-GitHub-Delivery` is not read: a captured body sent again with a new one would look new. The delivery's id
+/// is the SHA-256 of the signed body instead, which a redelivery keeps (it sends the same body) and a replay cannot
+/// change. GitHub must send the body as `application/json`.
 export async function checkGitHub(secret: string, raw: ArrayBuffer, headers: Headers, nowMs: number): Promise<Checked> {
   const signature = GITHUB_SIGNATURE.exec(headers.get("x-hub-signature-256") ?? "");
   if (!signature || !(await crypto.subtle.verify("HMAC", await hmacKey(secret), hexBytes(signature[1]!), raw))) {
     return { answer: 401 };
   }
-  const delivery = headers.get("x-github-delivery") ?? "";
-  if (!DELIVERY_ID.test(delivery)) return { answer: 400 };
   // The ping GitHub sends when the webhook is made, and every other event, start nothing. A signed ping is answered 200,
   // so GitHub's own page shows the person that the address and the secret are right.
   if (headers.get("x-github-event") !== "pull_request") return { answer: 200 };
@@ -92,7 +93,12 @@ export async function checkGitHub(secret: string, raw: ArrayBuffer, headers: Hea
   const opened = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
   // A stale signed delivery is a replay, refused as a forged one is.
   if (!Number.isFinite(opened) || nowMs - opened > GITHUB_FRESH_MS || opened - nowMs > AHEAD_MS) return { answer: 401 };
-  return { delivery };
+  return { delivery: await bodyId(raw) };
+}
+
+/// The id of a GitHub delivery: the hex SHA-256 of its signed body, 64 characters.
+export async function bodyId(raw: ArrayBuffer): Promise<string> {
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", raw))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /// A Stripe delivery to an address that starts on `payment_intent.succeeded`. `Stripe-Signature` carries `t` (when Stripe
