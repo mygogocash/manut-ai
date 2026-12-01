@@ -707,9 +707,22 @@ mod session_tests {
     fn s10_kqueue_is_close_on_exec_and_a_later_program_has_only_its_three_descriptors() {
         let queue = Wake::new().unwrap();
         let flags = unsafe { libc::fcntl(queue.0.as_raw_fd(), libc::F_GETFD) };
-        let output = std::process::Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"]).output().unwrap();
-        assert!(output.status.success());
-        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[]");
+        // Darwin has no atomic `pipe2` or `socketpair` flag, so a descriptor another test thread is creating at this very
+        // moment is open in a child started in the few instructions before its own close-on-exec flag is set. That is the
+        // window item 153d names, and it belongs to the other test, not to the daemon. A descriptor the daemon leaks is open
+        // in every child it starts, so the property is shown by at least one clean listing in five, and a leak by none.
+        let mut listings = Vec::new();
+        for _ in 0..5 {
+            let output = std::process::Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"]).output().unwrap();
+            assert!(output.status.success());
+            let listing = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if listing == "[]" {
+                listings.clear();
+                break;
+            }
+            listings.push(listing);
+        }
+        assert!(listings.is_empty(), "a later program inherited descriptors in every listing: {listings:?}");
         assert_ne!(flags & libc::FD_CLOEXEC, 0);
     }
     #[test]
@@ -729,7 +742,7 @@ mod session_tests {
             .unwrap();
         assert!(!app.contains("libc::socket("));
         assert!(!app.contains("new_socket("));
-        assert!(include_str!("client.rs").contains("door::connect_app(path, key)"));
+        assert!(include_str!("client.rs").contains("door::connect_app_health(path, key)"));
     }
 }
 

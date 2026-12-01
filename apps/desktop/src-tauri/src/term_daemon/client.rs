@@ -1,6 +1,6 @@
 //! Native client only. Page output credit is forwarded explicitly; receipt on this socket grants no credit.
 use super::door::{self, Incoming};
-use super::messages::{self, Envelope, Message};
+use super::messages::{self, Envelope, Health, Message};
 use super::records::*;
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -38,12 +38,19 @@ impl Drop for Inner {
 }
 pub struct Client {
     inner: Arc<Inner>,
+    /// What the daemon said of its own context in `hello-ack`. It asks once, as it starts, so it holds for the connection.
+    health: Health,
 }
 impl Client {
     pub fn connect(path: &Path, key: Zeroizing<[u8; 32]>) -> Result<Arc<Self>, String> {
-        Self::from_stream(door::connect_app(path, key).map_err(|_| failed())?)
+        let (stream, health) = door::connect_app_health(path, key).map_err(|_| failed())?;
+        Self::from_stream_with(stream, health)
     }
+    #[cfg(test)]
     pub(crate) fn from_stream(stream: UnixStream) -> Result<Arc<Self>, String> {
+        Self::from_stream_with(stream, Health::Healthy)
+    }
+    pub(crate) fn from_stream_with(stream: UnixStream, health: Health) -> Result<Arc<Self>, String> {
         stream.set_nonblocking(true).map_err(|_| failed())?;
         let read = stream.try_clone().map_err(|_| failed())?;
         let inner = Arc::new(Inner {
@@ -59,10 +66,15 @@ impl Client {
             .name("manut-daemon-output".into())
             .spawn(move || read_loop(read, weak))
             .map_err(|_| failed())?;
-        Ok(Arc::new(Self { inner }))
+        Ok(Arc::new(Self { inner, health }))
     }
     pub fn alive(&self) -> bool {
         !self.inner.dead.load(Ordering::Acquire)
+    }
+    /// A degraded daemon is still this app's own and keeps everything it holds. The value decides only where new terminals
+    /// go and what the page says (rule S9).
+    pub fn health(&self) -> Health {
+        self.health
     }
     pub fn io(&self) -> u64 {
         self.inner.io.load(Ordering::Relaxed)
@@ -161,6 +173,28 @@ impl Client {
         });
         self.inner.sinks.lock().unwrap().remove(id);
     }
+    /// Hang up one session at a person's press (Stop everything, a degraded helper's Restart) and leave its sink in place,
+    /// so the page hears the session's own `exit` and shows the row ended. True when the daemon answered `closed`.
+    pub fn hang_up(&self, id: &str) -> bool {
+        matches!(
+            self.request(Message::Close {
+                id: id.into(),
+                signal: messages::CloseSignal::Hangup,
+            }),
+            Ok(Message::Closed { .. })
+        )
+    }
+    /// Ask a daemon that holds no running terminal to end. One that does refuses with `busy`, which fails this connection
+    /// as every refusal does (the session stays in the daemon, and a later connection reaches it); one that is empty exits,
+    /// which ends the connection. True when the connection has ended.
+    pub fn shutdown(&self) -> bool {
+        let _ = self.request(Message::Shutdown {});
+        let until = Instant::now() + Duration::from_secs(2);
+        while self.alive() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        !self.alive()
+    }
     pub fn detach(&self, id: &str) -> Result<(), String> {
         if self.inner.sinks.lock().unwrap().remove(id).is_some() {
             self.send(Message::Detach { id: id.into() }, &[])?;
@@ -256,6 +290,9 @@ pub struct Backend {
     home: PathBuf,
     client: Option<Arc<Client>>,
     attempts: u8,
+    /// An empty degraded helper has been replaced once since the last press: a fresh one that is degraded too is not
+    /// replaced again, since asking again would only repeat the answer and each ask costs a start.
+    replaced: bool,
 }
 impl Backend {
     pub fn new(home: PathBuf) -> Self {
@@ -263,6 +300,7 @@ impl Backend {
             home,
             client: None,
             attempts: 0,
+            replaced: false,
         }
     }
     #[cfg(test)]
@@ -271,12 +309,62 @@ impl Backend {
             home: PathBuf::new(),
             client: Some(client),
             attempts: 2,
+            replaced: false,
         }
     }
-    pub fn get(&mut self) -> Option<Arc<Client>> {
-        if let Some(client) = &self.client {
-            return client.alive().then(|| client.clone());
+    /// The connection this launch already has, if it is still up. It never connects, starts or replaces anything, so a
+    /// status read is read only.
+    pub fn live(&self) -> Option<Arc<Client>> {
+        self.client.as_ref().filter(|c| c.alive()).cloned()
+    }
+    /// After a person's Stop everything or a degraded helper's Restart: the helper is gone, so the next kept terminal may
+    /// start a fresh one. The press is a new decision, so the failed-start count and the one replacement begin again.
+    pub fn reset(&mut self) {
+        self.client = None;
+        self.attempts = 0;
+        self.replaced = false;
+    }
+    /// The helper to attach to terminals it already keeps. A degraded helper is still this app's own and keeps what it holds,
+    /// so it is reached all the same: only a new terminal is kept from it (`get`).
+    pub fn get_existing(&mut self) -> Option<Arc<Client>> {
+        if self.client.is_none() {
+            self.client = self.reach();
         }
+        self.client.clone().filter(|c| c.alive())
+    }
+    /// The helper for a new kept terminal, or none (the terminal then runs in the app, as it does with the switch off).
+    pub fn get(&mut self) -> Option<Arc<Client>> {
+        let client = self.get_existing()?;
+        if client.health() == Health::Healthy {
+            return Some(client);
+        }
+        self.degraded(client)
+    }
+    /// A degraded helper keeps what it holds, because nothing ends on a health result (rule S9), and is given nothing new:
+    /// a terminal started in it would have the broken certificate check the person was told of. While it keeps any
+    /// running terminal, new ones run in the app. When it keeps none there is nothing to protect, so it is asked to end (it
+    /// refuses while a terminal runs) and one fresh start is made from this app's own context, which is the attended one.
+    fn degraded(&mut self, client: Arc<Client>) -> Option<Arc<Client>> {
+        if self.replaced {
+            return None;
+        }
+        let running = client
+            .list()
+            .ok()?
+            .iter()
+            .filter(|r| matches!(r.status, SessionState::Running {}))
+            .count();
+        if running > 0 || !client.shutdown() {
+            return None;
+        }
+        self.replaced = true;
+        self.client = self.reach();
+        let fresh = self.client.clone()?;
+        (fresh.alive() && fresh.health() == Health::Healthy).then_some(fresh)
+    }
+    /// Connect to the daemon that is there, or start one (two tries for each launch). The new connection is the caller's
+    /// to keep.
+    fn reach(&mut self) -> Option<Arc<Client>> {
         if self.attempts >= 2
             || crate::app_store::APP_STORE
             || !super::settings::enabled(&self.home)
@@ -294,7 +382,6 @@ impl Backend {
         let paths = [primary.clone(), super::os::fallback()];
         for path in &paths {
             if let Ok(client) = Client::connect(path, Zeroizing::new(*key)) {
-                self.client = Some(client.clone());
                 return Some(client);
             }
         }
@@ -311,7 +398,6 @@ impl Backend {
             while Instant::now() < until {
                 for path in &paths {
                     if let Ok(client) = Client::connect(path, Zeroizing::new(*key)) {
-                        self.client = Some(client.clone());
                         return Some(client);
                     }
                 }

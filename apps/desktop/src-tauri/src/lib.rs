@@ -2124,7 +2124,12 @@ fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, quit: Option<S
 fn machine_status<R: tauri::Runtime>(app: AppHandle<R>) -> Result<run_as_machine::Status, String> {
     let hidden = !app.get_webview_window("main").ok_or("window unavailable")?.is_visible().map_err(|_| "window unavailable")?;
     let awake = app.state::<power::Power>().status()?;
-    Ok(app.state::<run_as_machine::Machine>().status(awake, hidden))
+    let mut status = app.state::<run_as_machine::Machine>().status(awake, hidden);
+    // The terminal helper's own state (item 153i): metadata and what this app already knows, never a request to it.
+    if let Some(shell) = app.try_state::<Shell>() {
+        status.helper = shell.sessions.helper_status(&user_home().unwrap_or_default());
+    }
+    Ok(status)
 }
 
 #[tauri::command]
@@ -2392,6 +2397,7 @@ fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 fn commands(invoke: tauri::ipc::Invoke) -> bool {
     let answer: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
         term_daemon::daemon_status,
+        term_daemon::daemon_stop,
         windows::windows_bootstrap,
         windows::windows_publish,
         windows::windows_snapshot,
@@ -2644,6 +2650,14 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 mod tests {
     use super::{allowed_external, past_home_in};
 
+    /// Rule S12: the page reaches the terminal helper by a read-only status and by one stop that names a count, and by no
+    /// other command. A command added for the helper fails here until this list and docs/terminal-daemon.md change together.
+    #[test]
+    fn s12_the_page_reaches_the_helper_only_by_a_status_and_one_named_stop() {
+        let daemon: Vec<String> = command_names().into_iter().filter(|n| n.contains("daemon")).collect();
+        assert_eq!(daemon, ["daemon_status", "daemon_stop"]);
+    }
+
     #[test]
     fn machine_status_command_reads_the_shell_and_serializes_only_status() {
         use tauri::Manager;
@@ -2666,7 +2680,8 @@ mod tests {
         app.state::<crate::power::Power>().busy(true, false);
         let status = super::machine_status(app.handle().clone()).unwrap();
         assert_eq!(serde_json::to_value(status).unwrap(), serde_json::json!({
-            "on": false, "loginItem": "requiresApproval", "keepAwake": { "enabled": true, "held": true }, "hidden": false
+            "on": false, "loginItem": "requiresApproval", "keepAwake": { "enabled": true, "held": true }, "hidden": false,
+            "helper": { "enabled": false, "state": "off", "version": null, "sessions": 0, "health": "unknown" }
         }));
         app.state::<crate::power::Power>().quit();
     }

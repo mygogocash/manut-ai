@@ -31,6 +31,17 @@ use crate::platform::Os;
 #[path = "sessions/daemon.rs"]
 mod daemon;
 
+/// Without a helper (Linux, Windows) the page reads the saved switch and nothing else, and a press finds nothing to stop.
+#[cfg(not(target_os = "macos"))]
+impl Sessions {
+    pub(crate) fn helper_status(&self, home: &Path) -> crate::term_daemon::settings::Status {
+        crate::term_daemon::settings::status(home)
+    }
+    pub(crate) fn stop_helper(&self, _named: usize) -> crate::term_daemon::settings::StopResult {
+        crate::term_daemon::settings::StopResult::NoHelper
+    }
+}
+
 /// One agent program manut may start.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Agent {

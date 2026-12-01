@@ -26,6 +26,7 @@ import { OutsideUse } from "../usage/OutsideUse";
 import { useSessions } from "../sessions/sessions";
 import { CodePreferences } from "../code/FirstVisit";
 import { useCodePreferences } from "../code/codeVisitState";
+import { HelperCard } from "../terminal/HelperCard";
 
 /** A press on the section itself, not on a row, a control or a menu: what opens the section's own menu. */
 const sessionBackground = (target: EventTarget) =>
@@ -66,6 +67,8 @@ export function CodePage() {
       }
     >
       <div className="col">
+        {/* a terminal helper whose terminals cannot reach Apple's certificate service (item 153i): only while its switch is on */}
+        <HelperCard />
         {offerNew && <NewProject host={host} home={home} open={making} onClose={() => setMaking(false)} onMade={listFolder} />}
         {SESSIONS_ENTRY && (firstVisit ? <CodePreferences visit /> : <KitPanel onJobView={setSeveral} />)}
         {SESSIONS_ENTRY && (

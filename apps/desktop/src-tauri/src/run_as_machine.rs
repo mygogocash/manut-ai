@@ -87,6 +87,9 @@ pub struct Status {
     pub login_item: LoginState,
     pub keep_awake: crate::power::Status,
     pub hidden: bool,
+    /// The terminal helper (item 153i), so the machines page can say what it keeps. Off, with nothing to ask, until the shell
+    /// fills it (`machine_status`): this type knows nothing of sessions.
+    pub helper: crate::term_daemon::settings::Status,
 }
 
 impl Machine {
@@ -101,7 +104,7 @@ impl Machine {
 
     pub fn status(&self, keep_awake: crate::power::Status, hidden: bool) -> Status {
         let inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        Status { on: inner.choice.enabled(), login_item: inner.login.status(), keep_awake, hidden }
+        Status { on: inner.choice.enabled(), login_item: inner.login.status(), keep_awake, hidden, helper: crate::term_daemon::settings::Status::off() }
     }
 
     pub fn set(&self, on: bool, consent_version: Option<u32>) -> Result<(), Error> {

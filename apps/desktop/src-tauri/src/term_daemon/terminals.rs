@@ -708,6 +708,13 @@ pub(crate) mod tests {
 /// A real PTY behind the same framed client as production, without starting an app or touching a keychain.
 #[cfg(test)]
 pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
+    test_client_with(super::messages::Health::Healthy)
+}
+
+/// The same, for a helper that said `health` in its `hello-ack`. It answers `shutdown` as `door.rs` does: an empty one
+/// ends (the connection ends with it) and one that runs a terminal refuses with `busy`.
+#[cfg(test)]
+pub(crate) fn test_client_with(health: super::messages::Health) -> std::sync::Arc<super::client::Client> {
     use std::os::unix::net::UnixStream;
     let (client, mut server) = UnixStream::pair().unwrap();
     server.set_nonblocking(true).unwrap();
@@ -721,7 +728,18 @@ pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
             match input.read(&mut server) {
                 Ok(Some(bytes)) => {
                     let (envelope, tail) = super::messages::decode(&bytes).unwrap();
-                    deliveries.extend(terminals.command(1, envelope.message, tail, Instant::now()));
+                    match envelope.message {
+                        Message::Shutdown {} if terminals.is_empty() => break,
+                        Message::Shutdown {} => deliveries.push(Delivery::new(
+                            1,
+                            Message::Error {
+                                code: ErrorCode::Busy,
+                            },
+                        )),
+                        message => {
+                            deliveries.extend(terminals.command(1, message, tail, Instant::now()))
+                        }
+                    }
                 }
                 Ok(None) => {}
                 Err(_) => break,
@@ -761,5 +779,5 @@ pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
             std::thread::sleep(Duration::from_millis(2));
         }
     });
-    super::client::Client::from_stream(client).unwrap()
+    super::client::Client::from_stream_with(client, health).unwrap()
 }

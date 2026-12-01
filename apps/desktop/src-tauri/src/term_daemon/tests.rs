@@ -389,3 +389,29 @@ fn message_payload_limits_and_validation_apply_both_ways() {
     assert!(messages::encode(&decoded, &[]).is_ok());
     assert!(!String::from_utf8_lossy(MANIFEST).contains("fake-canary"));
 }
+
+#[test]
+fn hello_ack_says_the_daemons_health_as_a_word_and_nothing_else_is_taken_for_it() {
+    let cases: Vec<Value> = serde_json::from_slice(MESSAGES).unwrap();
+    let ack = &cases[3];
+    assert_eq!(ack["message"]["type"], "hello-ack");
+    assert_eq!(ack["message"]["health"], "healthy");
+    for word in ["healthy", "degraded"] {
+        let mut case = ack.clone();
+        case["message"]["health"] = json!(word);
+        let envelope = decode_value(&case).unwrap();
+        assert_eq!(serde_json::to_value(&envelope).unwrap(), case, "{word}");
+    }
+    // A word this build does not know is refused, never read as healthy: only the daemon's own probe says so.
+    for bad in [json!("sick"), json!("Healthy"), json!(true), json!(null), json!(1)] {
+        let mut case = ack.clone();
+        case["message"]["health"] = bad.clone();
+        assert!(decode_value(&case).is_err(), "{bad}");
+    }
+    // The flag 153b left as a placeholder is gone, not kept beside the word, and the word is required.
+    let mut old = ack.clone();
+    old["message"].as_object_mut().unwrap().remove("health");
+    assert!(decode_value(&old).is_err());
+    old["message"]["trustd_healthy"] = json!(true);
+    assert!(decode_value(&old).is_err());
+}

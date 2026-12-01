@@ -674,6 +674,89 @@ and quit lifecycle are 153f; handover, successor descriptors and lane pipes rema
 real signed-update checks remain 153j. Decisions, final receipts and restored mutation checks are in
 `decisions/153e-daemon-terminals.md`.
 
+### What 153i built
+
+All of it is behind the switch, which is off: with it off the page reads a helper that is not there, draws nothing of it,
+and the notify path keeps no memory beyond a page's own life.
+
+**The probe.** `term_daemon/health.rs` asks Apple's trust service from the daemon's own context, as the programs a terminal
+runs would: `/usr/bin/security verify-cert -c /dev/stdin -p basic -N -L -q`, a child of the daemon (so it has the daemon's
+bootstrap), with an empty environment, one for each of two system roots, Apple Root CA (ends 2035) and Apple Root CA - G3
+(ends 2039), embedded as PEM in `term_daemon/trust/` and pinned by their SHA-256 fingerprints. The root goes on the child's
+standard input, so nothing is written to disk; `-N` and `-L` leave out the keychain search list and the network, so the probe
+can neither prompt nor wait on a host; `-p basic`, because a root fails the `ssl` policy for its key usage whatever trustd
+says. The verdict is `Trusted` when any root verified, `Untrusted` only when every root was refused within the 3 s, and
+`Inconclusive` for anything else (a program that would not start, a signal, a timeout, a mixed result), which the wire reports
+as `healthy`: only evidence raises the card. A child still running at the deadline is killed and reaped. The in-process
+`SecTrustEvaluateWithError` that the design allowed is not built: nothing here shows it fails as the child does, and the
+child's failure was seen (below).
+
+**Where it runs.** Once for the life of the process (`door::serve`, a `OnceLock`), after the lock is held (a second daemon
+exits before it spends time here) and before the socket exists, so every `hello-ack` carries the final answer and no app can
+read a half-known one. It takes some 30 ms when the service answers and at most 3 s when it does not, inside the 5 s an app
+waits for the socket. The design said "after it binds"; a probe after the bind would leave a window in which an app that
+connected at once was told `healthy` with no later way to be told otherwise. A degraded verdict writes one fixed event name,
+`degraded`, to `daemon.log`.
+
+**On the wire.** `hello-ack`'s `trustd_healthy: bool` (153b's placeholder, always false in 153d) is `health: "healthy" |
+"degraded"`, in the unreleased v1: the golden fixture changed with it, the message list (S1) did not. A word this build does
+not know is refused, never read as healthy, and the old field is refused too. The app's `Client` keeps what its connection
+was told (`Client::health`), since the daemon asks once, as it starts.
+
+**What a degraded helper does and does not do (S9).** Nothing ends because of a health result. `Backend::get`, the helper for
+a new kept terminal, hands none out while the helper is degraded and keeps any terminal, so a new terminal runs in the app,
+in its healthy context, as it does with the switch off. A degraded helper that keeps nothing has nothing to protect: it is
+asked to end (it refuses while a terminal runs) and one fresh start is made from the attended app, once; a fresh one that is
+degraded too is left alone. `Backend::get_existing` still reaches a degraded helper, so what it keeps is handed back
+(`attach_terminal`) and `daemon_status` can read it.
+
+**What the page may read and press (S12).** `daemon_status` (now async, no argument from the page) returns the saved switch,
+its state, its version, how many running terminals this app holds in the helper and `health` (`healthy`, `degraded`, or
+`unknown` while there is no connection), from metadata and what the app already knows: it never connects, starts, asks or reads
+the keychain, and does not wait on a helper that is starting. `machine_status` gains the same block as `helper`, off with
+nothing to ask. The one new command is `daemon_stop(count)`, the press both a degraded helper's Restart and a Stop everything
+make: it reads the helper's own list first and ends exactly `count` running terminals or none. A different number answers
+`count_changed` with the new one and ends nothing, so a stale card cannot end more than it named. Each running terminal is hung
+up (the helper checks its own process first, S8), the page hears each `exit` through the sink it already has, and when none runs
+the empty helper is asked to end and the next kept terminal starts a fresh one. The answer is a word and counts
+(`stopped`, `count_changed`, `still_running`, `no_helper`), never an identity. The page's command list for the helper is pinned
+to exactly `daemon_status` and `daemon_stop` (a test in `lib.rs`), and the shape of what each returns is pinned to words and
+numbers.
+
+**The card.** `src/terminal/HelperCard.tsx` shows on Settings, Terminal and at the top of the Code page, only while the switch
+is on, the helper is degraded and it keeps terminals: "Terminals started before cannot reach Apple's certificate service",
+what fails (`gh`, Codex), that new terminals run in the app, that nothing is ended unless Restart is pressed, and one button
+that names the count ("Restart these 3 terminals"). A press that finds another number draws the card again with it.
+`src/terminal/helper.ts` reads the status and makes the press, with a stand-in for browsers and specs
+(`manut.mock.helper`) that answers as the shell does. The words are the `daemon` area in all four dictionaries.
+
+**The machine.** Settings, Sharing and access shows a "Terminal helper" row (running and how many it keeps, on and not started,
+or degraded) only while the switch is on, and the machine's consent sheet gains one line, "Terminals and agents keep running
+while Manut AI restarts or updates", only then too (it would not be true otherwise). The consent version is not bumped for it:
+nobody who accepted the sheet sees different words while the switch is off.
+
+**Once for each request id.** A lane the helper keeps waits on an ask across a restart, and the page that comes back is handed
+the ask rebuilt under the agent's own request id (S3). `lib/askTold.ts` keeps, for each channel that tells the person (`note`,
+the system notification; `push`, the wake-up to a paired phone), the last 200 request ids it told, in local storage, and only
+while the switch is on; the first ask of a new life is read against what the last life kept. `showNote` and `PushPlan` ask it,
+so an ask told before the restart is not told again on either channel, and an ask never told (one that arrived while the app
+was closed) is told once. Within a life the in-memory set `showNote` already had is unchanged.
+
+**Item 108's update rule is left as it is.** `MachineUpdater` still installs only when no turn runs and no ask waits, and
+nothing on the update path reads the helper: a test runs it with a helper keeping three terminals and a turn, and with an ask,
+and it waits; another reads `update.ts`, `updateGate.ts` and `work.ts` for any mention of the helper. Relaxing it is question 6,
+after 153j.
+
+**What was checked for real and what was not.** The degraded context is real: the actual binary and the actual `security`
+under a sandbox (`sandbox-exec`) that denies the one lookup of `com.apple.trustd.agent`. With nothing denied both roots
+verify (exit 0, some 30 ms); with the lookup denied both are refused (exit 1) and the daemon says `degraded` in `hello-ack`,
+keeps its terminal through a second hello, a refused shutdown, a dropped connection and a new one, and logs the one event name.
+Not checked: that this is what an updater relaunch or a dead login session does to a daemon (the sandbox makes the same lookup
+fail, which is what Paradev reports), what the daemon does at a logout, and a re-probe: the daemon asks once, as it starts, so a
+daemon that was healthy and later loses the service (after a logout and login) still says `healthy`; 153j's logout check says
+whether that needs a periodic probe. The certificate roots end in 2035 and 2039. Decisions, receipts and mutation checks are in
+`decisions/153i-daemon-health.md`.
+
 ## Safety rules
 
 Each is pinned by a test that fails when the rule is broken, and each test is checked by removing the guard it names (the
@@ -727,15 +810,15 @@ mutation-check recipe).
   stopped), and its first ask waits for a person. Relaxing part 9 is question 6.
 - **Asks from a phone.** An ask is the machine's own approval-core request, settled by a passkey press, as now. While the app is
   down the phone cannot answer, and the lane waits: "nothing is allowed while it is closed". When the app returns the card is
-  rebuilt (rule S3), and the notification for an ask must not be sent twice for the same request id (153i reads the notify
-  rules for this).
+  rebuilt (rule S3), and the notification for an ask must not be sent twice for the same request id (153i, `lib/askTold.ts`:
+  see "What 153i built").
 - **The open risk of 108a** (whether the page's socket and timers hold while the window is hidden) is unaffected, and if
   `link.ts` moves into the Rust shell it is still the app's shell, never the daemon, which holds no relay key, pairing, K,
   token or network.
 - **A terminal from afar** (108f) is not kept: its sessions belong to their connection and close when it drops, as part 6
   says, so a restart closes them.
-- **Status.** `machine_status` gains the helper's state and the number it keeps (153i), so the machines page can say "3 lanes
-  kept". The resource panel and What keeps running read the daemon's list (above). The helper holds no power assertion
+- **Status.** `machine_status` gains the helper's state and the number it keeps (153i, built), so the machines page can say
+  "3 lanes kept" (today the terminals it keeps; lanes come with 153h). The resource panel and What keeps running read the daemon's list (above). The helper holds no power assertion
   (question 5): a machine keeps its own.
 - **Order.** 153 does not block 108: 108a is merged and its hour hidden is independent. A machine's real value from 153 comes
   with 153g and 153h.

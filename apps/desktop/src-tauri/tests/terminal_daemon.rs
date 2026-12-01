@@ -2,7 +2,7 @@
 #![cfg(target_os = "macos")]
 use manut_lib::term_daemon::{
     self, door, frame,
-    messages::{self, Envelope, Message, Role},
+    messages::{self, Envelope, Health, Message, Role},
     proof::{MutualProof, Side, Transcript},
     records::Version,
 };
@@ -853,8 +853,10 @@ fn switch_and_status_are_read_only_and_only_saved_true_enables() {
                 .keys()
                 .cloned()
                 .collect::<Vec<_>>(),
-            ["enabled", "sessions", "state", "version"]
+            // `health` is 153i's one addition: a word, `unknown` here since a status read never connects to ask.
+            ["enabled", "health", "sessions", "state", "version"]
         );
+        assert_eq!(shown["health"], "unknown");
         assert!(!temp.0.join(".manut/term-daemon").exists());
     }
 }
@@ -1548,5 +1550,161 @@ fn s9_replaced_socket_lock_and_log_never_end_kept_work() {
     }
     fs::rename(temp.0.join("original.log"), temp.0.join("daemon.log")).unwrap();
     drop(app);
+    shutdown(&mut daemon);
+}
+
+/// A context that cannot look up the user's trust agent, as after an updater relaunch or a dead login session (Paradev's
+/// trustd lesson, item 153i): the real binary and the real `security`, under a sandbox that denies that one lookup. None of
+/// the daemon's own code is changed or told, so what its probe says is what it would say there.
+const NO_TRUST_AGENT: &str = "(version 1)(allow default)(deny mach-lookup (global-name \"com.apple.trustd.agent\"))";
+
+/// Whether the real `security` verifies a system root from this test's own context, bare or under a sandbox that denies
+/// nothing. A context that does not reach the trust service (a runner with no user session, say) cannot show a healthy
+/// daemon, and one with no sandbox cannot make a degraded one: the test that needs either says so and steps aside. Where the
+/// control passes, the daemon must answer as the context does, and a macOS that stopped denying the lookup fails the
+/// degraded test instead of passing it quietly.
+fn trust_control(sandboxed: bool) -> bool {
+    let root = include_str!("../src/term_daemon/trust/apple-root-ca.pem");
+    let mut command = if sandboxed {
+        let mut c = Command::new("/usr/bin/sandbox-exec");
+        c.args(["-p", "(version 1)(allow default)", "/usr/bin/security"]);
+        c
+    } else {
+        Command::new("/usr/bin/security")
+    };
+    let Ok(mut child) = command
+        .args(["verify-cert", "-c", "/dev/stdin", "-p", "basic", "-N", "-L", "-q"])
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let _ = child.stdin.take().unwrap().write_all(root.as_bytes());
+    child.wait().is_ok_and(|s| s.success())
+}
+fn degraded_context_possible() -> bool {
+    trust_control(true)
+}
+
+impl Daemon {
+    fn degraded(dir: &Path) -> Self {
+        let mut command = Command::new("/usr/bin/sandbox-exec");
+        command
+            .args(["-p", NO_TRUST_AGENT, env!("CARGO_BIN_EXE_manut"), "--terminal-daemon", "--dir"])
+            .arg(dir)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(&KEY).unwrap();
+        Self {
+            child,
+            dir: dir.to_owned(),
+        }
+    }
+}
+
+/// The daemon's `hello-ack` to an app that has proven itself: raw frames, so nothing of the app's own client decides it.
+fn hello_ack(path: &Path) -> Message {
+    let (mut stream, mut proof) = proof_start(path);
+    write(
+        &mut stream,
+        Message::Proof {
+            side: Side::Client,
+            mac: proof.answer().unwrap(),
+        },
+        &[],
+    );
+    write(
+        &mut stream,
+        Message::Hello {
+            protocols: vec![1],
+            role: Role::App,
+        },
+        &[],
+    );
+    read(&mut stream)
+}
+
+#[test]
+fn hello_ack_says_healthy_when_the_real_probe_reaches_the_trust_service() {
+    if !trust_control(false) {
+        eprintln!("this context does not reach the trust service; a healthy daemon was not checked");
+        return;
+    }
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let Message::HelloAck { health, handover, .. } = hello_ack(&temp.0) else {
+        panic!("hello-ack")
+    };
+    assert_eq!(health, Health::Healthy);
+    assert!(!handover);
+    let (stream, said) = door::connect_health(&temp.0, Zeroizing::new(KEY)).unwrap();
+    assert_eq!(said, Health::Healthy);
+    drop(stream);
+    // A healthy daemon logs no verdict: the log holds event names only, and "degraded" is one of them.
+    assert!(!String::from_utf8_lossy(&contents(&temp.0)).contains("degraded"));
+    shutdown(&mut daemon);
+}
+
+#[test]
+fn s9_a_degraded_daemon_says_so_and_ends_nothing_because_of_it() {
+    if !degraded_context_possible() {
+        eprintln!("a degraded context cannot be made here (no usable sandbox-exec); nothing was checked");
+        return;
+    }
+    let temp = Temp::new();
+    let mut daemon = Daemon::degraded(&temp.0);
+    daemon.ready();
+    let (mut app, said) = door::connect_health(&temp.0, Zeroizing::new(KEY)).unwrap();
+    assert_eq!(said, Health::Degraded, "the probe ran in a context with no trust agent");
+    app.set_nonblocking(false).unwrap();
+    let record = open_terminal(&mut app, &temp.0, 3, "printf 'ready\\n'; read end", true);
+    output_until(&mut app, b"ready");
+    // Every path a degraded verdict might tempt: a second hello, a shutdown, a dropped connection and a new one. Each leaves
+    // the terminal running as it was, under the same process, and the daemon up.
+    let Message::HelloAck { health, .. } = hello_ack(&temp.0) else {
+        panic!("hello-ack")
+    };
+    assert_eq!(health, Health::Degraded);
+    write(&mut app, Message::Shutdown {}, &[]);
+    assert!(matches!(
+        read(&mut app),
+        Message::Error {
+            code: messages::ErrorCode::Busy
+        }
+    ));
+    drop(app);
+    let (mut again, said) = door::connect_health(&temp.0, Zeroizing::new(KEY)).unwrap();
+    assert_eq!(said, Health::Degraded);
+    again.set_nonblocking(false).unwrap();
+    let sessions = list(&mut again);
+    assert_eq!(sessions.len(), 1);
+    assert!(matches!(sessions[0].status, term_daemon::records::SessionState::Running {}));
+    assert_eq!((sessions[0].process.pid, sessions[0].process.started), (record.process.pid, record.process.started));
+    assert_eq!(started(record.process.pid), record.process.started);
+    assert!(daemon.child.try_wait().unwrap().is_none());
+    // The log names the event and nothing else.
+    let log = fs::read_to_string(temp.0.join("daemon.log")).unwrap();
+    assert!(log.starts_with("started\ndegraded\n"), "{log:?}");
+    for line in log.lines() {
+        assert!(["started", "degraded", "peer_closed", "proof_pause", "rebound", "stopped"].contains(&line), "{line:?}");
+    }
+    write(
+        &mut again,
+        Message::Close {
+            id: record.id,
+            signal: messages::CloseSignal::Hangup,
+        },
+        &[],
+    );
+    assert!(matches!(read(&mut again), Message::Closed { .. }));
+    std::thread::sleep(Duration::from_millis(150));
+    drop(again);
     shutdown(&mut daemon);
 }

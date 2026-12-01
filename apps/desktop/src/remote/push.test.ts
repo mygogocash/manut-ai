@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { SourceApproval } from "./project";
 import { PUSH_GAP_MS, PUSH_KEY, PushPlan, localPushStore, memoryPushStore } from "./push";
+import { ToldLedger } from "../lib/askTold";
 import { settle } from "./testkit/clock";
 import { macHarness, pairPhone, turnOn, waitFor, type Harness } from "./testkit/harness";
 
@@ -215,5 +216,38 @@ describe("the plan and the store on their own", () => {
     kept.set(PUSH_KEY, "not json");
     expect(store.read()).toEqual({});
     expect(memoryPushStore({ x: APPLE }).read()).toEqual({});
+  });
+});
+
+// Item 153i: a lane the terminal helper kept waits on an ask across a restart, and the page that comes back is handed the ask
+// rebuilt under the same request id. The phone was told of it before the restart; it is not told twice.
+describe("an ask is pushed for once, whichever life of the page it is in", () => {
+  /** A life of the page: a plan over a ledger read from the same storage, the switch read as `on`. */
+  const life = (kept: Map<string, string>, on: boolean) => {
+    const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) };
+    const ledger = new ToldLedger("push", { storage });
+    ledger.start(on);
+    return new PushPlan(ledger);
+  };
+
+  it("does not push again for the ask a restart rebuilds, while the helper is on, and does for a new one", () => {
+    const kept = new Map<string, string>();
+    expect(life(kept, true).consider(["req-1"], 0, true)).toBe(true);
+    const after = life(kept, true);
+    expect(after.consider(["req-1"], 10 * PUSH_GAP_MS, true)).toBe(false);
+    expect(after.consider(["req-1", "req-2"], 20 * PUSH_GAP_MS, true)).toBe(true);
+  });
+
+  it("counts an ask seen while nothing could be pushed as told, as the plan does within a life", () => {
+    const kept = new Map<string, string>();
+    expect(life(kept, true).consider(["req-1"], 0, false)).toBe(false);
+    expect(life(kept, true).consider(["req-1"], 10 * PUSH_GAP_MS, true)).toBe(false);
+  });
+
+  it("with the helper off a restart pushes as it always did, and keeps nothing", () => {
+    const kept = new Map<string, string>();
+    expect(life(kept, false).consider(["req-1"], 0, true)).toBe(true);
+    expect(life(kept, false).consider(["req-1"], 10 * PUSH_GAP_MS, true)).toBe(true);
+    expect([...kept.keys()].filter((k) => k.startsWith("manut.asks.told"))).toEqual([]);
   });
 });
