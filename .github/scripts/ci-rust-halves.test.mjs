@@ -119,6 +119,10 @@ describe("the macOS halves of the Rust tests", () => {
     assert.match(job, /- name: cargo check\n {8}if: matrix\.half != 'rest'\n/);
     assert.match(job, /- name: cargo test\n {8}if: matrix\.half == 'all'\n {8}working-directory: apps\/desktop\/src-tauri\n {8}run: cargo test --locked\n/);
     assert.ok(words && words.trim().split(/\s+/).length >= 1, "MACOS_HALF names the first half's words");
+    // The count runs inside the halves step, so it cannot see that step skipped: the step's condition is pinned here,
+    // and a half the step does not know fails it (the lead's review of 180, 1 Dec 2026).
+    assert.match(job, /- name: cargo test \(half [^\n]*\)\n {8}if: matrix\.half != 'all'\n/, "both macOS halves run the halves step");
+    assert.match(job, /case "\$HALF" in\n\s+named\) [^\n]*\n\s+rest\) [^\n]*\n\s+\*\) [^\n]*exit 1 ;;/, "a half that is neither named nor rest fails");
   });
 
   it("run every test once between them: the first half the named ones, the second the rest", () => {

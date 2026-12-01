@@ -345,7 +345,12 @@ jobs:
             exit 1
           fi
           if [ "$named" -eq 0 ]; then echo "::warning::No test's name holds a word of MACOS_HALF, so the second half runs them all."; fi
-          if [ "$HALF" = named ]; then cargo test --locked -- "${words[@]}"; else cargo test --locked -- "${skips[@]}"; fi
+          # A half that is neither fails: anything else would run the second half's tests under a name that says otherwise.
+          case "$HALF" in
+            named) cargo test --locked -- "${words[@]}" ;;
+            rest) cargo test --locked -- "${skips[@]}" ;;
+            *) echo "::error::HALF is '$HALF', neither named nor rest."; exit 1 ;;
+          esac
 
   e2e:
     # The desktop's Playwright suite (apps/desktop/e2e, about 270 spec files) as eight shards side by side, each of three
