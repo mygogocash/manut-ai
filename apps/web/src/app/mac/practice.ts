@@ -209,13 +209,18 @@ class PracticeLink implements MacLink {
         if (this.#grant().level !== "work") return refuse("level");
         const { t, passkey: _proof, id: _id, ...payload } = message;
         // As the real machine: the first act of a session, and the first after 15 minutes, asks for a passkey, and only an act
-        // renews that time, never looking at a picture.
-        const action = (message.action ?? {}) as { kind?: string; frame?: string | null };
+        // renews that time, never looking at a picture or letting go. A close and a release are done whenever they come, and a
+        // picture past the 15 minutes is refused plainly, never asked about (item 108l).
+        const action = (message.action ?? {}) as { kind?: string; frame?: string | null; held?: boolean };
+        const release = t === "view_close" || t === "view_input" && action.kind === "control" && action.held === false;
+        const look = t === "view_input" && action.kind === "picture";
         const needs = this.#workAt === null || Date.now() - this.#workAt >= 15 * 60_000;
-        if (needs && message.passkey === undefined) return { t: "challenge", binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]), revision: 1, option: await answerOption(JSON.stringify([t, payload])), nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))), expiresAt: Date.now() + 60_000 };
+        if (needs && !release && look) return refuse("passkey_required");
+        if (needs && !release && message.passkey === undefined) return { t: "challenge", binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]), revision: 1, option: await answerOption(JSON.stringify([t, payload])), nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))), expiresAt: Date.now() + 60_000 };
         if (t === "view_open") { this.#workAt = Date.now(); this.#view = true; this.#shown = false; return { t: "done", view: PREVIEW_VIEW }; }
         if (!this.#view || message.view !== PREVIEW_VIEW) return refuse("not_taken");
         if (t === "view_close") { this.#view = false; return { t: "done" }; }
+        if (release) return { t: "done" };
         if (action.kind === "picture") {
           // Nothing changes in the pretend window, so it sends its one picture once and says "unchanged" after.
           if (action.frame === null && this.#shown) return { t: "done", picture: null };

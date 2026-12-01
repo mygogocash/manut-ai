@@ -90,6 +90,18 @@ it("unchanged means no blob, unavailable means an explicit error, and concurrent
   const unavailable = new MachinePreview(ID, async () => ({ t: "refused", reason: "not_taken" }));
   await expect(unavailable.nextPicture()).rejects.toThrow("preview_unavailable");
 });
+it("a picture refused for want of a passkey ends the view as idle, whether a machine says it plainly or asks, and any other refusal is only unavailable", async () => {
+  // Item 108l: a machine no longer asks for a passkey on a poll, so it says `passkey_required`; one built before it asked with a challenge.
+  const cases: [Message | null, string][] = [
+    [{ t: "refused", reason: "passkey_required" }, "preview_idle"], [{ t: "challenge" }, "preview_idle"],
+    [{ t: "refused", reason: "not_taken" }, "preview_unavailable"], [{ t: "refused", reason: "level" }, "preview_unavailable"],
+    [{ t: "refused" }, "preview_unavailable"], [null, "preview_unavailable"],
+  ];
+  for (const [reply, end] of cases) {
+    const p = new MachinePreview(ID, async () => reply);
+    await expect(p.nextPicture(), JSON.stringify(reply)).rejects.toThrow(end);
+  }
+});
 
 async function setup() {
   const vault = memoryVault(), clock = new ManualClock(), passkeys = new StandInPasskeys(), sent: Message[] = [];

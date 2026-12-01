@@ -39,6 +39,19 @@ export function viewAction(raw: unknown): ViewAction | null {
   return null;
 }
 
+/** What a view request does to the person's authority, which decides whether it may ever ask for a passkey (item 108l).
+ *  A close and letting go of control only take authority away, so they are done whenever they come: a refusal would leave
+ *  control held until the viewer's lease ran out. A picture only looks, so past Work's 15 minutes it is refused plainly:
+ *  nobody answers a challenge for a poll, and each one unanswered holds one of the sixteen that Allow and Start share for a
+ *  whole minute. An opening, taking control, a click and typing are acts, and ask as `start` does. */
+export type Quiet = "release" | "look";
+export function viewQuiet(name: string, action?: ViewAction): Quiet | null {
+  if (name === "view_close") return "release";
+  if (name !== "view_input" || !action) return null;
+  if (action.kind === "picture") return "look";
+  return action.kind === "control" && !action.held ? "release" : null;
+}
+
 export class MachineViews {
   readonly #live = new Map<string, Live>();
   constructor(readonly host: ViewHost, readonly timers: Timers, readonly now: () => number = Date.now) {}
