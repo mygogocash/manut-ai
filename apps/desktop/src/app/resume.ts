@@ -42,6 +42,8 @@ export interface SavedSession {
   open?: "chat" | "terminal";
   /** Its program ran (or was starting) when manut closed. */
   running: boolean;
+  /** Only a native kept-process event sets this marker; ordinary paused chats stay paused. */
+  daemonKept?: boolean;
   /** A New session chat that never started: it comes back as a draft and is never started by the restart. */
   draft?: boolean;
   /** Ended ones: how. */
@@ -170,6 +172,7 @@ function parseSession(v: unknown): SavedSession | null {
     startedAt: v.startedAt,
     view: v.view === "terminal" ? "terminal" : "chat",
     running: v.running === true,
+    ...(v.daemonKept === true ? { daemonKept: true } : {}),
   };
   if (isLinkId(v.linkId)) out.linkId = v.linkId;
   if (v.open === "chat" || v.open === "terminal") out.open = v.open;

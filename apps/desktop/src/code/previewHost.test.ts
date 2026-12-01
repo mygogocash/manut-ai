@@ -270,9 +270,18 @@ describe("a page that loads again", () => {
   it("stops every preview with the terminals and chats, and a shell older than the preview stops those all the same", async () => {
     const h = new Reset();
     await h.reset();
-    expect([...h.sent].sort()).toEqual(["chat_close_all", "preview_close_all", "session_close_all"]);
+    expect([...h.sent].sort()).toEqual(["chat_close_all", "preview_close_all", "preview_view_close_all", "session_close_all"]);
     const old = new Reset(["preview_close_all"]);
     await expect(old.reset()).resolves.toBeUndefined();
-    expect([...old.sent].sort()).toEqual(["chat_close_all", "preview_close_all", "session_close_all"]);
+    expect([...old.sent].sort()).toEqual(["chat_close_all", "preview_close_all", "preview_view_close_all", "session_close_all"]);
+  });
+
+  it("closes the window a remote client was looking at, whose views this page's memory no longer names, and a shell older than it stops the rest all the same", async () => {
+    const h = new Reset();
+    await h.reset();
+    expect(h.sent).toContain("preview_view_close_all");
+    const old = new Reset(["preview_view_close_all"]);
+    await expect(old.reset()).resolves.toBeUndefined();
+    expect([...old.sent].sort()).toEqual(["chat_close_all", "preview_close_all", "preview_view_close_all", "session_close_all"]);
   });
 });

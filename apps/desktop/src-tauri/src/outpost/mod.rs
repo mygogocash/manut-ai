@@ -463,18 +463,24 @@ mod tests {
         go(&pattern.chars().collect::<Vec<_>>(), &label.chars().collect::<Vec<_>>())
     }
 
-    fn names_the_outpost(capability: &serde_json::Value) -> bool {
+    fn names_an_isolated_window(capability: &serde_json::Value) -> bool {
         ["windows", "webviews"].iter().any(|key| {
             capability[key].as_array().is_some_and(|patterns| {
-                patterns.iter().any(|p| p.as_str().is_none_or(|p| glob_matches(p, browser::LABEL)))
+                patterns.iter().any(|p| p.as_str().is_none_or(|p| [browser::LABEL, crate::preview_view::LABEL].iter().any(|label| glob_matches(p, label))))
             })
         })
     }
 
     #[test]
-    fn no_capability_names_the_outposts_window_or_any_remote_page() {
+    fn no_capability_names_an_isolated_window_or_preview_window_or_any_remote_page() {
         assert!(glob_matches("*", "outpost") && glob_matches("out*", "outpost") && glob_matches("outpos?", "outpost"));
         assert!(!glob_matches("main", "outpost") && !glob_matches("main*", "outpost") && glob_matches("[o]utpost", "x"));
+        for key in ["windows", "webviews"] {
+            for label in [browser::LABEL, crate::preview_view::LABEL, "preview-*"] {
+                assert!(names_an_isolated_window(&serde_json::json!({ key: [label] })), "{key}: {label}");
+            }
+            assert!(!names_an_isolated_window(&serde_json::json!({ key: ["main"] })));
+        }
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut read = 0;
         for entry in std::fs::read_dir(root.join("capabilities")).unwrap() {
@@ -483,7 +489,7 @@ mod tests {
             // Only JSON capabilities are kept here; a file of another kind would go unread, so it is refused.
             assert_eq!(path.extension().and_then(|e| e.to_str()), Some("json"), "{path:?}");
             let capability: serde_json::Value = serde_json::from_str(&text).unwrap();
-            assert!(!names_the_outpost(&capability), "{path:?} names the outpost's window");
+            assert!(!names_an_isolated_window(&capability), "{path:?} names the outpost or preview window");
             assert!(capability.get("remote").is_none(), "{path:?} lets remote pages reach the app");
             read += 1;
         }
@@ -492,7 +498,7 @@ mod tests {
         let config: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(root.join("tauri.conf.json")).unwrap()).unwrap();
         for capability in config["app"]["security"]["capabilities"].as_array().into_iter().flatten() {
-            assert!(capability.is_string() || (!names_the_outpost(capability) && capability.get("remote").is_none()), "{capability}");
+            assert!(capability.is_string() || (!names_an_isolated_window(capability) && capability.get("remote").is_none()), "{capability}");
         }
         assert!(is_outpost_webview("outpost") && !is_outpost_webview("main"));
     }

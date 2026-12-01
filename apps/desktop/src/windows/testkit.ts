@@ -54,7 +54,7 @@ export class FakeShell {
         if (!this.snapshot) return this.refuse("snapshot_required");
         return this.ledger.enqueue(input, this.snapshot.identity, Date.now());
       },
-      receipt: async () => this.refuse("not_available"),
+      receipt: async (seen, operationId) => (owner || this.fails("receipt") ? this.refuse("not_available") : this.ledger.receipt(operationId, seen)),
       publish: async (input) => {
         if (!owner || this.fails("publish")) return this.refuse("not_available");
         const decoded = decodeSnapshot(input);

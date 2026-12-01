@@ -234,6 +234,9 @@ const subscribe = (l: () => void) => {
   return listeners.subscribe(l);
 };
 
+/** `wake` is called when any lane's preview changes (the lane's window reads the preview again, item 163h); returns how to stop. */
+export const onPreviewChange = (wake: () => void): (() => void) => subscribe(wake);
+
 /** The lane's preview, drawn again as it changes. */
 export function usePreviewRecord(key: string): PreviewRecord {
   return useSyncExternalStore(

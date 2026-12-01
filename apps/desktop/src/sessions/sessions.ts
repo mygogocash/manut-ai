@@ -36,6 +36,7 @@ import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
 import { getHost, type ChatEvent, type ChatInput, type PastChat, type SessionHost } from "./host";
+import { DaemonLaneAsks } from "./daemonLaneAsks";
 import { localBot } from "../peers/peerKey";
 import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
 import { createSentFiles, type Prepared } from "./sentFiles";
@@ -112,6 +113,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const listeners = new Set<() => void>();
   const terms = new Map<string, Term>();
   const procs = new Map<string, ChatProc>();
+  const daemonAsks = new DaemonLaneAsks();
+  const daemonEventHigh = new Map<string, number>();
+  const daemonReplayStarted = new Set<string>();
+  const daemonSavedMessages = new Map<string, Msg[]>();
   /** app-store chat key per session id */
   const keys = new Map<string, string>();
   let seq = 0;
@@ -591,8 +596,28 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const handle = handleAgentEvent(id, proc);
     return (ev: ChatEvent) => {
       const current = procs.get(id) === proc;
+      if (current && typeof ev.daemon_event === "string") {
+        const split = ev.daemon_event.lastIndexOf(":");
+        const process = ev.daemon_event.slice(0, split);
+        const ordinal = Number(ev.daemon_event.slice(split + 1));
+        if (split > 0 && Number.isSafeInteger(ordinal) && ordinal > 0) {
+          if (ordinal <= (daemonEventHigh.get(process) ?? 0)) return;
+          daemonEventHigh.set(process, ordinal);
+          if (ev.replay === true && !daemonReplayStarted.has(process)) {
+            daemonReplayStarted.add(process);
+            const messages = daemonSavedMessages.get(id);
+            if (messages) {
+              // A kept process reuses its native message ids. Ordinary Resume still prefixes the saved ids because
+              // its fresh process starts its counters again. Replaying cannot duplicate an already saved answer.
+              const key = keys.get(id);
+              if (key) { store().dispatch({ type: "chat.forget", bot: key }); openChat(id, rec(id)?.model, messages); }
+              daemonSavedMessages.delete(id);
+            }
+          }
+        }
+      }
       handle(ev);
-      if (!current) return;
+      if (!current || ev.replay === true || ev.event === "session.kept" || ev.event === "session.live") return;
       // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
       runs.event(id, ev);
       for (const w of [...chatWatchers]) w(id, ev);
@@ -601,6 +626,46 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   const handleAgentEvent = (id: string, proc: ChatProc) => (ev: ChatEvent) => {
     if (procs.get(id) !== proc && ev.event !== "exit") return; // an old process of this session (Terminal toggle)
+    if (ev.event === "session.kept") {
+      proc.kept = true;
+      proc.adopted = ev.adopted !== false;
+      proc.replaying = ev.history_missing !== true;
+      proc.keptIdle = ev.idle === true;
+      patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || undefined, paused: undefined });
+      return;
+    }
+    if (ev.event === "session.live") {
+      proc.replaying = false;
+      return;
+    }
+    if (proc.kept || ev.replay === true || typeof ev.daemon_event === "string") daemonAsks.observe(id, ev);
+    if (ev.replay === true) {
+      // Replay rebuilds state only. In particular, it never runs Kit's dial, helper/reach requests, a title run,
+      // a watcher, a notification or a queued message left behind by a historical turn's end.
+      if (ev.event === "session.info") {
+        const patch: Partial<SessionRec> = {};
+        if (typeof ev.agent_session === "string" && ev.agent_session) patch.agentSession = ev.agent_session;
+        if (typeof ev.model === "string" && ev.model) patch.model = ev.model;
+        if (typeof ev.title === "string" && ev.title) patch.agentTitle = ev.title;
+        patchRec(id, patch);
+        const live: Partial<AgentLive> = {};
+        if (typeof ev.mode === "string") live.mode = ev.mode;
+        if (typeof ev.approval === "string") live.approval = ev.approval;
+        if (typeof ev.sandbox === "string") live.sandbox = ev.sandbox;
+        if (typeof ev.effort === "string") live.effort = ev.effort;
+        if (typeof ev.rewind === "boolean") live.rewind = ev.rewind;
+        if (Object.keys(live).length) patchLive(id, live);
+      } else if (ev.event === "session.models") {
+        set({ models: { ...state.models, [id]: Array.isArray(ev.options) ? ev.options as ModelOption[] : [] } });
+      } else if (ev.event === "session.efforts") {
+        patchLive(id, { efforts: Array.isArray(ev.levels) ? ev.levels.filter((level): level is string => typeof level === "string" && !!level) : [] });
+      } else if (ev.event === "session.commands") {
+        patchLive(id, { commands: parseCommands(ev.commands) });
+      } else if (ev.event === "session.usage" && typeof ev.used === "number" && typeof ev.max === "number" && ev.max > 0) {
+        patchLive(id, { usage: { used: ev.used, max: ev.max } });
+      } else if (!ev.event.startsWith("session.") && ev.event !== "exit") dispatchChat(id, ev, true);
+      return;
+    }
     switch (ev.event) {
       case "session.info": {
         const p: Partial<SessionRec> = {};
@@ -736,7 +801,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         const code = typeof ev.code === "number" ? ev.code : null;
         // code 0 is an orderly close: whatever the program printed (a start-up warning) is not why it ended
         const error = proc.noChat ?? (code !== 0 && typeof ev.error === "string" ? signedOutSaid(ev.error.trim()) : "");
-        patchRec(id, { status: "exited", exitCode: code, ...(error ? { error } : {}) });
+        // a kept lane that ended (while the app was away, or since) is simply ended: no Stop or Resume of a history
+        patchRec(id, { status: "exited", exitCode: code, historyMissing: undefined, daemonKept: undefined, ...(error ? { error } : {}) });
         // the turn the exit failed says "Failed after 0s"; its reason is the Ended line's, said once beside Restart
         const key = keys.get(id);
         if (key && error) store().dispatch({ type: "turn.reasonMoved", bot: key, error });
@@ -825,10 +891,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     });
   };
 
-  const startAgentChat = async (id: string, resume?: string) => {
+  const startAgentChat = async (id: string, resume?: string, adoptOnly = false) => {
     const r = rec(id)!;
     const proc: ChatProc = { kind: "agent" };
     procs.set(id, proc);
+    if (!adoptOnly) patchRec(id, { daemonKept: undefined, historyMissing: undefined });
     // a new process can take back only what it was sent itself (its own rewind)
     if (state.live[id]?.rewind) patchLive(id, { rewind: false });
     // and so no turn kept before it can be rewound: their snapshots go
@@ -839,7 +906,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // a lane's agent works in the lane's own folder, and starts in the mode the person picked (a restart, a Restart, a
       // workflow's Ask): named at the start (item 89), so it holds from the first turn; none, and the shell picks the careful one
       const mode = machineStarts.has(id) ? undefined : r.forkFrom ? ASK_MODE[r.agent] : r.mode && modesOf(r.agent).includes(r.mode) ? r.mode : undefined;
-      proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...(r.forkFrom ? [true] : []));
+      // the adoption flag is named only when set, so every other start calls the host exactly as before (item 153h)
+      const tail: [fork?: boolean, adoptOnly?: boolean] = adoptOnly ? [r.forkFrom ? true : undefined, true] : r.forkFrom ? [true] : [];
+      proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...tail);
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
         void host.chatClose(proc.hostId).catch(() => undefined);
@@ -851,12 +920,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         return;
       }
       patchRec(id, { status: "running" });
+      if ((proc.kept && proc.adopted) || adoptOnly) {
+        if (proc.keptIdle && rec(id)?.historyMissing && continues(r.agent) && rec(id)?.agentSession) await resumeHistory(id);
+        return;
+      }
       // the effort the person picked before (a restart, a Restart) is set again; the mode went with the start
       const again = rec(id);
       if (again?.effort) await host.chatInput(proc.hostId, { kind: "effort", effort: again.effort }).catch(() => undefined);
       void readBranch(id);
     } catch (e) {
       if (procs.get(id) === proc) procs.delete(id);
+      if (adoptOnly) {
+        patchRec(id, { status: "exited", paused: true, daemonKept: undefined, historyMissing: undefined });
+        return;
+      }
       // the shell's refusal to start an agent whose ask rules it could not prove (acp_chat.rs NO_RULES), translated
       const why = errText(e);
       const label = agentDef(r.agent).label;
@@ -958,6 +1035,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!proc || !r) throw new Error(tr("ss.agentNotRunning", { agent: r ? agentDef(r.agent).label : tr("ss.theAgent") }));
     if (proc.kind === "agent") {
       if (proc.hostId === undefined) throw new Error(tr("ss.stillStarting"));
+      // a kept lane whose history cannot be rebuilt takes nothing through its adapter, a Stop of its turn included:
+      // only its own Stop and Resume buttons, which close the process, act on it (the shell refuses the same)
+      if (proc.replaying || r.historyMissing) throw new Error(tr("resume.historyMissing"));
       // a message that starts a turn of a coding session: its files are kept first, so the turn can be rewound
       // (rewind.ts); a message that joins a running turn starts none
       const key = keys.get(id);
@@ -976,7 +1056,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
       const release = i.kind === "send" && key ? beginMachineInput(store().actions, key, i.id) : null;
       try {
-        await host.chatInput(proc.hostId, i);
+        if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
+          const answer = i;
+          await daemonAsks.settle(id, answer.request_id, answer.choice, () => host.chatInput(proc.hostId!, answer));
+        } else if (i.kind === "clarify" && daemonAsks.has(id, i.request_id)) {
+          const answer = i;
+          await daemonAsks.settle(id, answer.request_id, "answer", () => host.chatInput(proc.hostId!, answer));
+        } else await host.chatInput(proc.hostId, i);
       } catch (error) { release?.(); throw error; }
       return;
     }
@@ -2040,6 +2126,24 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     await restart(id);
   };
 
+  /** Missing history never justifies ending a running turn. These calls belong only to its explicit buttons, or
+   * to an adopted adapter that proved it was idle with no pending request. A refused close starts no replacement. */
+  const stopHistory = async (id: string): Promise<boolean> => {
+    const proc = procs.get(id);
+    if (!rec(id)?.historyMissing || !proc || proc.stopping || proc.hostId === undefined) return false;
+    proc.stopping = true;
+    try { await host.chatClose(proc.hostId); }
+    catch (error) { proc.stopping = false; note(id, errText(error)); return false; }
+    if (procs.get(id) === proc) procs.delete(id);
+    endLiveTurn(id, "interrupted");
+    patchRec(id, { status: "exited", historyMissing: undefined, daemonKept: undefined, exitCode: null });
+    return true;
+  };
+
+  const resumeHistory = async (id: string) => {
+    if (await stopHistory(id)) await restart(id);
+  };
+
   /**
    * Start a session that was running when manut closed and did not continue by itself (oh-my-pi, Grok, oh-my-hermes, a
    * chat whose conversation id was never reported), in the same folder and account. Once only. Never pi or OmO (item 170).
@@ -2184,6 +2288,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         exitCode: s.running ? null : (s.exitCode ?? null),
         ...(s.error && !s.running ? { error: s.error } : {}),
         ...(s.agentSession ? { agentSession: s.agentSession } : {}),
+        ...(s.daemonKept ? { daemonKept: true } : {}),
         ...(s.forkFrom ? { forkFrom: s.forkFrom } : {}),
         ...(s.resumeFailed && s.agentSession && !s.running ? { resumeFailed: true } : {}),
         ...(s.used && s.agentSession ? { used: true } : {}),
@@ -2212,6 +2317,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       seq = Math.max(seq, Number(s.id.slice(1)) || 0);
       if (mode !== "terminal") {
         keys.set(s.id, `agent:${s.id}`);
+        if (s.daemonKept) daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
         // fresh ids: the agent's own message ids start over in its new process
         const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts }));
         if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);
@@ -2265,6 +2371,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (go.length && typeof document !== "undefined") void loadXterm().then((m) => go.forEach((id) => startOffPage(m, id)));
     });
     if (again.length) void ready().then(() => Promise.all(again.filter(({ id }) => !procs.has(id)).map(({ id, resume: rid }) => startAgentChat(id, rid))));
+    const kept = saved.filter((s) => !manual && s.running && s.daemonKept && !s.forkFrom && asksFirst(s.agent) && sessionMode(state.agents, s) === "chat");
+    if (kept.length) void ready().then(async () => {
+      if (!(await host.daemonEnabled?.().catch(() => false))) return;
+      await Promise.all(kept.map(async (s) => {
+        if (procs.has(s.id) || !rec(s.id)?.paused) return;
+        patchRec(s.id, { status: "starting" });
+        await startAgentChat(s.id, s.agentSession, true);
+      }));
+    });
     // their terminals are made and started now, off the page (a view that opens one later takes it as it is)
     const now = [...termAgain].filter((id) => !omhLater.includes(id));
     if (now.length && typeof document !== "undefined") void loadXterm().then((m) => now.forEach((id) => startOffPage(m, id)));
@@ -2740,6 +2855,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     moveRow,
     restart,
     startFresh,
+    stopHistory,
+    resumeHistory,
     resume,
     restore,
     send,

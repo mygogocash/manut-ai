@@ -202,8 +202,8 @@ A secondary's graph was five modules in 163d (`secondary.ts`, `viewClient.ts`, `
 screens (`secondaryModel.ts`, `secondaryPage.tsx`, `SecondaryView.tsx`), React, the four dictionaries and five stylesheets, and
 `secondary.test.ts` lists exactly those and fails on any other module in it. The view client listens for hints before its first read, reads on each hint, on focus, on coming
 back online and every second, takes only full shell snapshots, and sends only 163b intents. Main binds one lane with
-`windows/owner.ts` (`bindOwnerLane`, which 163g will call with the registration that 163f's `windows_open_secondary` returns for the
-window it makes; nothing calls either yet). `laneOwner.ts` publishes that lane through `windows_publish`, at most every 100 ms for a changing lane,
+`windows/owner.ts` (`bindOwnerLane`, which the display of 163g, `windows/display.ts`, calls with the registration that 163f's
+`windows_open_secondary` returns for the window it makes; nothing calls the display yet). `laneOwner.ts` publishes that lane through `windows_publish`, at most every 100 ms for a changing lane,
 and takes the secondary's request from `windows_drain` before it publishes newer words, so a request is judged against what
 the person saw. It carries out `draft`, `send` and `interrupt` through the existing paths with the lane's id (the draft
 store by chat key, `sessions.send`, the lane's chat route) and refuses every other action with no effect until its own item.
@@ -232,7 +232,7 @@ store's route to the runtime, and `chat/cards/settleOnce.test.ts` pins that no f
 ask is published (`LaneAccess.hold`) and gives them back after `stop()` has cleared the binding's receipts. The card in main shows
 "Answer this in the other window" in place of its buttons, Home's Approve is not drawn for the lane (its Needs you row stays),
 a notification for the lane has Look first and no Approve, and Needs you keeps its one summary. Not done: Look first and
-`jumpToAsk` focusing the window that holds the lane (163g, 163l), and a question's answer from a window (below).
+`jumpToAsk` focusing the window that holds the lane (163l), and a question's answer from a window (below).
 
 `windows/askReceipts.ts` is main's record of what it published. `projectLane` takes an `AskStamper`: an open approval that a window
 can answer (no shop, not outdated, not for passing on, Deny or Allow once offered) is an `ask` row with the card's title, the whole
@@ -272,7 +272,7 @@ with no lock held (a window's first events run on the main thread and may reach 
 window cannot be made. A secondary that is destroyed, by the red button or a crashed page, loses its registration in
 `windows::window_event`, so the next open is not refused for a window that is gone; work it had started keeps its slot until main settles it
 (`revoke_secondary`). No page calls the command. The More menu, the palette and the display state machine that moves a lane there
-(`main -> opening -> secondary`) are 163g's, as is the first call of `bindOwnerLane`, which wants the registration the command returns.
+(`main -> opening -> secondary`) and the first call of `bindOwnerLane`, which wants the registration the command returns, are 163g's, below.
 
 `capabilities/default.json` names `main` and `secondary` with the nine permissions it had, and `tauri.conf.json`'s `csp`, `devCsp` and
 `dangerousDisableAssetCspModification` are as they were: the new window loads the same local assets through Tauri, so it is given the same
@@ -284,13 +284,128 @@ first snapshot, which the shell answers with `snapshot_required` until main has 
 the client goes on reading. Disconnected is the shell or main not answering (`not_available`, a stale sequence, a gap, an action's own
 refusal). Failed is a window whose own assignment is no longer the current one (`stale_owner`, `stale_scope`, `stale_display`,
 `wrong_target`, `unsupported_version`) or whose snapshot cannot be read (`malformed`, `too_large`). Ready shows the lane's title as text and
-nothing else, since the lane view is 163g's. Each screen is drawn from the client's state alone, so they clear when it reads again. There is no
-button, and the window's own close button is the way out until 163g's Return to main. The page takes dark or light from the choice saved in
-the main window, reads it once, and writes nothing.
+nothing else, until 163g's lane view (below) takes its place. Each screen is drawn from the client's state alone, so they clear when it reads
+again. The three messages have no button. The page takes dark or light from the choice saved in the main window, reads it once, and writes
+nothing.
 
 To verify in a built app, since a mock runtime keeps neither a window's scripts nor its handlers and shows no page: the picker in the
 secondary's frames, the refusal of `window.open` in both windows on each system, the policy header the secondary is given in a release and a
 development build, and the secondary reaching the bridge and nothing else in real WebKit (163n).
+
+### The lane in its window, implemented in 163g
+
+Nothing opens the window yet: no button, menu entry or key (item 163n), and `windows/display.ts`'s `openLaneInWindow` has no caller but the
+browser specs, through a stand-in for the shell. What follows is what happens once something calls it.
+
+**The display state machine** (`windows/display.ts`, its state in the leaf `displayState.ts`) is `main -> opening -> secondary -> returning ->
+main`, run by main alone. Opening asks the shell to make the window (`windows_open_secondary`, which registers the lane first and takes the
+registration back when the window cannot be made), then binds the owner's side of the lane to it (`bindOwnerLane`: the lane's ask buttons are
+taken from main before the first live ask is published, then the first view goes out), and only when the shell says the window's page has been
+given that view (`windows_display`, below) does main's pane for the lane give way (`phase` `secondary`). A window that could not be made, whose
+owner binding failed, or whose page was not given the view within `READY_MS` (ten seconds, as long as the window itself waits) leaves the lane
+in main with its box and its draft, closes what was made, and says why in a note above the chat (`session-moved-note`, with Dismiss, gone
+after eight seconds). Returning runs the other way, once however often it is asked (the placeholder's button, the lane's More menu, the palette's
+row, the window's own Return, or a window that closed): no further request is taken and the last operation main runs ends and tells the shell
+(`quiesce`, at most `RETURN_WAIT_MS`), the registration is revoked and the window closed (`windows_close_secondary`), and only then are the
+lane's buttons and its box main's again. While the lane is in the window main reads the display every second (at once on the shell's hint, and
+every 250 ms while the window is coming up) and returns the lane when the shell holds no ready window for it, when the shop or runtime it was
+moved under changed (163m refines this), or when the lane no longer exists.
+
+**One transcript, one box, one card.** In main, `ChatPane` (`sessions/SessionView.tsx`) is the placeholder (`windows/MovedLane.tsx`) while the
+lane is away: no timeline, no box and so no ask card, since the buttons are held (`askDisplay.ts`, 163e). The pane beside the lane stays in
+main until 163h. The window draws the lane from the view and nothing else (`windows/LaneView.tsx`).
+
+**The shell** (`src-tauri/src/windows.rs`) gains two commands, both main's alone (not on `BRIDGE_COMMANDS`, so the caller guard refuses every
+other label, and the registry checks the owner again): `windows_display` says whether a secondary is held, whether it is ready or revoked, which
+target it has and whether its page has been given a snapshot (`viewed`, set only by the shell's own answer to the page's read); and
+`windows_close_secondary` revokes the registration, refuses what waits, lets go of a started operation whose outcome main completed as unknown
+(nothing can reconcile it once its window is gone, and held for ever it would keep the one slot so that no later window could be made; its
+receipt stays unknown), keeps an operation main is still running, and closes the window (`close`, with `destroy` for one that will not). It
+holds no lock while the window closes and does nothing for one that is already gone. A destroyed secondary tells main with the hint
+`windows-changed`, which carries no data. The mock runtime has no event loop and never carries out a close, so the real close is 163n's to see.
+
+**The lane view.** The conversation is the rows main published, as text, newest at the foot (the list follows it while the person is there);
+an ask is one card: its title, the whole of what it asks (wrapped, never cut), and its choices in the words main gave them, Deny then Allow
+once, with no buttons once the ask is going or settled and a line saying which. The box is the owner's draft, typed here: the box starts with
+the draft in the first view and is never given a later view's copy of it back (main masks it), a draft intent follows a pause of 300 ms and by
+1.5 s of continuous typing, and Return passes on any words main does not hold before it asks for the lane back and does not return the lane when
+it could not (the window would take them with it). A window that goes before its next draft goes loses that tail and says nothing is saved
+that was not. Send is one operation however often it is pressed (it is off while one goes, and the draft in flight ends first), clears the box
+when main has it, and main clears its own copy of the draft in the same step (`ownerLaneAccess.send`), so a window that goes before clearing
+its copy cannot bring a sent message back as a draft. Each action is one intent with an id of its own, counted from the clock in microseconds so
+that a page loaded again starts above whatever the last one used; an intent the shell or main refused before it began (an older view, a
+deadline passed) is made again against the view read again, at most three times and with a fresh id, and an outcome nobody can know is never made
+again by the page. An answer carries the receipt and version the ask was shown with, built again from the view for each attempt, and is
+one at a time for each ask. While main does not answer the lane view stays (`stale`: its buttons wait and a line says so, and what is
+typed is kept), since replacing it by a message would lose the words in the box. The wire has no role for a row and no flag that a turn
+runs, so every row reads the same and Stop is always offered; main says nothing was running when it did nothing.
+
+**What changed from 163d.** The existing send path's `false` ("nothing was sent", with the bubble marked Not sent) is now a refusal with no
+effect, not an unknown outcome. 163d held it as unknown, which kept the shell's one slot for ever after a send to a lane whose agent had gone, so
+the window could not even ask to be given back; a throw is still unknown. The view client keeps its view when the shell refuses an intent
+itself (a stale sequence, a full queue) and reads again; only the shell not answering, or the window's assignment being over, takes the view away.
+
+**Left to the items after this one.** (The pane beside the lane, and its files and edit buffers, are 163h's, below.) Focusing the window from main, Look first
+and `jumpToAsk`, the window's keys and menus, and Command+W (163l); main's hide and quit, a reloaded or crashed main, and a shop switch beyond
+returning the lane (163m); a question's answer from the window (163e's left, still refused with no effect); Allow for the session and Always
+allow stay on the card in main; the button, menu entry and key that open the window, and the real WebKit, VoiceOver and input-method checks
+(163n).
+
+### The pane in the window, implemented in 163h
+
+The lane's pane (Diff, Preview, Tests and Files) is now beside its conversation in the lane's window, and main's pane gives way with the chat
+while the lane is away (`sessions/SessionView.tsx`: the lane has one interactive display, so main draws neither a second editor nor a second
+frame). Nothing opens the window yet (163n). This completes the lane-only milestone; the lifecycle, the native focus and keys and the real WebKit
+checks stay with 163l, 163m and 163n.
+
+**The wire grew by one key and two reserved views.** A snapshot carries one view, and the window shows the conversation and the pane together,
+so the lane view gains an optional `side`: a pane page or a file, never null and never another lane view (`windows/types.ts`, `protocol.ts`, held
+equal by `validate_pane` and `validate_file` in `src-tauri/src/windows.rs`). The `pane` and `file` views 163b reserved gave nothing to carry a
+preview's address, a list, a buffer's state or a conflict, so they gain `frame` and `entries`, and `path`, `editable`, `cut`, `state`, `conflict`
+and `error`. Every key is closed and bounded, and the key is optional so a lane view without a pane is still valid. A page is cut by byte on a
+whole character and held to what a snapshot has room for once written as JSON (`panePages.ts`: one control character costs six bytes); a page
+the wire cannot take is left out and the conversation and its asks are published without it, so an ask never waits on a pane.
+
+**Main reads for one lane, by its id** (`windows/paneOwner.ts`, `PanePort` in `owner.ts`). The lane's folder, chat, chip, tests, preview and
+files come from `ownerPanePort(store, sessions, laneId)` and are looked up when asked for: never the chat in view, the selected bot or a path
+the window sent. The Diff is the lane's folder read by the pane's own rule (`folderReader`: at most once a second, poked by the chat's change
+mark); the Tests and the Preview are worded as their views word them, with the app's masker; the file list is the shell's. A window asks for a
+pane with `pane-read`, which moves a cursor and returns at once: the page follows in the next snapshot, so a slow read never holds the mailbox's
+one slot. A long text is read by pages named by the text they are of (`diff:3fa9c2d1`), and a page of a changed text starts the new one at its
+top. A window names a file only by an id of the list main published (`e:<hash of the list>.<index>`), which names nothing in an older list; a path,
+a traversal or an id of another lane is refused with no read.
+
+**The edit buffer, the save and the conflict are main's** (`code/editBuffers.ts`, which `FileEditor.tsx` now uses too). The window sends its
+words as `file-edit` while they are typed (300 ms after the last key, and at least every 1.5 s), each naming the buffer main issued for that
+file and the base it was made on; main puts them in the buffer the main window's editor shows, so the unsaved words, the base and a conflict
+are the same ones in either window and outlive both. `file-save` is one request: it checks the file's hash as the main editor does, and ends
+accepted when it ran to its end (saved, or the conflict held in the buffer), refused when nothing was written. A conflict is shown in the window
+with the editor's three choices, none of which merges: Keep editing hides it here and asks nothing, Load from disk is `file-reload`, and
+Overwrite is a `file-save` that main allows only while its buffer holds a conflict, against the version the conflict named. A file goes to the
+window in one piece (at most one chunk of the wire and the snapshot's room); a longer one is shown from its beginning and read only, as is one
+main masked or mended on the way, since writing back what the window was shown would change the file. Main refuses an edit or a save of a
+buffer longer than one page, so a file that grew and was loaded from disk is read only in the window (the editor goes, the words stay to
+read), and a buffer held from an earlier editor is brought up to the file as it is when the window opens it. The window edits in a plain text field;
+CodeMirror comes into the window's modules in a later item.
+
+**A return never loses an unsaved edit.** The window passes the editor's words on before it asks for the lane back, and does not ask when it
+could not (it says so beside the box), as it does for the draft. The buffer stays in main whatever the display does: the lane comes back to
+main's pane on Files with that file open and the words in the editor, unsaved, and a window that goes without a return loses at most the last
+1.5 s of typing, which it says it did not save. A save is never applied twice: it is one operation with its own id (a replayed id answers its
+receipt), its button is off while it goes, and an outcome nobody can know is not made again by the page. Left: a save that never ends holds the
+mailbox's one slot as a send that never ends does (163m).
+
+**Design is isolated the same way in either window.** The frame and the Design panel are one component (`code/designFrame.tsx`) and the picker's
+wiring is one hook (`code/useDesignFrame.ts`), read by the main window's pane and by the window's, over the picker contract in `code/designPick.ts`,
+which holds no note and no store: the sandbox, the frame's name and the exact-window, exact-origin and "only when asked" rules are the same code.
+The window judges the address main gave by its own rules (`previewFrame.ts`) and draws no frame for one that is not this computer's, not at
+localhost, or the window's own. A pick and the person's note become words in the lane's box, in the form a chip goes out in, unsent; adding them
+sends nothing. The window cannot start, stop or open a preview (nothing in the protocol does), and `preview-reload` is refused with no effect
+since the frame is the window's own: Reload makes the frame again and asks main nothing.
+
+**Not done, on purpose.** The window shows the Diff as text (the main window's review has scopes, a split layout, Viewed marks and folds); it has
+no Quick open, search or file create, rename and delete; a question's answer, Allow for the session and the running turn's agent-edit note are
+not in the wire. The words are in `second.*` (nine, in four languages) and the editor's own `files.*`.
 
 ### Terminal display transfer needs proof first
 
@@ -533,6 +648,11 @@ real agent message or run implementation tests. Remaining evidence belongs to th
 - Main's service responsiveness while hidden, and owner-loss detection/recovery under real WebKit.
 - Packaged release/dev CSP equality; real frame/remote IPC denial on secondary; outpost isolation.
 - macOS menu/focus/Dock/tray/Command+W behavior, close versus quit/update, and no orphan secondary.
-- File/composer buffers, scoped pane actions and all existing ask surfaces under races and shop changes.
+- File/composer buffers, scoped pane actions and all existing ask surfaces under races and shop changes. The pane's reads, a file's edit, save
+  and conflict, the return with an unsaved edit and Design's frame are covered with the shell stood in (item 163h), and a save that never ends
+  is not. The composer's draft and the
+  lane's return are covered by tests with the shell stood in (item 163g); that the real window closes when main gives the display back
+  (`windows_close_secondary`), that the hint of its destruction reaches main, that its page is given its view first, an input method's Enter in
+  the lane view's box, and the lane view in real WebKit are not, and are 163n's.
 - Memory/CPU with a high-output detached terminal, keyboard/IME/VoiceOver, Reduce Motion, multiple
   displays and their DPI; Windows/Linux behavior is unverified and must stay unadvertised until checked.

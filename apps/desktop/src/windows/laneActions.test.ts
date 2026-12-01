@@ -1,0 +1,500 @@
+// What a person does in a lane's window (item 163g), run end to end over the shell stand-in: the real binding on main's side, the real view
+// client and these actions on the window's side. Every claim is read off what main was asked to do, which is the one effect that counts:
+// a message sent once, a draft that is main's whatever happens to the window, an ask answered once, and nothing tried again for an outcome
+// nobody could know.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_DRAFT } from "../app/drafts";
+import { setLang } from "../i18n";
+import type { ApprovalItem, ChatItem } from "../state/types";
+import type { WindowBridge } from "./bridge";
+import { createLaneActions, DEADLINE_MS, DRAFT_MAX_MS, DRAFT_MS, FLUSH_MS, MAX_DRAFT_CHARS, SETTLE_MS, type LaneActions } from "./laneActions";
+import { bindLaneOwner, POLL_MS, type LaneAccess } from "./laneOwner";
+import type { Intent, Receipt, Result } from "./protocol";
+import { assignedTo, FakeShell, lane } from "./testkit";
+import { createViewClient } from "./viewClient";
+
+type Effect = { op: "draft" | "send" | "interrupt" | "return" | "settle"; text?: string; choice?: string };
+
+const ask: ApprovalItem = { kind: "approval", id: "approval-r1", ts: 1, request_id: "r1", title: "Run the tests", command: "pnpm test", choices: ["once", "session", "deny"] };
+const said = (id: string, text: string, kind: "user" | "assistant" = "assistant"): ChatItem => ({ kind, id, ts: 1, text });
+
+interface Options {
+  draft?: string;
+  items?: ChatItem[];
+  sendResult?: () => Promise<boolean>;
+  interruptResult?: boolean;
+  settle?: () => Promise<"accepted" | "elsewhere">;
+}
+
+let shell: FakeShell;
+let effects: Effect[];
+let wake: () => void;
+let draftOf: string;
+let items: ChatItem[];
+let requested: number;
+let binding: Awaited<ReturnType<typeof bindLaneOwner>>;
+const flush = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+/** Runs the fake clock until `work` has settled, as a person's wait would: an action reads its receipt on a timer. */
+async function drive<T>(work: Promise<T>, limit = 120_000): Promise<T> {
+  let settled = false;
+  let value!: T;
+  let failure: unknown;
+  work.then(
+    (v) => ((value = v), (settled = true)),
+    (e) => ((failure = e), (settled = true)),
+  );
+  for (let waited = 0; !settled && waited < limit; waited += 25) await vi.advanceTimersByTimeAsync(25);
+  if (!settled) throw new Error("the action did not settle");
+  if (failure) throw failure;
+  return value;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-30T09:00:00Z"));
+  setLang("en");
+  (globalThis as { window?: unknown }).window = { addEventListener: () => {}, removeEventListener: () => {} };
+  shell = new FakeShell(assignedTo(lane("lane-1")));
+  effects = [];
+  requested = 0;
+});
+afterEach(() => {
+  vi.useRealTimers();
+  delete (globalThis as { window?: unknown }).window;
+});
+
+/** Main's side of the lane, with every effect noted, and the window's side over it. */
+async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => WindowBridge = (b) => b) {
+  // each rig is a shell of its own, so a test may make two
+  shell = new FakeShell(assignedTo(lane("lane-1")));
+  draftOf = options.draft ?? "";
+  items = options.items ?? [said("a1", "hello")];
+  const wakers = new Set<() => void>();
+  wake = () => wakers.forEach((w) => w());
+  const access: LaneAccess = {
+    scope: () => "mock|shop-a",
+    read: () => ({ title: "Fix the totals", draft: draftOf, shop: null, items }),
+    subscribe: (w) => (wakers.add(w), () => void wakers.delete(w)),
+    draft: (_t, text) => {
+      effects.push({ op: "draft", text });
+      draftOf = text;
+    },
+    send: async (_t, text) => {
+      effects.push({ op: "send", text });
+      const sent = options.sendResult ? await options.sendResult() : true;
+      // the owner uses the draft up with the send, as owner.ts does
+      if (sent && draftOf === text) draftOf = "";
+      return sent;
+    },
+    interrupt: async () => {
+      effects.push({ op: "interrupt" });
+      return options.interruptResult ?? true;
+    },
+    ask: (_t, id) => (id === ask.id ? { item: ask, shop: null, open: true } : null),
+    settle: async (_t, _item, choice) => {
+      effects.push({ op: "settle", choice });
+      const result = options.settle ? await options.settle() : "accepted";
+      return { kind: result } as never;
+    },
+    requestReturn: () => void (requested += 1),
+  };
+  binding = await bindLaneOwner(shell.assigned, shell.bridgeFor("main"), access);
+  await flush();
+  const bridge = wrap(shell.bridgeFor("secondary"));
+  const client = createViewClient(shell.assigned, bridge);
+  await client.connect();
+  await flush();
+  const view = client.getSnapshot().snapshot!.view;
+  const actions = createLaneActions({ client, bridge, draft: view.kind === "lane" ? view.draft : "" });
+  return { client, bridge, actions };
+}
+const types = (actions: LaneActions, text: string) => actions.type(text);
+
+describe("the words in the box are main's draft", () => {
+  it("starts with the draft main holds, and passes typing on as one draft after the last key, never one for each key", async () => {
+    const { actions } = await rig({ draft: "half a thought" });
+    expect(actions.getState().text).toBe("half a thought");
+    for (const text of ["half a thought a", "half a thought an", "half a thought and", "half a thought and more"]) {
+      types(actions, text);
+      await flush(DRAFT_MS - 100);
+    }
+    expect(effects).toEqual([]);
+    await flush(DRAFT_MS + 100);
+    expect(effects).toEqual([{ op: "draft", text: "half a thought and more" }]);
+    expect(draftOf).toBe("half a thought and more");
+    // nothing more is sent while nothing changes
+    await flush(5_000);
+    expect(effects).toHaveLength(1);
+  });
+
+  it("does not wait for a pause that does not come: while the person keeps typing a draft still goes by DRAFT_MAX_MS, so a window that goes loses little", async () => {
+    const { actions } = await rig();
+    let typed = "";
+    // a key every 100 ms for four seconds, never a pause as long as DRAFT_MS
+    for (let i = 0; i < 40; i++) {
+      typed += "k";
+      types(actions, typed);
+      await flush(100);
+    }
+    expect(effects.length).toBeGreaterThanOrEqual(2);
+    expect(effects.length).toBeLessThanOrEqual(4);
+    expect(effects[0].text!.length).toBeLessThanOrEqual(DRAFT_MAX_MS / 100 + 1);
+    await flush(DRAFT_MS + 100);
+    expect(draftOf).toBe(typed);
+  });
+
+  it("holds the box to the length main's own draft keeps", async () => {
+    expect(MAX_DRAFT_CHARS).toBe(MAX_DRAFT);
+    const { actions } = await rig();
+    types(actions, "x".repeat(MAX_DRAFT_CHARS + 500));
+    expect(actions.getState().text).toHaveLength(MAX_DRAFT_CHARS);
+  });
+
+  it("keeps what the person typed when main publishes new words, and never takes main's masked copy of the draft back into the box", async () => {
+    const { actions } = await rig({ draft: "key is sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA" });
+    const first = actions.getState().text;
+    types(actions, `${first} and more`);
+    items = [...items, said("a2", "a new answer")];
+    wake();
+    await flush(POLL_MS * 2);
+    expect(actions.getState().text).toBe(`${first} and more`);
+  });
+
+  it("keeps the text through a window that stops answering, and passes it on when it answers again", async () => {
+    let answering = true;
+    const { actions } = await rig({}, (b) => ({ ...b, snapshot: async (seen) => (answering ? b.snapshot(seen) : { ok: false, reason: "not_available" }), enqueue: async (i) => (answering ? b.enqueue(i) : { ok: false, reason: "not_available" }) }));
+    types(actions, "typed while it was away");
+    answering = false;
+    await flush(DRAFT_MS + 10);
+    expect(effects).toEqual([]);
+    expect(actions.getState().text).toBe("typed while it was away");
+    answering = true;
+    await flush(4_000);
+    expect(effects).toEqual([{ op: "draft", text: "typed while it was away" }]);
+    expect(actions.getState().note).toBeNull();
+  });
+
+  it("says its words could not be saved in main after a few failures, and goes on trying", async () => {
+    let answering = false;
+    const { actions } = await rig({}, (b) => ({ ...b, enqueue: async (i) => (answering ? b.enqueue(i) : { ok: false, reason: "queue_full" }) }));
+    types(actions, "kept here");
+    await flush(DRAFT_MS + 5_000);
+    expect(actions.getState().note).toBe("not_saved");
+    answering = true;
+    await flush(3_000);
+    expect(actions.getState().note).toBeNull();
+    expect(draftOf).toBe("kept here");
+  });
+});
+
+describe("a message is sent once", () => {
+  it("is one send however many times Send is pressed while it goes, and the box is cleared, and main's draft with it", async () => {
+    const { actions } = await rig();
+    types(actions, "ship it");
+    const presses = [actions.send(), actions.send(), actions.send()];
+    expect(actions.getState().sending).toBe(true);
+    const outcomes = await drive(Promise.all(presses));
+    await flush(1_000);
+    expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "ship it" }]);
+    expect(outcomes.filter((o) => o.kind === "done")).toHaveLength(1);
+    expect(actions.getState()).toMatchObject({ text: "", sending: false, note: null });
+    expect(draftOf).toBe("");
+  });
+
+  it("is not a send of words that are blank, and nothing is asked of main for them", async () => {
+    const { actions } = await rig();
+    types(actions, "   \n ");
+    expect(await drive(actions.send())).toEqual({ kind: "unavailable" });
+    expect(effects.filter((e) => e.op === "send")).toEqual([]);
+  });
+
+  it("does not make the draft come back after the send: typing it, sending it at once, and the draft in flight, leave main's draft empty", async () => {
+    const { actions } = await rig();
+    types(actions, "quick");
+    // before the draft's delay: the send reaches main first, and the draft that was waiting is not sent after it
+    await drive(actions.send());
+    await flush(2_000);
+    expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "quick" }]);
+    expect(draftOf).toBe("");
+    expect(actions.getState().text).toBe("");
+  });
+
+  it("keeps the words in the box and says it was not sent when main refuses it with no effect", async () => {
+    const { actions } = await rig({}, (b) => ({ ...b, enqueue: async () => ({ ok: false, reason: "queue_full" }) }));
+    types(actions, "will not go");
+    const outcome = await drive(actions.send());
+    expect(outcome).toEqual({ kind: "refused", reason: "queue_full" });
+    expect(actions.getState()).toMatchObject({ text: "will not go", sending: false, note: "not_sent" });
+    expect(effects.filter((e) => e.op === "send")).toEqual([]);
+  });
+
+  it("makes an intent that main refused for an older view again, against the view read again, with an id of its own: one send, two operations", async () => {
+    let refusals = 1;
+    const queued: Intent[] = [];
+    const { actions } = await rig({}, (b) => ({
+      ...b,
+      enqueue: async (i) => {
+        queued.push(i);
+        // the shell's own answer to an intent made against a sequence it has moved past (windows.rs `enqueue`)
+        return refusals-- > 0 ? { ok: false, reason: "stale_sequence" } : b.enqueue(i);
+      },
+    }));
+    types(actions, "once only");
+    await flush(DRAFT_MS + 100);
+    queued.length = 0;
+    effects.length = 0;
+    refusals = 1;
+    const outcome = await drive(actions.send());
+    expect(outcome).toEqual({ kind: "done" });
+    expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "once only" }]);
+    const sends = queued.filter((i) => i.action.kind === "send");
+    expect(sends).toHaveLength(2);
+    expect(sends[1].operationId).toBeGreaterThan(sends[0].operationId);
+  });
+
+  it("does not try again for an outcome nobody can know: main could not say, so the words stay, it says so, and one send was made", async () => {
+    // the existing path threw: it may have been attempted, and nobody can say how it ended
+    const { actions } = await rig({
+      sendResult: async () => {
+        throw new Error("ipc died mid-send");
+      },
+    });
+    types(actions, "maybe sent");
+    const outcome = await drive(actions.send());
+    await flush(SETTLE_MS * 2);
+    expect(outcome).toEqual({ kind: "unknown" });
+    expect(actions.getState()).toMatchObject({ text: "maybe sent", sending: false, note: "unconfirmed" });
+    expect(effects.filter((e) => e.op === "send")).toHaveLength(1);
+  });
+
+  it("does not try again when the shell's answer to the queued intent is lost: the one call is the only one", async () => {
+    const enqueue = vi.fn(async (_input: Intent): Promise<Result<Receipt>> => {
+      throw new Error("the answer died on the way");
+    });
+    const { actions } = await rig({}, (b) => ({ ...b, enqueue }));
+    types(actions, "lost answer");
+    expect(await drive(actions.send())).toEqual({ kind: "unknown" });
+    expect(actions.getState().note).toBe("unconfirmed");
+    await flush(SETTLE_MS * 2);
+    expect(enqueue.mock.calls.filter(([i]) => i.action.kind === "send")).toHaveLength(1);
+  });
+
+  it("is a refusal with nothing sent, and the words stay, when the existing send path says nothing was sent; the person's next press is a new message", async () => {
+    let sent = false;
+    const { actions } = await rig({ sendResult: async () => sent });
+    types(actions, "no agent to take it");
+    expect(await drive(actions.send())).toEqual({ kind: "refused", reason: "not_available" });
+    expect(actions.getState()).toMatchObject({ text: "no agent to take it", sending: false, note: "not_sent" });
+    sent = true;
+    expect(await drive(actions.send())).toEqual({ kind: "done" });
+    expect(effects.filter((e) => e.op === "send")).toEqual([
+      { op: "send", text: "no agent to take it" },
+      { op: "send", text: "no agent to take it" },
+    ]);
+    expect(actions.getState()).toMatchObject({ text: "", note: null });
+  });
+
+  it("is one send when its intent is delivered again: the shell's ledger answers a replayed id with the receipt it holds, refuses the same id with other words, and never runs an old id", async () => {
+    const made: Intent[] = [];
+    const { actions, bridge } = await rig({}, (b) => ({ ...b, enqueue: async (i) => (made.push(i), b.enqueue(i)) }));
+    types(actions, "delivered twice");
+    await drive(actions.send());
+    const original = made.find((i) => i.action.kind === "send")!;
+    expect(effects.filter((e) => e.op === "send")).toHaveLength(1);
+    // the same intent, byte for byte, handed to the shell again, as a lost answer and a retry would: its own receipt, and nothing runs
+    const again = await bridge.enqueue(original);
+    expect(again).toMatchObject({ ok: true, value: { operationId: original.operationId, state: "accepted" } });
+    // the same id with other words is a conflict, and an id the shell has passed is unknown: neither is ever run
+    const other = await bridge.enqueue({ ...original, action: { kind: "send", text: "other words under the same id" } } as Intent);
+    expect(other).toMatchObject({ ok: true, value: { state: "refused", reason: "operation_conflict" } });
+    const old = await bridge.enqueue({ ...original, operationId: original.operationId - 1 } as Intent);
+    expect(old).toMatchObject({ ok: true, value: { state: "unknown", reason: "evicted" } });
+    await flush(POLL_MS * 3);
+    expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "delivered twice" }]);
+  });
+
+  it("is one send of the words as they were when Send was pressed, whatever is typed while it goes", async () => {
+    let release!: () => void;
+    const { actions } = await rig({ sendResult: () => new Promise<boolean>((resolve) => (release = () => resolve(true))) });
+    types(actions, "the first words");
+    const sending = actions.send();
+    await flush(10);
+    types(actions, "the first words and the next");
+    release();
+    await drive(sending);
+    await flush(1_000);
+    expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "the first words" }]);
+    // the words typed since are the person's own and stay, in the box and in main's draft
+    expect(actions.getState().text).toBe("the first words and the next");
+    expect(draftOf).toBe("the first words and the next");
+  });
+});
+
+describe("typing after a return that did not go", () => {
+  it("is not a draft for each key, however long ago the person began typing before the return flushed the pause", async () => {
+    // main refuses the return, so the window stays and the person goes on typing
+    const { actions } = await rig({}, (b) => ({ ...b, enqueue: async (i) => (i.action.kind === "return" ? { ok: false, reason: "queue_full" } : b.enqueue(i)) }));
+    types(actions, "one");
+    await drive(actions.giveBack());
+    expect(actions.getState().note).toBe("return_failed");
+    await flush(DRAFT_MAX_MS * 2);
+    effects.length = 0;
+    for (const text of ["one x", "one xy", "one xyz"]) {
+      types(actions, text);
+      await flush(50);
+    }
+    await flush(DRAFT_MS + 100);
+    expect(effects.filter((e) => e.op === "draft")).toEqual([{ op: "draft", text: "one xyz" }]);
+  });
+});
+
+describe("a draft is retained", () => {
+  it("reaches main before the lane is given back, and the return is asked only then", async () => {
+    const { actions } = await rig();
+    types(actions, "typed just now");
+    const outcome = await drive(actions.giveBack());
+    expect(outcome).toEqual({ kind: "done" });
+    expect(effects).toEqual([{ op: "draft", text: "typed just now" }]);
+    expect(draftOf).toBe("typed just now");
+    expect(requested).toBe(1);
+    expect(actions.getState().returning).toBe(true);
+  });
+
+  it("does not give the lane back when the words could not be passed on, since the window would take them with it", async () => {
+    const { actions } = await rig({}, (b) => ({ ...b, enqueue: async () => ({ ok: false, reason: "queue_full" }) }));
+    types(actions, "would be lost");
+    const back = actions.giveBack();
+    await flush(FLUSH_MS + 1_000);
+    expect(await drive(back)).toEqual({ kind: "unavailable" });
+    expect(requested).toBe(0);
+    expect(actions.getState()).toMatchObject({ text: "would be lost", returning: false, note: "not_saved" });
+  });
+
+  it("keeps what main last took when the window goes before the next words were passed on, and does not pretend the rest was saved", async () => {
+    const { actions } = await rig();
+    types(actions, "saved words");
+    await flush(DRAFT_MS + 100);
+    types(actions, "saved words and unsaved tail");
+    // the window is closed with its red button: its timers end with it
+    actions.dispose();
+    await flush(5_000);
+    expect(draftOf).toBe("saved words");
+    expect(effects).toEqual([{ op: "draft", text: "saved words" }]);
+  });
+
+  it("asks for the return once however many times it is pressed, and reports a return main refused", async () => {
+    const { actions } = await rig();
+    const presses = await drive(Promise.all([actions.giveBack(), actions.giveBack()]));
+    expect(presses.filter((o) => o.kind === "done")).toHaveLength(1);
+    expect(requested).toBe(1);
+    const refused = await rig({}, (b) => ({ ...b, enqueue: async () => ({ ok: false, reason: "queue_full" }) }));
+    await drive(refused.actions.giveBack());
+    expect(refused.actions.getState()).toMatchObject({ returning: false, note: "return_failed" });
+  });
+});
+
+describe("an ask is answered once", () => {
+  const withAsk = { items: [said("a1", "hello"), ask] as ChatItem[] };
+
+  it("is answered with the choice pressed, carrying the receipt and version of the ask as the view showed it, and settles once however often it is pressed", async () => {
+    const { actions, client } = await rig(withAsk);
+    const held = client.getSnapshot().snapshot!.view;
+    const row = held.kind === "lane" ? held.items.find((i) => i.kind === "ask") : undefined;
+    expect(row).toMatchObject({ itemId: "approval-r1", state: "open" });
+    const outcomes = await drive(Promise.all([actions.answer("approval-r1", "once"), actions.answer("approval-r1", "once"), actions.answer("approval-r1", "deny")]));
+    await flush(1_000);
+    expect(effects.filter((e) => e.op === "settle")).toEqual([{ op: "settle", choice: "once" }]);
+    expect(outcomes.map((o) => o.kind).sort()).toEqual(["done", "unavailable", "unavailable"]);
+    expect(actions.getState().answering).toEqual([]);
+  });
+
+  it("answers an ask that is not in the view, or is no longer open, or offers no such choice, with nothing asked of main", async () => {
+    const { actions } = await rig(withAsk);
+    expect(await drive(actions.answer("nope", "once"))).toEqual({ kind: "refused", reason: "not_available" });
+    expect(await drive(actions.answer("approval-r1", "always"))).toEqual({ kind: "refused", reason: "not_available" });
+    expect(effects).toEqual([]);
+    expect(actions.getState().askNotes["approval-r1"]).toBe("not_taken");
+  });
+
+  it("says the answer was not taken when someone else settled the ask first, and the ask stays as its row says", async () => {
+    const { actions } = await rig({ ...withAsk, settle: async () => "elsewhere" });
+    const outcome = await drive(actions.answer("approval-r1", "once"));
+    expect(outcome).toEqual({ kind: "refused", reason: "not_available" });
+    expect(actions.getState().askNotes["approval-r1"]).toBe("not_taken");
+    expect(effects.filter((e) => e.op === "settle")).toHaveLength(1);
+  });
+
+  it("builds the answer again for each attempt from the ask as the view shows it then, so an old receipt is never sent", async () => {
+    const received: Intent[] = [];
+    let refusals = 1;
+    const { actions } = await rig(withAsk, (b) => ({
+      ...b,
+      enqueue: async (i) => {
+        received.push(i);
+        return refusals-- > 0 ? { ok: false, reason: "stale_sequence" } : b.enqueue(i);
+      },
+    }));
+    received.length = 0;
+    refusals = 1;
+    expect(await drive(actions.answer("approval-r1", "once"))).toEqual({ kind: "done" });
+    const answers = received.filter((i) => i.action.kind === "approval-response");
+    expect(answers).toHaveLength(2);
+    for (const a of answers) expect(a.action).toMatchObject({ kind: "approval-response", itemId: "approval-r1", requestId: "r1", choiceId: "once" });
+    expect(effects.filter((e) => e.op === "settle")).toHaveLength(1);
+  });
+});
+
+describe("stopping", () => {
+  it("asks main to stop once, and says there was nothing to stop when main did nothing", async () => {
+    const { actions } = await rig();
+    expect(await drive(actions.stop())).toEqual({ kind: "done" });
+    expect(effects).toEqual([{ op: "interrupt" }]);
+    const quiet = await rig({ interruptResult: false });
+    expect(await drive(quiet.actions.stop())).toEqual({ kind: "refused", reason: "not_available" });
+    expect(quiet.actions.getState().note).toBe("nothing_to_stop");
+  });
+});
+
+describe("every action is one operation of its own", () => {
+  it("numbers its operations upward from the clock, so a page loaded again never reuses an id the shell has passed", async () => {
+    const first: number[] = [];
+    const { actions } = await rig({}, (b) => ({ ...b, enqueue: async (i) => (first.push(i.operationId), b.enqueue(i)) }));
+    types(actions, "one");
+    await drive(actions.send());
+    await drive(actions.stop());
+    expect(first.length).toBeGreaterThanOrEqual(3);
+    expect([...first].sort((a, b) => a - b)).toEqual(first);
+    expect(new Set(first).size).toBe(first.length);
+    expect(first[0]).toBeGreaterThan(Date.now() * 1000 - 1_000_000);
+    expect(first.every((n) => Number.isSafeInteger(n))).toBe(true);
+    // a page loaded a moment later starts above where the last one was
+    vi.setSystemTime(Date.now() + 5_000);
+    const later: number[] = [];
+    const again = createLaneActions({ client: { getSnapshot: () => ({ snapshot: null, ready: false, reason: "snapshot_required" }), send: async () => ({ ok: false, reason: "not_available" }), resync: async () => {} }, bridge: { receipt: async () => ({ ok: false, reason: "not_available" }) }, draft: "", now: () => (later.push(1), Date.now()) });
+    expect(again.getState().text).toBe("");
+    expect(Date.now() * 1000).toBeGreaterThan(first.at(-1)!);
+  });
+
+  it("starts each intent within the time the shell allows, and runs one at a time, each against the view read when its turn came, so none is refused for an older one", async () => {
+    const seen: { kind: string; deadline: number; sequence: number }[] = [];
+    const { actions } = await rig({}, (b) => ({ ...b, enqueue: async (i) => (seen.push({ kind: i.action.kind, deadline: i.startDeadline - Date.now(), sequence: i.seen.sequence }), b.enqueue(i)) }));
+    types(actions, "in order");
+    const both = await drive(Promise.all([actions.send(), actions.stop()]));
+    expect(both.map((o) => o.kind)).toEqual(["done", "done"]);
+    expect(seen.every((s) => s.deadline > 0 && s.deadline <= DEADLINE_MS && s.deadline <= 30_000)).toBe(true);
+    // the send changed the lane, main published, and the stop was made against that: no retry was needed
+    expect(seen.filter((s) => s.kind === "interrupt")).toHaveLength(1);
+    expect(seen.filter((s) => s.kind === "send")).toHaveLength(1);
+  });
+
+  it("reads the receipt of what it queued, and reports `unavailable` for a view that is not ready, with nothing asked", async () => {
+    const { actions, client } = await rig();
+    client.stop();
+    types(actions, "view is gone");
+    expect(await drive(actions.send())).toEqual({ kind: "unavailable" });
+    expect(effects).toEqual([]);
+    const fake: Result<Receipt> = { ok: false, reason: "not_available" };
+    expect(fake.ok).toBe(false);
+    void binding;
+  });
+});

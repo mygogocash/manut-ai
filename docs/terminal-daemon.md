@@ -446,7 +446,7 @@ the 1 MiB cap counts both words. `frame_length` checks that cap from the first f
 `input`, `output` and `retained` carry a raw tail. The pinned message set for rule S1 is:
 
 `challenge`, `proof`, `hello`, `hello-ack`, `open`, `open-ok`, `input`, `resize`, `close`, `list`, `list-reply`, `attach`,
-`detach`, `output`, `replay_end`, `exit`, `closed`, `error`, `shutdown`, `prepare_handover`, `takeover`, `manifest`,
+`detach`, `ack`, `foreground`, `foreground-reply`, `output`, `replay_end`, `exit`, `closed`, `error`, `shutdown`, `prepare_handover`, `takeover`, `manifest`,
 `retained`, `descriptors`, `adopted`. A successor names its role in `hello` and supplies its token in `takeover`.
 Descriptor entries name each session and slot in ancillary descriptor order, at most 64 per frame. No message names an
 approval. Callers must gate every operation on authenticated state, then enforce attachment and role in 153d/153g.
@@ -613,6 +613,197 @@ page command or turns on the daemon switch.
 
 The two restored mutation checks are **M1 forget split parser state** and **M2 expose the raw ring cut**. Exact commands,
 results and outside-module Rust failures are recorded in `decisions/153c-screens-modes.md`.
+
+### What 153e built
+
+`term_daemon/terminals.rs` owns terminal sessions in 153d's one `kqueue` loop. `os::Terminal` reuses `portable-pty` for
+the controlling terminal, own session/process group and descriptor cleanup, then atomically duplicates the master
+close-on-exec and makes it nonblocking. The daemon has no per-terminal reader, writer or waiter thread. Each loop
+coalesces ready output to the existing 64 KiB / 4 ms limits and applies the existing 2 MiB high / 1 MiB low credit marks.
+Only `os` contains unsafe calls. No new crate or npm dependency was added.
+
+After mutual proof and the app-role hello, `open`, `input`, `resize`, `close`, `list`, `attach`, `detach`, `ack` and
+`foreground` are accepted. The unreleased v1 fixtures and both S1 pins now include `ack`, `foreground` and
+`foreground-reply`; none carries an approval or an agent message. Input is opaque, bounded to 256 KiB and 256 queued
+chunks per terminal, and written only while that peer owns the attachment. Detach clears even the unsent suffix of a
+partial input write. Replay never generates input. A stand-in agent on a real PTY prints one ask, waits across detach,
+rejects the detached app's input, then receives exactly the newly attached app's answer.
+
+Attach sends the line-cut replay and SGR reset, the independently versioned modes in `replay_end`, then live output in
+loop order. Another app is told `detach` when its attachment is taken. Reattaching from the same app preserves its new
+sink. Ended terminals keep at most 64 KiB with their scanner and absolute dropped count; at most 20 tombstones and
+64 total records are listed. A tombstone attaches and reports its exit without owning a signallable process. Kept
+terminals have no automatic lifetime limit. An ephemeral terminal is hung up when its owning connection closes.
+
+Only page `ack` bytes release credit. Reading a frame in the app grants none. Thirty seconds without progress while
+bytes are outstanding detaches that terminal, clears pending input and resumes PTY reading into the ring. It does not
+end the program or expire the authenticated connection. The wire queue is bounded by the aggregate per-session credit
+allowance plus one frame; one busy session cannot allocate an unbounded backlog. `shutdown` returns Busy while a
+terminal runs. SIGTERM explicitly hangs up owned sessions, gives two seconds of grace and checks identity again before
+killing. A refused lock/socket replacement or log write never terminates kept work.
+
+A close names only a record the daemon started. The original child stays unreaped through the pid/start-time check,
+the saved identity must equal the terminal's own, and `getpgid` must name that same group before a negative-pid signal.
+No terminal/name sweep or fallback positive-pid kill exists. The kqueue, masters, sockets, private files and prepared
+key pipes are close-on-exec; a program started while another terminal exists sees exactly descriptors 0, 1 and 2.
+
+`sessions/daemon.rs` and `term_daemon/client.rs` provide the native backend. `Sessions::for_app` selects it lazily behind
+the saved switch for Shell and agent terminals, after the unchanged allow-list, Providers, terminal arguments, hooks
+and account environment have built the command. Scripts, remote terminals and sign-in use direct local spawn. The
+complete UTF-8 environment passes once in `open`; non-UTF-8 launch data uses local spawn before any open is sent. The
+owned launch request and incoming wire bytes are zeroized; portable-pty's temporary internal command copies are not a
+claim of complete memory erasure. Only run key and Codex home enter metadata.
+
+Before normal app workers start, `main` prepares exactly two anonymous key pipes and eight nonblocking client sockets,
+all close-on-exec. Runtime daemon spawn/connect only consume those descriptors and cannot create another. This resolves
+both Darwin setup windows for concurrent app launchers: an inherited socket would otherwise become an authenticated
+control channel after the parent completed proof. Cloning a stream uses atomic F_DUPFD_CLOEXEC. The pool costs twelve
+descriptors initially and falls local when absent or exhausted until the next app launch. A helper-process test prepares first, starts ordinary children with the pool
+live and checks their descriptors, exercises the real daemon spawn, and refuses a third attempt. The app alone reads
+or creates the named `term-daemon` keychain item when the saved switch is on; no real keychain is accessed by these
+new tests. Two startup failures fall back locally until the next app launch. A failed reply after open never starts
+the same command again locally. The native daemon retains exclusive ownership of stale-lock/socket recovery.
+
+`Sessions::roots` refreshes daemon `list` for its mapped sessions before `running.rs` walks their trees. Foreground
+watching and `codex_conversation` query the daemon's master and keep their existing app-side classifiers. A poll racing
+close/detach returns no foreground instead of invalidating another session. Native detach/adopt hooks are tested for
+153f; the page must buffer attach output until its fresh xterm has applied 153c's modes and replay.
+
+The switch remains off by default, with no writer, new page command, quit card or automatic adoption here. The page
+and quit lifecycle are 153f; handover, successor descriptors and lane pipes remain 153g/153h, and signed identity and
+real signed-update checks remain 153j. Decisions, final receipts and restored mutation checks are in
+`decisions/153e-daemon-terminals.md`.
+
+### What 153g built
+
+`term_daemon/handover.rs` implements the app's preparation, successor transfer and adoption. The native backend checks
+the saved switch before reading a key or connecting. For a different, older compatible daemon, the signed app gives
+it a random one-use token in `prepare_handover`, waits for a `hello-ack` with `handover: true`, closes that preparation
+connection and starts its own binary with `--terminal-daemon --dir <folder> --successor`. The startup-prepared anonymous
+pipe carries exactly 64 bytes: the 32-byte key and 32-byte token. Neither enters arguments, environment, disk or logs.
+The same cleared environment, new session and close-on-exec spawn policy as 153e applies. Ad hoc successors are refused;
+this keeps the owner's accepted ad hoc update fallback. `SecCode` checks this process's Apple signing anchor and app
+identifier only as a capability gate. The peer audit-token requirement with the owner's Team ID remains 153j's work.
+
+Only a mutually proved app can prepare, and only a mutually proved successor can send `takeover`. The grant expires
+ten seconds after preparation and is consumed even by a wrong attempt. Preparing while another grant is live, or
+while an ephemeral/closing terminal exists, returns Busy. No existing attachment changes during preparation. After
+takeover, the old daemon's single loop stops session I/O while its synchronous transfer runs under the grant's absolute
+deadline. The manifest arrives in indexed chunks, then retained bytes in session/stream/offset order, then descriptor
+frames naming every master in exact ancillary order, at most 64 per SCM_RIGHTS batch. Missing, repeated, reordered,
+oversized, unsupported or cut-short data cannot produce `adopted`. Lane pipes remain refused until 153h supplies their
+adopter. Transport tests pass batches of 64, 64 and 2 descriptors; today's terminal-only maximum needs one batch.
+
+The successor receives rights only in its headless startup, before any program launcher exists. Every received fd
+becomes an owned close-on-exec descriptor before decoding; malformed/truncated ancillary data closes every received
+copy. Darwin has no atomic receipt flag, so the small receipt/fcntl window is contained by that process isolation.
+Adoption checks the live pid and exact recorded start time, verifies the master and sets O_NONBLOCK while preserving
+other file flags. Tests check close-on-exec at receipt, nonblocking at adoption and the shared open-file-description
+flag observed through the old master's copy. No child is launched until all descriptors have those flags. Receipt tests
+run in separate CLOEXEC_DEFAULT test processes to match this invariant instead of racing unrelated test launchers.
+
+An adopted terminal uses the received master for I/O, resize and foreground lookup; it has no child handle and reports
+an eventual exit with an unknown code. Its modes, scanner state, safe first retained line, absolute dropped count,
+metadata and tombstones survive. It starts detached with no pending input or inherited attachment authority. An app's
+fresh native attach still uses 153e's existing methods; the page's replay helper restores the modes without answering
+queries. The new desktop fixture test and `e2e/daemon-handover.spec.ts` cover that page boundary; the latter is for CI.
+
+S13's commit point is the complete `adopted` frame. Every earlier error or timeout leaves the old session objects,
+masters and attachments intact and resumes the old loop. A successful transfer drops the old copies directly, never
+through close, disconnect, stop or signal, releases its socket and lock, and exits. The successor waits up to five
+seconds for that lock; the app polls metadata and reconnects with backoff for ten seconds, consuming a prepared socket
+only when the new version holds the lock. A failed update is tried once per app launch and the read-only status can
+say `update_pending`. No failure kills a session. After `adopted`, a successor crash is the new owner's crash, as in the
+design; the old daemon cannot resume ownership after that commit point.
+
+S5 checks uid, lock ownership, kernel pid/start time and mutual proof as before. Normal attachment still requires the
+same app version. Upgrade-only connections permit an older stable or repository-format `nightly.YYYYMMDD` version,
+never a newer or unrecognised one. Identity uses the compiled Tauri configuration's version, including the nightly
+`TAURI_CONFIG` merge, rather than Cargo.toml's unchanged version. Only protocol and manifest v1 exist, so no v0 reader
+is invented. `test-data/term-daemon/handover-0.1.1-v1.json` freezes a valid terminal/tombstone stand-in for 153e's previous
+implementation; its README explains its provenance. There has not been a released terminal daemon yet. A future layout
+must preserve the previous released reader and golden; a real signed release-to-release test remains with 153j.
+
+Tests drop a successor before its manifest, after manifest, after retention, after rights, and after reconstruction
+before `adopted`; silence, the wrong final answer and a cut-short/newer manifest also leave the old owner serving a
+fresh input with no signal observed. The real ad hoc binary refuses preparation/successor startup and keeps the old
+pid, attachment and terminal alive. The two required mutations and verification receipts are recorded in
+`decisions/153g-handover.md`. The switch remains off, with no dependency or visible default-path change.
+
+### What 153h built
+
+**The pipes kind.** A lane's agent runs on three pipes in its own process group, in the same one-thread `kqueue` loop as
+the terminals, with no adapter, dial, approval or agent parser in the daemon (S1; a source test pins that the storage
+modules name no adapter, approval or JSON reader). The app still builds the allow-listed command and its whole
+environment before `open`, as for a terminal. A descriptor is watched only when the next pass reads or writes it: the
+registrations are one-shot, so a lane's standard error is not watched while its app's credit holds the lane back.
+
+**Input (S2).** Only the attached, authenticated app's `input` is queued, the queue is written only while that app
+stays attached, and a detach empties it, the unsent rest of a partly written chunk included; no reply is ever made by
+the daemon. A lane's logical input (a message, an answer, a reply the adapter makes) may span several frames of at most
+512 KiB, since a pasted picture or Claude Code's echo of a large tool input in an approval can pass a frame. Its
+**tape entry** travels as the last frame's last bytes, counted by the frame's `tape` (left out at zero, so terminal
+frames and every golden fixture keep their bytes), and the daemon keeps it only once every byte before it has reached
+the agent. Bytes of a logical input reaching the agent before the frame with its entry finished make the history
+incomplete at a detach. A lane's queue holds 16 MiB (a terminal's 256 KiB). A refused frame ends the whole connection
+(an error carries no request id), so the app checks first: it refuses a logical input over 8 MiB, or an entry over
+1 MiB less 4 KiB, before anything is sent, and leaves the lane "Running without history" when an input cannot be sent.
+
+**The retention and block rules.** Standard output is kept whole from the process's start, up to 16 MiB. While no app
+is attached the daemon reads only up to that exact bound, so the agent blocks on its next write and no protocol line is
+ever dropped. While an app is attached, output past the bound is forwarded live and the history is marked as no longer
+reaching back. A detached lane whose history no longer reaches back is not read at all; when such an unread lane exits,
+its exit alone ends it (nothing would read that output), so it is not left listed as running. Standard error keeps its
+last 8 KiB, and the tape its own 16 MiB. An explicit Stop drains a lane so it can be reaped. An ended lane is a tombstone
+under the existing caps, holding the start of its output and its error tail, and no tape, so its replay can never claim
+a live history. Closing a tombstone signals nothing.
+
+**The replay (S3).** The adapter audit (in the decisions file) found standard output alone too little: Claude Code's
+answered asks and Codex's numbered calls also depend on the person's inputs. The tape's first entry describes the app's
+bare adapter (agent, folder, conversation, mode, account home: no secret), and each later one is a typed input at the
+output offset it followed, or a marker that a reply the adapter made reached the agent there. A picture is kept by path
+and type, never its bytes, which only go into the agent's write. On attach the app makes a fresh adapter, feeds it the
+inputs and lines in order, and drops every line it would write, its start included: nothing is written to the agent.
+Only requests the adapter still holds open become cards, each once, with the agent's own request id, settled once on the
+page through approval-core's in-memory store; a request answered before can never reopen or be answered again. A
+replay's events rebuild state only: they never run Kit's dial, a notification, a watcher, a title run or a queued
+message, and their ordinals (`daemon_event`) drop a repeat within a page. Live lines continue after the last replayed
+one. The attach's reply waits up to 60 s, since it follows the replay on the reading thread.
+
+**Resume as the fallback (S9).** A write the replay may not send (a reply the agent waits for, such as Claude Code's
+refusal of a hook request) leaves the lane without a live history, as does a history that no longer reaches back, a
+tape that does not match, or an input that could not be sent. An unsent read the app asks of the agent (its context or
+settings) does not: the agent never waits for it, so a turn that ended while the app was closed comes back live, its
+answer in the chat. Without a live history the lane takes no input through its adapter, a Stop of its turn included. If
+the rebuilt adapter proves it idle (no turn, no ask, no background work), the page closes it and resumes the
+conversation with `--resume`, which loses nothing. Otherwise it shows "Running without history" with Stop and Resume,
+and nothing ends until the person presses one. An ended lane comes back ended, with its exit.
+
+**Which agents.** Claude Code without computer use and Codex run in the daemon behind its saved switch. Claude Code with
+computer use stays local, since its room in the app cannot survive a replay. oh-my-pi, the ACP agents and custom agents
+stay local until a replay of their construction (pi's start-up queries, ACP's session calls and approved MCP setup) is
+proved; their adapters were read. pi and OmO stay refused by the no-ask rule. Buddy, scripts, remote terminals and
+sign-in keep their lifetime.
+
+**Starts.** `chat_start` takes an optional `adoptOnly`. Any start of a page session whose Claude Code or Codex lane still
+runs in the daemon hands that lane back, never a second agent beside it, after the same refusals a new start makes;
+only an adoption-only start (the page coming back) may attach one that ended, to show its exit, and it never starts a
+process. Restart and Resume clear the session's ended records and pass over lanes this app closed, which are being
+ended. On load the page tries adoption only for a session it saved as kept, only with the switch on, and otherwise
+keeps today's paused Resume. `chat_close_all` and the app's exit detach kept lanes. No daemon path, key, frame or
+descriptor reaches the page.
+
+**Hand-over.** A lane's three pipe ends and all three of its retained streams move in the existing authenticated
+transaction; the successor checks pipe types and access modes, the process's start time, close-on-exec and nonblocking
+mode, and a failed transfer leaves the old daemon serving. Queued input is not moved, so a lane with part of a line
+written is marked as not reaching back.
+
+**Left for later.** 153f's quit card must route lanes too: until then, with the switch on, every quit keeps them. After
+the client's connection dies the app does not reconnect during that run (153e's rule), so a lane shows "Running without
+history" and its Stop works again after the next launch. A tape entry over about 1 MiB (a pasted text that long) is
+refused for a daemon lane. Tests, the stand-in agent and the mutation checks are in
+[`decisions/153h-daemon-lanes.md`](decisions/153h-daemon-lanes.md); `e2e/daemon-lanes.spec.ts` covers the page's side
+with the mock host. The switch stays off by default.
 
 ## Safety rules
 

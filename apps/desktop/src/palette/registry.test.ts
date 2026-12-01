@@ -139,6 +139,19 @@ describe("an action that needs a place that is not open is not listed", () => {
     expect(calls).toEqual(["newLane()", "toggleMic()", "toggleMode()", "pauseAsk()", "setRuntime(connected)"]);
   });
 
+  it("offers Return for a lane open in its own window only while there is one, and presses the same call as its More menu's (item 163g)", () => {
+    expect(doRows(ctx()).map((r) => r.id)).not.toContain("do:lane-return");
+    expect(doRows(ctx({ laneAway: null })).map((r) => r.id)).not.toContain("do:lane-return");
+    const rows = doRows(ctx({ laneAway: { back: spy("back") } }));
+    const row = rows.find((r) => r.id === "do:lane-return")!;
+    expect(row.label).toBe("Bring this lane back to this window");
+    expect(row.icon).toBeTruthy();
+    // it offers no key of its own: no new default key collides with a lane's (docs/second-window.md)
+    expect(row.keyAction).toBeUndefined();
+    row.run();
+    expect(calls).toEqual(["back()"]);
+  });
+
   it("draws Open in <editor> by the editor's own logo, every other row by an icon of the set (item 122)", () => {
     const rows = doRows(ctx({ editor: { id: "zed", label: "Zed" } }, { ...everyPlace(), editorProject: { open: spy("editorProject") }, editorSession: { open: spy("editorSession") } }));
     const marked = rows.filter((r) => r.mark);

@@ -63,11 +63,61 @@ export type ViewItem =
       readonly state: "open" | "pending" | "settled";
     });
 
-type Pane = "diff" | "preview" | "tests" | "files";
+export type Pane = "diff" | "preview" | "tests" | "files";
+
+/** One row of a list the pane offers (the lane's files): an id main issued for it, which is the only way a window names it, and its words.
+ *  The window never names a file by a path of its own. */
+export interface PaneEntry {
+  readonly id: string;
+  readonly label: string;
+}
+
+/** One page of a pane, as text (item 163h). For the Diff, Tests and Preview `offset` counts bytes of the resource's text and `text` is the
+ *  page; for the file list it counts entries, `entries` is the page and `text` is empty. `resourceId` names the resource and the text it had
+ *  (`diff:3fa9c2d1`), so a page of another text is never joined to this one. `frame` is the address the Preview's page may be drawn at while
+ *  it runs, and null for every other page: the window still applies the frame's own rules to it. */
+export type PaneView = {
+  readonly kind: "pane";
+  readonly pane: Pane;
+  readonly resourceId: string;
+  readonly offset: number;
+  readonly hasMore: boolean;
+  readonly text: string;
+  readonly frame: string | null;
+  readonly entries: readonly PaneEntry[];
+};
+
+/** Why a file could not be edited or saved, in the closed words the editor already has (files.edit*, files.write*). */
+export type FileError = "too_large" | "path_refused" | "not_a_lane" | "already_exists" | "untracked" | "not_editable" | "write_unsupported" | "unwritten";
+/** The buffer as main holds it: nothing changed, changed and not saved, being saved or read, or just saved. */
+export type FileState = "clean" | "dirty" | "busy" | "saved";
+
+/** A text file of the lane and the edit buffer main holds for it (item 163h). `text` is a chunk of the buffer's text, which is the person's
+ *  unsaved words while they are editing, and `bufferVersion` counts what moved the buffer's base (a save, a load from disk). `conflict` is
+ *  the token of a newer version on disk that a save found, for as long as main holds that conflict; it is nothing the window can act on but
+ *  by asking main to overwrite or to load from disk. */
+export type FileView = {
+  readonly kind: "file";
+  readonly bufferId: string;
+  readonly bufferVersion: number;
+  readonly offset: number;
+  readonly totalBytes: number;
+  readonly text: string;
+  readonly path: string;
+  readonly editable: boolean;
+  readonly cut: boolean;
+  readonly state: FileState;
+  readonly conflict: string | null;
+  readonly error: FileError | null;
+};
+
+/** What a lane's window shows beside its transcript. One at a time: the list or page being read, or the file being edited. */
+export type Side = PaneView | FileView;
+
 type SnapshotView =
-  | { readonly kind: "lane"; readonly title: string; readonly draft: string; readonly offset: number; readonly hasMore: boolean; readonly items: readonly ViewItem[] }
-  | { readonly kind: "pane"; readonly pane: Pane; readonly resourceId: string; readonly offset: number; readonly hasMore: boolean; readonly text: string }
-  | { readonly kind: "file"; readonly bufferId: string; readonly bufferVersion: number; readonly offset: number; readonly totalBytes: number; readonly text: string }
+  | { readonly kind: "lane"; readonly title: string; readonly draft: string; readonly offset: number; readonly hasMore: boolean; readonly items: readonly ViewItem[]; readonly side?: Side }
+  | PaneView
+  | FileView
   | { readonly kind: "terminal"; readonly offset: number; readonly totalBytes: number; readonly data: string; readonly columns: number; readonly rows: number };
 
 export interface Snapshot {

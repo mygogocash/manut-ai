@@ -1,0 +1,76 @@
+// Main's commands about the second window, as the page believes them (item 163g): what it sends, and what it will accept back. The
+// shell's own rules are tested in src-tauri/src/windows.rs.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const shell = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: shell.invoke }));
+
+import { displayView, shellDisplay } from "./displayShell";
+
+const lane = { kind: "lane", laneId: "lane-1" } as const;
+const made = { label: "secondary", role: "secondary", target: lane, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
+const view = { target: lane, lifecycle: "ready", displayGeneration: 2, viewed: false };
+
+// a block body: a mock's reset returns the mock, which a hook would call afterwards as its cleanup
+beforeEach(() => {
+  shell.invoke.mockReset();
+});
+
+describe("opening the window", () => {
+  it("sends the target and nothing else, and returns the registration the shell gave", async () => {
+    shell.invoke.mockResolvedValue(made);
+    expect(await shellDisplay.open(lane)).toEqual(made);
+    expect(shell.invoke.mock.calls).toEqual([["windows_open_secondary", { target: lane }]]);
+  });
+
+  it("refuses an answer that is not a ready secondary's registration", async () => {
+    for (const answer of [null, undefined, { ...made, role: "main", label: "main", target: null }, { ...made, lifecycle: "revoked" }, { ...made, target: null }, "secondary"]) {
+      shell.invoke.mockResolvedValue(answer);
+      await expect(shellDisplay.open(lane)).rejects.toThrow("window_registration_invalid");
+    }
+  });
+
+  it("lets a refusal of the shell through as a rejection, which is all a page learns of why", async () => {
+    shell.invoke.mockRejectedValue("not_available");
+    await expect(shellDisplay.open(lane)).rejects.toBe("not_available");
+  });
+});
+
+describe("giving the display back and reading it", () => {
+  it("closes with no argument, so nothing the page says names the window to close", async () => {
+    shell.invoke.mockResolvedValue(null);
+    await shellDisplay.close();
+    expect(shell.invoke.mock.calls).toEqual([["windows_close_secondary"]]);
+  });
+
+  it("reads the display with no argument, and reads none as none", async () => {
+    shell.invoke.mockResolvedValueOnce(view).mockResolvedValueOnce(null);
+    expect(await shellDisplay.read()).toEqual(view);
+    expect(await shellDisplay.read()).toBeNull();
+    expect(shell.invoke.mock.calls).toEqual([["windows_display"], ["windows_display"]]);
+  });
+});
+
+describe("a display is believed only when it is exactly what the shell says", () => {
+  it("reads a ready and a revoked window, frozen, with only the four facts", () => {
+    expect(displayView(view)).toEqual(view);
+    expect(displayView({ ...view, lifecycle: "revoked", viewed: true })).toMatchObject({ lifecycle: "revoked", viewed: true });
+    expect(Object.isFrozen(displayView(view))).toBe(true);
+    expect(displayView({ ...view, owner: true })).toEqual(view);
+  });
+
+  it.each([
+    ["a string", "ready"],
+    ["undefined", undefined],
+    ["a lifecycle that is neither", { ...view, lifecycle: "opening" }],
+    ["a viewed that is not a boolean", { ...view, viewed: "yes" }],
+    ["no viewed", { ...view, viewed: undefined }],
+    ["a generation of zero", { ...view, displayGeneration: 0 }],
+    ["a fractional generation", { ...view, displayGeneration: 1.5 }],
+    ["no target", { ...view, target: null }],
+    ["a target of no known kind", { ...view, target: { kind: "dispatch", method: "approve" } }],
+    ["a lane with no id", { ...view, target: { kind: "lane" } }],
+  ])("refuses %s", (_name, input) => {
+    expect(() => displayView(input)).toThrow("window_display_invalid");
+  });
+});

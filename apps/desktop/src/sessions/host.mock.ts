@@ -234,6 +234,9 @@ export type MockGlobals = MockTurnGlobals & {
   /** e2e: every message a mock terminal's program printed and every acknowledgement of one, in the order they happened */
   __manutSessionFlow?: MockFlow[];
   __manutMockAgents?: AgentId[];
+  /** A kept native lane's output, supplied only by daemon lifecycle tests; `exit`: it ended while the app was away. */
+  __manutMockKeptChats?: Record<string, { events: ChatEvent[]; history_missing?: boolean; idle?: boolean; exit?: number | null }>;
+  __manutMockDaemonOn?: boolean;
   /** e2e: Hermes is here and `omh` is not (the oh-my-hermes row reads "Hermes" and opens a Hermes chat) */
   __manutMockNoOmh?: boolean;
   /** e2e: the next file saves fail with this message */
@@ -433,6 +436,7 @@ export class MockHost implements SessionHost, BuddyHost {
     for (const c of this.chats.values()) c.stop();
     this.chats.clear();
   }
+  async daemonEnabled() { return this.g.__manutMockDaemonOn === true; }
   async agents(): Promise<AgentInfo[]> {
     const installed = this.g.__manutMockAgents ?? ["claude", "codex", "omh"];
     const noOmh = !!this.g.__manutMockNoOmh;
@@ -789,11 +793,28 @@ export class MockHost implements SessionHost, BuddyHost {
 
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------
   private chats = new Map<number, MockChat>();
-  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean) {
+  private keptChats = new Map<number, (event: ChatEvent) => void>();
+  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean) {
     if (fork && (!["claude", "codex"].includes(agent) || !resume)) throw new Error("not a forkable conversation");
     if (fork) mode = agent === "claude" ? "default" : "ask";
     const id = ++this.next;
     this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}), ...(fork ? { fork } : {}) });
+    // as the shell's `start_lane_with`: a Claude Code or Codex session still kept by the helper is handed back by any
+    // start of that session, never started beside it; only an adoption-only start fails when there is none
+    const kept = session && this.g.__manutMockDaemonOn && (agent === "claude" || agent === "codex") ? this.g.__manutMockKeptChats?.[session] : undefined;
+    if (kept) {
+      delete this.g.__manutMockKeptChats![session!];
+      this.keptChats.set(id, onEvent);
+      onEvent({ event: "session.kept", history_missing: kept.history_missing === true, idle: kept.idle === true, adopted: true });
+      for (const event of kept.events) onEvent({ ...event, replay: true });
+      if (!kept.history_missing && kept.exit === undefined) onEvent({ event: "session.live" });
+      if (kept.exit !== undefined) {
+        this.keptChats.delete(id);
+        onEvent({ event: "exit", code: kept.exit, error: "" });
+      }
+      return id;
+    }
+    if (adoptOnly) throw new Error("no kept lane");
     // as the shell's `start_mode`: a mode the agent does not offer starts nothing, and none is its careful one (item 89)
     if (mode !== undefined && !(MOCK_MODES[agent] ?? []).includes(mode)) throw new Error(MOCK_MODES[agent] ? `not a mode Manut AI offers: ${mode}` : `${agent} has no permission mode here (${mode})`);
     const c = new MockChat(agent, onEvent, fork ? undefined : resume, cwd, {
@@ -814,12 +835,19 @@ export class MockHost implements SessionHost, BuddyHost {
   }
   async chatInput(id: number, input: ChatInput) {
     this.log({ op: "chat.input", id, input });
+    const kept = this.keptChats.get(id);
+    if (kept) {
+      if (input.kind === "approve") kept({ event: "approval.resolved", request_id: input.request_id, choice: input.choice });
+      if (input.kind === "clarify") kept({ event: "clarify.resolved", request_id: input.request_id, answer: input.answer });
+      return;
+    }
     const c = this.chats.get(id);
     if (!c) throw new Error("no such session");
     c.input(input);
   }
   async chatClose(id: number) {
     this.log({ op: "chat.close", id });
+    if (this.keptChats.delete(id)) return;
     this.chats.get(id)?.stop();
     this.chats.delete(id);
   }

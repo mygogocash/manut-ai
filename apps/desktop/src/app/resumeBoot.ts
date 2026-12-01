@@ -61,6 +61,7 @@ function snapshot(): ResumeSnap {
         ...(r.open ? { open: r.open } : {}),
         // a paused one was running before the last restart and still waits for Resume
         running: r.status === "running" || r.status === "starting" || !!r.paused,
+        ...(r.daemonKept ? { daemonKept: true } : {}),
         ...(r.status === "draft" ? { draft: true } : {}),
         ...(r.status === "failed" ? { failed: true } : {}),
         ...(r.resumeFailed && r.status === "exited" ? { resumeFailed: true } : {}),

@@ -3,6 +3,8 @@ import { changes } from "../lib/changes";
 // when it mounts and writes every change here; the resume snapshot (resume.ts) saves the map, so a draft
 // survives switching chats, a reload, a quit and an update restart.
 const MAX_LEN = 20_000;
+/** The most a draft holds, in characters: what a second window's box allows too, so it never types what main would cut. */
+export const MAX_DRAFT = MAX_LEN;
 
 const drafts = new Map<string, string>();
 const fns = changes();

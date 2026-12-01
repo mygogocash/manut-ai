@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Delivery, WindowBridge } from "./bridge";
 import { bindLaneOwner, KEEP_RECEIPTS, POLL_MS, PUBLISH_MS, type LaneAccess } from "./laneOwner";
 import type { LanePresentation } from "./laneProjection";
-import { type Action, type Intent, type Receipt } from "./protocol";
+import type { PaneOwner, Verdict } from "./paneOwner";
+import { type Action, type Intent, type LaneTarget, type Receipt } from "./protocol";
 import type { ChatItem } from "../state/types";
 import { assignedTo, FakeShell, lane } from "./testkit";
 import { createViewClient } from "./viewClient";
@@ -13,9 +14,9 @@ import { createViewClient } from "./viewClient";
 let n = 0;
 const say = (text: string, kind: "user" | "assistant" = "assistant"): ChatItem => ({ kind, id: `row-${++n}`, ts: n, text });
 
-type Call = { op: "draft" | "send" | "interrupt"; laneId: string; text?: string };
+type Call = { op: "draft" | "send" | "interrupt" | "return"; laneId: string; text?: string };
 /** The lane's side as the main window has it: what is read, what changes announce, and every effect with the lane it was for. */
-function setup(over: { sendResult?: () => Promise<boolean>; interruptResult?: boolean } = {}) {
+function setup(over: { sendResult?: () => Promise<boolean>; interruptResult?: boolean; withReturn?: boolean } = {}) {
   const lanes: Record<string, LanePresentation> = {
     "lane-1": { title: "Fix the totals", draft: "", shop: "shop-a", items: [say("hello", "user")] },
     // the lane in view in the main window, which no action of the second window may reach
@@ -40,6 +41,7 @@ function setup(over: { sendResult?: () => Promise<boolean>; interruptResult?: bo
       calls.push({ op: "interrupt", laneId });
       return over.interruptResult ?? true;
     },
+    ...(over.withReturn ? { requestReturn: ({ laneId }: LaneTarget) => void calls.push({ op: "return", laneId }) } : {}),
   };
   return {
     lanes,
@@ -403,9 +405,9 @@ describe("carrying out what the second window asks of the lane", () => {
   });
 
   it("holds an outcome it cannot know, tells the shell once, runs nothing again, and starts nothing else", async () => {
-    for (const how of ["false", "throws"]) {
+    for (const how of ["throws"]) {
       shell = new FakeShell(assignedTo(lane("lane-1")));
-      const t = setup({ sendResult: async () => { if (how === "throws") throw new Error("ipc died mid-send"); return false; } });
+      const t = setup({ sendResult: async () => { throw new Error("ipc died mid-send"); } });
       const inner = shell.bridgeFor("main");
       const complete = vi.fn(inner.complete);
       await ownerFor(t.access, { ...inner, complete });
@@ -419,6 +421,22 @@ describe("carrying out what the second window asks of the lane", () => {
       expect(complete, how).toHaveBeenCalledTimes(1);
       expect(finalOf(second), how).toBeUndefined();
     }
+  });
+
+  it("takes the existing path's word that nothing was sent as a refusal with no effect, and starts the next request (item 163g)", async () => {
+    // item 163d held this as unknown too, which kept the shell's one slot for ever after a send to a lane whose agent had gone
+    let sends = 0;
+    const t = setup({ sendResult: async () => ++sends > 1 });
+    const inner = shell.bridgeFor("main");
+    const complete = vi.fn(inner.complete);
+    await ownerFor(t.access, { ...inner, complete });
+    const client = await viewOf();
+    const first = await ask(client, { kind: "send", text: "no agent to take it" });
+    expect(finalOf(first)).toEqual({ state: "refused", reason: "not_available" });
+    const second = await ask(client, { kind: "send", text: "once it is back" });
+    expect(finalOf(second)).toEqual({ state: "accepted", reason: "completed" });
+    expect(t.calls.map((c) => c.text)).toEqual(["no agent to take it", "once it is back"]);
+    expect(complete).toHaveBeenCalledTimes(2);
   });
 
   it("treats a draft that throws as unknown too, since it may have been written", async () => {
@@ -459,5 +477,231 @@ describe("carrying out what the second window asks of the lane", () => {
     await ask(client, { kind: "send", text: "one" });
     await ask(client, { kind: "send", text: "two" });
     expect(t.calls.map((c) => c.text)).toEqual(["one", "two"]);
+  });
+});
+
+describe("giving the display back (item 163g)", () => {
+  it("takes the window's Return as one request to the display, with the lane it is for, and says it was taken", async () => {
+    const t = setup({ withReturn: true });
+    await ownerFor(t.access);
+    const client = await viewOf();
+    const id = await ask(client, { kind: "return" });
+    expect(t.calls).toEqual([{ op: "return", laneId: "lane-1" }]);
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    // a delivery that is replayed, or a request made again with the same id, asks nothing a second time
+    await client.send({ ...intentFor(client, { kind: "return" }), operationId: id });
+    await flush(POLL_MS);
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it("refuses the request with no effect when the lane has no way to be given back", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    const id = await ask(client, { kind: "return" });
+    expect(t.calls).toEqual([]);
+    expect(finalOf(id)).toEqual({ state: "refused", reason: "not_available" });
+  });
+
+  it("does not wait for its own return: the operation that carried the request ends and is told while the return begins", async () => {
+    const t = setup();
+    let binding: Awaited<ReturnType<typeof bindLaneOwner>> | undefined;
+    let returned: Promise<void> | undefined;
+    // the display's request starts the quiesce at once, as it does, from inside the operation that carried it
+    (t.access as { requestReturn?: () => void }).requestReturn = () => {
+      returned = binding!.quiesce();
+    };
+    binding = await ownerFor(t.access);
+    const client = await viewOf();
+    const id = await ask(client, { kind: "return" });
+    await returned;
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+  });
+});
+
+describe("ending what main runs for the window (item 163g)", () => {
+  it("takes no further request and publishes no more once it is asked to, and ends the effect that is running first, once", async () => {
+    let finish!: (sent: boolean) => void;
+    const t = setup({ sendResult: () => new Promise<boolean>((resolve) => (finish = resolve)) });
+    const binding = await ownerFor(t.access);
+    const client = await viewOf();
+    const sending = intentFor(client, { kind: "send", text: "going out" });
+    await client.send(sending);
+    await flush();
+    // started, and waiting on the existing send path
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "going out" }]);
+    // another request waits in the shell's queue behind it, and the lane changes
+    const behind = intentFor(client, { kind: "draft", text: "typed after" });
+    await client.send({ ...behind, seen: sending.seen });
+    const ended = binding.quiesce();
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, say("a change after the quiesce")] });
+    t.emit();
+    await flush(POLL_MS);
+    let over = false;
+    void ended.then(() => (over = true));
+    await flush();
+    // it has not ended while the effect runs, and nothing was published or started meanwhile
+    expect(over).toBe(false);
+    expect(shell.published).toHaveLength(1);
+    finish(true);
+    await ended;
+    expect(finalOf(sending.operationId)).toEqual({ state: "accepted", reason: "completed" });
+    await flush(POLL_MS * 3);
+    // the one behind was never started: no draft, and the send was not run again
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "going out" }]);
+    expect(shell.published).toHaveLength(1);
+    expect(finalOf(behind.operationId)).toBeUndefined();
+  });
+
+  it("leaves an outcome it could not know unknown, told once, and never runs it again", async () => {
+    const t = setup({ sendResult: async () => { throw new Error("ipc died mid-send"); } });
+    const binding = await ownerFor(t.access);
+    const client = await viewOf();
+    const id = await ask(client, { kind: "send", text: "maybe" });
+    await binding.quiesce();
+    await flush(POLL_MS * 3);
+    expect(finalOf(id)).toEqual({ state: "unknown", reason: "outcome_unknown" });
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "maybe" }]);
+  });
+
+  it("tells the shell how an effect that ended after the binding was let go ended, once, and runs nothing again", async () => {
+    let finish!: (sent: boolean) => void;
+    const t = setup({ sendResult: () => new Promise<boolean>((resolve) => (finish = resolve)) });
+    const inner = shell.bridgeFor("main");
+    const complete = vi.fn(inner.complete);
+    const binding = await ownerFor(t.access, { ...inner, complete });
+    const client = await viewOf();
+    const sending = intentFor(client, { kind: "send", text: "late" });
+    await client.send(sending);
+    await flush();
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "late" }]);
+    // the display gave up waiting for it and let the binding go, and then the effect ends
+    binding.stop();
+    finish(true);
+    await flush(POLL_MS * 3);
+    expect(finalOf(sending.operationId)).toEqual({ state: "accepted", reason: "completed" });
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it("is nothing to wait for when nothing runs, and stops cleanly after", async () => {
+    const t = setup();
+    const binding = await ownerFor(t.access);
+    await binding.quiesce();
+    binding.stop();
+    await binding.quiesce();
+    expect(t.watchers.size).toBe(0);
+  });
+});
+
+describe("the pane beside the lane (item 163h)", () => {
+  const side = { kind: "pane", pane: "tests", resourceId: "tests:00000001", offset: 0, hasMore: false, text: "No tests have run in this lane yet.", frame: null, entries: [] } as const;
+  /** A pane that says what it shows and what it was asked, with every call noted. */
+  function pane(over: Partial<PaneOwner> = {}): PaneOwner & { asked: Action[]; stopped: number; wakers: Set<() => void> } {
+    const wakers = new Set<() => void>();
+    const made = {
+      asked: [] as Action[],
+      stopped: 0,
+      wakers,
+      side: () => side,
+      revision: () => 0,
+      run(action: Action): Verdict | null {
+        made.asked.push(action);
+        return { kind: "done" };
+      },
+      subscribe: (wake: () => void) => (wakers.add(wake), () => void wakers.delete(wake)),
+      stop: () => void (made.stopped += 1),
+      ...over,
+    };
+    return made as PaneOwner & { asked: Action[]; stopped: number; wakers: Set<() => void> };
+  }
+
+  it("is published with the conversation, carried out for the lane's pane alone, and let go with the binding", async () => {
+    const t = setup();
+    const p = pane();
+    const binding = await ownerFor({ ...t.access, pane: () => p });
+    const client = await viewOf();
+    const view = client.getSnapshot().snapshot!.view;
+    expect(view.kind === "lane" && view.side).toEqual(side);
+    expect(view.kind === "lane" && view.items.length).toBe(1);
+    const read = await ask(client, { kind: "pane-read", pane: "tests", resourceId: "tests", offset: 0 });
+    expect(finalOf(read)).toEqual({ state: "accepted", reason: "completed" });
+    expect(p.asked).toEqual([{ kind: "pane-read", pane: "tests", resourceId: "tests", offset: 0 }]);
+    // an action that is not the pane's never reaches it
+    await ask(client, { kind: "draft", text: "words" });
+    expect(p.asked).toHaveLength(1);
+    expect(p.wakers.size).toBe(1);
+    binding.stop();
+    expect(p.stopped).toBe(1);
+    expect(p.wakers.size).toBe(0);
+  });
+
+  it("ends a request as the pane judged it: refused is no effect, and an outcome nobody can know is held as unknown", async () => {
+    const t = setup();
+    const verdicts: Verdict[] = [{ kind: "refused", reason: "stale_sequence" }, { kind: "unknown" }];
+    const p = pane({ run: () => verdicts.shift()! });
+    await ownerFor({ ...t.access, pane: () => p });
+    const client = await viewOf();
+    const first = await ask(client, { kind: "pane-read", pane: "diff", resourceId: "diff", offset: 0 });
+    expect(finalOf(first)).toEqual({ state: "refused", reason: "stale_sequence" });
+    const second = await ask(client, { kind: "file-reload", bufferId: "b:1", bufferVersion: 1 });
+    expect(finalOf(second)).toEqual({ state: "unknown", reason: "outcome_unknown" });
+  });
+
+  it("is refused with no effect for a lane that has no pane, whichever pane action is asked", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    expect(client.getSnapshot().snapshot!.view).not.toHaveProperty("side");
+    for (const action of [
+      { kind: "pane-read", pane: "files", resourceId: "files", offset: 0 },
+      { kind: "file-edit", bufferId: "b:1", bufferVersion: 1, offset: 0, totalBytes: 1, text: "x" },
+      { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "check" },
+      { kind: "file-reload", bufferId: "b:1", bufferVersion: 1 },
+      { kind: "preview-reload", resourceId: "preview" },
+    ] as Action[]) {
+      expect(finalOf(await ask(client, action)), action.kind).toEqual({ state: "refused", reason: "not_available" });
+    }
+  });
+
+  it("never lets a pane stop the conversation: one that cannot be made, or that throws when asked what it shows, leaves the lane published without it", async () => {
+    const t = setup();
+    // cannot be made
+    await ownerFor({ ...t.access, pane: () => { throw new Error("no pane"); } });
+    let client = await viewOf();
+    expect(texts(client.getSnapshot().snapshot as never)).toEqual(["hello"]);
+    expect(client.getSnapshot().snapshot!.view).not.toHaveProperty("side");
+    // throws when asked
+    shell = new FakeShell(assignedTo(lane("lane-1")));
+    const t2 = setup();
+    await ownerFor({ ...t2.access, pane: () => pane({ side: () => { throw new Error("boom"); } }) });
+    client = await viewOf();
+    expect(texts(client.getSnapshot().snapshot as never)).toEqual(["hello"]);
+    expect(client.getSnapshot().snapshot!.view).not.toHaveProperty("side");
+    // and the conversation still moves
+    t2.change("lane-1", { items: [say("hello", "user"), say("a new row")] });
+    t2.emit();
+    await flush(PUBLISH_MS + 50);
+    await client.resync();
+    expect(texts(client.getSnapshot().snapshot as never)).toEqual(["hello", "a new row"]);
+  });
+
+  it("publishes again when the pane says what it shows has moved, and not for a wake that moved nothing", async () => {
+    const t = setup();
+    let revision = 0;
+    let shown: Record<string, unknown> = side;
+    const p = pane({ side: () => shown as never, revision: () => revision });
+    await ownerFor({ ...t.access, pane: () => p });
+    const published = () => shell.published.length;
+    const before = published();
+    await flush(POLL_MS * 2);
+    expect(published()).toBe(before);
+    shown = { ...side, text: "Finished at 09:30." };
+    revision += 1;
+    for (const wake of p.wakers) wake();
+    await flush(PUBLISH_MS + 50);
+    expect(published()).toBe(before + 1);
+    const view = shell.snapshot!.view;
+    expect(view.kind === "lane" && view.side?.kind === "pane" && view.side.text).toBe("Finished at 09:30.");
   });
 });

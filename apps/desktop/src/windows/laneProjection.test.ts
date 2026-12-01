@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { showCommand } from "../lib/secrets";
 import type { ApprovalItem, ChatItem, ClarifyItem, Turn } from "../state/types";
 import { LanePresentation, projectLane } from "./laneProjection";
-import { byteLength, LIMITS, PROTOCOL_VERSION, type Result, type Snapshot, type SnapshotIdentity } from "./protocol";
+import { byteLength, LIMITS, PROTOCOL_VERSION, type Result, type Side, type Snapshot, type SnapshotIdentity } from "./protocol";
 
 const identity = (over: Partial<SnapshotIdentity> = {}): SnapshotIdentity => ({ version: PROTOCOL_VERSION, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1, target: { kind: "lane", laneId: "lane-1" }, sequence: 1, ...over });
 // made-up secrets, never real ones
@@ -194,5 +194,40 @@ describe("what a lane shows a second window", () => {
     const before = JSON.stringify(items);
     value(projectLane(identity(), lane(items)));
     expect(JSON.stringify(items)).toBe(before);
+  });
+
+  describe("the pane beside the lane (item 163h)", () => {
+    const side = (text: string): Side => ({ kind: "pane", pane: "diff", resourceId: "diff:00000001", offset: 0, hasMore: false, text, frame: null, entries: [] });
+    const longRows = (n: number) => Array.from({ length: n }, (_, i) => assistant(`row ${i} ${"w".repeat(LIMITS.textBytes - 100)}`));
+
+    it("is carried with the conversation, and nothing of the conversation is lost for a small page", () => {
+      const s = value(projectLane(identity(), lane([user("hi"), assistant("hello")]), undefined, side("src/a.ts (+1 -1)")));
+      expect(view(s).side).toEqual(side("src/a.ts (+1 -1)"));
+      expect(texts(s)).toEqual(["hi", "hello"]);
+    });
+
+    it("takes its room out of the rows first: a page as large as the wire allows still leaves a whole snapshot, with the newest rows and the page", () => {
+      const page = side("x".repeat(LIMITS.textBytes));
+      const without = value(projectLane(identity(), lane(longRows(12))));
+      const withPage = value(projectLane(identity(), lane(longRows(12)), undefined, page));
+      expect(byteLength(JSON.stringify(withPage))).toBeLessThanOrEqual(LIMITS.snapshotBytes);
+      expect(view(withPage).side).toEqual(page);
+      // the page's room came out of the older rows, never out of the newest
+      expect(view(withPage).items.length).toBeLessThan(view(without).items.length);
+      expect(texts(withPage).at(-1)).toBe(texts(without).at(-1));
+    });
+
+    it("is left out, and the conversation and its asks are published, when the wire cannot take it", () => {
+      const bad = { ...side("x"), pane: "nothing" } as unknown as Side;
+      const s = value(projectLane(identity(), lane([user("hi"), approval({ command: "pnpm test" })]), undefined, bad));
+      expect(view(s)).not.toHaveProperty("side");
+      expect(texts(s)[0]).toBe("hi");
+      expect(view(s).items).toHaveLength(2);
+    });
+
+    it("never makes room for a page by cutting an ask: an ask over the cap still refuses the whole view", () => {
+      const huge = approval({ command: "x".repeat(LIMITS.textBytes + 1), whole: true });
+      expect(projectLane(identity(), lane([huge]), undefined, side("x"))).toEqual({ ok: false, reason: "too_large" });
+    });
   });
 });
