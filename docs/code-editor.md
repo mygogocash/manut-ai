@@ -536,6 +536,61 @@ it. Not read: what the person's own git settings already make such a push send (
 branch both sides have, `upstream` the branch it tracks, `remote.<name>.push` maps a branch elsewhere), and the upstream
 git sets by itself for a branch made from a remote one. A lane's branch is made with `--no-track`.
 
+#### Item 177: the fuzzer
+
+Every test of the reader before this was an example. `src/code/command.fuzz.test.ts` reads two corpora from seed
+`0x177c0de`, 2,048 lines each, made by `command/fuzz.ts`, which imports nothing of the reader:
+
+- **Constructed lines**, whose meaning is known by construction: a read, a read outside the project, a write by an option,
+  a delete, a check, a push to `main` and a check that opens a debugger on an address, each spelled with every quoting,
+  escape and line continuation, joined by lists and pipes, with redirections, here-documents, quoted digits before a
+  redirect, programs run by a path and quoted random punctuation; and expansions (substitutions, process substitutions,
+  zsh's variable forms, arithmetic, globs, brace lists, `$'…'`), which must ask. A verdict safer than the construction's,
+  an outside path it misses, or, where the reader lets a line go alone, any difference in its programs, words, redirects or
+  writes fails. This half needs no shell and runs everywhere, CI included.
+- **Raw lines**: random pieces (programs, paths, every operator, quotes, escapes, blanks, characters zsh reads specially)
+  run together, with no meaning claimed. Wherever the reader neither asks nor calls a line opaque, its simple commands
+  (separator, words, redirect targets, writes) must be what zsh's own tokenizer makes of the line. At the default size 80
+  lines are compared; the test fails if fewer than one in 50 is, so an adapter that refused everything could not pass.
+
+The oracle is zsh, the shell Codex and Claude Code run commands in on a Mac, which can split a line into its words without
+running it. It never runs what it reads: `command/fuzz-oracle.zsh` is a fixed script, and each line reaches it only as a
+positional argument (`zsh -f <script> <line>…` from `execFileSync`, with no shell between, an environment of `PATH` and
+`LC_ALL` alone, five seconds and 64 lines a call). Checked against this Mac's zsh 5.9 manuals: `-f` is NO_RCS (`zshoptions`,
+single letter options), so only `/etc/zshenv` is read, which zsh cannot skip and this Mac does not have; after the script's
+name every argument is a positional parameter (`zsh`, INVOCATION); `emulate -R zsh` resets every option to zsh's defaults
+(`zshbuiltins`); `(Z+C+)` splits a value into words "using shell parsing", comments removed, and `(Q)` removes one level of
+quotes (`zshexpn`, Parameter Expansion Flags); `printf` takes only `%s`, since a numeric format evaluates its argument as
+arithmetic (`zshbuiltins`). Every expansion in the script is quoted. Not used anywhere: `eval`, `-c`, `source`, `(e)`,
+`(%)`, `(P)`, a numeric format. A test hands the oracle substitutions, process substitutions, arithmetic, prompt escapes, a
+function, a redirect and a `-c`, each naming a marker file, and checks that the marker never appears.
+
+CI's desktop job runs on GitHub's `ubuntu-26.04` image, which has no zsh, so there the three zsh tests are skipped and the
+constructed half runs. Nothing is installed for them; they run on every Mac that runs the suite.
+
+Found and fixed, each first a failing test in `command.fuzz-regressions.test.ts` with the exact line found:
+
+- A line continuation inside double quotes hid a path outside the project (`<"..\`, a line break, `/private.txt"`) and an
+  option that writes (`sort "--out\`, a line break, `put=out.txt"`): the reader kept both characters, zsh and bash drop them.
+- A program run by a path was read as the wrapper of its name (`./scripts/nice vitest run` as a check). The path rule of item
+  116 now comes before every wrapper and runner, so `/usr/bin/time pnpm test` asks too.
+- A quoted or escaped digit before a redirect (`'6'>out.txt`, `\2>out.txt`) was read as a stream's number, so a program
+  nobody had read looked like a plain write. So were two digits or more (`22>ls`, found by the raw lines): zsh takes one
+  digit as a stream's number and runs a program named `22`, where bash opens stream 22. Such a line now asks.
+
+Recorded, not fixed (`docs/decisions/177-command-fuzzer.md`): a quoted here-document asks though its body is literal, and
+after a backslash at the very end of a line zsh hands on an empty word that the reader, bash and sh drop. Every earlier
+reader test passes unchanged.
+
+Mutation-checked: item 112's `$` rule put back to its earlier list of characters, item 116's real-path rule for
+`node_modules/.bin` put back to a match on the path as written, and item 88's `<>` write removed each failed the corpus
+(42, 72 and 82 lines); each was restored.
+
+Run `pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run src/code/command.fuzz.test.ts`. For a
+longer run, set `MANUT_COMMAND_FUZZ_COUNT` (1 to 1,000,000, 2,048 by default); each long test is given a millisecond a line.
+On this Mac 50,000 lines of each corpus took 8 seconds and 200,000 took 30, all clean. A clean run says the reader agrees with
+zsh on these lines, not on every line a shell takes.
+
 #### Files a change to which always asks (item 88)
 
 An edit inside the project goes alone at Edits alone, except to a file that makes a program run later or changes what an
