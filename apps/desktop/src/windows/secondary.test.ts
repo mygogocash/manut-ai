@@ -224,6 +224,19 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     expect(seen.evaluated).toEqual([]);
   });
 
+  it("draws a bottom-panel pane's window as it draws a session terminal's: the window shows a screen and cannot tell where its terminal runs (item 163k)", async () => {
+    light(null);
+    // a terminal reads the page's own monospace stack for its font; this page is a stand-in with no styles
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+    const { startSecondary } = await import("./secondary");
+    await startSecondary({ label: "secondary", role: "secondary", target: { kind: "panel-pane", tabId: 2, paneId: 5 }, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 });
+    expect(Object.keys(seen.rendered[0][1].props)).toEqual(["model"]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(seen.rendered).toHaveLength(2);
+    expect(Object.keys(seen.rendered[1][1].props).sort()).toEqual(["display", "model", "surface"]);
+    expect(seen.evaluated).toEqual([]);
+  });
+
   it("draws nothing for a page with no element to draw into, and still reads", async () => {
     light(null);
     page.document = { documentElement: html, getElementById: () => null };

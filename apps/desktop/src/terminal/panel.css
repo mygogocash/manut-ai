@@ -209,3 +209,57 @@
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
 }
+
+/* A pane that is open in the second window (item 163k, Panel.tsx `PanePlaceholder`): its slot stays where it was in the tab's layout and says
+   so, as a lane's placeholder does (sessions.css `.ss-moved`); its terminal and shell are untouched. A pane can be as small as 120 px by
+   four rows, so the words give way before they are cut: the block is centred while it fits and starts at the top when it does not
+   (auto margins, not `justify-content`, which would cut the top), and the note shows only where the slot is tall enough for it. */
+.termpanel-away {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  text-align: center;
+  container-type: size;
+}
+.termpanel-away-inner {
+  margin: auto;
+  max-width: 100%;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.termpanel-away-title {
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.termpanel-away-note {
+  display: none;
+  max-width: 46ch;
+  line-height: 1.4;
+  color: var(--muted);
+}
+@container (min-height: 118px) {
+  .termpanel-away-note {
+    display: block;
+  }
+}
+.termpanel-away-return {
+  flex: none;
+  font: inherit;
+  font-weight: 560;
+  line-height: 1.3;
+  color: var(--body);
+  background: var(--raise2);
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.termpanel-away-return:hover {
+  color: var(--ink);
+}

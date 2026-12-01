@@ -24,8 +24,11 @@ import { shellDisplay, type DisplayShell } from "./displayShell";
 import { bindLaneOwner, type LaneAccess } from "./laneOwner";
 import { createPaneOwner, type PanePort } from "./paneOwner";
 import { bindTerminalOwner } from "./terminalBinding";
+import { followPlacement } from "./panePlacement";
 import { createTerminalMover, type TerminalMover } from "./terminalMove";
-import { sameTarget, type Target } from "./protocol";
+import { sameTarget, type Target, type TerminalTarget } from "./protocol";
+import { paneOwner } from "../terminal/terms";
+import type { TermOwner } from "../sessions/termOwner";
 
 const NONE: readonly ChatItem[] = Object.freeze([]);
 
@@ -191,13 +194,22 @@ export async function giveBackWindowOf(shell: Pick<DisplayShell, "read" | "close
 }
 
 let mover: TerminalMover | null = null;
-/** The one place a session terminal is moved to the second window and back (item 163j): the sessions store's owner of the terminal, the
- *  shell's command that makes the window, and the binding that carries the display. The entry that asks, and tells the person why a
- *  terminal cannot move, is 163n's: no page calls this yet. */
+/** The owner of the terminal a target names, by what kind of terminal it is: a TERMINALS session's from the sessions store, by its id, or a
+ *  bottom-panel pane's from the panel, by its tab's key and its own id (item 163k). A target is never read as the other kind: a session
+ *  `"1"` and the panel's pane 1 are different terminals, and neither lookup is ever asked for the other's. */
+export function terminalOwnerOf(target: TerminalTarget, sessions: Pick<SessionsStore, "terminalOwner">, pane: (tabId: number, paneId: number) => TermOwner | null = paneOwner): TermOwner | null {
+  return target.kind === "session-terminal" ? sessions.terminalOwner(target.sessionId) : pane(target.tabId, target.paneId);
+}
+
+/** The one place a terminal, a session's or a bottom-panel pane's, is moved to the second window and back (item 163j; the panel's since
+ *  163k): the owner of the terminal, the shell's command that makes the window, and the binding that carries the display. A pane in the
+ *  second window leaves a placeholder in its slot of the panel, which brings it back (panePlacement.ts). The entry that asks, and tells
+ *  the person why a terminal cannot move, is 163n's: no page calls this yet. */
 // @public Item 163j deliberately exposes this entry for the item that enables the second window for a person.
-export function ownerTerminalMover(sessions: SessionsStore = getSessions()): TerminalMover {
-  return (mover ??= createTerminalMover({
-    owner: (id) => sessions.terminalOwner(id),
+export function ownerTerminalMover(sessions: SessionsStore = getSessions(), pane: (tabId: number, paneId: number) => TermOwner | null = paneOwner): TerminalMover {
+  if (mover) return mover;
+  mover = createTerminalMover({
+    owner: (target) => terminalOwnerOf(target, sessions, pane),
     // the window is made through main's own display shell (item 163g's `displayShell.ts`), the one module holding main's commands about
     // the second window, so they stay out of a secondary page's module graph (merged in train 18)
     open: (target) => shellDisplay.open(target),
@@ -205,5 +217,7 @@ export function ownerTerminalMover(sessions: SessionsStore = getSessions()): Ter
     focus: (target) => shellDisplay.focus(target),
     focusMain: () => shellDisplay.focusMain(),
     bind: (role, owner, options) => bindTerminalOwner(assignment(role), shellBridge, owner, options),
-  }));
+  });
+  followPlacement(mover);
+  return mover;
 }

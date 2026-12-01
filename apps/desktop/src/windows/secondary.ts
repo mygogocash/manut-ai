@@ -1,6 +1,7 @@
 import { assignment, shellBridge, type Registration, type WindowBridge } from "./bridge";
 import { shellMenu, type MenuSource } from "./menuRequest";
 import { watchMenu } from "./secondaryMenu";
+import { isTerminalTarget } from "./protocol";
 import { mountSecondary } from "./secondaryPage";
 import { createViewClient } from "./viewClient";
 
@@ -16,8 +17,9 @@ export async function startSecondary(role: Registration, bridge: WindowBridge = 
   const client = createViewClient(assignment(role), bridge);
   // The screens last as long as the page does, so nothing keeps the unmount this returns.
   if (root) {
-    if (role.target?.kind === "session-terminal") {
-      // A terminal's window loads xterm and the display's parts only when it is one (item 163j); the minimal screens are drawn first.
+    if (role.target && isTerminalTarget(role.target)) {
+      // A terminal's window loads xterm and the display's parts only when it is one (item 163j), a session's or a panel pane's (item
+      // 163k: the window shows a screen and cannot tell which); the minimal screens are drawn first.
       const { mountTerminal } = await import("./terminalPage");
       mountTerminal(root, client);
     } else mountSecondary(root, client, bridge);
