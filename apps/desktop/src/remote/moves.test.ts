@@ -39,9 +39,11 @@ async function setup(options: { grant?: Grant; trees?: Map<string, Tree>; road?:
     diskCritical: async () => disk.critical, addProject: (folder) => added.push(folder),
   });
   const chats = new FakeChats();
+  /** The machine's open challenges, which a test counts. */
+  const vault = new DecisionChallenges();
   const server = new Server({
     chats, actions: chats.actions, phones: { has: () => true, grant: (id) => grants.get(id), passkey: () => key.passkey, seen: async () => {} },
-    challenges: new DecisionChallenges(), rp: RP, now: () => clock.now, push: () => {}, moves, timers: clock, road: () => road.value,
+    challenges: vault, rp: RP, now: () => clock.now, push: () => {}, moves, timers: clock, road: () => road.value,
   });
   let seq = 0;
   const challenges: Record<string, unknown>[] = [];
@@ -60,7 +62,7 @@ async function setup(options: { grant?: Grant; trees?: Map<string, Tree>; road?:
     const c = await send(p, device, session);
     return c.t === "challenge" ? send({ ...p, passkey: await sign(c) }, device, session) : c;
   };
-  return { clock, grants, trees, fake, shell: fake.shell, added, disk, road, moves, server, send, sign, act, challenges };
+  return { clock, grants, trees, fake, shell: fake.shell, added, disk, road, moves, server, send, sign, act, challenges, vault };
 }
 type Machine = Awaited<ReturnType<typeof setup>>;
 
@@ -244,8 +246,11 @@ it("refuses a list that changed since it was shown, before the passkey is asked 
   expect(c.t).toBe("challenge");
   // the project changes while the person reaches for the sensor
   m.trees.get(`${HOME}/shop`)!.patch = filled(701, 1);
+  expect(m.vault.size).toBe(1);
   expect(await m.send({ ...request, passkey: await m.sign(c) })).toMatchObject({ t: "refused", reason: "changed" });
   expect(m.shell.pack).not.toHaveBeenCalled();
+  // refused before its passkey was read, the answer still spent its challenge (108m): it waits out no minute in the device's four
+  expect(m.vault.size).toBe(0);
   // and a fresh ask gives no challenge at all: the person is never asked to approve a list the project no longer has
   const before = m.challenges.length;
   expect(await m.send(request)).toMatchObject({ t: "refused", reason: "changed" });
