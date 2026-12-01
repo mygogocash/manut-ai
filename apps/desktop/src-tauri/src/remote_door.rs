@@ -40,13 +40,14 @@
 //! most `PEER_WAITING_MAX` waiting sockets from any one source group (an IPv4 address or an IPv6 /64, as the relay counts
 //! them), and when full evicts from the group that holds the most, so one device cannot evict a paired desktop's socket.
 //!
-//! Neither door holds more for a peer that stops reading than its caps: a phone's queue holds `OUT_MAX` messages, and its
-//! socket's write buffer `WRITE_BUFFER_MAX` bytes (`socket_config`, which the desktop's own local socket uses too). Past
+//! Neither door holds more for a peer that stops reading than its caps: a phone's queue holds `OUT_BYTES_MAX` bytes, counted
+//! in bytes so that no message, however many frames the channel cuts it into, finds it too small while the phone reads, and
+//! its socket's write buffer `WRITE_BUFFER_MAX` bytes (`socket_config`, which the desktop's own local socket uses too). Past
 //! either, the socket is shut and the page hears the stream close.
 use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
 
 use crate::lock::LockOrRecover;
@@ -91,9 +92,16 @@ pub const NONCES_MAX: usize = 256;
 /// door, as the relay holds one to 4 (threat model RT-2). With `UNAUTH_MAX` at 8, one group can never fill the pool; what
 /// keeps a device that holds two groups from evicting a paired desktop's socket is the order `Unauth::admit` evicts in.
 pub const PEER_WAITING_MAX: usize = 4;
-/// Messages waiting for one phone's thread. Two of the largest messages a channel carries (4 MiB, 65 frames each) fit, so
-/// no burst the machine really sends is refused, and no more than 8 MiB waits for a phone that has stopped reading.
-pub const OUT_MAX: usize = 128;
+/// The frames the channel cuts its largest message into: 4 MiB (`DEFAULT_MAX_MESSAGE_BYTES` in `@manut/remote-channel`) in
+/// chunks of 65,514 bytes, each sealed into a frame of at most `MAX_PAYLOAD` bytes.
+pub const LARGEST_MESSAGE_FRAMES: usize = 65;
+/// What may wait for one phone's thread, in bytes (`Out::cost`): four of the largest messages a channel carries, about
+/// 17 MB. Counted in bytes and not in messages, so neither one large message, however many frames it is cut into, nor a run
+/// of small ones (a terminal's output) finds the queue full while the phone reads, and no more than this waits for a phone
+/// that has stopped reading.
+pub const OUT_BYTES_MAX: usize = 4 * LARGEST_MESSAGE_FRAMES * MAX_PAYLOAD;
+/// What each waiting message costs beyond its own bytes, so that a run of empty ones is bounded too.
+const OUT_COST: usize = 64;
 /// What the socket library gathers before it writes (its own default), and the most its write buffer may hold: that and
 /// four of the largest messages. Past it a send fails with `WriteBufferFull` instead of the buffer growing.
 pub const WRITE_BUFFER: usize = 128 * 1024;
@@ -153,26 +161,45 @@ enum Out {
     Close(u16, &'static str),
 }
 
+impl Out {
+    /// What the message costs a phone's queue: its bytes and `OUT_COST`.
+    fn cost(&self) -> usize {
+        OUT_COST
+            + match self {
+                Out::Frame(f) => f.len(),
+                Out::Text(t) => t.len(),
+                Out::Close(..) => 0,
+            }
+    }
+}
+
 struct Phone {
     device: String,
-    tx: mpsc::SyncSender<Out>,
+    tx: mpsc::Sender<Out>,
+    /// What waits in `tx` for the phone's thread, in `Out::cost`: added here before a message is queued, taken off by the
+    /// thread as it takes each one.
+    queued: Arc<AtomicUsize>,
     /// The page or the door closed it on purpose: the page is not told again.
     quiet: Arc<AtomicBool>,
     socket: Arc<TcpStream>,
 }
 
-/// Queues `out` for a phone's thread. A phone with `OUT_MAX` messages still waiting is not taking what it is sent, so its
+/// Queues `out` for a phone's thread. A phone that leaves `OUT_BYTES_MAX` waiting is not taking what it is sent, so its
 /// socket is shut rather than its queue grown: its thread then ends, and the page hears the stream close. False when the
 /// message was not queued.
 fn tell(p: &Phone, out: Out) -> bool {
-    match p.tx.try_send(out) {
-        Ok(()) => true,
-        Err(mpsc::TrySendError::Full(_)) => {
-            let _ = p.socket.shutdown(Shutdown::Both);
-            false
-        }
-        Err(mpsc::TrySendError::Disconnected(_)) => false,
+    let cost = out.cost();
+    // Counted before it is queued, so the thread never takes off what was not added.
+    if p.queued.fetch_add(cost, Ordering::SeqCst) + cost > OUT_BYTES_MAX {
+        p.queued.fetch_sub(cost, Ordering::SeqCst);
+        let _ = p.socket.shutdown(Shutdown::Both);
+        return false;
     }
+    if p.tx.send(out).is_err() {
+        p.queued.fetch_sub(cost, Ordering::SeqCst);
+        return false;
+    }
+    true
 }
 
 struct Inner {
@@ -541,7 +568,7 @@ impl Door {
     }
 
     /// A frame from the page to the phone on `stream`. False when there is no such phone, the frame is too large, or the
-    /// phone has `OUT_MAX` messages waiting already, which shuts it (`tell`).
+    /// phone has left `OUT_BYTES_MAX` waiting already, which shuts it (`tell`).
     pub fn send(&self, stream: u32, payload: Vec<u8>) -> bool {
         if payload.len() > MAX_PAYLOAD {
             return false;
@@ -720,7 +747,9 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
     }
 
     // one socket a device: a newer hello replaces the older socket, and the page hears the old stream close first
-    let (tx, rx) = mpsc::sync_channel::<Out>(OUT_MAX);
+    // The channel counts nothing itself: `tell` bounds what waits in it by bytes, through `queued`.
+    let (tx, rx) = mpsc::channel::<Out>();
+    let queued = Arc::new(AtomicUsize::new(0));
     let quiet = Arc::new(AtomicBool::new(false));
     let shut = socket.clone();
     let stream = {
@@ -739,7 +768,7 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
             return close_with(&mut ws, close::OVER_BUDGET, "over_budget");
         }
         let s = new_stream(&phones);
-        phones.insert(s, Phone { device: device.clone(), tx, quiet: quiet.clone(), socket });
+        phones.insert(s, Phone { device: device.clone(), tx, queued: queued.clone(), quiet: quiet.clone(), socket });
         s
     };
     // A send the write buffer cannot take: the peer has left `WRITE_BUFFER_MAX` bytes unread, so it is not reading.
@@ -784,6 +813,7 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
         let mut closing = None;
         let mut slow = false;
         while let Ok(out) = rx.try_recv() {
+            queued.fetch_sub(out.cost(), Ordering::SeqCst);
             let sent = match out {
                 Out::Frame(f) => ws.send(Message::Binary(f.into())),
                 Out::Text(t) => ws.send(Message::Text(t.into())),
@@ -1757,8 +1787,8 @@ mod tests {
         }
     }
 
-    /// A device that says its hello and then reads nothing: the page goes on sending, and the door takes `OUT_MAX` messages
-    /// for it and no more, shuts its socket and tells the page, instead of holding everything sent.
+    /// A device that says its hello and then reads nothing: the page goes on sending, and the door takes `OUT_BYTES_MAX` for
+    /// it and no more, shuts its socket and tells the page, instead of holding everything sent.
     #[test]
     fn a_local_device_that_stops_reading_is_shut_before_the_door_holds_more_than_its_cap() {
         let (d, heard) = local_door(Duration::from_secs(5), IDLE);
@@ -1779,6 +1809,50 @@ mod tests {
         assert!(until(|| heard.all().iter().any(|l| l.starts_with(&format!("close {stream} ")))), "the page was not told: {:?}", heard.all());
         assert!(!d.send(stream, frame), "a shut device takes nothing more");
         drop(ws);
+    }
+
+    /// The channel's largest message is 4 MiB in 65 frames, and a phone's queue used to hold 128 messages: two such messages
+    /// at once, or a terminal's run of small ones, filled it while the device was reading, and the door shut a device that
+    /// was doing nothing wrong. Counted in bytes, a burst far past that count reaches a device that reads, whole and in order.
+    #[test]
+    fn a_device_that_reads_gets_every_message_of_a_burst_however_many_frames_it_is() {
+        assert_eq!(LARGEST_MESSAGE_FRAMES, (4usize << 20).div_ceil(MAX_PAYLOAD - 18), "4 MiB in chunks of 65,514 bytes");
+        let (d, heard) = local_door(Duration::from_secs(5), IDLE);
+        let mut ws = dial(&d, &route(), None).unwrap();
+        local_hi(&mut ws, DEVICE, 1);
+        assert!(next(&mut ws).contains("ready"));
+        let stream: u32 = heard.wait(1)[0].split(' ').nth(1).unwrap().parse().unwrap();
+        // three of the largest messages, then a run of small ones, sent at once while the device reads on its own thread
+        let (big, small) = (3 * LARGEST_MESSAGE_FRAMES, 2000);
+        let reader = std::thread::spawn(move || {
+            ws.get_mut().set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut got: Vec<Vec<u8>> = Vec::new();
+            while got.len() < big + small {
+                match ws.read() {
+                    Ok(Message::Binary(b)) => got.push(b.to_vec()),
+                    Ok(_) => {}
+                    Err(e) => panic!("the socket ended after {} messages: {e}", got.len()),
+                }
+            }
+            // handed back open, so that the page's record below is read before this end lets go of it
+            (got, ws)
+        });
+        for n in 0..big {
+            let mut frame = vec![b'x'; MAX_PAYLOAD];
+            frame[..8].copy_from_slice(format!("{n:08}").as_bytes());
+            assert!(d.send(stream, frame), "large frame {n} was refused");
+        }
+        for n in 0..small {
+            assert!(d.send(stream, format!("{n:08}").into_bytes()), "small message {n} was refused");
+        }
+        let (got, _open) = reader.join().unwrap();
+        for (n, frame) in got[..big].iter().enumerate() {
+            assert_eq!((&frame[..8], frame.len()), (format!("{n:08}").as_bytes(), MAX_PAYLOAD), "large frame {n}");
+        }
+        for (n, frame) in got[big..].iter().enumerate() {
+            assert_eq!(frame, format!("{n:08}").as_bytes(), "small message {n}");
+        }
+        assert_eq!(heard.all().len(), 1, "the page heard the stream close: {:?}", heard.all());
     }
 
     /// `Door::start` on a port a test freed a moment ago, tried again for five seconds while the bind is refused as in use.
