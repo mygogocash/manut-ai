@@ -15,4 +15,3 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 | 153i, health and the machine | `feat/daemon-health` | `153i-sonnet.md` | Finished by a Claude Sonnet helper, CI green; in train 18 |
 | 163j, a terminal in the second window | `feat/terminal-display` | `163j-sonnet.md` | Finished by a Claude Sonnet helper, CI green; in train 18 |
 | 108l, the preview window hardened | `feat/preview-hardening` | `108l-sonnet.md` | A Claude Sonnet helper, from 108g's review |
-| 180, CI's run time | `ci/faster-runs` | `180-opus.md` | A Claude Opus helper; the owner's pick of the loops to make faster |

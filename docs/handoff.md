@@ -15,11 +15,14 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   13 (153b, 108k, 178, 179, and CI measuring a merge from its green item), train 14 (163f, the portable Codex runner, and
   file-editor.spec's older race fixed), train 15 (177, 153c, 153d and `claude-run.sh`), and trains 16 and 17 as
   one merge (108g, 163g, 153e, 153g, 163h and 153h, tests that never show a keychain dialog; train 16's CI failed on two
-  things 153h had already fixed, so train 17 carried it), and 108j on its own after two rounds of
-  fixes (the door token never on the wire; queues in bytes).
+  things 153h had already fixed, so train 17 carried it), 108j on its own after two rounds of
+  fixes (the door token never on the wire; queues in bytes), the host key's Debug, and 180 (CI's run time: eight
+  Playwright shards and the macOS Rust tests in two halves; a run alone takes about 10 minutes, and it is 18 jobs, so
+  bursts queue).
 - In flight: 153f, 153i and 163j in train 18: a Claude Opus helper merges them onto train 17, fixes what the lead's
   reviews found (153f: a blocker, a live shell offered as a kept one) and gates and pushes the train; the lead reviews its
-  resolutions and merges. 108l (108g's review follow-ups) and 180 (CI's run time, the owner's pick) are being built.
+  resolutions and merges. 108l (108g's review follow-ups) is being built; the API suite's `rows.filter` line is fixed
+  on `fix/api-rows-filter` (a test's tripwire, not the store), waiting to merge with it.
 - Next: 163k once 163j merges, then 163l, 163m and 163n; before 163n opens the second window, the three points under 163n
   in `docs/backlog-notes.md`. Every item gets the lead's review, a fresh read on another account, before it merges.
 - Capacity on 1 Dec: all four Codex accounts are out of credits, and the owner chose Claude accounts over a refill:
@@ -938,6 +941,14 @@ Every switch that turns a built part on, and what each needs from the owner, is 
   identity links to their pilot shop (no session can read a `pilot:` tenant yet).
 
 ## Known flaky tests (they fail only under heavy load)
+
+- Rust `s2_real_pty_detach_wait_attach_shows_one_ask_and_accepts_only_attached_app_input` (`tests/terminal_daemon.rs`,
+  item 153e): `door::connect` was refused (`PermissionDenied`) twice on 1 Dec, in the lead's local gate of train 16 under
+  heavy load and on CI's macOS runner (run 46601511007, attempt 2); it passed alone and on each retry. `connect` gives that
+  one error for several checks (the peer's lookup, its uid and pid against the lock file, the socket's inode before and
+  after, the proof within three seconds), so which one trips under load is not known yet. If it fails again, find which.
+- `apps/api` `test/authority-history.property.test.ts` (item 178): its first test took 6.1 s of vitest's 5 on CI (run
+  46606864388); since c0612a50 each of the file's four tests has a minute.
 
 - `apps/api/test/chat.test.ts`, "refuses the 61st message in an hour, saying when to try again, and takes one once the hour
   has room": it sends 61 messages and timed out at vitest's 5 seconds once in CI (29 Nov, run 46210619456, attempt 1) on a

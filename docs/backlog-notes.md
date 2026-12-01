@@ -155,18 +155,6 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 - The realistic gain is 2 to 4 percent. First give knip a configuration with the real entry points, so it stops reporting
   false positives. Behaviour unchanged: the full gate and CI's browser specs stay green.
 
-## 180
-
-- The owner asked for "100x faster" on 29 Nov without saying which loop. Measured that day: a CI run takes 12 to 14 minutes,
-  the four desktop Playwright shards (9 to 12 minutes each) being the long pole, beside desktop unit tests 204 s, API 104 s,
-  web 43 s, packages 30 s and the type check 30 s. Locally, `vitest related` on one changed file ran 16 of the desktop's 560
-  test files in 5.75 s, 88 percent of it module import and setup.
-- The choices: the edit-and-test loop (only the tests a change touches, locally and in CI, the honest 100x for "did I break
-  it"); CI itself (profile the long shards, cut import and setup); or Buddy's answer on Connected (stream it instead of
-  answering whole). The owner picked CI's run time on 1 Dec (`docs/decisions/2026-12-01-owner-answers.md`).
-- Measured on 1 Dec (train 17's run 46574221489): Playwright shards 8 m 52 s to 12 m 28 s, Rust on macOS 7 m 30 s, desktop
-  tests 2 m 35 s, the phone runs about 6 to 7 minutes, the rest under 2 minutes; about 20 minutes from push to green.
-
 ## 181
 
 - Make environment `release` (the owner as required reviewer, administrators' bypass off, allowed on `main` and tags
