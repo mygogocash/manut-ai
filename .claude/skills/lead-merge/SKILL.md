@@ -27,12 +27,12 @@ model by the work, as the owner asked on 25 Nov 2026: think with the strongest m
 | A clear plan to carry out, a page, wiring what exists, tests, docs | Sonnet |
 | Mechanical edits with no judgement (a rename, marking docs, moving text) | Haiku, or a script |
 
-Where a helper runs: Codex with `scripts/codex-run.sh <worktree> <brief> <name> [codex home] [writable folder ...]`, one
-ChatGPT account a run (its sandbox cannot commit, run Playwright or reach the keychain, and OpenAI's filter stops work that
-looks like attack tooling, such as a fuzzer of the dial); a Claude helper with `scripts/claude-run.sh <worktree> <brief>
-<name> <claude config dir> [model]`, one signed-in Claude account a run, so helpers never spend the lead's own five-hour
-limit (since 30 Nov 2026, when one account's limit stopped three helpers at once). The lead's own Agent tool runs helpers on
-the lead's account: keep that for short work.
+Where a helper runs: a Claude helper with `scripts/claude-run.sh <worktree> <brief> <name> <claude config dir> [model]`,
+one signed-in Claude account a run, so helpers never spend the lead's own five-hour limit (since 30 Nov 2026, when one
+account's limit stopped three helpers at once). On the Paradev Mac those are `sub2`, `sub3` and `info`, never Fronk's
+account (the owner, 1 Dec 2026). The owner retired Codex on 1 Dec 2026 ("ok so dont need to use codex anymore"):
+`scripts/codex-run.sh` stays in the repository, unused. The lead's own Agent tool runs helpers on the lead's account: keep
+that for short work, or an item that blocks every merge.
 
 When an item is large, the lead settles the design first and hands a lighter model the plan, rather than a strong model
 the whole thing. The Mac was the limit while every item's gate ran on it, one at a time; since item 126 CI checks each
