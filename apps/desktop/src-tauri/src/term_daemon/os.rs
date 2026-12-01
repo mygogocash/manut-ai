@@ -249,6 +249,21 @@ fn connect_fd(fd: OwnedFd, bytes: &[u8], until: Instant) -> io::Result<UnixStrea
     }
 }
 
+/// Whether the other end of `stream` has closed it: a peek finds the end of the stream, or a reset. Nothing is read, and
+/// a peer with bytes waiting, or with none yet, is still there.
+pub fn closed(stream: &UnixStream) -> bool {
+    let mut byte = 0u8;
+    let n = unsafe {
+        libc::recv(
+            stream.as_raw_fd(),
+            (&mut byte as *mut u8).cast(),
+            1,
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    n == 0 || (n < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ECONNRESET))
+}
+
 pub fn random() -> [u8; 16] {
     let mut bytes = [0; 16];
     unsafe {
@@ -583,6 +598,23 @@ mod tests {
         assert!(!spawn.contains("std::io::pipe("));
         assert!(spawn.contains("POSIX_SPAWN_CLOEXEC_DEFAULT | 0x0400"));
         assert!(!spawn.contains("pre_exec("));
+    }
+    /// Item 153l: a peer is closed only once its other end is gone, and looking never takes a byte the daemon has yet to
+    /// read.
+    #[test]
+    fn a_peer_is_closed_only_once_its_other_end_is_gone_and_looking_reads_nothing() {
+        let (mut app, daemon) = UnixStream::pair().unwrap();
+        daemon.set_nonblocking(true).unwrap();
+        assert!(!closed(&daemon), "a quiet peer is still there");
+        app.write_all(b"x").unwrap();
+        assert!(!closed(&daemon), "a peer with a byte waiting is still there");
+        drop(app);
+        // The byte comes first: the end is seen only once it has been read.
+        assert!(!closed(&daemon));
+        let mut byte = [0u8; 1];
+        assert_eq!((&daemon).read(&mut byte).unwrap(), 1);
+        assert_eq!(&byte, b"x");
+        assert!(closed(&daemon), "a peer whose other end is gone is closed");
     }
 }
 

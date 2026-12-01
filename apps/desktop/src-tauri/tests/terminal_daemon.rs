@@ -862,6 +862,36 @@ fn s11_two_pending_peers_reject_a_flood_then_release_capacity() {
     shutdown(&mut daemon);
 }
 
+/// Item 153l. A connection whose other end has closed holds no place. `s2_...` lets go of its two connections and opens a
+/// third at once for its `shutdown`; once in 30 loaded runs the daemon took the third before it noticed the two had gone,
+/// found both places taken, and closed it without a challenge. Here the daemon is stopped while all three happen, as a loaded Mac
+/// stops it, so it finds them together when it runs again.
+#[test]
+fn s11_a_connection_that_has_closed_holds_no_place() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let first = client(&temp.0);
+    let second = client(&temp.0);
+    let pid = daemon.child.id() as i32;
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    drop(first);
+    drop(second);
+    let mut third = raw(&temp.0);
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    third
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut prefix = [0; 4];
+    assert!(
+        third.read_exact(&mut prefix).is_ok(),
+        "a new connection was closed for two that had gone"
+    );
+    drop(third);
+    // Two that are still there keep the limit (the flood test above).
+    shutdown(&mut daemon);
+}
+
 #[test]
 fn s11_three_seconds_is_an_absolute_proof_deadline() {
     let temp = Temp::new();

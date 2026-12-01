@@ -731,6 +731,15 @@ fn stale() -> io::Result<()> {
     }
 }
 
+/// Whether a new connection has a place. A peer whose other end has already closed holds none: the ticks after each
+/// accept remove it, but a connection that arrives before they run must not be refused for it (item 153l: an app that let
+/// go of its two connections and opened another at once, as `s2_...` does at its end, was closed without a challenge
+/// under load). Peers that are still there keep the limit exactly as before (S11).
+fn room(clients: &[Peer]) -> bool {
+    clients.len() < CONNECTIONS
+        || clients.iter().filter(|p| !os::closed(&p.stream)).count() < CONNECTIONS
+}
+
 /// Remove only the socket this process bound, including startup errors after bind.
 struct Bound<'a> {
     dir: &'a os::Directory,
@@ -856,7 +865,7 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>, initial: Option<Terminals>) -> 
             // Drain at most a bounded batch. Excess connections are closed without a challenge or frame allocation.
             for _ in 0..16 {
                 match listener.accept() {
-                    Ok((stream, _)) if clients.len() < CONNECTIONS && now >= pause => {
+                    Ok((stream, _)) if room(&clients) && now >= pause => {
                         match Peer::new(stream, &peers, health) {
                             Ok(mut peer) => {
                                 next_peer += 1;
