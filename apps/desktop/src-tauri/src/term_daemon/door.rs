@@ -19,13 +19,24 @@ use super::{
 };
 use crate::computer::hub::{system::System, Caller, Peers};
 
+/// The daemon's limit on a peer that has not proved itself, counted from the moment the daemon accepts it.
 pub const PROVE: Duration = Duration::from_secs(3);
+/// How long the app waits for the daemon's answers to its own proof, counted from its connect. It is longer than
+/// PROVE because the two clocks start at different moments: a loaded Mac can accept a connection well after the app
+/// connected, and that lag must not use up the app's share. The daemon still closes any peer that has not proved
+/// itself within PROVE of its accept, so this does not let a slow or unproven peer stay longer.
+const ANSWER: Duration = Duration::from_secs(5);
 pub const CONNECTIONS: usize = 2;
 const IDLE: Duration = Duration::from_secs(60);
 const LOG_BYTES: u64 = 256 * 1024;
 
 fn invalid() -> io::Error {
     os::refused()
+}
+/// A refusal that names the check which made it. Its kind stays PermissionDenied, as every refusal's has, so callers
+/// see no change; the name lets a failing test or a log say which check refused.
+fn refusal(check: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, check)
 }
 fn wire<T>(r: Result<T, super::Error>) -> io::Result<T> {
     r.map_err(|_| invalid())
@@ -70,14 +81,14 @@ fn record_for(file: &mut File, older: bool) -> io::Result<Lock> {
 /// The fd must still name the held lock, not a replacement file. No peer is signalled on any failure.
 fn held(dir: &os::Directory, file: &File) -> io::Result<()> {
     if os::lock(file)? || !dir.same_file("daemon.lock", file) {
-        return Err(invalid());
+        return Err(refusal("held: lock not held, or the lock file was replaced"));
     }
     Ok(())
 }
 fn socket(path: &Path) -> io::Result<fs::Metadata> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.file_type().is_socket() || !os::private(&meta, 0o600) {
-        return Err(invalid());
+        return Err(refusal("socket: not a private socket"));
     }
     Ok(meta)
 }
@@ -179,16 +190,18 @@ fn connect_role(
         }
     };
     stream.set_nonblocking(true)?;
-    let (caller, uid) = peers.socket_peer(&stream).ok_or_else(invalid)?;
+    let (caller, uid) = peers
+        .socket_peer(&stream)
+        .ok_or_else(|| refusal("connect: socket_peer found no peer"))?;
     if uid != os::uid() || caller.pid as u32 != lock.pid {
-        return Err(invalid());
+        return Err(refusal("connect: peer uid or pid differs from the lock"));
     }
     let after = socket(&path.join("daemon.sock"))?;
     if before.ino() != after.ino() || before.dev() != after.dev() {
-        return Err(invalid());
+        return Err(refusal("connect: socket inode changed between checks"));
     }
     held(&dir, &file)?;
-    let until = Instant::now() + PROVE;
+    let until = Instant::now() + ANSWER;
     let mut input = Incoming::new();
     let Message::Challenge {
         side: Side::Daemon,
@@ -196,10 +209,10 @@ fn connect_role(
         daemon_pid,
     } = receive(&mut stream, &mut input, until)?
     else {
-        return Err(invalid());
+        return Err(refusal("connect: daemon's first message was not its challenge"));
     };
     if daemon_pid != lock.pid {
-        return Err(invalid());
+        return Err(refusal("connect: daemon's challenge names another pid"));
     }
     let client_nonce = os::random();
     send(
@@ -225,14 +238,16 @@ fn connect_role(
         mac,
     } = receive(&mut stream, &mut input, until)?
     else {
-        return Err(invalid());
+        return Err(refusal("connect: daemon's second message was not its proof"));
     };
-    wire(proof.verify(&mac))?;
+    proof
+        .verify(&mac)
+        .map_err(|_| refusal("connect: daemon's MAC does not verify"))?;
     held(&dir, &file)?;
     if peers.socket_peer(&stream) != Some((caller, uid))
         || crate::running::process_start(lock.pid) != Some(lock.started)
     {
-        return Err(invalid());
+        return Err(refusal("connect: peer or daemon identity changed after the proof"));
     }
     send(
         &mut stream,
@@ -243,7 +258,7 @@ fn connect_role(
         until,
     )?;
     if !proof.authenticated() {
-        return Err(invalid());
+        return Err(refusal("connect: our proof is not authenticated"));
     }
     send(
         &mut stream,
@@ -265,7 +280,7 @@ fn connect_role(
             lock,
             handover,
         }),
-        _ => Err(invalid()),
+        _ => Err(refusal("connect: hello-ack not as expected")),
     }
 }
 
@@ -294,7 +309,7 @@ impl Incoming {
         // One chunk per loop gives every other connection a turn even when this peer sends continuously.
         let max = (self.length - self.bytes.len()).min(chunk.len());
         match stream.read(&mut chunk[..max]) {
-            Ok(0) => return Err(invalid()),
+            Ok(0) => return Err(refusal("read: peer closed the connection")),
             Ok(n) => self.bytes.extend_from_slice(&chunk[..n]),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(None),
@@ -323,10 +338,17 @@ pub(crate) fn receive(
 ) -> io::Result<Message> {
     loop {
         if Instant::now() >= until {
-            return Err(invalid());
+            // A deadline is a timeout, not a refusal: the peer was not answered in time, which a caller may retry.
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "receive: no whole message before the deadline",
+            ));
         }
         if let Some(bytes) = input.read(stream)? {
-            return Ok(wire(messages::decode(&bytes))?.0.message);
+            return Ok(messages::decode(&bytes)
+                .map_err(|_| refusal("receive: message did not decode"))?
+                .0
+                .message);
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -336,7 +358,10 @@ fn send(stream: &mut UnixStream, message: Message, until: Instant) -> io::Result
     let mut offset = 0;
     while offset < bytes.len() {
         if Instant::now() >= until {
-            return Err(invalid());
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "send: the frame was not written before the deadline",
+            ));
         }
         match stream.write(&bytes[offset..]) {
             Ok(0) => return Err(invalid()),
@@ -1143,5 +1168,10 @@ mod tests {
                 &mut Handover::default()
             )
             .is_ok());
+    }
+
+    #[test]
+    fn the_app_waits_longer_than_the_daemon_gives_a_peer() {
+        assert!(ANSWER > PROVE);
     }
 }

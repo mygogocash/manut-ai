@@ -287,7 +287,8 @@ The app checks before it connects: the folder and the socket are the real ones, 
    returns the uid). The app reads the same of the daemon.
 2. **The key.** A mutual proof, below, before any other frame is read. A peer that sends anything else first, or is slower
    than 3 s, is closed. At most 2 connections wait for their proof at once, and 5 failures pause new connections for a
-   minute.
+   minute. The app waits up to 5 s for the daemon's answers, counted from its connect, because the daemon's 3 s start
+   only when it accepts the connection (`ANSWER` in `door.rs`; `docs/decisions/2026-12-01-door-proof-deadline.md`).
 3. **On signed builds, the code.** The peer's audit token (`LOCAL_PEERTOKEN`, checked: 32 bytes holding the uid and pid) goes
    to `security-framework`'s `SecCode` (`GuestAttributes::set_audit_token`, `SecRequirement::from_str`, `check_validity`,
    read in 3.7.0's `os/macos/code_signing.rs`) against `anchor apple generic and identifier "xyz.manut.desktop" and
