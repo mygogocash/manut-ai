@@ -23,8 +23,10 @@ const FAILED: Record<Act, Key> = { start: "sims.failed.start", stop: "sims.faile
 const STATE: Record<Device["state"], Key> = { off: "sims.state.off", starting: "sims.state.starting", on: "sims.state.on", stopping: "sims.state.stopping", busy: "sims.state.busy" };
 const TONE: Record<Device["state"], string> = { off: "", starting: "run", on: "ok", stopping: "run", busy: "warn" };
 
-/** The band, or nothing where there is no shell to ask (the web demo). */
-export function SimulatorsBand({ shell = simulatorShell() }: { shell?: SimulatorShell | null }) {
+/** The band, or nothing where there is no shell to ask (the web demo). The shell is made once for the band's life: a new
+ *  one at each render of the page would start its listing and its screen's pictures over each time. */
+export function SimulatorsBand({ shell: given }: { shell?: SimulatorShell | null }) {
+  const [shell] = useState(() => (given === undefined ? simulatorShell() : given));
   if (!shell) return null;
   return <Band shell={shell} />;
 }

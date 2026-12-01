@@ -16,6 +16,8 @@ async function standIn(page: Page, found = { ios: true, android: true }) {
     ];
     const calls: unknown[] = [];
     (window as unknown as { __simCalls: unknown[] }).__simCalls = calls;
+    const lists = { count: 0 };
+    (window as unknown as { __simLists: { count: number } }).__simLists = lists;
     const device = (id: string) => devices.find((d) => d.id === id)!;
     // A phone-shaped picture drawn on a canvas, sent as the shell sends one: a PNG in base64url without padding.
     const picture = (id: string) => {
@@ -30,7 +32,7 @@ async function standIn(page: Page, found = { ios: true, android: true }) {
     };
     (window as unknown as { __manutSimulators: unknown }).__manutSimulators = {
       found: async () => found,
-      list: async () => ({ ios: found.ios ? "ready" : "missing", android: found.android ? "ready" : "missing", devices: devices.filter((d) => (d.platform === "ios" ? found.ios : found.android)).map((d) => ({ ...d })) }),
+      list: async () => (lists.count++, { ios: found.ios ? "ready" : "missing", android: found.android ? "ready" : "missing", devices: devices.filter((d) => (d.platform === "ios" ? found.ios : found.android)).map((d) => ({ ...d })) }),
       start: async (id: string) => { calls.push(["start", id]); device(id).state = "on"; },
       stop: async (id: string) => { calls.push(["stop", id]); device(id).state = "off"; },
       erase: async (id: string) => { calls.push(["erase", id]); },
@@ -62,6 +64,11 @@ test("the band lists, starts, shows a screen, taps and types on Android, and era
   await band.getByTestId("sims-open").click();
   const iphone = band.getByTestId("sims-row-ios"), pixel = band.getByTestId("sims-row-android");
   await expect(iphone).toContainText("iPhone 18 Pro");
+  // Listed once on opening and then every five seconds, never again for each time the page draws itself.
+  await page.waitForTimeout(6000);
+  const listed = await page.evaluate(() => (window as unknown as { __simLists: { count: number } }).__simLists.count);
+  expect(listed).toBeGreaterThanOrEqual(2);
+  expect(listed).toBeLessThanOrEqual(3);
   await expect(iphone.getByTestId("sims-state")).toHaveText("Off");
   await expect(pixel.getByTestId("sims-state")).toHaveText("On");
   await band.screenshot({ path: info.outputPath("sims-list.png") });
