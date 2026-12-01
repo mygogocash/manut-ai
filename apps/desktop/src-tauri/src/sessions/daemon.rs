@@ -136,7 +136,9 @@ mod tests {
         s
     }
     fn wait(mut f: impl FnMut() -> bool) {
-        let until = Instant::now() + Duration::from_secs(10);
+        // A deadline for a stuck test, not a measure of speed: CI's macOS runner, running every test at once, has
+        // needed most of the old ten seconds to move two megabytes.
+        let until = Instant::now() + Duration::from_secs(30);
         while !f() {
             assert!(Instant::now() < until);
             thread::sleep(Duration::from_millis(5));

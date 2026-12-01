@@ -306,6 +306,7 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
         if inner.dead.load(Ordering::Acquire) {
             break;
         }
+        let held = input.held();
         match input.read(&mut stream) {
             Ok(Some(bytes)) => {
                 let Ok((envelope, tail)) = messages::decode(&bytes) else {
@@ -377,6 +378,9 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                     }
                 }
             }
+            // A frame larger than one read's chunk (most output, and a lane's whole replay) arrives over many calls:
+            // wait only when a call found nothing, or a 64 KiB frame would cost sixteen sleeps.
+            Ok(None) if input.held() != held => {}
             Ok(None) => {
                 drop(inner);
                 std::thread::sleep(Duration::from_millis(2));

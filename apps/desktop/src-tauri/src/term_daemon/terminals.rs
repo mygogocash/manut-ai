@@ -948,17 +948,27 @@ pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
         let mut input = super::door::Incoming::new();
         let mut output = VecDeque::<zeroize::Zeroizing<Vec<u8>>>::new();
         let mut offset = 0;
-        loop {
+        // Each pass takes every whole frame that arrived, ticks, and writes until the socket is full; it sleeps only
+        // when nothing moved. One chunk and one write a pass, then a sleep, starved a busy CI runner (153e's
+        // credit test missed its ten seconds there) while measuring nothing about the daemon.
+        'serve: loop {
             let mut deliveries = Vec::new();
-            match input.read(&mut server) {
-                Ok(Some(bytes)) => {
-                    let (envelope, tail) = super::messages::decode(&bytes).unwrap();
-                    deliveries.extend(terminals.command(1, envelope.message, tail, Instant::now()));
+            let mut moved = false;
+            loop {
+                let held = input.held();
+                match input.read(&mut server) {
+                    Ok(Some(bytes)) => {
+                        moved = true;
+                        let (envelope, tail) = super::messages::decode(&bytes).unwrap();
+                        deliveries.extend(terminals.command(1, envelope.message, tail, Instant::now()));
+                    }
+                    Ok(None) if input.held() != held => moved = true,
+                    Ok(None) => break,
+                    Err(_) => break 'serve,
                 }
-                Ok(None) => {}
-                Err(_) => break,
             }
             deliveries.extend(terminals.tick(Instant::now()));
+            moved |= !deliveries.is_empty();
             for d in deliveries {
                 output.push_back(
                     super::messages::encode(
@@ -971,20 +981,24 @@ pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
                     .unwrap(),
                 );
             }
-            if let Some(bytes) = output.front() {
+            while let Some(bytes) = output.front() {
                 match server.write(&bytes[offset..]) {
                     Ok(n) => {
+                        moved = true;
                         offset += n;
                         if offset == bytes.len() {
                             output.pop_front();
                             offset = 0;
                         }
                     }
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                    Err(_) => break,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => break 'serve,
                 }
             }
-            std::thread::sleep(Duration::from_millis(1));
+            if !moved {
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         terminals.stop(Instant::now());
         let deadline = Instant::now() + Duration::from_millis(2300);

@@ -281,6 +281,11 @@ impl Incoming {
             length: 4,
         }
     }
+    /// Bytes of the frame read so far. A reader compares it across `read` to tell a call that made progress (and
+    /// should be followed at once) from one that found nothing (and may wait): `read` takes one chunk at a time.
+    pub(crate) fn held(&self) -> usize {
+        self.bytes.len()
+    }
     pub(crate) fn read(
         &mut self,
         stream: &mut UnixStream,
