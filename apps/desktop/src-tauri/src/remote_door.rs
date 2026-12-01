@@ -661,6 +661,28 @@ impl Door {
     }
 }
 
+/// Binds `addr` again after a door that held it has let go, for a test. This Mac gives ephemeral ports out one after another,
+/// so a machine busy with other programs' sockets sweeps its whole range in seconds, and one of those programs' client sockets
+/// can sit on a port a test has just freed; it lets go soon. So a bind refused as in use is tried again for two seconds, but
+/// only while nothing listens there: a door that kept its listener would still take a connection, and that fails at once.
+#[cfg(test)]
+pub(crate) fn rebind(addr: SocketAddr) -> std::io::Result<TcpListener> {
+    let mut refused = None;
+    for _ in 0..40 {
+        match TcpListener::bind(addr) {
+            Ok(listener) => return Ok(listener),
+            Err(e) => {
+                if TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() {
+                    return Err(e);
+                }
+                refused = Some(e);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err(refused.expect("the loop ran"))
+}
+
 // ---- the app's door ---------------------------------------------------------------------------------------------------
 
 /// The page's channel: `{"t":"open","stream","device"}`, `{"t":"frame","stream","data"}` (the payload in standard base64)
@@ -1045,7 +1067,7 @@ mod tests {
         // the page hears the device's stream end once, and the port is free again
         assert!(until(|| heard.all().iter().any(|l| l.starts_with("close "))));
         assert_eq!(heard.all().iter().filter(|l| l.starts_with("close ")).count(), 1);
-        assert!(TcpListener::bind(addr).is_ok(), "the port is free again");
+        assert!(rebind(addr).is_ok(), "the port is free again");
     }
 
     #[test]
@@ -1158,6 +1180,22 @@ mod tests {
         assert_eq!(next(&mut ws), "close 4413");
     }
 
+    /// `Door::start` on a port a test freed a moment ago, tried again while another program's socket sits on it and nothing
+    /// listens there (see `rebind`).
+    fn start_when_free(addr: SocketAddr) -> Result<Door, String> {
+        let mut last = Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default()));
+        for _ in 0..40 {
+            match &last {
+                Err(e) if e.contains("Address already in use") && TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_err() => {
+                    std::thread::sleep(Duration::from_millis(50));
+                    last = Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default()));
+                }
+                _ => break,
+            }
+        }
+        last
+    }
+
     #[cfg(unix)]
     #[test]
     fn launch_removes_a_stale_entry_then_binds_before_serving() {
@@ -1171,13 +1209,12 @@ mod tests {
         let road = Road::default();
         road.on_with(Some(&exe), port, Duration::from_secs(1), || {
             assert_eq!(calls(&dir), [STATUS.to_string(), format!("[serve][--yes][--https={port}][off]"), STATUS.to_string()]);
-            Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default()))
+            start_when_free(addr)
         }).unwrap();
         assert!(TcpListener::bind(addr).is_err(), "the served port stays held by our listener");
         assert_eq!(&calls(&dir)[3..], [STATUS.to_string(), format!("[serve][--bg][--yes][--https={port}][http://127.0.0.1:{port}]"), STATUS.to_string()]);
-        road.on_with(Some(&exe), port, Duration::from_secs(1), || {
-            Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default()))
-        }).expect("a replaced listener releases its port before the next bind");
+        road.on_with(Some(&exe), port, Duration::from_secs(1), || start_when_free(addr))
+            .expect("a replaced listener releases its port before the next bind");
         road.off_with(|| crate::tailscale_serve::serve_off_with(Some(&exe), port, Duration::from_secs(1))).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
