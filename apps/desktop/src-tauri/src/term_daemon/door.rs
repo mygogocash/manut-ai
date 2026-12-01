@@ -29,6 +29,16 @@ const ANSWER: Duration = Duration::from_secs(5);
 pub const CONNECTIONS: usize = 2;
 const IDLE: Duration = Duration::from_secs(60);
 const LOG_BYTES: u64 = 256 * 1024;
+/// How long a starting daemon waits for its lock (item 153l). Whatever checks that a daemon is there can only test an
+/// `flock` by taking it, and lets it go at once: the app before it sends a frame and while it waits for a daemon it
+/// started, Settings' status, a test's readiness poll. Between a starting daemon's creating `daemon.lock` and its locking
+/// it, such a check holds the lock for that moment, and a daemon that gave up at the first refusal ended there (once in
+/// nine loaded runs of the daemon's tests on 1 Dec). A live daemon holds its lock for its whole life, so the wait
+/// replaces nothing: a second daemon still never takes a live one's place (S5), it only exits a second later. A second
+/// leaves the trust probe's three inside the five an app waits for the socket.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+/// A successor waits longer, because its predecessor lets go of the lock only once it has handed over (153g).
+const SUCCESSOR_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// What the one trust probe found, asked once for the life of this process: a fallback bind calls `serve` again, and the
 /// same answer stands (it is a fact about this process's context, not about a path).
@@ -80,6 +90,20 @@ fn record_for(file: &mut File, older: bool) -> io::Result<Lock> {
         return Err(invalid());
     }
     Ok(lock)
+}
+
+/// Takes the daemon's own lock, trying again every 10 ms while another process holds it, for at most `wait` (item 153l).
+/// A lock still held at the end is a live daemon's, which this one never replaces or signals (S5); a SIGTERM ends the
+/// wait at once.
+fn take(lock: &File, wait: Duration) -> io::Result<()> {
+    let until = Instant::now() + wait;
+    while !os::lock(lock)? {
+        if Instant::now() >= until || os::stopped() {
+            return Err(refusal("lock: another process held it for the whole wait"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
 }
 
 /// The fd must still name the held lock, not a replacement file. No peer is signalled on any failure.
@@ -732,43 +756,60 @@ impl std::error::Error for BindFallback {}
 fn serve(path: &Path, key: &Zeroizing<[u8; 32]>, initial: Option<Terminals>) -> io::Result<()> {
     let dir = os::Directory::open(path, true)?;
     let mut lock = dir.file("daemon.lock", true, true)?;
-    let lock_until = Instant::now() + Duration::from_secs(5);
-    while !os::lock(&lock)? {
-        if initial.is_none() || Instant::now() >= lock_until {
-            return Err(invalid());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    take(
+        &lock,
+        if initial.is_some() {
+            SUCCESSOR_LOCK_WAIT
+        } else {
+            LOCK_WAIT
+        },
+    )?;
     if !dir.same_file("daemon.lock", &lock) {
         return Err(invalid());
     }
-    dir.enter()?;
-    stale()?;
+    // From here the folder is this daemon's, so a step that ends its startup says which in the log before it exits (item
+    // 153l). Nothing above may write anything: a daemon without the lock touches nothing (S5), and a refused folder, lock
+    // file or log is left as it was found.
+    let mut log = Events::open(&dir)?;
+    let gave_up = |log: &mut Events, event: &'static str, error: io::Error| {
+        // A log that cannot take the event changes nothing: the startup ends either way, with its own error.
+        let _ = log.event(&dir, event);
+        error
+    };
+    dir.enter()
+        .map_err(|e| gave_up(&mut log, "enter_failed\n", e))?;
+    stale().map_err(|e| gave_up(&mut log, "socket_refused\n", e))?;
     // Asked after the lock is held (a second daemon exits before it spends time here) and before the socket exists, so
     // every `hello-ack` carries the final answer and no app can read a half-known one. It takes some 30 ms when the service
     // answers and at most three seconds when it does not, inside the five an app waits for the socket.
     let health = *HEALTH.get_or_init(health::run);
     let mut listener: UnixListener = os::bind().map_err(|e| {
         if [Some(libc::EINVAL), Some(libc::EOPNOTSUPP)].contains(&e.raw_os_error()) {
-            io::Error::new(io::ErrorKind::Unsupported, BindFallback)
+            let fallback = io::Error::new(io::ErrorKind::Unsupported, BindFallback);
+            gave_up(&mut log, "bind_fallback\n", fallback)
         } else {
-            e
+            gave_up(&mut log, "bind_failed\n", e)
         }
     })?;
     let mut bound = Bound {
         dir: &dir,
-        inode: socket(Path::new("daemon.sock"))?.ino(),
+        inode: socket(Path::new("daemon.sock"))
+            .map_err(|e| gave_up(&mut log, "bind_failed\n", e))?
+            .ino(),
     };
     let identity = Lock {
         pid: std::process::id(),
-        started: crate::running::process_start(std::process::id()).ok_or_else(invalid)?,
+        started: crate::running::process_start(std::process::id())
+            .ok_or_else(|| gave_up(&mut log, "record_failed\n", invalid()))?,
         version: super::app_version().into(),
         protocol: 1,
     };
-    lock.set_len(0)?;
-    serde_json::to_writer(&mut lock, &identity).map_err(|_| invalid())?;
-    lock.flush()?;
-    let mut log = Events::open(&dir)?;
+    let recorded = (|| -> io::Result<()> {
+        lock.set_len(0)?;
+        serde_json::to_writer(&mut lock, &identity).map_err(|_| invalid())?;
+        lock.flush()
+    })();
+    recorded.map_err(|e| gave_up(&mut log, "record_failed\n", e))?;
     log.event(&dir, "started\n")?;
     if health == Health::Degraded {
         // An event name and nothing else: the log never holds a path, an argument or a value.
@@ -1257,6 +1298,62 @@ mod tests {
             assert!(Instant::now() < until, "no hello-ack");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// Item 153l. Two opens of one file are two holders to `flock`, as a starting daemon and a check in another process
+    /// are: a lock the check lets go of within the wait is taken, and one held past it is left to its holder.
+    #[test]
+    fn a_lock_held_for_a_moment_is_waited_for_and_one_held_past_the_wait_is_left_alone() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("m153l-take-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("daemon.lock");
+        let open = || {
+            fs::OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap()
+        };
+        // A free lock is taken at once, with no wait at all.
+        take(&open(), Duration::ZERO).unwrap();
+
+        let check = open();
+        assert!(os::lock(&check).unwrap());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(check);
+        });
+        let begun = Instant::now();
+        let daemon = open();
+        take(&daemon, LOCK_WAIT).unwrap();
+        assert!(begun.elapsed() >= Duration::from_millis(100));
+        release.join().unwrap();
+        drop(daemon);
+
+        let live = open();
+        assert!(os::lock(&live).unwrap());
+        let begun = Instant::now();
+        let refused = take(&open(), Duration::from_millis(200)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        assert!(begun.elapsed() >= Duration::from_millis(200));
+        // The live holder still has it.
+        assert!(!os::lock(&open()).unwrap());
+        drop(live);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The wait fits the time the daemon's start is given: with the trust probe's three seconds it stays inside the five
+    /// an app waits for a daemon it started (`Backend::reach`), and a daemon that meets a live one's lock still ends well
+    /// inside the four seconds `s5_held_lock_without_socket_is_untouched` allows it.
+    #[test]
+    fn the_lock_wait_fits_the_start_an_app_waits_for() {
+        assert!(LOCK_WAIT + health::DEADLINE < Duration::from_secs(5));
+        assert!(LOCK_WAIT <= Duration::from_secs(1));
+        assert!(SUCCESSOR_LOCK_WAIT >= LOCK_WAIT);
     }
 
     #[test]

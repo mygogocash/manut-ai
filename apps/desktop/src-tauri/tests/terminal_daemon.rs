@@ -12,7 +12,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -48,6 +48,12 @@ impl Daemon {
         Self::with_temp(dir, None)
     }
     fn with_temp(dir: &Path, temp: Option<&Path>) -> Self {
+        let (daemon, mut key) = Self::spawn(dir, temp);
+        key.write_all(&KEY).unwrap();
+        daemon
+    }
+    /// The daemon and the write end of its key pipe, still open: it reads its key from the pipe once, whenever it gets there.
+    fn spawn(dir: &Path, temp: Option<&Path>) -> (Self, ChildStdin) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_manut"));
         command
             .args(["--terminal-daemon", "--dir"])
@@ -61,19 +67,25 @@ impl Daemon {
         }
         command.env("MANUT_153D_SYNTHETIC", CANARY);
         let mut child = command.spawn().unwrap();
-        child.stdin.take().unwrap().write_all(&KEY).unwrap();
-        Self {
+        let key = child.stdin.take().unwrap();
+        let daemon = Self {
             child,
             dir: dir.to_owned(),
-        }
+        };
+        (daemon, key)
     }
     fn ready(&mut self) {
         let until = Instant::now() + Duration::from_secs(8);
         while door::inspect(&self.dir).is_err() {
-            assert!(
-                self.child.try_wait().unwrap().is_none(),
-                "daemon exited before its socket was ready"
-            );
+            if let Some(status) = self.child.try_wait().unwrap() {
+                // Item 153l: a daemon that held its lock says in its log which startup step ended it. One that never held
+                // it touched nothing (S5), so a folder with a `daemon.lock` and no log means another process held the lock.
+                panic!(
+                    "daemon exited before its socket was ready ({status}); its folder holds {:?} and its log says {:?}",
+                    names(&self.dir),
+                    fs::read_to_string(self.dir.join("daemon.log")).unwrap_or_default()
+                );
+            }
             assert!(Instant::now() < until, "socket did not become ready");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -210,6 +222,19 @@ fn proof_start(path: &Path) -> (UnixStream, MutualProof) {
     };
     proof.verify(&mac).unwrap();
     (stream, proof)
+}
+/// The names in a daemon's folder, sorted: no contents, so nothing a test prints can hold more than the names.
+fn names(path: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
 }
 fn contents(path: &Path) -> Vec<u8> {
     let mut out = Vec::new();
@@ -504,6 +529,11 @@ fn s5_answering_socket_without_lock_is_never_replaced_or_sent_a_frame() {
         fs::metadata(temp.0.join("daemon.sock")).unwrap().ino(),
         inode
     );
+    // It held the lock, so it says why it ended (item 153l).
+    assert_eq!(
+        fs::read_to_string(temp.0.join("daemon.log")).unwrap(),
+        "socket_refused\n"
+    );
 }
 
 fn started(pid: u32) -> u64 {
@@ -557,6 +587,46 @@ fn s5_held_lock_without_socket_is_untouched() {
     assert!(!temp.0.join("daemon.sock").exists());
     assert!(!temp.0.join("daemon.log").exists());
     assert!(door::connect(&temp.0, Zeroizing::new(KEY)).is_err());
+}
+
+/// Item 153l. Whatever checks that a daemon is there (the app's wait for one it started, Settings' status, `Daemon::ready`
+/// here) can only test its lock by taking it, so a check made between a starting daemon's creating `daemon.lock` and its
+/// locking it holds the lock for that moment. Once in nine loaded runs of this file a daemon that met one exited before its
+/// socket was ready. Here the lock is held from before the daemon starts until it has read its key and a moment more, so it
+/// meets the lock held: it must still be running when the lock is let go, and come up. A lock held for good is still
+/// never taken (the test above).
+#[test]
+fn s5_a_lock_a_check_holds_for_a_moment_at_the_start_is_waited_for() {
+    let temp = Temp::new();
+    let check = OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(temp.0.join("daemon.lock"))
+        .unwrap();
+    assert_eq!(
+        unsafe { libc::flock(check.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    let (mut daemon, mut key) = Daemon::spawn(&temp.0, None);
+    key.write_all(&KEY).unwrap();
+    // The daemon closes its end of the pipe once it holds its 32 bytes, and its next steps are its folder and its lock, so
+    // a write here then fails. The bytes written before that stay in the pipe unread.
+    let until = Instant::now() + Duration::from_secs(8);
+    while key.write_all(&[0]).is_ok() {
+        assert!(Instant::now() < until, "the daemon did not take its key");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(
+        daemon.child.try_wait().unwrap().is_none(),
+        "the daemon gave up on a lock a check held for a moment: its folder holds {:?}",
+        names(&temp.0)
+    );
+    drop(check);
+    daemon.ready();
+    shutdown(&mut daemon);
 }
 
 #[test]
@@ -639,6 +709,16 @@ fn s5_symlink_and_hardlinked_lock_log_and_socket_are_refused() {
             assert!(daemon.ended(4));
             assert!(!daemon.child.try_wait().unwrap().unwrap().success());
             assert_eq!(fs::read_to_string(target).unwrap(), CANARY);
+            // Item 153l: a refused lock is never taken, so nothing is written (S5); a refused log is never written to;
+            // a refused socket ends a daemon that holds its lock, which says so.
+            match name {
+                "daemon.lock" => assert!(!temp.0.join("daemon.log").exists()),
+                "daemon.log" => {}
+                _ => assert_eq!(
+                    fs::read_to_string(temp.0.join("daemon.log")).unwrap(),
+                    "socket_refused\n"
+                ),
+            }
         }
     }
 }
