@@ -12,10 +12,10 @@
 // file are not used, since a shop owner has no use for either (docs/decisions/99-shortcuts-page.md).
 //
 // `ShortcutsView` draws from props alone, so a test draws each state; `ShortcutsPage` reads the keys and acts.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { t, type Key } from "../i18n";
 import { isMac } from "../app/shortcuts";
-import { addKey, changedKeys, chordFromEvent, chordLabel, chordText, defaultKeys, isFamily, MAX_KEYS, removeKey, resetKeys, setKeys, setKeysRecording, takeKey, takenBy, type Chord, type KeyAction, type Keys, type SetResult } from "../app/keys";
+import { addKey, changedKeys, chordFromEvent, chordLabel, chordText, defaultKeys, isFamily, MAX_KEYS, removeKey, resetKeys, sameKeys, setKeys, setKeysRecording, takeKey, takenBy, type Chord, type KeyAction, type Keys, type SetResult } from "../app/keys";
 import { ACTION_WORDS, FIXED_WHY, sheetGroups, type SheetGroup, type SheetRow } from "../app/keyList";
 import { useKeys } from "../app/keyHints";
 import { openKeySheet } from "../keysheet/state";
@@ -58,13 +58,11 @@ export interface ShortcutsViewProps {
 /** The note under a row that says what a family's or Stop's keys are (their rows say it themselves, since a key is not enough). */
 const hintOf = (a: KeyAction): Key | undefined => (isFamily(a) ? "key.familyHint" : a === "stop" ? "key.stopHint" : undefined);
 
-const same = (a: readonly Chord[], b: readonly Chord[]) => a.length === b.length && a.every((c, i) => c.code === b[i]!.code && c.meta === b[i]!.meta && c.ctrl === b[i]!.ctrl && c.alt === b[i]!.alt && c.shift === b[i]!.shift);
-
 function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
   const a = row.action!;
   const chords = p.keys[a];
   const waiting = p.recording?.action === a;
-  const changed = !same(chords, p.defaults[a]);
+  const changed = !sameKeys(chords, p.defaults[a]);
   const note = p.note?.action === a ? p.note : null;
   return (
     <Row title={t(ACTION_WORDS[a])} hint={hintOf(a) ? t(hintOf(a)!) : undefined}>
@@ -238,10 +236,9 @@ export function ShortcutsPage() {
     };
   }, [recording, mac]);
 
-  const groups = useMemo(() => sheetGroups(keys, mac), [keys, mac]);
   return (
     <ShortcutsView
-      groups={groups}
+      groups={sheetGroups(keys, mac)}
       keys={keys}
       defaults={defaultKeys(mac)}
       mac={mac}

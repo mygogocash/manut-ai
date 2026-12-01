@@ -220,7 +220,7 @@ const KEY_LABEL: Record<string, string> = {
   ArrowLeft: "←",
   ArrowRight: "→",
 };
-const keyLabel =(code: string) => /^Key([A-Z])$/.exec(code)?.[1] ?? /^Digit([0-9])$/.exec(code)?.[1] ?? KEY_LABEL[code] ?? code;
+const keyLabel = (code: string) => /^Key([A-Z])$/.exec(code)?.[1] ?? /^Digit([0-9])$/.exec(code)?.[1] ?? KEY_LABEL[code] ?? code;
 
 /** A chord as one cap for each key, as the canvas's Search board draws a row's key (`⌘` and `N` side by side): `["⇧", "⌘", "G"]` on
  *  macOS (⌃⌥⇧⌘ in Apple's order), `["Ctrl", "Shift", "G"]` elsewhere. */
@@ -396,11 +396,11 @@ export function takeKey(action: KeyAction, chord: Chord, mac: boolean = isMacHer
   return { ok: true };
 }
 
+/** Whether two lists of chords are the same chords in the same order. */
+export const sameKeys = (a: readonly Chord[], b: readonly Chord[]): boolean => a.length === b.length && a.every((c, i) => sameChord(c, b[i]!));
+
 /** The actions whose keys are not their defaults'. */
-export function changedKeys(keys: Keys, defaults: Keys): KeyAction[] {
-  const same = (a: readonly Chord[], b: readonly Chord[]) => a.length === b.length && a.every((c, i) => sameChord(c, b[i]!));
-  return KEY_ACTIONS.filter((a) => !same(keys[a], defaults[a]));
-}
+export const changedKeys = (keys: Keys, defaults: Keys): KeyAction[] => KEY_ACTIONS.filter((a) => !sameKeys(keys[a], defaults[a]));
 
 /** An action back to its default keys, or every action when none is named. */
 export function resetKeys(action?: KeyAction): void {
