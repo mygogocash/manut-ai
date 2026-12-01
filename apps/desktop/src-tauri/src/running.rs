@@ -10,6 +10,11 @@
 //! never kept or sent (macOS hands it over together with the arguments, and the reader steps past it), and no command
 //! line leaves the shell for a process outside those trees.
 //!
+//! One read goes past those trees: [`listening_on`], for the preview window's gate (item 108m), finds every TCP socket
+//! listening on one port on this computer, whoever's it is, so the gate can tell when another program holds the very
+//! address a preview is loaded at. It reads each socket's address, port and the kernel's name for it, and nothing else of
+//! any process.
+//!
 //! What counts as a command: under a login shell (a Shell terminal), whatever its person ran from it; under an agent (a
 //! chat, or a terminal running one), only what the agent ran through its own shell (`sh -c …`). The agent's other
 //! children, the MCP servers it keeps for the whole session, a language server, a helper, are not commands, and listing
@@ -94,12 +99,16 @@ pub struct Info {
     pub started: Option<u64>,
 }
 
-/// One listening TCP socket: the address it is bound to and its port. The address is what tells a preview on `::1` from
-/// another program on `127.0.0.1` with the same port, which a port number alone cannot (item 108l).
+/// One listening TCP socket: the address it is bound to, its port, and the kernel's own name for the socket. The address is
+/// what tells a preview on `::1` from another program on `127.0.0.1` with the same port, which a port number alone cannot
+/// (item 108l). The name tells a preview's own socket from another program's on the very same address and port (item
+/// 108m): on Linux the socket's inode, and on macOS the handle `proc_pidfdinfo` gives it (`soi_so`, a keyed hash of where
+/// the kernel keeps the socket), which is the same whichever process is asked about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Listener {
     pub addr: IpAddr,
     pub port: u16,
+    pub socket: u64,
 }
 
 /// The processes of this computer, as far as the walk reads them.
@@ -246,6 +255,25 @@ pub fn lane_ports(home: &std::path::Path, roots: &[Root]) -> Result<Vec<PortRow>
     return Ok(session_ports(&system::System::new(), &lane_roots(home, roots)));
     #[cfg(not(unix))]
     { let _ = (home, roots); Err("unsupported".into()) }
+}
+
+/// Every TCP socket listening on `port` on this computer, whoever's it is, each with the kernel's name for it: what the
+/// preview window's gate reads to learn whether another program holds the address a preview is loaded at (item 108m). It
+/// runs on the thread that asks, which the gate keeps off the main one. `Err` is a read that could not be made whole (a
+/// process this user runs that would not be read, a list that may have been cut short, more than the bounds), which the
+/// gate takes as a refusal and never as "nobody else".
+///
+/// Linux lists every socket on the machine in `/proc/net/tcp` and `tcp6`. macOS has such a list too
+/// (`net.inet.tcp.pcblist_n`, which `netstat` reads), but on macOS 27 it gives a program without Apple's private
+/// `com.apple.private.network.statistics` entitlement its own sockets only, so it could never show another program's. So
+/// on macOS every process this user runs is read, as the previews' own are: only this user's programs and root's can take
+/// an address and port a socket of this user's already covers (XNU's `in_pcbbind` and `in6_pcbbind` refuse any other user
+/// one on which a wildcard lookup finds a different user's socket), and root can do anything here anyway.
+pub fn listening_on(port: u16) -> Result<Vec<Listener>, String> {
+    #[cfg(unix)]
+    return system::listening_on(port);
+    #[cfg(not(unix))]
+    { let _ = port; Err("unsupported".into()) }
 }
 
 fn lane_roots(home: &std::path::Path, roots: &[Root]) -> Vec<Root> {
@@ -640,6 +668,89 @@ mod system {
         return linux::started(pid);
     }
 
+    pub(super) fn listening_on(port: u16) -> Result<Vec<Listener>, String> {
+        #[cfg(target_os = "macos")]
+        return macos::listening_on(port);
+        #[cfg(not(target_os = "macos"))]
+        return linux::listening_on(port);
+    }
+
+    /// The most processes, and socket descriptors in all of them, one read of every listener on macOS looks at. This
+    /// Mac's user ran 689 processes holding 1,475 sockets when the read was written, which it read in 3 ms. A read past
+    /// either bound is refused whole rather than cut short, so a load test that holds tens of thousands of connections
+    /// open keeps the preview window shut while it runs.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) const SCAN_PROCS_MAX: usize = 8_192;
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) const SCAN_SOCKETS_MAX: usize = 32_768;
+
+    /// What the macOS read of every listener asks of the system: the processes this user runs, the socket descriptors of
+    /// one, and what one of those listens on. Each answer is what the call gave or the errno it failed with, so that the
+    /// read's rules (`scan`: what is skipped, what refuses the whole read, and its bounds) are tested with a table a test
+    /// writes, on any unix.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) trait Holders {
+        fn pids(&self) -> Result<Vec<u32>, i32>;
+        fn sockets(&self, pid: u32) -> Result<Vec<i32>, i32>;
+        /// `None` for a socket that is not a listening TCP socket.
+        fn listener(&self, pid: u32, fd: i32) -> Result<Option<Listener>, i32>;
+    }
+
+    /// Every listener on `port` that `holders` hold. A process that ended since it was listed, or that waits to be reaped,
+    /// holds nothing (`ESRCH`: a process that has exited has no files left), and so does a descriptor closed or replaced
+    /// by one that is not a socket since its process's list was read (`EBADF`, `ENOTSOCK`). Any other failure, a process
+    /// of this user's that refuses to be read among them, refuses the whole read, since what it holds is not known.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) fn scan(holders: &dyn Holders, port: u16) -> Result<Vec<Listener>, String> {
+        let pids = holders.pids().map_err(|e| format!("the processes could not be listed ({e})"))?;
+        if pids.len() > SCAN_PROCS_MAX {
+            return Err("too many processes to read".into());
+        }
+        let (mut read, mut found) = (0usize, Vec::new());
+        for pid in pids {
+            let fds = match holders.sockets(pid) {
+                Ok(fds) => fds,
+                Err(libc::ESRCH) => continue,
+                Err(e) => return Err(format!("process {pid} could not be read ({e})")),
+            };
+            for fd in fds {
+                read += 1;
+                if read > SCAN_SOCKETS_MAX {
+                    return Err("too many sockets to read".into());
+                }
+                match holders.listener(pid, fd) {
+                    Ok(Some(l)) if l.port == port => found.push(l),
+                    Ok(_) | Err(libc::EBADF | libc::ENOTSOCK | libc::ESRCH) => {}
+                    Err(e) => return Err(format!("a socket of process {pid} could not be read ({e})")),
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Every listening row of a `/proc/net/tcp` (or `tcp6`) table on `port`, whoever's socket it is, with its inode as the
+    /// kernel's name for it: Linux's read of every listener on the machine (item 108m). Unlike `parse_listening`, a row it
+    /// cannot read refuses the whole table, since a row left out could be the very socket the gate looks for.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(super) fn parse_table(table: &str, port: u16) -> Result<Vec<Listener>, String> {
+        let mut found = Vec::new();
+        for line in table.lines().skip(1) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let (Some(local), Some(state), Some(inode)) = (f.get(1), f.get(3), f.get(9)) else {
+                return Err("a TCP table row that could not be read".into());
+            };
+            let (addr, at) = local.rsplit_once(':').ok_or("a TCP table row with no port")?;
+            let at = u16::from_str_radix(at, 16).map_err(|_| "a TCP table row with no port")?;
+            if *state != "0A" || at != port {
+                continue;
+            }
+            let addr = proc_address(addr).ok_or("a TCP table row with no address")?;
+            let socket = inode.parse::<u64>().map_err(|_| "a TCP table row with no inode")?;
+            found.push(Listener { addr, port: at, socket });
+        }
+        Ok(found)
+    }
+
     impl Procs for System {
         fn children(&self, pid: u32) -> Vec<u32> {
             #[cfg(target_os = "macos")]
@@ -750,8 +861,8 @@ mod system {
     }
 
     /// The listening sockets in a `/proc/net/tcp` (or `tcp6`) table whose inode is one of `inodes`: the rows whose state is
-    /// `0A` (LISTEN), by the local address and the port after its colon, in hex. A row whose address cannot be read is
-    /// left out, never given an address it did not have.
+    /// `0A` (LISTEN), by the local address and the port after its colon, in hex, each named by its inode. A row whose
+    /// address cannot be read is left out, never given an address it did not have.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(super) fn parse_listening(table: &str, inodes: &HashSet<u64>) -> Vec<Listener> {
         table
@@ -759,12 +870,12 @@ mod system {
             .skip(1)
             .filter_map(|line| {
                 let f: Vec<&str> = line.split_whitespace().collect();
-                let (local, state, inode) = (f.get(1)?, f.get(3)?, f.get(9)?);
-                if *state != "0A" || !inodes.contains(&inode.parse::<u64>().ok()?) {
+                let (local, state, inode) = (f.get(1)?, f.get(3)?, f.get(9)?.parse::<u64>().ok()?);
+                if *state != "0A" || !inodes.contains(&inode) {
                     return None;
                 }
                 let (addr, port) = local.rsplit_once(':')?;
-                Some(Listener { addr: proc_address(addr)?, port: u16::from_str_radix(port, 16).ok()? })
+                Some(Listener { addr: proc_address(addr)?, port: u16::from_str_radix(port, 16).ok()?, socket: inode })
             })
             .collect()
     }
@@ -779,12 +890,15 @@ mod system {
     #[cfg(target_os = "macos")]
     mod macos {
         /// sys/proc_info.h: `PROC_PIDFDSOCKETINFO`, and where in a `struct socket_fdinfo` (792 bytes, the same on arm64 and
-        /// x86_64: checked with the SDK's own header) the socket's kind, its local port, its TCP state, which family its
-        /// local address is in and the address itself are (`offsetof` on the SDK's structures gave 256, 268, 344, 288 and
-        /// 312). libc does not carry the structure, so it is read by offset, and a test listens on a port of its own, in
-        /// each family, to prove the offsets.
+        /// x86_64: checked with the SDK's own header) the kernel's name for the socket, the socket's kind, its local port,
+        /// its TCP state, which family its local address is in and the address itself are (`offsetof` on the SDK's
+        /// structures gave 160, 256, 268, 344, 288 and 312). libc does not carry the structure, so it is read by offset, and
+        /// a test listens on a port of its own, in each family, to prove the offsets.
         const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
         const SOCKET_FDINFO_SIZE: usize = 792;
+        /// `soi_so`: XNU's `fill_socketinfo` writes `VM_KERNEL_ADDRHASH` of the socket there, a keyed hash of where the
+        /// kernel keeps it, so it names the socket alone and is the same whichever process is asked about it.
+        const OFF_SOCKET: usize = 160;
         const OFF_KIND: usize = 256;
         const OFF_LOCAL_PORT: usize = 268;
         const OFF_TCP_STATE: usize = 344;
@@ -860,41 +974,110 @@ mod system {
             }
         }
 
-        /// A `socket_fdinfo` that is a TCP socket in LISTEN, with the address and port it listens on.
+        /// A `socket_fdinfo` that is a TCP socket in LISTEN, with the address and port it listens on and its name.
         pub fn listener_of(buf: &[u8; SOCKET_FDINFO_SIZE]) -> Option<super::Listener> {
-            Some(super::Listener { addr: local_address(buf)?, port: listener_port(buf)? })
+            let socket = u64::from_ne_bytes(buf[OFF_SOCKET..OFF_SOCKET + 8].try_into().ok()?);
+            Some(super::Listener { addr: local_address(buf)?, port: listener_port(buf)?, socket })
         }
 
         /// The TCP sockets `pid` listens on: each of its sockets is read (`proc_pidinfo` PROC_PIDLISTFDS, then
         /// `proc_pidfdinfo` for each socket). Nothing is opened, and nothing is read from a socket.
         pub fn listening(pid: u32) -> Vec<super::Listener> {
-            let pid = pid as libc::c_int;
-            let need = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
-            if need <= 0 {
-                return Vec::new();
-            }
-            let each = std::mem::size_of::<libc::proc_fdinfo>();
-            let mut fds: Vec<libc::proc_fdinfo> = vec![unsafe { std::mem::zeroed() }; need as usize / each + 16];
-            let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), (fds.len() * each) as libc::c_int) };
-            if got <= 0 {
-                return Vec::new();
-            }
-            fds.truncate(got as usize / each);
-            let mut out = Vec::new();
-            let mut buf = [0u8; SOCKET_FDINFO_SIZE];
-            for fd in fds.iter().filter(|f| f.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32) {
-                let n = unsafe { libc::proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr().cast(), SOCKET_FDINFO_SIZE as libc::c_int) };
-                if n as usize == SOCKET_FDINFO_SIZE {
-                    out.extend(listener_of(&buf));
+            use super::Holders;
+            let Ok(fds) = ThisUser.sockets(pid) else { return Vec::new() };
+            fds.into_iter().filter_map(|fd| ThisUser.listener(pid, fd).ok().flatten()).collect()
+        }
+
+        /// Every TCP socket listening on `port` in any process this user runs (`super::scan`). The kernel's own list of
+        /// sockets is not read: macOS gives it whole only to a program with Apple's private entitlement (`listening_on`).
+        pub fn listening_on(port: u16) -> Result<Vec<super::Listener>, String> {
+            super::scan(&ThisUser, port)
+        }
+
+        /// `PROC_UID_ONLY` (sys/proc_info.h): the processes whose effective user is the one named.
+        const PROC_UID_ONLY: u32 = 4;
+        /// The most descriptors read of one process. A process with more refuses the read, which is never cut short.
+        const FDS_MAX: usize = 262_144;
+
+        /// `errno`, which is cleared before each call below: libproc answers a failure with 0, as it does a process with
+        /// no descriptors at all, and only `errno` tells the two apart.
+        fn clear_errno() {
+            unsafe { *libc::__error() = 0 }
+        }
+        fn errno() -> i32 {
+            unsafe { *libc::__error() }
+        }
+
+        /// The processes this user runs and their sockets, as the kernel shows them to any program of the same user.
+        pub struct ThisUser;
+
+        impl super::Holders for ThisUser {
+            fn pids(&self) -> Result<Vec<u32>, i32> {
+                let uid = unsafe { libc::geteuid() };
+                let each = std::mem::size_of::<libc::pid_t>();
+                clear_errno();
+                let need = unsafe { libc::proc_listpids(PROC_UID_ONLY, uid, std::ptr::null_mut(), 0) };
+                if need <= 0 {
+                    return Err(errno());
                 }
+                // The kernel sizes the list for every process on the machine and twenty more. With more room still, a
+                // list that fills all of it is one that may have been cut short by processes started since.
+                let room = need as usize / each + 64;
+                let mut pids = vec![0 as libc::pid_t; room];
+                clear_errno();
+                let got = unsafe { libc::proc_listpids(PROC_UID_ONLY, uid, pids.as_mut_ptr().cast(), (room * each) as libc::c_int) };
+                if got <= 0 {
+                    return Err(errno());
+                }
+                let n = got as usize / each;
+                if n >= room {
+                    return Err(libc::ENOMEM);
+                }
+                Ok(pids[..n].iter().filter(|p| **p > 0).map(|p| *p as u32).collect())
             }
-            out
+
+            fn sockets(&self, pid: u32) -> Result<Vec<i32>, i32> {
+                let pid = pid as libc::c_int;
+                let each = std::mem::size_of::<libc::proc_fdinfo>();
+                clear_errno();
+                let need = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+                if need <= 0 {
+                    return match errno() { 0 => Ok(Vec::new()), e => Err(e) };
+                }
+                let room = need as usize / each + 16;
+                if room > FDS_MAX {
+                    return Err(libc::E2BIG);
+                }
+                let mut fds: Vec<libc::proc_fdinfo> = vec![unsafe { std::mem::zeroed() }; room];
+                clear_errno();
+                let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), (room * each) as libc::c_int) };
+                if got <= 0 {
+                    return match errno() { 0 => Ok(Vec::new()), e => Err(e) };
+                }
+                let n = got as usize / each;
+                // As with the processes: a list that fills its room may have been cut short by descriptors opened since.
+                if n >= room {
+                    return Err(libc::ENOMEM);
+                }
+                Ok(fds[..n].iter().filter(|f| f.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32).map(|f| f.proc_fd).collect())
+            }
+
+            fn listener(&self, pid: u32, fd: i32) -> Result<Option<super::Listener>, i32> {
+                let mut buf = [0u8; SOCKET_FDINFO_SIZE];
+                clear_errno();
+                let n = unsafe { libc::proc_pidfdinfo(pid as libc::c_int, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr().cast(), SOCKET_FDINFO_SIZE as libc::c_int) };
+                if n as usize == SOCKET_FDINFO_SIZE {
+                    return Ok(listener_of(&buf));
+                }
+                // A short answer, or a failure that left no errno, is no socket read: it refuses the read, never skipped.
+                Err(match errno() { 0 => libc::EIO, e => e })
+            }
         }
 
         #[cfg(test)]
         pub(super) const TEST_LAYOUT: super::Layout = super::Layout {
-            size: SOCKET_FDINFO_SIZE, kind: OFF_KIND, port: OFF_LOCAL_PORT, state: OFF_TCP_STATE, vflag: OFF_VFLAG, addr: OFF_LOCAL_ADDR,
-            tcp: KIND_TCP, listen: STATE_LISTEN, v4: VFLAG_V4, v6: VFLAG_V6,
+            size: SOCKET_FDINFO_SIZE, socket: OFF_SOCKET, kind: OFF_KIND, port: OFF_LOCAL_PORT, state: OFF_TCP_STATE, vflag: OFF_VFLAG,
+            addr: OFF_LOCAL_ADDR, tcp: KIND_TCP, listen: STATE_LISTEN, v4: VFLAG_V4, v6: VFLAG_V6,
         };
     }
 
@@ -952,12 +1135,39 @@ mod system {
             }
             listeners
         }
+
+        /// The largest TCP table read whole, about a hundred thousand sockets at the length of a row. A larger one refuses
+        /// the read rather than be read in part.
+        const TABLE_MAX: usize = 16 << 20;
+
+        /// Every TCP socket listening on `port` on this machine, from the two tables that list every socket in it, each
+        /// named by its inode (`super::parse_table`).
+        pub fn listening_on(port: u16) -> Result<Vec<super::Listener>, String> {
+            use std::io::Read;
+            let mut found = Vec::new();
+            for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+                let file = match std::fs::File::open(table) {
+                    Ok(file) => file,
+                    // A kernel built without IPv6 has no tcp6 table, and no IPv6 socket to find in one.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && table.ends_with('6') => continue,
+                    Err(e) => return Err(format!("{table} could not be read ({e})")),
+                };
+                let mut text = String::new();
+                file.take(TABLE_MAX as u64 + 1).read_to_string(&mut text).map_err(|e| format!("{table} could not be read ({e})"))?;
+                if text.len() > TABLE_MAX {
+                    return Err(format!("{table} is too large to read"));
+                }
+                found.extend(super::parse_table(&text, port)?);
+            }
+            Ok(found)
+        }
     }
 
     /// Where a macOS `socket_fdinfo`'s fields are, for the test that builds one by hand.
     #[cfg(test)]
     pub(super) struct Layout {
         pub size: usize,
+        pub socket: usize,
         pub kind: usize,
         pub port: usize,
         pub state: usize,
@@ -1004,6 +1214,8 @@ mod tests {
         port_reads: std::cell::RefCell<Vec<u32>>,
         replace_on_walk: Option<u32>,
         walked: std::cell::Cell<bool>,
+        /// The name the last socket the test made was given: each one gets the next, as the kernel names each for itself.
+        named: u64,
     }
 
     impl Fake {
@@ -1012,15 +1224,22 @@ mod tests {
             self.info.insert(pid, Info { exe: exe.into(), argv: argv.iter().map(|a| a.to_string()).collect(), started: Some(started) });
             self
         }
+        /// A new socket at `addr` and `port`, with a name of its own.
+        fn socket(&mut self, addr: IpAddr, port: u16) -> Listener {
+            self.named += 1;
+            Listener { addr, port, socket: self.named }
+        }
         /// `ports` on the IPv4 loopback, which is where a dev server most often listens.
         fn listen(&mut self, pid: u32, ports: &[u16]) -> &mut Fake {
             let loopback = IpAddr::from([127, 0, 0, 1]);
-            self.listening.insert(pid, ports.iter().map(|&port| Listener { addr: loopback, port }).collect());
+            let sockets = ports.iter().map(|&port| self.socket(loopback, port)).collect();
+            self.listening.insert(pid, sockets);
             self
         }
         /// One socket at an exact address, besides any `pid` already has.
         fn listen_at(&mut self, pid: u32, addr: &str, port: u16) -> &mut Fake {
-            self.listening.entry(pid).or_default().push(Listener { addr: addr.parse().unwrap(), port });
+            let socket = self.socket(addr.parse().unwrap(), port);
+            self.listening.entry(pid).or_default().push(socket);
             self
         }
     }
@@ -1147,13 +1366,24 @@ mod tests {
     #[test]
     fn a_lane_row_keeps_where_each_port_listens_and_the_page_is_never_sent_it() {
         let mut f = shell_terminal();
-        // One port on two addresses, which a number alone cannot tell apart, and a wildcard on another port.
-        f.listen_at(12, "::1", 5173).listen_at(12, "127.0.0.1", 5173).listen_at(13, "0.0.0.0", 24678).listen_at(13, "127.0.0.1", 0);
+        // One port on two addresses, which a number alone cannot tell apart, and a wildcard on another port. The socket vite
+        // listens on at 127.0.0.1 (the table's first) is held by its shell too, as a socket is held by every process that
+        // was handed it: one socket, under one name.
+        f.listen_at(12, "::1", 5173).listen_at(13, "0.0.0.0", 24678).listen_at(13, "127.0.0.1", 0);
+        let vites = f.listening[&13][0];
+        f.listening.entry(12).or_default().push(vites);
         let rows = session_ports(&f, &[root(Kind::Preview, 1, 10)]);
-        let at = |addr: &str, port: u16| Listener { addr: addr.parse().unwrap(), port };
+        // Each socket with the name the table gave it, in the order the test made them.
+        let at = |addr: &str, port: u16, socket: u64| Listener { addr: addr.parse().unwrap(), port, socket };
         // Sorted by address, each once, and a socket on port 0 left out as the ports are.
-        assert_eq!(rows[0].listeners, [at("0.0.0.0", 24678), at("127.0.0.1", 5173), at("::1", 5173)]);
+        assert_eq!(rows[0].listeners, [at("0.0.0.0", 24678, 3), at("127.0.0.1", 5173, 1), at("::1", 5173, 2)]);
         // The ports are those same listeners' ports, lowest first, each once, as before.
+        assert_eq!(rows[0].ports, [5173, 24678]);
+        // Another socket on the very same address and port (both with SO_REUSEPORT) is another listener, told apart by its
+        // name (item 108m), while the page's ports still say the port once.
+        f.listen_at(12, "127.0.0.1", 5173);
+        let rows = session_ports(&f, &[root(Kind::Preview, 1, 10)]);
+        assert_eq!(rows[0].listeners, [at("0.0.0.0", 24678, 3), at("127.0.0.1", 5173, 1), at("127.0.0.1", 5173, 5), at("::1", 5173, 2)]);
         assert_eq!(rows[0].ports, [5173, 24678]);
         // The page's row is what it was: the ports, never the addresses.
         let sent = serde_json::to_value(&rows[0]).unwrap();
@@ -1660,16 +1890,90 @@ mod tests {
             // IPv6 loopback (a container) cannot make it, and then only the IPv4 half is checked.
             let v6 = std::net::TcpListener::bind(("::1", port)).ok();
             let mine = System::new().listeners(std::process::id());
-            let at = |addr: &str| Listener { addr: addr.parse().unwrap(), port };
-            assert!(mine.contains(&at("127.0.0.1")), "{mine:?} should hold 127.0.0.1:{port}");
-            assert_eq!(mine.contains(&at("::1")), v6.is_some(), "{mine:?}: ::1:{port} is there exactly when it was bound");
+            let at = |mine: &[Listener], addr: &str| mine.iter().any(|l| (l.addr, l.port) == (addr.parse().unwrap(), port));
+            assert!(at(&mine, "127.0.0.1"), "{mine:?} should hold 127.0.0.1:{port}");
+            assert_eq!(at(&mine, "::1"), v6.is_some(), "{mine:?}: ::1:{port} is there exactly when it was bound");
             // The page's list of ports does not tell them apart, and the listeners do.
             assert!(System::new().ports(std::process::id()).contains(&port));
             // Let go of the IPv4 one and only the IPv6 one is left: the address, not the port, says what ended.
             drop(v4);
             let mine = System::new().listeners(std::process::id());
-            assert!(!mine.contains(&at("127.0.0.1")), "{mine:?}");
-            assert_eq!(mine.contains(&at("::1")), v6.is_some(), "{mine:?}");
+            assert!(!at(&mine, "127.0.0.1"), "{mine:?}");
+            assert_eq!(at(&mine, "::1"), v6.is_some(), "{mine:?}");
+        }
+
+        /// A TCP listener on 127.0.0.1:`port` (0 for any) with SO_REUSEPORT, so that a second can stand on the same address
+        /// and port: the way another program stands where a preview listens. Loopback only.
+        fn shared_listener(port: u16) -> std::net::TcpListener {
+            use std::os::fd::FromRawFd;
+            unsafe {
+                let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+                assert!(fd >= 0, "socket: {}", std::io::Error::last_os_error());
+                let listener = std::net::TcpListener::from_raw_fd(fd);
+                // As std does for its own sockets, so no other test's child keeps this one past its exec.
+                assert_eq!(libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+                let one: libc::c_int = 1;
+                for option in [libc::SO_REUSEADDR, libc::SO_REUSEPORT] {
+                    let set = libc::setsockopt(fd, libc::SOL_SOCKET, option, (&one as *const libc::c_int).cast(), std::mem::size_of::<libc::c_int>() as libc::socklen_t);
+                    assert_eq!(set, 0, "setsockopt: {}", std::io::Error::last_os_error());
+                }
+                let mut addr: libc::sockaddr_in = std::mem::zeroed();
+                #[cfg(target_os = "macos")]
+                {
+                    addr.sin_len = std::mem::size_of::<libc::sockaddr_in>() as u8;
+                }
+                addr.sin_family = libc::AF_INET as libc::sa_family_t;
+                addr.sin_port = port.to_be();
+                addr.sin_addr.s_addr = u32::from(std::net::Ipv4Addr::LOCALHOST).to_be();
+                let bound = libc::bind(fd, (&addr as *const libc::sockaddr_in).cast(), std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t);
+                assert_eq!(bound, 0, "bind 127.0.0.1:{port}: {}", std::io::Error::last_os_error());
+                assert_eq!(libc::listen(fd, 8), 0, "listen: {}", std::io::Error::last_os_error());
+                listener
+            }
+        }
+
+        /// Item 108m: the read of every listener finds a socket another program holds on the very address and port this
+        /// process listens on, and names the two apart as each one's own process's read names it. macOS's own list of
+        /// sockets (`net.inet.tcp.pcblist_n`) shows a program its own sockets only, so a read built on it passes any test
+        /// whose sockets are all its own, and fails this one.
+        #[test]
+        fn the_read_of_every_listener_finds_another_programs_socket_on_the_very_address_and_port_and_names_it_apart() {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::process::CommandExt;
+            let ours = shared_listener(0);
+            let port = ours.local_addr().unwrap().port();
+            let theirs = shared_listener(port);
+            let fd = theirs.as_raw_fd();
+            // The child alone is handed the second socket, as a copy without CLOEXEC that `sleep` keeps; the test's own copy
+            // has CLOEXEC and is closed once the child runs, so the child is its only holder.
+            let mut child = unsafe {
+                Command::new("sleep")
+                    .arg("30")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .pre_exec(move || if libc::dup(fd) >= 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) })
+                    .spawn()
+                    .unwrap()
+            };
+            drop(theirs);
+            let on_port = |pid: u32| System::new().listeners(pid).into_iter().filter(|l| l.port == port).collect::<Vec<_>>();
+            let their_socket = wait_for("the child's socket", || on_port(child.id()).first().copied());
+            let mine = on_port(std::process::id());
+            assert_eq!(mine.len(), 1, "{mine:?}");
+            let (mine, loopback) = (mine[0], IpAddr::from([127, 0, 0, 1]));
+            assert_eq!((mine.addr, their_socket.addr), (loopback, loopback));
+            assert_ne!(mine.socket, their_socket.socket, "two sockets on one address and port have two names");
+            // The read of every listener finds both, each with the name its own process's read gives it, and nothing else.
+            let everyone = listening_on(port).unwrap();
+            assert!(everyone.contains(&mine) && everyone.contains(&their_socket), "{everyone:?} should hold {mine:?} and {their_socket:?}");
+            assert!(everyone.iter().all(|l| l.port == port && l.addr == loopback), "{everyone:?}");
+            // The child ends, and its socket with it; the test's own is still found.
+            let _ = child.kill();
+            let _ = child.wait();
+            wait_for("the child's socket to close", || (!listening_on(port).unwrap().contains(&their_socket)).then_some(()));
+            assert!(listening_on(port).unwrap().contains(&mine));
+            drop(ours);
         }
 
         #[test]
@@ -1755,12 +2059,12 @@ mod tests {
 
     #[cfg(unix)]
     mod parsers {
-        use super::super::system::{parse_listening, socket_inode, stat_start_ticks, stat_counters};
+        use super::super::system::{parse_listening, parse_table, scan, socket_inode, stat_start_ticks, stat_counters, Holders, SCAN_PROCS_MAX, SCAN_SOCKETS_MAX};
         use super::super::Listener;
-        use std::collections::HashSet;
+        use std::collections::{HashMap, HashSet};
 
-        /// One listener at an exact address, as a test names it.
-        fn at(addr: &str, port: u16) -> Listener { Listener { addr: addr.parse().unwrap(), port } }
+        /// One listener at an exact address, named by its inode, as a test names it.
+        fn at(addr: &str, port: u16, inode: u64) -> Listener { Listener { addr: addr.parse().unwrap(), port, socket: inode } }
 
         #[test]
         fn a_proc_link_names_a_socket_by_its_inode() {
@@ -1779,7 +2083,7 @@ mod tests {
                 \x20  3: 00000000000000000000000001000000:1771 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 777 1 ffff 100 0 0 10 0\n";
             let ours: HashSet<u64> = HashSet::from([12345, 55555, 777]);
             // 0BB8 is 3000, 1771 is 6001; the connection (state 01) is no listener and 99999 is another process's
-            assert_eq!(parse_listening(table, &ours), [at("127.0.0.1", 3000), at("::1", 6001)]);
+            assert_eq!(parse_listening(table, &ours), [at("127.0.0.1", 3000, 12345), at("::1", 6001, 777)]);
             assert!(parse_listening(table, &HashSet::new()).is_empty());
             assert!(parse_listening("", &ours).is_empty());
             assert!(parse_listening("header only\n", &ours).is_empty());
@@ -1794,20 +2098,116 @@ mod tests {
             let ours: HashSet<u64> = (1..=9).collect();
             let read = |local: &str| parse_listening(&table(&[row(local, 1)]), &ours);
             // IPv4: the loopback, another loopback address, a wildcard and a network address.
-            assert_eq!(read("0100007F:1435"), [at("127.0.0.1", 5173)]);
-            assert_eq!(read("0200007F:1435"), [at("127.0.0.2", 5173)]);
-            assert_eq!(read("00000000:1435"), [at("0.0.0.0", 5173)]);
-            assert_eq!(read("0501A8C0:1435"), [at("192.168.1.5", 5173)]);
+            assert_eq!(read("0100007F:1435"), [at("127.0.0.1", 5173, 1)]);
+            assert_eq!(read("0200007F:1435"), [at("127.0.0.2", 5173, 1)]);
+            assert_eq!(read("00000000:1435"), [at("0.0.0.0", 5173, 1)]);
+            assert_eq!(read("0501A8C0:1435"), [at("192.168.1.5", 5173, 1)]);
             // IPv6: the loopback, a wildcard, and an IPv4 address in its mapped form, which is that IPv4 address.
-            assert_eq!(read("00000000000000000000000001000000:1435"), [at("::1", 5173)]);
-            assert_eq!(read("00000000000000000000000000000000:1435"), [at("::", 5173)]);
-            assert_eq!(read("0000000000000000FFFF00000100007F:1435"), [at("127.0.0.1", 5173)]);
+            assert_eq!(read("00000000000000000000000001000000:1435"), [at("::1", 5173, 1)]);
+            assert_eq!(read("00000000000000000000000000000000:1435"), [at("::", 5173, 1)]);
+            assert_eq!(read("0000000000000000FFFF00000100007F:1435"), [at("127.0.0.1", 5173, 1)]);
             // Two sockets on one port in two families stay two listeners: the port alone would have said one.
-            assert_eq!(parse_listening(&table(&[row("0100007F:1435", 1), row("00000000000000000000000001000000:1435", 2)]), &ours), [at("127.0.0.1", 5173), at("::1", 5173)]);
+            assert_eq!(parse_listening(&table(&[row("0100007F:1435", 1), row("00000000000000000000000001000000:1435", 2)]), &ours), [at("127.0.0.1", 5173, 1), at("::1", 5173, 2)]);
             // An address that is neither eight nor thirty-two hex digits, or not hex, leaves its row out.
             for bad in ["0100:1435", "0100007F00:1435", "ZZZZZZZZ:1435", "0000000000000000FFFF00000100007:1435", ":1435"] {
                 assert!(read(bad).is_empty(), "{bad}");
             }
+        }
+
+        #[test]
+        fn the_whole_tcp_table_gives_every_listener_on_a_port_whoever_holds_it_and_refuses_a_row_it_cannot_read() {
+            let row = |local: &str, state: &str, inode: u64| format!("  0: {local} 00000000:0000 {state} 00000000:00000000 00:00000000 00000000  1000        0 {inode} 1 ffff 100 0 0 10 0\n");
+            let table = |rows: &[String]| format!("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n{}", rows.concat());
+            // A preview on the wildcard `::`, another program on exactly `::1` with the same port (1435 is 5173), a third on
+            // the next port, and a connection to the preview (state 01): the two listeners on the port are found, each by its
+            // own inode, whichever process holds it.
+            let rows = [
+                row("00000000000000000000000000000000:1435", "0A", 11),
+                row("00000000000000000000000001000000:1435", "0A", 22),
+                row("00000000000000000000000001000000:1436", "0A", 33),
+                row("00000000000000000000000001000000:1435", "01", 44),
+            ];
+            assert_eq!(parse_table(&table(&rows), 5173), Ok(vec![at("::", 5173, 11), at("::1", 5173, 22)]));
+            assert_eq!(parse_table(&table(&rows), 5174), Ok(vec![at("::1", 5174, 33)]));
+            assert_eq!(parse_table(&table(&rows), 6000), Ok(vec![]));
+            // Two sockets on one address and port (both with SO_REUSEPORT) are two listeners, told apart by their inodes.
+            let shared = [row("0100007F:1435", "0A", 5), row("0100007F:1435", "0A", 6)];
+            assert_eq!(parse_table(&table(&shared), 5173), Ok(vec![at("127.0.0.1", 5173, 5), at("127.0.0.1", 5173, 6)]));
+            assert_eq!(parse_table("", 5173), Ok(vec![]));
+            assert_eq!(parse_table(&table(&[]), 5173), Ok(vec![]));
+            // A row that cannot be read could be the very socket looked for, so it refuses the whole table, where the reader
+            // of one process's sockets leaves it out.
+            let no_inode = row("0100007F:1435", "0A", 0).replace(" 0 1 ffff", " x 1 ffff");
+            for bad in ["  0: garbage\n".to_string(), row("ZZZZ:1435", "0A", 1), row("0100007F", "0A", 1), row("0100007F:XYZ", "0A", 1), row("0100:1435", "0A", 1), no_inode] {
+                assert!(parse_table(&table(&[rows[0].clone(), bad.clone()]), 5173).is_err(), "{bad:?}");
+            }
+        }
+
+        /// Processes, their sockets and what each listens on, as a test writes them, and the errno any of them fails with.
+        #[derive(Default, Clone)]
+        struct Table {
+            /// `None`: the list of processes failed.
+            pids: Option<Vec<u32>>,
+            sockets: HashMap<u32, Result<Vec<i32>, i32>>,
+            listeners: HashMap<(u32, i32), Result<Option<Listener>, i32>>,
+        }
+        impl Holders for Table {
+            fn pids(&self) -> Result<Vec<u32>, i32> { self.pids.clone().ok_or(libc::ENOMEM) }
+            fn sockets(&self, pid: u32) -> Result<Vec<i32>, i32> { self.sockets.get(&pid).cloned().unwrap_or(Ok(Vec::new())) }
+            fn listener(&self, pid: u32, fd: i32) -> Result<Option<Listener>, i32> { self.listeners.get(&(pid, fd)).cloned().unwrap_or(Ok(None)) }
+        }
+
+        #[test]
+        fn every_listener_on_a_port_is_found_in_every_process_and_only_what_can_hold_nothing_is_skipped() {
+            let (preview, other) = (at("::", 5173, 1), at("::1", 5173, 2));
+            let mut t = Table { pids: Some(vec![10, 20, 30, 40]), ..Table::default() };
+            // The preview's process, another program of the same user's, one listening on another port, and one whose only
+            // socket is no listener.
+            t.sockets.insert(10, Ok(vec![3, 4]));
+            t.listeners.insert((10, 3), Ok(Some(preview)));
+            t.listeners.insert((10, 4), Ok(None));
+            t.sockets.insert(20, Ok(vec![7]));
+            t.listeners.insert((20, 7), Ok(Some(other)));
+            t.sockets.insert(30, Ok(vec![5]));
+            t.listeners.insert((30, 5), Ok(Some(at("127.0.0.1", 8080, 3))));
+            t.sockets.insert(40, Ok(vec![9]));
+            assert_eq!(scan(&t, 5173), Ok(vec![preview, other]));
+            assert_eq!(scan(&t, 8080), Ok(vec![at("127.0.0.1", 8080, 3)]));
+            assert_eq!(scan(&t, 9999), Ok(vec![]));
+            // A process that ended since the list was made, or waits to be reaped, holds nothing, and neither does a
+            // descriptor closed, or replaced by one that is no socket, since its process was read.
+            t.sockets.insert(30, Err(libc::ESRCH));
+            t.sockets.insert(40, Ok(vec![9, 11, 12]));
+            t.listeners.insert((40, 9), Err(libc::EBADF));
+            t.listeners.insert((40, 11), Err(libc::ENOTSOCK));
+            t.listeners.insert((40, 12), Err(libc::ESRCH));
+            assert_eq!(scan(&t, 5173), Ok(vec![preview, other]));
+            // A process of this user's that will not be read could hold anything, so it refuses the whole read, as does a
+            // socket that would not be read, a list that may have been cut short, and a list of processes that failed.
+            for refusal in [libc::EPERM, libc::ENOMEM, libc::E2BIG, libc::EIO, 0] {
+                let mut process = t.clone();
+                process.sockets.insert(30, Err(refusal));
+                assert!(scan(&process, 5173).is_err(), "a process that answered {refusal}");
+                let mut socket = t.clone();
+                socket.listeners.insert((20, 7), Err(refusal));
+                assert!(scan(&socket, 5173).is_err(), "a socket that answered {refusal}");
+            }
+            assert!(scan(&Table { pids: None, ..t.clone() }, 5173).is_err());
+        }
+
+        #[test]
+        fn a_read_of_every_listener_past_its_bounds_is_refused_whole_and_never_cut_short() {
+            // More processes than the bound, though none holds a socket, and exactly the bound.
+            assert!(scan(&Table { pids: Some((1..=SCAN_PROCS_MAX as u32 + 1).collect()), ..Table::default() }, 5173).is_err());
+            assert_eq!(scan(&Table { pids: Some((1..=SCAN_PROCS_MAX as u32).collect()), ..Table::default() }, 5173), Ok(vec![]));
+            // More sockets in all than the bound: the one past it is the listener looked for, which a read cut short would miss.
+            let mut t = Table { pids: Some(vec![1, 2]), ..Table::default() };
+            t.sockets.insert(1, Ok((0..SCAN_SOCKETS_MAX as i32).collect()));
+            t.sockets.insert(2, Ok(vec![0]));
+            t.listeners.insert((2, 0), Ok(Some(at("::1", 5173, 9))));
+            assert!(scan(&t, 5173).is_err());
+            t.sockets.insert(1, Ok((0..SCAN_SOCKETS_MAX as i32 - 1).collect()));
+            assert_eq!(scan(&t, 5173), Ok(vec![at("::1", 5173, 9)]));
         }
 
         #[test]
@@ -1861,11 +2261,14 @@ mod tests {
     #[test]
     fn a_macos_socket_gives_its_local_address_by_the_sdks_offsets_in_every_form_it_can_take() {
         use super::system::{layout, listener_of, local_address, Layout};
-        let Layout { size, kind, port, state, vflag, addr, tcp, listen, v4, v6 } = layout().unwrap();
+        let Layout { size, socket: name, kind, port, state, vflag, addr, tcp, listen, v4, v6 } = layout().unwrap();
+        // The kernel's name for the socket, as eight bytes the reader takes whole.
+        const NAME: u64 = 0x1234_5678_9abc_def0;
         // A listening TCP socket on port 5173 whose local address is `raw` in the family `flags` says.
         let socket = |flags: u8, raw: [u8; 16]| {
             let mut buf = [0u8; 792];
             assert_eq!(buf.len(), size);
+            buf[name..name + 8].copy_from_slice(&NAME.to_ne_bytes());
             buf[kind..kind + 4].copy_from_slice(&tcp.to_ne_bytes());
             buf[state..state + 4].copy_from_slice(&listen.to_ne_bytes());
             buf[port..port + 4].copy_from_slice(&i32::from(u16::from_ne_bytes(5173u16.to_be_bytes())).to_ne_bytes());
@@ -1873,7 +2276,7 @@ mod tests {
             buf[addr..addr + 16].copy_from_slice(&raw);
             buf
         };
-        let at = |a: &str| Some(Listener { addr: a.parse().unwrap(), port: 5173 });
+        let at = |a: &str| Some(Listener { addr: a.parse().unwrap(), port: 5173, socket: NAME });
         // An IPv4 address sits in the last four bytes of the union, in network order, the first twelve being padding.
         let v4_at = |a: [u8; 4]| { let mut raw = [0u8; 16]; raw[12..].copy_from_slice(&a); raw };
         assert_eq!(listener_of(&socket(v4, v4_at([127, 0, 0, 1]))), at("127.0.0.1"));

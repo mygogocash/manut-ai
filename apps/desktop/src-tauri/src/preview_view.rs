@@ -63,6 +63,23 @@ fn listens_at(listeners: &[Listener], addr: IpAddr, port: u16) -> bool {
     port != 0 && listeners.iter().any(|l| l.port == port && loopback_of(l.addr) == Some(addr))
 }
 
+/// Whether a connection to `addr` and `port` reaches the previews' own sockets and no other program's (item 108m), from
+/// `own`, the previews' own sockets, and `all`, every socket on this machine listening on `port`, read after them.
+///
+/// A connection is taken by a socket on exactly its address before one on the wildcard. So a program on exactly `addr`
+/// takes every connection from a preview that listens on the wildcard (as Next.js and Express listen on `::`): on macOS a
+/// program run by the same user may bind it beside the wildcard with SO_REUSEADDR, which Node sets on every server, and
+/// every look would still find the preview listening. A program on the same wildcard, or on the same exact address, shares
+/// them, when both sockets set SO_REUSEPORT. A wildcard is never chosen before a preview's own socket on exactly `addr`,
+/// so another program's takes nothing from that one. A socket is the previews' own only when their own read found that
+/// very socket, by the kernel's name for it, at that address and port; and the read of everyone must still find one of
+/// theirs there, since a preview's socket that is gone from it answers nothing.
+fn alone_at(own: &[Listener], all: &[Listener], addr: IpAddr, port: u16) -> bool {
+    let exact = own.iter().any(|l| l.port == port && l.addr == addr);
+    let mut reaching = all.iter().filter(|s| s.port == port && loopback_of(s.addr) == Some(addr) && (s.addr == addr || !exact)).peekable();
+    reaching.peek().is_some() && reaching.all(|s| own.contains(s))
+}
+
 /// The previews this shell started, as the roots whose process trees are looked at for listeners. Only previews are offered:
 /// a terminal's or a chat's program never is, whatever port it listens on.
 fn preview_roots(started: Vec<(u32, u32, std::path::PathBuf, Option<u64>)>) -> Vec<Root> {
@@ -79,23 +96,34 @@ fn listeners_from(rows: Result<Vec<PortRow>, String>) -> Option<Vec<Listener>> {
     rows.ok().map(|rows| preview_listeners(&rows))
 }
 
-/// Where this machine's own previews listen, asked afresh each time since a preview can end at any moment. The shell's
-/// `Previews` answers it in the app; the tests give a list of their own, so the gates built on it are tested without
-/// starting a process. `None` is a look that failed, which never says yes.
+/// Where this machine's own previews listen, and every other program on a port, asked afresh each time since a preview can
+/// end, and another program start, at any moment. The shell's `Previews` answers it in the app; the tests give lists of
+/// their own, so the gates built on it are tested without starting a process. `None` is a look that failed, which never
+/// says yes. Both reads walk processes, so they are asked only off the main thread (`Standing` says why).
 trait PreviewPorts: Send + Sync {
     fn listening(&self) -> Option<Vec<Listener>>;
-    /// The address a window for `port` loads, when one of the previews listens there.
+    /// Every socket on this machine listening on `port`, whoever's it is (`running::listening_on`). It is asked after
+    /// `listening`, so that a socket bound between the two reads is found by the second, and only for a port one of the
+    /// previews listens on.
+    fn everyone(&self, port: u16) -> Option<Vec<Listener>>;
+    /// The address a window for `port` loads, when one of the previews listens there and no other program does.
     fn address(&self, port: u16) -> Option<IpAddr> {
-        loaded_address(&self.listening()?, port)
+        let own = self.listening()?;
+        let addr = loaded_address(&own, port)?;
+        alone_at(&own, &self.everyone(port)?, addr, port).then_some(addr)
     }
-    /// Whether a preview still listens where `addr` and `port` reach.
+    /// Whether a preview still listens where `addr` and `port` reach, and no other program does.
     fn owns(&self, addr: IpAddr, port: u16) -> bool {
-        self.listening().is_some_and(|listeners| listens_at(&listeners, addr, port))
+        let Some(own) = self.listening() else { return false };
+        listens_at(&own, addr, port) && self.everyone(port).is_some_and(|all| alone_at(&own, &all, addr, port))
     }
 }
 impl PreviewPorts for Previews {
     fn listening(&self) -> Option<Vec<Listener>> {
         listeners_from(ports(self))
+    }
+    fn everyone(&self, port: u16) -> Option<Vec<Listener>> {
+        crate::running::listening_on(port).ok()
     }
 }
 
@@ -125,8 +153,9 @@ fn page_ready(loaded: bool, current: Option<&Url>, expected: &Url) -> Result<boo
 const STANDING_MAX_AGE: Duration = Duration::from_secs(5);
 
 /// What the newest look at a view's preview found, and when it was made. WebKit calls the navigation hook on the main
-/// thread, where a walk of the preview's processes (a table read for each of up to four hundred of them) stalls the whole
-/// app, so the hook never walks: it asks this, which every look the commands make writes. The commands run off the main
+/// thread, where a walk of the preview's processes (a table read for each of up to four hundred of them), and the read of
+/// every listener on the machine after it, would stall the whole app, so the hook never walks: it asks this, which every
+/// look the commands make writes. The commands run off the main
 /// thread and look at every picture, control and input, about once a second while anyone watches. A look older than
 /// `STANDING_MAX_AGE`, or none yet, is not believed, so a window that nobody looks at any more follows nothing.
 struct Standing(Mutex<Option<(Instant, bool)>>);
@@ -549,9 +578,14 @@ mod tests {
     /// The IPv4 loopback, where most test previews listen; `lo(port)` is the origin a window for one there is held to.
     const LO: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
     fn lo(port: u16) -> Url { origin(LO, port) }
-    fn on(addr: &str, port: u16) -> Listener { Listener { addr: addr.parse().unwrap(), port } }
+    /// The kernel's names for the sockets in these tests: a preview's, and another program's. A socket is its address, port
+    /// and name together, so two of a preview's on different addresses may share one here.
+    const OURS: u64 = 1;
+    const THEIRS: u64 = 2;
+    fn on(addr: &str, port: u16) -> Listener { Listener { addr: addr.parse().unwrap(), port, socket: OURS } }
+    fn theirs(addr: &str, port: u16) -> Listener { Listener { addr: addr.parse().unwrap(), port, socket: THEIRS } }
     fn row(kind: Kind, ports: Vec<u16>) -> PortRow {
-        let listeners = ports.iter().map(|&port| Listener { addr: LO, port }).collect();
+        let listeners = ports.iter().map(|&port| Listener { addr: LO, port, socket: OURS }).collect();
         PortRow { kind, session: 1, folder: String::new(), ports, listeners, config: None, url: None }
     }
     /// A row whose sockets are at the exact addresses a test names.
@@ -588,14 +622,24 @@ mod tests {
         assert!(preview_roots(vec![]).is_empty());
         // What the look found decides, and a look that could not be made never says yes.
         let found = || Ok(vec![row(Kind::Preview, vec![5173]), row(Kind::Pty, vec![9999])]);
-        let seen = Listening(Mutex::new(listeners_from(found()).unwrap()));
+        let seen = Listening::of(listeners_from(found()).unwrap());
         assert_eq!(seen.address(5173), Some(LO)); assert_eq!(seen.address(9999), None); assert_eq!(seen.address(5174), None);
         assert!(seen.owns(LO, 5173) && !seen.owns(LO, 9999) && !seen.owns(LO, 5174));
         // A look that failed is no answer at all, never "none listen", and through the trait it opens and keeps nothing.
         for failed in ["no home folder", "unsupported"] { assert!(listeners_from(Err(failed.into())).is_none(), "{failed}"); }
         struct LookFailed;
-        impl PreviewPorts for LookFailed { fn listening(&self) -> Option<Vec<Listener>> { None } }
+        impl PreviewPorts for LookFailed {
+            fn listening(&self) -> Option<Vec<Listener>> { None }
+            fn everyone(&self, _: u16) -> Option<Vec<Listener>> { None }
+        }
         assert_eq!(LookFailed.address(5173), None); assert!(!LookFailed.owns(LO, 5173));
+        // Nor does a look that found the preview but could not read every other listener on the machine (item 108m).
+        struct OthersUnread;
+        impl PreviewPorts for OthersUnread {
+            fn listening(&self) -> Option<Vec<Listener>> { Some(vec![on("127.0.0.1", 5173)]) }
+            fn everyone(&self, _: u16) -> Option<Vec<Listener>> { None }
+        }
+        assert_eq!(OthersUnread.address(5173), None); assert!(!OthersUnread.owns(LO, 5173));
     }
     #[test]
     fn a_window_loads_the_address_its_preview_listens_on_and_never_the_other_program_on_the_port() {
@@ -641,6 +685,76 @@ mod tests {
         assert!(!listens_at(&lan, "192.168.1.5".parse().unwrap(), 5173));
         assert!(!listens_at(&[], LO, 5173));
     }
+    /// Item 108m: the gate reads every socket on the port, not only the previews', so another program that stands where a
+    /// window is loaded keeps it shut, however well the preview's own sockets look.
+    #[test]
+    fn a_window_is_held_only_where_no_other_programs_socket_takes_its_connections() {
+        let v6: IpAddr = "::1".parse().unwrap();
+        let alone = |own: &[Listener], others: &[Listener], addr: IpAddr| {
+            let all: Vec<Listener> = own.iter().chain(others).copied().collect();
+            alone_at(own, &all, addr, 5173)
+        };
+        // The review's case: a preview on the wildcard `::`, as Next.js and Express listen, is loaded at `::1`, and another
+        // program of the same user's binds exactly `::1` with its port (Node's SO_REUSEADDR lets it beside the wildcard). It
+        // takes every connection, though every look still finds the preview listening.
+        let wild = [on("::", 5173)];
+        assert_eq!(loaded_address(&wild, 5173), Some(v6));
+        assert!(listens_at(&wild, v6, 5173));
+        assert!(alone(&wild, &[], v6));
+        assert!(!alone(&wild, &[theirs("::1", 5173)], v6));
+        // So with IPv4: a preview on `0.0.0.0` is loaded at `127.0.0.1`, and a program on exactly that takes it.
+        let wild4 = [on("0.0.0.0", 5173)];
+        assert!(alone(&wild4, &[], LO));
+        assert!(!alone(&wild4, &[theirs("127.0.0.1", 5173)], LO));
+        // A program on the same wildcard shares the connections (both sockets with SO_REUSEPORT), and so does one on the
+        // same exact address as a preview's own: neither is the preview's, so both refuse.
+        assert!(!alone(&wild, &[theirs("::", 5173)], v6));
+        let exact = [on("::1", 5173)];
+        assert!(!alone(&exact, &[theirs("::1", 5173)], v6));
+        // A wildcard never takes a connection from a socket on exactly its address, and a socket on another address, in
+        // either family, or on another port takes none of these: none of them refuses.
+        assert!(alone(&exact, &[theirs("::", 5173)], v6));
+        assert!(alone(&wild4, &[theirs("::", 5173), theirs("::1", 5173), theirs("127.0.0.1", 5174), theirs("192.168.1.5", 5173)], LO));
+        assert!(alone(&wild, &[theirs("0.0.0.0", 5173), theirs("127.0.0.1", 5173), theirs("::1", 5174), theirs("fd12::5", 5173)], v6));
+        // A socket is the preview's only when its own read found that very one: the same address and port under another
+        // name is another program's.
+        assert!(alone(&wild, &[on("::", 5173)], v6));
+        assert!(!alone(&wild, &[Listener { socket: 7, ..on("::", 5173) }], v6));
+        // The read of everyone must still find the preview's own socket there: one gone from it answers nothing.
+        assert!(!alone_at(&wild, &[], v6, 5173));
+        assert!(!alone_at(&wild, &[on("::", 5174), theirs("::1", 5174)], v6, 5173));
+        // A preview with a socket on `::1` and one on `::` is reached at `::1` by the exact one, which a wildcard cannot take.
+        let both = [on("::", 5173), Listener { socket: 3, ..on("::1", 5173) }];
+        assert_eq!(loaded_address(&both, 5173), Some(v6));
+        assert!(alone(&both, &[theirs("::", 5173)], v6));
+        assert!(!alone(&both, &[theirs("::1", 5173)], v6));
+    }
+    #[test]
+    fn another_program_on_the_loaded_address_keeps_a_window_shut_and_closes_one_that_is_open() {
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let views = Views::default();
+        let v6: IpAddr = "::1".parse().unwrap();
+        // A preview on the wildcard `::`, and another program on exactly `::1` with its port.
+        let ports = Arc::new(Listening::at(&[("::", 5173)]));
+        ports.beside(&[("::1", 5173)]);
+        assert_eq!(ports.address(5173), None);
+        assert!(!ports.owns(v6, 5173));
+        let dynamic: Arc<dyn PreviewPorts> = ports.clone();
+        assert_eq!(views.open(&handle, &dynamic, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
+        assert!(handle.get_webview_window(LABEL).is_none() && views.live.lock().unwrap().is_none());
+        // The other program ends, and the window opens at `::1`.
+        ports.beside(&[]);
+        let id = views.open(&handle, &dynamic, 5173, "Preview".into(), "Taking control".into()).unwrap().view;
+        assert_eq!(handle.get_webview_window(LABEL).unwrap().url().unwrap().as_str(), "http://[::1]:5173/");
+        let standing = views.live.lock().unwrap().as_ref().unwrap().standing.clone();
+        views.live.lock().unwrap().as_ref().unwrap().ready.store(true, Ordering::Release);
+        assert_eq!(views.check(&handle, ports.as_ref(), &id), Ok(true));
+        // It starts again on `::1`: the next look closes the window though the preview never stopped, and the window's
+        // navigation hook, which asks nobody but the newest look, follows nothing more.
+        ports.beside(&[("::1", 5173)]);
+        assert_eq!(views.check(&handle, ports.as_ref(), &id).err().as_deref(), Some("no_preview"));
+        assert!(!standing.holds(Instant::now()));
+    }
     #[test]
     fn input_without_take_control_is_dropped() {
         let delivered = AtomicUsize::new(0);
@@ -660,19 +774,27 @@ mod tests {
         assert_eq!(views.prepare(previews.as_ref(), 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
         assert!(views.live.lock().unwrap().is_none());
     }
-    /// Where a test says this machine's previews listen, which it can change under a live view.
-    struct Listening(Mutex<Vec<Listener>>);
+    /// Where a test says this machine's previews listen, and where other programs do, either of which it can change under a
+    /// live view.
+    struct Listening { own: Mutex<Vec<Listener>>, others: Mutex<Vec<Listener>> }
     impl Listening {
+        fn of(own: Vec<Listener>) -> Self { Self { own: Mutex::new(own), others: Mutex::new(Vec::new()) } }
         /// `ports` on the IPv4 loopback.
-        fn on(ports: &[u16]) -> Self { Self(Mutex::new(ports.iter().map(|&port| Listener { addr: LO, port }).collect())) }
+        fn on(ports: &[u16]) -> Self { Self::of(ports.iter().map(|&port| on("127.0.0.1", port)).collect()) }
         /// Sockets at exact addresses.
-        fn at(sockets: &[(&str, u16)]) -> Self { Self(Mutex::new(sockets.iter().map(|(addr, port)| on(addr, *port)).collect())) }
-        fn stop(&self) { self.0.lock().unwrap().clear(); }
+        fn at(sockets: &[(&str, u16)]) -> Self { Self::of(sockets.iter().map(|(addr, port)| on(addr, *port)).collect()) }
+        fn stop(&self) { self.own.lock().unwrap().clear(); }
         /// The previews listen at these sockets from now on.
-        fn move_to(&self, sockets: &[(&str, u16)]) { *self.0.lock().unwrap() = sockets.iter().map(|(addr, port)| on(addr, *port)).collect(); }
+        fn move_to(&self, sockets: &[(&str, u16)]) { *self.own.lock().unwrap() = sockets.iter().map(|(addr, port)| on(addr, *port)).collect(); }
+        /// Another program listens at these sockets from now on, beside the previews.
+        fn beside(&self, sockets: &[(&str, u16)]) { *self.others.lock().unwrap() = sockets.iter().map(|(addr, port)| theirs(addr, *port)).collect(); }
     }
     impl PreviewPorts for Listening {
-        fn listening(&self) -> Option<Vec<Listener>> { Some(self.0.lock().unwrap().clone()) }
+        fn listening(&self) -> Option<Vec<Listener>> { Some(self.own.lock().unwrap().clone()) }
+        fn everyone(&self, port: u16) -> Option<Vec<Listener>> {
+            let (own, others) = (self.own.lock().unwrap(), self.others.lock().unwrap());
+            Some(own.iter().chain(others.iter()).copied().filter(|l| l.port == port).collect())
+        }
     }
     fn live(port: u16) -> Live {
         Live { id: "preview-1".into(), port, addr: LO, title: "Preview".into(), control_title: "Taking control".into(), held: false, frames: Frames::default(),
@@ -699,27 +821,33 @@ mod tests {
         assert_eq!(views.prepare(&some, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("busy"));
         assert_eq!(views.live.lock().unwrap().as_ref().map(|v| v.port), Some(5173));
     }
-    /// Listeners a test hands out, and how many times it was asked: each ask is a walk of the process table in the app.
-    struct Counting { listeners: Vec<Listener>, looks: AtomicUsize }
+    /// Listeners a test hands out, and how many times each read was asked for: each is a walk of processes in the app, the
+    /// previews' own (`looks`) and every process this user runs (`scans`).
+    struct Counting { listeners: Vec<Listener>, looks: AtomicUsize, scans: AtomicUsize }
     impl PreviewPorts for Counting {
         fn listening(&self) -> Option<Vec<Listener>> { self.looks.fetch_add(1, Ordering::Relaxed); Some(self.listeners.clone()) }
+        fn everyone(&self, port: u16) -> Option<Vec<Listener>> {
+            self.scans.fetch_add(1, Ordering::Relaxed);
+            Some(self.listeners.iter().copied().filter(|l| l.port == port).collect())
+        }
     }
     #[test]
     fn a_busy_machine_answers_busy_before_it_reads_the_process_table() {
-        let (views, previews) = (Views::default(), Counting { listeners: vec![on("127.0.0.1", 5173)], looks: AtomicUsize::new(0) });
-        let looks = || previews.looks.load(Ordering::Relaxed);
+        let (views, previews) = (Views::default(), Counting { listeners: vec![on("127.0.0.1", 5173)], looks: AtomicUsize::new(0), scans: AtomicUsize::new(0) });
+        let reads = || (previews.looks.load(Ordering::Relaxed), previews.scans.load(Ordering::Relaxed));
         let id = views.prepare(&previews, 5173, "Preview".into(), "Taking control".into()).unwrap();
-        assert_eq!(looks(), 1);
-        // The slot is taken: another opening is refused as busy, whatever port and words it brings, and costs no look at all.
+        assert_eq!(reads(), (1, 1));
+        // The slot is taken: another opening is refused as busy, whatever port and words it brings, and costs no read at all.
         for (port, title) in [(5173, "Preview"), (9999, "Preview"), (5173, ""), (0, "two\nlines")] {
             assert_eq!(views.prepare(&previews, port, title.into(), "Taking control".into()).err().as_deref(), Some("busy"), "{port} {title:?}");
         }
-        assert_eq!(looks(), 1);
+        assert_eq!(reads(), (1, 1));
         assert_eq!(views.live.lock().unwrap().as_ref().map(|v| v.id.clone()), Some(id));
-        // With the slot free the next opening does look, and a port no preview listens on is still refused for it.
+        // With the slot free the next opening does look, and a port no preview listens on is still refused for it, without
+        // the read of every process: the machine is read only for a port a preview holds.
         *views.live.lock().unwrap() = None;
         assert_eq!(views.prepare(&previews, 9999, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
-        assert_eq!(looks(), 2);
+        assert_eq!(reads(), (2, 1));
     }
     #[test]
     fn the_navigation_hook_believes_only_a_recent_look_that_found_the_preview_there() {
@@ -1101,6 +1229,7 @@ mod tests {
         struct EndsAfterOne(AtomicUsize);
         impl PreviewPorts for EndsAfterOne {
             fn listening(&self) -> Option<Vec<Listener>> { Some(if self.0.fetch_add(1, Ordering::Relaxed) == 0 { vec![on("127.0.0.1", 5173)] } else { vec![] }) }
+            fn everyone(&self, _: u16) -> Option<Vec<Listener>> { Some(vec![on("127.0.0.1", 5173)]) }
         }
         let app = tauri::test::mock_app(); let handle = app.handle().clone();
         let views = Views::default();
