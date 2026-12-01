@@ -14,6 +14,7 @@ import type { MachineWork } from "../work";
 import type { MachineTerminals } from "../terminals";
 import type { MachineViews } from "../views";
 import type { MachineMoves } from "../moves";
+import type { HookDesk } from "../../workflows/hooks";
 
 export const ORIGIN = "https://dev.manut.xyz";
 export const RP: RelyingParty = { id: "dev.manut.xyz", origin: ORIGIN };
@@ -26,7 +27,7 @@ export async function waitFor(check: () => boolean, rounds = 400): Promise<void>
   throw new Error("waited too long");
 }
 
-export function macHarness(options: { origin?: string | null; door?: DoorShell; localDoor?: DoorShell<string[]>; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals; moves?: MachineMoves; views?: MachineViews } = {}) {
+export function macHarness(options: { origin?: string | null; door?: DoorShell; localDoor?: DoorShell<string[]>; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals; moves?: MachineMoves; views?: MachineViews; hooks?: HookDesk } = {}) {
   const relay = new FakeRelay();
   const clock = new ManualClock();
   const keyring = memoryKeyring();
@@ -52,6 +53,7 @@ export function macHarness(options: { origin?: string | null; door?: DoorShell; 
     pushes,
     ...(options.door ? { door: options.door } : {}),
     ...(options.localDoor ? { localDoor: options.localDoor } : {}),
+    ...(options.hooks ? { hooks: options.hooks } : {}),
   });
   const views: RemoteSnapshot["pairing"][] = [];
   remote.subscribe((s) => {
