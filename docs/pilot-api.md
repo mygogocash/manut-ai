@@ -596,6 +596,9 @@ What is written, and by whom:
 | `helper.session_opened` | helper | `helperId` | `ok` |
 | `helper.session_ended` | helper, ending their own shop session (`POST /v1/shops/session/end`) | `helperId` | `ok` |
 | `owner.session_ended` | the owner's linked account, by its id, ending its own shop session | `ownerAccountId` | `ok` |
+| `owner_line.code_issued` | operator, after AuthObject kept the code ("Owner messages on LINE", below) | none: never the code | `ok` |
+| `owner_line.linked` | owner, through LINE (no id), in the write that links them; not again when the same LINE user sends the code again | none: never who they are on LINE | `ok` |
+| `owner_line.unlinked` | operator, in the write that unlinks; nothing when nobody was linked | none | `ok` |
 | `helper.removed` | operator, or the owner from a session | `helperId` | `ok` |
 | `away.set`, `away.cleared` | operator, or the owner from a session | `helperId` (who covers, or covered) | `ok` |
 | `request.passed_on` | helper | `requestId`, `taskId` | `ok` |
@@ -1674,6 +1677,12 @@ type OwnerCard = {
   record, and each brief by date (`pilot.briefs`). All of them are in the shop's export and deleted with the shop.
   The daily run also drops expired codes and closed guess windows, so no LINE user id is kept longer than the guess
   limit needs it.
+- **Audit log.** Getting a code, the owner linking and unlinking are each an entry in the shop's log ("Audit log",
+  above), since whoever is linked receives the shop's cards and its customers' words. No entry names the code or who
+  the owner is on LINE. The cards and briefs are not in the log: each is kept on its own record, which the export
+  carries.
+- **Not the owner's linked account.** This link says where Manut AI's messages to the owner go on LINE and signs
+  nobody in. The owner's linked account ("Several shops", below) is another link, made with another kind of code.
 
 ## One origin
 

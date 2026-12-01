@@ -13,6 +13,7 @@
 ///   rest. Writes need the Worker's `x-pilot` header, as the pilot's do.
 
 import { APPROVAL_LINK_TTL_MS } from "./approval-link";
+import { actorOr, auditPut } from "./audit-log";
 import { readJsonBody } from "./body";
 import { LINE_USER_ID } from "./connectors/line";
 import type { BriefCounts } from "./owner-line-messages";
@@ -280,7 +281,7 @@ export async function ownerLineTenantRoute(storage: DurableObjectStorage, reques
     case "/pilot-owner/link":
       return linkOwner(storage, tenant, body);
     case "/pilot-owner/unlink":
-      return unlinkOwner(storage, tenant);
+      return unlinkOwner(storage, tenant, body);
     case "/pilot-owner/card-claim":
       return claimCard(storage, tenant, body);
     case "/pilot-owner/card-settle":
@@ -294,22 +295,38 @@ export async function ownerLineTenantRoute(storage: DurableObjectStorage, reques
 }
 
 /// Puts the owner's LINE user id on the shop. A newer link replaces an older
-/// one: the code was handed to whoever the operator chose.
+/// one: the code was handed to whoever the operator chose. The shop's audit
+/// log says so in the same write (audit-log.ts), naming the owner, through
+/// LINE, with no id: never the LINE user id, which only the export carries.
+/// The same LINE user linking again (LINE's redelivery, or a second send of
+/// the code) changes who is linked in no way, so it logs nothing.
 async function linkOwner(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
   const { lineUserId } = body;
   if (typeof lineUserId !== "string" || !LINE_USER_ID.test(lineUserId)) return json({ error: "invalid_request" }, 400);
   const shop = await storage.get<PilotShopRecord>(pilotKeys.shop(tenant));
   if (!shop) return json({ error: "not_found" }, 404);
-  await storage.put(pilotKeys.shop(tenant), { ...shop, ownerLineUserId: lineUserId, ownerLinkedAt: new Date().toISOString() });
+  const logged = shop.ownerLineUserId === lineUserId ? {} : await auditPut(storage, tenant, { actor: { kind: "owner" },
+    action: "owner_line.linked", subject: {}, outcome: "ok" }, "owner_line.linked");
+  await storage.put({
+    [pilotKeys.shop(tenant)]: { ...shop, ownerLineUserId: lineUserId, ownerLinkedAt: new Date().toISOString() },
+    ...logged,
+  });
   return json({ shopName: shop.name });
 }
 
-async function unlinkOwner(storage: DurableObjectStorage, tenant: string) {
+/// Takes the owner's LINE user id off the shop, logged in the same write by
+/// the actor the Worker names (the operator's Access identity). Unlinking a
+/// shop whose owner is not linked changes nothing and logs nothing.
+async function unlinkOwner(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
   const shop = await storage.get<PilotShopRecord>(pilotKeys.shop(tenant));
   if (!shop) return json({ error: "not_found" }, 404);
   if (shop.ownerLineUserId === undefined) return json({ unlinked: false });
   const { ownerLineUserId: _id, ownerLinkedAt: _at, ...rest } = shop;
-  await storage.put(pilotKeys.shop(tenant), rest);
+  // An actor the log cannot keep becomes a counted miss rather than a wrong name, and the unlink goes ahead.
+  const who = actorOr(body.actor, { kind: "system" });
+  const logged = await auditPut(storage, tenant, who ? { actor: who, action: "owner_line.unlinked", subject: {},
+    outcome: "ok" } : null, "owner_line.unlinked");
+  await storage.put({ [pilotKeys.shop(tenant)]: rest, ...logged });
   return json({ unlinked: true });
 }
 

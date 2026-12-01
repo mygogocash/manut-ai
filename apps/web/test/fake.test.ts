@@ -10,7 +10,12 @@ import browserControlSource from "../../api/src/browser-control.ts?raw";
 import routineSetupSource from "../../api/src/routine-setup.ts?raw";
 import routineStoreSource from "../../api/src/routine-store.ts?raw";
 import routinesSource from "../../api/src/routines.ts?raw";
+// The API's rules for owner messages on LINE, read as text for the same reason: the practice world and the console keep a
+// copy of them (src/api/ownerLine.ts), which must say what the API's own rules say.
+import ownerLineRulesSource from "../../api/src/owner-line-rules.ts?raw";
+import ownerLineStoreSource from "../../api/src/owner-line-store.ts?raw";
 import { templates as packageTemplates } from "../../../packages/shop-templates/src/index";
+import * as ownerLineRules from "../src/api/ownerLine";
 import { apiList } from "./apiAuditLog";
 import {
   createFakeApi, DEMO_DELETION_TOKENS, DEMO_TOKENS, lineSignature, PRACTICE_CHANNEL_SECRET, PRACTICE_OWNER_CODES,
@@ -2921,6 +2926,30 @@ describe("owner messages on LINE in practice mode", () => {
     expect((await api.listActions("shop_baanmali")).find((a) => a.actionId === proposed.actionId)?.ownerCard).toBeUndefined();
   });
 
+  it("keeps the API's own numbers for codes, guesses and a card's claim, and reads a code as the API does", () => {
+    // Each constant as the API's source writes it, a product of whole numbers, worked out here rather than evaluated.
+    const apiNumber = (source: string, name: string) => {
+      const written = new RegExp(`export const ${name} = ([0-9 *]+);`).exec(source)?.[1];
+      expect(written, `${name} in the API's source`).toBeDefined();
+      return written!.split("*").reduce((product, factor) => product * Number(factor.trim()), 1);
+    };
+    for (const name of ["LINK_CODE_DIGITS", "LINK_CODE_TTL_MS", "GUESS_LIMIT", "GUESS_WINDOW_MS"] as const) {
+      expect(ownerLineRules[name], name).toBe(apiNumber(ownerLineRulesSource, name));
+    }
+    expect(ownerLineRules.CLAIM_LEASE_MS).toBe(apiNumber(ownerLineStoreSource, "CLAIM_LEASE_MS"));
+    // The same reading of a message as a code: Thai and full-width digits as digits, spaces and hyphens dropped, nothing else.
+    for (const line of [
+      "return text.replace(/[๐-๙０-９]/g, (digit) => {",
+      "return String(code >= 0xff10 ? code - 0xff10 : code - 0x0e50);",
+      'const plain = asciiDigits(text).replace(/[\\s-]/g, "");',
+      "return new RegExp(`^[0-9]{${LINK_CODE_DIGITS}}$`).test(plain) ? plain : null;",
+    ]) {
+      expect(ownerLineRulesSource).toContain(line);
+    }
+    expect(ownerLineRules.linkCodeAttempt("๑๒๓๔ ５６７８")).toBe("12345678");
+    expect(ownerLineRules.linkCodeAttempt("1234-5678 ok")).toBeNull();
+  });
+
   it("replaces a practice world saved before owner messages on LINE, whether it is a version behind or only lacks them", async () => {
     // Version 14 is the last world with no link codes and no wrong guesses; one that says it is version 15 but lacks either is
     // replaced too, rather than read without them.
@@ -2937,6 +2966,28 @@ describe("owner messages on LINE in practice mode", () => {
       // The world was read as a fresh one: Fon is linked on LINE again.
       expect(await linkedAt(api, "shop_baanmali")).toBeDefined();
     }
+  });
+
+  it("logs a code, a link and an unlink as the API does, and never the code or who the owner is on LINE", async () => {
+    const api = createFakeApi({ now: () => NOW });
+    const { code } = await api.createOwnerLinkCode("shop_sabaitea");
+    await says(api, DAO, code);
+    // The same owner again, and an unlink with nobody linked, change nothing and log nothing.
+    await says(api, DAO, code);
+    await api.unlinkOwnerLine("shop_sabaitea");
+    await api.unlinkOwnerLine("shop_sabaitea");
+    const log = (await api.listAudit("shop_sabaitea", { limit: 200 })).entries;
+    expect(log.filter((entry) => entry.action.startsWith("owner_line."))
+      .map(({ actor, action, subject, outcome }) => ({ actor, action, subject, outcome }))).toEqual([
+      { actor: { kind: "operator", email: null }, action: "owner_line.unlinked", subject: {}, outcome: "ok" },
+      { actor: { kind: "owner" }, action: "owner_line.linked", subject: {}, outcome: "ok" },
+      { actor: { kind: "operator", email: null }, action: "owner_line.code_issued", subject: {}, outcome: "ok" },
+    ]);
+    expect(JSON.stringify(log)).not.toContain(DAO);
+    expect(JSON.stringify(log)).not.toContain(code);
+    // Baan Mali's sample log tells how Fon was linked, so the console's words for both show in practice.
+    expect((await api.listAudit("shop_baanmali", { limit: 200 })).entries.map((entry) => entry.action))
+      .toEqual(expect.arrayContaining(["owner_line.code_issued", "owner_line.linked"]));
   });
 
   it("forgets a deleted shop's code, and sets Manut AI's account without ever answering its secrets", async () => {

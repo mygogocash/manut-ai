@@ -619,6 +619,53 @@ describe("the morning brief", () => {
   });
 });
 
+describe("the shop's audit log", () => {
+  type Entry = { actor: Record<string, unknown>; action: string; subject: Record<string, unknown>; outcome: string };
+
+  /// The shop's whole log as the operator reads it, newest first, and its owner-line entries alone.
+  async function logOf(tenant: string) {
+    const read = await admin<{ entries: Entry[] }>("GET", `/v1/admin/audit?tenant=${encodeURIComponent(tenant)}&limit=200`);
+    expect(read.status).toBe(200);
+    const ownerLine = read.body.entries.filter((entry) => entry.action.startsWith("owner_line."))
+      .map(({ actor, action, subject, outcome }) => ({ actor, action, subject, outcome }));
+    return { whole: JSON.stringify(read.body), ownerLine };
+  }
+
+  it("logs a code, a link and an unlink by who did each, and never the code or who the owner is on LINE", async () => {
+    const shop = await newShop();
+    const minted = await linkCode(shop.tenant);
+    expect(minted.status).toBe(200);
+    const owner = lineUser();
+    await ownerSays(owner, minted.body.code);
+    // The same owner sending the code again (LINE's redelivery) is linked again, which changes nothing to log.
+    await ownerSays(owner, minted.body.code);
+    expect(replyTexts().slice(-2)).toEqual([expect.stringContaining("Done."), expect.stringContaining("Done.")]);
+    expect((await admin("POST", "/v1/admin/pilot/owner-line/unlink", { tenant: shop.tenant })).body).toEqual({ unlinked: true });
+    // Unlinking a shop whose owner is not linked changes nothing, so it logs nothing.
+    expect((await admin("POST", "/v1/admin/pilot/owner-line/unlink", { tenant: shop.tenant })).body).toEqual({ unlinked: false });
+
+    const { whole, ownerLine } = await logOf(shop.tenant);
+    expect(ownerLine).toEqual([
+      { actor: { kind: "operator", email: null }, action: "owner_line.unlinked", subject: {}, outcome: "ok" },
+      { actor: { kind: "owner" }, action: "owner_line.linked", subject: {}, outcome: "ok" },
+      { actor: { kind: "operator", email: null }, action: "owner_line.code_issued", subject: {}, outcome: "ok" },
+    ]);
+    expect(whole).not.toContain(owner);
+    expect(whole).not.toContain(minted.body.code);
+  });
+
+  it("logs nothing for a code refused while owner messages are off, nor for a wrong code", async () => {
+    const shop = await newShop();
+    await setFlags({ ownerLine: false });
+    expect((await linkCode(shop.tenant)).status).toBe(403);
+    await setFlags({ ownerLine: true });
+    const minted = await linkCode(shop.tenant);
+    await ownerSays(lineUser(), minted.body.code === "00000000" ? "11111111" : "00000000");
+    expect(replyTexts().at(-1)).toBe(WRONG);
+    expect((await logOf(shop.tenant)).ownerLine.map((entry) => entry.action)).toEqual(["owner_line.code_issued"]);
+  });
+});
+
 describe("export and deletion", () => {
   it("exports the owner's link, cards and briefs with the shop, and deleting it forgets its live code", async () => {
     const shop = await newShop(false);

@@ -25,6 +25,7 @@
 /// card's one way to act is the approval page's single settle-once decision.
 
 import { mintApprovalToken } from "./approval-link";
+import { appendAudit, type AuditActor } from "./audit-log";
 import { readBodyBytes, readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import {
@@ -51,7 +52,7 @@ import {
   type OwnerLineAccountRecord,
   type RedeemOutcome,
 } from "./owner-line-store";
-import { isLive, noShop, originOf, readAction, readShop, viewState, type PilotEnv } from "./pilot";
+import { isLive, noShop, operatorIdentity, originOf, readAction, readShop, viewState, type PilotEnv } from "./pilot";
 import type { InboundMessage, PilotReplyRecord, PilotShopRecord } from "./pilot-store";
 import type { ActionProposalJSON } from "./task-object";
 import { authCall, credStub, tenantCall } from "./tenant-data";
@@ -116,7 +117,9 @@ export async function ownerLineRoute(
   flags: OwnerFlags,
 ): Promise<Response | null> {
   if (url.pathname === OWNER_LINE_WEBHOOK && request.method === "POST") return receiveWebhook(request, env, ctx, flags);
-  if (url.pathname === ADMIN_BASE || url.pathname.startsWith(`${ADMIN_BASE}/`)) return operatorRoute(request, url, env, flags);
+  if (url.pathname === ADMIN_BASE || url.pathname.startsWith(`${ADMIN_BASE}/`)) {
+    return operatorRoute(request, url, env, ctx, flags);
+  }
   return null;
 }
 
@@ -209,7 +212,8 @@ async function setAccount(env: PilotEnv, body: Record<string, unknown>): Promise
 // and an exact ADMIN_METHODS entry, all checked before this runs)
 // ---------------------------------------------------------------------------
 
-async function operatorRoute(request: Request, url: URL, env: PilotEnv, flags: OwnerFlags): Promise<Response> {
+async function operatorRoute(request: Request, url: URL, env: PilotEnv, ctx: ExecutionContext,
+  flags: OwnerFlags): Promise<Response> {
   const route = `${request.method} ${url.pathname}`;
   if (route === `GET ${ADMIN_BASE}`) {
     const account = await readAccount(env).catch(() => undefined);
@@ -226,8 +230,10 @@ async function operatorRoute(request: Request, url: URL, env: PilotEnv, flags: O
   if (!isValidTenant(body.tenant)) return json({ error: "tenant_required" }, 400);
   const shop = await readShop(env, body.tenant);
   if (!shop) return noShop(env, body.tenant);
-  if (route === `POST ${ADMIN_BASE}/link-codes`) return issueLinkCode(env, shop, flags);
-  if (route === `POST ${ADMIN_BASE}/unlink`) return unlinkOwner(env, shop);
+  // Who the shop's audit log names for a code or an unlink: the operator's Access identity (audit-log.ts).
+  const actor: AuditActor = { kind: "operator", email: await operatorIdentity(ctx) };
+  if (route === `POST ${ADMIN_BASE}/link-codes`) return issueLinkCode(env, shop, flags, actor);
+  if (route === `POST ${ADMIN_BASE}/unlink`) return unlinkOwner(env, shop, actor);
   if (route === `POST ${ADMIN_BASE}/cards`) return retryCard(env, shop, body, flags);
   return json({ error: "not_found" }, 404);
 }
@@ -255,8 +261,10 @@ async function hashCode(secret: string, code: string): Promise<string> {
 /// `POST /v1/admin/pilot/owner-line/link-codes`: a new code for the shop's
 /// owner, answered once and kept only as its hash. It retires the shop's
 /// previous code. It needs the flag on and the account set, since without
-/// them the owner's message would get no answer.
-async function issueLinkCode(env: PilotEnv, shop: PilotShopRecord, flags: OwnerFlags): Promise<Response> {
+/// them the owner's message would get no answer. The code is kept in
+/// AuthObject, so the shop's audit log is told after it is kept, best effort,
+/// and never holds the code.
+async function issueLinkCode(env: PilotEnv, shop: PilotShopRecord, flags: OwnerFlags, actor: AuditActor): Promise<Response> {
   if (!(await flags()).ownerLine) return disabled();
   const account = await readAccount(env).catch(() => undefined);
   if (account === undefined) return json({ error: "account_unavailable" }, 503);
@@ -274,6 +282,7 @@ async function issueLinkCode(env: PilotEnv, shop: PilotShopRecord, flags: OwnerF
     }).catch(() => null);
     if (issued?.status === 409) continue;
     if (!issued?.ok) break;
+    await appendAudit(env, shop.tenant, { actor, action: "owner_line.code_issued", subject: {}, outcome: "ok" });
     return json({ code, expiresAt: new Date(expiresAtMs).toISOString() });
   }
   return json({ error: "code_unavailable" }, 503);
@@ -282,7 +291,8 @@ async function issueLinkCode(env: PilotEnv, shop: PilotShopRecord, flags: OwnerF
 /// `POST /v1/admin/pilot/owner-line/unlink`: the owner gets no more cards or
 /// briefs until linked again. The shop's live code goes first, so no code
 /// issued before this can link the owner back. It works with the flag off.
-async function unlinkOwner(env: PilotEnv, shop: PilotShopRecord): Promise<Response> {
+/// The shop's object logs the unlink, by `actor`, in the write that makes it.
+async function unlinkOwner(env: PilotEnv, shop: PilotShopRecord, actor: AuditActor): Promise<Response> {
   const forgot = await authCall(env, "/owner-line/codes/forget", {
     method: "POST",
     headers: { "content-type": "application/json", "x-admin": "1" },
@@ -292,7 +302,7 @@ async function unlinkOwner(env: PilotEnv, shop: PilotShopRecord): Promise<Respon
   const unlinked = await tenantCall(env, shop.tenant, "/pilot-owner/unlink", {
     method: "POST",
     headers: { "content-type": "application/json", "x-pilot": "1" },
-    body: JSON.stringify({ tenant: shop.tenant }),
+    body: JSON.stringify({ tenant: shop.tenant, actor }),
   }).catch(() => null);
   if (!unlinked?.ok) return json({ error: "unlink_unavailable" }, 503);
   return json((await unlinked.json()) as { unlinked: boolean });

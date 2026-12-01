@@ -720,6 +720,9 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     const shop = code ? db.shops.find((s) => s.tenant === code.tenant) : undefined;
     if (code && shop && at < Date.parse(code.expiresAt) && (!code.claimedBy || code.claimedBy === lineUserId)) {
       code.claimedBy = lineUserId;
+      // The owner, through LINE, with no id: the log never names who they are there. The same user linking again changes
+      // nothing, so it is not logged again.
+      if (shop.ownerLineUserId !== lineUserId) audit(shop.tenant, { kind: "owner" }, "owner_line.linked", {});
       shop.ownerLineUserId = lineUserId;
       shop.ownerLinkedAt = iso(at);
       return;
@@ -2033,6 +2036,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         if (!db.ownerLineAccount) throw new ApiError(409, "account_not_set");
         const expiresAt = iso(now() + LINK_CODE_TTL_MS);
         db.linkCodes = [...db.linkCodes.filter((c) => c.tenant !== tenant), { tenant, hash, expiresAt }];
+        // Logged as the API logs it: who got a code, never the code.
+        audit(tenant, PRACTICE_OPERATOR, "owner_line.code_issued", {});
         return { code, expiresAt };
       });
     },
@@ -2046,6 +2051,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         if (!shop.ownerLineUserId) return { unlinked: false };
         delete shop.ownerLineUserId;
         delete shop.ownerLinkedAt;
+        audit(tenant, PRACTICE_OPERATOR, "owner_line.unlinked", {});
         return { unlinked: true };
       }),
 
@@ -2643,6 +2649,10 @@ function sampleAudit(at: number, tenant: string, connectionId: string): FakeAudi
     entry(tenant, 11 * 24 * 60, operator, "owner.linked", { ownerAccountId: SAMPLE_OWNER_ACCOUNT }),
     entry(tenant, 11 * 24 * 60 - 4, fon, "owner.session_opened", { ownerAccountId: SAMPLE_OWNER_ACCOUNT }),
     entry(tenant, 3 * 24 * 60, fon, "owner.session_opened", { ownerAccountId: SAMPLE_OWNER_ACCOUNT }),
+    // Fon's LINE linked to Manut AI's practice account three days ago, on a code an operator got ten minutes before. Neither
+    // names the code nor who Fon is on LINE.
+    entry(tenant, 3 * 24 * 60 + 10, operator, "owner_line.code_issued", {}),
+    entry(tenant, 3 * 24 * 60, owner, "owner_line.linked", {}),
     entry(tenant, 70, operator, "reply.proposed", reply("act_tracking", "msg_tracking")),
     entry(tenant, 40, operator, "reply.proposed", reply("act_nok", "msg_nok")),
     entry(tenant, 10, operator, "reply.proposed", reply("act_ploy", "msg_ploy")),

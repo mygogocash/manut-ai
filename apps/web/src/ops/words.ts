@@ -493,6 +493,21 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "owner.session_opened": () => "signed in to the shop on a device",
   "owner.session_ended": () => "signed out of the shop on a device",
   "helper.session_ended": () => "signed out on a device",
+  // Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): where Manut AI's cards and morning brief go. The log
+  // never holds the code or who the owner is on LINE, so the words name only the shop's owner. The API writes the code and
+  // the unlink as an operator's and the link as the owner's; the words read right for anyone.
+  "owner_line.code_issued": (entry, { ownerName }) =>
+    entry.actor.kind === "owner"
+      ? "asked for a code to link their LINE to Manut AI's account"
+      : `asked for a code to link ${ownerName}'s LINE to Manut AI's account`,
+  "owner_line.linked": (entry, { ownerName }) =>
+    entry.actor.kind === "owner"
+      ? "linked their LINE to Manut AI's account, so cards and the morning brief go there"
+      : `linked ${ownerName}'s LINE to Manut AI's account`,
+  "owner_line.unlinked": (entry, { ownerName }) =>
+    entry.actor.kind === "owner"
+      ? "unlinked their LINE from Manut AI's account"
+      : `unlinked ${ownerName}'s LINE from Manut AI's account, so no more cards or briefs go there`,
   // A shop its owner made in the app, signed in, with no operator (docs/several-shops.md, "A shop its owner makes"). The
   // log names the owner's account by its id, which the actor says.
   "shop.made_by_owner": () => "made the shop themselves in the app, with no operator",
