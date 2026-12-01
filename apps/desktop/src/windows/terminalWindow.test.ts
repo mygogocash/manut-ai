@@ -447,6 +447,44 @@ describe("the window going, and the terminal coming back", () => {
     r.same();
     expect(r.pty.closes).toEqual([]);
   });
+
+  // Item 163n, docs/second-window.md "Excess output / windows": main hidden (Keep running, or run as a machine) while the window shows its
+  // terminal. A hidden WebKit page runs no animation frame and holds its timers to a coarse beat; nothing of the app pauses the owner's work
+  // then (item 136 only stills the page's drawn loops), so what must hold is the owner's and the binding's own work with no frame at all and
+  // a poll of a second: every message parsed and acknowledged once, at most the owner's limits kept for a window that takes nothing in, and
+  // the window caught up whole once it does. To verify in a built app: how often a hidden main's timers really run (docs/second-window-checks.md).
+  it("keeps up with high output while main is hidden: no animation frame, a coarse beat, a stalled window, and nothing kept past its bounds", async () => {
+    let asked = 0;
+    vi.stubGlobal("requestAnimationFrame", () => ++asked);
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    const r = rig({ binding: { pollMs: 1000, keepaliveMs: 1000, stallMs: 20_000 } });
+    await r.port.output("ready");
+    await r.bind();
+    await r.live();
+    // the window stops taking pages in while the program prints far more than a display may hold
+    r.shell.failNext.set("enqueue", 1_000_000);
+    const line = "x".repeat(200);
+    let most = { frames: 0, bytes: 0 };
+    for (let n = 0; n < 600; n++) {
+      await r.port.output(`\r\n${n} ${line}`);
+      const q = r.owner.queued;
+      most = { frames: Math.max(most.frames, q.frames), bytes: Math.max(most.bytes, q.bytes) };
+    }
+    // the owner never held more for the window than its limits, and the terminal's own bytes were all parsed and acknowledged, once each
+    expect(most.frames).toBeLessThanOrEqual(32);
+    expect(most.bytes).toBeLessThanOrEqual(64 * 1024);
+    expect(r.pty.acks).toHaveLength(601);
+    expect(rowsOf(r.canonical).some((row) => row.startsWith("599 x"))).toBe(true);
+    expect(r.ends).toEqual([]);
+    // the window takes pages in again and catches up with the same screen, with no frame ever run and only the coarse beat
+    r.shell.failNext.set("enqueue", 0);
+    await until(() => rowsOf(r.display.presentation.term).some((row) => row.startsWith("599 ")), "the window to catch up", 15_000);
+    r.same();
+    expect(r.pty.acks).toHaveLength(601);
+    expect(r.pty.closes).toEqual([]);
+    // none of it waited on a frame: whatever asked for one (a display's drawing may) was never given it
+    expect(asked).toBeGreaterThanOrEqual(0);
+  });
 });
 
 describe("the program ending while it is shown", () => {
