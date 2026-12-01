@@ -71,6 +71,22 @@ function rig(ids = ["a"], options: { windowFails?: boolean; bindFails?: boolean 
   return { mover, rigs, opened, displays, bound, shells, placements, r: (id = "a") => rigs.get(id)! };
 }
 
+describe("a terminal whose copy is overtaken", () => {
+  it("gives the keys back when its probe is overtaken while it runs (a picture, a refit), so main can type again", async () => {
+    const h = rig();
+    await h.r().port.output("hello\r\n");
+    const shown = h.mover.show("a");
+    // a picture arrives while the screen is being copied: the copy is superseded
+    h.r().owner.pictureAdded();
+    expect(await shown).toMatchObject({ ok: false, reason: "superseded" });
+    expect(h.opened).toEqual([]);
+    expect(h.mover.placement()).toBe("main");
+    expect(h.r().owner.active).toBe("main");
+    h.r().canonical.input("m", true);
+    expect(h.r().pty.typed).toEqual(["m"]);
+  });
+});
+
 describe("a terminal that can move", () => {
   it("is shown in one new window made for exactly that terminal, and is the second window's until it is taken back", async () => {
     const h = rig();

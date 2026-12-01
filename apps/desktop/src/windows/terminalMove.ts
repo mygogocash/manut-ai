@@ -74,6 +74,9 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
     // it was. A copy that can be made is kept by the owner for the display, which reuses it if it is still the newest.
     const probe = await owner.capture();
     if (!probe.supported) {
+      // Any refusal gives the keys and the size back to main: `capture` took them for the display it was copying for, and one
+      // that was overtaken while it ran (a refit of main's terminal, a picture) does not give them back by itself (163j review).
+      owner.close();
       move("main");
       return refused(probe.reason, explainRefusal(probe.reason));
     }
