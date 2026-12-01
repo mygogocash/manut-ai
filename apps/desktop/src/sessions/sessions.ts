@@ -28,7 +28,7 @@ import { readTermSettings } from "./term/settings";
 import { forgetHistory, pruneHistory, watchHistorySetting } from "./term/history";
 import { savedPanelKeys } from "../terminal/state";
 import { LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
-import { acpRow, agentDef, agentLabel, asksFirst, continues, draftAgent, draftFolder, draftOpen, hermesOnly, installLine, isBuiltin, isGone, isShell, isTerminalRec, OPEN_KEY, opensAs, pushRecent, savedOpen, RECENT_KEY, registerAcp, sessionMode, folderName, type AgentId, type OpenAs, type Unseen, type SessionRec } from "./agents";
+import { acpRow, agentDef, agentLabel, asksFirst, continues, draftAgent, draftFolder, draftOpen, hermesOnly, installLine, isAgentId, isBuiltin, isGone, isShell, isTerminalRec, OPEN_KEY, opensAs, pushRecent, savedOpen, RECENT_KEY, registerAcp, SHELL, sessionMode, folderName, type AgentId, type OpenAs, type Unseen, type SessionRec } from "./agents";
 import { clearSuggestion, noteSuggestion } from "../chat/suggestion";
 import { suggestOn, suggestWorks } from "../lib/suggest";
 import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./titleWords";
@@ -40,7 +40,8 @@ import { localBot } from "../peers/peerKey";
 import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
 import { createSentFiles, type Prepared } from "./sentFiles";
 import { createSteerQueue } from "./steerQueue";
-import { createTerminals, loadXterm, type Xterm } from "./terminals";
+import { createTerminals, loadXterm, type Adoptable, type Xterm } from "./terminals";
+import { isDaemonId, type DaemonHeld } from "./term/daemon";
 import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFile, EventOf, Msg } from "../lib/protocol";
 import { settleApproval } from "../chat/cards/respond";
 import { afterBranchRead, beforeBranchRead, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
@@ -128,6 +129,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** TERMINALS sessions put back after a restart whose kept history goes into their terminal before their program's
    *  first output (once). */
   const histBack = new Set<string>();
+  /** TERMINALS rows whose program the terminal helper keeps (item 153f): their terminal takes it up again instead of starting
+   *  one, once; where the helper no longer has it the row does what a restart always did. */
+  const adopts = new Map<string, Adoptable>();
   /** Each TERMINALS session's history keeping (term/history.ts). */
   const histOf = new Map<string, { touch: () => void; stop: () => void; flush: () => void }>();
   watchHistorySetting(host);
@@ -1678,6 +1682,40 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return id;
   };
 
+  // ---- kept terminals the page does not have a row for (item 153f) --------------------------------------------------------
+
+  /** The helper's names of the programs this page has a row for (taken up or about to be), so what else it keeps can be offered. */
+  const keptIds = (): Set<string> => new Set([...state.list.flatMap((r) => (r.daemon ? [r.daemon] : [])), ...[...adopts.values()].map((a) => a.daemon)]);
+
+  /** Open a kept program the page has no row for (its record was cleared) as a TERMINALS row: the row's terminal takes the
+   *  program up, with its screen as it stands. Null when the program is not one the page can show (an agent it does not know). */
+  const openKept = (held: DaemonHeld): string | null => {
+    if (!held.running || !isDaemonId(held.id) || keptIds().has(held.id)) return null;
+    // only the person's shell or an agent the page offers: a name it does not know is left to the list's Stop
+    const agent: AgentId | null = held.label === "shell" ? SHELL : isAgentId(held.label) && (isBuiltin(held.label) || !!acpRow(held.label)) && asksFirst(held.label) ? held.label : null;
+    if (!agent || !host.daemonAdopt) return null;
+    const id = `s${++seq}`;
+    const asTerminal = !isShell(agent) && sessionMode(state.agents, { agent }) !== "terminal";
+    const r: SessionRec = { id, linkId: freshLinkId(), agent, cwd: held.folder, startedAt: held.startedAtMs, status: "starting", view: "terminal", ...(asTerminal ? { open: "terminal" as const } : {}), fgAgent: null };
+    adopts.set(id, { daemon: held.id, auto: false });
+    set({ list: [r, ...state.list] });
+    store().actions.openSession(id);
+    return id;
+  };
+
+  /** Stop a kept program the page has no row for: only ever a press. It is taken up for a moment and then closed, as any
+   *  terminal is, so the helper hangs it up and then kills it after a grace period. False when the helper no longer has it. */
+  const stopKept = async (held: DaemonHeld): Promise<boolean> => {
+    if (!host.daemonAdopt) return false;
+    try {
+      const a = await host.daemonAdopt(held.id, () => undefined, () => undefined);
+      await host.close(a.id);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   /** The CLI running in the foreground of session `id`'s terminal (the shell's foreground-process event), or null. */
   const setSessionFg = (id: string, agent: string | null) => {
     const r = rec(id);
@@ -1946,6 +1984,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histOf,
     termAgain,
     histBack,
+    adopts,
   });
   const { termRuns, disposeTerm, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
 
@@ -2079,7 +2118,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * oh-my-hermes folder chat is attached again (`folder.resume`), paused with the reason when the bridge refuses; any
    * other running one comes back paused; ended ones stay ended (with Restart).
    */
-  const restore = (saved: SavedSession[], manual = false) => {
+  const restore = (saved: SavedSession[], manual = false, closedAt?: number) => {
     if (restored || state.list.length > 0) return;
     restored = true;
     if (!saved.length) {
@@ -2169,6 +2208,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // a TERMINALS Claude Code or Codex session that was running continues its own conversation in a fresh terminal;
       // an oh-my-hermes one starts again, and `omh` reopens what it dropped there
       const termAuto = !manual && !terminalOnly && s.running && mode === "terminal" && termComesBack(s);
+      // a terminal the helper kept through the restart is taken up again, whatever it would have done without the helper (item
+      // 153f): the row starts, and its terminal adopts the program. Nothing starts if the helper no longer has it.
+      const adoptable = !terminalOnly && s.running && mode === "terminal" && !!s.daemon && !!host.daemonAdopt && !s.helperOf;
       // an oh-my-hermes folder chat that was running is attached again (rule 3: only one the bridge made)
       const folderAuto = !manual && s.running && mode === "hermes" && !!s.agentSession && !!s.bot && !folderTaken.has(`${s.bot}\0${s.agentSession}`);
       if (folderAuto) folderTaken.add(`${s.bot}\0${s.agentSession}`);
@@ -2180,7 +2222,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // a chat agent comes back as its chat (its terminal view would start the program on sight)
         view: mode === "terminal" ? "terminal" : "chat",
         ...(s.open === "terminal" ? { open: s.open } : {}),
-        status: auto || termAuto || folderAuto ? "starting" : s.failed ? "failed" : "exited",
+        status: auto || termAuto || folderAuto || adoptable ? "starting" : s.failed ? "failed" : "exited",
         exitCode: s.running ? null : (s.exitCode ?? null),
         ...(s.error && !s.running ? { error: s.error } : {}),
         ...(s.agentSession ? { agentSession: s.agentSession } : {}),
@@ -2206,9 +2248,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.continuedIn ? { continuedIn: s.continuedIn } : {}),
         ...(s.job ? { job: s.job } : {}),
         ...(s.helperOf ? { helperOf: s.helperOf } : {}),
-        ...(s.running && !auto && !termAuto && !folderAuto ? { paused: true } : {}),
+        ...(s.running && !auto && !termAuto && !folderAuto && !adoptable ? { paused: true } : {}),
       };
       list.push(r);
+      if (adoptable) adopts.set(s.id, { daemon: s.daemon!, auto: termAuto, ...(closedAt !== undefined ? { closedAt } : {}) });
       seq = Math.max(seq, Number(s.id.slice(1)) || 0);
       if (mode !== "terminal") {
         keys.set(s.id, `agent:${s.id}`);
@@ -2266,7 +2309,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     });
     if (again.length) void ready().then(() => Promise.all(again.filter(({ id }) => !procs.has(id)).map(({ id, resume: rid }) => startAgentChat(id, rid))));
     // their terminals are made and started now, off the page (a view that opens one later takes it as it is)
-    const now = [...termAgain].filter((id) => !omhLater.includes(id));
+    const now = [...new Set([...termAgain, ...adopts.keys()])].filter((id) => !omhLater.includes(id));
     if (now.length && typeof document !== "undefined") void loadXterm().then((m) => now.forEach((id) => startOffPage(m, id)));
     // the folder chats once the bridge has put back the bots: refused or failed, a row is paused with the reason
     if (folderAgain.length)
@@ -2645,6 +2688,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     /** The chat linked by Continue with that works in session `id`'s lane now, so `id` waits (null: none). */
     waitsFor,
     startTerminal,
+    keptIds,
+    openKept,
+    stopKept,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,

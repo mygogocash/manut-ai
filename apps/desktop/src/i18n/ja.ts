@@ -30,6 +30,7 @@ import { cont } from "./ja/cont";
 import { copy } from "./ja/copy";
 import { ctl } from "./ja/ctl";
 import { customize } from "./ja/customize";
+import { daemon } from "./ja/daemon";
 import { dev } from "./ja/dev";
 import { diff } from "./ja/diff";
 import { disk } from "./ja/disk";
@@ -204,6 +205,7 @@ export const ja: Record<Key, string> = {
   ...copy,
   ...ctl,
   ...customize,
+  ...daemon,
   ...dev,
   ...diff,
   ...disk,

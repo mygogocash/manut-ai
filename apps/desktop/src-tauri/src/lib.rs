@@ -855,12 +855,77 @@ async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Stop every session. `main.tsx` calls this once per page load, before any UI renders, so a reloaded
-/// window leaves nothing running unseen.
+/// Stop every session the helper does not keep. The page calls this once per page load, before any UI renders, so a
+/// reloaded window leaves nothing running unseen. The terminals the helper keeps (item 153, behind its switch) are let go
+/// of and never ended: the new page adopts them (`daemon_adopt`). With the switch off nothing is kept, so this stops every
+/// session, as it always did.
 #[tauri::command]
 async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || sessions.close_all()).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || sessions.close_unkept()).await.map_err(|e| e.to_string())
+}
+
+// ---- the terminal helper, page-facing (item 153f). These `daemon_*` commands are the only ones that reach it, and each
+// ---- answers with names and numbers: no path, key, frame or descriptor of the helper (rule S12, pinned in
+// ---- `term_daemon/page.rs`). Everything they decide is decided there.
+
+/// Where the helper stands, read only: the saved switch and quit answer, the helper's state and version from its own files
+/// and, when the switch is on and a helper already runs, what it keeps. Never starts a helper.
+#[tauri::command]
+async fn daemon_status(shell: State<'_, Shell>) -> Result<term_daemon::settings::Status, String> {
+    let sessions = shell.sessions.clone();
+    let home = user_home().unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || term_daemon::page::status(&home, &sessions)).await.map_err(|e| e.to_string())
+}
+
+/// Take up a terminal the helper keeps (named by an id `daemon_status` listed) for a new page. The answer is the
+/// terminal's replay and modes (`term_daemon::page`), and only the output after them reaches `on_data`, the exit `on_exit`.
+/// The terminal is then used through the existing `session_*` commands. `gone` when the helper no longer has it.
+#[tauri::command]
+async fn daemon_adopt(app: AppHandle, shell: State<'_, Shell>, id: String, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<tauri::ipc::Response, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let sessions = shell.sessions.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let (local, bytes) = term_daemon::page::adopt(&sessions, &id, move |ev| match ev {
+                Output::Data(b) => {
+                    let _ = on_data.send(InvokeResponseBody::Raw(b));
+                }
+                Output::Exit(code) => {
+                    let _ = on_exit.send(code);
+                }
+            })?;
+            watch_foreground(&sessions, &app, local);
+            Ok(tauri::ipc::Response::new(bytes))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, shell, id, on_data, on_exit);
+        Err("unavailable".to_string())
+    }
+}
+
+/// Stop everything the helper keeps, behind the page's card, which names how many programs run. Only when that is the
+/// number that runs: any other stops nothing and says how many run now (rule S9).
+#[tauri::command]
+async fn daemon_stop_all(shell: State<'_, Shell>, expected: u32) -> Result<term_daemon::page::StopAnswer, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || term_daemon::page::stop_all(&sessions, expected as usize)).await.map_err(|e| e.to_string())
+}
+
+/// Settings, Terminal: the saved switch and the quit answer (`ask`, `keep` or `stop`). Ends nothing.
+#[tauri::command]
+fn daemon_set(on: Option<bool>, quit: Option<String>) -> Result<term_daemon::page::Switch, String> {
+    term_daemon::page::set(&user_home()?, on, quit.as_deref())
+}
+
+/// The quit card's answer (`keep`, `stop` or `cancel`; `always` saves it). Taken only after the shell asked.
+#[tauri::command]
+fn daemon_quit(app: AppHandle, answer: String, always: Option<bool>) -> Result<(), String> {
+    term_daemon::page::answer(&app, &answer, always.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -2321,6 +2386,7 @@ pub fn run() {
             let keys: Box<dyn computer::snap::Hotkeys> = Box::new(computer::snap::Nowhere);
             app.manage(computer::snap::Snap::start(user_home().ok(), keys, cfg!(target_os = "macos") && !app_store::APP_STORE));
             app.manage(Arc::new(std::sync::Mutex::new(running::ResourceMeter::default())));
+            app.manage(term_daemon::page::QuitState::default());
             app.manage(Shell {
                 logins: accounts::Logins::new(),
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
@@ -2339,6 +2405,13 @@ pub fn run() {
         if let RunEvent::Reopen { .. } = event {
             tray::show_main(handle);
         }
+        // A quit with terminals kept in the helper asks first (item 153f): the exit is held, the page draws the card, and its
+        // answer asks to exit again. An update's restart never asks, and nothing here ever ends a kept terminal.
+        if let RunEvent::ExitRequested { code, api, .. } = &event {
+            if term_daemon::page::exit_requested(handle, *code) {
+                api.prevent_exit();
+            }
+        }
         if let RunEvent::Exit = event {
             // Real quits, including a window close set to quit, remove the proxy while its port is still held.
             remote_door::shutdown();
@@ -2348,7 +2421,8 @@ pub fn run() {
                 power.quit();
             }
             if let Some(shell) = handle.try_state::<Shell>() {
-                shell.sessions.close_all();
+                // the terminals the helper keeps are let go of, and run on, unless the person said Stop; the rest ends as it always has
+                shell.sessions.quit(term_daemon::page::exit_keeps(handle));
                 shell.chats.close_all();
                 shell.buddy.close_all();
                 shell.previews.close_all();
@@ -2391,7 +2465,11 @@ fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 /// Every command the page may call (`invoke_handler` in `run` refuses them all to the outpost's window).
 fn commands(invoke: tauri::ipc::Invoke) -> bool {
     let answer: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
-        term_daemon::daemon_status,
+        daemon_status,
+        daemon_adopt,
+        daemon_stop_all,
+        daemon_set,
+        daemon_quit,
         windows::windows_bootstrap,
         windows::windows_publish,
         windows::windows_snapshot,

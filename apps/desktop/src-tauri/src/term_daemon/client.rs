@@ -21,13 +21,35 @@ fn failed() -> String {
 }
 type Sink = Arc<Mutex<Box<dyn FnMut(crate::sessions::Output) + Send>>>;
 type Reply = mpsc::SyncSender<Result<Message, String>>;
+
+/// What the reader thread has filed for a session the page is attaching. The replay is whatever `output` frames come
+/// before that session's `replay_end`, so the thread, which sees the frames in the order the helper wrote them, is the one
+/// place that can cut between replay and live output without a race.
+enum Replay {
+    /// Before `replay_end`: each frame is replay, and none reaches the session's sink.
+    Collecting(Vec<Vec<u8>>),
+    /// After it: later frames are live output and go to the sink, while the frames already filed wait for the attach.
+    Done(Vec<Vec<u8>>),
+}
+
 struct Inner {
     write: Mutex<UnixStream>,
     serial: Mutex<()>,
     waiting: Mutex<Option<Reply>>,
     sinks: Mutex<HashMap<String, Sink>>,
+    replay: Mutex<HashMap<String, Replay>>,
     dead: AtomicBool,
     io: AtomicU64,
+}
+
+/// What attaching a kept terminal for the page gives back: its record, the screen's replay in the order the helper sent
+/// it, the modes at the moment of attach and how many bytes the helper's ring had already dropped. Nothing here is a
+/// frame, a path of the helper or a descriptor.
+pub struct Attached {
+    pub record: SessionRecord,
+    pub replay: Vec<Vec<u8>>,
+    pub modes: super::modes::TerminalModesSnapshot,
+    pub dropped: u64,
 }
 impl Drop for Inner {
     fn drop(&mut self) {
@@ -51,6 +73,7 @@ impl Client {
             serial: Mutex::new(()),
             waiting: Mutex::new(None),
             sinks: Mutex::new(HashMap::new()),
+            replay: Mutex::new(HashMap::new()),
             dead: AtomicBool::new(false),
             io: AtomicU64::new(0),
         });
@@ -161,13 +184,82 @@ impl Client {
         });
         self.inner.sinks.lock().unwrap().remove(id);
     }
+    /// End `id` the way Stop everything does: the program is told to hang up, and the page's terminal for it hears that
+    /// it ended (a row the person closes is removed instead, which [`Client::close`] serves). The sink is taken out
+    /// first, so a byte still on its way is dropped and no late input or credit is sent for it.
+    pub fn stop(&self, id: &str) {
+        let sink = self.inner.sinks.lock().unwrap().remove(id);
+        let _ = self.request(Message::Close {
+            id: id.into(),
+            signal: messages::CloseSignal::Hangup,
+        });
+        if let Some(sink) = sink {
+            (sink.lock().unwrap())(crate::sessions::Output::Exit(None));
+        }
+    }
     pub fn detach(&self, id: &str) -> Result<(), String> {
         if self.inner.sinks.lock().unwrap().remove(id).is_some() {
             self.send(Message::Detach { id: id.into() }, &[])?;
         }
         Ok(())
     }
-    /// 153f supplies a fresh terminal and handles the modes before releasing its queued replay to xterm.
+    /// Attach session `id` for a page that has a fresh terminal: the replay and the modes come back to the caller, and
+    /// only the output that follows `replay_end` reaches `sink`, so the page can apply the modes and draw the replay
+    /// before any live byte (153c's `attachFromDaemon`). The reader thread makes that cut, so there is no moment when
+    /// live bytes can overtake it.
+    ///
+    /// The helper refuses an `attach` it cannot find, and a refusal fails this whole connection (an unanswered error
+    /// cannot be told from the reply to a later request), so the id is looked up first: a session that is gone is
+    /// `Err("gone")` and the connection is untouched.
+    pub fn attach_page<F>(&self, id: &str, sink: F) -> Result<Attached, String>
+    where
+        F: FnMut(crate::sessions::Output) + Send + 'static,
+    {
+        // A page that reloaded still holds the old attachment here. Let go of it before asking for the list: the list's
+        // reply cannot pass a frame the helper wrote for this session before it saw the detach, so none of those old
+        // live bytes can be taken for the start of the replay. (They are in the ring as well, so the replay holds them
+        // once.)
+        if self.inner.sinks.lock().unwrap().contains_key(id) {
+            self.detach(id)?;
+        }
+        let record = self
+            .list()?
+            .into_iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| "gone".to_string())?;
+        self.inner
+            .replay
+            .lock()
+            .unwrap()
+            .insert(id.into(), Replay::Collecting(Vec::new()));
+        let reply = self.attach(id, sink);
+        let filed = self.inner.replay.lock().unwrap().remove(id);
+        match reply {
+            Ok(Message::ReplayEnd { dropped, modes, .. }) => {
+                let replay = match filed {
+                    Some(Replay::Done(chunks)) => chunks,
+                    _ => Vec::new(),
+                };
+                let modes = match modes {
+                    Some(record) => super::modes::TerminalModesSnapshot::decode(&record)
+                        .map_err(|_| failed())?,
+                    None => super::modes::TerminalModesSnapshot::default(),
+                };
+                Ok(Attached {
+                    record,
+                    replay,
+                    modes,
+                    dropped,
+                })
+            }
+            _ => {
+                self.inner.sinks.lock().unwrap().remove(id);
+                Err(failed())
+            }
+        }
+    }
+    /// The lower step of an attach: registers `sink`, asks, and returns the helper's `replay_end`. The caller must
+    /// know the session exists (see [`Client::attach_page`]). The replay's own `output` frames reach `sink`.
     pub fn attach<F>(&self, id: &str, sink: F) -> Result<Message, String>
     where
         F: FnMut(crate::sessions::Output) + Send + 'static,
@@ -199,6 +291,17 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                 inner.io.fetch_add(1, Ordering::Relaxed);
                 match envelope.message {
                     Message::Output { id, .. } => {
+                        // Before an attach's `replay_end` the frame is replay: it is filed for the attach, never sunk.
+                        let filed = match inner.replay.lock().unwrap().get_mut(&id) {
+                            Some(Replay::Collecting(chunks)) => {
+                                chunks.push(tail.to_vec());
+                                true
+                            }
+                            _ => false,
+                        };
+                        if filed {
+                            continue;
+                        }
                         let sink = inner.sinks.lock().unwrap().get(&id).cloned();
                         if let Some(sink) = sink {
                             (sink.lock().unwrap())(crate::sessions::Output::Data(tail.to_vec()));
@@ -222,6 +325,14 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                         break;
                     }
                     reply => {
+                        if let Message::ReplayEnd { id, .. } = &reply {
+                            // From here the session's frames are live output. The cut is made here, on the one thread that
+                            // reads the socket, before the next frame is looked at.
+                            let mut replays = inner.replay.lock().unwrap();
+                            if let Some(Replay::Collecting(chunks)) = replays.remove(id) {
+                                replays.insert(id.clone(), Replay::Done(chunks));
+                            }
+                        }
                         if let Some(tx) = inner.waiting.lock().unwrap().take() {
                             let _ = tx.send(Ok(reply));
                         }
@@ -256,13 +367,18 @@ pub struct Backend {
     home: PathBuf,
     client: Option<Arc<Client>>,
     attempts: u8,
+    /// When a look for a running helper last failed (see [`Backend::existing`]).
+    refused: Option<Instant>,
 }
+/// How long a refused look for a running helper is remembered.
+const REFUSED_FOR: Duration = Duration::from_secs(30);
 impl Backend {
     pub fn new(home: PathBuf) -> Self {
         Self {
             home,
             client: None,
             attempts: 0,
+            refused: None,
         }
     }
     #[cfg(test)]
@@ -271,6 +387,41 @@ impl Backend {
             home: PathBuf::new(),
             client: Some(client),
             attempts: 2,
+            refused: None,
+        }
+    }
+    /// The helper this app is already connected to, or one that is already running and that the saved switch allows.
+    /// Never starts one: reading what is kept (the page's adoption, Settings, the quit card) must not make a helper
+    /// where there is none. A refused connection is not tried again for [`REFUSED_FOR`], so a page that polls cannot
+    /// make the app read the keychain over and over.
+    pub fn existing(&mut self) -> Option<Arc<Client>> {
+        if let Some(client) = &self.client {
+            return client.alive().then(|| client.clone());
+        }
+        if crate::app_store::APP_STORE || !super::settings::enabled(&self.home) {
+            return None;
+        }
+        if self.refused.is_some_and(|at| at.elapsed() < REFUSED_FOR) {
+            return None;
+        }
+        let paths = [self.home.join(".manut/term-daemon"), super::os::fallback()];
+        if !paths.iter().any(|p| super::door::inspect(p).is_ok()) {
+            return None;
+        }
+        let connected = key().ok().and_then(|key| {
+            paths
+                .iter()
+                .find_map(|path| Client::connect(path, Zeroizing::new(*key)).ok())
+        });
+        match connected {
+            Some(client) => {
+                self.client = Some(client.clone());
+                Some(client)
+            }
+            None => {
+                self.refused = Some(Instant::now());
+                None
+            }
         }
     }
     pub fn get(&mut self) -> Option<Arc<Client>> {
@@ -408,5 +559,109 @@ mod tests {
         );
         assert_eq!(client.list().unwrap().len(), 2);
         client.close(&b.id);
+    }
+
+    fn numbers(bytes: &[u8]) -> Vec<u64> {
+        String::from_utf8_lossy(bytes)
+            .split(['\r', '\n'])
+            // the replay starts with the helper's attribute reset
+            .filter_map(|line| {
+                line.trim_start_matches("\u{1b}[0m")
+                    .strip_prefix('n')?
+                    .parse()
+                    .ok()
+            })
+            .collect()
+    }
+    fn consecutive(numbers: &[u64], what: &str) {
+        assert!(numbers.len() > 50, "{what}: only {} lines", numbers.len());
+        assert_eq!(numbers[0], 0, "{what}: the replay starts at the first line");
+        for pair in numbers.windows(2) {
+            assert_eq!(
+                pair[1],
+                pair[0] + 1,
+                "{what}: a line was doubled or lost at {pair:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_replay_and_the_live_output_meet_exactly_once_even_while_the_program_prints() {
+        let client = test_client();
+        let a = client
+            .open(
+                request(
+                    1,
+                    "i=0; while :; do echo n$i; i=$((i+1)); sleep 0.002; done",
+                    true,
+                ),
+                |_| {},
+            )
+            .unwrap();
+        // nobody is attached while it prints, so the helper's ring holds the screen
+        client.detach(&a.id).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let first = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let seen = first.clone();
+        let attached = client
+            .attach_page(&a.id, move |o| {
+                if let crate::sessions::Output::Data(bytes) = o {
+                    seen.lock().unwrap().extend(bytes);
+                }
+            })
+            .unwrap();
+        assert_eq!(attached.record.id, a.id);
+        assert_eq!(attached.dropped, 0);
+        std::thread::sleep(Duration::from_millis(300));
+        // the replay then the live bytes are one unbroken screen: nothing lost at the cut and nothing shown twice
+        let all = [attached.replay.concat(), first.lock().unwrap().clone()].concat();
+        consecutive(&numbers(&all), "first attach");
+        assert!(
+            !first.lock().unwrap().is_empty(),
+            "live output followed the replay"
+        );
+        assert!(!numbers(&attached.replay.concat()).is_empty());
+        // a page that reloads attaches again on the same connection: the old attachment is let go of first, and the
+        // old live frames still on the socket are never taken for the start of the new replay
+        let second = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let seen = second.clone();
+        let again = client
+            .attach_page(&a.id, move |o| {
+                if let crate::sessions::Output::Data(bytes) = o {
+                    seen.lock().unwrap().extend(bytes);
+                }
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let before = first.lock().unwrap().len();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            before,
+            first.lock().unwrap().len(),
+            "the old sink heard nothing after it was let go of"
+        );
+        let all = [again.replay.concat(), second.lock().unwrap().clone()].concat();
+        consecutive(&numbers(&all), "second attach");
+        assert!(client.alive());
+        client.close(&a.id);
+    }
+
+    #[test]
+    fn attaching_a_program_the_helper_does_not_have_is_gone_and_does_not_fail_the_connection() {
+        let client = test_client();
+        let a = client.open(request(1, "read end", true), |_| {}).unwrap();
+        assert_eq!(
+            client
+                .attach_page("s9-0123456789abcdef", |_| {})
+                .err()
+                .as_deref(),
+            Some("gone")
+        );
+        assert!(
+            client.alive(),
+            "a refusal that would have failed the connection was never sent"
+        );
+        assert_eq!(client.list().unwrap().len(), 1);
+        client.close(&a.id);
     }
 }

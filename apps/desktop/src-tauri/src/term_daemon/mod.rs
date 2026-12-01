@@ -11,6 +11,7 @@ pub(crate) mod client;
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod os;
+pub mod page;
 pub mod settings;
 
 pub mod frame;
@@ -44,11 +45,6 @@ pub fn daemon_main(args: &[std::ffi::OsString]) -> Option<i32> {
         return Some(door::main(args));
     }
     Some(1)
-}
-
-#[tauri::command]
-pub fn daemon_status() -> settings::Status {
-    settings::status(&crate::user_home().unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

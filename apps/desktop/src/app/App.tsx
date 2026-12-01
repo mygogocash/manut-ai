@@ -17,6 +17,7 @@ import { DetailsFallback } from "./DetailsFallback";
 import { PanelResizer } from "./PanelResizer";
 import { TermMenu } from "../sessions/term/TermMenu";
 import { CloseToasts } from "../sessions/CloseToasts";
+import { DaemonQuitCard } from "../sessions/term/DaemonCards";
 import { SnapshotNotice } from "../computer/SnapshotNotice";
 import { Palette } from "../palette/Palette";
 import { KeySheet } from "../keysheet/KeySheet";
@@ -179,6 +180,8 @@ export function App() {
       {/* The undo toasts of a closed terminal belong to the app, not to the Code page's list: ⌘W closes the terminal in
           view, and the list is not drawn then. */}
       <CloseToasts />
+      {/* a quit that finds terminals kept in the helper asks here: keep them running, stop them, or stay (item 153f) */}
+      <DaemonQuitCard />
       {/* a press of the snapshot's key that read nothing says why, over whatever is showing (item 104) */}
       <SnapshotNotice />
       {/* ⌘K and the menu's Search open it over whatever is showing */}

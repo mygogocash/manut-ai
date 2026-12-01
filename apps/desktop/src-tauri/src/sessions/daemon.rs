@@ -1,7 +1,7 @@
 //! The app owns launch policy. The daemon receives this final command, never a program named by the page.
 use super::*;
 use crate::term_daemon::{
-    client::Client,
+    client::{Attached, Client},
     messages::{LaunchPlan, OpenRequest},
     records::*,
 };
@@ -110,7 +110,9 @@ impl Sessions {
             })
             .collect()
     }
-    /// 153f calls this for Keep. Explicit Stop continues to use close_all.
+    /// Lets go of every terminal the helper keeps without ending any of them: a quit that keeps them, and a page load,
+    /// whose new page adopts them again. Explicit Stop uses close_all. A detach is a message and never a signal, so the
+    /// programs run on and the helper's ring takes their output.
     pub(crate) fn detach_kept(&self) {
         let remotes: Vec<_> = self
             .remote
@@ -123,6 +125,175 @@ impl Sessions {
             let _ = remote.client.detach(&remote.record.id);
         }
     }
+
+    /// End every program the helper holds: the ones this app has attached, and the ones nobody has (a quit that stops
+    /// ends what the person was told was still running, not only what this page happened to have open). Ended ones are
+    /// let go of too.
+    pub(crate) fn close_kept(&self) {
+        let attached: Vec<_> = self
+            .remote
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, r)| r)
+            .collect();
+        let mut closed = std::collections::HashSet::new();
+        for remote in attached {
+            remote.client.close(&remote.record.id);
+            closed.insert(remote.record.id.clone());
+        }
+        let client = self
+            .daemon
+            .lock()
+            .unwrap()
+            .as_mut()
+            .and_then(|backend| backend.existing());
+        if let Some(client) = client {
+            for record in client.list().unwrap_or_default() {
+                if !closed.contains(&record.id) {
+                    client.close(&record.id);
+                }
+            }
+        }
+    }
+
+    /// What the helper holds now, read from the helper itself, or `None` where this app has none to ask (the switch is
+    /// off, no helper runs, the key is refused). Never starts a helper.
+    pub(crate) fn held_records(&self) -> Option<Vec<SessionRecord>> {
+        let client = self
+            .daemon
+            .lock()
+            .unwrap()
+            .as_mut()
+            .and_then(|backend| backend.existing())?;
+        client.list().ok()
+    }
+
+    /// The shell's id for each program of the helper's this app holds now, by the helper's name for it.
+    pub(crate) fn local_ids(&self) -> std::collections::HashMap<String, u32> {
+        self.remote
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, r)| (r.record.id.clone(), *id))
+            .collect()
+    }
+
+    /// The terminals and the agents (a program that is not the person's shell) the helper keeps running, for the quit
+    /// card and Settings. Ended ones are not counted: nothing runs in them.
+    pub(crate) fn kept_running(&self) -> (usize, usize) {
+        let mut counts = (0, 0);
+        for record in self.held_records().unwrap_or_default() {
+            if matches!(record.status, SessionState::Running {}) {
+                if record.label == "shell" {
+                    counts.0 += 1;
+                } else {
+                    counts.1 += 1;
+                }
+            }
+        }
+        counts
+    }
+
+    /// Attach the kept terminal the helper names `daemon_id` to a new page's terminal. The replay and the modes come
+    /// back to the caller, which hands them to the page whole; only the output after them reaches `sink`, so the page
+    /// can draw the replay before any live byte. `Err("gone")` when the helper no longer has it (a restart of the Mac, a
+    /// stop), which leaves the connection and every other terminal as they were.
+    pub(crate) fn adopt<F>(&self, daemon_id: &str, mut sink: F) -> Result<(u32, Attached), String>
+    where
+        F: FnMut(Output) + Send + 'static,
+    {
+        if !valid_id(daemon_id) {
+            return Err("not a kept terminal".into());
+        }
+        let client = self
+            .daemon
+            .lock()
+            .unwrap()
+            .as_mut()
+            .and_then(|backend| backend.existing())
+            .ok_or("terminal helper unavailable")?;
+        let exited = Arc::new(AtomicBool::new(false));
+        let end = exited.clone();
+        let attached = client.attach_page(daemon_id, move |output| {
+            if matches!(output, Output::Exit(_)) {
+                end.store(true, Ordering::SeqCst);
+            }
+            sink(output);
+        })?;
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        {
+            let mut remote = self.remote.lock().unwrap();
+            // A page that reloaded still holds this terminal under the id its old page was given. That id is let go of,
+            // never closed: the program is the same one.
+            remote.retain(|_, r| r.record.id != daemon_id);
+            remote.insert(
+                id,
+                Remote {
+                    record: attached.record.clone(),
+                    client: client.clone(),
+                    exited,
+                },
+            );
+        }
+        // The helper counted the replay as sent and not yet acknowledged. It reaches the page in this answer and not on
+        // its output channel, so its credit is returned here, once, for exactly the bytes handed over.
+        let bytes: u64 = attached.replay.iter().map(|chunk| chunk.len() as u64).sum();
+        if bytes > 0 {
+            let _ = client.send(
+                crate::term_daemon::messages::Message::Ack {
+                    id: daemon_id.into(),
+                    bytes,
+                },
+                &[],
+            );
+        }
+        Ok((id, attached))
+    }
+
+    /// Stop everything the helper holds, only when exactly `expected` programs run in it: the number the person's card
+    /// named. A different number stops nothing and says what runs now, so the page can ask again about that.
+    pub(crate) fn stop_all(&self, expected: usize) -> StopAll {
+        let Some(records) = self.held_records() else {
+            return StopAll::Unavailable;
+        };
+        let running = records
+            .iter()
+            .filter(|r| matches!(r.status, SessionState::Running {}))
+            .count();
+        if running != expected {
+            return StopAll::Changed(running);
+        }
+        let Some(client) = self
+            .daemon
+            .lock()
+            .unwrap()
+            .as_mut()
+            .and_then(|backend| backend.existing())
+        else {
+            return StopAll::Unavailable;
+        };
+        // an ended one is let go as well (its screen is not wanted once the person has said everything)
+        for record in &records {
+            client.stop(&record.id);
+        }
+        self.remote
+            .lock()
+            .unwrap()
+            .retain(|_, r| !records.iter().any(|record| record.id == r.record.id));
+        StopAll::Stopped(running)
+    }
+}
+
+/// What a Stop everything did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum StopAll {
+    /// This many programs were told to end.
+    Stopped(usize),
+    /// Another number ran than the card named: nothing was stopped; this many run now.
+    Changed(usize),
+    /// There is no helper to stop.
+    Unavailable,
 }
 
 #[cfg(test)]
@@ -224,11 +395,8 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert!(!records[0].attached);
         assert!(matches!(records[0].status, SessionState::Running {}));
-        let (restored, replay) = s.attach_terminal(records[0].clone(), |_| {}).unwrap();
-        assert!(matches!(
-            replay,
-            crate::term_daemon::messages::Message::ReplayEnd { .. }
-        ));
+        let (restored, attached) = s.adopt(&records[0].id, |_| {}).unwrap();
+        assert_eq!(attached.record.id, records[0].id);
         assert_eq!(s.roots()[0].0, restored);
         s.close_all();
     }
@@ -311,42 +479,258 @@ mod tests {
         fallback.close_all();
         std::fs::remove_dir_all(home).unwrap();
     }
-}
 
-impl Sessions {
-    /// Native restoration hook for 153f. The caller gates replay/live output until its fresh xterm has modes.
-    pub(crate) fn attach_terminal<F>(
-        &self,
-        record: SessionRecord,
-        mut sink: F,
-    ) -> Result<(u32, crate::term_daemon::messages::Message), String>
-    where
-        F: FnMut(Output) + Send + 'static,
-    {
-        let client = self
-            .daemon
-            .lock()
+    /// What the page's commands do with a real helper behind the same framed client as production (item 153f).
+    mod for_the_page {
+        use super::*;
+        use crate::term_daemon::page::{adopt, stop_all, Held, StopAnswer};
+
+        fn sessions() -> Arc<Sessions> {
+            let s = Sessions::new();
+            *s.daemon.lock().unwrap() = Some(Backend::connected(test_client()));
+            s
+        }
+        fn start(s: &Sessions, script: &str, sink: impl FnMut(Output) + Send + 'static) -> u32 {
+            let dir = std::path::Path::new("/private/tmp");
+            s.spawn_kept(
+                "shell",
+                command_for(
+                    vec!["/bin/sh".into(), "-c".into(), script.into()],
+                    dir,
+                    None,
+                    &[],
+                ),
+                dir,
+                &[],
+                80,
+                24,
+                sink,
+            )
             .unwrap()
-            .as_mut()
-            .and_then(|backend| backend.get())
-            .ok_or("terminal helper unavailable")?;
-        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        let exited = Arc::new(AtomicBool::new(false));
-        let end = exited.clone();
-        let replay = client.attach(&record.id, move |output| {
-            if matches!(output, Output::Exit(_)) {
-                end.store(true, Ordering::SeqCst);
+        }
+        fn wait_for(mut f: impl FnMut() -> bool) {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !f() {
+                assert!(Instant::now() < until, "timed out");
+                std::thread::sleep(Duration::from_millis(5));
             }
-            sink(output);
-        })?;
-        self.remote.lock().unwrap().insert(
-            id,
-            Remote {
-                record,
-                client,
-                exited,
-            },
-        );
-        Ok((id, replay))
+        }
+        fn collect() -> (Arc<Mutex<Vec<u8>>>, impl FnMut(Output) + Send + 'static) {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let into = seen.clone();
+            (seen, move |o| {
+                if let Output::Data(b) = o {
+                    into.lock().unwrap().extend(b);
+                }
+            })
+        }
+        fn text(seen: &Arc<Mutex<Vec<u8>>>) -> String {
+            String::from_utf8_lossy(&seen.lock().unwrap()).into_owned()
+        }
+
+        #[test]
+        fn what_is_kept_is_named_without_a_path_key_or_descriptor() {
+            let s = sessions();
+            let (_, sink) = collect();
+            let id = start(&s, "read end", sink);
+            let held = s
+                .held_records()
+                .unwrap()
+                .iter()
+                .map(|r| Held::of(r, None))
+                .collect::<Vec<_>>();
+            assert_eq!(held.len(), 1);
+            assert!(held[0].running && held[0].attached && held[0].exit_code.is_none());
+            assert_eq!(held[0].label, "shell");
+            // the page can match the helper's name with the id it already uses, and only for what this app holds
+            assert_eq!(s.local_ids().get(&held[0].id), Some(&id));
+            s.detach_kept();
+            assert!(s.local_ids().is_empty());
+            assert_eq!(s.kept_running(), (1, 0));
+            s.close_all();
+        }
+
+        #[test]
+        fn adopting_hands_over_the_replay_and_modes_whole_and_only_later_output_follows_on_the_channel(
+        ) {
+            let s = sessions();
+            let (_, first) = collect();
+            let id = start(
+                &s,
+                "printf 'first\\n'; read line; printf 'later:%s\\n' \"$line\"; read end",
+                first,
+            );
+            let daemon_id = s.remote_session(id).unwrap().record.id;
+            wait_for(|| s.held_records().is_some());
+            // the page reloads: the reset lets go of the kept terminal and ends nothing
+            std::thread::sleep(Duration::from_millis(150));
+            s.close_unkept();
+            assert!(s
+                .held_records()
+                .unwrap()
+                .iter()
+                .all(|r| matches!(r.status, SessionState::Running {}) && !r.attached));
+            let (live, sink) = collect();
+            let (local, bytes) = adopt(&s, &daemon_id, sink).unwrap();
+            assert_ne!(
+                local, id,
+                "the new page is given a new id; the old one is let go of"
+            );
+            assert!(s.remote_session(id).is_none() && s.remote_session(local).is_some());
+            // the answer: length, JSON, replay
+            let meta = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+            let meta: serde_json::Value = serde_json::from_slice(&bytes[4..4 + meta]).unwrap();
+            assert_eq!(meta["id"], local);
+            assert_eq!(meta["label"], "shell");
+            assert_eq!(meta["cols"], 80);
+            assert_eq!(meta["modes"]["version"], 1);
+            let replay = String::from_utf8_lossy(
+                &bytes[4 + u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize..],
+            )
+            .into_owned();
+            assert!(replay.contains("first"), "{replay}");
+            assert!(
+                text(&live).is_empty(),
+                "nothing of the replay reaches the channel: {}",
+                text(&live)
+            );
+            // input reaches the program through the existing commands, and its answer arrives live, not in the replay
+            s.write(local, b"typed\n").unwrap();
+            wait_for(|| text(&live).contains("later:typed"));
+            assert!(!text(&live).contains("first"));
+            s.close_all();
+        }
+
+        #[test]
+        fn adopting_a_program_the_helper_no_longer_has_is_gone_and_leaves_the_connection_and_the_others_alone(
+        ) {
+            let s = sessions();
+            let (_, sink) = collect();
+            let id = start(&s, "read end", sink);
+            let (_, quiet) = collect();
+            assert_eq!(
+                s.adopt("s99-0123456789abcdef", quiet).err().as_deref(),
+                Some("gone")
+            );
+            assert_eq!(
+                s.adopt("not-an-id", |_| {}).err().as_deref(),
+                Some("not a kept terminal")
+            );
+            assert!(s.remote_session(id).is_some());
+            assert_eq!(s.kept_running(), (1, 0), "the connection still serves");
+            s.close_all();
+        }
+
+        #[test]
+        fn adopting_an_ended_terminal_gives_its_last_screen_and_then_its_exit() {
+            let s = sessions();
+            let (_, sink) = collect();
+            let id = start(&s, "printf 'bye\\n'; exit 7", sink);
+            let daemon_id = s.remote_session(id).unwrap().record.id;
+            wait_for(|| {
+                s.held_records()
+                    .unwrap()
+                    .iter()
+                    .all(|r| matches!(r.status, SessionState::Exited { .. }))
+            });
+            s.close_unkept();
+            let exits = Arc::new(Mutex::new(Vec::new()));
+            let seen = exits.clone();
+            let (local, bytes) = adopt(&s, &daemon_id, move |o| {
+                if let Output::Exit(code) = o {
+                    seen.lock().unwrap().push(code);
+                }
+            })
+            .unwrap();
+            let meta = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+            assert!(String::from_utf8_lossy(&bytes[4 + meta..]).contains("bye"));
+            wait_for(|| !exits.lock().unwrap().is_empty());
+            assert_eq!(*exits.lock().unwrap(), vec![Some(7)]);
+            s.close(local);
+            s.close_all();
+        }
+
+        #[test]
+        fn s9_stop_everything_stops_nothing_unless_the_number_the_card_named_is_the_number_that_runs(
+        ) {
+            let s = sessions();
+            let (_, a) = collect();
+            let (_, b) = collect();
+            let first = start(&s, "read end", a);
+            start(&s, "read end", b);
+            assert_eq!(stop_all(&s, 1), StopAnswer::Changed { running: 2 });
+            assert_eq!(stop_all(&s, 3), StopAnswer::Changed { running: 2 });
+            assert_eq!(stop_all(&s, 0), StopAnswer::Changed { running: 2 });
+            assert_eq!(
+                s.kept_running(),
+                (2, 0),
+                "a card for another number stopped nothing"
+            );
+            assert!(s.remote_session(first).is_some());
+            assert_eq!(stop_all(&s, 2), StopAnswer::Stopped { count: 2 });
+            wait_for(|| s.kept_running() == (0, 0));
+            // and with no helper at all there is nothing to stop
+            assert_eq!(stop_all(&Sessions::default(), 0), StopAnswer::Unavailable);
+        }
+
+        #[test]
+        fn stopping_everything_tells_each_terminal_it_ended() {
+            let s = sessions();
+            let ended = Arc::new(Mutex::new(Vec::new()));
+            let seen = ended.clone();
+            start(&s, "read end", move |o| {
+                if let Output::Exit(code) = o {
+                    seen.lock().unwrap().push(code);
+                }
+            });
+            assert_eq!(stop_all(&s, 1), StopAnswer::Stopped { count: 1 });
+            assert_eq!(
+                *ended.lock().unwrap(),
+                vec![None],
+                "the row hears one exit, with no code"
+            );
+        }
+
+        #[test]
+        fn s9_a_page_load_and_a_quit_that_keeps_end_nothing_the_helper_holds_and_a_quit_that_stops_ends_it(
+        ) {
+            let s = sessions();
+            let (_, a) = collect();
+            let id = start(&s, "read end", a);
+            // a local session (a script, a sign-in) is the app's own and ends with a reset, as it always has
+            let local = s
+                .spawn(
+                    vec!["/bin/sh".into(), "-c".into(), "read end".into()],
+                    std::path::Path::new("/private/tmp"),
+                    None,
+                    &[],
+                    80,
+                    24,
+                    |_| {},
+                )
+                .unwrap();
+            s.close_unkept();
+            assert!(
+                s.live.lock().unwrap().get(&local).is_none(),
+                "an unkept session ended"
+            );
+            assert_eq!(
+                s.kept_running(),
+                (1, 0),
+                "a reload did not end the kept one"
+            );
+            // a quit that keeps
+            let (_, b) = collect();
+            let again = start(&s, "read end", b);
+            s.quit(true);
+            assert!(s.remote.lock().unwrap().is_empty(), "let go of");
+            assert_eq!(s.kept_running(), (2, 0), "a quit with Keep ends nothing");
+            assert!(id != again);
+            // a quit that stops
+            let (_, c) = collect();
+            start(&s, "read end", c);
+            s.quit(false);
+            wait_for(|| s.kept_running() == (0, 0));
+        }
     }
 }

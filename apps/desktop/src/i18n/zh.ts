@@ -30,6 +30,7 @@ import { cont } from "./zh/cont";
 import { copy } from "./zh/copy";
 import { ctl } from "./zh/ctl";
 import { customize } from "./zh/customize";
+import { daemon } from "./zh/daemon";
 import { dev } from "./zh/dev";
 import { diff } from "./zh/diff";
 import { disk } from "./zh/disk";
@@ -204,6 +205,7 @@ export const zh: Record<Key, string> = {
   ...copy,
   ...ctl,
   ...customize,
+  ...daemon,
   ...dev,
   ...diff,
   ...disk,

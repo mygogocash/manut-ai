@@ -853,8 +853,12 @@ fn switch_and_status_are_read_only_and_only_saved_true_enables() {
                 .keys()
                 .cloned()
                 .collect::<Vec<_>>(),
-            ["enabled", "sessions", "state", "version"]
+            ["enabled", "held", "quit", "sessions", "state", "version"]
         );
+        // item 153f: the metadata read lists nothing and says Ask; only the page-facing status, with a helper running, fills `held`
+        assert_eq!(shown["held"], serde_json::json!([]));
+        assert_eq!(shown["quit"], "ask");
+        assert_eq!(shown["sessions"], 0);
         assert!(!temp.0.join(".manut/term-daemon").exists());
     }
 }

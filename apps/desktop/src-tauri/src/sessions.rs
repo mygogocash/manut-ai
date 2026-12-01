@@ -30,6 +30,8 @@ use crate::platform::Os;
 #[cfg(target_os = "macos")]
 #[path = "sessions/daemon.rs"]
 mod daemon;
+#[cfg(target_os = "macos")]
+pub(crate) use daemon::StopAll;
 
 /// One agent program manut may start.
 #[derive(Debug, PartialEq, Eq)]
@@ -1438,18 +1440,43 @@ impl Sessions {
         }
     }
 
-    /// Stop every session now (the app is quitting).
+    /// Stop every session now, those the helper keeps included (the app is quitting and the person chose Stop, or a test).
     pub fn close_all(&self) {
         #[cfg(target_os = "macos")]
-        {
-            let remotes: Vec<_> = self.remote.lock().unwrap().drain().map(|(_, r)| r).collect();
-            for remote in remotes { remote.client.close(&remote.record.id); }
+        self.close_kept();
+        self.close_local();
+    }
+
+    /// What a quit does with this app's sessions: Keep lets go of the helper's, which run on, and ends the rest of the
+    /// app's own; Stop ends everything. Which of them is the person's answer ([`crate::term_daemon::page::exit_choice`]).
+    pub fn quit(&self, keep: bool) {
+        #[cfg(target_os = "macos")]
+        if keep {
+            self.detach_kept();
+            self.close_local();
+            return;
         }
+        let _ = keep;
+        self.close_all();
+    }
+
+    /// Stop every session this app itself holds (a script, a sign-in, a terminal the helper does not keep). The helper's
+    /// are not touched: they are let go of by [`Sessions::detach_kept`] or ended by [`Sessions::close_all`], by a press.
+    pub fn close_local(&self) {
         let all: Vec<(u32, Live)> = self.live.lock().unwrap().drain().collect();
         let handles: Vec<_> = all.into_iter().map(|(id, s)| named(format!("manut-pty-{id}-close"), move || stop(s, Duration::from_millis(400)))).collect();
         for h in handles {
             let _ = h.join();
         }
+    }
+
+    /// What a page load does (the page's reset): whatever an earlier page left running that the helper does not keep ends,
+    /// as it always has ("a reloaded window leaves nothing running unseen"), and the terminals the helper keeps are let
+    /// go of and never ended, so the new page can adopt them (`daemon_adopt`). Ending them is a press, never a reload.
+    pub fn close_unkept(&self) {
+        #[cfg(target_os = "macos")]
+        self.detach_kept();
+        self.close_local();
     }
 
     /// Watch which agent CLI runs in session `id`'s foreground ([`crate::fg`]): `on_change` gets the agent id (or

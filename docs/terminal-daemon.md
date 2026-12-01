@@ -674,6 +674,102 @@ and quit lifecycle are 153f; handover, successor descriptors and lane pipes rema
 real signed-update checks remain 153j. Decisions, final receipts and restored mutation checks are in
 `decisions/153e-daemon-terminals.md`.
 
+### What 153f built
+
+The page's side, behind the switch that is still off. With the switch off, or on a shell older than this item, nothing a person
+sees changes: the page asks the shell nothing about a helper, and every terminal lives and ends with the app as it always did.
+Everything the lead asked for is here except what "What was not run" below names. The code is `src-tauri/src/term_daemon/page.rs`
+(the page's side of the helper), the `daemon_*` commands in `lib.rs`, `sessions/daemon.rs`, and on the page `sessions/term/daemon*.ts`,
+`terminals.ts` (`adoptKept`), `sessions.ts` (`restore`, `openKept`, `stopKept`), `settings/terminal/DaemonSettings.tsx`,
+`sessions/term/DaemonCards.tsx` and `running/KeptTerminals.tsx`. Decisions, with the mutants and the commands, are in
+`decisions/153f-page-adopts.md`.
+
+**The commands the page may call (rule S12).** Five `daemon_*` commands, all in `lib.rs` and nowhere else:
+
+| Command | What it does | What it answers |
+| --- | --- | --- |
+| `daemon_status` | Read only. Still starts nothing and creates nothing. When the switch is on and a helper already runs, it connects to that helper (the app's own connection, or a new one by the keychain key) to list what it keeps. 153d's text said it never connects; this is the one change to it | The saved switch and quit answer, the helper's state and version from its own files, how many programs run, and each program it holds as `Held` (below) |
+| `daemon_adopt` | Takes up a kept terminal the helper names, for a new page (below) | The terminal's replay and modes, and the shell's id for it |
+| `daemon_stop_all` | Stop everything, with `expected`, the number the page's card named | `stopped` with a count, `changed` with the number that runs, or `unavailable` |
+| `daemon_set` | The saved switch and the quit answer, nothing else | The two as saved |
+| `daemon_quit` | The quit card's answer: `keep`, `stop` or `cancel`, and whether to save it | Nothing; the app then asks to exit again |
+
+`session_close_all` keeps its name and arguments and no longer ends the helper's terminals: it ends the sessions the helper does not
+keep and lets go of the ones it does (`Sessions::close_unkept`). The lead's reading of S12 was "a read-only status and Stop
+everything". The switch, the adoption and the quit answer cannot be done without a command each (the page cannot write the saved
+file, take up a terminal or answer the shell), so they are in the pinned list with the reasons in the decisions file. None hands the
+page a path, a key, a frame or a descriptor, and none gives it authority it had no way to use before: `daemon_adopt` attaches only
+what this same app started and kept, `daemon_stop_all` ends what the page could already close one by one with `session_close`,
+and `daemon_quit` is taken only after the shell itself asked (below), so the page cannot make the app quit.
+
+`Held` is `id` (the helper's name for the program: `s12-` and 16 random digits), `label` (`shell` or the agent's id), `folder`,
+`startedAtMs`, `cols`, `rows`, `running`, `exitCode` (null after a signal, or when the helper did not start the program: different from
+0), `attached` and `local` (the shell's id for it when this app holds it, which is how a terminal the page started is matched with the
+helper's name for it). The test pins those keys exactly and refuses, in every answer, a key named `path`, `key`, `socket`, `fd`,
+`descriptor`, `pid`, `frame`, `token`, `secret`, `lock`, `mac`, `nonce`, `env`, `argv`, `meta` or `process`, any text with the
+helper's file names, and 64 hex digits. The page's readers (`sessions/term/daemon.ts`) take only those fields and drop a program
+they cannot read whole.
+
+**Adoption.** `Client::attach_page` (a Codex helper's unfinished idea, rewritten: its draft did not compile and did not cover a page that
+reloads) looks the session up first, because the helper answers an `attach` for an id it does not have with an error, and the client
+fails the whole connection on any unattributed error; a program that is gone is `Err("gone")` and touches nothing. Then the reader
+thread, which sees the frames in the order the helper wrote them, files each `output` frame before the session's `replay_end` as replay
+and sends the later ones to the sink, so there is no moment when live bytes can overtake the cut. A page that reloaded is still
+attached on the same connection: it is let go of first, and a `list` follows, whose reply cannot pass a frame the helper wrote before it
+saw the detach, so an old live frame is never taken for the start of the replay. The test prints numbered lines while it attaches
+twice and checks that the replay and the live bytes make one unbroken run. The answer is the length of the JSON as four big-endian
+bytes, the JSON (`Adopted`, with the decoded modes, which 153c's `attachFromDaemon` takes), then the replay as raw bytes, so a
+512 KiB screen is not a JSON array of numbers. The replay counts as sent and unacknowledged at the helper, and it reaches the page in
+this answer and not on its output channel, so the shell returns its credit once, for exactly those bytes. The page buffers the
+program's output and its end until the replay is drawn, because both can reach it before the answer does (`adoptKept`). A program that
+had ended is its tombstone: its last screen, then its exit.
+
+**The page.** `reset()` calls the same three commands as before, and `session_close_all` now spares the helper's terminals, so a
+reloaded page ends nothing the helper keeps. The resume snapshot saves `daemon` for a terminal row that runs and that the helper
+holds, and reads back only a name the helper could have made. The page learns that name after a start from `daemon_status`'s `local`.
+At restore, a row with a name is put back as `starting` (not `paused`), and its terminal takes the program up when it starts; a
+terminal the helper no longer has does what a restart always did (a row that would have started by itself, a Claude Code or Codex
+terminal with its conversation, starts as before; any other is `paused` for Resume), and nothing is started that the person did
+not ask for. A taken-up terminal draws no dimmed history, because it has its own screen back. It stays a TERMINALS row for life:
+a program that ends meanwhile stays on its row with its last screen and "ended while Manut AI was closed (exit N)" (exit omitted when
+the code is unknown) until the person closes it, and a program that ends while the page watches ends as any terminal's does. The
+row's quiet line "Kept running while Manut AI was closed (2 h 10 min)" is said only for a stay of a minute or more (a page that
+reloaded was not closed), and ends at the person's first key. A kept program the page has no row for (its record was cleared) is
+offered in What keeps running under Kit's panel, "Kept terminals that are not on your list", with Open (a new TERMINALS row that takes it
+up) and Stop (a press on that one program); only programs that run are offered, and one with a row is never listed. The bottom
+panel's shell tabs are not rows and have no resume snapshot of their own here, so with the switch on a kept panel shell is one of
+those programs the next time, to Open or Stop; adopting panel tabs themselves is for a later item.
+
+**Reload, quit and stop.** A page load lets go of what the helper keeps (`close_unkept`), ends the rest as it always did, and adopts again.
+`Sessions::quit(keep)` is what `RunEvent::Exit` now calls: Keep lets go and ends the app's own other sessions; Stop is `close_all`,
+which now ends every program the helper holds, attached or not, because the card named all of them. `ExitRequested` goes through
+`page::exit_requested`: an update's restart never asks and keeps everything; a quit with nothing running in the helper, a saved
+answer of Keep or Stop, an answer already given, or no window to ask in goes ahead; otherwise the exit is held (`prevent_exit`), the
+window is shown and the page is told (`daemon-quit-ask`, with how many terminals and how many agents). The card's answer
+(`daemon_quit`) is taken only after the shell asked and only for ten minutes, it saves the answer for good when the person ticked
+"Do this every time", and it asks to exit again, which now goes ahead. What an exit that goes ahead does with the helper's programs
+is `exit_choice`: only an answer, or the saved Stop, ever ends them. An unanswered quit, a window that was already gone and an
+update keep them (rule S9). The card says "Asks still wait for you: nothing is allowed while Manut AI is closed", its focus starts on
+Keep running and quit, and Stop and quit is the only button that ends anything.
+
+**Settings, Terminal** gains "Terminals that keep running": the switch (On or Off; turning it off ends nothing, and says so), When I
+quit (Ask me, Keep them running, Stop them), the helper's state ("Running", its version, "Keeping 3 programs") and Stop everything.
+The group is drawn only where the shell says something of a helper (its rows are not in the Settings search index, which the search spec
+holds to the rows a plain browser draws), and with the switch off Settings says terminals end when Manut AI quits. The saved file `~/.manut/term-daemon.json` now also holds `quit`; it is written beside the file at 0600 and renamed over it,
+and read with the same bounded, link-refusing open as the switch, so anything unreadable is off and Ask. Stop everything is two
+steps (`sessions/term/stopFlow.ts`): the press reads how many run now and opens a card that names them, and stops nothing; only the
+card's Stop calls `daemon_stop_all`, with that number, and the shell stops nothing if another number runs by then and answers
+how many do.
+
+**Words.** `daemon.*` in all four dictionaries, in their own area files.
+
+**What was not run.** No app window was opened and no keychain, signed build or LaunchServices start was used. Command+Q and the
+tray's Quit reaching `ExitRequested` as the design assumes (**to verify**, 153j with the owner), and a quit with Keep through a real
+second launch that adopts, are checked only by their pure decision and by the page's specs over the mock host. The shell's side is
+tested with a real pseudo-terminal behind the same framed client as production and with the real daemon binary's existing tests; the
+page's side with real xterm and the mock host. `UPDATE_I18N_SNAPSHOT=1` was run and wrote nothing: this tree has no
+`src/i18n/snapshot` and no test reads that variable.
+
 ## Safety rules
 
 Each is pinned by a test that fails when the rule is broken, and each test is checked by removing the guard it names (the

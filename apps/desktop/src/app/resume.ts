@@ -10,6 +10,7 @@ import { parseEntries, type ReachEntry } from "../jobs/reachList";
 import { cleanShellId } from "../sessions/term/settings";
 import { isObj } from "../lib/guards";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
+import { isDaemonId } from "../sessions/term/daemon";
 
 export const RESUME_KEY = "manut.resume";
 export const RESUME_VERSION = 1;
@@ -44,6 +45,9 @@ export interface SavedSession {
   running: boolean;
   /** A New session chat that never started: it comes back as a draft and is never started by the restart. */
   draft?: boolean;
+  /** The terminal helper's name for the program its terminal ran, when the helper kept it (item 153f): the next page load takes
+   *  that program up again when the helper still has it, and does what a restart always did when it does not. */
+  daemon?: string;
   /** Ended ones: how. */
   failed?: boolean;
   /** Its CLI could not continue its conversation: it also offers a new one (SessionRec `resumeFailed`). */
@@ -172,6 +176,8 @@ function parseSession(v: unknown): SavedSession | null {
     running: v.running === true,
   };
   if (isLinkId(v.linkId)) out.linkId = v.linkId;
+  // a name the helper could have made, only for a terminal that ran: anything else is left out, and the row is read as it always was
+  if (isDaemonId(v.daemon) && v.running === true && v.view === "terminal") out.daemon = v.daemon;
   if (v.open === "chat" || v.open === "terminal") out.open = v.open;
   if (v.failed === true) out.failed = true;
   if (v.resumeFailed === true && v.running !== true) out.resumeFailed = true;
