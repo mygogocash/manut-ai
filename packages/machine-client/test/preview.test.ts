@@ -45,6 +45,42 @@ it("a Take control the machine refused is not held, so no click or typing is sen
   expect(await p.click(0.5, 0.5)).toBe(false); expect(await p.text("x")).toBe(false);
   expect(sent).toEqual(["view_input"]);
 });
+it("input the machine refuses means no hold stands there, so it is not delivered and the local hold is dropped to match", async () => {
+  for (const send of ["click", "text"] as const) {
+    const sent: string[] = []; let refuse = false;
+    const p = new MachinePreview(ID, async (_, f) => { sent.push((f.action as Message).kind as string); return refuse ? { t: "refused", reason: "not_taken" } : { t: "done" }; });
+    let changes = 0; p.subscribe(() => { changes++; });
+    await p.control(true); expect(p.held).toBe(true); changes = 0;
+    refuse = true;
+    expect(await (send === "click" ? p.click(0.5, 0.5) : p.text("hello"))).toBe(false);
+    // The screen is told, so it stops offering a hold that does nothing, and nothing more is sent from it.
+    expect([p.held, changes], send).toEqual([false, 1]);
+    expect(await p.click(0.5, 0.5)).toBe(false); expect(await p.text("x")).toBe(false);
+    expect(sent).toEqual(["control", send]);
+  }
+});
+it("an answer to no input at all says nothing about the hold, and only a refusal drops it", async () => {
+  for (const [reply, held] of [[null, true], [{ t: "challenge" }, true], [{ t: "refused", reason: "not_taken" }, false]] as [Message | null, boolean][]) {
+    let input = false;
+    const p = new MachinePreview(ID, async (_, f) => ((f.action as Message).kind === "control" ? { t: "done" } : (input = true, reply)));
+    await p.control(true); expect(await p.click(0.5, 0.5)).toBe(false);
+    expect([input, p.held], JSON.stringify(reply)).toEqual([true, held]);
+  }
+});
+it("a refusal that comes after the person pressed Take control or let go again is of an older hold and changes nothing", async () => {
+  let answer!: (m: Message) => void;
+  const p = new MachinePreview(ID, (_, f) => (f.action as Message | undefined)?.kind === "click" ? new Promise((r) => { answer = r; }) : Promise.resolve({ t: "done" }));
+  await p.control(true);
+  const clicking = p.click(0.5, 0.5);
+  // The person lets go and takes control again while the click is on its way: a new hold, and the old click's refusal is not about it.
+  await p.control(false); await p.control(true);
+  answer({ t: "refused", reason: "not_taken" });
+  expect(await clicking).toBe(false);
+  expect(p.held).toBe(true);
+  // Closing while it waits leaves nothing to drop.
+  const closing = p.click(0.25, 0.25); await p.close(); answer({ t: "refused", reason: "not_taken" });
+  expect(await closing).toBe(false); expect([p.held, p.closed]).toEqual([false, true]);
+});
 it("a late Take control acknowledgement cannot restore a released hold", async () => {
   const answers: ((m: Message) => void)[] = [];
   const states: boolean[] = [];

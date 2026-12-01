@@ -198,9 +198,28 @@ it("release drops queued input before a pending native control change completes"
   await vi.waitFor(()=>expect(s.host.control).toHaveBeenCalled());
   const typing=s.views.action(A,"one",view,{kind:"text",text:"dropped"});
   const release=s.views.action(A,"one",view,{kind:"control",held:false});
-  finish();await Promise.all([take,typing,release]);
+  finish();const [,typed,released]=await Promise.all([take,typing,release]);
   expect(s.host.input).not.toHaveBeenCalled();
   expect(s.host.control).toHaveBeenLastCalledWith(s.native,false);
+  // What the release dropped is refused, not reported as typed; the release itself is done.
+  expect(typed).toBeNull();expect(released).toEqual({});
+});
+it("input sent without a hold is refused, never reported done, and renews nothing", async () => {
+  const s = await setup(), view = await s.opened();
+  const typed = { kind: "text", text: "hello" }, click = { kind: "click", x: 0.5, y: 0.5 };
+  // Never held, and held then let go: the machine says nothing landed.
+  for (const action of [typed, click]) expect(await s.input(view, action), JSON.stringify(action)).toMatchObject({ t: "refused", reason: "not_taken" });
+  expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+  expect(await s.input(view, typed)).toMatchObject({ t: "done" });
+  expect(await s.input(view, { kind: "control", held: false })).toMatchObject({ t: "done" });
+  for (const action of [typed, click]) expect(await s.input(view, action), JSON.stringify(action)).toMatchObject({ t: "refused", reason: "not_taken" });
+  expect(s.host.input).toHaveBeenCalledTimes(1);
+  // A refused input did nothing, so it does not count as an act: past Work's 15 minutes it asks, and is refused, and the next
+  // one still asks, which a grace it had renewed would not.
+  await lapse(s, view);
+  const refused = await s.input(view, click);
+  expect(refused).toMatchObject({ t: "refused", reason: "not_taken" });
+  expect(await s.send({ t: "view_input", view, action: click })).toMatchObject({ t: "challenge" });
 });
 it("does not acknowledge input the native window refused", async () => {
   const s=await setup(),view=await s.opened();

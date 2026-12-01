@@ -26,7 +26,8 @@ it("carries only a raster across the encrypted channel and closes on narrowing, 
     expect(opened).toMatchObject({t:"done", view:expect.stringMatching(/^[0-9a-f-]{36}$/)});
     const view = opened.view;
     expect(host.open).toHaveBeenCalledWith(3000);
-    expect(await session.request({ t: "view_input", view, action: { kind: "text", text: "ignored" } })).toMatchObject({ t: "done" });
+    // Typing with no hold is refused across the real channel, as the machine's half refuses it, and nothing reaches the window.
+    expect(await session.request({ t: "view_input", view, action: { kind: "text", text: "ignored" } })).toMatchObject({ t: "refused", reason: "not_taken" });
     expect(host.input).not.toHaveBeenCalled();
     expect(await session.request({ t: "view_input", view, action: { kind: "picture", frame: null, offset: 0 } })).toMatchObject({ t: "done", picture: { mime: "image/png", total: 8 } });
     if (end === "level") await h.remote.setLevel(device, "answer");

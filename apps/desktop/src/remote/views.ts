@@ -95,15 +95,22 @@ export class MachineViews {
         throw error;
       }
     } else {
-      if (!t.held) return {};
+      // Input with no hold is dropped, and said to be: `done` would tell the viewer a click or typing landed that nothing saw.
+      if (!t.held) return null;
+      let delivered = false;
       const input = t.io.then(async () => {
-        if (t.active && !t.may() && t.held && !await this.host.input(t.native, action)) {
+        // The hold can go down while this waits behind an earlier native call, so it is read again here, and what was
+        // dropped for it is refused as well.
+        if (!t.active || t.may() || !t.held) return;
+        if (!await this.host.input(t.native, action)) {
           t.held = false;
           await this.close(t.view);
           throw new Error("input_dropped");
         }
+        delivered = true;
       });
       t.io = input.catch(() => undefined); await input;
+      if (!delivered) return null;
     }
     return this.#owns(device, session, view) ? {} : null;
   }
