@@ -301,6 +301,10 @@ pub fn harden() -> io::Result<()> {
 
 /// A launch key has exactly one source: a pipe on fd 0. Files, terminals, arguments and environment are never read for it.
 pub fn key() -> io::Result<Zeroizing<[u8; 32]>> {
+    bootstrap::<32>()
+}
+
+pub fn bootstrap<const N: usize>() -> io::Result<Zeroizing<[u8; N]>> {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(0, &mut stat) } != 0 || stat.st_mode & libc::S_IFMT != libc::S_IFIFO {
         return Err(refused());
@@ -315,7 +319,7 @@ pub fn key() -> io::Result<Zeroizing<[u8; 32]>> {
     {
         return Err(refused());
     }
-    let mut key = Zeroizing::new([0; 32]);
+    let mut key = Zeroizing::new([0; N]);
     let until = Instant::now() + Duration::from_secs(3);
     let mut offset = 0;
     while offset < key.len() {
@@ -418,14 +422,25 @@ pub fn prepare_app_spawn() {
 }
 
 pub fn spawn(exe: &Path, dir: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<u32> {
+    spawn_mode(exe, dir, key.as_ref(), false)
+}
+
+pub fn spawn_successor(exe: &Path, dir: &Path, material: &[u8; 64]) -> io::Result<u32> {
+    spawn_mode(exe, dir, material, true)
+}
+
+fn spawn_mode(exe: &Path, dir: &Path, material: &[u8], successor: bool) -> io::Result<u32> {
     let exe = c(exe.as_os_str())?;
     let dir = c(dir.as_os_str())?;
-    let argv_strings = [
+    let mut argv_strings = vec![
         exe.clone(),
         CString::new("--terminal-daemon").unwrap(),
         CString::new("--dir").unwrap(),
         dir,
     ];
+    if successor {
+        argv_strings.push(CString::new("--successor").unwrap());
+    }
     let mut argv: Vec<*mut libc::c_char> =
         argv_strings.iter().map(|s| s.as_ptr().cast_mut()).collect();
     argv.push(std::ptr::null_mut());
@@ -503,7 +518,7 @@ pub fn spawn(exe: &Path, dir: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<u3
     };
     result?;
     drop(read);
-    write.write_all(&key[..])?;
+    write.write_all(material)?;
     Ok(pid as u32)
 }
 
@@ -535,9 +550,9 @@ mod tests {
 
 /// The master is nonblocking only in the single-threaded daemon. The local backend retains its blocking readers.
 pub struct Terminal {
-    master: Box<dyn portable_pty::MasterPty + Send>,
+    _master: Option<Box<dyn portable_pty::MasterPty + Send>>,
     io: File,
-    child: Box<dyn portable_pty::Child + Send + Sync>,
+    child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
     pub identity: super::records::ProcessIdentity,
     pub eof: bool,
     reaped: bool,
@@ -584,9 +599,9 @@ impl Terminal {
         let pid = child.process_id().ok_or_else(refused)?;
         let started = crate::running::process_start(pid).ok_or_else(refused)?;
         Ok(Self {
-            master: pair.master,
+            _master: Some(pair.master),
             io,
-            child,
+            child: Some(child),
             identity: super::records::ProcessIdentity { pid, started },
             eof: false,
             reaped: false,
@@ -595,20 +610,46 @@ impl Terminal {
     pub fn fd(&self) -> RawFd {
         self.io.as_raw_fd()
     }
+    /// A received master is never wrapped in portable-pty's child owner or a teardown path.
+    pub fn adopt(fd: OwnedFd, identity: super::records::ProcessIdentity) -> io::Result<Self> {
+        if !same_process(identity, crate::running::process_start(identity.pid)) {
+            return Err(refused());
+        }
+        set_cloexec(fd.as_raw_fd())?;
+        let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+        if flags < 0
+            || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+        {
+            return Err(refused());
+        }
+        if unsafe { libc::isatty(fd.as_raw_fd()) } != 1 {
+            return Err(refused());
+        }
+        Ok(Self {
+            _master: None,
+            io: File::from(fd),
+            child: None,
+            identity,
+            eof: false,
+            reaped: false,
+        })
+    }
     pub fn resize(&self, size: super::records::Size) -> io::Result<()> {
-        self.master
-            .resize(portable_pty::PtySize {
-                rows: size.rows,
-                cols: size.cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|_| refused())
+        let size = libc::winsize {
+            ws_row: size.rows,
+            ws_col: size.cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        if unsafe { libc::ioctl(self.fd(), libc::TIOCSWINSZ, &size) } < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
     }
     pub fn foreground(&self) -> Option<u32> {
-        self.master
-            .process_group_leader()
-            .and_then(|p| u32::try_from(p).ok())
+        u32::try_from(unsafe { libc::tcgetpgrp(self.fd()) })
+            .ok()
             .filter(|p| *p > 0)
     }
     pub fn signal(
@@ -616,7 +657,8 @@ impl Terminal {
         identity: super::records::ProcessIdentity,
         signal: super::messages::CloseSignal,
     ) {
-        // The owned child remains unreaped while identity is checked, preventing pid reuse between check and kill.
+        // Local children remain unreaped during this check. Adopted non-children need a fresh kernel start time
+        // on every explicit signal; a non-parent cannot recover their exit status or keep their pid reserved.
         if self.reaped
             || identity != self.identity
             || !same_process(identity, crate::running::process_start(identity.pid))
@@ -636,7 +678,15 @@ impl Terminal {
         }
     }
     pub fn exit(&mut self) -> Option<Option<i32>> {
-        let status = self.child.try_wait().ok()??;
+        let Some(child) = &mut self.child else {
+            return (self.eof
+                || !same_process(
+                    self.identity,
+                    crate::running::process_start(self.identity.pid),
+                ))
+            .then_some(None);
+        };
+        let status = child.try_wait().ok()??;
         self.reaped = true;
         Some(if status.signal().is_none() {
             Some(status.exit_code() as i32)
@@ -672,11 +722,306 @@ fn same_process(identity: super::records::ProcessIdentity, started: Option<u64>)
     identity.pid > 1 && identity.started != 0 && started == Some(identity.started)
 }
 
+/// This is a capability check, not 153j's peer/team identity requirement. Ad hoc updates fail off.
+pub fn signed_handover() -> bool {
+    use security_framework::os::macos::code_signing::{Flags, SecCode, SecRequirement};
+    let Ok(requirement) =
+        "anchor apple generic and identifier \"xyz.manut.desktop\"".parse::<SecRequirement>()
+    else {
+        return false;
+    };
+    SecCode::for_self(Flags::NONE)
+        .and_then(|code| code.check_validity(Flags::NONE, &requirement))
+        .is_ok()
+}
+
+/// Match the real successor's CLOEXEC_DEFAULT launch, including when unrelated tests are creating pipes.
+#[cfg(test)]
+pub fn test_process(case: &str) -> io::Result<bool> {
+    let strings = [
+        c(std::env::current_exe()?.as_os_str())?,
+        CString::new("--exact").unwrap(),
+        CString::new(case).map_err(|_| refused())?,
+        CString::new("--nocapture").unwrap(),
+    ];
+    let mut argv: Vec<_> = strings.iter().map(|s| s.as_ptr().cast_mut()).collect();
+    argv.push(std::ptr::null_mut());
+    let marker = CString::new(format!("MANUT_TEST_153G_CASE={case}")).map_err(|_| refused())?;
+    let env = [marker.as_ptr().cast_mut(), std::ptr::null_mut()];
+    let mut actions = std::ptr::null_mut();
+    let mut attr = std::ptr::null_mut();
+    let mut pid = 0;
+    unsafe {
+        let rc = libc::posix_spawn_file_actions_init(&mut actions);
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        let rc = libc::posix_spawnattr_init(&mut attr);
+        if rc != 0 {
+            libc::posix_spawn_file_actions_destroy(&mut actions);
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        let result = (|| {
+            for fd in 0..3 {
+                let rc = libc::posix_spawn_file_actions_adddup2(&mut actions, fd, fd);
+                if rc != 0 {
+                    return Err(io::Error::from_raw_os_error(rc));
+                }
+            }
+            let rc =
+                libc::posix_spawnattr_setflags(&mut attr, libc::POSIX_SPAWN_CLOEXEC_DEFAULT as _);
+            if rc != 0 {
+                return Err(io::Error::from_raw_os_error(rc));
+            }
+            let rc = libc::posix_spawn(
+                &mut pid,
+                strings[0].as_ptr(),
+                &actions,
+                &attr,
+                argv.as_ptr(),
+                env.as_ptr(),
+            );
+            if rc != 0 {
+                return Err(io::Error::from_raw_os_error(rc));
+            }
+            Ok(())
+        })();
+        libc::posix_spawnattr_destroy(&mut attr);
+        libc::posix_spawn_file_actions_destroy(&mut actions);
+        result?;
+        let mut status = 0;
+        loop {
+            if libc::waitpid(pid, &mut status, 0) >= 0 {
+                return Ok(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0);
+            }
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return Err(io::Error::last_os_error());
+            }
+        }
+    }
+}
+
+/// Rights accompany the first byte exactly once. A partial send must never repeat them.
+pub fn send_rights(stream: &UnixStream, bytes: &[u8], fds: &[RawFd]) -> io::Result<usize> {
+    if bytes.is_empty() || fds.is_empty() || fds.len() > 64 {
+        return Err(refused());
+    }
+    let length = unsafe { libc::CMSG_SPACE(std::mem::size_of_val(fds) as _) } as usize;
+    let mut control = vec![0usize; length.div_ceil(std::mem::size_of::<usize>())];
+    let mut vector = libc::iovec {
+        iov_base: bytes.as_ptr().cast_mut().cast(),
+        iov_len: bytes.len(),
+    };
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut vector;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control.as_mut_ptr().cast();
+    msg.msg_controllen = length as _;
+    unsafe {
+        let header = libc::CMSG_FIRSTHDR(&msg);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of_val(fds) as _);
+        std::ptr::copy_nonoverlapping(fds.as_ptr(), libc::CMSG_DATA(header).cast(), fds.len());
+    }
+    let n = unsafe { libc::sendmsg(stream.as_raw_fd(), &msg, libc::MSG_NOSIGNAL) };
+    if n < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(n as usize)
+    }
+}
+
+/// The successor has no launch threads. Set close-on-exec before decoding a byte or doing any other work.
+/// On Darwin receipt and fcntl are separate calls; no program can be spawned in that window here.
+pub fn receive_rights(
+    stream: &UnixStream,
+    bytes: &mut [u8],
+    fds: &mut Vec<OwnedFd>,
+) -> io::Result<usize> {
+    let length = unsafe { libc::CMSG_SPACE((64 * std::mem::size_of::<RawFd>()) as _) } as usize;
+    let mut control = vec![0usize; length.div_ceil(std::mem::size_of::<usize>())];
+    let mut vector = libc::iovec {
+        iov_base: bytes.as_mut_ptr().cast(),
+        iov_len: bytes.len(),
+    };
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut vector;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control.as_mut_ptr().cast();
+    msg.msg_controllen = length as _;
+    let n = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut msg, 0) };
+    if n < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut invalid = msg.msg_flags & (libc::MSG_CTRUNC | libc::MSG_TRUNC) != 0;
+    let mut received = Vec::new();
+    unsafe {
+        let mut header = libc::CMSG_FIRSTHDR(&msg);
+        while !header.is_null() {
+            let base = libc::CMSG_LEN(0) as usize;
+            let size = (*header).cmsg_len as usize;
+            if size < base {
+                invalid = true;
+                break;
+            }
+            if (*header).cmsg_level == libc::SOL_SOCKET && (*header).cmsg_type == libc::SCM_RIGHTS {
+                let count = (size - base) / std::mem::size_of::<RawFd>();
+                invalid |= (size - base) % std::mem::size_of::<RawFd>() != 0;
+                for index in 0..count {
+                    let fd = owned(std::ptr::read_unaligned(
+                        libc::CMSG_DATA(header).cast::<RawFd>().add(index),
+                    ))?;
+                    // Keep collecting on failure so every delivered descriptor is still closed.
+                    invalid |= set_cloexec(fd.as_raw_fd()).is_err();
+                    received.push(fd);
+                }
+            } else {
+                invalid = true;
+            }
+            header = libc::CMSG_NXTHDR(&msg, header);
+        }
+    }
+    if invalid || received.len() + fds.len() > 64 {
+        return Err(refused());
+    }
+    fds.extend(received);
+    Ok(n as usize)
+}
+
 #[cfg(test)]
 mod session_tests {
     use super::super::messages::CloseSignal;
     use super::super::terminals::tests::request;
     use super::*;
+    #[test]
+    fn adoption_refuses_changed_start_time_and_receipt_sets_cloexec_before_nonblocking_adoption() {
+        if super::super::handover::isolate(module_path!(), "adoption_refuses_changed_start_time_and_receipt_sets_cloexec_before_nonblocking_adoption") { return; }
+        use super::super::handover;
+        use super::super::messages::{DescriptorRef, DescriptorSlot, Message};
+        let mut old = Terminal::spawn(&request(1, "read end", true)).unwrap();
+        let (mut sender, receiver) = UnixStream::pair().unwrap();
+        sender.set_nonblocking(true).unwrap();
+        receiver.set_nonblocking(true).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        let entries = vec![DescriptorRef {
+            id: "s1-0123456789abcdef".into(),
+            slot: DescriptorSlot::Master,
+        }];
+        handover::send(
+            &mut sender,
+            Message::Descriptors {
+                entries: entries.clone(),
+            },
+            &[],
+            &[old.fd()],
+            until,
+        )
+        .unwrap();
+        let (_, _, mut fds) = handover::receive(&receiver, until).unwrap();
+        let fd = fds.pop().unwrap();
+        assert_ne!(
+            unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) } & libc::FD_CLOEXEC,
+            0
+        );
+        let wrong = super::super::records::ProcessIdentity {
+            started: old.identity.started + 1,
+            ..old.identity
+        };
+        assert!(
+            Terminal::adopt(fd, wrong).is_err(),
+            "adoption accepted a recycled pid"
+        );
+        assert!(old.child.as_mut().unwrap().try_wait().unwrap().is_none());
+        handover::send(
+            &mut sender,
+            Message::Descriptors { entries },
+            &[],
+            &[old.fd()],
+            until,
+        )
+        .unwrap();
+        let (_, _, mut fds) = handover::receive(&receiver, until).unwrap();
+        let fd = fds.pop().unwrap();
+        let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+        assert_eq!(
+            unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK) },
+            0
+        );
+        assert_eq!(
+            unsafe { libc::fcntl(old.fd(), libc::F_GETFL) } & libc::O_NONBLOCK,
+            0,
+            "Darwin's shared open-file-description mode changed"
+        );
+        let adopted = Terminal::adopt(fd, old.identity).unwrap();
+        assert_ne!(
+            unsafe { libc::fcntl(adopted.fd(), libc::F_GETFL) } & libc::O_NONBLOCK,
+            0
+        );
+        assert_ne!(
+            unsafe { libc::fcntl(old.fd(), libc::F_GETFL) } & libc::O_NONBLOCK,
+            0
+        );
+        let output = std::process::Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"]).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[]");
+        drop(adopted);
+        old.signal(old.identity, super::super::messages::CloseSignal::Kill);
+        old.child.as_mut().unwrap().wait().unwrap();
+    }
+
+    #[test]
+    fn rights_are_batched_64_64_2_and_every_received_descriptor_is_close_on_exec() {
+        if super::super::handover::isolate(
+            module_path!(),
+            "rights_are_batched_64_64_2_and_every_received_descriptor_is_close_on_exec",
+        ) {
+            return;
+        }
+        use super::super::{
+            handover,
+            messages::{DescriptorRef, DescriptorSlot, Message},
+        };
+        let file = File::open("/dev/null").unwrap();
+        let (mut sender, receiver) = UnixStream::pair().unwrap();
+        sender.set_nonblocking(true).unwrap();
+        receiver.set_nonblocking(true).unwrap();
+        let send = std::thread::spawn(move || {
+            for count in [64, 64, 2] {
+                let entries = (0..count)
+                    .map(|n| DescriptorRef {
+                        id: format!("s{n}-0123456789abcdef"),
+                        slot: DescriptorSlot::Master,
+                    })
+                    .collect();
+                handover::send(
+                    &mut sender,
+                    Message::Descriptors { entries },
+                    &[],
+                    &vec![file.as_raw_fd(); count],
+                    Instant::now() + Duration::from_secs(3),
+                )
+                .unwrap();
+            }
+            assert!(send_rights(&sender, &[0], &vec![file.as_raw_fd(); 65]).is_err());
+        });
+        for count in [64, 64, 2] {
+            let (message, _, fds) =
+                handover::receive(&receiver, Instant::now() + Duration::from_secs(3)).unwrap();
+            let Message::Descriptors { entries } = message else {
+                panic!("wrong message")
+            };
+            assert_eq!(entries.len(), count);
+            assert_eq!(fds.len(), count);
+            for fd in &fds {
+                assert_ne!(
+                    unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) } & libc::FD_CLOEXEC,
+                    0
+                );
+            }
+        }
+        send.join().unwrap();
+    }
     #[test]
     fn s8_recycled_start_time_is_left_alone_and_only_the_owned_pid_can_be_signalled() {
         let mut pty = Terminal::spawn(&request(1, "read answer", true)).unwrap();
@@ -685,7 +1030,7 @@ mod session_tests {
         pty.signal(pty.identity, CloseSignal::Kill);
         std::thread::sleep(Duration::from_millis(50));
         assert!(
-            pty.child.try_wait().unwrap().is_none(),
+            pty.child.as_mut().unwrap().try_wait().unwrap().is_none(),
             "a recycled start time was signalled"
         );
         pty.identity = own;
@@ -693,18 +1038,24 @@ mod session_tests {
         pty.signal(other.identity, CloseSignal::Kill);
         std::thread::sleep(Duration::from_millis(50));
         assert!(
-            other.child.try_wait().unwrap().is_none(),
+            other.child.as_mut().unwrap().try_wait().unwrap().is_none(),
             "a pid this terminal did not own was signalled"
         );
         for term in [&mut pty, &mut other] {
             term.signal(term.identity, CloseSignal::Kill);
-            assert!(term.child.wait().is_ok());
+            assert!(term.child.as_mut().unwrap().wait().is_ok());
             term.reaped = true;
             term.signal(term.identity, CloseSignal::Kill);
         }
     }
     #[test]
     fn s10_kqueue_is_close_on_exec_and_a_later_program_has_only_its_three_descriptors() {
+        if super::super::handover::isolate(
+            module_path!(),
+            "s10_kqueue_is_close_on_exec_and_a_later_program_has_only_its_three_descriptors",
+        ) {
+            return;
+        }
         let queue = Wake::new().unwrap();
         let flags = unsafe { libc::fcntl(queue.0.as_raw_fd(), libc::F_GETFD) };
         let output = std::process::Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"]).output().unwrap();

@@ -2,6 +2,10 @@
 use std::io::Read;
 use std::path::Path;
 
+#[cfg(target_os = "macos")]
+pub(crate) static HANDOVER_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub fn enabled(home: &Path) -> bool {
     let mut bytes = Vec::new();
     let mut options = std::fs::OpenOptions::new();
@@ -47,6 +51,11 @@ pub fn status(home: &Path) -> Status {
     if !cfg!(target_os = "macos") || crate::app_store::APP_STORE {
         status.state = "unavailable";
     } else if enabled {
+        #[cfg(target_os = "macos")]
+        if HANDOVER_PENDING.load(std::sync::atomic::Ordering::Acquire) {
+            status.state = "update_pending";
+            return status;
+        }
         status.state = "not_running";
         #[cfg(target_os = "macos")]
         for path in [home.join(".manut/term-daemon"), super::os::fallback()] {

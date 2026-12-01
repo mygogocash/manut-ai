@@ -86,6 +86,120 @@ pub struct Terminals {
     ended: VecDeque<String>,
 }
 impl Terminals {
+    /// Borrow descriptors while the old loop is frozen. Failure leaves ownership and attachments untouched.
+    pub fn snapshot(&self) -> io::Result<super::handover::Snapshot> {
+        let mut entries: Vec<_> = self.live.values().collect();
+        entries.sort_by(|a, b| a.record.id.cmp(&b.record.id));
+        if entries
+            .iter()
+            .any(|t| !t.record.keep || t.closing.is_some())
+        {
+            return Err(os::refused());
+        }
+        let mut manifest = Manifest {
+            version: Version,
+            sessions: vec![],
+        };
+        let mut output = vec![];
+        let mut descriptors = vec![];
+        for t in entries {
+            let bytes = t.ring.bytes();
+            manifest.sessions.push(ManifestSession {
+                session: t.record.clone(),
+                modes: Some(t.ring.mode_snapshot().encode().map_err(|_| os::refused())?),
+                retained: Retention {
+                    output_bytes: bytes.len() as u32,
+                    stderr_bytes: 0,
+                    dropped: t.ring.dropped(),
+                    complete: t.ring.dropped() == 0,
+                },
+            });
+            output.push(bytes);
+            if let Some(pty) = &t.pty {
+                descriptors.push(pty.fd());
+            }
+        }
+        Ok(super::handover::Snapshot {
+            manifest,
+            output,
+            descriptors,
+        })
+    }
+
+    pub fn adopt(
+        manifest: Manifest,
+        output: Vec<Vec<u8>>,
+        fds: Vec<std::os::fd::OwnedFd>,
+    ) -> io::Result<Self> {
+        manifest.validate().map_err(|_| os::refused())?;
+        let refs = super::handover::descriptor_refs(&manifest)?;
+        if output.len() != manifest.sessions.len()
+            || fds.len() != refs.len()
+            || manifest.sessions.iter().zip(&output).any(|(entry, bytes)| {
+                !entry.session.keep || bytes.len() != entry.retained.output_bytes as usize
+            })
+        {
+            return Err(os::refused());
+        }
+        let mut adopted = Self::default();
+        let mut fds = fds.into_iter();
+        for (entry, bytes) in manifest.sessions.into_iter().zip(output) {
+            let mut record = entry.session;
+            record.attached = false;
+            let running = matches!(record.status, SessionState::Running {});
+            let pty = if running {
+                Some(os::Terminal::adopt(
+                    fds.next().ok_or_else(os::refused)?,
+                    record.process,
+                )?)
+            } else {
+                adopted.ended.push_back(record.id.clone());
+                None
+            };
+            let modes = super::modes::TerminalModesSnapshot::decode(
+                entry.modes.as_ref().ok_or_else(os::refused)?,
+            )
+            .map_err(|_| os::refused())?;
+            let ring = TerminalRing::restore(
+                &bytes,
+                entry.retained.dropped,
+                modes,
+                if running {
+                    TERMINAL_HISTORY
+                } else {
+                    TOMBSTONE_HISTORY
+                },
+            )
+            .map_err(|_| os::refused())?;
+            adopted.live.insert(
+                record.id.clone(),
+                Terminal {
+                    record,
+                    pty,
+                    ring,
+                    owner: 0,
+                    attached: None,
+                    input: VecDeque::new(),
+                    offset: 0,
+                    queued: 0,
+                    unacked: 0,
+                    blocked: false,
+                    progress: Instant::now(),
+                    closing: None,
+                },
+            );
+        }
+        if fds.next().is_some() {
+            return Err(os::refused());
+        }
+        Ok(adopted)
+    }
+
+    /// There is deliberately no close/stop/disconnect call on the successful hand-over path.
+    pub fn release(&mut self) {
+        *self = Self::default();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.live.values().all(|t| t.pty.is_none())
     }

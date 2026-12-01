@@ -292,8 +292,39 @@ impl Backend {
         };
         let primary = self.home.join(".manut/term-daemon");
         let paths = [primary.clone(), super::os::fallback()];
+        let signed = super::os::signed_handover();
         for path in &paths {
-            if let Ok(client) = Client::connect(path, Zeroizing::new(*key)) {
+            if let Ok(connection) = door::connect_update(path, Zeroizing::new(*key), false, signed)
+            {
+                let stream = if connection.lock.version == super::app_version() {
+                    connection.stream
+                } else {
+                    // A failed update is retried only by a new app launch. It never grants kill authority.
+                    self.attempts = 2;
+                    super::settings::HANDOVER_PENDING.store(true, Ordering::Release);
+                    if !signed || !connection.handover {
+                        return None;
+                    }
+                    let exe = std::env::current_exe().ok()?;
+                    let stream = super::handover::upgrade(
+                        connection.stream,
+                        &key,
+                        |material| {
+                            let pid = super::os::spawn_successor(&exe, path, material)?;
+                            std::thread::spawn(move || super::os::reap(pid));
+                            Ok(())
+                        },
+                        || {
+                            // Metadata polling consumes no prepared socket. Connect only after S owns the lock.
+                            door::inspect(path)?;
+                            door::connect_app(path, Zeroizing::new(*key))
+                        },
+                    )
+                    .ok()?;
+                    super::settings::HANDOVER_PENDING.store(false, Ordering::Release);
+                    stream
+                };
+                let client = Client::from_stream(stream).ok()?;
                 self.client = Some(client.clone());
                 return Some(client);
             }

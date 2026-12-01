@@ -33,7 +33,7 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
 
 /// Fixed work over every byte. The barriers prevent LLVM recognising an early-exit equality loop.
 /// As with subtle's optimisation barriers, this is not a formal compiler-level timing guarantee.
-fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
+pub(super) fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
     let mut different = 0u8;
     for i in 0..32 {
         different |= std::hint::black_box(a[i] ^ b[i]);

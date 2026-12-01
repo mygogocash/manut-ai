@@ -17,6 +17,26 @@ pub struct TerminalRing {
 }
 
 impl TerminalRing {
+    /// Retained bytes start at a safe line boundary; the scanner snapshot describes the end of those bytes.
+    pub fn restore(
+        bytes: &[u8],
+        dropped: u64,
+        modes: super::modes::TerminalModesSnapshot,
+        capacity: usize,
+    ) -> Result<Self, Error> {
+        if bytes.len() > capacity {
+            return Err(Error::TooLarge);
+        }
+        let mut ring = Self::new(capacity)?;
+        ring.ring.dropped = dropped;
+        if dropped != 0 {
+            ring.line_starts.push_back(dropped);
+        }
+        ring.push(bytes);
+        ring.modes.restore(modes)?;
+        Ok(ring)
+    }
+
     pub fn new(capacity: usize) -> Result<Self, Error> {
         if capacity > super::records::TERMINAL_HISTORY {
             return Err(Error::TooLarge);
