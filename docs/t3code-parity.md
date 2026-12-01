@@ -74,7 +74,7 @@ keeps them:
 | One-click updates everywhere | no (this Mac's app only) | 108 |
 | Copy an MCP address | no | 103 |
 | Permissions for each remote connection | part: one fixed set for every phone, Face ID for each Allow | 108 |
-| Threads started by a webhook, held up to a day | no (earlier decided against; now planned, starting only a workflow the person allowed) | 109 |
+| Threads started by a webhook, held up to a day | off (item 109): an address on an allowed workflow's card starts that workflow, in its careful lane, when a pull request opens on GitHub or a payment succeeds on Stripe; checked at the API (signature, freshness, the delivery's id) and held there up to a day while the Mac is away; nothing of a delivery reaches the agent. Built switched off: the owner turns on `HOOKS_ENABLED` beside the relay | 109 |
 | Move a project to another machine | no | 108 |
 | Open in VS Code, remote too | no | 107 (local), 108 (remote) |
 | A remote browser in the app | no (outposts drive a browser for the shop's team, not shown in the app) | 108 |
