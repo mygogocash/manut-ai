@@ -6,9 +6,9 @@
 // that are no longer in the spec folder are dropped, so the result always describes the files there are.
 //
 // Several runs give each file the middle of their times (the median). One run's file can take half again as long as
-// the same file in the next run (1 Dec 2026: a tenth of the files differed by more than that between two green runs of
-// the same code), from a retry or a slower runner, and a split by one run's times carried that run's luck into every
-// later run. The middle of three runs is a time the file really takes (item 180).
+// the same file in the next run (1 Dec 2026: an eighth to a quarter of the files over five seconds, between two green
+// runs of nearly the same code), from a retry or a slower runner, and a split by one run's times carried that run's
+// luck into every later run. The middle of three runs is a time the file really takes (item 180).
 //
 // Usage:
 //   node .github/scripts/e2e-timings.mjs <run id> [<run id> ...] [--repo <owner/name>]

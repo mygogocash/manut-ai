@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { SPEC_DIR, assign, filterFor, listSpecFiles, median, playwrightOrder, readTimings, wall } from "./e2e-shards.mjs";
+import { SPEC_DIR, assign, filterFor, listSpecFiles, median, playwrightOrder, playwrightQueue, readTimings, wall, workerKey } from "./e2e-shards.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const script = join(here, "e2e-shards.mjs");
@@ -156,6 +156,52 @@ describe("a shard of several workers", () => {
     assert.ok(worst(played) < worst(assign(files, timings, 3).shards));
   });
 
+  it("reads which files need a worker of their own: a worker-level option set with test.use, not a per-test one", () => {
+    assert.equal(workerKey('import { test } from "@playwright/test";\ntest.use({ colorScheme: "dark", viewport: { width: 1, height: 2 } });\n'), "");
+    assert.equal(workerKey("test(\"a\", async () => {});\n"), "");
+    const launch = workerKey('test.use({\n  launchOptions: { args: ["--disable-features=X"] },\n});\ntest.use({ colorScheme: "dark" });\n');
+    assert.equal(launch, 'test.use({ launchOptions: { args: ["--disable-features=X"] }, })');
+    assert.equal(workerKey('test.use({ browserName: "webkit" });'), 'test.use({ browserName: "webkit" })');
+    // Two files that set the same options share a worker, whatever their line breaks and indents.
+    assert.equal(workerKey('test.use({\n\tbrowserName: "webkit"\n});'), workerKey('test.use({ browserName: "webkit" });'));
+    assert.notEqual(workerKey('test.use({ browserName: "webkit" });'), launch);
+  });
+
+  it("queues files as Playwright groups them: by name, each worker's files where its first file falls", () => {
+    const keys = { "b-own.spec.ts": "L", "d-own.spec.ts": "L", "a-own.spec.ts": "W" };
+    const keyOf = (file) => keys[file] ?? "";
+    // a, the first file by name, uses the default worker: every default file first, then L's.
+    assert.deepEqual(playwrightQueue(["e.spec.ts", "d-own.spec.ts", "a.spec.ts", "b-own.spec.ts"], keyOf), ["a.spec.ts", "e.spec.ts", "b-own.spec.ts", "d-own.spec.ts"]);
+    // A worker group whose first file comes first by name is queued first: W, then L, then the default.
+    assert.deepEqual(playwrightQueue(["c.spec.ts", "a-own.spec.ts", "b-own.spec.ts"], keyOf), ["a-own.spec.ts", "b-own.spec.ts", "c.spec.ts"]);
+    // With no keys it is the order by name.
+    assert.deepEqual(playwrightQueue(["c.spec.ts", "a.spec.ts", "b.spec.ts"]), ["a.spec.ts", "b.spec.ts", "c.spec.ts"]);
+  });
+
+  it("plays out a long file of its own worker after the shard's other files, as chat-drawing.spec.ts ran on 1 Dec 2026", () => {
+    const cost = (file) => ({ "b-drawing.spec.ts": 150, "a.spec.ts": 30, "c.spec.ts": 30, "d.spec.ts": 30 })[file];
+    const files = ["a.spec.ts", "b-drawing.spec.ts", "c.spec.ts", "d.spec.ts"];
+    // By name alone b would start at once beside a and c: 150 s.
+    assert.equal(wall(files, cost, 3), 150);
+    // With a worker of its own it waits for the first free worker: 30 + 150.
+    assert.equal(wall(files, cost, 3, (file) => (file === "b-drawing.spec.ts" ? "L" : "")), 180);
+  });
+
+  it("plans each shard by that play-out when told which files need a worker of their own", () => {
+    const next = random(5);
+    for (let round = 0; round < 20; round++) {
+      const files = Array.from({ length: 2 + Math.floor(next() * 50) }, (_, i) => `spec-${String(i).padStart(2, "0")}.spec.ts`);
+      const timings = Object.fromEntries(files.map((file) => [file, Math.round(next() * 1500) / 10]));
+      const keys = Object.fromEntries(files.filter(() => next() < 0.15).map((file) => [file, next() < 0.5 ? "L" : "W"]));
+      const keyOf = (file) => keys[file] ?? "";
+      for (const [total, workers] of [[2, 3], [4, 3], [3, 2]]) {
+        const { shards } = assign(files, timings, total, workers, keys);
+        assert.deepEqual(flat(shards).sort(), [...files].sort(), `round ${round}`);
+        for (const shard of shards) assert.ok(Math.abs(shard.wall - wall(shard.files, (file) => timings[file], workers, keyOf)) < 1e-9);
+      }
+    }
+  });
+
   it("takes the median of an odd and an even list", () => {
     assert.equal(median([5, 1, 3]), 3);
     assert.equal(median([4, 1, 3, 2]), 2.5);
@@ -235,6 +281,17 @@ describe("the command", () => {
   it("prints the whole plan when no shard is named", () => {
     const out = execFileSync(process.execPath, [script, "--dir", dir, "--total", "2"], { encoding: "utf8" });
     assert.match(out, /^5 spec files in 2 shards of 1 worker; no shard can be shorter than the longest file, 40s:\n {2}shard 1: /);
+  });
+
+  it("reads each spec file for a worker of its own, plans by it, and says so beside the file", () => {
+    const own = folder("own-worker", ["a.spec.ts", "b.spec.ts", "c.spec.ts"], { "a.spec.ts": 10, "b.spec.ts": 50, "c.spec.ts": 10 });
+    writeFileSync(join(own, "b.spec.ts"), 'import { test } from "@playwright/test";\ntest.use({ launchOptions: { args: ["--x"] } });\n');
+    const out = spawnSync(process.execPath, [script, "--dir", own, "--total", "1", "--shard", "1", "--workers", "2"], { encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    // a and c take the two workers first, and b follows on the first free one: 10 + 50.
+    assert.match(out.stderr, /3 spec files on 2 workers, about 1m 0s \(1m 10s of work\)/);
+    assert.match(out.stderr, /- b\.spec\.ts \(50s, in a worker of its own\)\n/);
+    assert.match(out.stderr, /- a\.spec\.ts \(10s\)\n/);
   });
 
   it("plays out each shard's workers when given --workers, and says how much work a shard holds", () => {
