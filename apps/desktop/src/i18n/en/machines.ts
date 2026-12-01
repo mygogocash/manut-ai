@@ -197,6 +197,7 @@ export const machines = {
   "machines.manage.roads": "Roads on: {roads}",
   "machines.manage.road": "Road in use: {road}",
   "machines.manage.relay": "Relay",
+  "machines.manage.local": "Local network",
   "machines.manage.tailnet": "Tailscale",
   "machines.manage.none": "None",
   "machines.manage.agents": "Agents: {agents}",

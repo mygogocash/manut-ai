@@ -24,7 +24,9 @@ const phones = [
 ] as const;
 // A connection at Work with Terminal given, and the terminal it has open from afar (item 108f).
 const mini = { id: "C", name: "Mac mini", pairedAt: NOW - 86_400_000, lastSeen: NOW - 60_000, connected: true, push: false, grant: { level: "work", terminal: true, manage: false } } as const;
-const STATES: Record<string, { snapshot: RemoteSnapshot; consenting?: boolean }> = {
+// The local-network road (item 108j) is the desktop app's alone, so these states say the shell has a door for it (`localHere`).
+const READY = { on: true, link: "ready", pairing: { phase: "idle" }, phones } as const;
+const STATES: Record<string, { snapshot: RemoteSnapshot; consenting?: boolean; localHere?: boolean; localConsenting?: boolean }> = {
   off: { snapshot: { on: false, link: "stopped", pairing: { phase: "idle" }, phones: [] } },
   consent: { snapshot: { on: false, link: "stopped", pairing: { phase: "idle" }, phones: [] }, consenting: true },
   unavailable: { snapshot: { on: true, link: "unavailable", pairing: { phase: "idle" }, phones: [] } },
@@ -35,6 +37,10 @@ const STATES: Record<string, { snapshot: RemoteSnapshot; consenting?: boolean }>
   wrong: { snapshot: { on: true, link: "ready", pairing: { phase: "failed", reason: "wrong_code" }, phones: [] } },
   paired: { snapshot: { on: true, link: "ready", pairing: { phase: "paired", name: "Somchai's iPhone" }, phones: phones.slice(0, 1) } },
   terminal: { snapshot: { on: true, link: "ready", pairing: { phase: "idle" }, phones: [mini, phones[1]!], terminals: [{ terminal: "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f", device: "C" }] } },
+  local: { snapshot: { ...READY, local: { state: "off" } }, localHere: true },
+  "local-consent": { snapshot: { ...READY, local: { state: "off" } }, localHere: true, localConsenting: true },
+  "local-on": { snapshot: { ...READY, local: { state: "on", addresses: ["192.168.1.20:47101", "[fd12:3456:789a::1]:47101"] } }, localHere: true },
+  "local-failed": { snapshot: { ...READY, local: { state: "failed" } }, localHere: true },
 };
 const chosen = STATES[params.get("state") ?? "off"] ?? STATES.off!;
 const noop = () => undefined;
@@ -45,6 +51,11 @@ createRoot(document.getElementById("root")!).render(
       <RemoteView
         snapshot={chosen.snapshot}
         consenting={!!chosen.consenting}
+        localHere={!!chosen.localHere}
+        localConsenting={!!chosen.localConsenting}
+        onLocal={noop}
+        onLocalAccept={noop}
+        onLocalDecline={noop}
         now={NOW}
         copied={false}
         onSwitch={noop}

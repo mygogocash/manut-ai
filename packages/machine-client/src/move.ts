@@ -282,11 +282,12 @@ export async function runMove(job: MoveJob): Promise<Out<{ name: string }>> {
 
 // ---- a machine as an end ---------------------------------------------------------------------------------------------------
 
-/** The road a machine's session came by, as the move names it. A session whose road is not known counts as the relay: the
- *  smaller limit is the safe one. */
+/** The road a machine's session came by, as the move names it: the tailnet's door and the local network's door (item 108j)
+ *  both carry what a move declares, up to `MOVE_LIMIT`, where the relay is held to its smaller one. A session whose road is not
+ *  known counts as the relay: the smaller limit is the safe one. (The move's own "local" is this Mac as an end, not a road.) */
 export function moveRoadOf(remote: MacRemote): MoveRoad {
   const view = remote.view;
-  return view.phase === "paired" && view.road === "tailnet" ? "door" : "relay";
+  return view.phase === "paired" && (view.road === "tailnet" || view.road === "local") ? "door" : "relay";
 }
 
 /** Whether this connection may move a project out of, and into, this machine now: Work, the machine serves both, and it is live. */

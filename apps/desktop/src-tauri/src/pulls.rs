@@ -567,17 +567,37 @@ pub(crate) mod tests {
     }
 
     /// A stand-in `gh` at `dir/gh` that answers a list from `dir/list.json`, logging each call to `dir/gh.log`.
+    ///
+    /// Its bytes are written by a child `sh`, never by this process. Linux refuses to start a program while any process
+    /// holds its file open for writing ("Text file busy"), and a test beside this one that starts a program while this one
+    /// writes hands its child a copy of the descriptor until that child's own exec: CI's Linux runner failed so on 1 Dec
+    /// 2026 (`pull_replies`' `item158_cancel_withdraw_expiry_and_refusals_consume_no_write`). This process never opens the
+    /// file, and the child has ended before anything runs it. The child writes a new file that is then renamed over the
+    /// old, so a stand-in written again is a new file too, and a copy of the old one still running never blocks the write.
     pub(crate) fn stand_in(dir: &Path, script_body: &str) -> PathBuf {
         fs::create_dir_all(dir).unwrap();
         let p = dir.join("gh");
         let log = dir.join("gh.log");
         let script = format!("#!/bin/sh\nprintf '%s ' \"$@\" >> '{log}'\nprintf '\\n' >> '{log}'\n{script_body}\n", log = log.display());
-        fs::write(&p, script).unwrap();
         #[cfg(unix)]
         {
+            use std::io::Write;
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+            let fresh = dir.join("gh.new");
+            let mut sh = std::process::Command::new("/bin/sh")
+                .args(["-c", "cat > \"$0\""])
+                .arg(&fresh)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            // The pipe closes as the handle drops, at the end of this line, so `cat` reads to its end and exits.
+            sh.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+            assert!(sh.wait().unwrap().success(), "the stand-in gh was not written");
+            fs::set_permissions(&fresh, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::rename(&fresh, &p).unwrap();
         }
+        #[cfg(not(unix))]
+        fs::write(&p, script).unwrap();
         p
     }
 

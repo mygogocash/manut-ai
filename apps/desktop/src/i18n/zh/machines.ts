@@ -199,6 +199,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.manage.roads": "已开启的连接路径：{roads}",
   "machines.manage.road": "正在使用的连接路径：{road}",
   "machines.manage.relay": "中继",
+  "machines.manage.local": "局域网",
   "machines.manage.tailnet": "Tailscale",
   "machines.manage.none": "无",
   "machines.manage.agents": "代理：{agents}",

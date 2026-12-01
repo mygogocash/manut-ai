@@ -84,10 +84,11 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// One paired phone. `k` is wiped when dropped; nothing else in it is secret. `level`, `terminal` and `manage` are left
-/// out when they are the default (Answer, neither permission), so a record of a phone never narrowed reads in a build
-/// from before them.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+/// One paired phone. `k` is the channel's secret and is wiped when dropped; `token_hash` keys the local road's hello
+/// (item 108j), so on a local network it opens the machine's local door as that device, though not the channel. Neither
+/// shows in `Debug`. `level`, `terminal` and `manage` are left out when they are the default (Answer, neither
+/// permission), so a record of a phone never narrowed reads in a build from before them.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Device {
     pub id: String,
@@ -110,6 +111,26 @@ pub struct Device {
 impl Drop for Device {
     fn drop(&mut self) {
         self.k.zeroize();
+    }
+}
+
+/// Every field but the two secrets, so that no log line, error or failed assertion made from a record holds either.
+impl std::fmt::Debug for Device {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Device")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("paired_at", &self.paired_at)
+            .field("last_seen", &self.last_seen)
+            .field("k", &"<redacted>")
+            .field("token_hash", &"<redacted>")
+            .field("credential_id", &self.credential_id)
+            .field("public_key", &self.public_key)
+            .field("sign_count", &self.sign_count)
+            .field("level", &self.level)
+            .field("terminal", &self.terminal)
+            .field("manage", &self.manage)
+            .finish()
     }
 }
 
@@ -706,6 +727,16 @@ mod tests {
         let mut h = host();
         change(&mut h);
         h
+    }
+
+    /// K is the channel's secret and the token's hash keys the local road's hello (item 108j): a record printed, alone or in
+    /// the whole document, shows neither.
+    #[test]
+    fn a_device_record_never_shows_k_or_its_token_hash() {
+        let d = device(7);
+        let shown = format!("{d:?} {:#?}", Doc { v: 1, host: None, devices: vec![device(7)] });
+        assert!(!shown.contains(&d.k[..16]) && !shown.contains(&d.token_hash[..12]), "{shown}");
+        assert!(shown.contains(&d.id) && shown.contains("<redacted>"), "{shown}");
     }
 
     fn device_with(n: u8, change: impl FnOnce(&mut Device)) -> Device {

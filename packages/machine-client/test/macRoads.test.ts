@@ -4,7 +4,7 @@
 // turned away by both, the relay's reason.
 import { importSharedSecret, newPairingGrant, toBase64Url } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
-import { TAILNET_PORT, tailnetUrl } from "../src/relay";
+import { EARLY_FRAMES_MAX, TAILNET_PORT, dialRelay, tailnetUrl } from "../src/relay";
 import { TAILNET_HEAD_START_MS, dialRoads, readRoad } from "../src/session";
 import type { PairedMac } from "../src/vault";
 import { ManualClock, ORIGIN, Sockets, settle } from "./kit";
@@ -112,5 +112,39 @@ describe("which road", () => {
     expect(relay.url).not.toContain("ts.net");
     relay.shut(4403);
     expect(await dialling).toEqual({ ok: false, end: { why: "revoked" } });
+  });
+});
+
+// What a socket holds before anything asks for its frames (item 108j, the lead's second review): the relay and the doors
+// send none before `ready`, and after it only the welcome and little more before a reader takes them. On the desktop's local
+// road anyone at the address it dialled can say `ready`, or not, and send without end before any key is proved, so the page
+// holds at most `EARLY_FRAMES_MAX` such frames and ends the socket past them.
+describe("the frames a socket holds before anything asks for them", () => {
+  const URL = "ws://192.168.1.20:47101/relay/v1/hosts/x/phone";
+
+  it("ends the dial of a socket that sends more frames before ready than any relay or door does", async () => {
+    const sockets = new Sockets();
+    const dialled = dialRelay({ connect: sockets.connect, url: URL, hello: null, timers: new ManualClock() });
+    const socket = await sockets.next();
+    for (let i = 0; i <= EARLY_FRAMES_MAX; i++) socket.deliver(new Uint8Array(64).fill(i));
+    await settle();
+    expect(await dialled).toEqual({ ok: false, end: { why: "lost" } });
+    expect(socket.closed).not.toBeNull();
+  });
+
+  it("keeps up to the bound before ready and hands it on in order, then ends a pipe sent more before a reader takes them", async () => {
+    const sockets = new Sockets();
+    const dialled = dialRelay({ connect: sockets.connect, url: URL, hello: null, timers: new ManualClock() });
+    const socket = await sockets.next();
+    for (let i = 0; i < EARLY_FRAMES_MAX; i++) socket.deliver(Uint8Array.of(i));
+    socket.deliver(READY);
+    const result = await dialled;
+    if (!result.ok) throw new Error(result.end.why);
+    for (let i = 0; i < EARLY_FRAMES_MAX; i++) expect(Array.from((await result.pipe.next(1_000)) ?? [])).toEqual([i]);
+    expect(result.pipe.ended).toBeNull();
+    for (let i = 0; i <= EARLY_FRAMES_MAX; i++) socket.deliver(Uint8Array.of(i));
+    await settle();
+    expect(result.pipe.ended).toEqual({ why: "lost" });
+    expect(socket.closed).not.toBeNull();
   });
 });
