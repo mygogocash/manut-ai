@@ -39,6 +39,19 @@ export function viewAction(raw: unknown): ViewAction | null {
   return null;
 }
 
+/** What a view request does to the person's authority, which decides whether it may ever ask for a passkey (item 108l).
+ *  A close and letting go of control only take authority away, so they are done whenever they come: a refusal would leave
+ *  control held until the viewer's lease ran out. A picture only looks, so past Work's 15 minutes it is refused plainly:
+ *  nobody answers a challenge for a poll, and each one unanswered holds one of the sixteen that Allow and Start share for a
+ *  whole minute. An opening, taking control, a click and typing are acts, and ask as `start` does. */
+export type Quiet = "release" | "look";
+export function viewQuiet(name: string, action?: ViewAction): Quiet | null {
+  if (name === "view_close") return "release";
+  if (name !== "view_input" || !action) return null;
+  if (action.kind === "picture") return "look";
+  return action.kind === "control" && !action.held ? "release" : null;
+}
+
 export class MachineViews {
   readonly #live = new Map<string, Live>();
   constructor(readonly host: ViewHost, readonly timers: Timers, readonly now: () => number = Date.now) {}
@@ -63,7 +76,11 @@ export class MachineViews {
     this.#live.set(view, t); this.#arm(t);
     return view;
   }
-  async action(device: string, session: string, view: string, action: ViewAction): Promise<Message | null> {
+  /** What a view request leaves: the fields of its answer; `null` when nothing was done, because the view, or the hold it
+   *  needed, is not there (refused as not taken); or `"loading"` when the page could not take a click or typing yet, which
+   *  leaves the hold as it was, in the window and for the viewer, and is refused under its own word so that the viewer keeps
+   *  its own hold too, where not taken tells it that none stands. */
+  async action(device: string, session: string, view: string, action: ViewAction): Promise<Message | "loading" | null> {
     const t = this.#owns(device, session, view);
     if (!t) return null;
     if (action.kind === "picture") return this.#picture(t, action.frame, action.offset);
@@ -82,15 +99,31 @@ export class MachineViews {
         throw error;
       }
     } else {
-      if (!t.held) return {};
+      // Input with no hold is dropped, and said to be: `done` would tell the viewer a click or typing landed that nothing saw.
+      if (!t.held) return null;
+      let delivered = false, loading = false;
       const input = t.io.then(async () => {
-        if (t.active && !t.may() && t.held && !await this.host.input(t.native, action)) {
+        // The hold can go down while this waits behind an earlier native call, so it is read again here, and what was
+        // dropped for it is refused as well.
+        if (!t.active || t.may() || !t.held) return;
+        let sent: boolean;
+        try { sent = await this.host.input(t.native, action); } catch (error) {
+          // A page that is loading again (right after a click that navigated, say) cannot take input yet. The person has not
+          // let go and the page will finish, so the hold stands here and in the window, and only this input is lost.
+          if (!stillLoading(error)) throw error;
+          loading = true; return;
+        }
+        if (!sent) {
           t.held = false;
           await this.close(t.view);
           throw new Error("input_dropped");
         }
+        delivered = true;
       });
       t.io = input.catch(() => undefined); await input;
+      // Loading says that the hold stands, so it is said only while the view does: one that ended meanwhile has none.
+      if (loading) return this.#owns(device, session, view) ? "loading" : null;
+      if (!delivered) return null;
     }
     return this.#owns(device, session, view) ? {} : null;
   }
