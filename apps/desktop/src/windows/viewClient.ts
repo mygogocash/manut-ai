@@ -7,6 +7,9 @@ export interface ViewState {
   readonly reason: Refusal | null;
 }
 
+// The refusals that say the view cannot go on: the shell did not answer, or this window is no longer the one the shell assigned.
+const UNSETTLING: ReadonlySet<Refusal> = new Set<Refusal>(["not_available", "stale_owner", "stale_scope", "wrong_target", "stale_display", "unsupported_version"]);
+
 /** A subscription cache, with no reducer, host, runtime, persistence or retry of an effect. */
 export function createViewClient(assigned: Generation, bridge: WindowBridge) {
   let state: ViewState = Object.freeze({ snapshot: null, ready: false, reason: "snapshot_required" });
@@ -85,7 +88,14 @@ export function createViewClient(assigned: Generation, bridge: WindowBridge) {
       if (reason) return { ok: false, reason };
       try {
         const result = await bridge.enqueue(decoded.value);
-        if (!result.ok) { unavailable(result.reason); return result; }
+        if (!result.ok) {
+          // Only the shell not answering, or this window's own assignment being over, takes the view away. An intent's own refusal (the
+          // sequence it saw was older, the queue is full, its deadline passed) leaves the view as it is, since a person is typing in it:
+          // the view is read again so the next intent carries what it saw, and the caller decides whether anything is tried again.
+          if (UNSETTLING.has(result.reason)) unavailable(result.reason);
+          else void resync();
+          return result;
+        }
         const receipt = decodeReceipt(result.value);
         if (!receipt.ok) return receipt;
         if (receipt.value.operationId !== decoded.value.operationId || generationRefusal(receipt.value.identity, assigned)) return { ok: false, reason: "malformed" };

@@ -31,4 +31,5 @@ export * from "./wire";
 export * from "./work";
 
 export * from "./terminal";
+export * from "./preview";
 export * from "./terminalIo";

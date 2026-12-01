@@ -16,6 +16,7 @@ import {
   type QuestionAsk,
 } from "@manut/machine-client";
 import { MachineTelemetry, MachineManagement, UpdateAll } from "./Management";
+import { MachinePreviewPanel } from "./Preview";
 import { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./MachineWork";
 import { MachineTerminalPanel } from "./Terminal";
 import "./machines.css";
@@ -594,6 +595,7 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
           </p>
         )}
       </section>
+      {view.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${view.chat}`} m={m} remote={remote} />}
       {view.chat.startsWith("agent:") && <SendMessage key={view.chat} m={m} remote={remote} />}
       {view.state !== "done" && live && remote.may("stop") && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

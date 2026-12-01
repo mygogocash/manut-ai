@@ -1,0 +1,97 @@
+// What the main window says while a lane is in its own window, and the way back from it (item 163g): the placeholder where the lane's
+// chat and box were, the note when the lane came back by itself, and the More menu entry. Drawn to strings from the display's state, in all
+// four languages; the real browser is e2e/lane-view.spec.ts.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DICT, LANGS, setLang, type Key } from "../i18n";
+import { displayState } from "./displayState";
+import { LaneDisplayNote, MovedLane, ReturnLaneAction } from "./MovedLane";
+
+const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+const reset = () => displayState.set({ phase: "main", laneId: null, away: false, note: null });
+beforeEach(() => {
+  setLang("en");
+  reset();
+});
+afterEach(reset);
+
+describe("the placeholder where the lane's chat and box were", () => {
+  it("says the lane is in its own window, that nothing was stopped and what is typed there comes back, and offers Return", () => {
+    displayState.set({ phase: "secondary", laneId: "lane-1", away: true });
+    const markup = renderToStaticMarkup(<MovedLane />);
+    expect(markup).toContain('data-testid="session-moved"');
+    expect(markup).toContain("This lane is open in its own window");
+    expect(markup).toContain("Nothing was stopped, and anything you type there comes back with it.");
+    expect(markup).toContain("Bring this lane back to this window");
+    expect(markup.match(/<button/g)).toHaveLength(1);
+    expect(markup).not.toMatch(/<(textarea|input)\b/);
+    expect(markup).not.toContain("disabled");
+  });
+
+  it("says when the window is being made and when the lane is being brought back, and offers Return only until it is going", () => {
+    displayState.set({ phase: "opening", laneId: "lane-1", away: true });
+    expect(renderToStaticMarkup(<MovedLane />)).toContain("Opening this lane in its own window");
+    expect(renderToStaticMarkup(<MovedLane />)).not.toContain("disabled");
+    displayState.set({ phase: "returning" });
+    const going = renderToStaticMarkup(<MovedLane />);
+    expect(going).toContain("Bringing this lane back");
+    expect(going).toContain('disabled=""');
+    expect(going).toContain('data-phase="returning"');
+  });
+
+  it("reads in every language, each with its own words and not English's", () => {
+    displayState.set({ phase: "secondary", laneId: "lane-1", away: true });
+    for (const lang of LANGS) {
+      setLang(lang);
+      const markup = renderToStaticMarkup(<MovedLane />);
+      for (const key of ["second.movedTitle", "second.movedNote", "second.returnHere"] as const) {
+        expect(markup, `${lang} ${key}`).toContain(escaped(DICT[lang][key]));
+        if (lang !== "en") expect(DICT[lang][key], `${lang} ${key}`).not.toBe(DICT.en[key]);
+      }
+    }
+  });
+});
+
+describe("the note when the lane came back though nobody asked", () => {
+  const WORDS: [Exclude<ReturnType<typeof displayState.get>["note"], null>, Key][] = [
+    ["open_failed", "second.noteOpenFailed"],
+    ["not_ready", "second.noteNotReady"],
+    ["closed", "second.noteClosed"],
+    ["scope", "second.noteScope"],
+  ];
+
+  it("says each reason in its own words, with Dismiss, for that lane only", () => {
+    for (const [note, key] of WORDS) {
+      displayState.set({ phase: "main", laneId: "lane-1", away: false, note });
+      const markup = renderToStaticMarkup(<LaneDisplayNote laneId="lane-1" />);
+      expect(markup, note).toContain(escaped(DICT.en[key]));
+      expect(markup, note).toContain('data-testid="session-moved-dismiss"');
+      expect(renderToStaticMarkup(<LaneDisplayNote laneId="lane-2" />), note).toBe("");
+    }
+  });
+
+  it("says nothing when there is nothing to say, and reads in every language", () => {
+    expect(renderToStaticMarkup(<LaneDisplayNote laneId="lane-1" />)).toBe("");
+    displayState.set({ laneId: "lane-1", note: "closed" });
+    for (const lang of LANGS) {
+      setLang(lang);
+      expect(renderToStaticMarkup(<LaneDisplayNote laneId="lane-1" />), lang).toContain(escaped(DICT[lang]["second.noteClosed"]));
+    }
+  });
+});
+
+describe("the More menu's Return", () => {
+  it("is an entry of the menu only while that lane is in its own window", () => {
+    expect(renderToStaticMarkup(<ReturnLaneAction laneId="lane-1" done={() => {}} />)).toBe("");
+    displayState.set({ phase: "secondary", laneId: "lane-1", away: true });
+    const markup = renderToStaticMarkup(<ReturnLaneAction laneId="lane-1" done={() => {}} />);
+    expect(markup).toContain('role="menuitem"');
+    expect(markup).toContain('data-testid="lane-return"');
+    expect(markup).toContain("Bring this lane back to this window");
+    // another lane's menu has none: only the lane that moved can be brought back from it
+    expect(renderToStaticMarkup(<ReturnLaneAction laneId="lane-2" done={() => {}} />)).toBe("");
+    // and none once it is back
+    reset();
+    expect(renderToStaticMarkup(<ReturnLaneAction laneId="lane-1" done={() => {}} />)).toBe("");
+  });
+});

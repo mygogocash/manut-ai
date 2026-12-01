@@ -7,6 +7,7 @@ import type { RelaySocket } from "../../desktop/src/remote/link";
 import { FakeChats, PLAIN } from "../../desktop/src/remote/testkit/chats";
 import { type PhoneSocket, TestPhone } from "../../desktop/src/remote/testkit/phone";
 import { MachineTerminals } from "../../desktop/src/remote/terminals";
+import { MachineViews } from "../../desktop/src/remote/views";
 
 /// The Mac's side of reaching it from a phone (item 78b, apps/desktop/src/remote/), run against the REAL relay object in
 /// workerd: the Mac is the desktop's own RemoteMac, with a keyring in memory and chats a test controls, and the phone is
@@ -89,7 +90,7 @@ const toB64Url = (bytes: Uint8Array) => {
 };
 
 /// A Mac on the real relay, switched on and through its hello.
-async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals) {
+async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews) {
   const keyring = memoryKeyring();
   const chats = new FakeChats();
   const remote = new RemoteMac({
@@ -100,6 +101,7 @@ async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals)
     chats,
     actions: chats.actions,
     ...(terminals ? { terminals } : {}),
+    ...(views ? { views } : {}),
     now: () => Date.now(),
   });
   await remote.turnOn();
@@ -241,6 +243,72 @@ describe("the Mac and a phone through the real relay", () => {
     for (const { data } of carried) {
       const frame = typeof data === "string" ? new TextEncoder().encode(data) : data;
       for (const marker of ["private-input-marker", "private-output-marker"]) {
+        const raw = new TextEncoder().encode(marker);
+        for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
+      }
+    }
+  });
+
+  it("a preview from a phone's request sends its picture and typing only sealed, and ends with the session (item 108g)", async () => {
+    const carried: Carried[] = [];
+    // A raster by its signature, with words in it that no frame may carry readable: its bytes are the screen the person sees.
+    const picture = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, ...new TextEncoder().encode("private-picture-marker"));
+    const host = {
+      open: vi.fn(async (_port: number) => ({ view: "native-view" })),
+      picture: vi.fn(async (_view: string) => ({ mime: "image/png", data: toB64Url(picture), width: 8, height: 8 })),
+      control: vi.fn(async () => {}), input: vi.fn(async () => true), close: vi.fn(async () => {}),
+    };
+    const views = new MachineViews(host, { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) });
+    const { remote } = await macOnRelay(carried, undefined, views);
+    const phone = new TestPhone({ name: "Somchai's iPhone", connect: (hostId) => socketTo(`/relay/v1/hosts/${hostId}/phone`, "phone", carried) });
+    expect(await remote.startPairing()).toBe(true);
+    const code = remote.snapshot().pairing;
+    if (code.phase !== "showing") throw new Error("no code");
+    expect(await phone.pair(code.link, (digits) => remote.typeCode(digits), { rp: RP })).toBe("paired");
+    const id = phone.deviceId!;
+    const session = await phone.connect();
+    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+
+    // Paired as Answer, a preview is refused; at Work it opens after a passkey for exactly that port, and no address is asked.
+    const open = { t: "view_open", port: 5173 };
+    expect(await session.request(open)).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setLevel(id, "work");
+    expect(await session.request({ ...open, url: "http://example.com/" })).toMatchObject({ t: "refused", reason: "malformed" });
+    const challenge = await session.request(open);
+    expect(challenge.t).toBe("challenge");
+    const bytes = await decisionChallenge(fromBase64Url(String(challenge.nonce)), { deviceId: id, requestId: String(challenge.binding), revision: 1, optionId: String(challenge.option) });
+    const proof = await phone.authenticator.get(RP, bytes);
+    const opened = await session.request({ ...open, passkey: { challengeId: challenge.nonce, credentialId: toB64Url(proof.credentialId), clientDataJSON: toB64Url(proof.clientDataJSON),
+      authenticatorData: toB64Url(proof.authenticatorData), signature: toB64Url(proof.signature) } });
+    expect(opened.t).toBe("done");
+    const view = String(opened.view);
+    expect(host.open).toHaveBeenCalledWith(5173);
+    // The viewer's own name is not the shell's (the shell's never leaves the machine).
+    expect(view).not.toBe("native-view");
+
+    // Typing is dropped until Take control is held; then it reaches the window, across the real relay.
+    const type = { t: "view_input", view, action: { kind: "text", text: "private-typing-marker" } };
+    expect(await session.request(type)).toMatchObject({ t: "done" });
+    expect(host.input).not.toHaveBeenCalled();
+    expect(await session.request({ t: "view_input", view, action: { kind: "control", held: true } })).toMatchObject({ t: "done" });
+    expect(await session.request(type)).toMatchObject({ t: "done" });
+    expect(host.input).toHaveBeenCalledWith("native-view", { kind: "text", text: "private-typing-marker" });
+
+    // The picture comes in the client's own chunks and holds the marker once it is open on the phone's side.
+    const shown = await session.request({ t: "view_input", view, action: { kind: "picture", frame: null, offset: 0 } });
+    expect(shown).toMatchObject({ t: "done", picture: { mime: "image/png", total: picture.length, offset: 0 } });
+    expect(new TextDecoder().decode(fromBase64Url(String((shown.picture as { data: string }).data)))).toContain("private-picture-marker");
+
+    // The session going away takes the window with it.
+    session.close();
+    await vi.waitFor(() => expect(host.close).toHaveBeenCalledWith("native-view"), { timeout: 5_000 });
+    remote.turnOff();
+
+    // What crossed the relay held neither marker, as sent or as base64url or hex of it.
+    expect(carried.length).toBeGreaterThan(20);
+    for (const { data } of carried) {
+      const frame = typeof data === "string" ? new TextEncoder().encode(data) : data;
+      for (const marker of ["private-picture-marker", "private-typing-marker"]) {
         const raw = new TextEncoder().encode(marker);
         for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
       }

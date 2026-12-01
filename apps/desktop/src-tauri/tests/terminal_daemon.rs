@@ -109,17 +109,22 @@ fn write(stream: &mut UnixStream, message: Message, tail: &[u8]) {
         .unwrap();
 }
 fn read(stream: &mut UnixStream) -> Message {
+    packet(stream).0
+}
+fn packet(stream: &mut UnixStream) -> (Message, Vec<u8>) {
     stream
-        .set_read_timeout(Some(Duration::from_secs(4)))
+        .set_read_timeout(Some(Duration::from_secs(35)))
         .unwrap();
     let mut prefix = [0; 4];
     stream.read_exact(&mut prefix).unwrap();
     let length = frame::frame_length(&prefix).unwrap();
-    let mut bytes = vec![0; length];
+    let mut bytes = zeroize::Zeroizing::new(vec![0; length]);
     bytes[..4].copy_from_slice(&prefix);
     stream.read_exact(&mut bytes[4..]).unwrap();
-    messages::decode(&bytes).unwrap().0.message
+    let (envelope, tail) = messages::decode(&bytes).unwrap();
+    (envelope.message, tail.to_vec())
 }
+
 fn raw(path: &Path) -> UnixStream {
     UnixStream::connect(path.join("daemon.sock")).unwrap()
 }
@@ -255,6 +260,9 @@ fn s1_whole_frame_list_is_pinned() {
             "list-reply",
             "attach",
             "detach",
+            "ack",
+            "foreground",
+            "foreground-reply",
             "output",
             "replay_end",
             "exit",
@@ -295,9 +303,7 @@ fn s1_failed_proof_then_hello_and_input_writes_nothing() {
             &[][..],
         ),
         (
-            Message::Input {
-                id: "s12-0123456789abcdef".into(),
-            },
+            Message::Input { id: "s12-0123456789abcdef".into(), tape: 0 },
             CANARY.as_bytes(),
         ),
     ] {
@@ -647,10 +653,21 @@ fn s6_environment_arguments_output_and_key_never_reach_disk_or_stderr() {
         .unwrap();
     open["message"]["request"]["launch"]["argv"] = serde_json::json!(["/bin/echo", CANARY]);
     open["message"]["request"]["launch"]["env"] = serde_json::json!({"SYNTHETIC":CANARY});
+    open["message"]["request"]["folder"] = serde_json::json!(temp.0.to_str().unwrap());
     let bytes = frame::encode(&serde_json::to_vec(&open).unwrap(), &[]).unwrap();
     stream.write_all(&bytes).unwrap();
-    wait_closed(&mut stream, 4);
-    // Output is opaque and rejected here: 153d has no program or retained screen.
+    assert!(matches!(read(&mut stream), Message::OpenOk { .. }));
+    let mut output = Vec::new();
+    loop {
+        let (message, tail) = packet(&mut stream);
+        output.extend(tail);
+        if matches!(message, Message::Exit { .. }) {
+            break;
+        }
+    }
+    assert!(output.windows(CANARY.len()).any(|b| b == CANARY.as_bytes()));
+    drop(stream);
+    // A client cannot inject output back into the daemon.
     let mut stream = client(&temp.0);
     write(
         &mut stream,
@@ -868,7 +885,38 @@ fn overlong_socket_path_uses_the_checked_temp_fallback() {
 
 #[test]
 fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() {
+    const DRIVER: &str = "MANUT_153E_PIPE_DRIVER";
+    if std::env::var_os(DRIVER).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key",
+                "--nocapture",
+            ])
+            .env(DRIVER, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let temp = Temp::new();
+    // This driver inherits whatever its parent left open without close-on-exec; a CI runner leaves some (131, 140,
+    // 143 and 146 in run 46566761008), which every launcher below then lists. They are not the app's, and an
+    // isolated test process (`test_process`) starts without them, so they are marked first: what the launchers can
+    // list is only what the app prepares next.
+    for fd in 3..4096 {
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
+    term_daemon::prepare_app_spawn();
     let pid = door::spawn(
         Path::new(env!("CARGO_BIN_EXE_manut")),
         &temp.0,
@@ -885,13 +933,47 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
         }
     }
     let _reap = Reap(pid);
+    // The prepared pipe pool is already closed on exec while unrelated app launchers run concurrently. Each launcher
+    // reports into a file it opened close-on-exec, never a pipe: std makes a pipe close-on-exec in a second step on
+    // macOS, so four launchers with pipes could hand each other theirs (CI run 46555357243) and blame the pool.
+    let reports = Temp::new();
+    std::thread::scope(|scope| {
+        for n in 0..4 {
+            let report = reports.0.join(format!("fds-{n}"));
+            scope.spawn(move || {
+                let status = Command::new("/usr/bin/python3")
+                    .args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"])
+                    .stdin(Stdio::null())
+                    .stdout(File::create(&report).unwrap())
+                    .stderr(Stdio::null())
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+                assert_eq!(fs::read_to_string(&report).unwrap().trim(), "[]");
+            });
+        }
+    });
     let until = Instant::now() + Duration::from_secs(8);
     while door::inspect(&temp.0).is_err() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(10));
     }
+    let second = door::spawn(
+        Path::new(env!("CARGO_BIN_EXE_manut")),
+        &temp.0,
+        &Zeroizing::new(KEY),
+    )
+    .unwrap();
+    let _second_reap = Reap(second);
+    assert!(door::spawn(
+        Path::new(env!("CARGO_BIN_EXE_manut")),
+        &temp.0,
+        &Zeroizing::new(KEY)
+    )
+    .is_err());
     assert_eq!(unsafe { libc::getsid(pid as i32) }, pid as i32);
-    let mut stream = client(&temp.0);
+    let mut stream = door::connect_app(&temp.0, Zeroizing::new(KEY)).unwrap();
+    stream.set_nonblocking(false).unwrap();
     write(&mut stream, Message::Shutdown {}, &[]);
 }
 
@@ -1041,6 +1123,7 @@ fn posix_spawn_fallback_preserves_only_the_checked_temporary_directory() {
     const DRIVER: &str = "MANUT_153D_TEST_SPAWN_ROOT";
     if let Some(root) = std::env::var_os(DRIVER) {
         let root = PathBuf::from(root);
+        term_daemon::prepare_app_spawn();
         let pid = door::spawn(
             Path::new(env!("CARGO_BIN_EXE_manut")),
             &root.join("x".repeat(105)),
@@ -1094,4 +1177,440 @@ fn posix_spawn_fallback_preserves_only_the_checked_temporary_directory() {
         .join(format!("manut-{}", unsafe { libc::geteuid() }))
         .join("daemon.lock")
         .exists());
+}
+
+fn open_terminal(
+    stream: &mut UnixStream,
+    dir: &Path,
+    key: usize,
+    script: &str,
+    keep: bool,
+) -> term_daemon::records::SessionRecord {
+    use term_daemon::{
+        messages::{LaunchPlan, OpenRequest},
+        records::*,
+    };
+    write(
+        stream,
+        Message::Open {
+            request: OpenRequest {
+                id: format!("s{key}-0123456789abcdef"),
+                kind: SessionKind::Terminal,
+                label: "shell".into(),
+                folder: dir.to_str().unwrap().into(),
+                size: Size { rows: 24, cols: 80 },
+                keep,
+                meta: Metadata::default(),
+                reconstruction: vec![],
+                launch: LaunchPlan {
+                    argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                    env: Environment::from([
+                        ("PATH".into(), "/usr/bin:/bin".into()),
+                        ("TERM".into(), "xterm-256color".into()),
+                    ]),
+                },
+            },
+        },
+        &[],
+    );
+    match read(stream) {
+        Message::OpenOk { session } => session,
+        _ => panic!("open refused"),
+    }
+}
+fn output_until(stream: &mut UnixStream, needle: &[u8]) -> Vec<u8> {
+    let until = Instant::now() + Duration::from_secs(8);
+    let mut bytes = Vec::new();
+    while !bytes.windows(needle.len()).any(|b| b == needle) {
+        let (_, tail) = packet(stream);
+        bytes.extend(tail);
+        assert!(Instant::now() < until);
+    }
+    bytes
+}
+fn list(stream: &mut UnixStream) -> Vec<term_daemon::records::SessionRecord> {
+    write(stream, Message::List {}, &[]);
+    loop {
+        if let Message::ListReply { sessions } = read(stream) {
+            return sessions;
+        }
+    }
+}
+
+#[test]
+fn s2_real_pty_detach_wait_attach_shows_one_ask_and_accepts_only_attached_app_input() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let mut app = client(&temp.0);
+    let record = open_terminal(
+        &mut app,
+        &temp.0,
+        1,
+        "stty -echo; printf 'ask-once\\n'; read answer; printf 'answered:%s\\n' \"$answer\"",
+        true,
+    );
+    output_until(&mut app, b"ask-once");
+    write(
+        &mut app,
+        Message::Detach {
+            id: record.id.clone(),
+        },
+        &[],
+    );
+    assert!(!list(&mut app)[0].attached);
+    write(
+        &mut app,
+        Message::Input { id: record.id.clone(), tape: 0 },
+        b"bad\n",
+    );
+    assert!(matches!(read(&mut app), Message::Error { .. }));
+    std::thread::sleep(Duration::from_millis(200));
+    let mut next = client(&temp.0);
+    write(
+        &mut next,
+        Message::Attach {
+            id: record.id.clone(),
+            replay: true,
+        },
+        &[],
+    );
+    let mut replay = Vec::new();
+    loop {
+        let (message, tail) = packet(&mut next);
+        replay.extend(tail);
+        if let Message::ReplayEnd { modes, .. } = message {
+            assert!(modes.is_some());
+            break;
+        }
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&replay).matches("ask-once").count(),
+        1
+    );
+    assert!(!String::from_utf8_lossy(&replay).contains("answered:"));
+    write(
+        &mut next,
+        Message::Input { id: record.id.clone(), tape: 0 },
+        b"yes\n",
+    );
+    let output = output_until(&mut next, b"answered:yes");
+    assert!(!String::from_utf8_lossy(&output).contains("bad"));
+    while !matches!(read(&mut next), Message::Exit { .. }) {}
+    drop(app);
+    drop(next);
+    shutdown(&mut daemon);
+}
+
+#[test]
+fn real_pty_resize_foreground_keep_tombstone_and_explicit_close() {
+    use term_daemon::records::{SessionState, Size};
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let mut app = client(&temp.0);
+    let record = open_terminal(
+        &mut app,
+        &temp.0,
+        2,
+        "stty -echo; printf 'ready\\n'; read line; stty size; read end",
+        true,
+    );
+    output_until(&mut app, b"ready");
+    write(
+        &mut app,
+        Message::Foreground {
+            id: record.id.clone(),
+        },
+        &[],
+    );
+    assert!(matches!(
+        read(&mut app),
+        Message::ForegroundReply { pid: Some(_), .. }
+    ));
+    write(
+        &mut app,
+        Message::Resize {
+            id: record.id.clone(),
+            size: Size {
+                rows: 31,
+                cols: 101,
+            },
+        },
+        &[],
+    );
+    write(
+        &mut app,
+        Message::Input { id: record.id.clone(), tape: 0 },
+        b"continue\n",
+    );
+    output_until(&mut app, b"31 101");
+    drop(app);
+    std::thread::sleep(Duration::from_millis(100));
+    let mut app = client(&temp.0);
+    let records = list(&mut app);
+    assert_eq!(records.len(), 1);
+    assert!(!records[0].attached);
+    assert!(matches!(records[0].status, SessionState::Running {}));
+    write(
+        &mut app,
+        Message::Close {
+            id: record.id.clone(),
+            signal: messages::CloseSignal::Hangup,
+        },
+        &[],
+    );
+    assert!(matches!(read(&mut app), Message::Closed { .. }));
+    let until = Instant::now() + Duration::from_secs(5);
+    while !matches!(list(&mut app)[0].status, SessionState::Exited { .. }) {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    write(
+        &mut app,
+        Message::Attach {
+            id: record.id.clone(),
+            replay: true,
+        },
+        &[],
+    );
+    let mut replay = Vec::new();
+    loop {
+        let (message, tail) = packet(&mut app);
+        replay.extend(tail);
+        if matches!(message, Message::Exit { .. }) {
+            break;
+        }
+    }
+    assert!(String::from_utf8_lossy(&replay).contains("31 101"));
+    drop(app);
+    shutdown(&mut daemon);
+}
+
+#[test]
+fn s9_failed_auth_newer_version_and_shutdown_busy_leave_kept_session_running() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let mut app = client(&temp.0);
+    let record = open_terminal(&mut app, &temp.0, 3, "printf 'ready\\n'; read end", true);
+    output_until(&mut app, b"ready");
+    write(&mut app, Message::Shutdown {}, &[]);
+    assert!(matches!(
+        read(&mut app),
+        Message::Error {
+            code: messages::ErrorCode::Busy
+        }
+    ));
+    assert!(door::connect(&temp.0, Zeroizing::new([9; 32])).is_err());
+    assert_eq!(list(&mut app).len(), 1);
+    let (mut newer, mut proof) = proof_start(&temp.0);
+    write(
+        &mut newer,
+        Message::Proof {
+            side: Side::Client,
+            mac: proof.answer().unwrap(),
+        },
+        &[],
+    );
+    write(
+        &mut newer,
+        Message::Hello {
+            protocols: vec![65535],
+            role: Role::App,
+        },
+        &[],
+    );
+    wait_closed(&mut newer, 4);
+    assert_eq!(started(record.process.pid), record.process.started);
+    assert!(daemon.child.try_wait().unwrap().is_none());
+    write(
+        &mut app,
+        Message::Close {
+            id: record.id,
+            signal: messages::CloseSignal::Hangup,
+        },
+        &[],
+    );
+    assert!(matches!(read(&mut app), Message::Closed { .. }));
+    std::thread::sleep(Duration::from_millis(150));
+    drop(app);
+    shutdown(&mut daemon);
+}
+
+#[test]
+fn s13_ad_hoc_prepare_and_successor_are_refused_without_replacing_or_signalling_old_work() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let old_pid = daemon.child.id();
+    let mut app = client(&temp.0);
+    let record = open_terminal(&mut app, &temp.0, 4, "trap 'printf SIGNALLED' HUP TERM; stty -echo; printf 'ready\\n'; read answer; printf 'alive:%s\\n' \"$answer\"", true);
+    output_until(&mut app, b"ready");
+    write(
+        &mut app,
+        Message::PrepareHandover {
+            token: messages::Secret32(Zeroizing::new([8; 32])),
+        },
+        &[],
+    );
+    assert!(matches!(read(&mut app), Message::Error { .. }));
+    let mut successor = Command::new(env!("CARGO_BIN_EXE_manut"))
+        .args(["--terminal-daemon", "--dir"])
+        .arg(&temp.0)
+        .arg("--successor")
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Only synthetic pipe material is used; the ad hoc successor may refuse before it reads it.
+    let _ = successor.stdin.take().unwrap().write_all(&[7; 64]);
+    let result = successor.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty() && result.stderr.is_empty());
+    assert_eq!(door::inspect(&temp.0).unwrap().pid, old_pid);
+    assert_eq!(list(&mut app)[0], record);
+    write(&mut app, Message::Input { id: record.id, tape: 0 }, b"probe\n");
+    let bytes = output_until(&mut app, b"alive:probe");
+    lacks(&bytes, b"SIGNALLED");
+    let until = Instant::now() + Duration::from_secs(3);
+    while list(&mut app)
+        .iter()
+        .any(|r| matches!(r.status, term_daemon::records::SessionState::Running {}))
+    {
+        assert!(Instant::now() < until, "probe terminal did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(app);
+    shutdown(&mut daemon);
+}
+
+#[test]
+fn credit_reaches_the_daemon_and_thirty_seconds_without_page_ack_detaches_only_the_session() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let mut app = client(&temp.0);
+    let record = open_terminal(&mut app, &temp.0, 4, "exec /usr/bin/yes credit", true);
+    let mut total = 0u64;
+    while total < 2 * 1024 * 1024 {
+        let (message, tail) = packet(&mut app);
+        assert!(matches!(message, Message::Output { .. }));
+        total += tail.len() as u64;
+    }
+    // A list behind the output confirms the socket is live while the PTY is held at its credit mark.
+    assert_eq!(list(&mut app).len(), 1);
+    write(
+        &mut app,
+        Message::Ack {
+            id: record.id.clone(),
+            bytes: total,
+        },
+        &[],
+    );
+    let (_, tail) = packet(&mut app);
+    assert!(!tail.is_empty());
+    let resumed = Instant::now();
+    loop {
+        app.set_read_timeout(Some(Duration::from_secs(35))).unwrap();
+        if matches!(read(&mut app), Message::Detach { .. }) {
+            break;
+        }
+    }
+    assert!(resumed.elapsed() >= Duration::from_secs(29));
+    let records = list(&mut app);
+    assert!(!records[0].attached);
+    assert_eq!(started(record.process.pid), record.process.started);
+    write(
+        &mut app,
+        Message::Close {
+            id: record.id,
+            signal: messages::CloseSignal::Kill,
+        },
+        &[],
+    );
+    while !matches!(read(&mut app), Message::Closed { .. }) {}
+    std::thread::sleep(Duration::from_millis(100));
+    drop(app);
+    shutdown(&mut daemon);
+}
+
+#[test]
+fn s10_a_program_started_with_other_live_terminals_gets_only_its_three_descriptors() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let mut app = client(&temp.0);
+    let other = open_terminal(&mut app, &temp.0, 10, "read end", true);
+    let _probe = open_terminal(&mut app, &temp.0, 11, "exec /usr/bin/python3 -c 'import os; fds=[]\nfor fd in range(4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(\"fds:\"+repr(fds))'", true);
+    let bytes = output_until(&mut app, b"fds:");
+    assert!(
+        String::from_utf8_lossy(&bytes).contains("fds:[0, 1, 2]"),
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    while !matches!(read(&mut app), Message::Exit { .. }) {}
+    write(
+        &mut app,
+        Message::Close {
+            id: other.id,
+            signal: messages::CloseSignal::Hangup,
+        },
+        &[],
+    );
+    while !matches!(read(&mut app), Message::Closed { .. }) {}
+    std::thread::sleep(Duration::from_millis(100));
+    drop(app);
+    shutdown(&mut daemon);
+}
+
+#[test]
+fn s9_replaced_socket_lock_and_log_never_end_kept_work() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let mut app = client(&temp.0);
+    let record = open_terminal(&mut app, &temp.0, 12, "printf 'ready\\n'; read end", true);
+    output_until(&mut app, b"ready");
+    fs::rename(temp.0.join("daemon.lock"), temp.0.join("original.lock")).unwrap();
+    fs::write(temp.0.join("daemon.lock"), "foreign").unwrap();
+    fs::rename(temp.0.join("daemon.sock"), temp.0.join("original.sock")).unwrap();
+    fs::write(temp.0.join("daemon.sock"), "foreign").unwrap();
+    fs::rename(temp.0.join("daemon.log"), temp.0.join("original.log")).unwrap();
+    // Trigger rotation's checked-inode refusal while a peer is being closed.
+    let log = OpenOptions::new()
+        .write(true)
+        .open(temp.0.join("original.log"))
+        .unwrap();
+    log.set_len(256 * 1024).unwrap();
+    let mut peer = UnixStream::connect(temp.0.join("original.sock")).unwrap();
+    assert!(matches!(read(&mut peer), Message::Challenge { .. }));
+    drop(peer);
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(started(record.process.pid), record.process.started);
+    assert!(daemon.child.try_wait().unwrap().is_none());
+    write(
+        &mut app,
+        Message::Close {
+            id: record.id,
+            signal: messages::CloseSignal::Kill,
+        },
+        &[],
+    );
+    assert!(matches!(read(&mut app), Message::Closed { .. }));
+    std::thread::sleep(Duration::from_millis(100));
+    // Restore only this test's exact originals so the explicit shutdown can pass its normal checks.
+    for name in ["lock", "sock"] {
+        fs::remove_file(temp.0.join(format!("daemon.{name}"))).unwrap();
+        fs::rename(
+            temp.0.join(format!("original.{name}")),
+            temp.0.join(format!("daemon.{name}")),
+        )
+        .unwrap();
+    }
+    fs::rename(temp.0.join("original.log"), temp.0.join("daemon.log")).unwrap();
+    drop(app);
+    shutdown(&mut daemon);
 }

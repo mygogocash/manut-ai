@@ -120,6 +120,8 @@ export interface SessionHost extends HistoryHost {
   readonly kind: "tauri" | "mock";
   /** Stop anything an earlier page load left running (a webview reload keeps the shell alive). */
   reset(): Promise<void>;
+  /** Reads the existing switch before trying a saved daemon lane; missing support keeps today's Resume. */
+  daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;
   home(): Promise<string>;
   /** Native folder picker; null when the person cancels. */
@@ -153,7 +155,7 @@ export interface SessionHost extends HistoryHost {
    *  `account`: as for `start`; `session`: the SESSIONS id, whose attachment folder a Claude Code chat reads without a card;
    *  `mode`: the permission mode the person picked, one of `modesOf(agent)`, which the agent starts in. None: the shell starts
    *  it in its careful mode, Ask (item 89), so no project file and no `defaultMode` of the agent's own chooses it). */
-  chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean): Promise<number>;
+  chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean): Promise<number>;
   chatInput(id: number, input: ChatInput): Promise<void>;
   chatClose(id: number): Promise<void>;
   /** Save a file the person attached in session `session` under manut's own folder

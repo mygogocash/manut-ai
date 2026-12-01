@@ -38,6 +38,8 @@ import { openKeySheet } from "../keysheet/state";
 import { laneRowsFrom, openLane, useLaneStores } from "../code/Lanes";
 import { openLaneSwitcher } from "../code/switcherState";
 import { currentRow } from "../sidebar/menu";
+import { returnLaneToMain } from "../windows/display";
+import { useDisplayState } from "../windows/displayState";
 
 const LIST_ID = "palette-list";
 const optionId = (i: number) => `palette-opt-${i}`;
@@ -177,6 +179,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const s = useStore();
   const laneStores = useLaneStores();
   const places = usePlaces();
+  const away = useDisplayState().away;
   const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
   const editor = useEditorChoice(getHost());
   const { jobs } = useJobList();
@@ -207,6 +210,8 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       places,
       editor,
       lanes: { codeMode: currentRow(s.ui, s.selectedBot) === "code", current: s.ui.view === "session" ? s.ui.session : null, rows: laneRowsFrom(laneStores, () => true), open: openLane },
+      // the lane that is open in its own window, while there is one: the same Return as its More menu's (item 163g)
+      laneAway: away ? { back: () => void returnLaneToMain() } : null,
       openPage: (page) => s.openPage(page),
       openHistory: (q) => s.openPage("history", { find: true, query: q }),
       openSettings: (page) => s.openSettings(page),
@@ -236,7 +241,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       : [];
     return buildGroups(ctx, query, chats);
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts]);
+  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts, away]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 

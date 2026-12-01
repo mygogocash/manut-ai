@@ -27,17 +27,19 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
   Until then the API's chat answers "not set up" (102l-1), and `buddyChat` stays off in every environment until the
   operator turns it on. Spending on the key is the owner's.
 
-## 108g
+## 108l
 
-- The machine opens the lane's preview in a window built as the outpost's is: no capability names it, the shell refuses its
-  commands, its navigation stays on the preview's origin, pop-ups are refused, and it opens only ports that machine's own
-  previews started (`preview.rs`, `running.rs`).
-- Pictures: PNG, JPEG or WebP of at most 4 MiB, scaled down by the machine; SVG refused; at most one a second while the client
-  shows it, and when it changes. Clicks and typing reach that window only while the person holds Take control.
-- To verify first: WKWebView's own snapshot of its page may need no Screen Recording permission, since the window is the
-  app's own. Check it with a scratch wry program (the lead's outpost browser recipe). If a Screen Recording prompt is
-  needed after all, that is the owner's call.
-- Levels: Watch for pictures, Work for View preview (`docs/multi-machine.md` part 11).
+- From the lead's review of 108g (1 Dec; nothing there blocked the merge). The port gate checks a number: a preview on `::1`
+  and another program on `127.0.0.1` with the same port can make `localhost` load the wrong one while someone holds control
+  (`preview_view.rs`, `running.rs`); hold the preview's own address.
+- Once the 15 minutes of grace lapse, `serve.ts` asks for a passkey on every picture poll, release and close, so a client
+  that polls fills the shared 16 challenges (`remote-channel/src/decision.ts`) for a minute and Allow and Start are refused;
+  a refused release also leaves the native hold up for its 15-second lease. Reading, letting go and closing should never
+  ask.
+- Smaller: `mac.rs` builds the whole TIFF before its 64 MiB check (test the pixel count first); the process walk in
+  `preview_view.rs` runs on the main thread inside the navigation delegate, and `prepare` walks before the busy check;
+  `views.ts` reports input sent without a hold as done; no `on_download` is set (refuse by name); `Cargo.toml` should name
+  the `NSImage` feature rather than lean on tao's.
 
 ## 108j
 
@@ -45,6 +47,12 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
   announced on the network, the same pairing, K and passkeys as the relay and Tailscale; built last of 108.
 - A socket the Rust shell opens and hands to the page over a Tauri channel, as 78f's door hands frames the other way
   (part 12). No shortcut on a private network (part 2): a network being private says nothing about the person's yes.
+- The lead's review (1 Dec) held it out of train 16: the local road dialled `ws://` and its first message carried the
+  device's door token, a bearer the door and the cloud relay both accept, so anyone on the Wi-Fi could take it and replay
+  it. The 27 Nov row had assumed the end-to-end channel covered the hello. The fix (brief `108j-opus-fix.md`): the token
+  never leaves the desktop on the local road; the hello carries an HMAC over a fresh nonce and the time, keyed by the
+  token's hash, and the door stays silent before it. With it: a private peer on every socket, at most four waiting per
+  peer, no tunnel interfaces, bounded buffers, and `road.local` to desktops only.
 
 ## 108k
 
@@ -112,6 +120,25 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 
 - Needs 163i's finer image boundary, or no default terminal can move.
 
+## 163n
+
+- Before anything opens the second window (from the lead's review of 163g, 1 Dec): narrow the `secondary` window's
+  capabilities, which today include `core:default`'s event emit, so a script bug there cannot emit a forged
+  `threads-mcp-call` that main's handler (`threadsMcp/shell.ts`) takes as real; send the window's hints by command.
+- `laneOwner.ts` tells the shell once after `stop()`; if that one `windows_complete` fails, the Rust slot stays active and
+  every later open is refused until a restart. Retry it, bounded.
+- `respond.ts` holds an ask shown in the window against the card, home and notifications, but not the paired phone or Kit's
+  auto-decide; settlement stays single through the per-ask reservation, so the window's later answer reads "elsewhere".
+  Decide whether those two may settle a held ask.
+- From the lead's review of 163h (1 Dec): typing in the window's box pushes the whole box back to main, mask included
+  (`laneProjection.ts` masks the draft, `laneActions.ts` pushes it), so a secret in main's draft is replaced by its mask
+  and Send sends the masked words. Stop pushing the view's copy back, or push only what was typed.
+- A return should land main on Files when the window had a file open (`owner.ts` calls `showFile` without setting the
+  tab), or the unsaved buffer stays hidden; and main's `file-reload` (`paneOwner.ts`) drops unsaved words with only the
+  window's prompt to guard it. Smaller: close and discard stay in the window, a failed bind keeps its listener and
+  subscription, `releaseBuffer` is never called, the receipt poll runs 20 s past dispose, and a stale list is refused as
+  `not_available` where `stale_sequence` would make the runner read again.
+
 ## 177
 
 - Five security reads found bugs in how Kit's dial reads a command (the fixes of items 88 to 92, 112 to 115 and 120), and
@@ -149,7 +176,9 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
   test files in 5.75 s, 88 percent of it module import and setup.
 - The choices: the edit-and-test loop (only the tests a change touches, locally and in CI, the honest 100x for "did I break
   it"); CI itself (profile the long shards, cut import and setup); or Buddy's answer on Connected (stream it instead of
-  answering whole). The owner picks one.
+  answering whole). The owner picked CI's run time on 1 Dec (`docs/decisions/2026-12-01-owner-answers.md`).
+- Measured on 1 Dec (train 17's run 46574221489): Playwright shards 8 m 52 s to 12 m 28 s, Rust on macOS 7 m 30 s, desktop
+  tests 2 m 35 s, the phone runs about 6 to 7 minutes, the rest under 2 minutes; about 20 minutes from push to green.
 
 ## 181
 

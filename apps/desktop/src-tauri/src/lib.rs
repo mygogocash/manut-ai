@@ -55,6 +55,7 @@ mod power;
 mod run_as_machine;
 mod review;
 mod preview;
+mod preview_view;
 mod pulls;
 mod pull_review;
 mod pull_replies;
@@ -879,7 +880,7 @@ async fn terminal_state(shell: State<'_, Shell>, id: u32) -> Result<Option<termi
 /// one) cross from the UI.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, adopt_only: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The same account as a terminal session of this agent: its home variable, or nothing ("This computer"), with the
@@ -894,7 +895,7 @@ async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume:
             ("claude", Some(s)) => user_home().and_then(|h| session_files::session_dir(&h, s)).ok(),
             _ => None,
         };
-        chats.start_agent_with(&agent, std::path::Path::new(&cwd), resume.as_deref(), &account_env, files.as_deref(), suggest.unwrap_or(false), mode.as_deref(), fork.unwrap_or(false), move |out| {
+        chats.start_lane_with(&agent, std::path::Path::new(&cwd), resume.as_deref(), &account_env, files.as_deref(), suggest.unwrap_or(false), mode.as_deref(), fork.unwrap_or(false), session.as_deref(), adopt_only.unwrap_or(false), move |out| {
             let _ = on_event.send(match out {
                 ChatOut::Event(e) => e,
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
@@ -1835,8 +1836,8 @@ async fn preview_open(url: String) -> Result<(), String> {
 /// Stop the chat's program and forget the session.
 #[tauri::command]
 async fn chat_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
-    shell.chats.close(id);
-    Ok(())
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || chats.close_checked(id)).await.map_err(|e| e.to_string())?
 }
 
 /// Start Buddy's chat through `agent` (only Claude Code answers as Buddy, buddy_chat.rs) with Buddy's instructions
@@ -1909,7 +1910,7 @@ async fn buddy_close_all(shell: State<'_, Shell>) -> Result<(), String> {
 #[tauri::command]
 async fn chat_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let chats = shell.chats.clone();
-    tauri::async_runtime::spawn_blocking(move || chats.close_all()).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || chats.reset()).await.map_err(|e| e.to_string())
 }
 
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
@@ -2244,6 +2245,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             tray::window_event(window, event);
             outpost::window_event(window, event);
+            preview_view::window_event(window, event);
             windows::window_event(window, event);
         })
         // Custom commands need a caller allowlist in addition to Tauri's plugin and origin checks.
@@ -2252,6 +2254,7 @@ pub fn run() {
             // Build the configured main window once, with only the credential-free picker added to all frames.
             design_mode::main_window(app)?;
             app.manage(outpost::Outposts::new(app.handle().clone()));
+            app.manage(Arc::new(preview_view::Views::new(app.handle().clone())));
             app.manage(Arc::new(tasks::Tasks::default()));
             app.manage(Arc::new(gh_me::Me::default()));
             // the asks that push a lane and open or merge its pull request, each settled once (review.rs)
@@ -2325,8 +2328,8 @@ pub fn run() {
             app.manage(Arc::new(std::sync::Mutex::new(running::ResourceMeter::default())));
             app.manage(Shell {
                 logins: accounts::Logins::new(),
-                sessions: Sessions::new(),
-                chats: ChatSessions::new(),
+                sessions: Sessions::for_app(user_home().unwrap_or_default()),
+                chats: ChatSessions::for_app(user_home().unwrap_or_default()),
                 buddy: ChatSessions::new(),
                 previews: preview::Previews::new(),
             });
@@ -2348,12 +2351,13 @@ pub fn run() {
             remote_door::shutdown();
             // this Mac's outpost stops, and its window closes
             outpost::shutdown(handle);
+            preview_view::shutdown(handle);
             if let Some(power) = handle.try_state::<power::Power>() {
                 power.quit();
             }
             if let Some(shell) = handle.try_state::<Shell>() {
                 shell.sessions.close_all();
-                shell.chats.close_all();
+                shell.chats.reset();
                 shell.buddy.close_all();
                 shell.previews.close_all();
                 shell.logins.cancel_all();
@@ -2369,9 +2373,16 @@ pub fn run() {
 /// The label of the app's own window (tauri.conf.json's window, which names none).
 const MAIN: &str = "main";
 
+/// Whether the window `label` may call an application command: the main window, and a registered secondary window for the
+/// bridge commands its registry lists. The windows that show someone else's pages (the outpost's and a machine's preview) never
+/// may, by name, whatever a registry says, so a later change to the registry cannot hand either of them the app.
+fn caller_allowed(label: &str, registry_allows: impl FnOnce() -> bool) -> bool {
+    !outpost::is_outpost_webview(label) && label != preview_view::LABEL && (label == MAIN || registry_allows())
+}
+
 fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl FnOnce(tauri::ipc::Invoke<R>) -> bool) -> bool {
     let caller = invoke.message.webview_ref();
-    let allowed = !outpost::is_outpost_webview(caller.label()) && (caller.label() == MAIN || caller.try_state::<windows::Windows>()
+    let allowed = caller_allowed(caller.label(), || caller.try_state::<windows::Windows>()
         .is_some_and(|state| state.allows(caller.label(), invoke.message.command())));
     if !allowed {
         invoke.resolver.reject("not allowed");
@@ -2395,6 +2406,12 @@ fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 /// Every command the page may call (`invoke_handler` in `run` refuses them all to the outpost's window).
 fn commands(invoke: tauri::ipc::Invoke) -> bool {
     let answer: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        preview_view::preview_view_open,
+        preview_view::preview_view_picture,
+        preview_view::preview_view_control,
+        preview_view::preview_view_input,
+        preview_view::preview_view_close,
+        preview_view::preview_view_close_all,
         term_daemon::daemon_status,
         windows::windows_bootstrap,
         windows::windows_publish,
@@ -2406,6 +2423,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         windows::windows_forget,
         windows::windows_focus,
         windows::windows_open_secondary,
+        windows::windows_close_secondary,
+        windows::windows_display,
         open_external,
         account_env,
         account_clis,
@@ -2876,9 +2895,12 @@ mod tests {
     /// builds none of `run`, so its source is read.
     #[test]
     fn run_installs_the_guard_the_hook_and_the_command_and_builds_main_through_the_one_builder() {
-        assert!(command_names().iter().any(|n| n == "windows_open_secondary"));
-        // main's to call: the caller guard gives a registered secondary only the bridge, and this is not on it
-        assert!(!super::windows::BRIDGE_COMMANDS.contains(&"windows_open_secondary"));
+        // main's to call: the caller guard gives a registered secondary only the bridge, and none of these is on it (item 163g adds the
+        // two that give the display back and read it)
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display"] {
+            assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
+            assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
+        }
         let source = include_str!("lib.rs");
         let run = &source[source.find("pub fn run()").unwrap()..source.find("const MAIN: &str").unwrap()];
         assert_eq!(run.matches(".plugin(app_window_guard())").count(), 1);
@@ -3014,6 +3036,22 @@ mod tests {
     }
 
     #[test]
+    fn the_windows_that_show_other_pages_never_call_a_command_by_name_whatever_a_registry_says() {
+        // A registry that said yes to every label would still not open the app to them, and is not even asked.
+        for isolated in ["outpost", super::preview_view::LABEL] {
+            assert!(!super::caller_allowed(isolated, || true), "{isolated}");
+            assert!(!super::caller_allowed(isolated, || panic!("the registry was asked about {isolated}")), "{isolated}");
+        }
+        // The main window needs no registry; any other label is as the registry says.
+        assert!(super::caller_allowed(super::MAIN, || panic!("the registry was asked about the main window")));
+        assert!(super::caller_allowed("secondary", || true));
+        for refused in ["secondary", "unknown", "main-forged", "preview-view-2"] {
+            assert!(!super::caller_allowed(refused, || false), "{refused}");
+        }
+        assert!(!super::caller_allowed("main-forged", || false));
+    }
+
+    #[test]
     fn window_caller_guard_denies_every_raw_command_to_unregistered_labels() {
         use tauri::ipc::{CallbackFn, InvokeBody};
         use tauri::webview::InvokeRequest;
@@ -3027,7 +3065,7 @@ mod tests {
             }))
             .build(tauri::generate_context!(test = true)).unwrap();
         let names = command_names();
-        for label in ["main", "secondary", "outpost", "unknown", "main-forged"] {
+        for label in ["main", "secondary", "outpost", super::preview_view::LABEL, "unknown", "main-forged"] {
             let view = tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
             for name in &names {
                 let result = tauri::test::get_ipc_response(&view, InvokeRequest {
@@ -3062,7 +3100,7 @@ mod tests {
         }
         app.state::<super::windows::Windows>().0.lock().unwrap().register_secondary(
             super::windows::Target::Lane { lane_id: "lane-a".into() }).unwrap();
-        for label in ["main", "secondary", "outpost", "unknown"] {
+        for label in ["main", "secondary", "outpost", super::preview_view::LABEL, "unknown"] {
             let view = tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
             for name in names.iter().map(String::as_str).chain(["future_raw_command"]) {
                 let response = tauri::test::get_ipc_response(&view, InvokeRequest {

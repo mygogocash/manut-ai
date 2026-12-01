@@ -39,6 +39,8 @@ vi.mock("../computer/snapshot", ownerModule("computer/snapshot"));
 vi.mock("./main", ownerModule("windows/main"));
 vi.mock("./owner", ownerModule("windows/owner"));
 vi.mock("./laneOwner", ownerModule("windows/laneOwner"));
+vi.mock("./display", ownerModule("windows/display"));
+vi.mock("./displayShell", ownerModule("windows/displayShell"));
 // the page's draw, which a node test has no document for: what it is given and when is all that is read
 vi.mock("react-dom/client", () => ({
   createRoot: (root: unknown) => ({
@@ -182,10 +184,16 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     light(null);
     const { mountSecondary } = await import("./secondaryPage");
     const listeners = new Set<() => void>();
-    const stop = mountSecondary(root as unknown as HTMLElement, {
-      getSnapshot: () => ({ snapshot: null, ready: false, reason: "snapshot_required" }),
-      subscribe: (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
-    });
+    const stop = mountSecondary(
+      root as unknown as HTMLElement,
+      {
+        getSnapshot: () => ({ snapshot: null, ready: false, reason: "snapshot_required" }),
+        subscribe: (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
+        send: async () => ({ ok: false, reason: "not_available" }),
+        resync: async () => {},
+      },
+      { receipt: async () => ({ ok: false, reason: "not_available" }) },
+    );
     expect(seen.rendered).toHaveLength(1);
     expect(listeners.size).toBe(1);
     stop();
@@ -234,8 +242,9 @@ function edges(file: string): { static: string[]; dynamic: string[] } {
 function reach(entry: string, stopAt: readonly string[] = []) {
   const files = new Set<string>();
   const packages = new Set<string>();
-  // a stylesheet holds no code the page runs, so it is listed and not followed
+  // a stylesheet holds no code the page runs, so it is listed and not followed; nor does a file of data (the picker's policy, item 163h)
   const styles = new Set<string>();
+  const data = new Set<string>();
   const queue = [resolve(SRC, entry)];
   const stops = new Set(stopAt.map((f) => resolve(SRC, f)));
   while (queue.length) {
@@ -250,22 +259,44 @@ function reach(entry: string, stopAt: readonly string[] = []) {
         styles.add(relative(SRC, sheet));
         continue;
       }
+      if (spec.startsWith(".") && spec.endsWith(".json")) {
+        const table = resolve(dirname(file), spec);
+        if (!existsSync(table)) throw new Error(`${relative(SRC, file)} imports ${spec}, which this check cannot find`);
+        data.add(relative(SRC, table));
+        continue;
+      }
       const path = local(file, spec);
       if (path === null) packages.add(spec);
       else if (!stops.has(path)) queue.push(path);
     }
   }
-  return { files: [...files].map((f) => relative(SRC, f)).sort(), packages: [...packages].sort(), styles: [...styles].sort() };
+  return { files: [...files].map((f) => relative(SRC, f)).sort(), packages: [...packages].sort(), styles: [...styles].sort(), data: [...data].sort() };
 }
 
 describe("what a window's entry can reach", () => {
-  it("is, for a secondary, the view client, the shell commands, the protocol, the screens and their words, and nothing else", () => {
-    const { files, packages, styles } = reach("windows/secondary.ts");
+  it("is, for a secondary, the view client, the shell commands, the protocol, the screens, the lane view, the pane beside it and their actions, and their words, and nothing else", () => {
+    const { files, packages, styles, data } = reach("windows/secondary.ts");
     // the words are the four dictionaries, whose modules import each other and React and nothing of the app
     expect(files.filter((f) => f.startsWith("i18n/")).length).toBeGreaterThan(600);
+    // `lib/ime.ts` is the one helper of the app the lane's box shares (an input method's Enter sends nothing): it imports nothing
+    // The pane beside the lane (item 163h) draws the preview's page in the one frame the main window's pane draws it in, and reads what the
+    // page sends through the one picker contract (`designPick.ts`, which holds no note and no store), so its frame and its origin are
+    // judged by the same rules in both windows. `lib/secrets.ts` only names the app's masker, which the picker applies to what a page says.
     expect(files.filter((f) => !f.startsWith("i18n/"))).toEqual([
+      "chat/box/quote.ts",
+      "code/designFrame.tsx",
+      "code/designPick.ts",
+      "code/previewFrame.ts",
+      "code/useDesignFrame.ts",
+      "lib/ime.ts",
+      "lib/secrets.ts",
+      "windows/LaneView.tsx",
+      "windows/PaneView.tsx",
       "windows/SecondaryView.tsx",
       "windows/bridge.ts",
+      "windows/intentRunner.ts",
+      "windows/laneActions.ts",
+      "windows/paneActions.ts",
       "windows/protocol.ts",
       "windows/secondary.ts",
       "windows/secondaryModel.ts",
@@ -273,7 +304,8 @@ describe("what a window's entry can reach", () => {
       "windows/types.ts",
       "windows/viewClient.ts",
     ]);
-    expect(packages).toEqual(["@tauri-apps/api/core", "@tauri-apps/api/event", "react", "react-dom/client"]);
+    expect(packages).toEqual(["@manut/mask-secrets", "@tauri-apps/api/core", "@tauri-apps/api/event", "react", "react-dom/client"]);
+    expect(data).toEqual(["code/designModePolicy.json"]);
     expect(styles).toEqual(["theme/base.css", "theme/contrast.css", "theme/fonts.css", "theme/tokens.css", "windows/secondary.css"]);
   });
 
@@ -283,6 +315,7 @@ describe("what a window's entry can reach", () => {
       files: ["lib/tauri.ts", "windows/bootstrap.ts", "windows/bridge.ts", "windows/protocol.ts", "windows/types.ts"],
       packages: ["@tauri-apps/api/core", "@tauri-apps/api/event"],
       styles: [],
+      data: [],
     });
   });
 

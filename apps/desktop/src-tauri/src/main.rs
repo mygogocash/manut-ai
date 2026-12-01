@@ -23,5 +23,8 @@ fn main() {
     if let Some(code) = manut_lib::threads_relay(&args) {
         std::process::exit(code);
     }
+    // Darwin cannot atomically create close-on-exec pipes or sockets. Prepare the bounded key pipes and client sockets
+    // before app workers exist, so no child can inherit a key pipe or a socket that later becomes authenticated.
+    manut_lib::term_daemon::prepare_app_spawn();
     manut_lib::run()
 }

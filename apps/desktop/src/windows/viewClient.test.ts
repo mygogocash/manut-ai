@@ -286,6 +286,33 @@ describe("sending an intent", () => {
     expect(shell.hints.length).toBe(hints);
   });
 
+  it("keeps the view when the shell refuses the intent itself, and reads again, so a person typing in it loses nothing", async () => {
+    await publish(snapshot(1));
+    // the shell's own answer to an intent made against a sequence it has moved past (windows.rs `enqueue`)
+    let refusing = true;
+    const enqueue = vi.fn(async (input: Intent): Promise<Result<import("./protocol").Receipt>> => (refusing ? { ok: false, reason: "stale_sequence" } : secondary.enqueue(input)));
+    const reads = vi.fn(secondary.snapshot);
+    const client = await connected({ ...secondary, enqueue, snapshot: reads });
+    const before = reads.mock.calls.length;
+    await publish(snapshot(2));
+    expect(await client.send(intent(1))).toEqual({ ok: false, reason: "stale_sequence" });
+    expect(client.getSnapshot()).toMatchObject({ ready: true, reason: null });
+    await vi.advanceTimersByTimeAsync(0);
+    // it was read again, and what it holds now is what the shell holds
+    expect(reads.mock.calls.length).toBeGreaterThan(before);
+    expect(client.getSnapshot().snapshot?.identity.sequence).toBe(2);
+    // and the next intent, made against that, is queued
+    refusing = false;
+    expect(await client.send(intent(2, identity(2)))).toMatchObject({ ok: true, value: { state: "pending", reason: "queued" } });
+  });
+
+  it.each(["stale_owner", "stale_scope", "wrong_target", "stale_display", "unsupported_version", "not_available"] as const)("takes the view away when the shell says %s, which no waiting changes", async (reason) => {
+    await publish(snapshot(1));
+    const client = await connected({ ...secondary, enqueue: async () => ({ ok: false, reason }) });
+    expect(await client.send(intent(1))).toEqual({ ok: false, reason });
+    expect(client.getSnapshot()).toMatchObject({ ready: false, reason });
+  });
+
   it("does not believe a receipt that is for another operation or another generation", async () => {
     await publish(snapshot(1));
     const wrongId = { kind: "receipt", operationId: 99, identity: identity(1), state: "pending", reason: "queued" } as const;

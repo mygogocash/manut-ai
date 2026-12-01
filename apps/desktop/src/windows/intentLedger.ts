@@ -92,6 +92,17 @@ export class IntentLedger {
     return null;
   }
 
+  /** The receipt of an operation as the secondary reads it (windows.rs `receipt`): the one the ledger holds, unknown for an id it has let
+   *  go of, and nothing for one it has not seen. */
+  receipt(operationId: number, seen: SnapshotIdentity): Result<Receipt> {
+    const wrong = generationRefusal(seen, this.#assigned);
+    if (wrong) return { ok: false, reason: wrong };
+    const entry = this.#entries.get(operationId);
+    if (entry) return { ok: true, value: entry.receipt };
+    if (operationId > this.#highWater) return { ok: false, reason: "not_available" };
+    return { ok: true, value: Object.freeze({ kind: "receipt", operationId, identity: Object.freeze({ ...seen, target: Object.freeze({ ...seen.target }) }), state: "unknown", reason: "evicted" }) as Receipt };
+  }
+
   timeout(): Receipt | null {
     if (!this.#active) return null;
     this.#active.receipt = this.#receipt(this.#active.intent, this.#active.receipt.identity, { state: "unknown", reason: "owner_timeout" });

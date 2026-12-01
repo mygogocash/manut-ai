@@ -10,6 +10,10 @@ const identity = (overrides: Partial<SnapshotIdentity> = {}): SnapshotIdentity =
 const reference = { itemId: "item-1", requestId: "request-1", renderReceipt: "owner-token", presentationVersion: 1 };
 const ask = (exactAction = "pnpm test\ngit push origin main") => ({ kind: "ask", askKind: "approval", ...reference, title: "Run these commands", exactAction, options: [{ id: "yes", label: "Allow once" }, { id: "no", label: "Decline" }], state: "open" });
 const snapshot = (sequence = 1, items: unknown[] = [ask()]) => ({ kind: "snapshot", identity: identity({ sequence }), view: { kind: "lane", title: "Lane", draft: "", offset: 0, hasMore: false, items } });
+// the pane beside a lane (item 163h): a page of text or a list, and a text file with the edit buffer main holds for it
+const paneView = (over: Record<string, unknown> = {}) => ({ kind: "pane", pane: "diff", resourceId: "diff:3fa9c2d1", offset: 0, hasMore: false, text: "src/a.ts (+1 -1)", frame: null, entries: [], ...over });
+const fileView = (over: Record<string, unknown> = {}) => ({ kind: "file", bufferId: "b:1", bufferVersion: 1, offset: 0, totalBytes: 3, text: "abc", path: "src/a.ts", editable: true, cut: false, state: "clean", conflict: null, error: null, ...over });
+const withSide = (side: unknown) => ({ ...snapshot(), view: { ...snapshot().view, side } });
 const intent = (operationId = 1, action: Action = { kind: "send", text: "hello" }, target: Target = lane) => ({ kind: "intent", operationId, startDeadline: now + 1000, seen: identity({ target }), action });
 const receipt = (operationId = 1, result: Pick<Receipt, "state" | "reason"> = { state: "accepted", reason: "completed" }, sequence = 1) => ({ kind: "receipt", operationId, identity: identity({ sequence }), ...result });
 function value<T>(result: Result<T>): T {
@@ -117,7 +121,10 @@ describe("bounded JSON and closed contracts", () => {
     ["draft", LIMITS.draftBytes, (s: string) => intent(1, { kind: "draft", text: s }), decodeIntent],
     ["ask", LIMITS.askBytes, (s: string) => snapshot(1, [ask(s)]), decodeSnapshot],
     ["text", LIMITS.textBytes, (s: string) => snapshot(1, [{ kind: "text", itemId: "text", text: s }]), decodeSnapshot],
-    ["file", LIMITS.fileChunkBytes, (s: string) => ({ ...snapshot(), view: { kind: "file", bufferId: "buffer", bufferVersion: 1, offset: 0, totalBytes: LIMITS.viewBytes, text: s } }), decodeSnapshot],
+    ["file", LIMITS.fileChunkBytes, (s: string) => ({ ...snapshot(), view: fileView({ totalBytes: LIMITS.viewBytes, text: s }) }), decodeSnapshot],
+    ["pane page", LIMITS.textBytes, (s: string) => ({ ...snapshot(), view: paneView({ text: s }) }), decodeSnapshot],
+    ["pane beside the lane", LIMITS.textBytes, (s: string) => withSide(paneView({ text: s })), decodeSnapshot],
+    ["file beside the lane", LIMITS.fileChunkBytes, (s: string) => withSide(fileView({ totalBytes: LIMITS.viewBytes, text: s })), decodeSnapshot],
     ["terminal", LIMITS.terminalBatchBytes, (s: string) => intent(1, { kind: "terminal-input", data: s }, session), decodeIntent],
   ] as const)("enforces the %s field's UTF-8 byte limit at both boundaries", (_, max, make, decode) => {
     expect(decode(make("x".repeat(max))).ok).toBe(true);
@@ -165,7 +172,7 @@ describe("bounded JSON and closed contracts", () => {
 
   it("carries bounded file and terminal chunks with the same snapshot identity", () => {
     const cursor = new SnapshotCursor(identity());
-    const file = (offset: number, text: string) => ({ ...snapshot(), view: { kind: "file", bufferId: "buffer", bufferVersion: 1, offset, totalBytes: 6, text } });
+    const file = (offset: number, text: string) => ({ ...snapshot(), view: fileView({ offset, totalBytes: 6, text }) });
     expect(value(cursor.receive(file(0, "abc"), "fresh")).identity).toEqual(identity());
     expect(value(cursor.receive(file(3, "def"), "page")).identity).toEqual(identity());
     expect(cursor.receive({ ...file(3, "def"), identity: identity({ sequence: 2 }) }, "page")).toEqual({ ok: false, reason: "stale_sequence" });
@@ -187,6 +194,81 @@ describe("bounded JSON and closed contracts", () => {
     { state: "refused", reason: "private command /private/secret" }, { state: "unknown", reason: "expired" },
   ])("refuses unknown or conflicting receipt states: %j", (result) => {
     expect(decodeReceipt({ ...receipt(), ...result }).ok).toBe(false);
+  });
+});
+
+describe("the pane beside a lane (item 163h)", () => {
+  it("is optional in a lane view, and when it is there it is a pane page or a file, whole", () => {
+    expect(decodeSnapshot(snapshot()).ok).toBe(true);
+    for (const side of [paneView(), fileView(), paneView({ pane: "files", resourceId: "files:a1", text: "", entries: [{ id: "e:a1.0", label: "src/a.ts" }], hasMore: true })]) {
+      const decoded = value(decodeSnapshot(withSide(side)));
+      expect(decoded.view.kind === "lane" && decoded.view.side).toEqual(side);
+      expect(decoded.view.kind === "lane" && Object.isFrozen(decoded.view.side)).toBe(true);
+    }
+    // no second way to say there is none, no lane inside a lane, no terminal beside a lane, and nothing that is not a view
+    for (const side of [null, undefined, "pane", 1, [], {}, snapshot().view, { kind: "terminal", offset: 0, totalBytes: 0, data: "", columns: 80, rows: 24 }, { ...paneView(), kind: "other" }]) {
+      expect(decodeSnapshot(withSide(side)).ok, JSON.stringify(side)).toBe(false);
+    }
+    expect(decodeSnapshot(withSide(paneView({ privateState: true }))).ok).toBe(false);
+    expect(decodeSnapshot(withSide(fileView({ privateState: true }))).ok).toBe(false);
+  });
+
+  it.each(["diff", "preview", "tests", "files"])("names only the four panes: %s", (pane) => {
+    expect(decodeSnapshot(withSide(paneView({ pane }))).ok).toBe(true);
+  });
+  it.each(["", "terminal", "Diff", 1, null])("refuses any other pane: %j", (pane) => {
+    expect(decodeSnapshot(withSide(paneView({ pane }))).ok).toBe(false);
+  });
+
+  it("carries the Preview's address as one bounded word, or nothing, and a page of text or entries as bounded lists with their own ids", () => {
+    expect(decodeSnapshot(withSide(paneView({ pane: "preview", frame: "http://localhost:5173/" }))).ok).toBe(true);
+    for (const frame of ["", 1, false, undefined, "x".repeat(LIMITS.labelBytes + 1)]) expect(decodeSnapshot(withSide(paneView({ frame }))).ok, String(frame)).toBe(false);
+    const entries = Array.from({ length: LIMITS.items }, (_, i) => ({ id: `e:a1.${i}`, label: `src/f${i}.ts` }));
+    expect(decodeSnapshot(withSide(paneView({ pane: "files", entries }))).ok).toBe(true);
+    expect(decodeSnapshot(withSide(paneView({ pane: "files", entries: [...entries, { id: "e:a1.last", label: "x" }] })))).toEqual({ ok: false, reason: "too_large" });
+    expect(decodeSnapshot(withSide(paneView({ entries: [entries[0], entries[0]] }))).ok).toBe(false);
+    for (const bad of [{ id: "", label: "x" }, { id: "a", label: "" }, { id: "a" }, { id: "a", label: "x", path: "/etc/passwd" }, { id: 1, label: "x" }, null]) {
+      expect(decodeSnapshot(withSide(paneView({ entries: [bad] }))).ok, JSON.stringify(bad)).toBe(false);
+    }
+    expect(decodeSnapshot(withSide(paneView({ entries: [{ id: "a", label: "界".repeat(Math.floor(LIMITS.labelBytes / 3) + 1) }] })))).toEqual({ ok: false, reason: "too_large" });
+  });
+
+  it("carries a file's buffer as a closed state, with a conflict token and an error from the editor's own list", () => {
+    for (const state of ["clean", "dirty", "busy", "saved"]) expect(decodeSnapshot(withSide(fileView({ state }))).ok, state).toBe(true);
+    for (const state of ["", "conflict", "Saved", null, 1]) expect(decodeSnapshot(withSide(fileView({ state }))).ok, String(state)).toBe(false);
+    for (const error of ["too_large", "path_refused", "not_a_lane", "already_exists", "untracked", "not_editable", "write_unsupported", "unwritten", null]) {
+      expect(decodeSnapshot(withSide(fileView({ error }))).ok, String(error)).toBe(true);
+    }
+    for (const error of ["EACCES: /Users/x/.ssh", "", 1, undefined]) expect(decodeSnapshot(withSide(fileView({ error }))).ok, String(error)).toBe(false);
+    expect(decodeSnapshot(withSide(fileView({ conflict: "a".repeat(64) }))).ok).toBe(true);
+    for (const conflict of ["", 1, "a".repeat(LIMITS.idBytes + 1), undefined]) expect(decodeSnapshot(withSide(fileView({ conflict }))).ok, String(conflict)).toBe(false);
+    for (const field of ["editable", "cut"]) for (const bad of ["yes", 1, null, undefined]) expect(decodeSnapshot(withSide(fileView({ [field]: bad }))).ok, `${field} ${String(bad)}`).toBe(false);
+    for (const path of ["", 1, "x".repeat(LIMITS.labelBytes + 1)]) expect(decodeSnapshot(withSide(fileView({ path }))).ok, String(path)).toBe(false);
+    expect(decodeSnapshot(withSide(fileView({ bufferVersion: 0 }))).ok).toBe(false);
+  });
+
+  it("holds a file's chunk inside its total, and refuses a chunk past it", () => {
+    expect(decodeSnapshot(withSide(fileView({ offset: 3, totalBytes: 6, text: "def" }))).ok).toBe(true);
+    expect(decodeSnapshot(withSide(fileView({ offset: 4, totalBytes: 6, text: "def" }))).ok).toBe(false);
+  });
+
+  it("asks main for a pane or a file only by the closed actions, each naming a resource main issued", () => {
+    for (const action of [
+      { kind: "pane-read", pane: "files", resourceId: "e:a1.3", offset: 0 },
+      { kind: "file-edit", bufferId: "b:1", bufferVersion: 1, offset: 0, totalBytes: 3, text: "abc" },
+      { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "check" },
+      { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "overwrite" },
+      { kind: "file-reload", bufferId: "b:1", bufferVersion: 1 },
+      { kind: "preview-reload", resourceId: "preview" },
+    ] as const) expect(decodeIntent(intent(1, action)).ok, action.kind).toBe(true);
+    // a path of the window's own is no field of any of them, and a resource id is bounded like every id
+    for (const action of [
+      { kind: "pane-read", pane: "files", resourceId: "e:a1.3", offset: 0, path: "../../etc/passwd" },
+      { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "check", path: "x" },
+      { kind: "file-reload", bufferId: "b:1", bufferVersion: 1, text: "x" },
+      { kind: "pane-read", pane: "files", resourceId: "x".repeat(LIMITS.idBytes + 1), offset: 0 },
+      { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "force" },
+    ]) expect(decodeIntent(intent(1, action as unknown as Action)).ok, JSON.stringify(action)).toBe(false);
   });
 });
 

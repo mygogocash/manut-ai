@@ -19,6 +19,8 @@ import { type Keyring, refusalOf } from "./keys";
 const REASONS: Record<PasskeyPurpose | "pair", Key> = {
   pair: "machines.touch.pair",
   term_open: "machines.touch.term_open",
+  view_open: "machines.touch.view_open",
+  view_input: "machines.touch.view_input",
   move_out: "machines.touch.move_out",
   move_in: "machines.touch.move_in",
   allow: "machines.touch.allow",

@@ -2,7 +2,7 @@
 // the shell names the window, and only a window named main runs the start-up, whose first act is to stop everything an earlier
 // load of the page left running. A shell that fails, or names a role the page does not know, gets no start-up at all, and a page
 // with no shell is the ordinary single window whatever its address says. A window named secondary draws the minimal screens of
-// item 163f (loading, disconnected, failed, and the lane's title once main has answered) and calls nothing but the window commands.
+// item 163f (loading, disconnected, failed) and, once main has answered, the lane view of item 163g (e2e/lane-view.spec.ts); it calls nothing but the window commands.
 import { expect, test, type Page } from "@playwright/test";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
@@ -155,12 +155,16 @@ test("a secondary says its view cannot be shown when the shell says its assignme
   await expect(page.locator("button, a, input")).toHaveCount(0);
 });
 
-test("a secondary shows the lane's title as text once main has answered, and has no button", async ({ page }) => {
+test("a secondary shows the lane once main has answered: its title as text, and the lane view's own controls and no link", async ({ page }) => {
   await shell(page, "secondary", "ready");
   await page.goto("/");
   await expect(screen(page)).toHaveAttribute("data-screen", "ready");
   await expect(screen(page).getByRole("heading", { level: 1 })).toHaveText("Fix the cart");
-  await expect(page.locator("button, a, input")).toHaveCount(0);
+  // item 163g: Return, Stop and Send are the lane view's, drawn from the view and nothing else; there is no link and nothing that leaves the page
+  await expect(page.locator("button")).toHaveText(["Return to the main window", "Stop", "Send"]);
+  await expect(page.locator("a, iframe, img")).toHaveCount(0);
+  // it asked the shell for nothing by being shown
+  expect(new Set(await commands(page))).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "plugin:event|listen"]));
 });
 
 test("a secondary speaks the language the person chose in the main window", async ({ page }) => {

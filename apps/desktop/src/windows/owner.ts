@@ -1,5 +1,12 @@
 import { settleApprovalOutcome } from "../chat/cards/respond";
-import { isLaneChat } from "../code/laneStore";
+import { changedFiles } from "../code/changes";
+import { openBuffer } from "../code/editBuffers";
+import { filesState, loadFiles, onFilesChange, showFile } from "../code/fileStore";
+import { laneTests } from "../code/lane";
+import { changeMark } from "../code/laneFolder";
+import { isLaneChat, laneOf, onLanesChange } from "../code/laneStore";
+import { paneView } from "../code/paneState";
+import { onPreviewChange, previewRecord, readPreview } from "../code/previewStore";
 import { t } from "../i18n";
 import { getDraft, onDraftChange, setDraft } from "../app/drafts";
 import { runtimeKind } from "../runtime";
@@ -8,18 +15,78 @@ import { askOpen } from "../state/selectors";
 import { getStore, type Store } from "../state/store";
 import type { ApprovalItem, ChatItem } from "../state/types";
 import { folderName } from "../sessions/agents";
+import { getHost, type SessionHost } from "../sessions/host";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { pickTitle } from "../sessions/titles";
 import { holdAsks } from "./askDisplay";
-import { assignment, shellBridge, type Registration } from "./bridge";
+import { assignment, shellBridge, type Registration, type WindowBridge } from "./bridge";
 import { bindLaneOwner, type LaneAccess } from "./laneOwner";
+import { createPaneOwner, type PanePort } from "./paneOwner";
 
 const NONE: readonly ChatItem[] = Object.freeze([]);
+
+/** The pane beside one lane, read and written through the paths the main window's pane uses, with the lane named by its id and nothing
+ *  else: the folder, the chat, the chip and the preview are each looked up from `laneId` when they are asked for, so a lane that changes
+ *  or goes is seen as it is, and the chat in view (`ui.session`) or the selected bot is never what decides which lane is meant. The
+ *  folder a file is read from and an edit buffer is kept for is the lane's own, and no method takes a path of anyone else's making. */
+export function ownerPanePort(store: Store, sessions: SessionsStore, laneId: string, host: () => SessionHost = getHost): PanePort {
+  const key = (): string | null => {
+    const k = sessions.chatKey(laneId);
+    return isLaneChat(k) ? k : null;
+  };
+  const rec = () => sessions.getState().list.find((r) => r.id === laneId);
+  const dir = (): string | null => rec()?.lane?.dir || null;
+  const chat = () => {
+    const k = key();
+    return k ? store.getState().chats[k] : undefined;
+  };
+  return {
+    folder: () => (key() && rec() ? dir() : undefined),
+    chip: () => {
+      const k = key();
+      return k ? paneView(k) : "diff";
+    },
+    events: () => {
+      const c = chat();
+      return { mark: changeMark(c), files: () => changedFiles(c) };
+    },
+    readFolder: async () => {
+      const d = dir();
+      return d ? host().laneDiff(d) : null;
+    },
+    tests: () => laneTests(laneOf(key() ?? "")),
+    preview: () => previewRecord(key() ?? ""),
+    readPreview: () => {
+      const k = key();
+      const d = dir();
+      if (k && d) void readPreview(k, d);
+    },
+    files: () => filesState(dir()),
+    loadFiles: async () => {
+      const d = dir();
+      if (d) await loadFiles(d, host());
+    },
+    showFile: async (path) => {
+      const d = dir();
+      if (d) await showFile(d, path, host());
+    },
+    buffer: (file) => {
+      const d = dir();
+      if (!d) throw new Error("lane_unavailable");
+      return openBuffer(d, file, host());
+    },
+    canSave: () => !!host().laneFileSave,
+    subscribe: (wake) => {
+      const off = [store.subscribe(wake), sessions.subscribe(wake), onLanesChange(wake), onPreviewChange(wake), onFilesChange(wake)];
+      return () => off.forEach((fn) => fn());
+    },
+  };
+}
 
 /** The paths the main window already uses to read, write and stop a lane, reached by the lane's id alone. Reading the lane's chat
  *  is by the session's own key, so the chat in view (`ui.session`) and the selected bot never decide which lane is meant. A lane
  *  is a coding session that runs as a chat (`isLaneChat`): a session in a terminal or a Hermes folder chat is not one. */
-export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsStore = getSessions()): LaneAccess {
+export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsStore = getSessions(), hooks: OwnerHooks = {}): LaneAccess {
   const keyOf = (laneId: string): string | null => {
     const key = sessions.chatKey(laneId);
     return isLaneChat(key) ? key : null;
@@ -43,7 +110,15 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
       setDraft(key, text);
     },
     // the one send the composer reaches: held while a turn runs, as it is there
-    send: ({ laneId }, text) => sessions.send(laneId, text),
+    send: async ({ laneId }, text) => {
+      const sent = await sessions.send(laneId, text);
+      // Sending uses the draft up, as the main window's box clears itself on Send: while the lane is in a window main's box is not
+      // drawn to do it. A draft that is not the text just sent is the person's newer words and stays. Were the window to go before
+      // it cleared its own copy, the draft would otherwise come back to main as a message that had already gone.
+      const key = keyOf(laneId);
+      if (sent && key && getDraft(key) === text) setDraft(key, "");
+      return sent;
+    },
     interrupt: async ({ laneId }) => {
       const key = keyOf(laneId);
       const route = key ? chatRoute(key) : undefined;
@@ -70,18 +145,27 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
       const key = keyOf(laneId);
       return key ? holdAsks(key) : () => {};
     },
+    ...(hooks.requestReturn ? { requestReturn: () => hooks.requestReturn!() } : {}),
+    // the pane beside the lane (item 163h): this lane's, read and written by its id through main's own paths
+    pane: ({ laneId }) => (keyOf(laneId) ? createPaneOwner(ownerPanePort(store, sessions, laneId)) : null),
   };
 }
 
+/** What the display's state machine (display.ts) lends the binding: the one thing a window may ask of it that is not about the lane's
+ *  own words, which is to be given back. */
+export interface OwnerHooks {
+  requestReturn?: () => void;
+}
+
 let active = false;
-/** The shell's own registration of a secondary is passed here by 163g's open action, which gets it from `windows_open_secondary` (163f,
- *  the command that makes the fixed window): no page calls either yet. One binding at a time, since the shell has one secondary. */
-// @public Item 163d deliberately exposes this entry for the upcoming secondary-window registration.
-export async function bindOwnerLane(role: Registration) {
+/** The shell's own registration of a secondary is passed here by the display's open (display.ts, item 163g), which gets it from
+ *  `windows_open_secondary` (163f, the command that makes the fixed window): nothing else calls it. One binding at a time, since the
+ *  shell has one secondary. `deps` stand in for the shell and the lane's access in a test. */
+export async function bindOwnerLane(role: Registration, hooks: OwnerHooks = {}, deps: { bridge?: WindowBridge; access?: LaneAccess } = {}) {
   if (active || role.role !== "secondary" || role.lifecycle !== "ready") throw new Error("lane_assignment_unavailable");
   active = true;
   try {
-    const binding = await bindLaneOwner(assignment(role), shellBridge, ownerLaneAccess());
+    const binding = await bindLaneOwner(assignment(role), deps.bridge ?? shellBridge, deps.access ?? ownerLaneAccess(undefined, undefined, hooks));
     return {
       ...binding,
       stop() {

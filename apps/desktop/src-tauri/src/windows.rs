@@ -398,6 +398,90 @@ fn validate_action(v: &Value, target: &Target) -> Result<()> {
         _ => Err(Refusal::Malformed),
     }
 }
+/// One page of a pane (item 163h): text for the Diff, Tests and Preview, entries for the file list, and for the Preview the address its
+/// page may be drawn at. The shapes are `types.ts`'s `PaneView`.
+fn validate_pane(v: &Value) -> Result<()> {
+    let o = object(
+        v,
+        &[
+            "kind",
+            "pane",
+            "resourceId",
+            "offset",
+            "hasMore",
+            "text",
+            "frame",
+            "entries",
+        ],
+    )?;
+    choice(&o["pane"], &["diff", "preview", "tests", "files"])?;
+    text(&o["resourceId"], "idBytes", true)?;
+    integer(&o["offset"], 0, limit("viewBytes") as u64)?;
+    if !o["hasMore"].is_boolean() {
+        return Err(Refusal::Malformed);
+    }
+    text(&o["text"], "textBytes", false)?;
+    if !o["frame"].is_null() {
+        text(&o["frame"], "labelBytes", true)?;
+    }
+    let mut ids = std::collections::HashSet::new();
+    for entry in array(&o["entries"], "items")? {
+        let p = object(entry, &["id", "label"])?;
+        text(&p["id"], "idBytes", true)?;
+        text(&p["label"], "labelBytes", true)?;
+        if !ids.insert(p["id"].as_str().unwrap()) {
+            return Err(Refusal::Malformed);
+        }
+    }
+    Ok(())
+}
+/// A text file of the lane and the edit buffer main holds for it (item 163h): `types.ts`'s `FileView`.
+fn validate_file(v: &Value) -> Result<()> {
+    let o = object(
+        v,
+        &[
+            "kind",
+            "bufferId",
+            "bufferVersion",
+            "offset",
+            "totalBytes",
+            "text",
+            "path",
+            "editable",
+            "cut",
+            "state",
+            "conflict",
+            "error",
+        ],
+    )?;
+    text(&o["bufferId"], "idBytes", true)?;
+    integer(&o["bufferVersion"], 1, SAFE_INTEGER)?;
+    chunk(o, "text", "fileChunkBytes")?;
+    text(&o["path"], "labelBytes", true)?;
+    if !o["editable"].is_boolean() || !o["cut"].is_boolean() {
+        return Err(Refusal::Malformed);
+    }
+    choice(&o["state"], &["clean", "dirty", "busy", "saved"])?;
+    if !o["conflict"].is_null() {
+        text(&o["conflict"], "idBytes", true)?;
+    }
+    if !o["error"].is_null() {
+        choice(
+            &o["error"],
+            &[
+                "too_large",
+                "path_refused",
+                "not_a_lane",
+                "already_exists",
+                "untracked",
+                "not_editable",
+                "write_unsupported",
+                "unwritten",
+            ],
+        )?;
+    }
+    Ok(())
+}
 fn validate_view(v: &Value, target: &Target) -> Result<()> {
     let kind = v["kind"].as_str().ok_or(Refusal::Malformed)?;
     if (kind == "terminal") == target.is_lane() {
@@ -405,7 +489,17 @@ fn validate_view(v: &Value, target: &Target) -> Result<()> {
     }
     match kind {
         "lane" => {
-            let o = object(v, &["kind", "title", "draft", "offset", "hasMore", "items"])?;
+            // `side` is the pane beside the lane (item 163h): absent when main publishes none, and when there it is a pane page or a
+            // file, never another lane view and never null, so a view has one way to say it has no pane
+            let has_side = v.as_object().is_some_and(|o| o.contains_key("side"));
+            let o = if has_side {
+                object(
+                    v,
+                    &["kind", "title", "draft", "offset", "hasMore", "items", "side"],
+                )?
+            } else {
+                object(v, &["kind", "title", "draft", "offset", "hasMore", "items"])?
+            };
             text(&o["title"], "labelBytes", false)?;
             text(&o["draft"], "draftBytes", false)?;
             integer(&o["offset"], 0, limit("viewBytes") as u64)?;
@@ -460,37 +554,17 @@ fn validate_view(v: &Value, target: &Target) -> Result<()> {
                     return Err(Refusal::Malformed);
                 }
             }
+            if has_side {
+                match o["side"]["kind"].as_str() {
+                    Some("pane") => validate_pane(&o["side"])?,
+                    Some("file") => validate_file(&o["side"])?,
+                    _ => return Err(Refusal::Malformed),
+                }
+            }
             Ok(())
         }
-        "pane" => {
-            let o = object(
-                v,
-                &["kind", "pane", "resourceId", "offset", "hasMore", "text"],
-            )?;
-            choice(&o["pane"], &["diff", "preview", "tests", "files"])?;
-            text(&o["resourceId"], "idBytes", true)?;
-            integer(&o["offset"], 0, limit("viewBytes") as u64)?;
-            if !o["hasMore"].is_boolean() {
-                return Err(Refusal::Malformed);
-            }
-            text(&o["text"], "textBytes", false)
-        }
-        "file" => {
-            let o = object(
-                v,
-                &[
-                    "kind",
-                    "bufferId",
-                    "bufferVersion",
-                    "offset",
-                    "totalBytes",
-                    "text",
-                ],
-            )?;
-            text(&o["bufferId"], "idBytes", true)?;
-            integer(&o["bufferVersion"], 1, SAFE_INTEGER)?;
-            chunk(o, "text", "fileChunkBytes")
-        }
+        "pane" => validate_pane(v),
+        "file" => validate_file(v),
         "terminal" => {
             let o = object(
                 v,
@@ -574,6 +648,17 @@ struct Entry {
     reserved: usize,
     finished: bool,
 }
+/// What main may read of the secondary it made (item 163g): which target the shell gave it, whether the shell still holds it as a
+/// ready window, and whether its page has been given a snapshot yet. Main alone can ask. It is a fact about the window and nothing
+/// to decide with: the display's state machine reads it to learn that the window came up, or is gone.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Display {
+    target: Target,
+    lifecycle: Lifecycle,
+    display_generation: u64,
+    viewed: bool,
+}
 struct Slot {
     registration: Registration,
     snapshot: Option<Snapshot>,
@@ -583,6 +668,8 @@ struct Slot {
     high_water: u64,
     retained_bytes: usize,
     queued_bytes: usize,
+    /// The window's own page was given a snapshot: the readiness main waits for before the window holds the lane.
+    viewed: bool,
 }
 pub struct Registry {
     main: Registration,
@@ -668,8 +755,39 @@ impl Registry {
             high_water: 0,
             retained_bytes: 0,
             queued_bytes: 0,
+            viewed: false,
         });
         Ok(registration)
+    }
+    /// The secondary as main may read it: nothing before one was registered, and a revoked one is still there, saying so, until the
+    /// next registration replaces it.
+    fn display(&self, caller: &str) -> Result<Option<Display>> {
+        self.owner(caller)?;
+        Ok(self.secondary.as_ref().map(|s| Display {
+            target: s.registration.target.clone().expect("assigned target"),
+            lifecycle: s.registration.lifecycle,
+            display_generation: s.registration.display_generation,
+            viewed: s.viewed,
+        }))
+    }
+    /// The display goes back to main for good, by main's own act: everything `revoke_secondary` does, and a started operation whose
+    /// outcome main could not know (it completed it as unknown) is let go. Nothing can reconcile that operation once its window is
+    /// gone, and held for ever it would keep the one slot, so the next window could never be made. Its receipt stays unknown, never
+    /// accepted or refused. An operation main is still running is kept: its own completion frees the slot.
+    fn close_secondary(&mut self, caller: &str) -> Result<()> {
+        self.owner(caller)?;
+        self.revoke_secondary();
+        if let Some(s) = &mut self.secondary {
+            if let Some(id) = s.active {
+                if let Some(e) = s.entries.get_mut(&id) {
+                    if e.delivery.receipt.state == "unknown" {
+                        e.finished = true;
+                        s.active = None;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
     pub(crate) fn revoke_secondary(&mut self) {
         if let Some(s) = &mut self.secondary {
@@ -705,11 +823,16 @@ impl Registry {
         s.snapshot = Some(snapshot);
         Ok(())
     }
-    fn snapshot(&self, caller: &str, seen: &Identity) -> Result<Snapshot> {
-        let s = self.child(caller)?;
+    fn snapshot(&mut self, caller: &str, seen: &Identity) -> Result<Snapshot> {
+        self.child(caller)?;
         seen.validate()?;
+        let s = self.secondary.as_mut().ok_or(Refusal::NotAvailable)?;
         seen.generation(&s.assigned())?;
-        s.snapshot.clone().ok_or(Refusal::SnapshotRequired)
+        let snapshot = s.snapshot.clone().ok_or(Refusal::SnapshotRequired)?;
+        // The page was given the view: this is all main learns of the window being up, and it learns it from the shell, not from a
+        // page that could say so whether or not it drew anything.
+        s.viewed = true;
+        Ok(snapshot)
     }
     fn enqueue(&mut self, caller: &str, input: Value, now: u64) -> Result<Receipt> {
         self.child(caller)?;
@@ -1066,9 +1189,49 @@ pub async fn windows_open_secondary<R: Runtime>(
     open_secondary(&app, &state, webview.label(), target)
 }
 
+/// Main reads whether the shell still holds the secondary it made, and whether its page has been given its view (item 163g). Main's
+/// own page alone: `app_invoke` refuses every other label, and the registry checks the owner again.
+#[tauri::command]
+pub fn windows_display<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+) -> Result<Option<Display>> {
+    state.lock()?.display(webview.label())
+}
+
+/// Gives the secondary's display back to main (item 163g), for main alone: the registration is revoked first, so the window can ask
+/// for nothing more, and then its window is closed. Closing is the normal way, the one that raises the close request; a window that
+/// will not close is destroyed, which a page cannot stop. It does nothing for a window that is already gone, so returning twice is
+/// one return. No lock is held while the window closes, since its last events run on the main thread and reach the registry.
+pub(crate) fn close_secondary_window<R: Runtime>(
+    app: &AppHandle<R>,
+    windows: &Windows,
+    caller: &str,
+) -> Result<()> {
+    windows.lock()?.close_secondary(caller)?;
+    if let Some(window) = app.get_webview_window(SECONDARY) {
+        window
+            .close()
+            .or_else(|_| window.destroy())
+            .map_err(|_| Refusal::NotAvailable)?;
+    }
+    Ok(())
+}
+
+// Async for the reason `windows_open_secondary` is: a window's own commands are asked not to touch it from a synchronous handler.
+#[tauri::command]
+pub async fn windows_close_secondary<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    state: State<'_, Windows>,
+) -> Result<()> {
+    close_secondary_window(&app, &state, webview.label())
+}
+
 /// A secondary that is gone, closed or crashed, loses its registration, so a later open is not refused for a window that no
-/// longer exists. Work it had started keeps its slot until main settles it (`revoke_secondary`). Returning its lane to main is
-/// 163m's, and so is main's own end.
+/// longer exists. Work it had started keeps its slot until main settles it (`revoke_secondary`). Main is told with a hint, which
+/// carries no data and no authority, so that it reads the display at once and not at its next timer. Its end is 163m's, and so is
+/// main's own.
 pub fn window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
     if window.label() == SECONDARY && matches!(event, WindowEvent::Destroyed) {
         if let Some(state) = window.try_state::<Windows>() {
@@ -1076,6 +1239,10 @@ pub fn window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) 
                 registry.revoke_secondary();
             }
         }
+        use tauri::Emitter;
+        let _ = window
+            .app_handle()
+            .emit_to(crate::MAIN, "windows-changed", ());
     }
 }
 
@@ -1494,16 +1661,158 @@ mod tests {
             p["view"]["rows"] = json!(1001);
             assert_eq!(decode_snapshot(p), Err(Refusal::Malformed));
         }
-        for view in [
-            json!({"kind":"pane","pane":"tests","resourceId":"r","offset":0,"hasMore":true,"text":"hi"}),
-            json!({"kind":"file","bufferId":"b","bufferVersion":1,"offset":0,"totalBytes":3,"text":"猫"}),
-        ] {
+        for view in [pane_view(), file_view()] {
             let mut p = snapshot(&i);
             p["view"] = view;
             assert!(decode_snapshot(p.clone()).is_ok());
             p["view"]["privateState"] = json!(true);
             assert_eq!(decode_snapshot(p), Err(Refusal::Malformed));
         }
+    }
+
+    fn pane_view() -> Value {
+        json!({"kind":"pane","pane":"tests","resourceId":"r","offset":0,"hasMore":true,"text":"hi","frame":null,"entries":[]})
+    }
+    fn file_view() -> Value {
+        json!({"kind":"file","bufferId":"b","bufferVersion":1,"offset":0,"totalBytes":3,"text":"猫","path":"src/a.ts",
+            "editable":true,"cut":false,"state":"clean","conflict":null,"error":null})
+    }
+    fn with_side(i: &Identity, side: Value) -> Value {
+        let mut p = snapshot(i);
+        p["view"]["side"] = side;
+        p
+    }
+
+    // `types.ts`'s decoders say the same of each case, in `protocol.test.ts` ("the pane beside a lane (item 163h)").
+    #[test]
+    fn the_pane_beside_a_lane_is_optional_and_when_there_is_a_pane_page_or_a_file_and_nothing_else() {
+        let (_, i) = registry();
+        assert!(decode_snapshot(snapshot(&i)).is_ok());
+        for side in [pane_view(), file_view()] {
+            assert!(decode_snapshot(with_side(&i, side)).is_ok());
+        }
+        // no second way to say there is none, no lane inside a lane, no terminal beside a lane, and nothing that is not a view
+        let lane = snapshot(&i)["view"].clone();
+        let terminal = json!({"kind":"terminal","offset":0,"totalBytes":0,"data":"","columns":80,"rows":24});
+        for side in [json!(null), json!("pane"), json!(1), json!([]), json!({}), lane, terminal] {
+            assert_eq!(
+                decode_snapshot(with_side(&i, side.clone())),
+                Err(Refusal::Malformed),
+                "{side}"
+            );
+        }
+        for mut side in [pane_view(), file_view()] {
+            side["privateState"] = json!(true);
+            assert_eq!(
+                decode_snapshot(with_side(&i, side)),
+                Err(Refusal::Malformed)
+            );
+        }
+    }
+
+    #[test]
+    fn a_pane_page_carries_bounded_text_an_address_or_nothing_and_entries_with_their_own_ids() {
+        let (_, i) = registry();
+        let page = |change: &dyn Fn(&mut Value)| {
+            let mut side = pane_view();
+            change(&mut side);
+            decode_snapshot(with_side(&i, side))
+        };
+        assert!(page(&|s| s["frame"] = json!("http://localhost:5173/")).is_ok());
+        for frame in [json!(""), json!(1), json!(false)] {
+            assert_eq!(page(&|s| s["frame"] = frame.clone()), Err(Refusal::Malformed));
+        }
+        assert_eq!(
+            page(&|s| s["frame"] = json!("x".repeat(limit("labelBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        // a key that is missing is as refused as one that is not known
+        assert_eq!(page(&|s| { s.as_object_mut().unwrap().remove("frame"); }), Err(Refusal::Malformed));
+        assert_eq!(page(&|s| { s.as_object_mut().unwrap().remove("entries"); }), Err(Refusal::Malformed));
+        assert_eq!(
+            page(&|s| s["text"] = json!("x".repeat(limit("textBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        let entries = |n: usize| -> Vec<Value> {
+            (0..n).map(|k| json!({"id": format!("e:a1.{k}"), "label": format!("src/f{k}.ts")})).collect()
+        };
+        assert!(page(&|s| s["entries"] = json!(entries(limit("items")))).is_ok());
+        assert_eq!(
+            page(&|s| s["entries"] = json!(entries(limit("items") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        let one = entries(1);
+        assert_eq!(
+            page(&|s| s["entries"] = json!([one[0].clone(), one[0].clone()])),
+            Err(Refusal::Malformed)
+        );
+        for bad in [
+            json!({"id":"","label":"x"}),
+            json!({"id":"a","label":""}),
+            json!({"id":"a"}),
+            json!({"id":"a","label":"x","path":"/etc/passwd"}),
+            json!({"id":1,"label":"x"}),
+            json!(null),
+        ] {
+            assert_eq!(page(&|s| s["entries"] = json!([bad.clone()])), Err(Refusal::Malformed), "{bad}");
+        }
+        for pane in ["diff", "preview", "tests", "files"] {
+            assert!(page(&|s| s["pane"] = json!(pane)).is_ok());
+        }
+        for pane in [json!(""), json!("Diff"), json!(1), json!(null)] {
+            assert_eq!(page(&|s| s["pane"] = pane.clone()), Err(Refusal::Malformed));
+        }
+    }
+
+    #[test]
+    fn a_file_carries_a_closed_state_a_conflict_token_and_an_error_from_the_editors_own_list() {
+        let (_, i) = registry();
+        let file = |change: &dyn Fn(&mut Value)| {
+            let mut side = file_view();
+            change(&mut side);
+            decode_snapshot(with_side(&i, side))
+        };
+        for state in ["clean", "dirty", "busy", "saved"] {
+            assert!(file(&|s| s["state"] = json!(state)).is_ok());
+        }
+        for state in [json!(""), json!("conflict"), json!("Saved"), json!(null), json!(1)] {
+            assert_eq!(file(&|s| s["state"] = state.clone()), Err(Refusal::Malformed));
+        }
+        for error in [
+            "too_large",
+            "path_refused",
+            "not_a_lane",
+            "already_exists",
+            "untracked",
+            "not_editable",
+            "write_unsupported",
+            "unwritten",
+        ] {
+            assert!(file(&|s| s["error"] = json!(error)).is_ok());
+        }
+        for error in [json!("EACCES: /Users/x/.ssh"), json!(""), json!(1)] {
+            assert_eq!(file(&|s| s["error"] = error.clone()), Err(Refusal::Malformed));
+        }
+        assert!(file(&|s| s["conflict"] = json!("a".repeat(64))).is_ok());
+        assert_eq!(file(&|s| s["conflict"] = json!("")), Err(Refusal::Malformed));
+        assert_eq!(
+            file(&|s| s["conflict"] = json!("a".repeat(limit("idBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        for field in ["editable", "cut"] {
+            for bad in [json!("yes"), json!(1), json!(null)] {
+                assert_eq!(file(&|s| s[field] = bad.clone()), Err(Refusal::Malformed));
+            }
+        }
+        assert_eq!(file(&|s| s["path"] = json!("")), Err(Refusal::Malformed));
+        assert_eq!(
+            file(&|s| s["path"] = json!("x".repeat(limit("labelBytes") + 1))),
+            Err(Refusal::TooLarge)
+        );
+        assert_eq!(file(&|s| s["bufferVersion"] = json!(0)), Err(Refusal::Malformed));
+        // a chunk stays inside its total
+        assert!(file(&|s| { s["offset"] = json!(3); s["totalBytes"] = json!(6); }).is_ok());
+        assert_eq!(file(&|s| { s["offset"] = json!(4); s["totalBytes"] = json!(6); }), Err(Refusal::Malformed));
     }
 
     #[test]
@@ -1727,7 +2036,10 @@ mod tests {
                     tauri::generate_handler![
                         windows_bootstrap,
                         windows_publish,
-                        windows_open_secondary
+                        windows_snapshot,
+                        windows_open_secondary,
+                        windows_close_secondary,
+                        windows_display
                     ],
                 )
             })
@@ -1925,5 +2237,215 @@ mod tests {
             .register_secondary(target())
             .unwrap();
         assert!(next.display_generation >= 3);
+    }
+
+    // ---- item 163g: reading the display and giving it back ----
+
+    #[test]
+    fn main_reads_the_display_and_learns_the_window_is_up_only_from_the_shell_giving_it_a_snapshot()
+    {
+        let mut r = Registry::default();
+        // nothing made yet, so nothing to read
+        assert!(r.display(crate::MAIN).unwrap().is_none());
+        let assigned = r.register_secondary(target()).unwrap();
+        let shown = r.display(crate::MAIN).unwrap().unwrap();
+        assert_eq!(shown.target, target());
+        assert_eq!(
+            (shown.lifecycle, shown.viewed, shown.display_generation),
+            (Lifecycle::Ready, false, assigned.display_generation)
+        );
+        // a snapshot main published is not a window that has it
+        let i = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, snapshot(&i)).unwrap();
+        assert!(!r.display(crate::MAIN).unwrap().unwrap().viewed);
+        // and neither is a read the shell refuses: another caller's, or one that carries the wrong display
+        let mut wrong = i.clone();
+        wrong.display_generation += 1;
+        assert_eq!(
+            r.snapshot(SECONDARY, &wrong).unwrap_err(),
+            Refusal::StaleDisplay
+        );
+        for caller in [crate::MAIN, "outpost", "unknown", "main-forged"] {
+            assert_eq!(
+                r.snapshot(caller, &i).unwrap_err(),
+                Refusal::NotAvailable,
+                "{caller:?}"
+            );
+        }
+        assert!(!r.display(crate::MAIN).unwrap().unwrap().viewed);
+        r.snapshot(SECONDARY, &i).unwrap();
+        assert!(r.display(crate::MAIN).unwrap().unwrap().viewed);
+        // main alone may ask
+        for caller in [SECONDARY, "outpost", "unknown", "main-forged"] {
+            assert_eq!(
+                r.display(caller).unwrap_err(),
+                Refusal::NotAvailable,
+                "{caller:?}"
+            );
+        }
+        // a revoked one is still there, and says so, until the next registration replaces it, which has not been viewed
+        r.revoke_secondary();
+        assert_eq!(
+            r.display(crate::MAIN).unwrap().unwrap().lifecycle,
+            Lifecycle::Revoked
+        );
+        r.register_secondary(target()).unwrap();
+        let again = r.display(crate::MAIN).unwrap().unwrap();
+        assert_eq!((again.lifecycle, again.viewed), (Lifecycle::Ready, false));
+    }
+
+    #[test]
+    fn giving_the_display_back_refuses_what_waits_lets_go_of_what_nobody_can_settle_and_keeps_what_main_runs(
+    ) {
+        let (mut r, i) = registry();
+        r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
+        r.enqueue(SECONDARY, intent(&i, 2), 1000).unwrap();
+        r.drain(crate::MAIN, 1000).unwrap();
+        // main could not know how the first ended: it is held as unknown, and would hold the one slot for ever
+        let mut unknown = completed(&i, 1);
+        unknown["state"] = json!("unknown");
+        unknown["reason"] = json!("outcome_unknown");
+        r.complete(crate::MAIN, unknown).unwrap();
+        // only main gives it back
+        for caller in [SECONDARY, "outpost", "unknown", "main-forged"] {
+            assert_eq!(
+                r.close_secondary(caller).unwrap_err(),
+                Refusal::NotAvailable,
+                "{caller:?}"
+            );
+        }
+        assert!(r.is_secondary(SECONDARY));
+        assert!(r.register_secondary(target()).is_err());
+        r.close_secondary(crate::MAIN).unwrap();
+        assert!(!r.is_secondary(SECONDARY));
+        let s = r.secondary.as_ref().unwrap();
+        // the one that waited was refused, and the unknown one stayed unknown: never read as taken or as not taken
+        assert_eq!(s.entries[&2].delivery.receipt.state, "refused");
+        assert_eq!(s.entries[&1].delivery.receipt.state, "unknown");
+        assert!(s.active.is_none());
+        // so the next window can be made, and giving back again, or with nothing there, is the same one
+        r.close_secondary(crate::MAIN).unwrap();
+        let next = r.register_secondary(target()).unwrap();
+        assert!(next.display_generation >= 3);
+        assert!(Registry::default().close_secondary(crate::MAIN).is_ok());
+
+        // an operation main is still running is not let go: its own completion is what frees the slot
+        let (mut r, i) = registry();
+        r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
+        r.drain(crate::MAIN, 1000).unwrap();
+        r.close_secondary(crate::MAIN).unwrap();
+        assert_eq!(
+            r.register_secondary(target()).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        r.complete(crate::MAIN, completed(&i, 1)).unwrap();
+        r.register_secondary(target()).unwrap();
+    }
+
+    #[test]
+    fn main_gives_the_display_back_through_its_command_which_closes_the_window_and_no_other_label_can(
+    ) {
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let body = json!({"target": {"kind": "lane", "laneId": "lane-a"}});
+        call(&main, "windows_open_secondary", body).unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        let windows = app.state::<Windows>();
+        let i = windows
+            .lock()
+            .unwrap()
+            .secondary
+            .as_ref()
+            .unwrap()
+            .assigned();
+        call(&main, "windows_publish", json!({"input": snapshot(&i)})).unwrap();
+        assert_eq!(
+            call(&main, "windows_display", json!({})).unwrap()["viewed"],
+            false
+        );
+        // the window's page reads its view, and the shell, not the page, tells main so
+        call(&secondary, "windows_snapshot", json!({"seen": i})).unwrap();
+        let shown = call(&main, "windows_display", json!({})).unwrap();
+        assert_eq!(
+            shown,
+            json!({"target": {"kind": "lane", "laneId": "lane-a"}, "lifecycle": "ready", "displayGeneration": 2, "viewed": true})
+        );
+        // the secondary, an outpost, an unregistered and a forged label are refused before either command runs
+        let strangers: Vec<_> = ["outpost", "unknown", "main-forged"]
+            .iter()
+            .map(|label| {
+                tauri::WebviewWindowBuilder::new(&app, *label, Default::default())
+                    .build()
+                    .unwrap()
+            })
+            .collect();
+        for view in std::iter::once(&secondary).chain(strangers.iter()) {
+            for command in ["windows_display", "windows_close_secondary"] {
+                assert_eq!(
+                    call(view, command, json!({})),
+                    Err(json!("not allowed")),
+                    "{} {command}",
+                    view.label()
+                );
+            }
+        }
+        assert!(windows.lock().unwrap().is_secondary(SECONDARY));
+        // main gives it back: the registration is revoked, so the window asks for nothing more, and the window closes
+        call(&main, "windows_close_secondary", json!({})).unwrap();
+        assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
+        assert_eq!(
+            call(&main, "windows_display", json!({})).unwrap()["lifecycle"],
+            "revoked"
+        );
+        // A mock runtime has no event loop, so it never carries out a close and the window stays listed: that the command asks the
+        // window to close, after the registration is revoked and with no lock held, is read from its source. The real close is 163n's
+        // to see in a built app.
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("pub(crate) fn close_secondary_window").unwrap()
+            ..source.find("pub async fn windows_close_secondary").unwrap()];
+        assert!(body.find("close_secondary(caller)?").unwrap() < body.find(".close()").unwrap());
+        assert!(body.contains(".or_else(|_| window.destroy())"));
+        assert!(!body.contains("let mut registry") && !body.contains("let registry"));
+        // once more is the same return and not an error, and the slot is free for the next window (whose native window a mock runtime
+        // would still list, so the registry is asked)
+        call(&main, "windows_close_secondary", json!({})).unwrap();
+        assert!(windows
+            .lock()
+            .unwrap()
+            .register_secondary(Target::Lane {
+                lane_id: "lane-b".into()
+            })
+            .is_ok());
+    }
+
+    #[test]
+    fn a_destroyed_secondary_tells_main_with_a_hint_and_nothing_else_does() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tauri::Listener;
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        open_secondary(app.handle(), &windows, crate::MAIN, target()).unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        let heard = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = heard.clone();
+        main.listen("windows-changed", move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+        });
+        let window_of = |view: &tauri::WebviewWindow<Mock>| {
+            let webview: &tauri::Webview<Mock> = view.as_ref();
+            webview.window()
+        };
+        // another event of the secondary, and the end of another window, tell main nothing
+        window_event(&window_of(&secondary), &WindowEvent::Focused(true));
+        window_event(&window_of(&main), &WindowEvent::Destroyed);
+        assert_eq!(heard.load(Ordering::SeqCst), 0);
+        window_event(&window_of(&secondary), &WindowEvent::Destroyed);
+        assert_eq!(heard.load(Ordering::SeqCst), 1);
+        assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
     }
 }

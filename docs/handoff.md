@@ -4,7 +4,7 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
-## Now (30 Nov 2026, midnight): six lines at once on the new Mac
+## Now (1 Dec 2026, afternoon): trains 16 and 17 merged as one; train 18 being integrated
 
 The owner moved to a Mac with 18 cores and 64 GB (an M5 Max) and asked to use all of it and every AI account to go as fast
 as possible, to be asked whenever something is a bottleneck, and (later that night) to run every command without asking.
@@ -13,11 +13,19 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
 
 - Merged since 29 Nov: #70, 108e, 108f, 108h, 108i, 163 to 163e, 153a's spike note, a lane-scripts test fix, 163i, and train
   13 (153b, 108k, 178, 179, and CI measuring a merge from its green item), train 14 (163f, the portable Codex runner, and
-  file-editor.spec's older race fixed), and train 15 (177, 153c, 153d and `claude-run.sh`).
-- In flight: Claude helpers on other Claude accounts (`claude-run.sh`, so none spends the lead's own limit): 108g on
-  `sub2`, 163g on `sub3`, 108j on `fronk`, 163j on `info` (accounts `sub1` and `sub9` belong to an organisation that has
-  turned Claude Code off). Codex on 153e. The lead reviews each and merges in trains.
-- Next: 163h once 163g merges; 163k once 163j merges; 153f, 153g and 153i once 153e merges.
+  file-editor.spec's older race fixed), train 15 (177, 153c, 153d and `claude-run.sh`), and trains 16 and 17 as
+  one merge (108g, 163g, 153e, 153g, 163h and 153h, tests that never show a keychain dialog; train 16's CI failed on two
+  things 153h had already fixed, so train 17 carried it).
+- In flight: 153f, 153i and 163j in train 18: a Claude Opus helper merges them onto train 17, fixes what the lead's
+  reviews found (153f: a blocker, a live shell offered as a kept one) and gates and pushes the train; the lead reviews its
+  resolutions and merges. 108j was held out of train 16 by the lead's review (the local road sent the door token in the
+  clear); a Claude Opus helper is fixing it (`docs/backlog-notes.md`, 108j). 108l, 108g's review follow-ups, is next.
+- Next: 163k once 163j merges, then 163l, 163m and 163n; before 163n opens the second window, the three points under 163n
+  in `docs/backlog-notes.md`. Every item gets the lead's review, a fresh read on another account, before it merges.
+- Capacity on 1 Dec: all four Codex accounts are out of credits, and the owner chose Claude accounts over a refill:
+  helpers run with `claude-run.sh` on `sub2`, `sub3` and `info`, never on Fronk's account (`~/.claude-fronk`; the owner, 1
+  Dec). Each reaches its five-hour limit after a few hours of Opus and leaves its work in the worktree, and a continuation
+  brief picks it up after the reset. Accounts `sub1` and `sub9` belong to an organisation that has turned Claude Code off.
 - CI since train 13: a push to the pilot branch is measured from the nearest green commit it holds (the merged item's or
   train's head), so a merge and its marked plan run only the docs' short jobs (`docs/decisions/2026-11-30-ci-green-trees.md`).
   Merge trains check several items with one run (lead-merge skill); a train is where items that met are fixed (train 13
@@ -26,13 +34,15 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   12.23's native binary linked, so `pnpm` and Paradev's install step work; Playwright's Chromium and WebKit installed.
   Codex is Paradev's (`~/.paradev/bin/codex`) with four signed-in homes, two of them out of credits on 30 Nov. Each Rust item
   builds in its own target folder (`~/Library/Caches/manut-ai-cargo-target-<item>`). Permission prompts are off through the
-  Paradev worktree's `.claude/settings.local.json` (the committed deny rules still hold).
+  Paradev worktree's `.claude/settings.local.json` (the committed deny rules still hold). Local Rust suites leave the keychain
+  tests to CI (`cargo test --locked -- --skip keychain`; the owner, 1 Dec: "skip this",
+  `docs/decisions/2026-12-01-keychain-tests-locally.md`).
 - Codex's sandbox: about 24 keychain and system Rust tests fail inside it and pass in CI; launchd's 256 open files are too few
   for the API suite (the runner raises it); OpenAI's filter stops work that looks like attack tooling (177's fuzzer), which
   then goes to a Claude helper, unless the owner applies for OpenAI's Daybreak access.
 - The owner allowed fast-check as a dev dependency for 178 (30 Nov). The owner's answers of 30 Nov are in
-  `docs/decisions/2026-11-30-owner-answers.md`. Building is on Codex; Claude helpers where Codex cannot (a browser spec, the
-  filter, no credits).
+  `docs/decisions/2026-11-30-owner-answers.md`. Building is on Claude helpers while every Codex account
+  is out of credits (1 Dec).
 - CodeRabbit reviews every pull request (30 Nov): treat its comments as a reviewer's (fix what is right, answer in the thread
   what is not); never change its settings or add a `.coderabbit.yaml` without asking Fronk; a review skipped for a seat goes to
   Fronk. It is not a merge gate: item branches still merge through the lead without a pull request.

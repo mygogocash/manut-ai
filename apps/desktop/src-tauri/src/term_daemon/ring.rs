@@ -17,6 +17,26 @@ pub struct TerminalRing {
 }
 
 impl TerminalRing {
+    /// Retained bytes start at a safe line boundary; the scanner snapshot describes the end of those bytes.
+    pub fn restore(
+        bytes: &[u8],
+        dropped: u64,
+        modes: super::modes::TerminalModesSnapshot,
+        capacity: usize,
+    ) -> Result<Self, Error> {
+        if bytes.len() > capacity {
+            return Err(Error::TooLarge);
+        }
+        let mut ring = Self::new(capacity)?;
+        ring.ring.dropped = dropped;
+        if dropped != 0 {
+            ring.line_starts.push_back(dropped);
+        }
+        ring.push(bytes);
+        ring.modes.restore(modes)?;
+        Ok(ring)
+    }
+
     pub fn new(capacity: usize) -> Result<Self, Error> {
         if capacity > super::records::TERMINAL_HISTORY {
             return Err(Error::TooLarge);
@@ -72,6 +92,24 @@ impl TerminalRing {
     }
     pub fn mode_snapshot(&self) -> super::modes::TerminalModesSnapshot {
         self.modes.snapshot()
+    }
+
+    /// Tombstones keep the scanner and absolute line offsets while releasing all but their smaller tail.
+    pub fn shrink(&mut self, capacity: usize) {
+        assert!(capacity <= self.ring.capacity);
+        let lost = self.ring.bytes.len().saturating_sub(capacity);
+        self.ring.bytes.drain(..lost);
+        self.ring.dropped = self.ring.dropped.saturating_add(lost as u64);
+        self.ring.capacity = capacity;
+        self.ring.bytes.shrink_to_fit();
+        while self
+            .line_starts
+            .front()
+            .is_some_and(|s| *s < self.ring.dropped)
+        {
+            self.line_starts.pop_front();
+        }
+        self.line_starts.shrink_to_fit();
     }
 
     /// The existing agent-program boundary owns reclaim epochs; a raw shell's startup modes remain its own.
@@ -130,6 +168,30 @@ pub struct LaneHistory {
 }
 
 impl LaneHistory {
+    pub fn restore(bytes: &[u8], capacity: usize, complete: bool) -> Result<Self, Error> {
+        let mut h = Self::new(capacity)?;
+        if bytes.len() > capacity {
+            return Err(Error::TooLarge);
+        }
+        h.bytes.extend_from_slice(bytes);
+        h.complete = complete;
+        Ok(h)
+    }
+    pub fn remaining(&self) -> usize {
+        self.capacity - self.bytes.len()
+    }
+    pub fn invalidate(&mut self) {
+        self.complete = false;
+    }
+    pub fn shrink(&mut self, capacity: usize) {
+        if self.bytes.len() > capacity {
+            self.bytes.truncate(capacity);
+            self.complete = false;
+        }
+        self.capacity = capacity;
+        self.bytes.shrink_to_fit();
+    }
+
     pub fn new(capacity: usize) -> Result<Self, Error> {
         if capacity > LANE_HISTORY {
             return Err(Error::TooLarge);
@@ -226,6 +288,17 @@ mod tests {
             super::super::scanner::State::Csi
         );
         assert!(TerminalRing::new(TERMINAL_HISTORY + 1).is_err());
+    }
+
+    #[test]
+    fn tombstone_shrink_keeps_modes_and_absolute_safe_line_offsets() {
+        let mut ring = TerminalRing::new(100).unwrap();
+        ring.push(b"\x1b[?2004h\nfirst\nlast");
+        ring.shrink(7);
+        assert!(ring.mode_snapshot().is_enabled(2004));
+        assert_eq!(ring.bytes(), b"last");
+        assert_eq!(ring.dropped(), 15);
+        assert_eq!(ring.replay(), b"\x1b[0mlast");
     }
 
     #[test]
