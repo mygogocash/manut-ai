@@ -1,4 +1,4 @@
-//! The saved switch is observational until the app integration in 153e.
+//! The saved switch gates eligible native terminal starts. There is no page writer until 153f.
 use std::io::Read;
 use std::path::Path;
 

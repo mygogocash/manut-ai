@@ -1,0 +1,769 @@
+//! Session state belongs to the one serving loop. It never interprets an agent's output or synthesizes input.
+use std::collections::{HashMap, VecDeque};
+use std::io::{self, Read, Write};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use super::messages::{CloseSignal, ErrorCode, Message, OpenRequest};
+use super::records::*;
+use super::{os, ring::TerminalRing};
+
+pub const ACK_WAIT: Duration = Duration::from_secs(30);
+const INPUT_BYTES: usize = 256 * 1024;
+
+pub struct Delivery {
+    pub peer: u64,
+    pub message: Message,
+    pub tail: Vec<u8>,
+}
+impl Delivery {
+    fn new(peer: u64, message: Message) -> Self {
+        Self {
+            peer,
+            message,
+            tail: vec![],
+        }
+    }
+}
+
+struct Terminal {
+    record: SessionRecord,
+    pty: Option<os::Terminal>,
+    ring: TerminalRing,
+    owner: u64,
+    attached: Option<u64>,
+    input: VecDeque<Vec<u8>>,
+    offset: usize,
+    queued: usize,
+    unacked: u64,
+    blocked: bool,
+    progress: Instant,
+    closing: Option<Instant>,
+}
+impl Terminal {
+    fn detach(&mut self) {
+        self.attached = None;
+        self.record.attached = false;
+        // Bytes an app queued but the program has not read are not authority to answer after detach.
+        self.input.clear();
+        self.offset = 0;
+        self.queued = 0;
+        self.unacked = 0;
+        self.blocked = false;
+    }
+    fn signal(&mut self, signal: CloseSignal) {
+        if let Some(pty) = &mut self.pty {
+            pty.signal(self.record.process, signal);
+        }
+    }
+    fn close(&mut self, now: Instant, signal: CloseSignal) {
+        self.detach();
+        self.signal(signal);
+        self.closing = Some(now + Duration::from_secs(2));
+    }
+    fn output(&mut self, bytes: Vec<u8>, now: Instant, deliveries: &mut Vec<Delivery>) {
+        self.ring.push(&bytes);
+        if let Some(peer) = self.attached {
+            if self.unacked == 0 {
+                self.progress = now;
+            }
+            self.unacked = self.unacked.saturating_add(bytes.len() as u64);
+            self.blocked |= self.unacked >= crate::sessions::FLOW_HIGH;
+            deliveries.push(Delivery {
+                peer,
+                message: Message::Output {
+                    id: self.record.id.clone(),
+                    stream: Stream::Output,
+                },
+                tail: bytes,
+            });
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Terminals {
+    live: HashMap<String, Terminal>,
+    ended: VecDeque<String>,
+}
+impl Terminals {
+    pub fn is_empty(&self) -> bool {
+        self.live.values().all(|t| t.pty.is_none())
+    }
+    pub fn list(&self) -> Vec<SessionRecord> {
+        self.live.values().map(|t| t.record.clone()).collect()
+    }
+    pub fn descriptors(&self) -> Vec<(i32, bool)> {
+        self.live
+            .values()
+            .filter(|t| !t.blocked || !t.input.is_empty())
+            .filter_map(|t| t.pty.as_ref().map(|p| (p.fd(), !t.input.is_empty())))
+            .filter(|(fd, _)| *fd >= 0)
+            .collect()
+    }
+    fn prune(&mut self) {
+        while self.ended.len() > MAX_TOMBSTONES
+            || self.live.len() >= MAX_SESSIONS && !self.ended.is_empty()
+        {
+            if let Some(id) = self.ended.pop_front() {
+                self.live.remove(&id);
+            }
+        }
+    }
+    pub fn disconnect(&mut self, peer: u64, now: Instant) {
+        for t in self.live.values_mut() {
+            if t.attached == Some(peer) {
+                t.detach();
+            }
+            if t.owner == peer && !t.record.keep && t.pty.is_some() {
+                t.close(now, CloseSignal::Hangup);
+            }
+        }
+    }
+    pub fn stop(&mut self, now: Instant) {
+        for t in self.live.values_mut().filter(|t| t.pty.is_some()) {
+            t.close(now, CloseSignal::Hangup);
+        }
+    }
+    pub fn command(
+        &mut self,
+        peer: u64,
+        message: Message,
+        tail: &[u8],
+        now: Instant,
+    ) -> Vec<Delivery> {
+        let mut out = Vec::new();
+        let result = self.apply(peer, message, tail, now, &mut out);
+        if let Err(code) = result {
+            out.push(Delivery::new(peer, Message::Error { code }));
+        }
+        out
+    }
+    fn apply(
+        &mut self,
+        peer: u64,
+        message: Message,
+        tail: &[u8],
+        now: Instant,
+        out: &mut Vec<Delivery>,
+    ) -> Result<(), ErrorCode> {
+        match message {
+            Message::List {} => out.push(Delivery::new(
+                peer,
+                Message::ListReply {
+                    sessions: self.list(),
+                },
+            )),
+            Message::Open { request } => {
+                self.prune();
+                if self.live.len() >= MAX_SESSIONS {
+                    return Err(ErrorCode::Busy);
+                }
+                if self.live.contains_key(&request.id) {
+                    return Err(ErrorCode::Busy);
+                }
+                if request.kind != SessionKind::Terminal {
+                    return Err(ErrorCode::Refused);
+                }
+                // The app builds the complete launch plan from its allow-list. Only a proved app reaches here.
+                let pty = os::Terminal::spawn(&request).map_err(|_| ErrorCode::Refused)?;
+                let process = pty.identity;
+                let OpenRequest {
+                    id,
+                    kind,
+                    label,
+                    folder,
+                    size,
+                    keep,
+                    meta,
+                    ..
+                } = request;
+                let record = SessionRecord {
+                    version: Version,
+                    id: id.clone(),
+                    kind,
+                    label,
+                    folder,
+                    size,
+                    process,
+                    started_at_ms: SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64,
+                    attached: true,
+                    keep,
+                    meta,
+                    status: SessionState::Running {},
+                };
+                out.push(Delivery::new(
+                    peer,
+                    Message::OpenOk {
+                        session: record.clone(),
+                    },
+                ));
+                self.live.insert(
+                    id,
+                    Terminal {
+                        record,
+                        pty: Some(pty),
+                        ring: TerminalRing::new(TERMINAL_HISTORY).unwrap(),
+                        owner: peer,
+                        attached: Some(peer),
+                        input: VecDeque::new(),
+                        offset: 0,
+                        queued: 0,
+                        unacked: 0,
+                        blocked: false,
+                        progress: now,
+                        closing: None,
+                    },
+                );
+            }
+            Message::Attach { id, replay } => {
+                let t = self.live.get_mut(&id).ok_or(ErrorCode::NotFound)?;
+                if t.closing.is_some() {
+                    return Err(ErrorCode::Busy);
+                }
+                if let Some(previous) = t.attached.filter(|previous| *previous != peer) {
+                    out.push(Delivery::new(previous, Message::Detach { id: id.clone() }));
+                }
+                t.detach();
+                t.attached = Some(peer);
+                t.record.attached = true;
+                // Ownership of an ephemeral session follows its attachment.
+                if !t.record.keep {
+                    t.owner = peer;
+                }
+                if replay {
+                    let bytes = t.ring.replay();
+                    if !bytes.is_empty() {
+                        t.unacked = bytes.len() as u64;
+                        t.progress = now;
+                        out.push(Delivery {
+                            peer,
+                            message: Message::Output {
+                                id: id.clone(),
+                                stream: Stream::Output,
+                            },
+                            tail: bytes,
+                        });
+                    }
+                }
+                let dropped = t.ring.dropped();
+                out.push(Delivery::new(
+                    peer,
+                    Message::ReplayEnd {
+                        id: id.clone(),
+                        dropped,
+                        complete: dropped == 0,
+                        modes: Some(
+                            t.ring
+                                .mode_snapshot()
+                                .encode()
+                                .map_err(|_| ErrorCode::InvalidRequest)?,
+                        ),
+                    },
+                ));
+                if let SessionState::Exited { code } = t.record.status {
+                    out.push(Delivery::new(peer, Message::Exit { id, code }));
+                }
+            }
+            Message::Input { id } => {
+                let t = self.attached(&id, peer)?;
+                if t.pty.is_none() || t.closing.is_some() {
+                    return Err(ErrorCode::Refused);
+                }
+                if t.queued.saturating_add(tail.len()) > INPUT_BYTES
+                    || t.input.len() >= crate::sessions::INPUT_QUEUE
+                {
+                    return Err(ErrorCode::Busy);
+                }
+                if !tail.is_empty() {
+                    t.queued += tail.len();
+                    t.input.push_back(tail.to_vec());
+                }
+            }
+            Message::Ack { id, bytes } => {
+                let t = self.attached(&id, peer)?;
+                if bytes > t.unacked {
+                    return Err(ErrorCode::InvalidRequest);
+                }
+                if bytes > 0 {
+                    t.unacked -= bytes;
+                    t.progress = now;
+                }
+                if t.unacked <= crate::sessions::FLOW_LOW {
+                    t.blocked = false;
+                }
+            }
+            Message::Resize { id, size } => {
+                let t = self.attached(&id, peer)?;
+                t.pty
+                    .as_ref()
+                    .ok_or(ErrorCode::Refused)?
+                    .resize(size)
+                    .map_err(|_| ErrorCode::Refused)?;
+                t.record.size = size;
+            }
+            Message::Foreground { id } => {
+                // Polling can race a detach or close. A missing foreground never invalidates unrelated sessions.
+                let pid = self
+                    .live
+                    .get(&id)
+                    .filter(|t| t.attached == Some(peer) && t.closing.is_none())
+                    .and_then(|t| t.pty.as_ref())
+                    .and_then(os::Terminal::foreground);
+                out.push(Delivery::new(peer, Message::ForegroundReply { id, pid }));
+            }
+            Message::Detach { id } => {
+                self.attached(&id, peer)?.detach();
+            }
+            Message::Close { id, signal } => {
+                let Some(t) = self.live.get_mut(&id) else {
+                    // A bounded tombstone may have been evicted before the page closes its ended row.
+                    out.push(Delivery::new(peer, Message::Closed { id }));
+                    return Ok(());
+                };
+                // Closing is an explicit app action, including an unclaimed session in What keeps running.
+                t.close(now, signal);
+                out.push(Delivery::new(peer, Message::Closed { id: id.clone() }));
+                if t.pty.is_none() {
+                    self.live.remove(&id);
+                    self.ended.retain(|s| s != &id);
+                }
+            }
+            _ => return Err(ErrorCode::Refused),
+        }
+        Ok(())
+    }
+    fn attached(&mut self, id: &str, peer: u64) -> Result<&mut Terminal, ErrorCode> {
+        self.live
+            .get_mut(id)
+            .ok_or(ErrorCode::NotFound)
+            .and_then(|t| {
+                if t.attached == Some(peer) {
+                    Ok(t)
+                } else {
+                    Err(ErrorCode::Refused)
+                }
+            })
+    }
+    pub fn tick(&mut self, now: Instant) -> Vec<Delivery> {
+        let mut out = Vec::new();
+        let mut ended = Vec::new();
+        for (id, t) in &mut self.live {
+            if t.unacked > 0 && now.saturating_duration_since(t.progress) >= ACK_WAIT {
+                if let Some(peer) = t.attached {
+                    out.push(Delivery::new(peer, Message::Detach { id: id.clone() }));
+                }
+                t.detach();
+            }
+            if t.closing.is_some_and(|deadline| now >= deadline) {
+                t.signal(CloseSignal::Kill);
+                t.closing = None;
+            }
+            let Some(pty) = t.pty.as_mut() else { continue };
+            if t.attached.is_some() {
+                if let Some(bytes) = t.input.front() {
+                    match pty.write(&bytes[t.offset..]) {
+                        Ok(n) => {
+                            t.offset += n;
+                            t.queued -= n;
+                            if t.offset == bytes.len() {
+                                t.input.pop_front();
+                                t.offset = 0;
+                            }
+                        }
+                        Err(e)
+                            if e.kind() == io::ErrorKind::WouldBlock
+                                || e.kind() == io::ErrorKind::Interrupted => {}
+                        Err(_) => {
+                            t.input.clear();
+                            t.offset = 0;
+                            t.queued = 0;
+                        }
+                    }
+                }
+            }
+            if !t.blocked {
+                let mut bytes = vec![0; crate::sessions::COALESCE_BYTES];
+                let mut used = 0;
+                let until = Instant::now() + crate::sessions::COALESCE_WINDOW;
+                while used < bytes.len() {
+                    match t.pty.as_mut().unwrap().read(&mut bytes[used..]) {
+                        Ok(0) => break,
+                        Ok(n) => used += n,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
+                    if Instant::now() >= until {
+                        break;
+                    }
+                }
+                if used > 0 {
+                    bytes.truncate(used);
+                    t.output(bytes, now, &mut out);
+                }
+            }
+            // Reap only after EOF, so all final output precedes exit. No signal follows a reaped identity.
+            if t.pty.as_ref().is_some_and(|p| p.eof) {
+                if let Some(code) = t.pty.as_mut().and_then(|p| p.exit()) {
+                    t.pty = None;
+                    t.closing = None;
+                    t.record.status = SessionState::Exited { code };
+                    t.ring.shrink(TOMBSTONE_HISTORY);
+                    if let Some(peer) = t.attached {
+                        out.push(Delivery::new(
+                            peer,
+                            Message::Exit {
+                                id: id.clone(),
+                                code,
+                            },
+                        ));
+                    }
+                    ended.push(id.clone());
+                }
+            }
+        }
+        self.ended.extend(ended);
+        self.prune();
+        out
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::super::messages::LaunchPlan;
+    use super::*;
+    pub fn request(key: usize, script: &str, keep: bool) -> OpenRequest {
+        OpenRequest {
+            id: format!("s{key}-0123456789abcdef"),
+            kind: SessionKind::Terminal,
+            label: "shell".into(),
+            folder: "/private/tmp".into(),
+            size: Size { rows: 24, cols: 80 },
+            keep,
+            meta: Metadata::default(),
+            launch: LaunchPlan {
+                argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                env: Environment::from([
+                    ("PATH".into(), "/usr/bin:/bin".into()),
+                    ("TERM".into(), "xterm-256color".into()),
+                ]),
+            },
+        }
+    }
+    fn open(t: &mut Terminals, n: usize, script: &str, keep: bool) -> String {
+        let request = request(n, script, keep);
+        let id = request.id.clone();
+        let out = t.command(1, Message::Open { request }, &[], Instant::now());
+        assert!(
+            matches!(out[0].message, Message::OpenOk { .. }),
+            "open {n} answered {:?} (names only: a message may hold what a person typed)",
+            out.iter().map(|d| d.message.name()).collect::<Vec<_>>()
+        );
+        id
+    }
+    fn until(t: &mut Terminals, mut f: impl FnMut(&[Delivery]) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let out = t.tick(Instant::now());
+            if f(&out) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "PTY did not reach expected state"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    #[test]
+    fn s2_detach_wait_and_replay_never_answers_a_waiting_agent() {
+        let mut t = Terminals::default();
+        let id = open(
+            &mut t,
+            1,
+            "stty -echo; printf 'ask-once\\n'; read answer; printf 'answered:%s\\n' \"$answer\"",
+            true,
+        );
+        let mut bytes = Vec::new();
+        until(&mut t, |out| {
+            for d in out {
+                bytes.extend_from_slice(&d.tail);
+            }
+            bytes.windows(8).any(|b| b == b"ask-once")
+        });
+        t.command(1, Message::Detach { id: id.clone() }, &[], Instant::now());
+        assert!(matches!(
+            t.command(
+                1,
+                Message::Input { id: id.clone() },
+                b"unauthorized\n",
+                Instant::now()
+            )[0]
+            .message,
+            Message::Error { .. }
+        ));
+        let deadline = Instant::now() + Duration::from_millis(150);
+        while Instant::now() < deadline {
+            assert!(t.tick(Instant::now()).is_empty());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(t.list()[0].status, SessionState::Running {}));
+        let replay = t.command(
+            2,
+            Message::Attach {
+                id: id.clone(),
+                replay: true,
+            },
+            &[],
+            Instant::now(),
+        );
+        let bytes: Vec<_> = replay.iter().flat_map(|d| d.tail.clone()).collect();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes).matches("ask-once").count(),
+            1
+        );
+        assert!(!bytes.windows(9).any(|b| b == b"answered:"));
+        assert!(t
+            .command(
+                2,
+                Message::Input { id: id.clone() },
+                b"yes\n",
+                Instant::now()
+            )
+            .is_empty());
+        let mut bytes = Vec::new();
+        until(&mut t, |out| {
+            let mut exited = false;
+            for d in out {
+                bytes.extend_from_slice(&d.tail);
+                if matches!(d.message, Message::Exit { .. }) {
+                    assert!(
+                        bytes.windows(12).any(|b| b == b"answered:yes"),
+                        "exit preceded final output"
+                    );
+                    exited = true;
+                }
+            }
+            exited
+        });
+    }
+
+    #[test]
+    fn end_to_end_credit_pauses_until_ack_and_thirty_seconds_detaches_without_killing() {
+        let mut t = Terminals::default();
+        let id = open(&mut t, 2, "exec /usr/bin/yes x", true);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !t.live[&id].blocked {
+            t.tick(Instant::now());
+            assert!(Instant::now() < deadline);
+        }
+        let before = t.live[&id].unacked;
+        assert!(before >= crate::sessions::FLOW_HIGH);
+        assert!(t.tick(Instant::now()).is_empty());
+        let credit = before - crate::sessions::FLOW_LOW;
+        t.command(
+            1,
+            Message::Ack {
+                id: id.clone(),
+                bytes: credit,
+            },
+            &[],
+            Instant::now(),
+        );
+        until(&mut t, |out| out.iter().any(|d| !d.tail.is_empty()));
+        let progress = t.live[&id].progress;
+        let out = t.tick(progress + ACK_WAIT);
+        assert!(out
+            .iter()
+            .any(|d| matches!(d.message, Message::Detach { .. })));
+        assert!(t.live[&id].attached.is_none());
+        assert!(t.live[&id].pty.is_some());
+        assert!(!t.live[&id].blocked);
+        t.stop(Instant::now());
+        until(&mut t, |_| true);
+    }
+
+    #[test]
+    fn keep_survives_disconnect_nonkeep_closes_and_attach_takes_input_authority() {
+        let mut t = Terminals::default();
+        let kept = open(&mut t, 3, "read answer", true);
+        let ephemeral = open(&mut t, 4, "read answer", false);
+        let moved = t.command(
+            2,
+            Message::Attach {
+                id: kept.clone(),
+                replay: false,
+            },
+            &[],
+            Instant::now(),
+        );
+        assert!(moved
+            .iter()
+            .any(|d| d.peer == 1 && matches!(d.message, Message::Detach { .. })));
+        assert!(matches!(
+            t.command(
+                1,
+                Message::Input { id: kept.clone() },
+                b"bad\n",
+                Instant::now()
+            )[0]
+            .message,
+            Message::Error { .. }
+        ));
+        t.disconnect(1, Instant::now());
+        assert!(t.live[&kept].closing.is_none());
+        assert!(t.live[&ephemeral].closing.is_some());
+        t.disconnect(2, Instant::now());
+        assert!(t.live[&kept].closing.is_none());
+        t.stop(Instant::now());
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while !t.is_empty() {
+            t.tick(Instant::now());
+            assert!(Instant::now() < deadline);
+        }
+    }
+
+    #[test]
+    fn session_and_input_limits_refuse_without_launching_or_writing_more() {
+        let mut t = Terminals::default();
+        for n in 0..MAX_SESSIONS {
+            open(&mut t, n, "read end", true);
+        }
+        let out = t.command(
+            1,
+            Message::Open {
+                request: request(999, "read end", true),
+            },
+            &[],
+            Instant::now(),
+        );
+        assert!(matches!(
+            out[0].message,
+            Message::Error {
+                code: ErrorCode::Busy
+            }
+        ));
+        assert_eq!(t.list().len(), MAX_SESSIONS);
+        let id = "s0-0123456789abcdef".to_string();
+        let out = t.command(
+            1,
+            Message::Input { id: id.clone() },
+            &vec![b'x'; INPUT_BYTES + 1],
+            Instant::now(),
+        );
+        assert!(matches!(
+            out[0].message,
+            Message::Error {
+                code: ErrorCode::Busy
+            }
+        ));
+        assert_eq!(t.live[&id].queued, 0);
+        t.stop(Instant::now());
+        let until = Instant::now() + Duration::from_secs(5);
+        while !t.is_empty() {
+            t.tick(Instant::now());
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn tombstones_are_bounded_replay_modes_and_never_signal_an_exited_process() {
+        let mut t = Terminals::default();
+        for n in 0..MAX_TOMBSTONES + 2 {
+            open(&mut t, n, "printf '\\033[?2004hfinished\\n'", true);
+            until(&mut t, |out| {
+                out.iter()
+                    .any(|d| matches!(d.message, Message::Exit { .. }))
+            });
+        }
+        assert_eq!(t.list().len(), MAX_TOMBSTONES);
+        assert!(!t.live.contains_key("s0-0123456789abcdef"));
+        let id = format!("s{}-0123456789abcdef", MAX_TOMBSTONES + 1);
+        let replay = t.command(
+            2,
+            Message::Attach {
+                id: id.clone(),
+                replay: true,
+            },
+            &[],
+            Instant::now(),
+        );
+        assert!(replay
+            .iter()
+            .any(|d| matches!(d.message, Message::Exit { code: Some(0), .. })));
+        assert!(t.live[&id].ring.mode_snapshot().is_enabled(2004));
+        assert!(t.live[&id].pty.is_none());
+        t.command(
+            2,
+            Message::Close {
+                id: id.clone(),
+                signal: CloseSignal::Kill,
+            },
+            &[],
+            Instant::now(),
+        );
+        assert!(!t.live.contains_key(&id));
+    }
+}
+
+/// A real PTY behind the same framed client as production, without starting an app or touching a keychain.
+#[cfg(test)]
+pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
+    use std::os::unix::net::UnixStream;
+    let (client, mut server) = UnixStream::pair().unwrap();
+    server.set_nonblocking(true).unwrap();
+    std::thread::spawn(move || {
+        let mut terminals = Terminals::default();
+        let mut input = super::door::Incoming::new();
+        let mut output = VecDeque::<zeroize::Zeroizing<Vec<u8>>>::new();
+        let mut offset = 0;
+        loop {
+            let mut deliveries = Vec::new();
+            match input.read(&mut server) {
+                Ok(Some(bytes)) => {
+                    let (envelope, tail) = super::messages::decode(&bytes).unwrap();
+                    deliveries.extend(terminals.command(1, envelope.message, tail, Instant::now()));
+                }
+                Ok(None) => {}
+                Err(_) => break,
+            }
+            deliveries.extend(terminals.tick(Instant::now()));
+            for d in deliveries {
+                output.push_back(
+                    super::messages::encode(
+                        &super::messages::Envelope {
+                            protocol: Version,
+                            message: d.message,
+                        },
+                        &d.tail,
+                    )
+                    .unwrap(),
+                );
+            }
+            if let Some(bytes) = output.front() {
+                match server.write(&bytes[offset..]) {
+                    Ok(n) => {
+                        offset += n;
+                        if offset == bytes.len() {
+                            output.pop_front();
+                            offset = 0;
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(_) => break,
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        terminals.stop(Instant::now());
+        let deadline = Instant::now() + Duration::from_millis(2300);
+        while !terminals.is_empty() && Instant::now() < deadline {
+            terminals.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+    super::client::Client::from_stream(client).unwrap()
+}

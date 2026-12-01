@@ -8,6 +8,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -188,12 +189,35 @@ pub fn connect(path: &Path, until: Instant) -> io::Result<UnixStream> {
     if bytes.len() > 103 || bytes.contains(&0) {
         return Err(refused());
     }
+    connect_fd(new_socket()?, bytes, until)
+}
+
+fn new_socket() -> io::Result<OwnedFd> {
     let fd = owned(unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) })?;
-    if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0
-        || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0
-    {
+    set_cloexec(fd.as_raw_fd())?;
+    if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
         return Err(io::Error::last_os_error());
     }
+    Ok(fd)
+}
+
+/// App workers never create a socket in Darwin's non-atomic socket/flag window.
+pub fn app_connect(path: &Path, until: Instant) -> io::Result<UnixStream> {
+    let bytes = path.as_os_str().as_bytes();
+    if bytes.len() > 103 || bytes.contains(&0) {
+        return Err(refused());
+    }
+    let fd = APP_SPAWN
+        .get()
+        .ok_or_else(refused)?
+        .lock()
+        .map_err(|_| refused())?
+        .sockets
+        .pop()
+        .ok_or_else(refused)?;
+    connect_fd(fd, bytes, until)
+}
+fn connect_fd(fd: OwnedFd, bytes: &[u8], until: Instant) -> io::Result<UnixStream> {
     let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     address.sun_family = libc::AF_UNIX as _;
     address.sun_len = (bytes.len() + 3) as _;
@@ -308,14 +332,32 @@ pub fn key() -> io::Result<Zeroizing<[u8; 32]>> {
             Err(e) => return Err(e),
         }
     }
+    // Keep standard input occupied, so no master or socket can accidentally become fd 0.
+    let null = OpenOptions::new().read(true).open("/dev/null")?;
+    if null.as_raw_fd() != 0 && unsafe { libc::dup2(null.as_raw_fd(), 0) } < 0 {
+        return Err(refused());
+    }
+    if null.as_raw_fd() == 0 {
+        std::mem::forget(null);
+    }
     Ok(key)
+}
+
+fn set_cloexec(fd: RawFd) -> io::Result<()> {
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 /// kqueue sleeps until one watched descriptor changes, or a deadline needs checking. It owns no session threads.
 pub struct Wake(OwnedFd);
 impl Wake {
     pub fn new() -> io::Result<Self> {
-        Ok(Self(owned(unsafe { libc::kqueue() })?))
+        let fd = owned(unsafe { libc::kqueue() })?;
+        set_cloexec(fd.as_raw_fd())?;
+        Ok(Self(fd))
     }
     pub fn wait(&self, descriptors: &[(RawFd, bool)]) -> io::Result<()> {
         let mut changes = Vec::new();
@@ -358,6 +400,23 @@ impl Wake {
 
 /// No caller may inherit sockets or app pipes. SETSID is 0x0400 in the installed Apple sys/spawn.h.
 /// This deliberately does not use Command::pre_exec, which forks during AppKit startup (spike 153a).
+type KeyPipe = (std::io::PipeReader, std::io::PipeWriter);
+struct AppSpawn {
+    pipes: Vec<KeyPipe>,
+    sockets: Vec<OwnedFd>,
+}
+static APP_SPAWN: OnceLock<Mutex<AppSpawn>> = OnceLock::new();
+
+/// Only normal main calls this, before app workers exist. Never replenish at runtime.
+pub fn prepare_app_spawn() {
+    APP_SPAWN.get_or_init(|| {
+        Mutex::new(AppSpawn {
+            pipes: (0..2).filter_map(|_| std::io::pipe().ok()).collect(),
+            sockets: (0..8).filter_map(|_| new_socket().ok()).collect(),
+        })
+    });
+}
+
 pub fn spawn(exe: &Path, dir: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<u32> {
     let exe = c(exe.as_os_str())?;
     let dir = c(dir.as_os_str())?;
@@ -375,9 +434,15 @@ pub fn spawn(exe: &Path, dir: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<u3
     temp.push(std::env::temp_dir().canonicalize()?);
     let temp = c(&temp)?;
     let env = [temp.as_ptr().cast_mut(), std::ptr::null_mut()];
-    // std marks both ends close-on-exec before exposing them. Darwin has no atomic pipe2;
-    // the app integration must coordinate concurrent child creation during this short setup window.
-    let (read, mut write) = std::io::pipe()?;
+    // The pipe/flag window occurred before app threads existed. Exhaustion fails off until the next app launch.
+    let (read, mut write) = APP_SPAWN
+        .get()
+        .ok_or_else(refused)?
+        .lock()
+        .map_err(|_| refused())?
+        .pipes
+        .pop()
+        .ok_or_else(refused)?;
     let mut actions = std::ptr::null_mut();
     let mut attr = std::ptr::null_mut();
     let mut pid = 0;
@@ -462,8 +527,224 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .unwrap();
-        assert!(spawn.contains("std::io::pipe()?"));
+        assert!(!spawn.contains("std::io::pipe("));
         assert!(spawn.contains("POSIX_SPAWN_CLOEXEC_DEFAULT | 0x0400"));
         assert!(!spawn.contains("pre_exec("));
+    }
+}
+
+/// The master is nonblocking only in the single-threaded daemon. The local backend retains its blocking readers.
+pub struct Terminal {
+    master: Box<dyn portable_pty::MasterPty + Send>,
+    io: File,
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    pub identity: super::records::ProcessIdentity,
+    pub eof: bool,
+    reaped: bool,
+}
+impl Terminal {
+    pub fn spawn(request: &super::messages::OpenRequest) -> io::Result<Self> {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        let folder = Path::new(&request.folder);
+        if !folder.is_absolute() || !folder.is_dir() {
+            return Err(refused());
+        }
+        let mut cmd = CommandBuilder::from_argv(
+            request
+                .launch
+                .argv
+                .iter()
+                .map(std::ffi::OsString::from)
+                .collect(),
+        );
+        cmd.env_clear();
+        for (k, v) in &request.launch.env {
+            cmd.env(k, v);
+        }
+        cmd.cwd(folder);
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: request.size.rows,
+                cols: request.size.cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|_| refused())?;
+        let fd = pair.master.as_raw_fd().ok_or_else(refused)?;
+        // F_DUPFD_CLOEXEC is atomic; no later child can inherit this extra master.
+        let io = File::from(owned(unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) })?);
+        let flags = unsafe { libc::fcntl(io.as_raw_fd(), libc::F_GETFL) };
+        if flags < 0
+            || unsafe { libc::fcntl(io.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+        {
+            return Err(refused());
+        }
+        let child = pair.slave.spawn_command(cmd).map_err(|_| refused())?;
+        drop(pair.slave);
+        let pid = child.process_id().ok_or_else(refused)?;
+        let started = crate::running::process_start(pid).ok_or_else(refused)?;
+        Ok(Self {
+            master: pair.master,
+            io,
+            child,
+            identity: super::records::ProcessIdentity { pid, started },
+            eof: false,
+            reaped: false,
+        })
+    }
+    pub fn fd(&self) -> RawFd {
+        self.io.as_raw_fd()
+    }
+    pub fn resize(&self, size: super::records::Size) -> io::Result<()> {
+        self.master
+            .resize(portable_pty::PtySize {
+                rows: size.rows,
+                cols: size.cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|_| refused())
+    }
+    pub fn foreground(&self) -> Option<u32> {
+        self.master
+            .process_group_leader()
+            .and_then(|p| u32::try_from(p).ok())
+            .filter(|p| *p > 0)
+    }
+    pub fn signal(
+        &mut self,
+        identity: super::records::ProcessIdentity,
+        signal: super::messages::CloseSignal,
+    ) {
+        // The owned child remains unreaped while identity is checked, preventing pid reuse between check and kill.
+        if self.reaped
+            || identity != self.identity
+            || !same_process(identity, crate::running::process_start(identity.pid))
+        {
+            return;
+        }
+        if unsafe { libc::getpgid(identity.pid as i32) } != identity.pid as i32 {
+            return;
+        }
+        let signal = match signal {
+            super::messages::CloseSignal::Hangup => libc::SIGHUP,
+            super::messages::CloseSignal::Terminate => libc::SIGTERM,
+            super::messages::CloseSignal::Kill => libc::SIGKILL,
+        };
+        unsafe {
+            libc::kill(-(identity.pid as i32), signal);
+        }
+    }
+    pub fn exit(&mut self) -> Option<Option<i32>> {
+        let status = self.child.try_wait().ok()??;
+        self.reaped = true;
+        Some(if status.signal().is_none() {
+            Some(status.exit_code() as i32)
+        } else {
+            None
+        })
+    }
+}
+impl Read for Terminal {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        match self.io.read(bytes) {
+            Ok(0) => {
+                self.eof = true;
+                Ok(0)
+            }
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => {
+                self.eof = true;
+                Ok(0)
+            }
+            other => other,
+        }
+    }
+}
+impl Write for Terminal {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.io.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+fn same_process(identity: super::records::ProcessIdentity, started: Option<u64>) -> bool {
+    identity.pid > 1 && identity.started != 0 && started == Some(identity.started)
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::super::messages::CloseSignal;
+    use super::super::terminals::tests::request;
+    use super::*;
+    #[test]
+    fn s8_recycled_start_time_is_left_alone_and_only_the_owned_pid_can_be_signalled() {
+        let mut pty = Terminal::spawn(&request(1, "read answer", true)).unwrap();
+        let own = pty.identity;
+        pty.identity.started = own.started + 1;
+        pty.signal(pty.identity, CloseSignal::Kill);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            pty.child.try_wait().unwrap().is_none(),
+            "a recycled start time was signalled"
+        );
+        pty.identity = own;
+        let mut other = Terminal::spawn(&request(2, "read answer", true)).unwrap();
+        pty.signal(other.identity, CloseSignal::Kill);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            other.child.try_wait().unwrap().is_none(),
+            "a pid this terminal did not own was signalled"
+        );
+        for term in [&mut pty, &mut other] {
+            term.signal(term.identity, CloseSignal::Kill);
+            assert!(term.child.wait().is_ok());
+            term.reaped = true;
+            term.signal(term.identity, CloseSignal::Kill);
+        }
+    }
+    #[test]
+    fn s10_kqueue_is_close_on_exec_and_a_later_program_has_only_its_three_descriptors() {
+        let queue = Wake::new().unwrap();
+        let kq = queue.0.as_raw_fd();
+        let flags = unsafe { libc::fcntl(kq, libc::F_GETFD) };
+        assert_ne!(flags & libc::FD_CLOEXEC, 0);
+        // The kqueue stays open while a later program starts, so its number cannot be reused: if it were inherited, the
+        // program would see it. This test process runs other tests on other threads, whose own descriptors may be open for a
+        // moment as the program starts, so "only 0 to 2" is proved where nothing else runs: the real-binary tests in
+        // tests/terminal_daemon.rs, which count a daemon's child's descriptors (CI's macOS runner caught a stray one here).
+        let output = std::process::Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(' '.join(map(str, fds)))"]).output().unwrap();
+        assert!(output.status.success());
+        let seen: Vec<i32> = String::from_utf8_lossy(&output.stdout).split_whitespace().filter_map(|s| s.parse().ok()).collect();
+        assert!(!seen.contains(&kq), "the kqueue ({kq}) reached a later program: {seen:?}");
+    }
+    #[test]
+    fn prepared_pipe_pool_is_bounded_and_main_prepares_before_any_app_workers() {
+        let main = include_str!("../main.rs");
+        assert!(
+            main.find("term_daemon::prepare_app_spawn()").unwrap()
+                < main.find("manut_lib::run()").unwrap()
+        );
+        let source = include_str!("os.rs");
+        let app = source
+            .split("pub fn app_connect(")
+            .nth(1)
+            .unwrap()
+            .split("fn connect_fd(")
+            .next()
+            .unwrap();
+        assert!(!app.contains("libc::socket("));
+        assert!(!app.contains("new_socket("));
+        assert!(include_str!("client.rs").contains("door::connect_app(path, key)"));
+    }
+}
+
+/// Reaping this app's daemon child releases no terminal identity and sends no signal.
+pub fn reap(pid: u32) {
+    loop {
+        let result = unsafe { libc::waitpid(pid as i32, std::ptr::null_mut(), 0) };
+        if result >= 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            break;
+        }
     }
 }

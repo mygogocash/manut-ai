@@ -23,6 +23,9 @@ fn pinned_name(message: &Message) -> &'static str {
         Message::ListReply { .. } => "list-reply",
         Message::Attach { .. } => "attach",
         Message::Detach { .. } => "detach",
+        Message::Ack { .. } => "ack",
+        Message::Foreground { .. } => "foreground",
+        Message::ForegroundReply { .. } => "foreground-reply",
         Message::Output { .. } => "output",
         Message::ReplayEnd { .. } => "replay_end",
         Message::Exit { .. } => "exit",
@@ -60,6 +63,9 @@ fn golden_all_messages_strict_roundtrip_and_s1_message_set() {
         "list-reply",
         "attach",
         "detach",
+        "ack",
+        "foreground",
+        "foreground-reply",
         "output",
         "replay_end",
         "exit",
@@ -335,7 +341,7 @@ fn message_payload_limits_and_validation_apply_both_ways() {
         ),
         (4, "/message/request/size/rows", json!(0)),
         (2, "/message/protocols", json!([])),
-        (23, "/message/entries", json!([])),
+        (26, "/message/entries", json!([])),
     ] {
         let mut case = cases[index].clone();
         *case.pointer_mut(path).unwrap() = value;
