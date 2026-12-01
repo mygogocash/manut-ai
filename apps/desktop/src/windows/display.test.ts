@@ -2,7 +2,7 @@
 // shell, the owner's binding and the lane's access stood in, so every order that matters is read from the calls they were given.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Registration } from "./bridge";
-import { createDisplay, FAST_MS, NOTE_MS, READY_MS, RETURN_WAIT_MS, WATCH_MS, type DisplayBinding } from "./display";
+import { createDisplay, FAST_MS, NOTE_MS, READY_MS, RETURN_WAIT_MS, SWITCH_HOLD_MS, WATCH_MS, type DisplayBinding } from "./display";
 import type { DisplayShell, DisplayView } from "./displayShell";
 import { createDisplayState } from "./displayState";
 
@@ -10,7 +10,7 @@ const target = { kind: "lane", laneId: "lane-1" } as const;
 const made: Registration = { label: "secondary", role: "secondary", target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
 const ready = (over: Partial<DisplayView> = {}): DisplayView => ({ target, lifecycle: "ready", displayGeneration: 2, viewed: true, focused: false, ...over });
 
-function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lanes?: string[] } = {}) {
+function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lingering?: () => Promise<void> | null; lanes?: string[] } = {}) {
   const log: string[] = [];
   const store = createDisplayState();
   // what the pane in main shows, at each step: so "the old display loses its buttons before the new one has them" is read off the log
@@ -53,6 +53,7 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
     // item 163m: an operation that has not ended when the wait for it is over is given up as unknown
     abandon: async () => void seen("abandon"),
     stop: () => seen("stop"),
+    ...(over.lingering ? { lingering: over.lingering } : {}),
   };
   const display = createDisplay(
     {
@@ -479,6 +480,37 @@ describe("a switch of shop", () => {
     expect(r.log).toEqual(["quiesce [returning away]", "abandon [returning away]", "close [returning away]", "stop [returning away]"]);
     expect(r.store.get()).toMatchObject({ phase: "main", away: false, note: "scope" });
     // the lane is main's now, so the switch asked again may go on at once
+    expect(await r.display.beforeScopeChange()).toBe(true);
+  });
+
+  // Item 163n, the lead's review of 163m: the refusal says "Try again in a moment", and held for one press only, the next press switched while
+  // the given-up operation might still be running. Every press waits for it now, for at most SWITCH_HOLD_MS.
+  it("keeps refusing a switch while the operation a return gave up still runs, and lets it go on once that ends", async () => {
+    let ends!: () => void;
+    const running = new Promise<void>((resolve) => (ends = resolve));
+    const r = await inWindow({ quiesce: () => new Promise<void>(() => {}), lingering: () => running });
+    const asked = r.display.beforeScopeChange();
+    await flush(RETURN_WAIT_MS);
+    expect(await asked).toBe(false);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false });
+    // a press a moment later is refused too, since the operation still runs
+    await flush(SWITCH_HOLD_MS / 2);
+    expect(await r.display.beforeScopeChange()).toBe(false);
+    ends();
+    await flush();
+    expect(await r.display.beforeScopeChange()).toBe(true);
+    // the lane came back once, and nothing more was asked of the shell for the later presses
+    expect(r.log.filter((l) => l.startsWith("close"))).toHaveLength(1);
+  });
+
+  it("lets the switch go on once SWITCH_HOLD_MS has passed, even when the operation it gave up never ends", async () => {
+    const r = await inWindow({ quiesce: () => new Promise<void>(() => {}), lingering: () => new Promise<void>(() => {}) });
+    const asked = r.display.beforeScopeChange();
+    await flush(RETURN_WAIT_MS);
+    expect(await asked).toBe(false);
+    await flush(SWITCH_HOLD_MS - 1_000);
+    expect(await r.display.beforeScopeChange()).toBe(false);
+    await flush(1_000);
     expect(await r.display.beforeScopeChange()).toBe(true);
   });
 

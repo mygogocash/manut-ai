@@ -1166,7 +1166,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (shop === state.shops.current) return;
       // A lane in the second window was moved under the shop shown now: it comes back to main first, with the words its window passed on,
       // and the switch goes on only once nothing the window asked for is still running, so nothing it started is carried across to
-      // another shop (item 163m, docs/second-window.md "Runtime changes, sign-out or shop switch"). With no second window it is true at once.
+      // another shop (item 163m, docs/second-window.md "Runtime changes, sign-out or shop switch"). Every press waits for an operation a
+      // return gave up while it runs, for at most `SWITCH_HOLD_MS` (display.ts, item 163n). With no second window it is true at once.
       if (!(await returnBeforeScopeChange())) return dispatch({ type: "error", message: tr("second.switchWait") });
       try {
         await bridge.request("shops.switch", { shop });

@@ -99,9 +99,14 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   let completion: Receipt | null = null;
   let told = false;
   // The operation main is carrying out now, from the moment the shell handed it over until its outcome is in hand, and whether the display
-  // gave it up (`abandon`, item 163m): one given up is the shell's as unknown, and what it comes to later is told to nobody.
+  // gave it up (`abandon`, item 163m): one given up is the shell's as unknown, and what it comes to later is told to nobody. `abandoned` is
+  // set only once the shell took that unknown (item 163n, the lead's review of 163m): while no telling has succeeded the shell still holds
+  // the operation as started, and its late outcome is the one thing left that can free the slot, so it must still be told.
   let running: Delivery | null = null;
+  // settles when the operation main is carrying out ends, whatever it comes to: what a switch of shop waits for (display.ts `lingering`)
+  let runningEnd: Promise<void> | null = null;
   let abandoned = false;
+  let abandoning = false;
   const finished: number[] = [];
   let releaseThrough: number | null = null;
   let soon: ReturnType<typeof setTimeout> | undefined;
@@ -370,8 +375,14 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
         const next = await bridge.drain();
         if (next.ok && next.value && !stopped) {
           running = next.value;
-          const outcome = await execute(next.value);
+          const work = execute(next.value);
+          runningEnd = work.then(
+            () => undefined,
+            () => undefined,
+          );
+          const outcome = await work;
           running = null;
+          runningEnd = null;
           // the display gave it up as unknown while it ran (item 163m): the shell already holds that, and has let it go
           if (abandoned) return;
           // Kept before anything else is awaited, and retried as a receipt only, never as another effect.
@@ -462,18 +473,30 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
        *  answers). It is completed with the shell as unknown (`owner_timeout`), which the display's give-back then lets go of, so the shell's
        *  one slot does not wait on it for ever and the next window can be made. The effect is not cancelled, what it comes to later is told
        *  to nobody, and it is never run again: an outcome nobody can know is never read as taken or as not taken. Told as an ending binding
-       *  tells (`END_TELLS` tries, a poll apart). Nothing when no operation is running. */
+       *  tells (`END_TELLS` tries, a poll apart). Nothing when no operation is running. When no telling is taken, nothing is given up: the
+       *  operation's own outcome is told when it ends, as any other's is, and that frees the slot (item 163n). */
       async abandon(): Promise<void> {
         const op = running;
-        if (!op || abandoned) return;
-        abandoned = true;
-        // the identity the shell started it under, which a completion must not be older than
-        const given: Receipt = { kind: "receipt", operationId: op.intent.operationId, identity: op.receipt.identity, state: "unknown", reason: "owner_timeout" };
-        for (let tries = 1; tries <= END_TELLS; tries++) {
-          if ((await bridge.complete(given)).ok) return;
-          if (tries < END_TELLS) await pause(POLL_MS);
+        if (!op || abandoned || abandoning) return;
+        abandoning = true;
+        try {
+          // the identity the shell started it under, which a completion must not be older than
+          const given: Receipt = { kind: "receipt", operationId: op.intent.operationId, identity: op.receipt.identity, state: "unknown", reason: "owner_timeout" };
+          for (let tries = 1; tries <= END_TELLS; tries++) {
+            // it ended while this was being told: its own outcome is told as any other's is
+            if (running !== op) return;
+            if ((await bridge.complete(given)).ok) {
+              abandoned = true;
+              return;
+            }
+            if (tries < END_TELLS) await pause(POLL_MS);
+          }
+        } finally {
+          abandoning = false;
         }
       },
+      /** The operation main is still carrying out for the window, settled when it ends; null when none runs (item 163n). */
+      lingering: () => runningEnd,
       stop: letGo,
     };
   } catch (error) {

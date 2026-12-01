@@ -249,7 +249,9 @@ test("the placeholder's button gives the pane the keyboard, even when the click 
   await expect.poll(() => writesTo(page, pty)).toBe("echo asked\r");
 });
 
-test("a pane that comes back by itself takes the keyboard when it is already in the panel", async ({ page }) => {
+// Item 163n, the lead's review of 163p: being in the panel is not enough, since the panel holds controls and fields that are not a terminal (its
+// buttons, its find bar, a script's fields). Only the page body or a panel terminal's own textarea counts as free.
+test("a pane that comes back by itself leaves the keyboard on a control of the panel that is not a terminal", async ({ page }) => {
   await onePane(page);
   const [pty] = (await starts(page)).map((c) => c.id);
   await setAway(page, { tabId: 1, paneId: 1 });
@@ -257,6 +259,23 @@ test("a pane that comes back by itself takes the keyboard when it is already in 
   // the keyboard is on a control of the panel (its New tab button)
   await page.getByTestId("termpanel-new").focus();
   await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-testid="termpanel"]') !== null)).toBe(true);
+  await setAway(page, null);
+  await expect(wrap(page, 1)).not.toHaveAttribute("data-away", "true");
+  await page.waitForTimeout(150);
+  await expect(page.getByTestId("termpanel-new")).toBeFocused();
+  expect(await focusedPane(page)).toBeNull();
+  await page.keyboard.type("not for the shell");
+  await page.waitForTimeout(150);
+  expect(await writesTo(page, pty)).toBe("");
+});
+
+test("a pane that comes back by itself takes the keyboard when nothing in the page has it", async ({ page }) => {
+  await onePane(page);
+  const [pty] = (await starts(page)).map((c) => c.id);
+  await setAway(page, { tabId: 1, paneId: 1 });
+  await expect(wrap(page, 1)).toHaveAttribute("data-away", "true");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
   await setAway(page, null);
   await expect.poll(() => focusedPane(page)).toBe("1");
   await page.keyboard.type("in panel\r");
