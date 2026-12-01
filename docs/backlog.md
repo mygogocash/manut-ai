@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 5, ready to build 0, waiting on another item 4, waiting on the owner 12, later 6, parked 4.
+In flight 4, ready to build 0, waiting on another item 4, waiting on the owner 12, later 6, parked 4.
 
-## In flight (5)
+## In flight (4)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -18,7 +18,6 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 153f | `feat/daemon-page` | The page: `reset()` adopts kept terminals (`chat_close_all` stays until 153h), the resume snapshot's daemon ids, the session the page does not know, the quit card (Ask ... | Sonnet |
 | 153i | `feat/daemon-health` | Health and the machine: the trust probe and `health` in `hello-ack`, the degraded card, `machine_status`'s helper field, 108a's consent line, the notify rules once for ... | Sonnet |
 | 163j | `feat/terminal-display` | Display one session terminal in secondary and move it back on failure/close, preserving its identity and supported screen state. Done when: Transfer/close/crash/ended ... | Sonnet |
-| 180 | `ci/faster-runs` | CI's run time, the loop the owner picked on 1 Dec: a run takes about 20 minutes and the four desktop Playwright shards (9 to 13 minutes each) are its long pole. Profile ... | Opus |
 
 ## Ready to build (0)
 
