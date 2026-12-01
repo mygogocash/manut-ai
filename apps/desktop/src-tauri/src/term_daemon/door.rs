@@ -763,10 +763,13 @@ fn stale() -> io::Result<()> {
     }
 }
 
-/// Whether a new connection has a place. A peer whose other end has already closed holds none: the ticks after each
-/// accept remove it, but a connection that arrives before they run must not be refused for it (item 153l: an app that let
-/// go of its two connections and opened another at once, as `s2_...` does at its end, was closed without a challenge
-/// under load). Peers that are still there keep the limit exactly as before (S11).
+/// Whether a new connection has a place. A peer whose other end has already closed holds none, whatever it sent last that
+/// the daemon has yet to read (`os::closed`): it can send nothing more, so it can never prove itself, and the ticks after
+/// each accept read what it left and remove it. A connection that arrives before they run must not be refused for it
+/// (item 153l: an app that let go of its two connections and opened another at once, as `s2_...` does at its end, was
+/// closed without a challenge under load; an app that writes its last frame and quits leaves that frame unread for a
+/// moment too). Peers that are still there keep the limit exactly as before, whatever they have sent, and each that
+/// leaves unproven still counts toward the pause (S11).
 fn room(clients: &[Peer]) -> bool {
     clients.len() < CONNECTIONS
         || clients.iter().filter(|p| !os::closed(&p.stream)).count() < CONNECTIONS
@@ -1461,6 +1464,35 @@ mod tests {
             release.join().unwrap();
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Item 153l, the lead's review. A peer whose other end has closed holds no place, whatever it sent last that the daemon
+    /// has yet to read; two that are still there hold both places, whatever they have sent (S11).
+    #[test]
+    fn a_closed_peer_holds_no_place_whatever_it_left_unread() {
+        let peer = || {
+            let (stream, app) = UnixStream::pair().unwrap();
+            (Peer::new(stream, &named(), Health::Healthy).unwrap(), app)
+        };
+        let (first, mut first_app) = peer();
+        let (second, mut second_app) = peer();
+        first_app.write_all(b"its last frame").unwrap();
+        second_app.write_all(b"its last frame").unwrap();
+        let clients = vec![first, second];
+        assert!(!room(&clients), "two that are still there, with bytes unread, gave up a place");
+        drop(first_app);
+        drop(second_app);
+        // An end is gone once nothing holds it, and a program another test starts beside this one holds a copy of every
+        // descriptor this process has until it runs its own (a fork copies them all), so the ends may go a moment after the
+        // drops. Nothing reads the bytes meanwhile, so a look that waited for them to be read would never find room.
+        let until = Instant::now() + Duration::from_secs(10);
+        while !room(&clients) {
+            assert!(Instant::now() < until, "two that closed with their last frames unread still hold their places");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut unread = [0u8; 14];
+        (&clients[0].stream).read_exact(&mut unread).unwrap();
+        assert_eq!(&unread, b"its last frame", "looking took the bytes");
     }
 
     /// The wait fits the time the daemon's start is given: with the trust probe's three seconds it stays inside the five

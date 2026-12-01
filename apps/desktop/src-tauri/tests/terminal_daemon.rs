@@ -937,34 +937,88 @@ fn s11_two_pending_peers_reject_a_flood_then_release_capacity() {
     shutdown(&mut daemon);
 }
 
-/// Item 153l. A connection whose other end has closed holds no place. `s2_...` lets go of its two connections and opens a
-/// third at once for its `shutdown`; once in 30 loaded runs the daemon took the third before it noticed the two had gone,
-/// found both places taken, and closed it without a challenge. Here the daemon is stopped while all three happen, as a loaded Mac
-/// stops it, so it finds them together when it runs again.
+/// Item 153l. A connection whose other end has closed holds no place, whatever it sent last that the daemon has yet to read.
+/// `s2_...` lets go of its two connections and opens a third at once for its `shutdown`; once in 30 loaded runs the daemon
+/// took the third before it noticed the two had gone, found both places taken, and closed it without a challenge. An app
+/// that writes its last frame and quits leaves that frame unread for a moment too (the lead's review). Here the daemon is
+/// stopped while it all happens, as a loaded Mac stops it, so it finds it together when it runs again. Two that are still
+/// there keep both places, whatever they have sent (S11).
+///
+/// On a loaded Mac a close can reach the daemon only as it runs again: with both drops made before the SIGCONT, a daemon
+/// instrumented on 2 Dec found a dropped peer open at its first look and gone in the same pass. That is the Mac's timing,
+/// not the daemon's, so each case starts from a daemon that holds no peer and is tried again on a refusal, three times in
+/// all; a daemon that keeps a closed peer's place is refused every time.
 #[test]
 fn s11_a_connection_that_has_closed_holds_no_place() {
     let temp = Temp::new();
     let mut daemon = Daemon::start(&temp.0);
     daemon.ready();
-    let first = client(&temp.0);
-    let second = client(&temp.0);
     let pid = daemon.child.id() as i32;
+    // Every peer the daemon has taken; each is logged `peer_closed` once it is gone.
+    let mut taken = 0;
+    for last_frame in [false, true] {
+        let mut refusals = Vec::new();
+        loop {
+            until_peers_closed(&temp.0, taken);
+            let mut first = client(&temp.0);
+            let mut second = client(&temp.0);
+            taken += 2;
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+            if last_frame {
+                write(&mut first, Message::List {}, &[]);
+                write(&mut second, Message::List {}, &[]);
+            }
+            drop(first);
+            drop(second);
+            let mut third = raw(&temp.0);
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+            third
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut prefix = [0; 4];
+            match third.read_exact(&mut prefix) {
+                Ok(()) => {
+                    taken += 1;
+                    break;
+                }
+                Err(error) => refusals.push(error.to_string()),
+            }
+            assert!(
+                refusals.len() < 3,
+                "a new connection was closed for two that had gone, three times (each with a last frame unread: \
+                 {last_frame}): {refusals:?}; the daemon's log says {:?}",
+                fs::read_to_string(temp.0.join("daemon.log")).unwrap_or_default()
+            );
+        }
+    }
+    until_peers_closed(&temp.0, taken);
+    let mut first = client(&temp.0);
+    let mut second = client(&temp.0);
     assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
-    drop(first);
-    drop(second);
-    let mut third = raw(&temp.0);
+    write(&mut first, Message::List {}, &[]);
+    write(&mut second, Message::List {}, &[]);
+    let mut excess = raw(&temp.0);
     assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
-    third
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    let mut prefix = [0; 4];
-    assert!(
-        third.read_exact(&mut prefix).is_ok(),
-        "a new connection was closed for two that had gone"
-    );
-    drop(third);
-    // Two that are still there keep the limit (the flood test above).
-    shutdown(&mut daemon);
+    wait_closed(&mut excess, 2);
+    // Ended in band: a new connection opened as these two go would meet the same late close.
+    write(&mut first, Message::Shutdown {}, &[]);
+    assert!(daemon.ended(4));
+    assert!(daemon.child.try_wait().unwrap().unwrap().success());
+    drop(second);
+}
+
+/// Waits until the daemon has logged `peer_closed` for `count` peers, so it holds none of those the test has let go of.
+fn until_peers_closed(dir: &Path, count: usize) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while fs::read_to_string(dir.join("daemon.log"))
+        .unwrap_or_default()
+        .matches("peer_closed\n")
+        .count()
+        < count
+    {
+        assert!(Instant::now() < until, "the daemon still holds a peer the test let go of");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]

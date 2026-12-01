@@ -249,19 +249,19 @@ fn connect_fd(fd: OwnedFd, bytes: &[u8], until: Instant) -> io::Result<UnixStrea
     }
 }
 
-/// Whether the other end of `stream` has closed it: a peek finds the end of the stream, or a reset. Nothing is read, and
-/// a peer with bytes waiting, or with none yet, is still there.
+/// Whether the other end of `stream` will send nothing more: it has closed the connection, or shut its sending side, and
+/// `poll` says so with a hang-up (or an error) whatever the socket still holds unread (item 153l). A peek could tell only
+/// once every byte had been read, so a peer that sent its last frame and closed at once looked present for a tick. Nothing
+/// is read here: the bytes a peer sent stay for the daemon to read, and a peer that is still there, with bytes waiting
+/// or none, is not closed.
 pub fn closed(stream: &UnixStream) -> bool {
-    let mut byte = 0u8;
-    let n = unsafe {
-        libc::recv(
-            stream.as_raw_fd(),
-            (&mut byte as *mut u8).cast(),
-            1,
-            libc::MSG_PEEK | libc::MSG_DONTWAIT,
-        )
+    let mut look = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
     };
-    n == 0 || (n < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ECONNRESET))
+    let ready = unsafe { libc::poll(&mut look, 1, 0) };
+    ready > 0 && look.revents & (libc::POLLHUP | libc::POLLERR) != 0
 }
 
 pub fn random() -> [u8; 16] {
@@ -599,22 +599,36 @@ mod tests {
         assert!(spawn.contains("POSIX_SPAWN_CLOEXEC_DEFAULT | 0x0400"));
         assert!(!spawn.contains("pre_exec("));
     }
-    /// Item 153l: a peer is closed only once its other end is gone, and looking never takes a byte the daemon has yet to
-    /// read.
+    /// Item 153l: a peer is closed once its other end is gone, whatever it left unread, and looking never takes a byte the
+    /// daemon has yet to read.
     #[test]
-    fn a_peer_is_closed_only_once_its_other_end_is_gone_and_looking_reads_nothing() {
+    fn a_peer_is_closed_once_its_other_end_is_gone_whatever_it_left_unread() {
         let (mut app, daemon) = UnixStream::pair().unwrap();
         daemon.set_nonblocking(true).unwrap();
         assert!(!closed(&daemon), "a quiet peer is still there");
         app.write_all(b"x").unwrap();
         assert!(!closed(&daemon), "a peer with a byte waiting is still there");
         drop(app);
-        // The byte comes first: the end is seen only once it has been read.
-        assert!(!closed(&daemon));
+        // An app that writes its last frame and quits at once: gone, though its byte is still unread. Its end is gone once
+        // nothing holds it, and a program another test starts beside this one holds a copy of every descriptor this process
+        // has until it runs its own (a fork copies them all), so the end may go a moment after the drop. Nothing reads the
+        // byte meanwhile, so a `closed` that waited for it to be read would never be true here.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !closed(&daemon) {
+            assert!(
+                std::time::Instant::now() < until,
+                "a peer that sent its last byte and closed is still counted"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         let mut byte = [0u8; 1];
         assert_eq!((&daemon).read(&mut byte).unwrap(), 1);
-        assert_eq!(&byte, b"x");
-        assert!(closed(&daemon), "a peer whose other end is gone is closed");
+        assert_eq!(&byte, b"x", "looking took the byte");
+        assert!(closed(&daemon));
+        // One that only shut its sending side can send nothing more either, so it can never prove itself.
+        let (app, daemon) = UnixStream::pair().unwrap();
+        app.shutdown(std::net::Shutdown::Write).unwrap();
+        assert!(closed(&daemon));
     }
 }
 
