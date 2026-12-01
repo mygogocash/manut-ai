@@ -413,9 +413,9 @@ The lead's reviews of 163g and 163h left five things to fix before anything open
 without it; `docs/decisions/163o-window-review-fixes.md` has the calls, what was left and the mutants.
 
 **The secondary's grant is narrower than main's.** `capabilities/default.json` is main's alone, with the nine permissions it had, and
-`capabilities/secondary.json` grants `core:event:allow-listen` and `core:event:allow-unlisten` and nothing else. A script bug in the second
-window cannot emit an event: an event does not say who sent it, and main's handler of `threads-mcp-call` takes one as a real call from a
-program. The window's hint to main goes by command (`windows_hint`, a bridge command: the shell names the event, `windows-changed`, and sends
+`capabilities/secondary.json` grants `core:event:allow-listen` and nothing else (it also granted `allow-unlisten` until 163p, below). A
+script bug in the second window cannot emit an event: an event does not say who sent it, and main's handler of `threads-mcp-call` took one as
+a real call from a program (it has been a channel since 163p, so no event of that name is heard by anyone). The window's hint to main goes by command (`windows_hint`, a bridge command: the shell names the event, `windows-changed`, and sends
 it to the other window of the pair with no data, and refuses a `to` that is not that window). `lib.rs` pins both files and asks Tauri's own
 ACL, as the built app resolves it, what each window may reach; `secondary.test.ts` finds no `emit` in anything the window's page reaches.
 
@@ -439,6 +439,37 @@ guard cannot throw an edit away.
 **The smaller ones.** The pane's end lets a buffer go (`releaseBuffer`): one that is only open is closed first, and one being edited or saved
 stays in main with its words. A stale list is refused as `stale_sequence`, as a stale text and a stale entry are, so the runner reads again.
 The receipt poll stops when the page's runner is disposed (it ran for 20 s after).
+
+### Review follow-ups, implemented in 163p
+
+The lead's reviews of 163k, 163l and 163o left points under 163n, to be fixed before it opens the window. Each has a test that fails without
+it; `docs/decisions/163p-window-review-points.md` has the calls, what was left and the mutants.
+
+**A pane that comes back by itself does not take the keyboard (163k).** A pane that returned because its program printed an inline picture, or
+the window stopped answering, took the keyboard in `PaneBody`'s focus effect, so the rest of what the person was typing in the chat box,
+Enter included, ran in the shell. `setPaneAway(null)` now moves the panel's `focus` counter, which is what hands the keyboard to the focused
+pane, only when the person pressed the placeholder's button (`returnPane`), or when the keyboard is on the page body or inside the panel; and
+`PaneBody` no longer takes the keyboard because `away` flipped. A press in Safari moves no focus, so the button is known by its press and not
+by where the keyboard is. The "press Return to start a new shell" line is left out while a display in the window holds the terminal's keys
+(`shellReturnLine`): the window's display takes no key once the program has ended, so Return does nothing there. Making it work would need a
+wire change; the end is still said, and Return in the main window is as it was.
+
+**A held Command+W, a link and a bell (163l).** A hold that began in the other window and outlives it reaches main as repeats with no key-down
+before them, and main's guard armed only on a key-down that was not a repeat. It now also arms on the first repeat seen while no press is
+held, so such a hold closes at most one thing in main. A link to a lane the window holds raises the window and stops: `followTermLink` asks
+`bringLaneForward` before it opens anything, and main is raised only when the window cannot come forward. `notifySessionNote` asks
+`secondaryWatching` for the session's chat key, so a lane's bell, a failed start or an end is not notified while the person is looking at that
+lane in the window.
+
+**The second window hears less, and hears none of a program's call or a snapshot (163o).** `secondary.json` no longer grants `allow-unlisten`:
+Tauri's `unlisten_js` removes an id from every window's listeners and the ids come from one app-wide counter, so a script bug there could
+remove main's, and Tauri drops a closed window's listeners itself. The window hears its two events through `windows/quietListen.ts`, whose
+stop function ignores the refusal. `threads-mcp-call`, `threads-mcp-gone` and `app-snapshot` were app events, and a listener's target `Any`
+matches every `emit_to`: they are carried on a Tauri Channel main's page makes and gives `threads_mcp_listen` and a new `snapshot_listen`,
+both commands of main's alone (the caller guard gives a registered secondary the bridge and nothing else), and the shell's side holds no app
+handle. Discard and Load from disk are made against the buffer's version at the press, on every attempt the runner makes, so a buffer that
+moved in main meanwhile is refused and nothing is thrown away. A file opened in the window sets the lane's chip and leaves main's pane as the
+person left it; the pane is shown on Files when the lane comes back (`PanePort.end`).
 
 ### Focus, keys and Close Window, implemented in 163l
 
@@ -499,8 +530,8 @@ view carries none.
 has no way to name an ask to focus (an optional key of the lane view would be a protocol change of its own). No native "Return to Main Window"
 item, since the window's own Return, Close Window and the palette are there and a localised native label needs a page-to-shell push of its own.
 A held Close Window that outlives the second window reaches main as a new press: the shell sees each repeat of the menu's choice and not the
-key's release, so it cannot tell a repeat from a new press, and a timing guess would drop real presses (163n to see on a Mac how a held key
-behaves after its window closes). A terminal shown in the window is not yet counted as looked at for notifications (the mover is built and no page
+key's release, so it cannot tell a repeat from a new press, and a timing guess would drop real presses (163p fixed it in the page, below; 163n
+is to see on a Mac how a held key behaves after its window closes). A terminal shown in the window is not yet counted as looked at for notifications (the mover is built and no page
 creates one until 163n), and a row of a terminal shown in the window does not yet bring its window forward for the same reason: they call
 `bringForward` with the terminal's target. For the bottom panel's shells (163k) the same two calls apply with `{ kind: "panel-pane", tabId, paneId }`.
 To verify in a built app (163n): macOS's focus events for the key window (the first, after the tray's Open, after Command+Tab, behind a native
@@ -611,7 +642,7 @@ list identical. Today that list is `core:default`, `notification:default`, `dial
 Do not add `*`, an outpost label, a `remote` origin, JavaScript window creation, shell/fs access or a
 new plugin grant. If a grant is genuinely required later, evaluate it for both app windows first.
 A second view of the same app is no reason to acquire authority the main view lacks.
-(163o narrowed the secondary's grant below main's: its own file, `listen` and `unlisten` only. The advice above is the one the narrowing keeps: it never has more than main.)
+(163o narrowed the secondary's grant below main's: its own file, `listen` only since 163p. The advice above is the one the narrowing keeps: it never has more than main.)
 
 Plugin capability parity is necessary but insufficient. Locked Tauri allows local custom application
 commands without an app ACL manifest, independently of plugin grants. Extend the existing

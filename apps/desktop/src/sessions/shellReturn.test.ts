@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { onShellReturn } from "./shellReturn";
+import { onShellReturn, shellReturnLine } from "./shellReturn";
 
 const press = (over = {}) => ({ key: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, isComposing: false, defaultPrevented: false, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...over });
 const ended = { shell: true, ended: true, held: false };
@@ -32,5 +32,21 @@ describe("Return in an ended terminal", () => {
     expect(onShellReturn(press(), { ...ended, ended: false }, start)).toBe(false);
     expect(onShellReturn(press(), { ...ended, held: true }, start)).toBe(false);
     expect(start).not.toHaveBeenCalled();
+  });
+});
+
+// The line that says how to start an ended shell again (item 163p, the lead's review of 163k): in a window of its own Return does nothing, since
+// the display takes no key once the program has ended, so the line must not promise it there.
+describe("the line that says how to start an ended shell again", () => {
+  const words = () => "Press Return to start a new shell.";
+  it("says it while the terminal's keys are the main window's, where Return does start one", () => {
+    expect(shellReturnLine({ active: "main" }, words)).toBe("Press Return to start a new shell.");
+    // an owner whose display has gone has no keys held elsewhere either
+    expect(shellReturnLine({ active: null }, words)).toBe("Press Return to start a new shell.");
+  });
+  it("says nothing while a display in another window holds the keys, and never asks for the words then", () => {
+    const asked = vi.fn(words);
+    expect(shellReturnLine({ active: "presentation" }, asked)).toBe("");
+    expect(asked).not.toHaveBeenCalled();
   });
 });

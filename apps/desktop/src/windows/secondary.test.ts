@@ -352,6 +352,8 @@ describe("what a window's entry can reach", () => {
       "windows/menuRequest.ts",
       "windows/paneActions.ts",
       "windows/protocol.ts",
+      // the one place the second window hears an event of the shell, so that its capability grants `listen` and not `unlisten` (item 163p)
+      "windows/quietListen.ts",
       "windows/secondary.ts",
       "windows/secondaryMenu.ts",
       "windows/secondaryModel.ts",
@@ -381,8 +383,9 @@ describe("what a window's entry can reach", () => {
     expect(styles).toEqual(["sessions/term/fonts.css", "sessions/term/paste-guard.css", "theme/base.css", "theme/contrast.css", "theme/fonts.css", "theme/tokens.css", "windows/secondary.css"]);
   });
 
-  // item 163o: the second window's capability grants `listen` and `unlisten` and no event emit (src-tauri/capabilities/secondary.json, pinned
-  // in lib.rs), so a page of it that tried to emit would be refused at run time. This is the other half: nothing it can reach tries to.
+  // item 163o: the second window's capability grants `listen` and no event emit (src-tauri/capabilities/secondary.json, pinned in lib.rs; item
+  // 163p took `unlisten` away too), so a page of it that tried to emit would be refused at run time. This is the other half: nothing it can
+  // reach tries to, and the one place it hears an event is `quietListen.ts`, whose unlisten ignores the refusal.
   it("names only `listen` of the event module, and no raw emit, in everything a secondary's page can reach", () => {
     const { files } = reach("windows/secondary.ts");
     const named: string[] = [];
@@ -400,8 +403,8 @@ describe("what a window's entry can reach", () => {
       visit(source);
       expect(readFileSync(path, "utf8"), file).not.toMatch(/plugin:event\|emit|__TAURI__|\.emitTo?\(/);
     }
-    // only `listen`, from the bridge and from 163l's Close Window request (menuRequest.ts), never an emit
-    expect([...named].sort()).toEqual(["windows/bridge.ts: listen", "windows/menuRequest.ts: listen"]);
+    // only `listen`, in the one module the bridge and 163l's Close Window request (menuRequest.ts) both hear through, never an emit
+    expect([...named].sort()).toEqual(["windows/quietListen.ts: listen"]);
   });
 
   it("reaches no owner of anything from the second window's entry, by name, including the owner of a terminal", () => {
@@ -417,7 +420,7 @@ describe("what a window's entry can reach", () => {
   it("is, for the bootstrap before the shell has answered, the shell commands and the question whether this is a shell", () => {
     // `./main` and `./secondary` are loaded only after the answer, so they are where this walk stops
     expect(reach("windows/bootstrap.ts", ["windows/main.tsx", "windows/secondary.ts"])).toEqual({
-      files: ["lib/tauri.ts", "windows/bootstrap.ts", "windows/bridge.ts", "windows/protocol.ts", "windows/types.ts"],
+      files: ["lib/tauri.ts", "windows/bootstrap.ts", "windows/bridge.ts", "windows/protocol.ts", "windows/quietListen.ts", "windows/types.ts"],
       packages: ["@tauri-apps/api/core", "@tauri-apps/api/event"],
       styles: [],
       data: [],

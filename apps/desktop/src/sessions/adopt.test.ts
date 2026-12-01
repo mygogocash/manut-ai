@@ -136,6 +136,23 @@ describe("a terminal whose program the helper kept", () => {
     expect(s.calls.some((c) => c.startsWith("start"))).toBe(false);
   });
 
+  // Item 163p: the line that says "press Return" for a shell that ended is for a page whose Return starts one. A window's display takes no key
+  // once the program has ended, so while one holds this terminal's keys the line is left out and the end is still said.
+  it("says how to start a shell again when it ended in the main window's hands, and not while a window holds its keys", async () => {
+    // a shell program that ends with an error while the page watches, before anything was typed: its row stays, and its screen says so
+    const main = setup({ agent: "shell" }, { daemon: ID, auto: false }, { before: ({ exit }) => exit(3) });
+    await main.start();
+    await flush();
+    expect(main.screen()).toMatch(/ended/i);
+    expect(main.screen()).toContain("to start a new shell");
+    const away = setup({ agent: "shell" }, { daemon: ID, auto: false }, { before: ({ exit }) => exit(3) });
+    away.x.ownerFor("s9")!.active = "presentation";
+    await away.start();
+    await flush();
+    expect(away.screen()).toMatch(/ended/i);
+    expect(away.screen()).not.toContain("to start a new shell");
+  });
+
   it("sends no size to a program that had ended, and a size that fails is not an error on the screen", async () => {
     const ended = setup({}, { daemon: ID, auto: false, closedAt: T - 5 * 3600 * 1000 }, { adopted: { running: false }, before: ({ exit }) => exit(0) });
     await ended.start();

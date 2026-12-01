@@ -29,7 +29,7 @@ import { getHost } from "../sessions/host";
 import { pathsTyped, shellQuote } from "../sessions/attach";
 import { termEnd } from "../sessions/agents";
 import { forgetHistory, restoredText, trackHistory } from "../sessions/term/history";
-import { onShellReturn } from "../sessions/shellReturn";
+import { onShellReturn, shellReturnLine } from "../sessions/shellReturn";
 import { TermOwner, type OwnedTerm } from "../sessions/termOwner";
 import { enterName } from "../app/keyHints";
 import { isMacHere } from "../app/keys";
@@ -205,7 +205,11 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         // as a TERMINALS shell: one that ends (exit, Ctrl+D, any code once the person typed) closes its pane and the
         // pane beside it takes the room; one that ended with an error before any typing stays, saying so
         if (termEnd({ ofChat: false, shell: true, keyed: p.typed, code }) === "close") closePane(key);
-        else void p.owner.print(`\r\n\x1b[2m[${code ? t("termpanel.endedCode", { code }) : t("termpanel.ended")}]${gh ? "" : ` ${t("termpanel.shellReturn", { key: enterName(isMacHere()) })}`}\x1b[0m\r\n`);
+        else {
+          // how to start another shell is said only where Return does it (a window's display takes no key once the program has ended)
+          const advice = gh ? "" : shellReturnLine(p.owner, () => t("termpanel.shellReturn", { key: enterName(isMacHere()) }));
+          void p.owner.print(`\r\n\x1b[2m[${code ? t("termpanel.endedCode", { code }) : t("termpanel.ended")}]${advice ? ` ${advice}` : ""}\x1b[0m\r\n`);
+        }
       },
     )
     .then(
@@ -233,7 +237,8 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         if (script) { void p.owner.print(`\x1b[31m${scriptError(e)}\x1b[0m\r\n`); return; }
         // (a terminal the App Store edition's sandbox refused is said in plain words, src/appStore.ts)
         void p.owner.print(`\x1b[31m${t("termpanel.couldNotStart", { error: sandboxSaid(e instanceof Error ? e.message : String(e), t) })}\x1b[0m\r\n`);
-        if (!gh) void p.owner.print(`${t("termpanel.shellReturn", { key: enterName(isMacHere()) })}\r\n`);
+        const advice = gh ? "" : shellReturnLine(p.owner, () => t("termpanel.shellReturn", { key: enterName(isMacHere()) }));
+        if (advice) void p.owner.print(`${advice}\r\n`);
       },
     );
 }
