@@ -3191,13 +3191,20 @@ mod tests {
         // Anything but Tauri's own refusal means the capability let the call through: a call with no arguments, or to a plugin this mock
         // does not hold, may fail after that, but not as "not allowed".
         let granted = |view, cmd: &str| call(view, cmd).map(|_| true).unwrap_or_else(|e| !e.to_string().contains("not allowed"));
-        // what the capability does grant reaches both app windows alike
-        for view in [&main, &secondary] {
-            assert!(call(view, "plugin:app|version").is_ok(), "{}", view.label());
-            for cmd in ["plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
-                "plugin:event|listen", "plugin:event|emit", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
-                assert!(granted(view, cmd), "{}: {cmd}", view.label());
-            }
+        // what main's file grants reaches main; the second window has a file of its own since item 163o and is given only what its page uses,
+        // which is to listen for the shell's hint and stop listening (`the_acl_lets_the_secondary_listen_and_stop_listening_and_emit_nothing`
+        // asks what it is refused)
+        assert!(call(&main, "plugin:app|version").is_ok());
+        for cmd in ["plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
+            "plugin:event|listen", "plugin:event|emit", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
+            assert!(granted(&main, cmd), "main: {cmd}");
+        }
+        for cmd in ["plugin:event|listen", "plugin:event|unlisten"] {
+            assert!(granted(&secondary, cmd), "secondary: {cmd}");
+        }
+        for cmd in ["plugin:app|version", "plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
+            "plugin:event|emit", "plugin:event|emit_to", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
+            assert!(refused(&secondary, cmd), "secondary: {cmd}");
         }
         // Window creation, closing and destruction, other plugins' commands and anything the file never named: refused to both.
         // A page cannot make a window, so a window of the shell's own making only ever comes from the Rust side.
