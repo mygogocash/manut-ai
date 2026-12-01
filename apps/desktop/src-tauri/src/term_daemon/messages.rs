@@ -129,6 +129,12 @@ pub enum Message {
     Attach { id: String, replay: bool },
     #[serde(rename = "detach")]
     Detach { id: String },
+    #[serde(rename = "ack")]
+    Ack { id: String, bytes: u64 },
+    #[serde(rename = "foreground")]
+    Foreground { id: String },
+    #[serde(rename = "foreground-reply")]
+    ForegroundReply { id: String, pid: Option<u32> },
     #[serde(rename = "output")]
     Output { id: String, stream: Stream },
     #[serde(rename = "replay_end")]
@@ -187,6 +193,9 @@ impl Message {
             Self::ListReply { .. } => "list-reply",
             Self::Attach { .. } => "attach",
             Self::Detach { .. } => "detach",
+            Self::Ack { .. } => "ack",
+            Self::Foreground { .. } => "foreground",
+            Self::ForegroundReply { .. } => "foreground-reply",
             Self::Output { .. } => "output",
             Self::ReplayEnd { .. } => "replay_end",
             Self::Exit { .. } => "exit",
@@ -262,6 +271,9 @@ impl Message {
                 size.validate()?;
             }
             Self::Input { id }
+            | Self::Ack { id, .. }
+            | Self::Foreground { id }
+            | Self::ForegroundReply { id, .. }
             | Self::Close { id, .. }
             | Self::Attach { id, .. }
             | Self::Detach { id }

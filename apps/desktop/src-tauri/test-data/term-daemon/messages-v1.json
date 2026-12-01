@@ -282,6 +282,29 @@
   {
     "protocol": 1,
     "message": {
+      "type": "ack",
+      "id": "s12-0123456789abcdef",
+      "bytes": 42
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "foreground",
+      "id": "s12-0123456789abcdef"
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
+      "type": "foreground-reply",
+      "id": "s12-0123456789abcdef",
+      "pid": 1234
+    }
+  },
+  {
+    "protocol": 1,
+    "message": {
       "type": "output",
       "id": "s12-0123456789abcdef",
       "stream": "output"

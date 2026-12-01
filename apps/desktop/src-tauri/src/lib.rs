@@ -2323,7 +2323,7 @@ pub fn run() {
             app.manage(Arc::new(std::sync::Mutex::new(running::ResourceMeter::default())));
             app.manage(Shell {
                 logins: accounts::Logins::new(),
-                sessions: Sessions::new(),
+                sessions: Sessions::for_app(user_home().unwrap_or_default()),
                 chats: ChatSessions::new(),
                 buddy: ChatSessions::new(),
                 previews: preview::Previews::new(),

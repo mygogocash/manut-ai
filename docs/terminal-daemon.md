@@ -446,7 +446,7 @@ the 1 MiB cap counts both words. `frame_length` checks that cap from the first f
 `input`, `output` and `retained` carry a raw tail. The pinned message set for rule S1 is:
 
 `challenge`, `proof`, `hello`, `hello-ack`, `open`, `open-ok`, `input`, `resize`, `close`, `list`, `list-reply`, `attach`,
-`detach`, `output`, `replay_end`, `exit`, `closed`, `error`, `shutdown`, `prepare_handover`, `takeover`, `manifest`,
+`detach`, `ack`, `foreground`, `foreground-reply`, `output`, `replay_end`, `exit`, `closed`, `error`, `shutdown`, `prepare_handover`, `takeover`, `manifest`,
 `retained`, `descriptors`, `adopted`. A successor names its role in `hello` and supplies its token in `takeover`.
 Descriptor entries name each session and slot in ancillary descriptor order, at most 64 per frame. No message names an
 approval. Callers must gate every operation on authenticated state, then enforce attachment and role in 153d/153g.
@@ -613,6 +613,66 @@ page command or turns on the daemon switch.
 
 The two restored mutation checks are **M1 forget split parser state** and **M2 expose the raw ring cut**. Exact commands,
 results and outside-module Rust failures are recorded in `decisions/153c-screens-modes.md`.
+
+### What 153e built
+
+`term_daemon/terminals.rs` owns terminal sessions in 153d's one `kqueue` loop. `os::Terminal` reuses `portable-pty` for
+the controlling terminal, own session/process group and descriptor cleanup, then atomically duplicates the master
+close-on-exec and makes it nonblocking. The daemon has no per-terminal reader, writer or waiter thread. Each loop
+coalesces ready output to the existing 64 KiB / 4 ms limits and applies the existing 2 MiB high / 1 MiB low credit marks.
+Only `os` contains unsafe calls. No new crate or npm dependency was added.
+
+After mutual proof and the app-role hello, `open`, `input`, `resize`, `close`, `list`, `attach`, `detach`, `ack` and
+`foreground` are accepted. The unreleased v1 fixtures and both S1 pins now include `ack`, `foreground` and
+`foreground-reply`; none carries an approval or an agent message. Input is opaque, bounded to 256 KiB and 256 queued
+chunks per terminal, and written only while that peer owns the attachment. Detach clears even the unsent suffix of a
+partial input write. Replay never generates input. A stand-in agent on a real PTY prints one ask, waits across detach,
+rejects the detached app's input, then receives exactly the newly attached app's answer.
+
+Attach sends the line-cut replay and SGR reset, the independently versioned modes in `replay_end`, then live output in
+loop order. Another app is told `detach` when its attachment is taken. Reattaching from the same app preserves its new
+sink. Ended terminals keep at most 64 KiB with their scanner and absolute dropped count; at most 20 tombstones and
+64 total records are listed. A tombstone attaches and reports its exit without owning a signallable process. Kept
+terminals have no automatic lifetime limit. An ephemeral terminal is hung up when its owning connection closes.
+
+Only page `ack` bytes release credit. Reading a frame in the app grants none. Thirty seconds without progress while
+bytes are outstanding detaches that terminal, clears pending input and resumes PTY reading into the ring. It does not
+end the program or expire the authenticated connection. The wire queue is bounded by the aggregate per-session credit
+allowance plus one frame; one busy session cannot allocate an unbounded backlog. `shutdown` returns Busy while a
+terminal runs. SIGTERM explicitly hangs up owned sessions, gives two seconds of grace and checks identity again before
+killing. A refused lock/socket replacement or log write never terminates kept work.
+
+A close names only a record the daemon started. The original child stays unreaped through the pid/start-time check,
+the saved identity must equal the terminal's own, and `getpgid` must name that same group before a negative-pid signal.
+No terminal/name sweep or fallback positive-pid kill exists. The kqueue, masters, sockets, private files and prepared
+key pipes are close-on-exec; a program started while another terminal exists sees exactly descriptors 0, 1 and 2.
+
+`sessions/daemon.rs` and `term_daemon/client.rs` provide the native backend. `Sessions::for_app` selects it lazily behind
+the saved switch for Shell and agent terminals, after the unchanged allow-list, Providers, terminal arguments, hooks
+and account environment have built the command. Scripts, remote terminals and sign-in use direct local spawn. The
+complete UTF-8 environment passes once in `open`; non-UTF-8 launch data uses local spawn before any open is sent. The
+owned launch request and incoming wire bytes are zeroized; portable-pty's temporary internal command copies are not a
+claim of complete memory erasure. Only run key and Codex home enter metadata.
+
+Before normal app workers start, `main` prepares exactly two anonymous key pipes and eight nonblocking client sockets,
+all close-on-exec. Runtime daemon spawn/connect only consume those descriptors and cannot create another. This resolves
+both Darwin setup windows for concurrent app launchers: an inherited socket would otherwise become an authenticated
+control channel after the parent completed proof. Cloning a stream uses atomic F_DUPFD_CLOEXEC. The pool costs twelve
+descriptors initially and falls local when absent or exhausted until the next app launch. A helper-process test prepares first, starts ordinary children with the pool
+live and checks their descriptors, exercises the real daemon spawn, and refuses a third attempt. The app alone reads
+or creates the named `term-daemon` keychain item when the saved switch is on; no real keychain is accessed by these
+new tests. Two startup failures fall back locally until the next app launch. A failed reply after open never starts
+the same command again locally. The native daemon retains exclusive ownership of stale-lock/socket recovery.
+
+`Sessions::roots` refreshes daemon `list` for its mapped sessions before `running.rs` walks their trees. Foreground
+watching and `codex_conversation` query the daemon's master and keep their existing app-side classifiers. A poll racing
+close/detach returns no foreground instead of invalidating another session. Native detach/adopt hooks are tested for
+153f; the page must buffer attach output until its fresh xterm has applied 153c's modes and replay.
+
+The switch remains off by default, with no writer, new page command, quit card or automatic adoption here. The page
+and quit lifecycle are 153f; handover, successor descriptors and lane pipes remain 153g/153h, and signed identity and
+real signed-update checks remain 153j. Decisions, final receipts and restored mutation checks are in
+`decisions/153e-daemon-terminals.md`.
 
 ## Safety rules
 

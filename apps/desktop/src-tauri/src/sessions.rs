@@ -27,6 +27,9 @@ use serde::Serialize;
 
 use crate::acp_agents::{self, AcpEntry};
 use crate::platform::Os;
+#[cfg(target_os = "macos")]
+#[path = "sessions/daemon.rs"]
+mod daemon;
 
 /// One agent program manut may start.
 #[derive(Debug, PartialEq, Eq)]
@@ -1031,6 +1034,10 @@ pub(crate) const FLOW_LOW: u64 = 1024 * 1024;
 
 /// Every running session of this app. Dropped sessions are stopped; [`Sessions::close_all`] runs on exit.
 pub struct Sessions {
+    #[cfg(target_os = "macos")]
+    daemon: Mutex<Option<crate::term_daemon::client::Backend>>,
+    #[cfg(target_os = "macos")]
+    remote: Mutex<HashMap<u32, daemon::Remote>>,
     live: Mutex<HashMap<u32, Live>>,
     next: AtomicU32,
     /// (high, low) of each new session's output credit
@@ -1044,6 +1051,10 @@ pub struct Sessions {
 impl Default for Sessions {
     fn default() -> Sessions {
         Sessions {
+            #[cfg(target_os = "macos")]
+            daemon: Mutex::new(None),
+            #[cfg(target_os = "macos")]
+            remote: Mutex::default(),
             live: Mutex::default(),
             next: AtomicU32::new(0),
             marks: (FLOW_HIGH, FLOW_LOW),
@@ -1100,6 +1111,16 @@ impl Sessions {
         Arc::new(Sessions::default())
     }
 
+    /// Select the dormant daemon backend only for eligible terminal starts and only behind the saved switch.
+    pub fn for_app(home: PathBuf) -> Arc<Sessions> {
+        let sessions = Self::new();
+        #[cfg(target_os = "macos")]
+        if !crate::app_store::APP_STORE && home.is_absolute() { *sessions.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::new(home)); }
+        #[cfg(not(target_os = "macos"))]
+        let _ = home;
+        sessions
+    }
+
     /// Sessions whose readers hold off at `high` and read again at `low` (the bench's sweep).
     #[cfg(all(test, unix))]
     pub(crate) fn with_marks(high: u64, low: u64) -> Arc<Sessions> {
@@ -1123,6 +1144,21 @@ impl Sessions {
         F: FnMut(Output) + Send + 'static,
     {
         self.spawn_cmd(command_for(argv, cwd, path_env, account_env), cwd, account_env, cols, rows, sink)
+    }
+
+    fn spawn_kept<F>(&self, label: &str, cmd: CommandBuilder, cwd: &Path, env: &[(String, String)], cols: u16, rows: u16, sink: F) -> Result<u32, String>
+    where F: FnMut(Output) + Send + 'static {
+        #[cfg(target_os = "macos")]
+        {
+            // v1 carries UTF-8 strings. Preserve the local launch rather than silently dropping an OS variable.
+            let unicode = cmd.get_argv().iter().all(|v| v.to_str().is_some()) && cwd.to_str().is_some()
+                && cmd.get_env("PATH").is_none_or(|v| v.to_str().is_some())
+                && std::env::vars_os().all(|(k, v)| k.to_str().is_some() && v.to_str().is_some());
+            let client = if unicode { self.daemon.lock().unwrap().as_mut().and_then(|b| b.get()) } else { None };
+            if let Some(client) = client { return self.spawn_remote(label, cmd, cwd, cols, rows, client, sink); }
+        }
+        let _ = label;
+        self.spawn_cmd(cmd, cwd, env, cols, rows, sink)
     }
 
     /// [`Sessions::spawn`] with the command already built (gh's sign-in: [`gh_login_command`]).
@@ -1188,7 +1224,11 @@ impl Sessions {
     /// read or stopped. A session that ended is not listed (its pid may be someone else's by now).
     pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
         let g = self.live.lock().unwrap();
-        g.iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).filter_map(|(id, l)| Some((*id, l.pid?, l.cwd.clone(), l.started))).collect()
+        let mut roots: Vec<_> = g.iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).filter_map(|(id, l)| Some((*id, l.pid?, l.cwd.clone(), l.started))).collect();
+        drop(g);
+        #[cfg(target_os = "macos")]
+        roots.extend(self.remote_roots());
+        roots
     }
 
     /// Start allow-listed agent `agent` in `cwd`. Anything not in [`AGENTS`] is refused before a process
@@ -1261,11 +1301,16 @@ impl Sessions {
         argv.extend(crate::claude_usage::terminal_args(agent_id, cwd, &home_env, &crate::claude_usage::RelayHost::current()));
         // the person's own arguments, last
         argv.extend(crate::providers::extra_args(agent_id, mine, through_cmd)?);
-        self.spawn(argv, cwd, Some(path_env), &env, cols, rows, sink)
+        self.spawn_kept(agent_id, command_for(argv, cwd, Some(path_env), &env), cwd, &env, cols, rows, sink)
     }
 
     /// Only this PTY's run key is read, never a path supplied by the page or the hook payload.
     pub fn terminal_state(&self, id: u32, home: &Path) -> Option<crate::terminal_status::Record> {
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = self.remote_session(id) {
+            if remote.exited.load(Ordering::SeqCst) { return None; }
+            return crate::terminal_status::read(home, remote.record.meta.run_key.as_deref()?);
+        }
         let live = self.live.lock().ok()?;
         let l = live.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
         let (_, key) = l.account_env.iter().find(|(k, _)| k == crate::terminal_status::ENV)?;
@@ -1276,6 +1321,14 @@ impl Sessions {
     /// the Codex home the session started with (its account's, else the CLI's own: rule 30's
     /// [`crate::past_chats::cli_home`]); `None` while it holds none, or once the session ended. Only the id comes back.
     pub fn codex_conversation(&self, id: u32, user_home: &Path) -> Option<String> {
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = self.remote_session(id) {
+            if remote.exited.load(Ordering::SeqCst) { return None; }
+            let fg = remote.client.foreground(&remote.record.id)?;
+            let env: Vec<_> = remote.record.meta.codex_home.iter().map(|p| ("CODEX_HOME".into(), p.clone())).collect();
+            let root = crate::past_chats::cli_home(user_home, "codex", &env, &|k| std::env::var(k).ok())?;
+            return crate::fg::codex_conversation(fg, &root);
+        }
         let (fg, env) = {
             let g = self.live.lock().unwrap();
             let l = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
@@ -1298,7 +1351,7 @@ impl Sessions {
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
         let at = shell_cwd(cwd, home);
-        Ok((self.spawn(argv, &at, None, &[], cols, rows, sink)?, at, missing))
+        Ok((self.spawn_kept("shell", command_for(argv, &at, None, &[]), &at, &[], cols, rows, sink)?, at, missing))
     }
 
     /// Settings › Accounts › GitHub "Sign in to another account": gh's own sign-in (`gh auth login`, or with
@@ -1321,6 +1374,10 @@ impl Sessions {
     /// Queue `data` for session `id`'s writer thread. Never blocks: a program that is not reading its
     /// input makes this fail once the queue is full.
     pub fn write(&self, id: u32, data: &[u8]) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = self.remote_session(id) {
+            return remote.client.send(crate::term_daemon::messages::Message::Input { id: remote.record.id.clone() }, data);
+        }
         let input = self.live.lock().unwrap().get(&id).ok_or("no such session")?.input.clone();
         match input.try_send(data.to_vec()) {
             Ok(()) => Ok(()),
@@ -1332,12 +1389,22 @@ impl Sessions {
     /// The page has drawn `bytes` more of session `id`'s output: credit for its reader ([`FLOW_HIGH`]). A session
     /// that is gone takes none.
     pub fn ack(&self, id: u32, bytes: u64) {
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = self.remote_session(id) {
+            let _ = remote.client.send(crate::term_daemon::messages::Message::Ack { id: remote.record.id.clone(), bytes }, &[]);
+            return;
+        }
         if let Some(s) = self.live.lock().unwrap().get(&id) {
             s.out.flow.ack(bytes);
         }
     }
 
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = self.remote_session(id) {
+            let size = clamp_size(cols, rows);
+            return remote.client.send(crate::term_daemon::messages::Message::Resize { id: remote.record.id.clone(), size: crate::term_daemon::records::Size { rows: size.rows, cols: size.cols } }, &[]);
+        }
         let g = self.live.lock().unwrap();
         let s = g.get(&id).ok_or("no such session")?;
         s.master.resize(clamp_size(cols, rows)).map_err(|e| e.to_string())
@@ -1345,6 +1412,13 @@ impl Sessions {
 
     /// Stop the session's program (hang-up, then a hard kill after a grace period) and forget it.
     pub fn close(&self, id: u32) {
+        #[cfg(target_os = "macos")]
+        let remote = self.remote.lock().unwrap().remove(&id);
+        #[cfg(target_os = "macos")]
+        if let Some(remote) = remote {
+            remote.client.close(&remote.record.id);
+            return;
+        }
         let live = self.live.lock().unwrap().remove(&id);
         if let Some(s) = live {
             named(format!("manut-pty-{id}-close"), move || stop(s, Duration::from_millis(1500)));
@@ -1366,6 +1440,11 @@ impl Sessions {
 
     /// Stop every session now (the app is quitting).
     pub fn close_all(&self) {
+        #[cfg(target_os = "macos")]
+        {
+            let remotes: Vec<_> = self.remote.lock().unwrap().drain().map(|(_, r)| r).collect();
+            for remote in remotes { remote.client.close(&remote.record.id); }
+        }
         let all: Vec<(u32, Live)> = self.live.lock().unwrap().drain().collect();
         let handles: Vec<_> = all.into_iter().map(|(id, s)| named(format!("manut-pty-{id}-close"), move || stop(s, Duration::from_millis(400)))).collect();
         for h in handles {
@@ -1399,7 +1478,11 @@ impl Sessions {
 
     #[cfg(test)]
     pub fn count(&self) -> usize {
-        self.live.lock().unwrap().len()
+        let count = self.live.lock().unwrap().len();
+        #[cfg(target_os = "macos")]
+        return count + self.remote.lock().unwrap().len();
+        #[cfg(not(target_os = "macos"))]
+        count
     }
 
     /// Bytes session `id`'s page was handed and has not acknowledged.
@@ -1446,6 +1529,15 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
                 Some(l) if !l.exited.load(Ordering::SeqCst) => Some((l.foreground(), l.out.io.load(Ordering::Relaxed))),
                 _ => None,
             }));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let remote = s.remote.lock().unwrap().clone();
+            for (watch, at) in watches.iter().zip(seen.iter_mut()) {
+                if let Some(r) = remote.get(&watch.id).filter(|r| !r.exited.load(Ordering::SeqCst)) {
+                    *at = Some((r.client.foreground(&r.record.id), r.client.io()));
+                }
+            }
         }
         let now = Instant::now();
         let mut i = 0;
@@ -1961,6 +2053,17 @@ mod job {
 
 #[cfg(test)]
 mod tests {
+    fn test_backends() -> Vec<Sessions> {
+        let mut backends = vec![Sessions::default()];
+        #[cfg(target_os = "macos")]
+        {
+            let daemon = Sessions::default();
+            *daemon.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::connected(crate::term_daemon::terminals::test_client()));
+            backends.push(daemon);
+        }
+        backends
+    }
+
     use super::*;
     use std::collections::HashSet;
 
@@ -2183,6 +2286,7 @@ mod tests {
     /// A New session may open any agent as its terminal (the person picks Chat or Terminal), so `start_agent` takes
     #[test]
     fn terminal_args_take_only_a_new_claude_id_or_a_claude_or_codex_one_to_continue() {
+        for s in test_backends() {
         let id = "0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f70";
         let x = "01a1d060-4ab7-72b2-b02b-1dbee1d5f52c";
         let os = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
@@ -2209,10 +2313,10 @@ mod tests {
             assert!(terminal_args("claude", None, Some(bad)).is_err(), "{bad:?}");
             assert!(terminal_args("codex", None, Some(bad)).is_err(), "{bad:?}");
         }
-        let s = Sessions::default();
         assert!(s.start_agent("claude", &std::env::temp_dir(), Some("--dangerously-skip-permissions"), None, None, &[], 80, 24, |_| {}).is_err());
         assert!(s.start_agent("codex", &std::env::temp_dir(), None, Some("--yolo"), None, &[], 80, 24, |_| {}).is_err());
         assert_eq!(s.count(), 0);
+        }
     }
 
     /// An oh-my-hermes terminal gets its row's link id as `MANUT_TERMINAL_LINK` (OMH reopens the session it dropped in
@@ -2257,7 +2361,7 @@ mod tests {
     /// ever starts, installed or not.
     #[test]
     fn start_agent_accepts_every_allow_listed_agent_for_a_terminal_except_dsh() {
-        let s = Sessions::default();
+        for s in test_backends() {
         for a in AGENTS.iter().chain(crate::acp_agents::ACP_LIST.iter().map(|e| &e.agent)) {
             let err = s.start_agent(a.id, Path::new("relative/dir"), None, None, None, &[], 80, 24, |_| {}).unwrap_err();
             if a.id == "dsh" {
@@ -2270,17 +2374,19 @@ mod tests {
             }
         }
         assert_eq!(s.count(), 0);
+        }
     }
 
     #[test]
     fn start_agent_refuses_an_unknown_id_before_any_process() {
-        let s = Sessions::default();
+        for s in test_backends() {
         let tmp = std::env::temp_dir();
         for bad in ["/bin/sh", "kilo"] {
             let err = s.start_agent(bad, &tmp, None, None, None, &[], 80, 24, |_| {}).unwrap_err();
             assert_eq!(err, format!("unknown agent \"{bad}\""));
         }
         assert_eq!(s.count(), 0);
+        }
     }
 
     /// A stand-in program for the item 170 tests: run, it writes the arguments it was given to `<name>.ran` beside itself, so
@@ -2378,8 +2484,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_terminal_of_pi_or_omo_never_starts_a_process() {
+        for s in test_backends() {
         let dir = no_ask_dir("term");
-        let s = Sessions::default();
         let account = [("PI_CODING_AGENT_DIR".to_string(), dir.join("account").to_string_lossy().into_owned())];
         let mut ran_files = Vec::new();
         for (id, label) in [("pi", "pi"), ("omo", "OmO")] {
@@ -2398,6 +2504,7 @@ mod tests {
         }
         s.close_all();
         let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// Item 170: an OmO session saved while OmO had a chat (before item 139) holds a conversation id, which a restore or a
@@ -2406,8 +2513,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_restored_omo_or_pi_terminal_continuing_a_conversation_never_starts() {
+        for s in test_backends() {
         let dir = no_ask_dir("resume");
-        let s = Sessions::default();
         let id = "01a1c85a-703a-72fe-ae88-c1f9ffb5c249";
         let (omo, omo_ran) = stand_in(&dir, "omo");
         assert_eq!(resume_args("omo", id).unwrap(), [OsString::from("--session"), OsString::from(id)], "the argument it would have had");
@@ -2418,6 +2525,7 @@ mod tests {
         thread::sleep(Duration::from_millis(200));
         assert!(!omo_ran.exists() && !pi_ran.exists());
         let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
@@ -3355,6 +3463,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn providers_settings_reach_a_terminal_after_the_apps_own_arguments() {
+        for s in test_backends() {
         use crate::providers::{Stored, Var};
         use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("manut-prov-term-{}", std::process::id()));
@@ -3365,7 +3474,6 @@ mod tests {
         let seen = dir.join("seen.txt");
         std::fs::write(&prog, format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{s}.tmp'\nprintf 'VAR=%s\\n' \"$MY_TOKEN\" >> '{s}.tmp'\nmv '{s}.tmp' '{s}'\n", s = seen.display())).unwrap();
         std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let s = Sessions::default();
         let id = "019a1c3b-9f55-7542-900c-c5f4dc80eefa";
         let off = Stored { off: true, path: prog.to_string_lossy().into_owned(), ..Stored::default() };
         assert!(s.start_agent_mine("codex", &dir, None, Some(id), None, &[], &off, 80, 24, |_| {}).unwrap_err().contains("turned off"));
@@ -3380,6 +3488,7 @@ mod tests {
         assert!(s.start_agent_mine("codex", &dir, None, None, None, &[], &bad, 80, 24, |_| {}).unwrap_err().contains("arg_skips:--ask-for-approval"));
         s.close_all();
         let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// The real check on a developer machine: `claude --version` / `codex --version` through the same

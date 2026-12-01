@@ -74,6 +74,24 @@ impl TerminalRing {
         self.modes.snapshot()
     }
 
+    /// Tombstones keep the scanner and absolute line offsets while releasing all but their smaller tail.
+    pub fn shrink(&mut self, capacity: usize) {
+        assert!(capacity <= self.ring.capacity);
+        let lost = self.ring.bytes.len().saturating_sub(capacity);
+        self.ring.bytes.drain(..lost);
+        self.ring.dropped = self.ring.dropped.saturating_add(lost as u64);
+        self.ring.capacity = capacity;
+        self.ring.bytes.shrink_to_fit();
+        while self
+            .line_starts
+            .front()
+            .is_some_and(|s| *s < self.ring.dropped)
+        {
+            self.line_starts.pop_front();
+        }
+        self.line_starts.shrink_to_fit();
+    }
+
     /// The existing agent-program boundary owns reclaim epochs; a raw shell's startup modes remain its own.
     pub fn note_shell_ready(&mut self) {
         self.modes.note_shell_ready();
@@ -226,6 +244,17 @@ mod tests {
             super::super::scanner::State::Csi
         );
         assert!(TerminalRing::new(TERMINAL_HISTORY + 1).is_err());
+    }
+
+    #[test]
+    fn tombstone_shrink_keeps_modes_and_absolute_safe_line_offsets() {
+        let mut ring = TerminalRing::new(100).unwrap();
+        ring.push(b"\x1b[?2004h\nfirst\nlast");
+        ring.shrink(7);
+        assert!(ring.mode_snapshot().is_enabled(2004));
+        assert_eq!(ring.bytes(), b"last");
+        assert_eq!(ring.dropped(), 15);
+        assert_eq!(ring.replay(), b"\x1b[0mlast");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! One local door, no sessions, adapters, approval decisions or agent-message readers.
+//! One authenticated local door. Session bytes never pass through an adapter or an approval decision here.
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
@@ -14,6 +14,7 @@ use super::{
     os,
     proof::{MutualProof, Side, Transcript},
     records::Version,
+    terminals::{Delivery, Terminals},
 };
 use crate::computer::hub::{system::System, Caller, Peers};
 
@@ -89,12 +90,18 @@ pub fn inspect(path: &Path) -> io::Result<Lock> {
 /// Client-side identity and proof for the later app backend. It never launches, replaces, kills or writes a command.
 /// The daemon must prove first, so a foreign listener never receives a client MAC or session frame.
 pub fn connect(path: &Path, key: Zeroizing<[u8; 32]>) -> io::Result<UnixStream> {
-    connect_with(path, key, &System)
+    connect_with(path, key, &System, false)
+}
+
+/// Normal application workers use only startup-prepared sockets.
+pub fn connect_app(path: &Path, key: Zeroizing<[u8; 32]>) -> io::Result<UnixStream> {
+    connect_with(path, key, &System, true)
 }
 fn connect_with(
     path: &Path,
     key: Zeroizing<[u8; 32]>,
     peers: &dyn Peers,
+    prepared: bool,
 ) -> io::Result<UnixStream> {
     let dir = os::Directory::open(path, false)?;
     let mut file = dir.file("daemon.lock", false, false)?;
@@ -114,7 +121,12 @@ fn connect_with(
             }
             Err(e) => return Err(e),
         }
-        match os::connect(&path.join("daemon.sock"), connect_until) {
+        let connected = if prepared {
+            os::app_connect(&path.join("daemon.sock"), connect_until)
+        } else {
+            os::connect(&path.join("daemon.sock"), connect_until)
+        };
+        match connected {
             Ok(stream) => break stream,
             Err(e)
                 if [Some(libc::ENOENT), Some(libc::ECONNREFUSED)].contains(&e.raw_os_error())
@@ -213,18 +225,21 @@ fn connect_with(
 }
 
 /// The first four bytes are checked before any body allocation. Buffers are wiped on every completion and error path.
-struct Incoming {
+pub(crate) struct Incoming {
     bytes: Zeroizing<Vec<u8>>,
     length: usize,
 }
 impl Incoming {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             bytes: Zeroizing::new(Vec::new()),
             length: 4,
         }
     }
-    fn read(&mut self, stream: &mut UnixStream) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+    pub(crate) fn read(
+        &mut self,
+        stream: &mut UnixStream,
+    ) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
         let mut chunk = Zeroizing::new([0u8; 8192]);
         // One chunk per loop gives every other connection a turn even when this peer sends continuously.
         let max = (self.length - self.bytes.len()).min(chunk.len());
@@ -319,6 +334,7 @@ impl Events {
 }
 
 struct Peer {
+    id: u64,
     stream: UnixStream,
     caller: Caller,
     uid: u32,
@@ -329,6 +345,7 @@ struct Peer {
     stage: u8,
     nonce: [u8; 16],
     proof: Option<MutualProof>,
+    deliveries: Vec<Delivery>,
 }
 impl Peer {
     fn new(stream: UnixStream, peers: &dyn Peers) -> io::Result<Self> {
@@ -339,6 +356,7 @@ impl Peer {
         stream.set_nonblocking(true)?;
         let nonce = os::random();
         let mut peer = Self {
+            id: 0,
             stream,
             caller,
             uid,
@@ -349,6 +367,7 @@ impl Peer {
             stage: 0,
             nonce,
             proof: None,
+            deliveries: Vec::new(),
         };
         peer.reply(Message::Challenge {
             side: Side::Daemon,
@@ -358,14 +377,32 @@ impl Peer {
         Ok(peer)
     }
     fn reply(&mut self, message: Message) -> io::Result<()> {
-        self.output = wire(messages::encode(&envelope(message), &[]))?;
-        self.sent = 0;
+        self.queue(message, &[])
+    }
+    fn queue(&mut self, message: Message, tail: &[u8]) -> io::Result<()> {
+        let bytes = wire(messages::encode(&envelope(message), tail))?;
+        let cap = (crate::sessions::FLOW_HIGH as usize + crate::sessions::COALESCE_BYTES)
+            * super::records::MAX_SESSIONS
+            + super::MAX_FRAME;
+        if self.output.len() - self.sent + bytes.len() > cap {
+            return Err(invalid());
+        }
+        if self.sent > 0 {
+            self.output.drain(..self.sent);
+            self.sent = 0;
+        }
+        self.output.extend_from_slice(&bytes);
         Ok(())
     }
     fn authenticated(&self) -> bool {
         self.stage == 3 && self.proof.as_ref().is_some_and(MutualProof::authenticated)
     }
-    fn tick(&mut self, key: &Zeroizing<[u8; 32]>, peers: &dyn Peers) -> io::Result<bool> {
+    fn tick(
+        &mut self,
+        key: &Zeroizing<[u8; 32]>,
+        peers: &dyn Peers,
+        sessions: &mut Terminals,
+    ) -> io::Result<bool> {
         if (!self.authenticated() && Instant::now() >= self.until)
             || peers.socket_peer(&self.stream) != Some((self.caller, self.uid))
         {
@@ -380,14 +417,15 @@ impl Peer {
                         || e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),
             }
-            return Ok(false);
         }
-        self.output.zeroize();
-        self.sent = 0;
+        if self.sent == self.output.len() {
+            self.output.zeroize();
+            self.sent = 0;
+        }
         let Some(bytes) = self.input.read(&mut self.stream)? else {
             return Ok(false);
         };
-        // Do not deserialize a launch plan or other session message before the proof, or in this no-session item.
+        // Do not deserialize launch secrets or session input before mutual proof and the app role.
         #[derive(serde::Deserialize)]
         struct Tag<'a> {
             #[serde(rename = "type", borrow)]
@@ -404,13 +442,25 @@ impl Peer {
             0 => tag.message.kind == "challenge",
             1 => tag.message.kind == "proof",
             2 => tag.message.kind == "hello",
-            3 => matches!(tag.message.kind, "list" | "shutdown"),
+            3 => matches!(
+                tag.message.kind,
+                "list"
+                    | "shutdown"
+                    | "open"
+                    | "input"
+                    | "resize"
+                    | "close"
+                    | "attach"
+                    | "detach"
+                    | "ack"
+                    | "foreground"
+            ),
             _ => false,
         };
         if !allowed {
             return Err(invalid());
         }
-        let (envelope, _) = wire(messages::decode(&bytes))?;
+        let (envelope, tail) = wire(messages::decode(&bytes))?;
         match (self.stage, envelope.message) {
             (
                 0,
@@ -464,11 +514,19 @@ impl Peer {
                 self.stage = 3;
                 self.until = Instant::now() + IDLE;
             }
-            (3, Message::List {}) if self.authenticated() => {
-                self.reply(Message::ListReply { sessions: vec![] })?;
-                self.until = Instant::now() + IDLE;
+            (3, Message::Shutdown {}) if self.authenticated() => {
+                if sessions.is_empty() {
+                    return Ok(true);
+                }
+                self.reply(Message::Error {
+                    code: super::messages::ErrorCode::Busy,
+                })?;
             }
-            (3, Message::Shutdown {}) if self.authenticated() => return Ok(true),
+            (3, message) if self.authenticated() => {
+                // Deliveries for other apps (a stolen attachment) are handled by the outer loop.
+                let deliveries = sessions.command(self.id, message, tail, Instant::now());
+                self.deliveries.extend(deliveries);
+            }
             _ => return Err(invalid()),
         }
         Ok(false)
@@ -561,22 +619,31 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<()> {
     let mut pause = Instant::now();
     let mut last_app = Instant::now();
     let mut check = Instant::now();
+    let mut sessions = Terminals::default();
+    let mut next_peer = 0u64;
     let result = (|| {
         while !os::stopped() {
             let now = Instant::now();
             if now.duration_since(check) >= Duration::from_secs(5) {
                 check = now;
-                if !dir.same_file("daemon.lock", &lock) {
-                    return Err(invalid());
-                }
-                match fs::symlink_metadata("daemon.sock") {
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                        listener = os::bind()?;
-                        bound.inode = socket(Path::new("daemon.sock"))?.ino();
-                        log.event(&dir, "rebound\n")?;
+                let checked = (|| -> io::Result<()> {
+                    if !dir.same_file("daemon.lock", &lock) {
+                        return Err(invalid());
                     }
-                    Ok(_) if socket(Path::new("daemon.sock"))?.ino() == bound.inode => {}
-                    _ => return Err(invalid()),
+                    match fs::symlink_metadata("daemon.sock") {
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                            listener = os::bind()?;
+                            bound.inode = socket(Path::new("daemon.sock"))?.ino();
+                            log.event(&dir, "rebound\n")?;
+                        }
+                        Ok(_) if socket(Path::new("daemon.sock"))?.ino() == bound.inode => {}
+                        _ => return Err(invalid()),
+                    }
+                    Ok(())
+                })();
+                // Refusing a replaced lock/socket never terminates a person's kept work. Existing peers continue.
+                if sessions.is_empty() {
+                    checked?;
                 }
             }
             // Drain at most a bounded batch. Excess connections are closed without a challenge or frame allocation.
@@ -584,7 +651,11 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<()> {
                 match listener.accept() {
                     Ok((stream, _)) if clients.len() < CONNECTIONS && now >= pause => {
                         match Peer::new(stream, &peers) {
-                            Ok(peer) => clients.push(peer),
+                            Ok(mut peer) => {
+                                next_peer += 1;
+                                peer.id = next_peer;
+                                clients.push(peer);
+                            }
                             Err(_) => failures += 1,
                         }
                     }
@@ -596,7 +667,7 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<()> {
             }
             let mut index = 0;
             while index < clients.len() {
-                match clients[index].tick(key, &peers) {
+                match clients[index].tick(key, &peers, &mut sessions) {
                     Ok(true) => return Ok(()),
                     Ok(false) => {
                         if clients[index].authenticated() {
@@ -608,17 +679,40 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<()> {
                         if !clients[index].authenticated() {
                             failures += 1;
                         }
+                        sessions.disconnect(clients[index].id, now);
                         clients.swap_remove(index);
-                        log.event(&dir, "peer_closed\n")?;
+                        let logged = log.event(&dir, "peer_closed\n");
+                        if sessions.is_empty() {
+                            logged?;
+                        }
+                    }
+                }
+            }
+            let mut deliveries = Vec::new();
+            for client in &mut clients {
+                deliveries.append(&mut client.deliveries);
+            }
+            deliveries.extend(sessions.tick(now));
+            for delivery in deliveries {
+                if let Some(client) = clients.iter_mut().find(|c| c.id == delivery.peer) {
+                    if client.queue(delivery.message, &delivery.tail).is_err() {
+                        sessions.disconnect(client.id, now);
+                        let _ = client.stream.shutdown(std::net::Shutdown::Both);
                     }
                 }
             }
             if failures >= 5 {
                 pause = now + Duration::from_secs(60);
                 failures = 0;
-                log.event(&dir, "proof_pause\n")?;
+                let logged = log.event(&dir, "proof_pause\n");
+                if sessions.is_empty() {
+                    logged?;
+                }
             }
-            if clients.iter().all(|p| !p.authenticated()) && now.duration_since(last_app) >= IDLE {
+            if sessions.is_empty()
+                && clients.iter().all(|p| !p.authenticated())
+                && now.duration_since(last_app) >= IDLE
+            {
                 break;
             }
             let mut descriptors = vec![(listener.as_raw_fd(), false)];
@@ -627,10 +721,19 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<()> {
                     .iter()
                     .map(|p| (p.stream.as_raw_fd(), p.sent < p.output.len())),
             );
+            descriptors.extend(sessions.descriptors());
             wake.wait(&descriptors)?;
         }
         Ok(())
     })();
+    if os::stopped() {
+        sessions.stop(Instant::now());
+        let until = Instant::now() + Duration::from_millis(2200);
+        while !sessions.is_empty() && Instant::now() < until {
+            sessions.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     log.event(&dir, "stopped\n")?;
     result
 }
@@ -731,7 +834,13 @@ mod tests {
             } else {
                 changed.caller.token[7] += 1;
             }
-            assert!(peer.tick(&Zeroizing::new([7; 32]), &changed).is_err());
+            assert!(peer
+                .tick(
+                    &Zeroizing::new([7; 32]),
+                    &changed,
+                    &mut Terminals::default()
+                )
+                .is_err());
             drop(peer);
             assert_eq!(reader.read(&mut byte).unwrap(), 0);
         }
@@ -774,6 +883,12 @@ mod tests {
         peer.proof = Some(proof);
         peer.stage = 3;
         peer.until = Instant::now() - Duration::from_secs(1);
-        assert!(peer.tick(&Zeroizing::new([7; 32]), &named()).is_ok());
+        assert!(peer
+            .tick(
+                &Zeroizing::new([7; 32]),
+                &named(),
+                &mut Terminals::default()
+            )
+            .is_ok());
     }
 }
