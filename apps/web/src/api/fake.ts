@@ -23,6 +23,7 @@ import {
   type EmailCodeSent,
   type EmailSignIn,
   type Fact,
+  type FeatureFlags,
   type HelperRemoval,
   type Identity,
   type InboundMessage,
@@ -195,9 +196,15 @@ type FakeConnection = {
   connectionId: string;
   tenant: string;
   channelId: string;
-  botUserId: string;
+  botUserId?: string;
   channelSecret: string;
 };
+
+/// Every switch off, as every real environment starts (apps/api/wrangler.jsonc sets none of them).
+function flagsOff(): FeatureFlags {
+  return { officeCloud: false, officeRoutines: false, officeExternalWrites: false, officeInbound: false,
+    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false };
+}
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };
 type FakeAction = Omit<ReplyAction, "approvalUrl"> & {
   tenant: string;
@@ -427,6 +434,10 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
   // The owner's web app's sign-in (src/app): the address and the practice world made for it, in this closure only, as the
   // real one is in cookies the page cannot read. A reload forgets it.
   let webSession: { address: string; world: PracticeOwner } | null = null;
+  // The operator's switches (`GET` and `PUT /v1/admin/flags`), in this closure only: every one off, as every real environment
+  // starts, and a reload turns them off again. Nothing else in practice mode reads them; the console's Switches page shows
+  // and turns them.
+  let flags: FeatureFlags = flagsOff();
 
   function load(): FakeDb | null {
     if (!storage) return null;
@@ -1004,6 +1015,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       emailCodes.clear();
       signIns.clear();
       helperSessions.clear();
+      flags = flagsOff();
     },
 
     async deliverLineWebhook(connectionId, rawBody, signature) {
@@ -1142,16 +1154,17 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       run(() => {
         admin();
         const shop = shopOf(input.tenant);
-        if (!input.channelId || !input.botUserId || !input.channelSecret || !input.channelAccessToken) {
-          throw new ApiError(400, "invalid_body");
+        if (!input.channelId || !input.channelSecret || !input.channelAccessToken) {
+          throw new ApiError(400, "invalid_request");
         }
         const connectionId = nextId("line");
-        // The access token goes to the vault in the real backend and is never returned; the fake drops it.
+        // The access token goes to the vault in the real backend and is never returned; the fake drops it. The real API
+        // asks LINE which bot the token is for when no bot is named; practice mode has no LINE to ask, and names none.
         db.connections.push({
           connectionId,
           tenant: shop.tenant,
           channelId: input.channelId,
-          botUserId: input.botUserId,
+          ...(input.botUserId ? { botUserId: input.botUserId } : {}),
           channelSecret: input.channelSecret,
         });
         // The first connection starts the shop's trial; a later one never moves it.
@@ -1161,6 +1174,20 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         audit(shop.tenant, PRACTICE_OPERATOR, "line.connected",
           { connectionId, ...(previous && previous !== connectionId ? { previousConnectionId: previous } : {}) });
         return { connectionId, webhookUrl: `${FAKE_API_ORIGIN}/v1/inbound/line/${connectionId}` };
+      }),
+
+    getFlags: () =>
+      quiet(() => {
+        admin();
+        return { ...flags };
+      }),
+
+    setFlag: (flag, on) =>
+      quiet(() => {
+        admin();
+        if (!Object.hasOwn(flags, flag) || typeof on !== "boolean") throw new ApiError(400, "invalid_request");
+        flags = { ...flags, [flag]: on };
+        return { ...flags };
       }),
 
     listMessages: (tenant) =>

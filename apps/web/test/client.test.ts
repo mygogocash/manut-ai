@@ -363,6 +363,32 @@ describe("the API client", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("reads the switches, turns one by naming it alone, then reads them again, on routes the admin gate has", async () => {
+    const flags = { officeCloud: false, officeRoutines: false, officeExternalWrites: false, officeInbound: true,
+      officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false };
+    // The write answers the operator's own record only, which is not what every switch reads, so the client reads again.
+    const { api, calls } = harness("op-key-123", () => json(flags));
+    expect(await api.getFlags()).toEqual(flags);
+    expect(await api.setFlag("officeInbound", true)).toEqual(flags);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET https://api.example.test/v1/admin/flags",
+      "PUT https://api.example.test/v1/admin/flags",
+      "GET https://api.example.test/v1/admin/flags",
+    ]);
+    expect(calls[1]?.body).toEqual({ officeInbound: true });
+    for (const call of calls) expect(call.headers.get("authorization")).toBe("Bearer op-key-123");
+    for (const route of ["GET /v1/admin/flags", "PUT /v1/admin/flags"]) {
+      expect(indexSource, `${route} in the admin gate`).toContain(`"${route}"`);
+    }
+  });
+
+  it("connects LINE with the channel's id, secret and token alone, naming no bot, as the console does", async () => {
+    const { api, calls } = harness("op-key-123", () => json({ connectionId: "conn-1", webhookUrl: "https://x.test/w" }));
+    await api.createLineConnection({ tenant: "t1", channelId: "c1", channelSecret: "secret", channelAccessToken: "token" });
+    expect(calls[0]?.body).toEqual({ tenant: "t1", channelId: "c1", channelSecret: "secret", channelAccessToken: "token" });
+    await expect(harness(null).api.getFlags()).rejects.toMatchObject({ code: "operator_key_missing" });
+  });
+
   it("refuses an admin call with no key and sends nothing", async () => {
     const { api, fetch } = harness(null);
     await expect(api.listShops()).rejects.toMatchObject({ code: "operator_key_missing" });
