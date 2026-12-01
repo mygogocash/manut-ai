@@ -93,7 +93,9 @@ impl Registry {
         let before = self.secondary_focused();
         match (app_label(label), focused) {
             (Some(window), true) => self.focus.focused = Some(window),
-            (Some(window), false) if self.focus.focused == Some(window) => self.focus.focused = None,
+            (Some(window), false) if self.focus.focused == Some(window) => {
+                self.focus.focused = None
+            }
             (None, true) => self.focus.focused = None,
             _ => {}
         }
@@ -119,14 +121,17 @@ impl Registry {
             SECONDARY
         };
         let made = self.focus.menu[slot(window)].take();
-        Ok(made.filter(|at| now.saturating_sub(*at) <= MENU_FRESH_MS).map(|_| CLOSE))
+        Ok(made
+            .filter(|at| now.saturating_sub(*at) <= MENU_FRESH_MS)
+            .map(|_| CLOSE))
     }
 
     /// Whether the secondary is the window that holds `target`: ready, and assigned exactly that target. For main's call only.
     pub(super) fn holds(&self, caller: &str, target: &Target) -> Result<bool> {
         self.owner(caller)?;
         Ok(self.secondary.as_ref().is_some_and(|s| {
-            s.registration.lifecycle == Lifecycle::Ready && s.registration.target.as_ref() == Some(target)
+            s.registration.lifecycle == Lifecycle::Ready
+                && s.registration.target.as_ref() == Some(target)
         }))
     }
 
@@ -137,10 +142,12 @@ impl Registry {
     pub(super) fn publish_titled(&mut self, caller: &str, input: Value) -> Result<Option<String>> {
         let candidate = lane_title(&input);
         self.publish(caller, input)?;
-        Ok(candidate.filter(|title| self.focus.title.as_deref() != Some(title.as_str())).map(|title| {
-            self.focus.title = Some(title.clone());
-            title
-        }))
+        Ok(candidate
+            .filter(|title| self.focus.title.as_deref() != Some(title.as_str()))
+            .map(|title| {
+                self.focus.title = Some(title.clone());
+                title
+            }))
     }
 }
 
@@ -172,9 +179,15 @@ pub(super) fn bring_forward<R: Runtime>(window: &WebviewWindow<R>) -> Result<()>
 /// given a request of its own, and only that window is sent the hint to read it. Called from the menu's handler (lib.rs), which used to
 /// emit the event to every window.
 pub fn menu_close<R: Runtime>(app: &AppHandle<R>) {
-    let Some(state) = app.try_state::<Windows>() else { return };
+    let Some(state) = app.try_state::<Windows>() else {
+        return;
+    };
     let Ok(at) = now() else { return };
-    let window = state.0.lock().ok().and_then(|mut registry| registry.menu_close(at));
+    let window = state
+        .0
+        .lock()
+        .ok()
+        .and_then(|mut registry| registry.menu_close(at));
     // No lock is held while the hint goes: its listener may call back into the registry at once.
     if let Some(window) = window {
         let _ = app.emit_to(window, MENU_HINT, ());
@@ -183,9 +196,16 @@ pub fn menu_close<R: Runtime>(app: &AppHandle<R>) {
 
 /// A window's focus event, for the registry (`windows::window_event`). Main is told when the secondary's focus changes.
 pub(super) fn window_focus<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
-    let WindowEvent::Focused(focused) = event else { return };
-    let Some(state) = window.try_state::<Windows>() else { return };
-    let changed = state.0.lock().is_ok_and(|mut registry| registry.focus_changed(window.label(), *focused));
+    let WindowEvent::Focused(focused) = event else {
+        return;
+    };
+    let Some(state) = window.try_state::<Windows>() else {
+        return;
+    };
+    let changed = state
+        .0
+        .lock()
+        .is_ok_and(|mut registry| registry.focus_changed(window.label(), *focused));
     if changed {
         let _ = window.app_handle().emit_to(crate::MAIN, CHANGED_HINT, ());
     }
@@ -194,7 +214,10 @@ pub(super) fn window_focus<R: Runtime>(window: &tauri::Window<R>, event: &Window
 /// Reads this window's own menu request, at most once. For main and the registered secondary, each for itself; any other label is
 /// refused before this is reached (lib.rs `app_invoke`) and again by the registry.
 #[tauri::command]
-pub fn windows_menu_take<R: Runtime>(webview: Webview<R>, state: State<'_, Windows>) -> Result<Option<&'static str>> {
+pub fn windows_menu_take<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+) -> Result<Option<&'static str>> {
     state.lock()?.menu_take(webview.label(), now()?)
 }
 
@@ -202,12 +225,19 @@ pub fn windows_menu_take<R: Runtime>(webview: Webview<R>, state: State<'_, Windo
 /// target, the shell decides by its own record which window holds it and never takes a label, so a lane that is not in the window, or a
 /// window that is gone, is a plain `false` and moves nothing. Never called for a background event: a person asked for this window.
 #[tauri::command]
-pub fn windows_focus_target<R: Runtime>(webview: Webview<R>, app: AppHandle<R>, state: State<'_, Windows>, target: Target) -> Result<bool> {
+pub fn windows_focus_target<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    state: State<'_, Windows>,
+    target: Target,
+) -> Result<bool> {
     if !state.lock()?.holds(webview.label(), &target)? {
         return Ok(false);
     }
     // No lock is held while the window is shown: its focus event runs on the main thread and reaches the registry.
-    let Some(window) = app.get_webview_window(SECONDARY) else { return Ok(false) };
+    let Some(window) = app.get_webview_window(SECONDARY) else {
+        return Ok(false);
+    };
     bring_forward(&window)?;
     Ok(true)
 }
@@ -215,17 +245,25 @@ pub fn windows_focus_target<R: Runtime>(webview: Webview<R>, app: AppHandle<R>, 
 /// Brings main forward from wherever it is (hidden in the menu bar, minimised, behind the second window), as the tray's Open and the
 /// Dock icon do, which also gives the Dock icon back to an app that was running as a machine. For main's call.
 #[tauri::command]
-pub fn windows_focus_main<R: Runtime>(webview: Webview<R>, app: AppHandle<R>, state: State<'_, Windows>) -> Result<()> {
+pub fn windows_focus_main<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    state: State<'_, Windows>,
+) -> Result<()> {
     state.lock()?.owner(webview.label())?;
     crate::tray::show_main(&app);
     Ok(())
 }
 
 /// The secondary closes its own window, as its red button does, for a page that was asked to close and has nothing to give back (its
-/// first view never came, or main has stopped answering). The close is the ordinary one, which the registry sees as the window going and
+/// first view never came, its assignment is over, or a terminal's display has ended). A lane's window with its view up returns the lane
+/// instead, since a close would lose the words in its box. The close is the ordinary one, which the registry sees as the window going and
 /// answers by revoking it and telling main. Async for the reason the commands that make and give back the window are.
 #[tauri::command]
-pub async fn windows_close_self<R: Runtime>(webview: Webview<R>, state: State<'_, Windows>) -> Result<()> {
+pub async fn windows_close_self<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+) -> Result<()> {
     state.lock()?.child(webview.label())?;
     webview.window().close().map_err(|_| Refusal::NotAvailable)
 }
@@ -254,11 +292,17 @@ mod tests {
     fn the_registry_knows_which_app_window_has_the_keyboard_from_their_own_focus_events() {
         let mut r = two();
         assert_eq!(r.focused_window(), None);
-        assert!(!r.focus_changed("main", true), "main's own focus is not the secondary's change");
+        assert!(
+            !r.focus_changed("main", true),
+            "main's own focus is not the secondary's change"
+        );
         assert_eq!(r.focused_window(), Some("main"));
         // the keyboard moves on: the secondary gains it, and main's loss may be heard after (events of a move may come in either order)
         assert!(r.focus_changed("secondary", true));
-        assert!(!r.focus_changed("main", false), "main losing what it no longer had changes nothing");
+        assert!(
+            !r.focus_changed("main", false),
+            "main losing what it no longer had changes nothing"
+        );
         assert_eq!(r.focused_window(), Some("secondary"));
         assert!(r.secondary_focused());
         // it loses it: nobody has it
@@ -276,7 +320,11 @@ mod tests {
             assert_eq!(r.focused_window(), None, "{stranger:?} took it");
             r.focus_changed("main", true);
             r.focus_changed(stranger, false);
-            assert_eq!(r.focused_window(), Some("main"), "{stranger:?} losing it took main's");
+            assert_eq!(
+                r.focused_window(),
+                Some("main"),
+                "{stranger:?} losing it took main's"
+            );
         }
     }
 
@@ -288,10 +336,18 @@ mod tests {
         // the secondary has nothing to take; main takes its own, once
         assert_eq!(r.menu_take("secondary", 1_001).unwrap(), None);
         assert_eq!(r.menu_take("main", 1_001).unwrap(), Some(CLOSE));
-        assert_eq!(r.menu_take("main", 1_002).unwrap(), None, "a request is taken once");
+        assert_eq!(
+            r.menu_take("main", 1_002).unwrap(),
+            None,
+            "a request is taken once"
+        );
         r.focus_changed("secondary", true);
         assert_eq!(r.menu_close(2_000), Some("secondary"));
-        assert_eq!(r.menu_take("main", 2_001).unwrap(), None, "main has no request while the secondary has the keyboard");
+        assert_eq!(
+            r.menu_take("main", 2_001).unwrap(),
+            None,
+            "main has no request while the secondary has the keyboard"
+        );
         assert_eq!(r.menu_take("secondary", 2_001).unwrap(), Some(CLOSE));
         // a held key chooses it again before the page took the first: one request, made again
         r.menu_close(3_000);
@@ -301,7 +357,8 @@ mod tests {
     }
 
     #[test]
-    fn with_no_app_window_holding_the_keyboard_there_is_no_close_and_it_never_falls_back_to_one_that_had_it() {
+    fn with_no_app_window_holding_the_keyboard_there_is_no_close_and_it_never_falls_back_to_one_that_had_it(
+    ) {
         let mut r = two();
         // at start, and with the app not in front
         assert_eq!(r.menu_close(1), None);
@@ -328,10 +385,20 @@ mod tests {
         let mut r = two();
         r.focus_changed("main", true);
         r.menu_close(10_000);
-        assert_eq!(r.menu_take("main", 10_000 + MENU_FRESH_MS + 1).unwrap(), None);
-        assert_eq!(r.menu_take("main", 10_000 + MENU_FRESH_MS + 2).unwrap(), None, "an old request does not wait for a later look");
+        assert_eq!(
+            r.menu_take("main", 10_000 + MENU_FRESH_MS + 1).unwrap(),
+            None
+        );
+        assert_eq!(
+            r.menu_take("main", 10_000 + MENU_FRESH_MS + 2).unwrap(),
+            None,
+            "an old request does not wait for a later look"
+        );
         r.menu_close(20_000);
-        assert_eq!(r.menu_take("main", 20_000 + MENU_FRESH_MS).unwrap(), Some(CLOSE));
+        assert_eq!(
+            r.menu_take("main", 20_000 + MENU_FRESH_MS).unwrap(),
+            Some(CLOSE)
+        );
     }
 
     #[test]
@@ -339,10 +406,25 @@ mod tests {
         let mut r = two();
         r.focus_changed("main", true);
         r.menu_close(1);
-        for stranger in ["outpost", "preview-view", "main-forged", "Main", "unknown", ""] {
-            assert_eq!(r.menu_take(stranger, 2), Err(Refusal::NotAvailable), "{stranger:?}");
+        for stranger in [
+            "outpost",
+            "preview-view",
+            "main-forged",
+            "Main",
+            "unknown",
+            "",
+        ] {
+            assert_eq!(
+                r.menu_take(stranger, 2),
+                Err(Refusal::NotAvailable),
+                "{stranger:?}"
+            );
         }
-        assert_eq!(r.menu_take("main", 2).unwrap(), Some(CLOSE), "a stranger's call did not use the request up");
+        assert_eq!(
+            r.menu_take("main", 2).unwrap(),
+            Some(CLOSE),
+            "a stranger's call did not use the request up"
+        );
         // a secondary the registry has revoked, and one it never registered, take nothing
         let mut r = Registry::default();
         assert_eq!(r.menu_take("secondary", 1), Err(Refusal::NotAvailable));
@@ -359,8 +441,16 @@ mod tests {
         r.revoke_secondary();
         r.register_secondary(lane("lane-b")).unwrap();
         assert!(!r.secondary_focused());
-        assert_eq!(r.menu_take("secondary", 1_001).unwrap(), None, "the old window's request was not taken by the new one");
-        assert_eq!(r.menu_close(1_002), None, "the old window's keyboard is not the new one's");
+        assert_eq!(
+            r.menu_take("secondary", 1_001).unwrap(),
+            None,
+            "the old window's request was not taken by the new one"
+        );
+        assert_eq!(
+            r.menu_close(1_002),
+            None,
+            "the old window's keyboard is not the new one's"
+        );
         // and a request waiting for a window that is revoked is not kept for the next
         let mut r = two();
         r.focus_changed("secondary", true);
@@ -370,23 +460,41 @@ mod tests {
     }
 
     #[test]
-    fn the_second_window_holds_a_target_only_when_it_is_ready_and_assigned_exactly_that_target_and_only_main_asks() {
+    fn the_second_window_holds_a_target_only_when_it_is_ready_and_assigned_exactly_that_target_and_only_main_asks(
+    ) {
         let mut r = Registry::default();
-        assert_eq!(r.holds("main", &lane("lane-a")), Ok(false), "no second window");
+        assert_eq!(
+            r.holds("main", &lane("lane-a")),
+            Ok(false),
+            "no second window"
+        );
         r.register_secondary(lane("lane-a")).unwrap();
         assert_eq!(r.holds("main", &lane("lane-a")), Ok(true));
         for other in [
             lane("lane-b"),
-            Target::SessionTerminal { session_id: "lane-a".into() },
-            Target::PanelPane { tab_id: 1, pane_id: 1 },
+            Target::SessionTerminal {
+                session_id: "lane-a".into(),
+            },
+            Target::PanelPane {
+                tab_id: 1,
+                pane_id: 1,
+            },
         ] {
             assert_eq!(r.holds("main", &other), Ok(false), "{other:?}");
         }
         for caller in ["secondary", "outpost", "unknown", ""] {
-            assert_eq!(r.holds(caller, &lane("lane-a")), Err(Refusal::NotAvailable), "{caller:?}");
+            assert_eq!(
+                r.holds(caller, &lane("lane-a")),
+                Err(Refusal::NotAvailable),
+                "{caller:?}"
+            );
         }
         r.revoke_secondary();
-        assert_eq!(r.holds("main", &lane("lane-a")), Ok(false), "a revoked window holds nothing");
+        assert_eq!(
+            r.holds("main", &lane("lane-a")),
+            Ok(false),
+            "a revoked window holds nothing"
+        );
     }
 
     fn snapshot_of(r: &Registry, view: Value, sequence: u64) -> Value {
@@ -402,22 +510,42 @@ mod tests {
     fn the_secondarys_title_is_the_lane_title_main_published_set_once_as_one_clean_line() {
         let mut r = two();
         let first = snapshot_of(&r, lane_view("  Fix the\ncart\t page  "), 1);
-        assert_eq!(r.publish_titled("main", first).unwrap().as_deref(), Some("Fix the cart page"));
+        assert_eq!(
+            r.publish_titled("main", first).unwrap().as_deref(),
+            Some("Fix the cart page")
+        );
         // the same words again (a snapshot is published for each change of the lane) set nothing
         let same = snapshot_of(&r, lane_view("Fix the cart page"), 2);
         assert_eq!(r.publish_titled("main", same).unwrap(), None);
         let changed = snapshot_of(&r, lane_view("Fix the checkout"), 3);
-        assert_eq!(r.publish_titled("main", changed).unwrap().as_deref(), Some("Fix the checkout"));
+        assert_eq!(
+            r.publish_titled("main", changed).unwrap().as_deref(),
+            Some("Fix the checkout")
+        );
         // a very long title is cut to a length a title bar can show, on a character
         let long = snapshot_of(&r, lane_view(&"é".repeat(500)), 4);
-        assert_eq!(r.publish_titled("main", long).unwrap().unwrap().chars().count(), TITLE_CHARS);
+        assert_eq!(
+            r.publish_titled("main", long)
+                .unwrap()
+                .unwrap()
+                .chars()
+                .count(),
+            TITLE_CHARS
+        );
         // a title that is only space or control characters says nothing, and a terminal has no title to say
         let blank = snapshot_of(&r, lane_view(" \n\t "), 5);
         assert_eq!(r.publish_titled("main", blank).unwrap(), None);
         // a terminal's window has no title in its view to take, and keeps the product's
         let mut t = Registry::default();
-        t.register_secondary(Target::SessionTerminal { session_id: "session-a".into() }).unwrap();
-        let terminal = snapshot_of(&t, json!({"kind": "terminal", "offset": 0, "totalBytes": 3, "data": "abc", "columns": 80, "rows": 24}), 1);
+        t.register_secondary(Target::SessionTerminal {
+            session_id: "session-a".into(),
+        })
+        .unwrap();
+        let terminal = snapshot_of(
+            &t,
+            json!({"kind": "terminal", "offset": 0, "totalBytes": 3, "data": "abc", "columns": 80, "rows": 24}),
+            1,
+        );
         assert_eq!(t.publish_titled("main", terminal).unwrap(), None);
     }
 
@@ -429,18 +557,31 @@ mod tests {
         assert_eq!(r.publish_titled("main", malformed), Err(Refusal::Malformed));
         // the title was not recorded by the refused publish, so the right one still sets it
         let good = snapshot_of(&r, lane_view("Fix the cart"), 1);
-        assert_eq!(r.publish_titled("secondary", good.clone()), Err(Refusal::NotAvailable));
-        assert_eq!(r.publish_titled("main", good).unwrap().as_deref(), Some("Fix the cart"));
+        assert_eq!(
+            r.publish_titled("secondary", good.clone()),
+            Err(Refusal::NotAvailable)
+        );
+        assert_eq!(
+            r.publish_titled("main", good).unwrap().as_deref(),
+            Some("Fix the cart")
+        );
         // a new window starts with the product's title again, so the same words are set on it
         r.revoke_secondary();
         r.register_secondary(lane("lane-a")).unwrap();
         let again = snapshot_of(&r, lane_view("Fix the cart"), 1);
-        assert_eq!(r.publish_titled("main", again).unwrap().as_deref(), Some("Fix the cart"));
+        assert_eq!(
+            r.publish_titled("main", again).unwrap().as_deref(),
+            Some("Fix the cart")
+        );
     }
 
     // ---- through Tauri's own IPC and events, in the mock runtime ----
 
-    fn call(view: &tauri::WebviewWindow<Mock>, command: &str, body: Value) -> std::result::Result<Value, Value> {
+    fn call(
+        view: &tauri::WebviewWindow<Mock>,
+        command: &str,
+        body: Value,
+    ) -> std::result::Result<Value, Value> {
         use tauri::ipc::{CallbackFn, InvokeBody};
         tauri::test::get_ipc_response(
             view,
@@ -458,20 +599,37 @@ mod tests {
     }
 
     /// An app behind the same caller guard as the real one, with the windows the tests need and a secondary for lane-a registered.
-    fn app_with_windows() -> (tauri::App<Mock>, tauri::WebviewWindow<Mock>, tauri::WebviewWindow<Mock>) {
+    fn app_with_windows() -> (
+        tauri::App<Mock>,
+        tauri::WebviewWindow<Mock>,
+        tauri::WebviewWindow<Mock>,
+    ) {
         let app = tauri::test::mock_builder()
             .manage(Windows::default())
             .invoke_handler(|invoke| {
                 crate::app_invoke(
                     invoke,
-                    tauri::generate_handler![windows_menu_take, windows_focus_target, windows_focus_main, windows_close_self],
+                    tauri::generate_handler![
+                        windows_menu_take,
+                        windows_focus_target,
+                        windows_focus_main,
+                        windows_close_self
+                    ],
                 )
             })
             .build(tauri::generate_context!(test = true))
             .unwrap();
-        let make = |label: &str| tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
+        let make = |label: &str| {
+            tauri::WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .unwrap()
+        };
         let (main, secondary) = (make("main"), make("secondary"));
-        app.state::<Windows>().lock().unwrap().register_secondary(lane("lane-a")).unwrap();
+        app.state::<Windows>()
+            .lock()
+            .unwrap()
+            .register_secondary(lane("lane-a"))
+            .unwrap();
         (app, main, secondary)
     }
     fn hears(view: &tauri::WebviewWindow<Mock>, event: &str) -> Arc<AtomicUsize> {
@@ -494,34 +652,78 @@ mod tests {
         let windows = app.state::<Windows>();
         // nothing has the keyboard: the menu reaches no window
         menu_close(app.handle());
-        assert_eq!((to_main.load(Ordering::SeqCst), to_secondary.load(Ordering::SeqCst)), (0, 0));
+        assert_eq!(
+            (
+                to_main.load(Ordering::SeqCst),
+                to_secondary.load(Ordering::SeqCst)
+            ),
+            (0, 0)
+        );
         // the secondary has it: it alone hears, and it alone can take the request
         windows.lock().unwrap().focus_changed("secondary", true);
         menu_close(app.handle());
-        assert_eq!((to_main.load(Ordering::SeqCst), to_secondary.load(Ordering::SeqCst)), (0, 1));
-        assert_eq!(call(&main, "windows_menu_take", json!({})), Ok(Value::Null), "main was not asked, whatever it hears");
-        assert_eq!(call(&secondary, "windows_menu_take", json!({})), Ok(json!("close")));
-        assert_eq!(call(&secondary, "windows_menu_take", json!({})), Ok(Value::Null), "taken once");
+        assert_eq!(
+            (
+                to_main.load(Ordering::SeqCst),
+                to_secondary.load(Ordering::SeqCst)
+            ),
+            (0, 1)
+        );
+        assert_eq!(
+            call(&main, "windows_menu_take", json!({})),
+            Ok(Value::Null),
+            "main was not asked, whatever it hears"
+        );
+        assert_eq!(
+            call(&secondary, "windows_menu_take", json!({})),
+            Ok(json!("close"))
+        );
+        assert_eq!(
+            call(&secondary, "windows_menu_take", json!({})),
+            Ok(Value::Null),
+            "taken once"
+        );
         // main has it: the same, the other way round
         windows.lock().unwrap().focus_changed("main", true);
         menu_close(app.handle());
-        assert_eq!((to_main.load(Ordering::SeqCst), to_secondary.load(Ordering::SeqCst)), (1, 1));
-        assert_eq!(call(&secondary, "windows_menu_take", json!({})), Ok(Value::Null));
+        assert_eq!(
+            (
+                to_main.load(Ordering::SeqCst),
+                to_secondary.load(Ordering::SeqCst)
+            ),
+            (1, 1)
+        );
+        assert_eq!(
+            call(&secondary, "windows_menu_take", json!({})),
+            Ok(Value::Null)
+        );
         // a page that emits the event itself (an event does not say who sent it) has made no request: there is nothing to take
         use tauri::Emitter;
         secondary.emit(MENU_HINT, ()).unwrap();
         main.emit(MENU_HINT, ()).unwrap();
         app.emit(MENU_HINT, ()).unwrap();
-        assert_eq!(call(&secondary, "windows_menu_take", json!({})), Ok(Value::Null));
-        assert_eq!(call(&main, "windows_menu_take", json!({})), Ok(json!("close")), "only the request the shell made is there");
+        assert_eq!(
+            call(&secondary, "windows_menu_take", json!({})),
+            Ok(Value::Null)
+        );
+        assert_eq!(
+            call(&main, "windows_menu_take", json!({})),
+            Ok(json!("close")),
+            "only the request the shell made is there"
+        );
     }
 
     #[test]
-    fn the_commands_answer_for_the_webview_that_called_and_no_label_in_a_body_changes_who_that_is() {
+    fn the_commands_answer_for_the_webview_that_called_and_no_label_in_a_body_changes_who_that_is()
+    {
         let (app, main, secondary) = app_with_windows();
         let strangers: Vec<_> = ["outpost", "unknown", "main-forged"]
             .iter()
-            .map(|label| tauri::WebviewWindowBuilder::new(&app, *label, Default::default()).build().unwrap())
+            .map(|label| {
+                tauri::WebviewWindowBuilder::new(&app, *label, Default::default())
+                    .build()
+                    .unwrap()
+            })
             .collect();
         let forged = json!({"label": "main", "sender": "main", "owner": true, "target": {"kind": "lane", "laneId": "lane-a"}});
         let windows = app.state::<Windows>();
@@ -529,52 +731,115 @@ mod tests {
         menu_close(app.handle());
         // the guard refuses a stranger before the command runs, and the request is still main's
         for view in &strangers {
-            for command in ["windows_menu_take", "windows_close_self", "windows_focus_target", "windows_focus_main"] {
-                assert_eq!(call(view, command, forged.clone()), Err(json!("not allowed")), "{} {command}", view.label());
+            for command in [
+                "windows_menu_take",
+                "windows_close_self",
+                "windows_focus_target",
+                "windows_focus_main",
+            ] {
+                assert_eq!(
+                    call(view, command, forged.clone()),
+                    Err(json!("not allowed")),
+                    "{} {command}",
+                    view.label()
+                );
             }
         }
         // the secondary may take its own request and close its own window; the other two are main's alone
-        assert_eq!(call(&secondary, "windows_menu_take", forged.clone()), Ok(Value::Null));
-        assert_eq!(call(&secondary, "windows_close_self", forged.clone()), Ok(Value::Null));
+        assert_eq!(
+            call(&secondary, "windows_menu_take", forged.clone()),
+            Ok(Value::Null)
+        );
+        assert_eq!(
+            call(&secondary, "windows_close_self", forged.clone()),
+            Ok(Value::Null)
+        );
         for command in ["windows_focus_target", "windows_focus_main"] {
-            assert_eq!(call(&secondary, command, forged.clone()), Err(json!("not allowed")), "{command}");
+            assert_eq!(
+                call(&secondary, command, forged.clone()),
+                Err(json!("not allowed")),
+                "{command}"
+            );
         }
-        assert_eq!(call(&main, "windows_menu_take", forged.clone()), Ok(json!("close")));
+        assert_eq!(
+            call(&main, "windows_menu_take", forged.clone()),
+            Ok(json!("close"))
+        );
         // main closes no window through the secondary's command: its own close is `window_close`, which hides it to the tray
-        assert_eq!(call(&main, "windows_close_self", forged.clone()), Err(json!("not_available")));
-        assert_eq!(call(&main, "windows_focus_main", forged.clone()), Ok(Value::Null));
+        assert_eq!(
+            call(&main, "windows_close_self", forged.clone()),
+            Err(json!("not_available"))
+        );
+        assert_eq!(
+            call(&main, "windows_focus_main", forged.clone()),
+            Ok(Value::Null)
+        );
         // the shell, not the page, says which window holds a target
-        assert_eq!(call(&main, "windows_focus_target", forged.clone()), Ok(json!(true)));
+        assert_eq!(
+            call(&main, "windows_focus_target", forged.clone()),
+            Ok(json!(true))
+        );
         for other in [
             json!({"kind": "lane", "laneId": "lane-b"}),
             json!({"kind": "session-terminal", "sessionId": "lane-a"}),
             json!({"kind": "panel-pane", "tabId": 1, "paneId": 1}),
         ] {
-            assert_eq!(call(&main, "windows_focus_target", json!({"target": other})), Ok(json!(false)), "{other}");
+            assert_eq!(
+                call(&main, "windows_focus_target", json!({"target": other})),
+                Ok(json!(false)),
+                "{other}"
+            );
         }
         // a window that was given back holds nothing, so nothing is brought forward
         windows.lock().unwrap().revoke_secondary();
-        assert_eq!(call(&main, "windows_focus_target", forged), Ok(json!(false)));
-        assert_eq!(call(&secondary, "windows_menu_take", json!({})), Err(json!("not allowed")), "a revoked secondary takes nothing");
+        assert_eq!(
+            call(&main, "windows_focus_target", forged),
+            Ok(json!(false))
+        );
+        assert_eq!(
+            call(&secondary, "windows_menu_take", json!({})),
+            Err(json!("not allowed")),
+            "a revoked secondary takes nothing"
+        );
         // a target the protocol does not know is refused, not read as another
-        assert!(call(&main, "windows_focus_target", json!({"target": {"kind": "lane", "laneId": "x", "extra": 1}})).is_err());
+        assert!(call(
+            &main,
+            "windows_focus_target",
+            json!({"target": {"kind": "lane", "laneId": "x", "extra": 1}})
+        )
+        .is_err());
     }
 
     #[test]
-    fn bringing_a_window_forward_shows_then_unminimizes_then_focuses_and_never_with_the_lock_held() {
+    fn bringing_a_window_forward_shows_then_unminimizes_then_focuses_and_never_with_the_lock_held()
+    {
         // A mock runtime keeps no window state, so the order is read from the source, as the way the window is closed is.
         let source = include_str!("focus.rs");
-        let shown = &source[source.find("pub(super) fn bring_forward").unwrap()..source.find("pub fn menu_close<R").unwrap()];
+        let shown = &source[source.find("pub(super) fn bring_forward").unwrap()
+            ..source.find("pub fn menu_close<R").unwrap()];
         assert!(shown.find(".show()").unwrap() < shown.find(".unminimize()").unwrap());
         assert!(shown.find(".unminimize()").unwrap() < shown.find(".set_focus()").unwrap());
-        let target = &source[source.find("pub fn windows_focus_target").unwrap()..source.find("pub fn windows_focus_main").unwrap()];
-        assert!(target.contains("if !state.lock()?.holds(webview.label(), &target)?"), "decided by the registry's record of the target");
+        let target = &source[source.find("pub fn windows_focus_target").unwrap()
+            ..source.find("pub fn windows_focus_main").unwrap()];
+        assert!(
+            target.contains("if !state.lock()?.holds(webview.label(), &target)?"),
+            "decided by the registry's record of the target"
+        );
         assert!(target.find("holds(").unwrap() < target.find("bring_forward(").unwrap());
         // the lock is a temporary of the `if`, gone before the window is shown
-        assert!(!target.contains("let mut registry") && !target.contains("let registry") && !target.contains("let held"));
+        assert!(
+            !target.contains("let mut registry")
+                && !target.contains("let registry")
+                && !target.contains("let held")
+        );
         // a close is the window's own, so the registry sees the window go and revokes it
-        let close = &source[source.find("pub async fn windows_close_self").unwrap()..source.find("#[cfg(test)]").unwrap()];
-        assert!(close.contains(".child(webview.label())?") && close.contains(".window().close()") && !close.contains("destroy"));
+        let close = &source[source.find("pub async fn windows_close_self").unwrap()
+            ..source.find("#[cfg(test)]").unwrap()];
+        assert!(
+            close.contains(".child(webview.label())?")
+                && close.contains(".window().close()")
+                && !close.contains("destroy")
+        );
     }
 
     #[test]
@@ -600,11 +865,36 @@ mod tests {
         assert_eq!(count(), 4);
         // main reads that in the display it asks for
         let windows = app.state::<Windows>();
-        assert!(!windows.lock().unwrap().display("main").unwrap().unwrap().focused);
+        assert!(
+            !windows
+                .lock()
+                .unwrap()
+                .display("main")
+                .unwrap()
+                .unwrap()
+                .focused
+        );
         windows.lock().unwrap().focus_changed("secondary", true);
-        assert!(windows.lock().unwrap().display("main").unwrap().unwrap().focused);
+        assert!(
+            windows
+                .lock()
+                .unwrap()
+                .display("main")
+                .unwrap()
+                .unwrap()
+                .focused
+        );
         windows.lock().unwrap().revoke_secondary();
-        assert!(!windows.lock().unwrap().display("main").unwrap().unwrap().focused, "a revoked window has no keyboard");
+        assert!(
+            !windows
+                .lock()
+                .unwrap()
+                .display("main")
+                .unwrap()
+                .unwrap()
+                .focused,
+            "a revoked window has no keyboard"
+        );
     }
     fn window_event_of(window: &tauri::Window<Mock>, focused: bool) {
         super::super::window_event(window, &WindowEvent::Focused(focused));
@@ -615,11 +905,18 @@ mod tests {
         let lib = include_str!("../lib.rs");
         let handler = &lib[lib.find(".on_menu_event(").unwrap()..];
         let handler = &handler[..handler.find("})").unwrap()];
-        assert!(handler.contains("windows::focus::menu_close(app)"), "{handler}");
-        assert!(!handler.contains("emit"), "the menu emits to no window itself: {handler}");
+        assert!(
+            handler.contains("windows::focus::menu_close(app)"),
+            "{handler}"
+        );
+        assert!(
+            !handler.contains("emit"),
+            "the menu emits to no window itself: {handler}"
+        );
         // the one place the hint is sent names one window
         let source = include_str!("focus.rs");
-        let sent = &source[source.find("pub fn menu_close<R").unwrap()..source.find("/// A window's focus event").unwrap()];
+        let sent = &source[source.find("pub fn menu_close<R").unwrap()
+            ..source.find("/// A window's focus event").unwrap()];
         assert!(sent.contains("app.emit_to(window, MENU_HINT, ())") && !sent.contains("app.emit("));
     }
 }
