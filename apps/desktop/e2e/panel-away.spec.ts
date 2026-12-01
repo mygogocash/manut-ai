@@ -214,9 +214,8 @@ test("the layout around an away pane carries on: a pane closed beside it gives i
   expect(right[2]).toBe(left[2]);
   expect(right[4]).toBe(left[4]);
   expect(await starts(page)).toHaveLength(3);
-  // only pane 3's shell was closed, by its own close
-  const done = await closes(page);
-  expect(done).toHaveLength(1);
+  // only pane 3's shell was closed, by its own close (the panel disposes a closed pane's terminal in an effect after it draws)
+  await expect.poll(async () => (await closes(page)).length).toBe(1);
   await setAway(page, null);
   await expect(wrap(page, 2).locator(".xterm")).toHaveCount(1);
   expect(await slots(page)).toEqual(slotsNow);

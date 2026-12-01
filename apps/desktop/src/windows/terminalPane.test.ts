@@ -82,11 +82,17 @@ import { bindTerminalOwner } from "./terminalBinding";
 import { createTerminalDisplay } from "./terminalDisplay";
 import { createTerminalMover, type TerminalMover } from "./terminalMove";
 import { followPlacement } from "./panePlacement";
-import { rowsOf, until } from "./termkit";
+import { rowsOf, until as waitUntil } from "./termkit";
 import { sameTarget, type Target, type TerminalTarget } from "./protocol";
 import { addTerminalTab, closePane, getTermPanel, resetTermPanel, splitPane } from "../terminal/state";
 import { attachTerm, disposeTerm, dropOnPane, paneOwner, showTerm } from "../terminal/terms";
 import { panesOf } from "../terminal/layout";
+
+// A real xterm, real timers and dynamic imports run here, and a runner under load is slow: every wait and every test gets room for it, so a
+// slow machine is a slow pass and not a failure (what each case asserts is the host's own books, which do not depend on the time taken).
+vi.setConfig({ testTimeout: 30_000 });
+const until = (fn: () => boolean, what?: string, ms = 15_000) => waitUntil(fn, what, ms);
+const eventually = (fn: () => void) => vi.waitFor(fn, { timeout: 15_000, interval: 10 });
 
 /** The page's stand-in for an element: just what `terms.ts` reads of one. */
 class Box extends EventTarget {
@@ -146,8 +152,8 @@ async function mount(paneId: number, want: string | null = "/work") {
 async function firstPane() {
   addTerminalTab();
   const view = await mount(1);
-  await vi.waitFor(() => expect(h.shell.starts).toHaveLength(1));
-  await vi.waitFor(() => expect(paneOwner(1, 1)).not.toBeNull());
+  await eventually(() => expect(h.shell.starts).toHaveLength(1));
+  await eventually(() => expect(paneOwner(1, 1)).not.toBeNull());
   return view;
 }
 const print = (index: number, text: string) => h.shell.outs[index](text);
@@ -226,7 +232,7 @@ describe("a panel pane's shell, in the panel", () => {
     h.shell.printOnStart = "early";
     addTerminalTab();
     await mount(1);
-    await vi.waitFor(() => expect(paneOwner(1, 1)).not.toBeNull());
+    await eventually(() => expect(paneOwner(1, 1)).not.toBeNull());
     await until(() => rowsOf(h.made[0])[0] === "early", "the early output to be drawn");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(h.shell.acks).toEqual([]);
@@ -244,7 +250,7 @@ describe("a panel pane's shell, in the panel", () => {
     h.shell.gate = new Promise<void>((resolve) => (release = resolve));
     addTerminalTab();
     await mount(1);
-    await vi.waitFor(() => expect(h.shell.starts).toHaveLength(1));
+    await eventually(() => expect(h.shell.starts).toHaveLength(1));
     // the panel was fitted while the shell was starting: its settle passes with no shell to tell
     h.made[0].resize(50, 10);
     await new Promise((resolve) => setTimeout(resolve, 80));
@@ -286,8 +292,8 @@ describe("a panel pane named by its tab and its own id", () => {
     splitPane("right"); // pane 3, in the tab in front (tab 2)
     addTerminalTab(); // tab 3, pane 4
     for (const paneId of [1, 2, 3, 4]) await mount(paneId);
-    await vi.waitFor(() => expect(h.shell.starts).toHaveLength(4));
-    await vi.waitFor(() => expect(paneOwner(3, 4)).not.toBeNull());
+    await eventually(() => expect(h.shell.starts).toHaveLength(4));
+    await eventually(() => expect(paneOwner(3, 4)).not.toBeNull());
     expect(getTermPanel().tabs.map((t) => [t.key, t.panes.map((p) => p.id)])).toEqual([[1, [1]], [2, [2, 3]], [3, [4]]]);
     const owners = new Map<string, unknown>();
     for (const [tab, paneId] of [[1, 1], [2, 2], [2, 3], [3, 4]]) {
@@ -370,8 +376,8 @@ describe("a pane moved to the second window", () => {
     expect(before).toEqual({ dir: "row", ratio: 0.5, a: { pane: 1 }, b: { dir: "col", ratio: 0.5, a: { pane: 2 }, b: { pane: 3 } } });
     const views = new Map<number, Awaited<ReturnType<typeof mount>>>();
     for (const paneId of [1, 2, 3]) views.set(paneId, await mount(paneId));
-    await vi.waitFor(() => expect(h.shell.starts).toHaveLength(3));
-    await vi.waitFor(() => expect(paneOwner(1, 3)).not.toBeNull());
+    await eventually(() => expect(h.shell.starts).toHaveLength(3));
+    await eventually(() => expect(paneOwner(1, 3)).not.toBeNull());
     print(1, "pane two\r\n");
     await until(() => rowsOf(h.made[1])[0] === "pane two", "pane two's output");
     const owner = paneOwner(1, 2);
@@ -391,7 +397,7 @@ describe("a pane moved to the second window", () => {
     expect(awayPanes()).toEqual([]);
     // the pane's view mounts its terminal again, into its box
     const again = await mount(2);
-    await vi.waitFor(() => expect(again.box.child).not.toBeNull());
+    await eventually(() => expect(again.box.child).not.toBeNull());
     expect(getTermPanel().tabs[0].layout).toEqual(before);
     expect(panesOf(getTermPanel().tabs[0].layout)).toEqual([1, 2, 3]);
     // the same terminal, the same owner and the same screen, and no new shell (a pane made again would have a new owner and an empty screen)
@@ -405,8 +411,8 @@ describe("a pane moved to the second window", () => {
     addTerminalTab();
     splitPane("right");
     for (const paneId of [1, 2]) await mount(paneId);
-    await vi.waitFor(() => expect(h.shell.starts).toHaveLength(2));
-    await vi.waitFor(() => expect(paneOwner(1, 2)).not.toBeNull());
+    await eventually(() => expect(h.shell.starts).toHaveLength(2));
+    await eventually(() => expect(paneOwner(1, 2)).not.toBeNull());
     const m = movers();
     expect(await m.mover.show(pane(1, 1))).toEqual({ ok: true });
     await live(m.displays[0]);

@@ -187,7 +187,7 @@ describe("moving a bottom-panel pane from the main window", () => {
     await c.m.show(pane(1, 1));
     expect(c.away()).toEqual([[1, 1]]);
     c.state.returnPane();
-    await vi.waitFor(() => expect(c.m.placement()).toBe("main"));
+    await vi.waitFor(() => expect(c.m.placement()).toBe("main"), { timeout: 15_000 });
     expect(c.away()).toEqual([]);
     expect(c.one.pty.closes).toEqual([]);
   });
