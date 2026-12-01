@@ -59,6 +59,8 @@ interface DisplayDeps {
   bind(made: Registration, hooks: { requestReturn(): void }): Promise<DisplayBinding>;
   /** Hears the shell's hints that the windows changed. Returns how to stop. */
   listen(wake: () => void): Promise<() => void>;
+  /** A clock in milliseconds that never goes back (`performance.now` by default): the waits here are timed on it, so the system clock
+   *  set back or forward (a time zone, a network time correction) neither lengthens nor shortens them (the lead's review of 163n). */
   now?(): number;
 }
 
@@ -100,7 +102,8 @@ const within = (work: Promise<unknown>, ms: number) =>
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export function createDisplay(deps: DisplayDeps, store: DisplayStore = displayState): Display {
-  const now = deps.now ?? Date.now;
+  // monotonic: `Date.now` set back an hour would hold a switch of shop for an hour, and set forward would end the hold at once
+  const now = deps.now ?? (() => performance.now());
   let binding: DisplayBinding | null = null;
   let opening: Promise<OpenResult> | null = null;
   // a return under way, and whether what main ran for the window ended within the wait (item 163m)

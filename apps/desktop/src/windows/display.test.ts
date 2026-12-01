@@ -514,6 +514,24 @@ describe("a switch of shop", () => {
     expect(await r.display.beforeScopeChange()).toBe(true);
   });
 
+  // The lead's review of 163n: the hold was timed on `Date.now`, so the Mac's clock set back made it longer, and set forward ended it at
+  // once while the operation still ran. The fake clock moves `Date.now` with `setSystemTime` and leaves `performance.now` where it was.
+  it("times the hold on a clock that never goes back: the system clock set forward or back neither ends it early nor makes it longer", async () => {
+    const r = await inWindow({ quiesce: () => new Promise<void>(() => {}), lingering: () => new Promise<void>(() => {}) });
+    const asked = r.display.beforeScopeChange();
+    await flush(RETURN_WAIT_MS);
+    expect(await asked).toBe(false);
+    // an hour forward (a time zone, a network time correction): the operation still runs, and the switch still waits
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    expect(await r.display.beforeScopeChange()).toBe(false);
+    // two hours back: the hold ends when its own thirty seconds have passed, not two hours later
+    vi.setSystemTime(Date.now() - 2 * 60 * 60_000);
+    await flush(SWITCH_HOLD_MS - 1_000);
+    expect(await r.display.beforeScopeChange()).toBe(false);
+    await flush(1_000);
+    expect(await r.display.beforeScopeChange()).toBe(true);
+  });
+
   it("is the return already under way when one has begun, and gets that return's answer", async () => {
     const r = await inWindow({ quiesce: () => new Promise<void>(() => {}) });
     const back = r.display.giveBack("closed");

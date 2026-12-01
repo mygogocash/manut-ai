@@ -617,7 +617,7 @@ returned; nothing offers the window again.
 terminal's own textarea (`terminal/state.ts` `keyboardIsFree`), not from the panel's find bar, a script's fields or its buttons. A
 given-up operation is marked so only once the shell took its unknown, so when every telling failed its own late outcome still frees the
 slot (`laneOwner.ts` `abandon`). A refused switch of shop keeps its "Try again in a moment" for every press while the given-up operation
-runs, for at most 30 s (`display.ts` `SWITCH_HOLD_MS`, `lingering`). An open sent just before main reloads no longer leaves a blank,
+runs, for at most 30 s, timed on a clock that never goes back (`display.ts` `SWITCH_HOLD_MS`, `lingering`, `performance.now`). An open sent just before main reloads no longer leaves a blank,
 revoked window: once its window exists the shell checks the registration is still the ready one under the running owner, and closes the
 window and refuses when it is not (`windows.rs` `still_made`). After main's page starts again, the channel the page before it gave is let
 go: every program call handed on it is answered at once and never handed again (it waited ten minutes), and a snapshot pressed while
