@@ -15,6 +15,15 @@ use zeroize::Zeroizing;
 pub fn refused() -> io::Error {
     io::Error::from(io::ErrorKind::PermissionDenied)
 }
+/// A program that could not be started, refused as any other, naming the step that failed in fixed words and the system's
+/// error number when there is one. It never holds a launch plan's words, which can be what a person typed, so a test can
+/// print why an open was refused (item 153m).
+fn refused_at(step: &'static str, error: Option<io::Error>) -> io::Error {
+    match error.as_ref().and_then(io::Error::raw_os_error) {
+        Some(n) => io::Error::new(io::ErrorKind::PermissionDenied, format!("{step} (os error {n})")),
+        None => io::Error::new(io::ErrorKind::PermissionDenied, step),
+    }
+}
 pub fn uid() -> u32 {
     unsafe { libc::geteuid() }
 }
@@ -615,7 +624,10 @@ fn started_or_ended(pid: u32, before: u64, mut ended: impl FnMut() -> bool) -> i
             return Ok((before, true));
         }
         if Instant::now() >= until {
-            return Err(refused());
+            return Err(refused_at(
+                "start time (the program was not described, and its wait status did not come)",
+                None,
+            ));
         }
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -635,7 +647,7 @@ impl Terminal {
         use portable_pty::{native_pty_system, CommandBuilder, PtySize};
         let folder = Path::new(&request.folder);
         if !folder.is_absolute() || !folder.is_dir() {
-            return Err(refused());
+            return Err(refused_at("folder", None));
         }
         let mut cmd = CommandBuilder::from_argv(
             request
@@ -657,20 +669,27 @@ impl Terminal {
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .map_err(|_| refused())?;
-        let fd = pair.master.as_raw_fd().ok_or_else(refused)?;
+            .map_err(|_| refused_at("openpty", None))?;
+        let fd = pair.master.as_raw_fd().ok_or_else(|| refused_at("master", None))?;
         // F_DUPFD_CLOEXEC is atomic; no later child can inherit this extra master.
-        let io = File::from(owned(unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) })?);
+        let io = File::from(
+            owned(unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) })
+                .map_err(|e| refused_at("dup", Some(e)))?,
+        );
         let flags = unsafe { libc::fcntl(io.as_raw_fd(), libc::F_GETFL) };
         if flags < 0
             || unsafe { libc::fcntl(io.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
         {
-            return Err(refused());
+            return Err(refused_at("nonblocking", Some(io::Error::last_os_error())));
         }
         let before = spawn_clock();
-        let mut child = pair.slave.spawn_command(cmd).map_err(|_| refused())?;
+        // portable-pty's error is kept only when it is the system's own: its other errors can name the program.
+        let mut child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| refused_at("spawn", e.downcast::<io::Error>().ok()))?;
         drop(pair.slave);
-        let pid = child.process_id().ok_or_else(refused)?;
+        let pid = child.process_id().ok_or_else(|| refused_at("pid", None))?;
         let (started, reaped) = started_or_ended(pid, before, || {
             matches!(child.try_wait(), Ok(Some(_)))
         })?;
