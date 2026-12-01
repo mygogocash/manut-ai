@@ -403,7 +403,7 @@ since the frame is the window's own: Reload makes the frame again and asks main 
 
 **Not done, on purpose.** The window shows the Diff as text (the main window's review has scopes, a split layout, Viewed marks and folds); it has
 no Quick open, search or file create, rename and delete; a question's answer, Allow for the session and the running turn's agent-edit note are
-not in the wire. The words are in `second.*` (ten, in four languages) and the editor's own `files.*`.
+not in the wire. The words are in `second.*` (nine, in four languages) and the editor's own `files.*`.
 
 ### Terminal display transfer needs proof first
 

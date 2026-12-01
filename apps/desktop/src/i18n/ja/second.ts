@@ -44,7 +44,6 @@ export const second: Record<keyof typeof en, string> = {
   "second.paneMore": "さらに表示",
   "second.paneWaiting": "メインウインドウに問い合わせています…",
   "second.filesBack": "ファイル一覧に戻る",
-  "second.fileReading": "このファイルを読み込んでいます…",
   "second.fileNotKept": "編集した内容をまだメインウインドウに渡せていません。このエディターには残っています。",
   "second.designUnsent": "下の入力欄に追加しました。内容を直すか、準備ができたら送信してください。",
   "second.paneNotRead": "今は読み込めませんでした。もう一度お試しください。",

@@ -44,7 +44,6 @@ export const second: Record<keyof typeof en, string> = {
   "second.paneMore": "더 보기",
   "second.paneWaiting": "메인 창에 물어보는 중…",
   "second.filesBack": "파일 목록으로 돌아가기",
-  "second.fileReading": "이 파일을 읽는 중…",
   "second.fileNotKept": "편집한 내용을 아직 메인 창에 전달하지 못했어요. 이 편집기에는 그대로 남아 있어요.",
   "second.designUnsent": "아래 입력란에 추가했어요. 내용을 고치거나 준비되면 보내세요.",
   "second.paneNotRead": "지금은 읽을 수 없었어요. 다시 시도해 주세요.",

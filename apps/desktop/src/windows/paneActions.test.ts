@@ -501,6 +501,53 @@ describe("a save", () => {
     expect(t.asked.filter((k) => k === "file-save")).toHaveLength(1);
   });
 
+  it("is refused, not taken as done, when the write failed, and says why in the editor's words; nothing is tried again", async () => {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 5;\n");
+    await flush(FILE_MS + 500);
+    (t.host.host as unknown as { laneFileSave: unknown }).laneFileSave = async () => {
+      throw new Error("disk full");
+    };
+    const outcome = await drive(t.win.save());
+    expect(outcome).toEqual({ kind: "refused", reason: "not_available" });
+    await flush(500);
+    expect(t.win.getState().file).toMatchObject({ error: "unwritten", unsent: false });
+    expect(heldBuffer(t.dir, "src/a.ts")!.get().text).toBe("export const a = 5;\n");
+    expect(t.asked.filter((k) => k === "file-save")).toHaveLength(1);
+    await flush(10_000);
+    expect(t.asked.filter((k) => k === "file-save")).toHaveLength(1);
+  });
+
+  it("keeps words typed while main's save goes: the save is of the words it was asked for, and main's base is not taken over the later words", async () => {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 6;\n");
+    await flush(FILE_MS + 500);
+    // the write takes a while, as a slow disk does
+    const gate = deferred<void>();
+    const write = (t.host.host as unknown as { laneFileSave(...a: unknown[]): Promise<unknown> }).laneFileSave.bind(t.host.host);
+    (t.host.host as unknown as { laneFileSave: unknown }).laneFileSave = async (...args: unknown[]) => {
+      await gate.promise;
+      return write(...args);
+    };
+    const saving = t.win.save();
+    await flush(300);
+    // typed after the save began, while main is writing
+    t.win.change("export const a = 6;\n// and more\n");
+    gate.resolve();
+    await drive(saving);
+    await flush(FILE_MS + 2_500);
+    // the save moved main's base, and what the window shows is still the person's words, which have now reached main too
+    expect(t.win.getState().file?.text).toBe("export const a = 6;\n// and more\n");
+    expect(heldBuffer(t.dir, "src/a.ts")!.get().text).toBe("export const a = 6;\n// and more\n");
+    expect(t.host.disk.get("src/a.ts")).toBe("export const a = 6;\n");
+    expect(t.host.calls.save).toHaveLength(1);
+    expect(t.win.getState().file).toMatchObject({ unsent: false, state: "dirty" });
+  });
+
   it("refuses an overwrite when the buffer holds no conflict, a save of a buffer that is not being edited, and one for a version it did not see", async () => {
     const t = await rig();
     await openFile(t);
@@ -578,6 +625,19 @@ describe("a save conflict is main's, and is never merged", () => {
     expect(t.win.getState().file).toMatchObject({ state: "saved", conflict: null });
     // and the file moved again before the overwrite is no longer one: the disk is then the one that wins, and it is a conflict again
     expect(t.host.calls.save).toHaveLength(2);
+  });
+
+  it("gives up the words not yet in main when the person chooses Load from disk, and sends them nowhere", async () => {
+    const { t } = await conflicted();
+    // typed after the conflict, and before the pause that would have sent it
+    t.win.change("export const a = 'typed just now';\n");
+    const edits = t.asked.filter((k) => k === "file-edit").length;
+    await drive(t.win.loadDisk());
+    await flush(FILE_MS + 1_500);
+    expect(t.win.getState().file).toMatchObject({ text: "export const a = 'the agent';\n", unsent: false, conflict: null });
+    expect(heldBuffer(t.dir, "src/a.ts")!.get().text).toBe("export const a = 'the agent';\n");
+    expect(t.asked.filter((k) => k === "file-edit")).toHaveLength(edits);
+    expect(t.host.disk.get("src/a.ts")).toBe("export const a = 'the agent';\n");
   });
 
   it("replaces the words with the file on disk when the person chooses Load from disk, and not before", async () => {

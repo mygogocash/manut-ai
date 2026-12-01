@@ -44,7 +44,6 @@ export const second = {
   "second.paneMore": "Show more",
   "second.paneWaiting": "Asking the main window…",
   "second.filesBack": "Back to the files",
-  "second.fileReading": "Reading this file…",
   "second.fileNotKept": "Your edit could not reach the main window yet. It is kept in this editor.",
   "second.designUnsent": "Added to the box below. Edit it or send it when you are ready.",
   "second.paneNotRead": "That could not be read just now. Try again.",

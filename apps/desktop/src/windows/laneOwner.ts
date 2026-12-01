@@ -71,7 +71,14 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   let busy: Promise<void> | null = null;
   let dirty = false;
   // The pane beside the lane, and the revision of it that the shell holds: a wake with the same words and the same pane projects nothing.
-  const pane = access.pane?.(target) ?? null;
+  // A pane that cannot be made is no pane: the conversation and its asks are published without it, and the lane still opens.
+  const pane = (() => {
+    try {
+      return access.pane?.(target) ?? null;
+    } catch {
+      return null;
+    }
+  })();
   let shownPane = -1;
   // Set when the display is being given back (quiesce): no further request is taken from the shell and no further words go out.
   let closing = false;
@@ -110,9 +117,16 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     // Read before the page is, so a change made while it is read is seen by the next one.
     const paneRevision = pane?.revision() ?? 0;
     if (last && current && same(last, lane) && asking === showing && paneRevision === shownPane) return { ok: true, value: undefined };
+    // A pane that fails to say what it shows leaves the conversation as it was: an ask never waits on a pane.
+    let side: ReturnType<PaneOwner["side"]>;
+    try {
+      side = pane?.side();
+    } catch {
+      side = undefined;
+    }
     // Receipts are issued for this snapshot and kept only once the shell has it, so what a window can answer to is what it was given.
     receipts.begin();
-    const projected = projectLane({ ...assigned, sequence: (current?.identity.sequence ?? 0) + 1 }, lane, access.settle ? stamper : undefined, pane?.side());
+    const projected = projectLane({ ...assigned, sequence: (current?.identity.sequence ?? 0) + 1 }, lane, access.settle ? stamper : undefined, side);
     if (!projected.ok) {
       receipts.rollback();
       return projected;

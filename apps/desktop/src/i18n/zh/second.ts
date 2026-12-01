@@ -44,7 +44,6 @@ export const second: Record<keyof typeof en, string> = {
   "second.paneMore": "显示更多",
   "second.paneWaiting": "正在向主界面询问…",
   "second.filesBack": "返回文件列表",
-  "second.fileReading": "正在读取此文件…",
   "second.fileNotKept": "你的修改暂时还没有传到主界面，目前只保留在这个编辑器里。",
   "second.designUnsent": "已添加到下方的输入框。可以先修改，准备好后再发送。",
   "second.paneNotRead": "暂时无法读取。请重试。",
