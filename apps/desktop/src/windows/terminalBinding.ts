@@ -16,7 +16,7 @@
 // owner's own bounds hold, and past them it asks for a fresh screen.
 import type { TermOwner } from "../sessions/termOwner";
 import type { Delivery, WindowBridge } from "./bridge";
-import { decodeIntent, decodeReceipt, generationRefusal, sameTarget, startRefusal, type Generation, type Intent, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity } from "./protocol";
+import { decodeIntent, decodeReceipt, generationRefusal, isTerminalTarget, sameTarget, startRefusal, type Generation, type Intent, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity } from "./protocol";
 import { encode, pagesOf, type EndWhy, type Message, type Page } from "./terminalWire";
 
 /** A display that took in nothing for this long is gone or hung: the terminal is the main window's again. Generous, since a window
@@ -70,7 +70,9 @@ export interface TerminalBinding {
 }
 
 export async function bindTerminalOwner(assigned: Generation, bridge: WindowBridge, owner: TermOwner, options: BindOptions = {}): Promise<TerminalBinding> {
-  if (assigned.target.kind !== "session-terminal") throw new Error("terminal_required");
+  // a session's terminal or a pane of the bottom panel (item 163k): the binding carries whatever owner it is given and never asks where it
+  // came from, so the one kind of target it refuses is a lane's
+  if (!isTerminalTarget(assigned.target)) throw new Error("terminal_required");
   const target = assigned.target;
   const clock = options.now ?? Date.now;
   const stall = options.stallMs ?? STALL_MS;

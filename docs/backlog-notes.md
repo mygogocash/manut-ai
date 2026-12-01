@@ -91,6 +91,13 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 
 ## 163n
 
+- From the lead's review of 163k (1 Dec): a pane that comes back to main on its own (its program prints an inline
+  picture, or the window stops answering) takes the keyboard (`Panel.tsx`, the focus effect keyed on `away`), so the rest
+  of what the person was typing in the chat box, Enter included, runs in the shell. Take the keyboard back only when it is
+  on the page body or in the panel, or when the person pressed the placeholder's button: 163l's \"no background focus
+  theft\", or 163n before the window opens. Smaller: the \"press Return for a new shell\" line now shows in the window, where
+  Return does nothing.
+
 - Before anything opens the second window (from the lead's review of 163g, 1 Dec): narrow the `secondary` window's
   capabilities, which today include `core:default`'s event emit, so a script bug there cannot emit a forged
   `threads-mcp-call` that main's handler (`threadsMcp/shell.ts`) takes as real; send the window's hints by command.
