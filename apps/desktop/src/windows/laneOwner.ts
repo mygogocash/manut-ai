@@ -210,7 +210,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           break;
         // An answer to an ask goes through its render receipt and the one settlement entry (163e); a question's answer, a terminal and a
         // focus arrive in their own items (163j to 163l). Until then each is refused here, with no effect, rather than reaching a path that was
-        // not built for a second window. A return is 163g's, below, and the pane's reads and a file's edit, save and load from disk are 163h's.
+        // not built for a second window. A return is 163g's, below, and the pane's reads and a file's edit, save, load from disk, close and discard are 163h's and 163o's.
         case "approval-response": {
           const ref = intent.action;
           const found = access.settle ? access.ask?.(target, ref.itemId) : null;
@@ -268,7 +268,9 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
         case "pane-read":
         case "file-edit":
         case "file-save":
-        case "file-reload": {
+        case "file-reload":
+        case "file-close":
+        case "file-discard": {
           const verdict = pane ? await pane.run(intent.action) : null;
           if (!verdict) return refused("not_available");
           if (verdict.kind === "refused") return refused(verdict.reason);

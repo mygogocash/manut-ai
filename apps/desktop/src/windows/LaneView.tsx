@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
 import type { WindowBridge } from "./bridge";
-import { createIntentRunner } from "./intentRunner";
+import { createIntentRunner, type IntentRunner } from "./intentRunner";
 import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
 import { createPaneActions, type PaneActions } from "./paneActions";
 import { PaneView } from "./PaneView";
@@ -203,12 +203,12 @@ export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge
   const held = useSyncExternalStore(client.subscribe, client.getSnapshot, client.getSnapshot);
   // the box and the pane beside it share one runner, so the window's operation ids count up together and its requests go in their turn, and
   // a return waits for an edit of a file that main does not hold yet as well as for the words in the box
-  const [kit] = useState<{ actions: LaneActions; pane: PaneActions } | null>(() => {
+  const [kit] = useState<{ actions: LaneActions; pane: PaneActions; runner: IntentRunner } | null>(() => {
     const view = held.snapshot?.view;
     if (view?.kind !== "lane") return null;
     const runner = createIntentRunner({ client, bridge });
     const pane = createPaneActions({ client, runner });
-    return { pane, actions: createLaneActions({ client, bridge, draft: view.draft, runner, beforeReturn: () => pane.flush() }) };
+    return { pane, runner, actions: createLaneActions({ client, bridge, draft: view.draft, runner, beforeReturn: () => pane.flush() }) };
   });
   const actions = kit?.actions ?? null;
   const state = useSyncExternalStore(actions?.subscribe ?? NO_SUBSCRIPTION, actions?.getState ?? NO_STATE, actions?.getState ?? NO_STATE);
@@ -216,6 +216,8 @@ export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge
     () => () => {
       kit?.actions.dispose();
       kit?.pane.dispose();
+      // the runner is the window's, lent to both: its receipt poll ends with the page (item 163o)
+      kit?.runner.dispose();
     },
     [kit],
   );

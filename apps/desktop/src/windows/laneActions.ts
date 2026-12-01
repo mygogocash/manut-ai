@@ -289,6 +289,9 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       clearTimeout(timer);
       timer = undefined;
       listeners.clear();
+      // A runner made here is this page's own and ends with it: the poll for a receipt still pending stops (item 163o). One that was lent is
+      // its owner's to end, since the pane beside the lane runs on it too.
+      if (!deps.runner) runner.dispose();
     },
   };
   return actions;

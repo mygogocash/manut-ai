@@ -417,6 +417,41 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
     return read(pane, pane, 0, rewind);
   }
 
+  /** Asks main to replace the buffer's words: by the file on disk (`file-reload`, the conflict's Load from disk) or by the words it last read or
+   *  saved, with its editor closed (`file-discard`, the answer to the question about unsaved words). What is typed here and not yet in main is
+   *  given up by either choice, so it is not sent on the way, and the words main then holds are taken (`adoptNext`). */
+  async function replace(kind: "file-reload" | "file-discard"): Promise<Outcome> {
+    if (!file || busy) return { kind: "unavailable" };
+    busy = true;
+    reloading = true;
+    note = null;
+    clearTimeout(timer);
+    timer = undefined;
+    typingSince = null;
+    adoptNext = true;
+    refresh();
+    try {
+      if (pumping) await pumping;
+      const outcome = await ofBuffer(kind);
+      if (outcome.kind !== "done") adoptNext = false;
+      return outcome;
+    } finally {
+      busy = false;
+      reloading = false;
+      refresh();
+    }
+  }
+
+  /** One of the verbs that act on the buffer as a whole, made against the base the window sees when its turn comes (item 163o). */
+  function ofBuffer(kind: "file-reload" | "file-discard" | "file-close"): Promise<Outcome> {
+    const bufferId = remote!.bufferId;
+    return runner.run((view) => {
+      const side = view.view.kind === "lane" ? view.view.side : undefined;
+      if (side?.kind !== "file" || side.bufferId !== bufferId) return null;
+      return { kind, bufferId, bufferVersion: side.bufferVersion };
+    });
+  }
+
   const actions: PaneActions = {
     getState: () => state,
     subscribe(listener) {
@@ -472,42 +507,20 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
       dismissed = conflictToken;
       refresh();
     },
-    async loadDisk() {
-      if (!file || busy) return { kind: "unavailable" };
-      busy = true;
-      reloading = true;
-      note = null;
-      // what is typed and not yet in main is given up by this choice, so it is not sent on the way
-      clearTimeout(timer);
-      timer = undefined;
-      typingSince = null;
-      adoptNext = true;
-      refresh();
-      try {
-        if (pumping) await pumping;
-        const bufferId = remote!.bufferId;
-        const outcome = await runner.run((view) => {
-          const side = view.view.kind === "lane" ? view.view.side : undefined;
-          if (side?.kind !== "file" || side.bufferId !== bufferId) return null;
-          return { kind: "file-reload", bufferId, bufferVersion: side.bufferVersion };
-        });
-        if (outcome.kind !== "done") adoptNext = false;
-        return outcome;
-      } finally {
-        busy = false;
-        reloading = false;
-        refresh();
-      }
-    },
+    loadDisk: () => replace("file-reload"),
     closeEdit() {
       if (!file || !editing || busy) return;
       if (text !== held || text !== base || file.state === "dirty") {
         discarding = true;
-      } else {
-        editing = false;
-        discarding = false;
+        refresh();
+        return;
       }
+      // nothing is unsaved: the editor closes here, and main's buffer is told, so it is not left open there for a window that closed it
+      // (item 163o). Should main not take it, the buffer stays open there as it always did: nothing is lost, and the next open closes it.
+      editing = false;
+      discarding = false;
       refresh();
+      void ofBuffer("file-close");
     },
     keepDraft() {
       discarding = false;
@@ -515,7 +528,9 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
     },
     async discard() {
       discarding = false;
-      const outcome = await actions.loadDisk();
+      // main throws the unsaved words away and closes its editor (item 163o): its own `file-discard`, so that dropping words is never a side
+      // effect of a reload, which main refuses to do outside a conflict
+      const outcome = await replace("file-discard");
       if (outcome.kind === "done") {
         editing = false;
         refresh();

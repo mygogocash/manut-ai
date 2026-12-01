@@ -222,6 +222,28 @@ test("shows a save conflict main holds with three choices, none of which merges:
   await expect(page.getByTestId("second-file-conflict")).toHaveCount(0);
 });
 
+test("tells main to close its editor when nothing is unsaved, and to discard words only when the person says so: a request of its own each, never a reload", async ({ page }) => {
+  await open(page, lane(fileView()));
+  await page.getByTestId("second-file-edit").click();
+  await page.getByTestId("second-file-close").click();
+  await expect.poll(async () => (await kinds(page, "file-close")).length, { timeout: 5_000 }).toBe(1);
+  expect((await kinds(page, "file-close"))[0].action).toEqual({ kind: "file-close", bufferId: "b:1", bufferVersion: 1 });
+  await expect(page.getByTestId("second-file-input")).toHaveCount(0);
+  // words that are not saved: the person is asked first, and Keep editing asks main nothing
+  await page.getByTestId("second-file-edit").click();
+  await page.getByTestId("second-file-input").fill("export const a = 'unsaved';\n");
+  await page.getByTestId("second-file-close").click();
+  await expect(page.getByTestId("second-file-discard")).toBeVisible();
+  await page.getByTestId("second-file-discard-keep").click();
+  await expect(page.getByTestId("second-file-discard")).toHaveCount(0);
+  expect(await kinds(page, "file-discard")).toEqual([]);
+  await page.getByTestId("second-file-close").click();
+  await page.getByTestId("second-file-discard-yes").click();
+  await expect.poll(async () => (await kinds(page, "file-discard")).length, { timeout: 5_000 }).toBe(1);
+  expect((await kinds(page, "file-discard"))[0].action).toEqual({ kind: "file-discard", bufferId: "b:1", bufferVersion: 1 });
+  expect(await kinds(page, "file-reload")).toEqual([]);
+});
+
 test("gives the words in the editor to main before it asks for the lane back, and does not ask when it could not", async ({ page }) => {
   await open(page, lane(fileView()));
   await page.getByTestId("second-file-edit").click();

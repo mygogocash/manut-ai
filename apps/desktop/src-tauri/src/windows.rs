@@ -351,7 +351,7 @@ fn validate_action(v: &Value, target: &Target) -> Result<()> {
             integer(&o["bufferVersion"], 1, SAFE_INTEGER)?;
             chunk(o, "text", "fileChunkBytes")
         }
-        "file-save" | "file-reload" => {
+        "file-save" | "file-reload" | "file-close" | "file-discard" => {
             let fields = if kind == "file-save" {
                 &["kind", "bufferId", "bufferVersion", "conflict"][..]
             } else {
@@ -1712,6 +1712,8 @@ mod tests {
             json!({"kind":"file-edit","bufferId":"b","bufferVersion":1,"offset":0,"totalBytes":3,"text":"猫"}),
             json!({"kind":"file-save","bufferId":"b","bufferVersion":1,"conflict":"check"}),
             json!({"kind":"file-reload","bufferId":"b","bufferVersion":1}),
+            json!({"kind":"file-close","bufferId":"b","bufferVersion":1}),
+            json!({"kind":"file-discard","bufferId":"b","bufferVersion":1}),
             json!({"kind":"preview-reload","resourceId":"r"}),
             json!({"kind":"approval-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceId":"yes"}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceId":"yes","text":""}),

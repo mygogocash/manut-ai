@@ -292,6 +292,8 @@ describe("carrying out what the second window asks of the lane", () => {
     ["a file edit", { kind: "file-edit", bufferId: "b", bufferVersion: 1, offset: 0, totalBytes: 1, text: "x" }],
     ["a file save", { kind: "file-save", bufferId: "b", bufferVersion: 1, conflict: "overwrite" }],
     ["a file reload", { kind: "file-reload", bufferId: "b", bufferVersion: 1 }],
+    ["a file close", { kind: "file-close", bufferId: "b", bufferVersion: 1 }],
+    ["a file discard", { kind: "file-discard", bufferId: "b", bufferVersion: 1 }],
     ["a preview reload", { kind: "preview-reload", resourceId: "p" }],
     ["a focus", { kind: "focus" }],
     ["a return", { kind: "return" }],
@@ -765,6 +767,8 @@ describe("the pane beside the lane (item 163h)", () => {
       { kind: "file-edit", bufferId: "b:1", bufferVersion: 1, offset: 0, totalBytes: 1, text: "x" },
       { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "check" },
       { kind: "file-reload", bufferId: "b:1", bufferVersion: 1 },
+      { kind: "file-close", bufferId: "b:1", bufferVersion: 1 },
+      { kind: "file-discard", bufferId: "b:1", bufferVersion: 1 },
       { kind: "preview-reload", resourceId: "preview" },
     ] as Action[]) {
       expect(finalOf(await ask(client, action)), action.kind).toEqual({ state: "refused", reason: "not_available" });

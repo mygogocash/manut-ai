@@ -447,6 +447,52 @@ describe("a draft is retained", () => {
   });
 });
 
+// item 163o: the page's receipt poll ran for the whole of `SETTLE_MS` (20 s) after the page was gone, asking the shell for a receipt nobody
+// would read
+describe("a window that is gone stops reading receipts (item 163o)", () => {
+  /** A window whose intents stay pending for ever: the receipt it reads says so, and counts each read. */
+  async function pending() {
+    const reads = { n: 0 };
+    const rigged = await rig({}, (b) => ({
+      ...b,
+      receipt: async (seen, operationId) => {
+        reads.n += 1;
+        return { ok: true, value: { kind: "receipt", operationId, identity: seen, state: "pending", reason: "started" } as Receipt };
+      },
+    }));
+    return { ...rigged, reads };
+  }
+
+  it("stops at dispose, and what was going ends as an outcome nobody can know, never asked for again", async () => {
+    const { actions, reads } = await pending();
+    types(actions, "words");
+    const sending = actions.send();
+    await flush(2_000);
+    const during = reads.n;
+    expect(during).toBeGreaterThan(2);
+    actions.dispose();
+    await flush(SETTLE_MS + 5_000);
+    // at most the read that was already on its way when the page went
+    expect(reads.n).toBeLessThanOrEqual(during + 1);
+    expect(await sending).toEqual({ kind: "unknown" });
+    expect(effects.filter((e) => e.op === "send")).toHaveLength(1);
+  });
+
+  it("asks nothing of the shell for an action made after it, and a runner that was lent is its owner's to end", async () => {
+    const { actions, reads } = await pending();
+    actions.dispose();
+    types(actions, "typed after");
+    expect(await actions.stop()).toEqual({ kind: "unavailable" });
+    await flush(5_000);
+    expect(reads.n).toBe(0);
+    // a lent runner is not ended by the lane's actions: the pane beside the lane runs on it too
+    const lent = { run: vi.fn(async () => ({ kind: "done" }) as const), dispose: vi.fn() };
+    const client = { getSnapshot: () => ({ snapshot: null, ready: false, reason: "snapshot_required" as const }), send: async () => ({ ok: false as const, reason: "not_available" as const }), resync: async () => {} };
+    createLaneActions({ client, bridge: { receipt: async () => ({ ok: false, reason: "not_available" }) }, draft: "", runner: lent }).dispose();
+    expect(lent.dispose).not.toHaveBeenCalled();
+  });
+});
+
 describe("an ask is answered once", () => {
   const withAsk = { items: [said("a1", "hello"), ask] as ChatItem[] };
 

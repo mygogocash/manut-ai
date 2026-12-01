@@ -352,7 +352,7 @@ describe("a pane read is of the lane the window was given, through that lane's o
     if (!decoded.ok) throw new Error("fixture");
     const win = createPaneActions({
       client: { getSnapshot: () => ({ snapshot: decoded.value, ready: true, reason: null }), subscribe: () => () => {}, resync: async () => {} },
-      runner: { run: () => turns.shift()!.promise },
+      runner: { run: () => turns.shift()!.promise, dispose() {} },
     });
     const more = win.more();
     const tests = win.choose("tests");
@@ -739,6 +739,124 @@ describe("a save conflict is main's, and is never merged", () => {
     expect(file).toMatchObject({ conflict: null, unsent: false });
     expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ text: "export const a = 'the agent';\n", conflict: null });
     expect(t.host.calls.save).toHaveLength(1);
+  });
+});
+
+// item 163o: Close and Discard stayed in the window, so main's buffer stayed open (and kept for good), and Discard was a Load from disk, which
+// main would carry out over unsaved words on the window's prompt alone. Each is now a verb of its own that main judges, and Load from disk
+// is refused where it would drop unsaved words with no conflict held.
+describe("closing and discarding reach main (item 163o)", () => {
+  const bufferOf = (t: Rig) => {
+    const side = t.shell.snapshot!.view.kind === "lane" ? t.shell.snapshot!.view.side : undefined;
+    if (side?.kind !== "file") throw new Error("a file page was expected");
+    return { bufferId: side.bufferId, bufferVersion: side.bufferVersion };
+  };
+  /** A file edited, passed on and saved: main's buffer is open and has nothing unsaved. */
+  async function savedEdit() {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 2;\n");
+    await flush(FILE_MS + 500);
+    await drive(t.win.save());
+    await flush(500);
+    return t;
+  }
+
+  it("tells main to close its editor when the person closes one with nothing unsaved, and main's buffer is no longer open", async () => {
+    const t = await savedEdit();
+    expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: true, text: "export const a = 2;\n", baseline: "export const a = 2;\n" });
+    t.win.closeEdit();
+    // the editor closes at once in the window, and main is asked
+    expect(t.win.getState().file).toMatchObject({ editing: false, discarding: false });
+    await flush(1_000);
+    expect(t.asked.filter((k) => k === "file-close")).toHaveLength(1);
+    expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: false, text: "export const a = 2;\n" });
+    // nothing was written or read again for it
+    expect(t.host.calls.save).toHaveLength(1);
+    expect(t.asked).not.toContain("file-reload");
+  });
+
+  it("asks first when words are not saved, tells main nothing for it, and keeps the editor open on Keep editing", async () => {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 'unsaved';\n");
+    await flush(FILE_MS + 500);
+    t.win.closeEdit();
+    expect(t.win.getState().file).toMatchObject({ discarding: true, editing: true });
+    t.win.keepDraft();
+    await flush(1_000);
+    expect(t.win.getState().file).toMatchObject({ discarding: false, editing: true });
+    expect(t.asked.filter((k) => k === "file-close" || k === "file-discard")).toEqual([]);
+    expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: true, text: "export const a = 'unsaved';\n" });
+  });
+
+  it("tells main to discard the unsaved words when the person says so, and main's buffer is back to the file and closed, with a discard of its own and no reload", async () => {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 'unsaved';\n");
+    await flush(FILE_MS + 500);
+    t.win.closeEdit();
+    expect((await drive(t.win.discard())).kind).toBe("done");
+    await flush(500);
+    expect(t.asked.filter((k) => k === "file-discard")).toHaveLength(1);
+    expect(t.asked).not.toContain("file-reload");
+    expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: false, text: "export const a = 1;\n", baseline: "export const a = 1;\n" });
+    expect(t.win.getState().file).toMatchObject({ editing: false, text: "export const a = 1;\n", unsent: false, state: "clean" });
+    // the disk was never touched
+    expect(t.host.calls.save).toEqual([]);
+    expect(t.host.disk.get("src/a.ts")).toBe("export const a = 1;\n");
+  });
+
+  it("keeps the editor and the words when main does not take the discard", async () => {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 'unsaved';\n");
+    await flush(FILE_MS + 500);
+    t.win.closeEdit();
+    // main stops answering the window's requests
+    t.shell.failNext.set("enqueue", 1000);
+    expect((await drive(t.win.discard())).kind).not.toBe("done");
+    expect(t.win.getState().file).toMatchObject({ editing: true, text: "export const a = 'unsaved';\n" });
+    expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: true, text: "export const a = 'unsaved';\n" });
+  });
+
+  it("refuses Close for a buffer with unsaved words, and Discard for a base it did not see, and drops nothing either way", async () => {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 'unsaved';\n");
+    await flush(FILE_MS + 500);
+    const { bufferId, bufferVersion } = bufferOf(t);
+    expect(await t.raw({ kind: "file-close", bufferId, bufferVersion })).toEqual({ kind: "refused", reason: "not_available" });
+    expect(await t.raw({ kind: "file-discard", bufferId, bufferVersion: bufferVersion + 7 })).toEqual({ kind: "refused", reason: "stale_sequence" });
+    expect(await t.raw({ kind: "file-discard", bufferId: "b:99", bufferVersion })).toEqual({ kind: "refused", reason: "not_available" });
+    expect(await t.raw({ kind: "file-close", bufferId: "b:99", bufferVersion })).toEqual({ kind: "refused", reason: "not_available" });
+    expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: true, text: "export const a = 'unsaved';\n" });
+  });
+
+  it("refuses Load from disk over unsaved words when its buffer holds no conflict, and takes it where nothing is unsaved", async () => {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 'unsaved';\n");
+    await flush(FILE_MS + 500);
+    // the agent changed the file on disk, and nothing has found that: no conflict is held
+    t.host.disk.set("src/a.ts", "export const a = 'the agent';\n");
+    const { bufferId, bufferVersion } = bufferOf(t);
+    expect(await t.raw({ kind: "file-reload", bufferId, bufferVersion })).toEqual({ kind: "refused", reason: "not_available" });
+    const flow = heldBuffer(t.dir, "src/a.ts")!;
+    expect(flow.get()).toMatchObject({ text: "export const a = 'unsaved';\n", editing: true, conflict: null });
+    // with nothing unsaved a reload loses nothing, and reads the file again
+    t.win.change("export const a = 1;\n");
+    await flush(FILE_MS + 500);
+    expect(flow.get().text).toBe(flow.get().baseline);
+    const again = bufferOf(t);
+    expect(await t.raw({ kind: "file-reload", bufferId: again.bufferId, bufferVersion: again.bufferVersion })).toEqual({ kind: "done" });
+    expect(flow.get()).toMatchObject({ text: "export const a = 'the agent';\n" });
   });
 });
 
