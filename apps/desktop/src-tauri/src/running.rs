@@ -281,6 +281,15 @@ pub fn listening_on(port: u16) -> Result<Vec<Listener>, String> {
     { let _ = port; Err("unsupported".into()) }
 }
 
+/// Whether the socket `fd` of this process has another holder: another descriptor, in this process or another (a program
+/// started while the descriptor could still be inherited), a fileport, or a message in flight. macOS reports it for a
+/// file whose references number more than one (`PROC_FP_SHARED`). The preview gate's probe asks it of each socket it makes
+/// before it binds one (`preview_view::lone_socket`). `Err` is a read that failed.
+#[cfg(target_os = "macos")]
+pub fn socket_shared(fd: i32) -> Result<bool, String> {
+    system::socket_shared(fd)
+}
+
 fn lane_roots(home: &std::path::Path, roots: &[Root]) -> Vec<Root> {
     roots.iter().filter_map(|root| {
         let folder = crate::preview::lane_folder(home, &root.folder).ok()?;
@@ -680,6 +689,11 @@ mod system {
         return linux::listening_on(port);
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn socket_shared(fd: i32) -> Result<bool, String> {
+        macos::socket_shared(fd)
+    }
+
     /// The most processes, and socket descriptors in all of them, one read of every listener on macOS looks at. This
     /// Mac's user ran 689 processes holding 1,475 sockets when the read was written, which it read in 3 ms. A read past
     /// either bound is refused whole rather than cut short, so a load test that holds tens of thousands of connections
@@ -917,6 +931,11 @@ mod system {
         const OFF_TCP_STATE: usize = 344;
         const OFF_VFLAG: usize = 288;
         const OFF_LOCAL_ADDR: usize = 312;
+        /// `fi_status` of the `proc_fileinfo` a `socket_fdinfo` begins with (`offsetof` gave 4), and its `PROC_FP_SHARED`,
+        /// which XNU's `fill_fileinfo` sets while the file has more than one reference: another descriptor, in this process
+        /// or another, a fileport, or a message in flight.
+        const OFF_FILE_STATUS: usize = 4;
+        const PROC_FP_SHARED: u32 = 1;
         /// `SOCKINFO_TCP` and `TSI_S_LISTEN`.
         const KIND_TCP: i32 = 2;
         const STATE_LISTEN: i32 = 1;
@@ -1005,6 +1024,18 @@ mod system {
         /// sockets is not read: macOS gives it whole only to a program with Apple's private entitlement (`listening_on`).
         pub fn listening_on(port: u16) -> Result<Vec<super::Listener>, String> {
             super::scan(&ThisUser, port)
+        }
+
+        /// Whether this process's socket `fd` has another holder (`crate::running::socket_shared`).
+        pub fn socket_shared(fd: i32) -> Result<bool, String> {
+            let mut buf = [0u8; SOCKET_FDINFO_SIZE];
+            clear_errno();
+            let n = unsafe { libc::proc_pidfdinfo(libc::getpid(), fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr().cast(), SOCKET_FDINFO_SIZE as libc::c_int) };
+            if n as usize != SOCKET_FDINFO_SIZE {
+                return Err(format!("the socket could not be read ({})", match errno() { 0 => libc::EIO, e => e }));
+            }
+            let status = u32::from_ne_bytes(buf[OFF_FILE_STATUS..OFF_FILE_STATUS + 4].try_into().map_err(|_| "no status")?);
+            Ok(status & PROC_FP_SHARED != 0)
         }
 
         /// `PROC_UID_ONLY` (sys/proc_info.h): the processes whose effective user is the one named.

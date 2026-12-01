@@ -97,24 +97,17 @@ fn alone_at(own: &[Listener], all: &[Listener], addr: IpAddr, port: u16) -> bool
 /// there, never listens on it and closes it at once: it takes no connection, though one that begins in the microseconds it
 /// is bound finds it and is held up until its first resend. Any failure but EADDRINUSE is an `Err`, which the gate takes as a
 /// refusal. Only one probe binds at a time (`PROBING`): two at once would each find the other and refuse a preview that
-/// nobody shadows.
+/// nobody shadows. And it binds only a socket this process alone holds (`lone_socket`): a bound socket that does not listen
+/// takes every new connection to its address from the preview's wildcard and drops it, so a copy left with a program this
+/// app started would cut the preview off at that address for as long as the program ran.
 #[cfg(target_os = "macos")]
 fn bound_at(addr: IpAddr, port: u16) -> Result<bool, String> {
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::fd::AsRawFd;
     let _alone = PROBING.lock().unwrap_or_else(|e| e.into_inner());
-    let family = if addr.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 };
-    let raw = unsafe { libc::socket(family, libc::SOCK_STREAM, 0) };
-    if raw < 0 {
-        return Err(format!("no socket for the probe ({})", std::io::Error::last_os_error()));
-    }
-    // SAFETY: socket(2) just returned this descriptor and nothing else owns it; dropping `socket` closes it.
-    let socket = unsafe { OwnedFd::from_raw_fd(raw) };
+    let socket = lone_socket(if addr.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 })?;
     let one: libc::c_int = 1;
     let size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-    // As std does for its own sockets, so no program this app starts keeps the probe bound past its exec.
-    if unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0
-        || unsafe { libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEADDR, (&one as *const libc::c_int).cast(), size) } != 0
-    {
+    if unsafe { libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEADDR, (&one as *const libc::c_int).cast(), size) } != 0 {
         return Err(format!("the probe could not be set up ({})", std::io::Error::last_os_error()));
     }
     if bind_to(socket.as_raw_fd(), addr, port) == 0 {
@@ -129,6 +122,50 @@ fn bound_at(addr: IpAddr, port: u16) -> Result<bool, String> {
 /// The one probe that may bind at a time (`bound_at`).
 #[cfg(target_os = "macos")]
 static PROBING: Mutex<()> = Mutex::new(());
+
+/// `FD_CLOFORK` (sys/fcntl.h), which the libc crate does not carry: a descriptor with it is left out of every process
+/// made from this one, by `fork` and by `posix_spawn` alike.
+#[cfg(target_os = "macos")]
+const FD_CLOFORK: libc::c_int = 2;
+
+/// How many sockets `lone_socket` makes before it gives up. A socket is shared only when a program started in the
+/// microseconds between its making and its flags, so eight in a row means something else is wrong.
+#[cfg(target_os = "macos")]
+const LONE_TRIES: usize = 8;
+
+/// A new TCP socket in `family` that this process alone holds and no process can come to hold. macOS cannot make a socket
+/// close-on-exec as it makes it, so a program started at that moment holds it from then on: the socket is made
+/// close-on-exec and close-on-fork, after which no process started from this one gets it, and then it is used only if it
+/// has no other holder (`running::socket_shared`). One that does is closed unbound, which leaves the other holder a
+/// socket bound to nothing, and another is made.
+#[cfg(target_os = "macos")]
+fn lone_socket(family: libc::c_int) -> Result<std::os::fd::OwnedFd, String> {
+    lone_socket_with(family, |_| {})
+}
+
+/// `lone_socket`, with `made` called on each socket as soon as it is made, before its flags: where a test stands in for a
+/// program started at that moment.
+#[cfg(target_os = "macos")]
+fn lone_socket_with(family: libc::c_int, mut made: impl FnMut(std::os::fd::RawFd)) -> Result<std::os::fd::OwnedFd, String> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    for _ in 0..LONE_TRIES {
+        let raw = unsafe { libc::socket(family, libc::SOCK_STREAM, 0) };
+        if raw < 0 {
+            return Err(format!("no socket for the probe ({})", std::io::Error::last_os_error()));
+        }
+        // SAFETY: socket(2) just returned this descriptor and nothing else in this process owns it; dropping `socket`
+        // closes it.
+        let socket = unsafe { OwnedFd::from_raw_fd(raw) };
+        made(socket.as_raw_fd());
+        if unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC | FD_CLOFORK) } != 0 {
+            return Err(format!("the probe's socket could not be kept to this process ({})", std::io::Error::last_os_error()));
+        }
+        if !crate::running::socket_shared(socket.as_raw_fd())? {
+            return Ok(socket);
+        }
+    }
+    Err("every socket made for the probe had another holder".into())
+}
 
 /// `bind(2)` of `fd` to `addr` and `port`, answered as the call answers: 0, or -1 with `errno` set.
 #[cfg(target_os = "macos")]
@@ -1570,25 +1607,50 @@ mod tests {
         }
 
         /// A listening TCP socket of this test's on `addr` and `port`, made as a server makes one: SO_REUSEADDR, as Node
-        /// sets it on every server, and SO_REUSEPORT as well when `share`.
+        /// sets it on every server, and SO_REUSEPORT as well when `share`. It is made as the probe makes its own
+        /// (`lone_socket`), so that no program another test starts meanwhile keeps it open after the test lets it go.
         fn server(addr: IpAddr, port: u16, share: bool) -> std::net::TcpListener {
-            let family = if addr.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 };
+            try_server(addr, port, share).unwrap_or_else(|| panic!("{addr} {port} is taken"))
+        }
+
+        /// `server`, or None when the address and port are taken.
+        fn try_server(addr: IpAddr, port: u16, share: bool) -> Option<std::net::TcpListener> {
+            let listener = std::net::TcpListener::from(lone_socket(if addr.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 }).unwrap());
+            let fd = listener.as_raw_fd();
             unsafe {
-                let fd = libc::socket(family, libc::SOCK_STREAM, 0);
-                assert!(fd >= 0, "socket: {}", std::io::Error::last_os_error());
-                let listener = std::net::TcpListener::from_raw_fd(fd);
-                // As std does for its own sockets, so no other test's child keeps this one past its exec.
-                assert_eq!(libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC), 0);
                 let one: libc::c_int = 1;
                 let options: &[libc::c_int] = if share { &[libc::SO_REUSEADDR, libc::SO_REUSEPORT] } else { &[libc::SO_REUSEADDR] };
                 for &option in options {
                     let set = libc::setsockopt(fd, libc::SOL_SOCKET, option, (&one as *const libc::c_int).cast(), std::mem::size_of::<libc::c_int>() as libc::socklen_t);
                     assert_eq!(set, 0, "setsockopt: {}", std::io::Error::last_os_error());
                 }
-                assert_eq!(bind_to(fd, addr, port), 0, "bind {addr} {port}: {}", std::io::Error::last_os_error());
+                if bind_to(fd, addr, port) != 0 {
+                    let e = std::io::Error::last_os_error();
+                    assert_eq!(e.raw_os_error(), Some(libc::EADDRINUSE), "bind {addr} {port}: {e}");
+                    return None;
+                }
                 assert_eq!(libc::listen(fd, 8), 0, "listen: {}", std::io::Error::last_os_error());
-                listener
+                Some(listener)
             }
+        }
+
+        /// A preview's server on `wildcard`, on a port below the range macOS hands out for port 0 (49152 and up): another
+        /// test's socket bound to port 0 on exactly a loopback address could otherwise be given this very port, which a
+        /// wildcard does not keep from it, and stand where the probe looks.
+        fn preview(wildcard: IpAddr) -> (std::net::TcpListener, u16) {
+            let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+            (0..256u32)
+                .map(|n| 20_000 + (start.wrapping_add(n.wrapping_mul(7_919)) % 25_000) as u16)
+                .find_map(|port| try_server(wildcard, port, false).map(|server| (server, port)))
+                .expect("a free port below 45000")
+        }
+
+        /// The port a socket is bound to, 0 for one bound to nothing.
+        fn local_port(socket: &impl AsRawFd) -> u16 {
+            let mut addr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+            let mut len = std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t;
+            assert_eq!(unsafe { libc::getsockname(socket.as_raw_fd(), (&mut addr as *mut libc::sockaddr_in6).cast(), &mut len) }, 0);
+            u16::from_be(addr.sin6_port)
         }
 
         /// Sends `fd` over `via` as one SCM_RIGHTS message, which holds the socket from then on until someone receives it.
@@ -1635,8 +1697,7 @@ mod tests {
         fn the_bind_finds_a_socket_on_exactly_the_address_beside_a_wildcard_in_either_family_and_nothing_else() {
             for (wildcard, loopback) in [("0.0.0.0", "127.0.0.1"), ("::", "::1")] {
                 let (wildcard, loopback): (IpAddr, IpAddr) = (wildcard.parse().unwrap(), loopback.parse().unwrap());
-                let preview = server(wildcard, 0, false);
-                let port = preview.local_addr().unwrap().port();
+                let (preview, port) = preview(wildcard);
                 // The preview's wildcard alone: the bind beside it is let through, and is gone with its socket, so the next is too.
                 assert_eq!(bound_at(loopback, port), Ok(false), "{loopback}");
                 assert_eq!(bound_at(loopback, port), Ok(false), "{loopback}");
@@ -1663,8 +1724,7 @@ mod tests {
             let v6: IpAddr = "::1".parse().unwrap();
             // The preview, on the wildcard `::` as Next.js and Express listen, named as the read names it: the one listener on
             // its port.
-            let preview = server("::".parse().unwrap(), 0, false);
-            let port = preview.local_addr().unwrap().port();
+            let (preview, port) = preview("::".parse().unwrap());
             let own = crate::running::listening_on(port).unwrap();
             assert_eq!(own.len(), 1, "{own:?}");
             let gate = Real(own.clone());
@@ -1719,10 +1779,54 @@ mod tests {
             drop(preview);
         }
 
+        /// The probe's sockets are this process's alone: left out of every process made from it, and never used while
+        /// another holder has one, so no program this app starts can keep a probe bound at a preview's address, where a
+        /// socket that does not listen drops every new connection the preview's wildcard would have taken.
+        #[test]
+        fn the_probe_binds_only_a_socket_no_other_process_holds_or_can_come_to_hold() {
+            use std::os::fd::OwnedFd;
+            let socket = lone_socket(libc::AF_INET6).unwrap();
+            let fd = socket.as_raw_fd();
+            assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, libc::FD_CLOEXEC | FD_CLOFORK);
+            assert_eq!(crate::running::socket_shared(fd), Ok(false));
+            // Another descriptor is another holder, and so is a program that inherited one, until it ends.
+            let copy = unsafe { OwnedFd::from_raw_fd(libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0)) };
+            assert_eq!(crate::running::socket_shared(fd), Ok(true));
+            let inherited = copy.as_raw_fd();
+            let mut child = unsafe {
+                Command::new("sleep")
+                    .arg("30")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .pre_exec(move || if libc::dup(inherited) >= 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) })
+                    .spawn()
+                    .unwrap()
+            };
+            drop(copy);
+            assert_eq!(crate::running::socket_shared(fd), Ok(true));
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(until(|| crate::running::socket_shared(fd) == Ok(false)), "the program's copy outlived it");
+            // A socket another holder got before its flags were set, as a program started at that moment would (a test's
+            // duplicate stands in for it), is never the one used: another is made, and the first stays bound to nothing
+            // though the one used is bound.
+            let mut first: Option<OwnedFd> = None;
+            let used = lone_socket_with(libc::AF_INET6, |made| {
+                if first.is_none() {
+                    first = Some(unsafe { OwnedFd::from_raw_fd(libc::dup(made)) });
+                }
+            })
+            .unwrap();
+            let first = first.unwrap();
+            assert_eq!(bind_to(used.as_raw_fd(), "::1".parse().unwrap(), 0), 0, "bind: {}", std::io::Error::last_os_error());
+            assert_ne!(local_port(&used), 0);
+            assert_eq!(local_port(&first), 0, "the socket another holder had was the one used");
+        }
+
         #[test]
         fn probes_at_the_same_moment_never_find_each_other() {
-            let preview = server("::".parse().unwrap(), 0, false);
-            let port = preview.local_addr().unwrap().port();
+            let (preview, port) = preview("::".parse().unwrap());
             let v6: IpAddr = "::1".parse().unwrap();
             // Looks run on as many threads as the commands that make them; each probe binds alone, or two would each find the
             // other's socket there and close a window nobody shadows.
