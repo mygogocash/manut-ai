@@ -904,6 +904,18 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
         return;
     }
     let temp = Temp::new();
+    // This driver inherits whatever its parent left open without close-on-exec; a CI runner leaves some (131, 140,
+    // 143 and 146 in run 46566761008), which every launcher below then lists. They are not the app's, and an
+    // isolated test process (`test_process`) starts without them, so they are marked first: what the launchers can
+    // list is only what the app prepares next.
+    for fd in 3..4096 {
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
     term_daemon::prepare_app_spawn();
     let pid = door::spawn(
         Path::new(env!("CARGO_BIN_EXE_manut")),
