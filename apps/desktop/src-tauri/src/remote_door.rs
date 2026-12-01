@@ -1052,6 +1052,9 @@ mod tests {
         assert!(until(|| waiting(&d) == 2 + 1));
         let addr = d.addr();
         d.stop();
+        // the places the waiting sockets held are given up in the call that turns the switch off, not whenever each socket's
+        // own thread next looks at the switch
+        assert_eq!(waiting(&d), 0, "the waiting places outlived the switch");
         // each one ends, at once and without a word
         assert_eq!(listen(&mut inside, Duration::from_secs(3)), Reply::Silence);
         assert_eq!(listen(&mut upgraded, Duration::from_secs(3)), Reply::Silence);
@@ -1111,16 +1114,21 @@ mod tests {
         assert_eq!(LOCAL_AUTH_WAIT, Duration::from_secs(10));
         // the stand-in takes a short wait; what is tried is that the clock began at the accept and nothing resets it
         let (d, heard) = local_door(Duration::from_millis(600), IDLE);
-        // a trickle of bytes: a request that would be whole in time if each byte did not have to wait, never finishes
+        // A request whose head never ends, a piece of 134 bytes every 100 ms. The pieces are over the HTTP library's own
+        // packet-size check (which ends a trickle of single bytes by itself) and far under its 64 KiB cap, so only the door's
+        // clock, started at the accept, can end this socket.
         let mut trickle = TcpStream::connect(d.addr()).unwrap();
         trickle.set_nonblocking(true).unwrap();
-        let request = format!("GET {} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n", route());
+        let first = format!("GET {} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n", route());
+        let pad = format!("X-Pad: {}\r\n", "a".repeat(125));
         let started = Instant::now();
-        let mut sent = 0;
+        let mut pieces = 0u64;
         let mut ended = None;
         while started.elapsed() < Duration::from_secs(5) && ended.is_none() {
-            if sent < request.len() {
-                let _ = trickle.write(&request.as_bytes()[sent..sent + 1]).map(|n| sent += n);
+            if started.elapsed() >= Duration::from_millis(100 * pieces) {
+                let piece = if pieces == 0 { first.as_str() } else { pad.as_str() };
+                let _ = trickle.write(piece.as_bytes());
+                pieces += 1;
             }
             let mut byte = [0u8; 8];
             match trickle.read(&mut byte) {
@@ -1129,7 +1137,7 @@ mod tests {
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {}
                 Err(_) => ended = Some(started.elapsed()),
             }
-            std::thread::sleep(Duration::from_millis(40));
+            std::thread::sleep(Duration::from_millis(20));
         }
         let ended = ended.expect("the door held a trickling socket past its wait");
         assert!(ended >= Duration::from_millis(500) && ended < Duration::from_secs(3), "closed after {ended:?}, not near the 600 ms wait");
