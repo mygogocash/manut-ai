@@ -50,6 +50,21 @@ side by side, beside 18 busy loops (one for each of the Mac's 18 cores) that end
 | `pnpm --config.verify-deps-before-run=false typecheck` | PASS | All 23 workspace scripts done, no error |
 | `rustfmt --check --edition 2021` on `door.rs`, `os.rs` and `tests/terminal_daemon.rs` | No new finding | The same 10 and 16 findings as at the base, all in lines this item did not write; `os.rs` none |
 
+The second round (2 Dec), the same way.
+
+| Command | Result | Receipt |
+| --- | --- | --- |
+| Whole `tests/terminal_daemon.rs`, ten loaded rounds of three, the round's code before its tests waited for drops to land | 25 of 30 passed | One-minute load averages 43 to 96, heavier than the first round's. Two failures in 153i's degraded test, two in the S11 test, one in the hand-over test's successor lock: each a close that landed late |
+| The same with a daemon instrumented to say why it refused each connection, and `lsof` of a lock that stayed held (never committed) | 13 of 18 passed | The evidence in "Closes that land late" (`docs/terminal-daemon.md`) |
+| The same on the merge of `pilot/week-1` (63ffee4c) | 30 of 30 passed | One-minute load averages 34 to 54 at the rounds' ends |
+| `cargo test --locked --lib -- term_daemon::door term_daemon::os`, both modules together, 15 times | 15 of 15 passed | Before the waits the first round's `os::closed` test failed 6 of 10 there (20 of 20 alone), and two lock tests and 153d's refused-stream test failed too |
+| Each code commit's tree, before it was made | PASS | 04e8b262: `door` 9, `terminal_daemon` 43; 3323708a: `door` 10, `os` 9, `terminal_daemon` 43; 5adcb836: `door` and `os` together 19, `terminal_daemon` 43 |
+| `cargo test --locked -- --skip keychain` on the merge | PASS | 1,837 passed, 0 failed, 22 ignored: the library 1,714 (24 keychain tests left out, for CI), `terminal_daemon` 43, the tasks files 27, 25 and 26, the two relays 1 each |
+| `pnpm --config.verify-deps-before-run=false --filter @manut/desktop typecheck` on the merge | PASS | `tsc -b --noEmit`, no error |
+| `rustfmt --check --edition 2021` on the three files | No finding in this round's lines | `door.rs` 10 and the test file 16, as on `pilot/week-1`; `os.rs` 7, none in this round's lines |
+| Scratch programs: a lock opened close-on-exec, let go of and taken again while other threads `posix_spawn` the daemon's 113 MB binary, from Python and from Rust's `Command` with the tests' own options | Never held, 0 of 6,000 | So the late releases in `tests/terminal_daemon.rs` are not a spawn's copy; a closed socket stayed open between 1 and 36 times a run (of 1,500 or 3,000), all from the gap between a socket's creation and its close-on-exec flag |
+| Scratch program: `poll` on 20,000 accepted sockets whose other end had closed, half with a byte unread | No hang-up missed | Before `os::closed` was changed |
+
 ## Mutation checks
 
 Each mutant is a temporary edit of production source, with the original bytes restored in a Python `finally` block before
