@@ -193,7 +193,8 @@ export type FakeApiOptions = {
   /// The query of the page open now: the owner's app opened as `/app/?demo=sign-in-off` (`APP_SIGN_IN_OFF`) answers the
   /// same way. Defaults to this page's own query.
   pageSearch?: () => string;
-  /// The `ownerLine` flag. On in practice mode, where nothing reaches LINE; off, nothing is sent to owners.
+  /// The `ownerLine` switch as practice mode starts it: on, where nothing reaches LINE; off, nothing is sent to owners. The
+  /// Switches page turns it as it turns the others.
   ownerLineEnabled?: boolean;
 };
 
@@ -228,7 +229,7 @@ type FakeConnection = {
 /// nothing in practice that is not so (Qodo's review of 1 Dec 2026).
 function practiceFlags(): FeatureFlags {
   return { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
-    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false };
+    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: true };
 }
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };
 type FakeAction = Omit<ReplyAction, "approvalUrl"> & {
@@ -453,7 +454,6 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
   const latencyMs = options.latencyMs ?? 0;
   const settleMs = options.settleMs ?? 3000;
   const storage = options.storage;
-  const ownerLineEnabled = options.ownerLineEnabled ?? true;
   const webOrigin =
     options.webOrigin ?? (typeof location !== "undefined" ? location.origin : "http://localhost:5173");
   const pagePath = options.pagePath ?? (() => (typeof location !== "undefined" ? location.pathname : "/"));
@@ -474,7 +474,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
   // The operator's switches (`GET` and `PUT /v1/admin/flags`), in this closure only, as practice mode starts them
   // (`practiceFlags`); a reload starts them again. A LINE delivery, a reply proposed and an owner's decision read them, as on
   // the API.
-  let flags: FeatureFlags = practiceFlags();
+  let flags: FeatureFlags = { ...practiceFlags(), ownerLine: options.ownerLineEnabled ?? true };
 
   /// The API's refusal while a switch the work needs is off: 403 `feature_disabled`, naming the switch.
   function needsSwitch(...needed: (keyof FeatureFlags)[]): void {
@@ -1313,7 +1313,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         };
         // The owner's card, as the API sends it after the proposal: there is no LINE here, so it arrives, unless
         // Manut AI's account was never set.
-        if (ownerLineEnabled && shop.ownerLineUserId) {
+        if (flags.ownerLine && shop.ownerLineUserId) {
           const at = iso(proposedAt);
           action.ownerCardLink = shop.ownerLineGeneration ?? 0;
           action.ownerCard = db.ownerLineAccount
@@ -2061,7 +2061,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     getOwnerLine: () =>
       run(() => {
         admin();
-        return { enabled: ownerLineEnabled, account: db.ownerLineAccount ? publicAccount(db.ownerLineAccount) : null };
+        return { enabled: flags.ownerLine, account: db.ownerLineAccount ? publicAccount(db.ownerLineAccount) : null };
       }),
 
     // As the API: refused whole unless every part is one LINE could use; the access token is never kept or answered.
@@ -2091,7 +2091,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       return run(() => {
         admin();
         shopOf(tenant);
-        if (!ownerLineEnabled) throw new ApiError(403, "feature_disabled");
+        if (!flags.ownerLine) throw new ApiError(403, "feature_disabled", undefined, { feature: "ownerLine" });
         if (!db.ownerLineAccount) throw new ApiError(409, "account_not_set");
         const expiresAt = iso(now() + LINK_CODE_TTL_MS);
         db.linkCodes = [...db.linkCodes.filter((c) => c.tenant !== tenant), { tenant, hash, expiresAt }];
@@ -2122,7 +2122,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       run(() => {
         admin();
         const shop = shopOf(tenant);
-        if (!ownerLineEnabled) throw new ApiError(403, "feature_disabled");
+        if (!flags.ownerLine) throw new ApiError(403, "feature_disabled", undefined, { feature: "ownerLine" });
         if (!shop.ownerLineUserId) throw new ApiError(409, "owner_not_linked");
         const action = db.actions.find((a) => a.tenant === tenant && a.actionId === actionId);
         if (!action) throw new ApiError(404, "reply_not_found");
@@ -2148,7 +2148,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       if (latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, latencyMs));
       db = load() ?? db;
       const account = db.ownerLineAccount;
-      if (!ownerLineEnabled || !account) throw new ApiError(404, "http_404");
+      if (!flags.ownerLine || !account) throw new ApiError(404, "http_404");
       if (!signature || signature !== (await lineSignature(account.channelSecret, rawBody))) {
         throw new ApiError(401, "http_401");
       }

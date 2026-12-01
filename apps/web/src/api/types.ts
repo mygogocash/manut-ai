@@ -259,6 +259,8 @@ export type FeatureFlags = {
   artifactLinks: boolean;
   skillLinks: boolean;
   buddyChat: boolean;
+  /// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): Manut AI's cards and morning brief to linked owners.
+  ownerLine: boolean;
 };
 export type FeatureFlag = keyof FeatureFlags;
 

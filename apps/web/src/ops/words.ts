@@ -2474,6 +2474,9 @@ export const switchesWords = {
     { flag: "officeInbound", name: "Messages in",
       does: "Customers' LINE messages reach each shop's Messages tab. While it is off, LINE's deliveries are refused, and " +
         "so is the Verify button in LINE's console." },
+    { flag: "ownerLine", name: "Owner messages on LINE",
+      does: "Manut AI's own LINE account sends each linked owner a card for every reply waiting for them, and a morning " +
+        "brief. While it is off, nothing is sent and link codes get no answer. Set Manut AI's LINE account first." },
     { flag: "officeRoutines", name: "Routines",
       does: "Routines run on their schedules. While it is off, each run is noted as skipped." },
     { flag: "shopFeed", name: "Live feed",
