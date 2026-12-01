@@ -125,11 +125,18 @@ export function defaultKeys(mac: boolean): Keys {
 
 export const sameChord = (a: Chord, b: Chord) => a.meta === b.meta && a.ctrl === b.ctrl && a.alt === b.alt && a.shift === b.shift && a.code === b.code;
 
-type Press = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean };
+type Press = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?: (key: string) => boolean };
+
+/** Keys that type nothing with AltGr held, which a Ctrl+Alt chord on them may still take (the lane keys' arrows). */
+const TYPES_NOTHING = /^(Arrow(Up|Down|Left|Right)|F([1-9]|1[0-2])|Enter|Escape)$/;
+
+/** AltGr, which Windows layouts report as Ctrl and Alt held together (and a French or German one types @ { [ | with): a Ctrl+Alt chord
+ *  on a key that types something is never that press, so a character typed with AltGr is the field's and not a shortcut. */
+const altGr = (c: Chord, e: Press): boolean => c.ctrl && c.alt && !TYPES_NOTHING.test(c.code) && !!e.getModifierState?.("AltGraph");
 
 /** Whether press `e` is chord `c`: the same modifiers exactly, and its key by the rules above. */
 export function matches(c: Chord, e: Press): boolean {
-  if (e.metaKey !== c.meta || e.ctrlKey !== c.ctrl || e.altKey !== c.alt || e.shiftKey !== c.shift) return false;
+  if (e.metaKey !== c.meta || e.ctrlKey !== c.ctrl || e.altKey !== c.alt || e.shiftKey !== c.shift || altGr(c, e)) return false;
   const letter = /^Key([A-Z])$/.exec(c.code)?.[1]?.toLowerCase();
   if (letter) return e.key.toLowerCase() === letter || (!/^[a-z]$/i.test(e.key) && e.code === c.code);
   if (c.code === "Backquote") return e.code ? e.code === "Backquote" : e.key === "`";
@@ -154,7 +161,7 @@ export function chordFromEvent(e: Press): Chord | null {
  *  number pad's digits, as they always did; the saved scripts' nine never did. */
 export function familyDigit(action: FamilyAction, chords: readonly Chord[], e: Press): number | null {
   for (const c of chords) {
-    if (e.metaKey !== c.meta || e.ctrlKey !== c.ctrl || e.altKey !== c.alt || e.shiftKey !== c.shift) continue;
+    if (e.metaKey !== c.meta || e.ctrlKey !== c.ctrl || e.altKey !== c.alt || e.shiftKey !== c.shift || altGr(c, e)) continue;
     const digit = e.code ? (/^Digit([1-9])$/.exec(e.code)?.[1] ?? (action === "member" ? /^Numpad([1-9])$/.exec(e.code)?.[1] : undefined)) : /^[1-9]$/.exec(e.key)?.[0];
     if (digit) return Number(digit) - 1;
   }
@@ -173,8 +180,10 @@ export function familyChord(c: Chord): Chord | null {
   return /^Digit[1-9]$/.test(c.code) ? { ...c, code: "Digit1" } : null;
 }
 
-/** The chords an action's keys stand for: each of them, and for a family the nine digits with its modifiers. */
+/** The chords an action's keys stand for: each of them, for a family the nine digits with its modifiers, and for the lane switcher each
+ *  chord with Shift added too, which also opens it (Shift goes back, `shortcutFor`) and is read before Stop and the keys after it. */
 function held(action: KeyAction, chords: readonly Chord[]): Chord[] {
+  if (action === "lane-switcher") return chords.flatMap((c) => (c.shift ? [c] : [c, { ...c, shift: true }]));
   return isFamily(action) ? chords.flatMap((c) => DIGITS.map((d): Chord => ({ ...c, code: `Digit${d}` }))) : [...chords];
 }
 
@@ -276,6 +285,7 @@ export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyA
   }
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   const out: Partial<Record<KeyAction, Chord[]>> = {};
+  const dropped: KeyAction[] = [];
   for (const a of KEY_ACTIONS) {
     const list = (v as Record<string, unknown>)[a];
     if (!Array.isArray(list) || list.length > MAX_KEYS) continue;
@@ -284,8 +294,19 @@ export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyA
       const c = parseChord(s);
       return c && isFamily(a) ? familyChord(c) : c;
     });
-    if (chords.some((c) => !c || reservedFor(c, mac) || (PANE_ACTIONS.includes(a) && fixedPaneKey(c, mac)))) continue;
+    if (chords.some((c) => !c || reservedFor(c, mac))) continue;
+    // a split key kept from before a fixed pane key was refused: left out, so the split goes back to its default (below)
+    if (PANE_ACTIONS.includes(a) && chords.some((c) => c && fixedPaneKey(c, mac))) {
+      dropped.push(a);
+      continue;
+    }
     out[a] = chords as Chord[];
+  }
+  // a split that went back to its default has no key when another action has that key now, as a key is not shared
+  if (dropped.length) {
+    const d = defaultKeys(mac);
+    const effective = Object.fromEntries(KEY_ACTIONS.map((a) => [a, out[a] ?? d[a]])) as unknown as Keys;
+    for (const a of dropped) if (d[a].some((c) => takenBy(effective, a, c))) out[a] = [];
   }
   return out;
 }

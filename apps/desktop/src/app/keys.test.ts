@@ -461,7 +461,84 @@ describe("a split key is never a fixed pane key (item 99, CodeRabbit's finding o
     expect(currentKeys(true)["terminal-split-right"]).toEqual(defaultKeys(true)["terminal-split-right"]);
     forgetKeys();
   });
+
+  it("gives that split no key, and not a key another action has, when another action has its default now", () => {
+    // Split right was ⇧⌘↩ (Zoom's), which let the person give Details the ⌘D Split right had left: the split does not take ⌘D back
+    const raw = JSON.stringify({ "terminal-split-right": ["Meta+Shift+Enter"], details: ["Meta+KeyD"] });
+    expect(parseKeys(raw, true)).toEqual({ details: [c("KeyD", { meta: true })], "terminal-split-right": [] });
+    // and with nothing in the way it goes back to its default, as before
+    expect(parseKeys(JSON.stringify({ "terminal-split-right": ["Meta+Shift+Enter"], details: ["Meta+KeyU"] }), true)).toEqual({ details: [c("KeyU", { meta: true })] });
+    // both splits at once: each by its own default
+    expect(parseKeys(JSON.stringify({ "terminal-split-right": ["Meta+Shift+Enter"], "terminal-split-down": ["Meta+Ctrl+Equal"], search: ["Meta+Shift+KeyD"] }), true)).toEqual({ search: [c("KeyD", { meta: true, shift: true })], "terminal-split-down": [] });
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    storage.set(KEYS_KEY, raw);
+    forgetKeys();
+    expect(currentKeys(true)["terminal-split-right"]).toEqual([]);
+    expect(currentKeys(true).details).toEqual([c("KeyD", { meta: true })]);
+    forgetKeys();
+  });
 });
+
+describe("AltGr is never a Ctrl+Alt shortcut (item 99, CodeRabbit's finding on PR 129)", () => {
+  const withAltGr = (e: P): P => ({ ...e, getModifierState: (k: string) => k === "AltGraph" });
+
+  it("matches a Ctrl+Alt chord for the keys held, and not for a press that is AltGr, which a layout types with", () => {
+    const chord = c("Digit1", { ctrl: true, alt: true });
+    const held = press("1", "Digit1", { ctrlKey: true, altKey: true });
+    expect(matches(chord, held)).toBe(true);
+    expect(matches(chord, withAltGr(held))).toBe(false);
+    expect(matches(chord, { ...held, getModifierState: () => false })).toBe(true);
+    // a chord with only one of the two is not touched by it
+    expect(matches(c("KeyK", { ctrl: true }), withAltGr(press("k", "KeyK", { ctrlKey: true })))).toBe(true);
+    expect(matches(c("KeyK", { alt: true }), withAltGr(press("k", "KeyK", { altKey: true })))).toBe(true);
+    // a key that types nothing with AltGr is still the chord's: the lane keys' Ctrl+Alt+Shift and an arrow off macOS
+    const lane = defaultKeys(false)["lane-next"][0]!;
+    expect(matches(lane, withAltGr(press("ArrowDown", "ArrowDown", { ctrlKey: true, altKey: true, shiftKey: true })))).toBe(true);
+    expect(matches(c("F8", { ctrl: true, alt: true }), withAltGr(press("F8", "F8", { ctrlKey: true, altKey: true })))).toBe(true);
+    expect(matches(c("Enter", { ctrl: true, alt: true }), withAltGr(press("Enter", "Enter", { ctrlKey: true, altKey: true })))).toBe(true);
+    expect(matches(c("Comma", { ctrl: true, alt: true }), withAltGr(press(",", "Comma", { ctrlKey: true, altKey: true })))).toBe(false);
+  });
+
+  it("is the same for the scripts' nine and the team's: a digit typed with AltGr runs nothing", () => {
+    const keys = { ...defaultKeys(false), script: [c("Digit1", { ctrl: true, alt: true })], member: [c("Digit1", { ctrl: true, alt: true })] };
+    const held = press("4", "Digit4", { ctrlKey: true, altKey: true });
+    expect(familyDigit("script", keys.script, held)).toBe(3);
+    expect(familyDigit("script", keys.script, withAltGr(held))).toBeNull();
+    expect(terminalScriptIndex(withAltGr(held), keys)).toBeNull();
+    expect(terminalScriptIndex(held, keys)).toBe(3);
+    expect(shortcutFor(withAltGr(held), false, keys)).toBeNull();
+    expect(shortcutFor(held, false, keys)).toEqual({ kind: "bot", index: 3 });
+  });
+
+  it("leaves the keys it did not touch: Ctrl+digit for the scripts is the same with or without it", () => {
+    expect(terminalScriptIndex(withAltGr(press("4", "Digit4", { ctrlKey: true })))).toBe(3);
+  });
+});
+
+describe("the lane switcher's chord with Shift added is its own too (item 99, CodeRabbit's finding on PR 129)", () => {
+  it("is not given to another action, Stop among them, which would never be read before the switcher", () => {
+    // ⌥⌘L opens the switcher and ⇧⌥⌘L opens it going back: the second is not free
+    expect(setKeys("stop", [c("KeyL", { meta: true, alt: true, shift: true })], true)).toEqual({ ok: false, why: "taken", by: "lane-switcher" });
+    expect(addKey("stop", c("KeyL", { meta: true, alt: true, shift: true }), true)).toEqual({ ok: false, why: "taken", by: "lane-switcher" });
+    expect(takenBy(defaultKeys(true), "details", c("KeyL", { meta: true, alt: true, shift: true }))).toBe("lane-switcher");
+    expect(currentKeys(true).stop).toEqual(defaultKeys(true).stop);
+    // and a switcher chord is not given where another action has the chord with Shift: the other way round
+    expect(setKeys("details", [c("KeyU", { meta: true, alt: true, shift: true })], true)).toEqual({ ok: true });
+    expect(setKeys("lane-switcher", [c("KeyU", { meta: true, alt: true })], true)).toEqual({ ok: false, why: "taken", by: "details" });
+    // a switcher chord that already has Shift stands for itself alone
+    expect(setKeys("lane-switcher", [c("KeyU", { meta: true, alt: true, shift: true })], true)).toEqual({ ok: false, why: "taken", by: "details" });
+    // and one nothing has, with Shift or without, is set
+    expect(setKeys("lane-switcher", [c("KeyJ", { meta: true, alt: true, shift: true })], true)).toEqual({ ok: true });
+  });
+
+  it("still lets the switcher's own chords, with and without Shift, be set and read", () => {
+    expect(setKeys("lane-switcher", [c("KeyU", { ctrl: true })], true)).toEqual({ ok: true });
+    expect(shortcutFor(press("u", "KeyU", { ctrlKey: true, shiftKey: true }), true)).toEqual({ kind: "lane-switcher" });
+    expect(setKeys("lane-switcher", [], true)).toEqual({ ok: true });
+    expect(setKeys("stop", [c("KeyU", { ctrl: true, shift: true })], true)).toEqual({ ok: true });
+  });
+});
+
 
 describe("Reset on one action does not give back a key another action has (item 99, CodeRabbit's finding on PR 129)", () => {
   it("is refused, naming the action and the key, and leaves the action as it was; the other action can then give the key up", () => {

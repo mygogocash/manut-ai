@@ -24,6 +24,9 @@ One page lists every shortcut by group (Go to, Chat, Panels, Terminals, Help). I
 - The two terminal splits are one pair for the bottom panel's terminals and a session's split panes. A split key cannot be given
   one of the fixed pane keys (close, move between, step, move, zoom, even out). The terminal's text keys (font size, line and
   word editing, copy link) are not checked: a split key given one of them takes it inside a terminal.
+- A Ctrl+Alt key on a letter, a digit or punctuation does not act on AltGr, which some layouts report as Ctrl and Alt together, so a
+  character typed with it is the field's; Ctrl+Alt with an arrow, an F key, Enter or Esc still acts. The lane switcher's chord
+  with Shift added also opens it (Shift goes back), so no other action can be given that chord.
 - Fixed, each listed with its reason (a Fixed tag): an approval card's 1, 2 and 3, so that nothing is allowed by a key the person
   did not mean; Command+W on a Mac, which is the menu's Close Window; and the terminal's own pane and text keys.
 
