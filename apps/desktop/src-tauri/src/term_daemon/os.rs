@@ -664,9 +664,9 @@ const ENDING_WAIT: Duration = Duration::from_millis(250);
 /// macOS stops describing a program to the plain look (`proc_pidinfo`'s argument 0, which `running::process_start` uses)
 /// as it begins to end, and a program that printed to its terminal stays ending, with its wait status not come, until
 /// that output is read or for up to 600 ms: the kernel holds the terminal's last close for its output to drain (XNU's
-/// `ptsclose`, 60 ticks), and the daemon reads a terminal only after its open (item 153m). The look that also finds zombies (argument 1) describes the
-/// program throughout, with its own start time. Only `started_or_ended` uses it: a Stop still checks a program with the
-/// plain look, so a program that is ending is never signalled (S8).
+/// `ptsclose`, 60 ticks), and the daemon reads a terminal only after its open (item 153m). The look that also finds
+/// zombies (argument 1) describes the program throughout, with its own start time. Only `started_or_ended` uses it: a
+/// Stop still checks a program with the plain look, so a program that is ending is never signalled (S8).
 fn ending_start(pid: u32) -> Option<u64> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
