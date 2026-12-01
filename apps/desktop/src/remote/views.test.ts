@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { DecisionChallenges, decisionChallenge, fromBase64Url, toBase64Url, verifyPasskeyRegistration, type Grant } from "@manut/remote-channel";
-import { MachineViews, VIEW_LEASE_MS, viewQuiet } from "./views";
+import { MachineViews, VIEW_LEASE_MS, viewQuiet, type ViewTarget } from "./views";
 import { Server } from "./serve";
 import { FakeChats } from "./testkit/chats";
 import { ManualClock } from "./testkit/clock";
@@ -17,7 +17,7 @@ async function setup() {
   if (!key.ok) throw new Error(key.refused);
   let raw = { mime: "image/png", data: toBase64Url(PNG), width: 100, height: 80 };
   const native = crypto.randomUUID();
-  const host = { open: vi.fn(async (_port: number): Promise<{view:string}> => ({ view: native })),
+  const host = { open: vi.fn(async (_target: ViewTarget): Promise<{view:string}> => ({ view: native })),
     picture: vi.fn(async (_view: string) => raw), control: vi.fn(async () => {}), input: vi.fn(async () => true), close: vi.fn(async () => {}) };
   const views = new MachineViews(host, clock, () => clock.now);
   const grants = new Map<string, Grant>([A,B].map((id) => [id, { level: "work", terminal: false, manage: false }]));
@@ -84,7 +84,7 @@ it("a port the shell says none of this machine's previews listen on is refused, 
   // Which ports its own previews listen on is the shell's to say (preview_view.rs), and it answers a stranger's with a word.
   s.host.open.mockRejectedValueOnce("no_preview");
   expect(await s.act({ t: "view_open", port: 22 })).toMatchObject({ t: "refused", reason: "not_taken" });
-  expect(s.host.open).toHaveBeenCalledWith(22);
+  expect(s.host.open).toHaveBeenCalledWith({ port: 22 });
   expect(s.host.close).not.toHaveBeenCalled();
   // No view exists, so there is nothing to take control of or to look at, under any name. Taking control asks first and is then
   // told there is nothing; a picture asks nothing, and this session has not acted yet, so it is refused for want of that.

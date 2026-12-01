@@ -25,7 +25,7 @@ it("carries only a raster across the encrypted channel and closes on narrowing, 
     const opened = await session.request({ ...open, passkey: { challengeId: c.nonce, credentialId: toBase64Url(a.credentialId), clientDataJSON: toBase64Url(a.clientDataJSON), authenticatorData: toBase64Url(a.authenticatorData), signature: toBase64Url(a.signature) } });
     expect(opened).toMatchObject({t:"done", view:expect.stringMatching(/^[0-9a-f-]{36}$/)});
     const view = opened.view;
-    expect(host.open).toHaveBeenCalledWith(3000);
+    expect(host.open).toHaveBeenCalledWith({ port: 3000 });
     // Typing with no hold is refused across the real channel, as the machine's half refuses it, and nothing reaches the window.
     expect(await session.request({ t: "view_input", view, action: { kind: "text", text: "ignored" } })).toMatchObject({ t: "refused", reason: "not_taken" });
     expect(host.input).not.toHaveBeenCalled();

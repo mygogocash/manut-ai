@@ -20,6 +20,10 @@
 //   send      words to an existing coding chat through route, with Work
 //   picture   a raster attached to a chat, selected by bubble and index, with Watch
 //   revoke    the host's Unpair, at any level; a passkey each time unless removing itself
+//   sim_list  this Mac's phone simulators (item 110): the tools found, and each device's id, name, system and state, with
+//             Work and no passkey
+//   sim_power start or shut down one of them, with Work and the session's passkey; erasing one stays on the Mac
+//             (`sim_erase` is refused by name). A simulator's screen is a view: `view_open` with `simulator` for `port`
 //
 // Work's first start or send on each channel, and the first after 15 idle minutes, needs its device's passkey before
 // acting. The challenge binds the channel and exact request; the grace period never answers a lane's asks for it. A preview's
@@ -67,7 +71,9 @@ import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 import type { MachineManagement, ManageDevices } from "./manage";
 import { MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, type MovePart, type MoveRoad } from "@manut/machine-client";
-import { MachineViews, VIEW_REQUESTS, viewAction, viewQuiet } from "./views";
+import { MachineViews, VIEW_REQUESTS, viewAction, viewQuiet, type ViewTarget } from "./views";
+import { SIM_ACTIONS, SIM_ID, type SimAction } from "@manut/machine-client";
+import { SIM_REQUESTS, type MachineSimulators } from "./simulators";
 import type { ViewAction } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
 import type { MachineMoves } from "./moves";
@@ -132,6 +138,8 @@ export interface ServeDeps {
   readonly work?: MachineWork;
   readonly terminals?: MachineTerminals;
   readonly views?: MachineViews;
+  /** This Mac's phone simulators (item 110, simulators.ts). Without it `sim_list` and `sim_power` are not served. */
+  readonly simulators?: MachineSimulators;
   /** Moving a project, as the source and as the target (item 108i, moves.ts). Without it the three `move_` requests are not served. */
   readonly moves?: MachineMoves;
   /** The road a channel came by, so a move over the relay is held to the relay's smaller limit; null when it is not known, which
@@ -200,7 +208,7 @@ export class Server {
   }
 
   get requests(): readonly string[] {
-    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
+    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
@@ -226,7 +234,7 @@ export class Server {
     const allowed = this.#covered(deviceId, rule);
     if (allowed !== null) return refuse(allowed);
     if ((MOVE_REQUESTS as readonly string[]).includes(name)) return this.#move(deviceId, sessionId, id, name, request, refuse, rule);
-    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
+    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -248,19 +256,30 @@ export class Server {
 
   async #work(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
     const fields: Record<string, string[]> = {
-      view_open: ["port", "passkey"], view_input: ["view", "action", "passkey"], view_close: ["view", "passkey"],
+      view_open: ["port", "simulator", "passkey"], view_input: ["view", "action", "passkey"], view_close: ["view", "passkey"],
       term_open: ["project", "cols", "rows", "passkey"], term_input: ["terminal", "data"], term_resize: ["terminal", "cols", "rows"], term_close: ["terminal"],
       status: [], projects: [], start: ["project", "agent", "model", "effort", "title", "message", "passkey"],
       send: ["chat", "message", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
+      sim_list: [], sim_power: ["simulator", "action", "passkey"],
       update: ["now", "turns", "passkey"], report: [], pair_code: ["passkey"], pair_allow: ["digits", "grant", "passkey"], set_level: ["device", "grant", "passkey"],
     };
     if (Object.keys(request).some((key) => !["t", "id", ...(fields[name] ?? [])].includes(key))) return refuse("malformed");
     const work = this.#deps.work;
-    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
-    let payload: { port: number } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
+    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
+    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
     if (name === "view_open") {
-      if (typeof request.port !== "number" || !Number.isInteger(request.port) || request.port < 1 || request.port > 65535) return refuse("malformed");
-      payload = { port: request.port };
+      // Exactly one of a preview's port and a simulator's id: the passkey binds whichever it is, as it bound the port.
+      if ((request.port === undefined) === (request.simulator === undefined)) return refuse("malformed");
+      if (request.simulator !== undefined) {
+        if (typeof request.simulator !== "string" || !SIM_ID.test(request.simulator)) return refuse("malformed");
+        payload = { simulator: request.simulator };
+      } else {
+        if (typeof request.port !== "number" || !Number.isInteger(request.port) || request.port < 1 || request.port > 65535) return refuse("malformed");
+        payload = { port: request.port };
+      }
+    } else if (name === "sim_power") {
+      if (typeof request.simulator !== "string" || !SIM_ID.test(request.simulator) || !SIM_ACTIONS.includes(request.action as SimAction)) return refuse("malformed");
+      payload = { simulator: request.simulator, action: request.action as SimAction };
     } else if (name === "view_input" || name === "view_close") {
       const view = text(request.view, 64);
       if (!view) return refuse("malformed");
@@ -330,7 +349,7 @@ export class Server {
         const views = this.#deps.views;
         if (!views) return refuse("not_offered");
         if (name === "view_open") {
-          const view = await views.open(device, sessionId, (payload as { port: number }).port, may);
+          const view = await views.open(device, sessionId, payload as ViewTarget, may);
           current.last = this.#deps.now();
           return [{ t: "done", id, view }];
         }
@@ -359,6 +378,20 @@ export class Server {
           : name === "term_resize" ? await terms.resize(device, sessionId, terminal, request.cols as number, request.rows as number)
           : await terms.closeOwned(device, sessionId, terminal);
         return ok ? [{ t: "done", id }] : refuse("no_terminal");
+      }
+      if ((SIM_REQUESTS as readonly string[]).includes(name)) {
+        const sims = this.#deps.simulators;
+        if (!sims) return refuse("not_offered");
+        if (name === "sim_list") {
+          const simulators = await sims.list();
+          const after = may();
+          return after ? refuse(after) : [{ t: "simulators", id, simulators }];
+        }
+        const p = payload as { simulator: string; action: SimAction };
+        const why = await sims.power(p.simulator, p.action, may);
+        if (why) return refuse(why);
+        current.last = this.#deps.now();
+        return [{ t: "done", id }];
       }
       if (name === "update") {
         const p = payload as { now: boolean; turns: string[] };

@@ -1,0 +1,111 @@
+// A machine's phone simulators as every client reads them (item 110, docs/phone-simulators.md): `sim_list`'s answer read as
+// `unknown`, `sim_power` and a simulator's view signed for exactly what they name, and nothing asked of a machine that does
+// not offer them or of a connection without Work.
+import { answerOption, importSharedSecret, toBase64Url, type Grant } from "@manut/remote-channel";
+import { describe, expect, it } from "vitest";
+import { Machines } from "../src/machines";
+import { MachinePreview } from "../src/preview";
+import type { MacBackend } from "../src/remote";
+import type { MacLink, Message } from "../src/session";
+import { SIM_ID, readSimDevice, readSimListing, simTakesInput } from "../src/simulators";
+import { memoryVault } from "../src/vault";
+import { ManualClock, StandInPasskeys, settle } from "./kit";
+
+const ID = "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f";
+const IPHONE = "ios:0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9";
+const PIXEL = "android:Pixel_Test_API_36";
+const LISTING = { ios: "ready", android: "ready", devices: [
+  { id: IPHONE, name: "iPhone 18 Pro", platform: "ios", system: "iOS 27.2", state: "on" },
+  { id: PIXEL, name: "Pixel_Test_API_36", platform: "android", system: "Android", state: "off" },
+] };
+
+describe("reading a listing", () => {
+  it("keeps only devices with a known id, name, system and state", () => {
+    expect(readSimListing(LISTING)).toEqual(LISTING);
+    expect(readSimDevice({ ...LISTING.devices[0], platform: "android" })).toBeNull();
+    expect(readSimDevice({ ...LISTING.devices[0], id: "ios:booted" })).toBeNull();
+    expect(readSimDevice({ ...LISTING.devices[0], name: "" })).toBeNull();
+    expect(readSimDevice({ ...LISTING.devices[0], name: "a\u0000b" })).toBeNull();
+    expect(readSimDevice({ ...LISTING.devices[0], state: "on fire" })).toBeNull();
+    expect(readSimDevice({ ...LISTING.devices[0], system: "x".repeat(41) })).toBeNull();
+    expect(readSimListing({ ios: "ready", android: "unknown", devices: "many" })).toEqual({ ios: "ready", android: "failed", devices: [] });
+    expect(readSimListing({ devices: Array.from({ length: 300 }, () => LISTING.devices[0]) }).devices).toHaveLength(200);
+  });
+
+  it("names a device only by an id a machine gives, and gives taps only to Android", () => {
+    for (const bad of ["ios:all", "android:-no-window", "android:x y", "ios:", ""]) expect(SIM_ID.test(bad), bad).toBe(false);
+    expect(simTakesInput(PIXEL)).toBe(true);
+    expect(simTakesInput(IPHONE)).toBe(false);
+  });
+});
+
+async function setup(requests = ["list", "status", "view_open", "view_input", "view_close", "sim_list", "sim_power"]) {
+  const vault = memoryVault(), clock = new ManualClock(), passkeys = new StandInPasskeys(), sent: Message[] = [];
+  const state = { grant: { level: "work", terminal: false, manage: false } as Grant };
+  const status = (): Message => ({ t: "status", grant: state.grant, requests, binding: "channel:one",
+    status: { name: "one", atOnce: 2, working: 0, waiting: 0, disk: { level: "ok", free: 100 }, agents: [] } });
+  await vault.save({ hostId: "one", deviceId: crypto.randomUUID().toUpperCase(), doorToken: new Uint8Array(32), k: await importSharedSecret(new Uint8Array(32)), credentialId: passkeys.credentialId, pairedAt: 0, rpId: "test" });
+  let link!: MacLink;
+  const challenge = async (words: unknown) => ({ t: "challenge", binding: "channel:one", revision: 1, nonce: toBase64Url(new Uint8Array(32).fill(5)), expiresAt: clock.now + 60_000, option: await answerOption(JSON.stringify(words)) });
+  const backend: MacBackend = { vault, timers: clock, now: () => clock.now, passkeys, relay: async () => "on", pair: async () => ({ ok: false, why: "bad_link" }), connect: async () => {
+    link = { onEvent: null, onEnd: null, close() {}, request: async (m) => {
+      sent.push(m);
+      if (m.t === "status") return status();
+      if (m.t === "list") return { t: "chats", chats: [] };
+      if (m.t === "sim_list") return { t: "simulators", simulators: LISTING };
+      if (m.t === "sim_power") return m.passkey ? { t: "done" } : challenge(["sim_power", { simulator: m.simulator, action: m.action }]);
+      if (m.t === "view_open") return m.passkey ? { t: "done", view: ID } : challenge(["view_open", { simulator: m.simulator }]);
+      return { t: "done" };
+    } };
+    return { ok: true, link };
+  } };
+  const machines = new Machines(backend); await machines.start(); await settle();
+  return { machines, remote: machines.entries[0]!.remote, state, sent, passkeys, link: () => link, status };
+}
+
+describe("on a machine", () => {
+  it("lists its simulators at Work, and asks nothing at Answer or of a machine that does not offer them", async () => {
+    const s = await setup();
+    try {
+      expect(await s.remote.listSimulators()).toEqual(LISTING);
+      s.state.grant = { level: "answer", terminal: false, manage: false }; s.link().onEvent?.(s.status()); await settle();
+      const count = s.sent.length;
+      expect(await s.remote.listSimulators()).toBeNull();
+      expect(s.sent).toHaveLength(count);
+    } finally { s.machines.dispose(); }
+    const old = await setup(["list", "status", "view_open", "view_input", "view_close"]);
+    try {
+      const count = old.sent.length;
+      expect(await old.remote.listSimulators()).toBeNull();
+      expect(old.sent).toHaveLength(count);
+    } finally { old.machines.dispose(); }
+  });
+
+  it("starts or shuts down a simulator signed for exactly that device and that act, and never names an erase", async () => {
+    const s = await setup();
+    try {
+      expect(await s.remote.powerSimulator(PIXEL, "boot")).toMatchObject({ t: "done" });
+      const sent = s.sent.filter((m) => m.t === "sim_power");
+      expect(sent[0]).toEqual({ t: "sim_power", simulator: PIXEL, action: "boot" });
+      expect(sent[1]).toMatchObject({ t: "sim_power", simulator: PIXEL, action: "boot", passkey: expect.any(Object) });
+      expect(s.passkeys.signed).toHaveLength(1);
+      const count = s.sent.length;
+      expect(await s.remote.powerSimulator(PIXEL, "erase" as never)).toBeNull();
+      expect(await s.remote.powerSimulator("ios:booted", "boot")).toBeNull();
+      expect(s.sent).toHaveLength(count);
+    } finally { s.machines.dispose(); }
+  });
+
+  it("opens a simulator's screen as a view signed for that simulator", async () => {
+    const s = await setup();
+    try {
+      const p = await s.remote.openSimulator(IPHONE);
+      expect(p).toBeInstanceOf(MachinePreview);
+      expect(s.sent.filter((m) => m.t === "view_open")[0]).toEqual({ t: "view_open", simulator: IPHONE });
+      await p!.close();
+      const count = s.sent.length;
+      expect(await s.remote.openSimulator("android:-wipe-data")).toBeNull();
+      expect(s.sent).toHaveLength(count);
+    } finally { s.machines.dispose(); }
+  });
+});

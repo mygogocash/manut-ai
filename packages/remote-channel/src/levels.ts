@@ -6,7 +6,7 @@
 // Three levels, each with everything of the one before:
 //   watch    see the chats and their asks, say No, stop a turn, see pictures and the machine's state
 //   answer   also Allow once and answer questions, each with a passkey: exactly what a phone could do before this item
-//   work     also start lanes, message coding chats, view the preview, move projects
+//   work     also start lanes, message coding chats, view the preview and phone simulators, move projects
 // and two permissions that only Work holds:
 //   terminal open a terminal
 //   manage   update the machine, pair a device from afar, change levels, see its masked report
@@ -96,6 +96,10 @@ export const REQUEST_TABLE: ReadonlyMap<string, Row> = new Map<string, Row>([
   ["view_open", rule("work", "session")],
   ["view_input", rule("work", "session")],
   ["view_close", rule("work", "session")],
+  // This machine's phone simulators (item 110): listing them only reads; starting or shutting one down spends the
+  // machine's memory, so it asks as `start` does. Erasing one is `sim_erase` below, which stays on the machine.
+  ["sim_list", rule("work", "none")],
+  ["sim_power", rule("work", "session")],
   ["move_list", rule("work", "none")],
   ["move_out", rule("work", "each")],
   ["move_in", rule("work", "each")],
@@ -131,6 +135,8 @@ export const STAYS_ON_MACHINE: ReadonlySet<string> = new Set([
   "sign_in",
   "vault",
   "settings",
+  // Erasing a phone simulator takes away its apps and their data, which the person at the phone cannot see (item 110).
+  "sim_erase",
 ]);
 
 /** Whether `grant` holds what `rule` needs. A grant this build does not understand holds nothing. */

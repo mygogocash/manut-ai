@@ -254,7 +254,7 @@ describe("the Mac and a phone through the real relay", () => {
     // A raster by its signature, with words in it that no frame may carry readable: its bytes are the screen the person sees.
     const picture = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, ...new TextEncoder().encode("private-picture-marker"));
     const host = {
-      open: vi.fn(async (_port: number) => ({ view: "native-view" })),
+      open: vi.fn(async (_target: unknown) => ({ view: "native-view" })),
       picture: vi.fn(async (_view: string) => ({ mime: "image/png", data: toB64Url(picture), width: 8, height: 8 })),
       control: vi.fn(async () => {}), input: vi.fn(async () => true), close: vi.fn(async () => {}),
     };

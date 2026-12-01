@@ -24,6 +24,7 @@
 ///   subscription.
 import { MachineTerminal, terminalBytes } from "./terminal";
 import { MachinePreview, PREVIEW_ID } from "./preview";
+import { SIM_ACTIONS, SIM_ID, readSimListing, type SimAction, type SimListing } from "./simulators";
 import { answerOption, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
@@ -831,11 +832,32 @@ export class MacRemote {
     this.#previews.clear();
   }
   async openPreview(port: number): Promise<MachinePreview | null> {
-    if (!this.#visible || this.#openingPreview || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return this.#openView({ port });
+  }
+  /** A phone simulator's screen on the machine (item 110), as a preview's is: pictures, and Take control for an Android
+   *  device. The machine opens it only on one of its own simulators that is on. */
+  async openSimulator(id: string): Promise<MachinePreview | null> {
+    if (!SIM_ID.test(id)) return null;
+    return this.#openView({ simulator: id });
+  }
+  /** The machine's phone simulators (item 110), or null when it has none to offer or this connection lacks Work. */
+  async listSimulators(): Promise<SimListing | null> {
+    if (!this.may("sim_list")) return null;
+    const answer = await this.#ask({ t: "sim_list" });
+    return answer?.t === "simulators" ? readSimListing(answer.simulators) : null;
+  }
+  /** Starts or shuts down one of the machine's simulators, with Work's passkey; erasing one stays on the machine. */
+  async powerSimulator(id: string, action: SimAction): Promise<Message | null> {
+    if (!SIM_ID.test(id) || !SIM_ACTIONS.includes(action)) return null;
+    return this.#operate("sim_power", { simulator: id, action });
+  }
+  async #openView(target: { port: number } | { simulator: string }): Promise<MachinePreview | null> {
+    if (!this.#visible || this.#openingPreview) return null;
     this.#openingPreview = true;
     const link = this.#link, generation = this.#previewGeneration;
     try {
-      const answer = await this.#operate("view_open", { port });
+      const answer = await this.#operate("view_open", target);
       if (answer?.t !== "done" || typeof answer.view !== "string" || !PREVIEW_ID.test(answer.view)) return null;
       const id = answer.view;
       if (this.#link !== link || !this.#visible || generation !== this.#previewGeneration || !this.may("view_input")) {

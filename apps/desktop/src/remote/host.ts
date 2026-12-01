@@ -44,6 +44,7 @@ import { type PushStore, PushPlan, memoryPushStore } from "./push";
 import { askTold, toldReady } from "../lib/askTold";
 import { type ChatSources, type MacActions, Server } from "./serve";
 import type { MachineViews } from "./views";
+import type { MachineSimulators } from "./simulators";
 import type { MachineTerminals, RemoteTerminalRow } from "./terminals";
 import type { MachineMoves } from "./moves";
 import type { MachineWork } from "./work";
@@ -62,6 +63,8 @@ export interface RemoteMacDeps {
   readonly work?: MachineWork;
   readonly terminals?: MachineTerminals;
   readonly views?: MachineViews;
+  /** This Mac's phone simulators for a device with Work (item 110, simulators.ts). */
+  readonly simulators?: MachineSimulators;
   readonly moves?: MachineMoves;
   readonly manage?: MachineManagement;
   now(): number;
@@ -300,6 +303,7 @@ export class RemoteMac {
       } } : undefined,
       terminals: this.#deps.terminals,
       views: this.#deps.views,
+      simulators: this.#deps.simulators,
       revoke: (deviceId) => this.unpair(deviceId),
       manage: this.#deps.manage,
       devices: {

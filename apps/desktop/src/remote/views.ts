@@ -1,4 +1,5 @@
-// A viewer owns one native preview on one authenticated channel. Nothing here accepts an address or executable page.
+// A viewer owns one native preview, or one phone simulator's screen (item 110), on one authenticated channel. Nothing here
+// accepts an address or executable page.
 import { fromBase64Url, toBase64Url } from "@manut/remote-channel";
 import { PREVIEW_MAX_BYTES, PREVIEW_PART, validateRaster, type ViewAction } from "@manut/machine-client";
 import type { Timers } from "./link";
@@ -6,8 +7,10 @@ import type { Timers } from "./link";
 export const VIEW_REQUESTS = ["view_open", "view_input", "view_close"] as const;
 export const VIEW_LEASE_MS = 15_000;
 export interface ViewPicture { mime: string; data: string; width: number; height: number }
+/** What a view shows: a preview by its port (108g), or a phone simulator by the id the machine listed (item 110). */
+export type ViewTarget = { port: number } | { simulator: string };
 export interface ViewHost {
-  open(port: number): Promise<{ view: string }>;
+  open(target: ViewTarget): Promise<{ view: string }>;
   picture(view: string): Promise<ViewPicture | null>;
   control(view: string, held: boolean): Promise<void>;
   input(view: string, input: Extract<ViewAction, { kind: "click" | "text" }>): Promise<boolean>;
@@ -66,10 +69,11 @@ export class MachineViews {
     if (t.may()) { void this.close(view).catch(() => undefined); return null; }
     return t;
   }
-  async open(device: string, session: string, port: number, may: () => string | null): Promise<string> {
+  async open(device: string, session: string, target: ViewTarget, may: () => string | null): Promise<string> {
     if (may()) throw new Error("level");
-    // The native host resolves the port from live Previews roots and their listeners, and constructs loopback itself.
-    const { view: native } = await this.host.open(port);
+    // The native host resolves a port from live Previews roots and their listeners, and constructs loopback itself; a
+    // simulator only from the shell's own list of this Mac's devices that are on.
+    const { view: native } = await this.host.open(target);
     if (may()) { await this.host.close(native); throw new Error("closed"); }
     const view = crypto.randomUUID();
     const t: Live = { view, native, device, session, held: false, active: true, may, timer: null, last: null, frame: null, reading: false, io: Promise.resolve() };
