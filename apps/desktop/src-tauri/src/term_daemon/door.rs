@@ -33,10 +33,10 @@ const LOG_BYTES: u64 = 256 * 1024;
 /// `flock` by taking it, and lets it go at once: the app before it sends a frame and while it waits for a daemon it
 /// started, Settings' status, a test's readiness poll. Between a starting daemon's creating `daemon.lock` and its locking
 /// it, such a check holds the lock for that moment, and a daemon that gave up at the first refusal ended there (once in
-/// nine loaded runs of the daemon's tests on 1 Dec). A live daemon holds its lock for its whole life, so the wait
-/// replaces nothing: a second daemon still never takes a live one's place (S5), it only exits a second later. A second
-/// leaves the trust probe's three inside the five an app waits for the socket.
-const LOCK_WAIT: Duration = Duration::from_secs(1);
+/// nine loaded runs of the daemon's tests on 1 Dec). It waits only while the lock file names no running daemon
+/// (`waitable`): one that finds a live daemon's record still exits at once (S5). A second leaves the trust probe's three
+/// inside the five an app waits for the socket.
+pub const LOCK_WAIT: Duration = Duration::from_secs(1);
 /// A successor waits longer, because its predecessor lets go of the lock only once it has handed over (153g).
 const SUCCESSOR_LOCK_WAIT: Duration = Duration::from_secs(5);
 
@@ -77,27 +77,59 @@ fn record(file: &mut File) -> io::Result<Lock> {
 fn record_for(file: &mut File, older: bool) -> io::Result<Lock> {
     let mut bytes = Vec::new();
     file.take(4097).read_to_end(&mut bytes)?;
-    if bytes.len() > 4096 {
-        return Err(invalid());
-    }
-    let lock: Lock = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let lock = parse(&bytes)?;
     if lock.protocol != 1
         || !(lock.version == super::app_version()
             || older && handover::compatible(&lock.version, super::app_version()))
-        || lock.pid == 0
-        || crate::running::process_start(lock.pid) != Some(lock.started)
+        || !alive(&lock)
     {
         return Err(invalid());
     }
     Ok(lock)
 }
+/// A record as a daemon writes it: at most 4 KiB, with no field it does not know.
+fn parse(bytes: &[u8]) -> io::Result<Lock> {
+    if bytes.len() > 4096 {
+        return Err(invalid());
+    }
+    serde_json::from_slice(bytes).map_err(|_| invalid())
+}
+/// Whether the process a record names still runs: its pid, with the start time it had when it wrote the record, so a
+/// later process given the same pid does not count.
+fn alive(lock: &Lock) -> bool {
+    lock.pid != 0 && crate::running::process_start(lock.pid) == Some(lock.started)
+}
 
-/// Takes the daemon's own lock, trying again every 10 ms while another process holds it, for at most `wait` (item 153l).
-/// A lock still held at the end is a live daemon's, which this one never replaces or signals (S5); a SIGTERM ends the
-/// wait at once.
-fn take(lock: &File, wait: Duration) -> io::Result<()> {
+/// Whether a lock found held may be waited for (item 153l): only while its file names no running process. The file is
+/// empty from a starting daemon's creating it until that daemon writes its record, and names a process that has ended
+/// once its daemon is gone; either way what holds the lock is a check, which lets go at once, or a daemon still starting,
+/// which writes its record soon. A record of a running process is a live daemon's whatever its version: a hand-over
+/// begins only when the daemon's version is not the app's (`Backend::reach`), so the predecessor's record is never of the
+/// version a daemon the app starts runs, and `record` would not pass for it. A file that cannot be read as a record is left
+/// alone, as every held lock was before 153l. It is read at offset 0 without moving the file's own offset, from which the
+/// daemon writes its record once the lock is its own.
+fn waitable(file: &File) -> bool {
+    use std::os::unix::fs::FileExt;
+    let mut bytes = [0u8; 4097];
+    match file.read_at(&mut bytes, 0) {
+        Ok(0) => true,
+        Ok(n) => parse(&bytes[..n]).is_ok_and(|lock| !alive(&lock)),
+        Err(_) => false,
+    }
+}
+
+/// Takes the daemon's own lock (item 153l). A lock found held is tried again every 10 ms, for at most `wait`, while its
+/// file names no running daemon (`waitable`). A new daemon that finds a running daemon's record exits at once, as it did
+/// before 153l: that daemon may be handing its lock to a successor that already holds its terminals (153g), and a daemon
+/// that took the lock in between would leave them to end (S9, S13). A successor waits for its predecessor whatever the
+/// record says. A lock still held at the end is a live daemon's, which this one never replaces or signals (S5); a SIGTERM
+/// ends the wait at once.
+fn take(lock: &File, wait: Duration, successor: bool) -> io::Result<()> {
     let until = Instant::now() + wait;
     while !os::lock(lock)? {
+        if !successor && !waitable(lock) {
+            return Err(refusal("lock: its file names a running daemon"));
+        }
         if Instant::now() >= until || os::stopped() {
             return Err(refusal("lock: another process held it for the whole wait"));
         }
@@ -765,13 +797,15 @@ impl std::error::Error for BindFallback {}
 fn serve(path: &Path, key: &Zeroizing<[u8; 32]>, initial: Option<Terminals>) -> io::Result<()> {
     let dir = os::Directory::open(path, true)?;
     let mut lock = dir.file("daemon.lock", true, true)?;
+    let successor = initial.is_some();
     take(
         &lock,
-        if initial.is_some() {
+        if successor {
             SUCCESSOR_LOCK_WAIT
         } else {
             LOCK_WAIT
         },
+        successor,
     )?;
     if !dir.same_file("daemon.lock", &lock) {
         return Err(invalid());
@@ -1328,7 +1362,7 @@ mod tests {
                 .unwrap()
         };
         // A free lock is taken at once, with no wait at all.
-        take(&open(), Duration::ZERO).unwrap();
+        take(&open(), Duration::ZERO, false).unwrap();
 
         let check = open();
         assert!(os::lock(&check).unwrap());
@@ -1338,7 +1372,7 @@ mod tests {
         });
         let begun = Instant::now();
         let daemon = open();
-        take(&daemon, LOCK_WAIT).unwrap();
+        take(&daemon, LOCK_WAIT, false).unwrap();
         assert!(begun.elapsed() >= Duration::from_millis(100));
         release.join().unwrap();
         drop(daemon);
@@ -1346,7 +1380,7 @@ mod tests {
         let live = open();
         assert!(os::lock(&live).unwrap());
         let begun = Instant::now();
-        let refused = take(&open(), Duration::from_millis(200)).unwrap_err();
+        let refused = take(&open(), Duration::from_millis(200), false).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
         assert!(begun.elapsed() >= Duration::from_millis(200));
         // The live holder still has it.
@@ -1355,9 +1389,83 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Item 153l, the lead's review. A new daemon waits for a held lock only while its file names no running process, and
+    /// a successor waits for its predecessor's whatever the file says. Reading the file never moves the daemon's own offset,
+    /// from which it writes its record once the lock is its own.
+    #[test]
+    fn a_held_lock_is_waited_for_only_while_its_file_names_no_running_daemon() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("m153l-record-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("daemon.lock");
+        let open = || {
+            fs::OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap()
+        };
+        let me = std::process::id();
+        let started = crate::running::process_start(me).unwrap();
+        let ours = super::super::app_version();
+        let record = |pid: u32, started: u64, version: &str| {
+            serde_json::json!({"pid": pid, "started": started, "version": version, "protocol": 1})
+                .to_string()
+        };
+        // What a check or a daemon still starting holds: a file with nothing in it yet, or the record of a daemon that has
+        // ended (its pid now another process's, or none). The lock is waited for, and the offset stays at the start.
+        for contents in [String::new(), record(me, 0, ours), record(0, started, ours)] {
+            fs::write(&path, &contents).unwrap();
+            let check = open();
+            assert!(os::lock(&check).unwrap());
+            let release = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(check);
+            });
+            let daemon = open();
+            take(&daemon, LOCK_WAIT, false).unwrap();
+            assert_eq!(
+                (&daemon).stream_position().unwrap(),
+                0,
+                "reading the record moved the offset the daemon writes its own from"
+            );
+            release.join().unwrap();
+        }
+        // A running daemon's record: of this version, of the older one a hand-over's predecessor has, or of a newer one; and
+        // a file that is not a record at all. A new daemon gives up at once, long before its wait would end, and a
+        // successor waits until the holder lets go, as a predecessor does once it has handed over.
+        for contents in [
+            record(me, started, ours),
+            record(me, started, "0.0.0"),
+            record(me, started, "99.0.0"),
+            "not a record".into(),
+        ] {
+            fs::write(&path, &contents).unwrap();
+            let live = open();
+            assert!(os::lock(&live).unwrap());
+            let begun = Instant::now();
+            let refused = take(&open(), Duration::from_secs(5), false).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+            assert!(
+                begun.elapsed() < Duration::from_secs(1),
+                "a new daemon waited beside a running daemon's lock ({contents})"
+            );
+            let release = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(live);
+            });
+            take(&open(), SUCCESSOR_LOCK_WAIT, true).unwrap();
+            release.join().unwrap();
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// The wait fits the time the daemon's start is given: with the trust probe's three seconds it stays inside the five
-    /// an app waits for a daemon it started (`Backend::reach`), and a daemon that meets a live one's lock still ends well
-    /// inside the four seconds `s5_held_lock_without_socket_is_untouched` allows it.
+    /// an app waits for a daemon it started (`Backend::reach`), and a daemon kept out by one still starting ends well
+    /// inside the four seconds the S5 tests allow it.
     #[test]
     fn the_lock_wait_fits_the_start_an_app_waits_for() {
         assert!(LOCK_WAIT + health::DEADLINE < Duration::from_secs(5));

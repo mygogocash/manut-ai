@@ -78,8 +78,10 @@ impl Daemon {
         let until = Instant::now() + Duration::from_secs(8);
         while door::inspect(&self.dir).is_err() {
             if let Some(status) = self.child.try_wait().unwrap() {
-                // Item 153l: a daemon that held its lock says in its log which startup step ended it. One that never held
-                // it touched nothing (S5), so a folder with a `daemon.lock` and no log means another process held the lock.
+                // Item 153l: a daemon that holds its lock and has opened its log says there which startup step ended it.
+                // One that ended before then wrote nothing, so an empty log names no step: another process's lock, a folder
+                // or lock file the checks refuse, an `flock` error, a lock file replaced once it was locked, a refused log
+                // and a key that never came all end a start that way. The status and the folder's names narrow it down.
                 panic!(
                     "daemon exited before its socket was ready ({status}); its folder holds {:?} and its log says {:?}",
                     names(&self.dir),
@@ -589,44 +591,117 @@ fn s5_held_lock_without_socket_is_untouched() {
     assert!(door::connect(&temp.0, Zeroizing::new(KEY)).is_err());
 }
 
+/// Writes a daemon its key and returns once it has taken it. The daemon closes its end of the pipe as soon as it holds its
+/// 32 bytes, and its next steps are its folder and its lock, so a write here then fails. The bytes written before that stay
+/// in the pipe unread.
+fn key_taken(key: &mut ChildStdin) -> Instant {
+    key.write_all(&KEY).unwrap();
+    let until = Instant::now() + Duration::from_secs(8);
+    while key.write_all(&[0]).is_ok() {
+        assert!(Instant::now() < until, "the daemon did not take its key");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Instant::now()
+}
+
 /// Item 153l. Whatever checks that a daemon is there (the app's wait for one it started, Settings' status, `Daemon::ready`
 /// here) can only test its lock by taking it, so a check made between a starting daemon's creating `daemon.lock` and its
 /// locking it holds the lock for that moment. Once in nine loaded runs of this file a daemon that met one exited before its
 /// socket was ready. Here the lock is held from before the daemon starts until it has read its key and a moment more, so it
-/// meets the lock held: it must still be running when the lock is let go, and come up. A lock held for good is still
-/// never taken (the test above).
+/// meets the lock held: it must still be running when the lock is let go, and come up. A first start finds the file the
+/// check made, with nothing in it; a later one finds the record of the daemon before it, which has ended. Neither names a
+/// running daemon, so both are waited for, and the daemon writes its own record whole from the start of the file
+/// (`Daemon::ready` reads it). A lock held for good, or under a running daemon's record, is still never taken (the tests
+/// above and below).
 #[test]
 fn s5_a_lock_a_check_holds_for_a_moment_at_the_start_is_waited_for() {
+    for after_one_that_ended in [false, true] {
+        let temp = Temp::new();
+        if after_one_that_ended {
+            let mut before = Daemon::start(&temp.0);
+            before.ready();
+            shutdown(&mut before);
+            assert!(fs::metadata(temp.0.join("daemon.lock")).unwrap().len() > 0);
+        }
+        let check = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .open(temp.0.join("daemon.lock"))
+            .unwrap();
+        assert_eq!(
+            unsafe { libc::flock(check.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+            0
+        );
+        let (mut daemon, mut key) = Daemon::spawn(&temp.0, None);
+        key_taken(&mut key);
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            daemon.child.try_wait().unwrap().is_none(),
+            "the daemon gave up on a lock a check held for a moment (after one that ended: {after_one_that_ended}): its \
+             folder holds {:?}",
+            names(&temp.0)
+        );
+        drop(check);
+        daemon.ready();
+        shutdown(&mut daemon);
+    }
+}
+
+/// Item 153l, the lead's review. A new daemon that finds a running daemon's record in the lock file ends at once, as it did
+/// before 153l, and never waits beside it: the daemon that holds the lock may be handing it to its successor, which already
+/// holds that daemon's terminals (153g), and a new daemon still trying when the lock is let go would win it about half the
+/// time and leave them to end (S9, S13). A plain live daemon is one case. The tests cannot sign a successor, so a hand-over
+/// is played by a stand-in predecessor: a lock held under the record of a running process of an older version, as a
+/// predecessor's always is (`Backend::reach` hands over only when the daemon's version is not the app's).
+#[test]
+fn s5_a_new_daemon_that_finds_a_running_daemons_record_ends_at_once() {
     let temp = Temp::new();
-    let check = OpenOptions::new()
-        .create_new(true)
+    let mut live = Daemon::start(&temp.0);
+    live.ready();
+    let lock = fs::read(temp.0.join("daemon.lock")).unwrap();
+    let log = fs::read(temp.0.join("daemon.log")).unwrap();
+    let socket = fs::metadata(temp.0.join("daemon.sock")).unwrap().ino();
+    ends_at_once(&temp.0);
+    assert_eq!(fs::read(temp.0.join("daemon.lock")).unwrap(), lock);
+    assert_eq!(fs::read(temp.0.join("daemon.log")).unwrap(), log);
+    assert_eq!(fs::metadata(temp.0.join("daemon.sock")).unwrap().ino(), socket);
+    shutdown(&mut live);
+
+    let temp = Temp::new();
+    let predecessor = held_lock(&temp.0, 1, "0.0.0", std::process::id());
+    let lock = fs::read(temp.0.join("daemon.lock")).unwrap();
+    ends_at_once(&temp.0);
+    // It touched nothing (S5), and once the predecessor lets go, as it does when it has handed over, the lock is free for
+    // the successor.
+    assert_eq!(names(&temp.0), ["daemon.lock"]);
+    assert_eq!(fs::read(temp.0.join("daemon.lock")).unwrap(), lock);
+    drop(predecessor);
+    let successor = OpenOptions::new()
         .read(true)
         .write(true)
-        .mode(0o600)
         .open(temp.0.join("daemon.lock"))
         .unwrap();
     assert_eq!(
-        unsafe { libc::flock(check.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        unsafe { libc::flock(successor.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
         0
     );
-    let (mut daemon, mut key) = Daemon::spawn(&temp.0, None);
-    key.write_all(&KEY).unwrap();
-    // The daemon closes its end of the pipe once it holds its 32 bytes, and its next steps are its folder and its lock, so
-    // a write here then fails. The bytes written before that stay in the pipe unread.
-    let until = Instant::now() + Duration::from_secs(8);
-    while key.write_all(&[0]).is_ok() {
-        assert!(Instant::now() < until, "the daemon did not take its key");
-        std::thread::sleep(Duration::from_millis(5));
+}
+
+/// Starts a daemon in `dir`, whose lock another holds under a running process's record, and checks that it ends long before
+/// a wait for the lock could (`door::LOCK_WAIT`), counted from the moment it took its key.
+fn ends_at_once(dir: &Path) {
+    let (mut daemon, mut key) = Daemon::spawn(dir, None);
+    let took = key_taken(&mut key);
+    while daemon.child.try_wait().unwrap().is_none() {
+        assert!(
+            took.elapsed() < door::LOCK_WAIT / 2,
+            "a new daemon kept trying beside a running daemon's lock"
+        );
+        std::thread::sleep(Duration::from_millis(2));
     }
-    std::thread::sleep(Duration::from_millis(150));
-    assert!(
-        daemon.child.try_wait().unwrap().is_none(),
-        "the daemon gave up on a lock a check held for a moment: its folder holds {:?}",
-        names(&temp.0)
-    );
-    drop(check);
-    daemon.ready();
-    shutdown(&mut daemon);
+    assert!(!daemon.child.try_wait().unwrap().unwrap().success());
 }
 
 #[test]
