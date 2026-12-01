@@ -1,8 +1,9 @@
 // serve.ts, the only code that turns a phone's request into something the Mac does: the six requests each reach the
 // right store action and nothing else, everything else is refused by name, and an Allow reaches the store only through a
 // one-use challenge the phone's passkey answered for that device, that ask, the revision it saw and Allow once.
-import { DecisionChallenges, type StoredPasskey, decisionChallenge, fromBase64Url, toBase64Url, verifyPasskeyRegistration } from "@manut/remote-channel";
+import { DECISION_DEVICE_LIMIT, DECISION_LIMIT, DecisionChallenges, type StoredPasskey, decisionChallenge, fromBase64Url, toBase64Url, verifyPasskeyRegistration } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
+import { MAX_PHONES } from "./keys";
 import { DEFAULT_GRANT, type Grant, REQUEST_TABLE, STAYS_ON_MACHINE } from "./levels";
 import type { SourceApproval } from "./project";
 import { REQUESTS, type ServeDeps, Server } from "./serve";
@@ -376,10 +377,19 @@ describe("Allow once", () => {
     expect(s.chats.done).toEqual([]);
   });
 
-  it("has at most sixteen challenges waiting", async () => {
+  it("holds a phone that asks and never answers to its own share, and another phone's Allow still goes through", async () => {
+    // Every phone a Mac pairs, each at its full share, fits in what waits at once: no phone's share refuses another's (108m).
+    expect(MAX_PHONES * DECISION_DEVICE_LIMIT).toBeLessThanOrEqual(DECISION_LIMIT);
     const s = await setup();
-    for (let i = 0; i < 16; i++) expect(await s.send(PHONE, { t: "allow", chat: "buddy", ask: "req-1", revision: 1 })).toMatchObject({ t: "challenge" });
-    expect(await s.send(PHONE, { t: "allow", chat: "buddy", ask: "req-1", revision: 1 })).toMatchObject({ reason: "busy" });
+    const ask = () => s.send(PHONE, { t: "allow", chat: "buddy", ask: "req-2", revision: 1 });
+    for (let i = 0; i < DECISION_DEVICE_LIMIT; i++) expect(await ask()).toMatchObject({ t: "challenge" });
+    for (let i = 0; i < 20; i++) expect(await ask()).toMatchObject({ reason: "busy" });
+    // The other phone asks while the first holds its share, and its Allow is settled as if the first had asked nothing.
+    expect(await s.allow(OTHER, { chat: "buddy", ask: "req-1", revision: 1 })).toMatchObject({ t: "done" });
+    expect(s.chats.done).toEqual([{ action: "allowOnce", chat: "buddy", ask: "req-1", by: OTHER }]);
+    // The first phone's share frees as its challenges expire.
+    s.advance(60_000);
+    expect(await ask()).toMatchObject({ t: "challenge" });
   });
 
   it("acts on nothing once the phone was unpaired, or the switch turned off, while its answer was checked", async () => {

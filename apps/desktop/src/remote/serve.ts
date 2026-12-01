@@ -425,7 +425,8 @@ export class Server {
         return perform();
       });
       // A picture only looks, so once the 15 minutes have passed it is refused here and never challenged: nobody answers a
-      // challenge for a poll, and each one issued would sit among the sixteen that Allow and Start share for a whole minute.
+      // challenge for a poll, and each one issued would hold one of the four places that this device's Allow and Start share
+      // (`DECISION_DEVICE_LIMIT`) for a whole minute.
       if (quiet === "look") return refuse("passkey_required");
       const issued = await this.#deps.challenges.issue({ deviceId: device, requestId: askBinding(bound.chat, bound.askId), revision: 1, optionId }, this.#deps.now());
       return [{ t: "challenge", id, binding: askBinding(bound.chat, bound.askId), revision: 1, option: optionId, nonce: toBase64Url(issued.nonce), expiresAt: issued.expiresAt }];

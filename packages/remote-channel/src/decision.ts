@@ -5,9 +5,10 @@ import { type PasskeyAssertion, type PasskeyRefusal, type RelyingParty, type Sto
 
 /// The one-use challenge behind every Allow from a phone, ported from GoSpark's
 /// `RemoteDecisionChallenges` (`Shared/Remote/RemoteDecisionChallenges.swift`): it lasts 60
-/// seconds, at most 16 wait at once, and an answer spends it whether it holds or not, so no
-/// challenge can be tried twice. GoSpark bound the challenge to the device, the command id and the
-/// whole command through the bytes the phone signed (`RemoteAuthentication.signingPayload`); here
+/// seconds, at most 28 wait at once and at most 4 of them for any one device, and an answer spends
+/// it whether it holds or not, so no challenge can be tried twice. GoSpark bound the challenge to
+/// the device, the command id and the whole command through the bytes the phone signed
+/// (`RemoteAuthentication.signingPayload`); here
 /// it is bound to the device, the approval request, the revision the person saw and the option
 /// they chose (approval-core's `Decision`), through the challenge the passkey signs:
 ///
@@ -23,7 +24,20 @@ import { type PasskeyAssertion, type PasskeyRefusal, type RelyingParty, type Sto
 /// settles a request once.
 
 export const DECISION_TTL_MS = 60_000;
-export const DECISION_LIMIT = 16;
+/// The most challenges that wait at once, every device's together: the seven devices a Mac pairs
+/// at most (`MAX_PHONES` in the desktop's `remote/keys.ts`, which a test there holds to this), at
+/// `DECISION_DEVICE_LIMIT` each. GoSpark's sixteen became twenty-eight with item 108m, so that the
+/// devices' shares together never fill it.
+export const DECISION_LIMIT = 28;
+/// The most challenges one device may hold at once (item 108m). Every ask that needs a passkey
+/// takes one (Allow, an answer, Start, a move), and one never answered holds it for its whole
+/// minute, so with no share a device that asked and never answered filled every place and refused
+/// every other device's Allow and Start for a minute. Seven shares fit in `DECISION_LIMIT`, so a
+/// device's full share refuses that device and no other. Four leaves room for what a person leaves
+/// behind within a minute and waits out its minute: a passkey sheet cancelled, or a second step
+/// refused before its passkey was read (a question reworded or closed while they looked at Face ID,
+/// a move whose list changed).
+export const DECISION_DEVICE_LIMIT = 4;
 const MAX_ID_CHARS = 1_024;
 const LABEL = utf8("manut-remote-v1 decision");
 
@@ -139,13 +153,17 @@ export class DecisionChallenges {
     return this.#entries.size;
   }
 
-  /// A new challenge for one decision. Refused as `busy` while sixteen unexpired ones wait.
+  /// A new challenge for one decision. Refused as `busy` while `DECISION_LIMIT` unexpired ones wait,
+  /// or `DECISION_DEVICE_LIMIT` of them wait for this device.
   async issue(binding: DecisionBinding, now: number): Promise<IssuedChallenge> {
     const bound = checkedBinding(binding);
     const nonce = draw(this.#random, 32);
     const challenge = await decisionChallenge(nonce, bound);
-    // From here to the insert nothing awaits, so two issues at once cannot both pass the cap.
+    // From here to the insert nothing awaits, so two issues at once cannot both pass either cap.
     for (const [id, entry] of this.#entries) if (!(now < entry.expiresAt)) this.#entries.delete(id);
+    let held = 0;
+    for (const entry of this.#entries.values()) if (entry.binding.deviceId === bound.deviceId) held++;
+    if (held >= DECISION_DEVICE_LIMIT) throw new RemoteChannelError("busy");
     if (this.#entries.size >= DECISION_LIMIT) throw new RemoteChannelError("busy");
     const id = toBase64Url(nonce);
     const expiresAt = now + DECISION_TTL_MS;

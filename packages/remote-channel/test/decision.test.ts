@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DECISION_DEVICE_LIMIT,
   DECISION_LIMIT,
   DECISION_TTL_MS,
   type DecisionBinding,
@@ -20,6 +21,8 @@ import { FLAG, RP, assertion, newAuthenticator } from "./passkey";
 
 const T0 = 1_790_000_000_000;
 const ALLOW: DecisionBinding = { deviceId: DEVICE_ID, requestId: "req-42", revision: 3, optionId: "yes_once" };
+/** The `n`th of the devices a test needs beyond the two the support names, in the form a device id takes. */
+const numbered = (n: number): string => `${n.toString(16).toUpperCase().padStart(8, "0")}-0000-4000-8000-000000000000`;
 
 /// Issues a challenge and builds the phone's answer to it, signed by `signer` (by default the
 /// device's own passkey), for the binding `answerFor` (by default the one issued).
@@ -164,13 +167,50 @@ describe("decision challenges", () => {
     expect((await vault.verify(answer, { deviceId: OTHER_DEVICE_ID, passkey: other.passkey, rp: RP, now: T0 + 1 })).ok).toBe(true);
   });
 
-  it("at most sixteen wait at once; an expired one makes room", async () => {
-    expect(DECISION_LIMIT).toBe(16);
+  it("at most twenty-eight wait at once, the seven shares a Mac can pair; an expired one makes room", async () => {
+    expect(DECISION_LIMIT).toBe(28);
+    expect(DECISION_LIMIT % DECISION_DEVICE_LIMIT).toBe(0);
     const vault = new DecisionChallenges();
-    for (let i = 0; i < DECISION_LIMIT; i++) await vault.issue({ ...ALLOW, requestId: `req-${i}` }, T0);
-    expect(await refusal(() => vault.issue(ALLOW, T0 + 1))).toBe("busy");
-    expect((await vault.issue(ALLOW, T0 + DECISION_TTL_MS)).expiresAt).toBe(T0 + 2 * DECISION_TTL_MS);
+    // Seven devices with full shares fill every place, so an eighth finds no room though its own share is empty.
+    const devices = Array.from({ length: DECISION_LIMIT / DECISION_DEVICE_LIMIT + 1 }, (_, n) => numbered(n));
+    for (const deviceId of devices.slice(0, -1)) {
+      for (let i = 0; i < DECISION_DEVICE_LIMIT; i++) await vault.issue({ ...ALLOW, deviceId, requestId: `req-${i}` }, T0);
+    }
+    expect(vault.size).toBe(DECISION_LIMIT);
+    expect(await refusal(() => vault.issue({ ...ALLOW, deviceId: devices.at(-1)! }, T0 + 1))).toBe("busy");
+    expect((await vault.issue({ ...ALLOW, deviceId: devices.at(-1)! }, T0 + DECISION_TTL_MS)).expiresAt).toBe(T0 + 2 * DECISION_TTL_MS);
     expect(vault.size).toBe(1);
+  });
+
+  it("one device holds at most four at once, and its full share refuses it and no other device", async () => {
+    expect(DECISION_DEVICE_LIMIT).toBe(4);
+    // The system's random: a seeded one repeats its nonces every eight draws, and every ask draws one, refused or not.
+    const vault = new DecisionChallenges();
+    const device = await newAuthenticator();
+    // A device that asks and never answers holds its four, and is refused every ask after them, for whatever request.
+    const held = [];
+    for (let i = 0; i < DECISION_DEVICE_LIMIT; i++) held.push(await vault.issue({ ...ALLOW, requestId: `req-${i}` }, T0 + i));
+    for (let i = 0; i < 20; i++) {
+      expect(await refusal(() => vault.issue({ ...ALLOW, requestId: `more-${i}`, optionId: `o-${i}` }, T0 + 10 + i))).toBe("busy");
+    }
+    expect(vault.size).toBe(DECISION_DEVICE_LIMIT);
+    // Every other device a Mac can pair finds its own share free, all of it, while the first holds its own.
+    const others = [OTHER_DEVICE_ID, ...Array.from({ length: 5 }, (_, n) => numbered(n))];
+    for (const deviceId of others) {
+      for (let i = 0; i < DECISION_DEVICE_LIMIT; i++) await vault.issue({ ...ALLOW, deviceId, requestId: `req-${i}` }, T0 + 30);
+    }
+    expect(vault.size).toBe((others.length + 1) * DECISION_DEVICE_LIMIT);
+    // An answer spends one of the device's own, and it may ask once more.
+    const first = held[0]!;
+    const answer = { challengeId: first.id, requestId: "req-0", revision: ALLOW.revision, optionId: ALLOW.optionId, ...(await assertion(device, first.challenge)) };
+    expect((await vault.verify(answer, { deviceId: DEVICE_ID, passkey: device.passkey, rp: RP, now: T0 + 40 })).ok).toBe(true);
+    await vault.issue({ ...ALLOW, requestId: "req-44" }, T0 + 41);
+    expect(await refusal(() => vault.issue({ ...ALLOW, requestId: "req-45" }, T0 + 42))).toBe("busy");
+    // One that expires frees its place too (the second was issued at T0 + 1), and Unpair frees them all.
+    expect((await vault.issue({ ...ALLOW, requestId: "req-46" }, T0 + 1 + DECISION_TTL_MS)).expiresAt).toBe(T0 + 1 + 2 * DECISION_TTL_MS);
+    expect(await refusal(() => vault.issue({ ...ALLOW, requestId: "req-47" }, T0 + 1 + DECISION_TTL_MS))).toBe("busy");
+    expect(vault.revoke(DEVICE_ID)).toBe(DECISION_DEVICE_LIMIT);
+    await vault.issue(ALLOW, T0 + 1 + DECISION_TTL_MS);
   });
 
   it("refuses a binding it cannot bind", async () => {
