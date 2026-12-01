@@ -193,7 +193,8 @@ export function paneIn(tabId: number, paneId: number): TermPane | null {
 /** The one pane shown in the second window, or none (item 163k). Its slot stays in its tab's layout, so it is the same place it comes back to
  *  and what is split, closed or moved around it moves the placeholder with it; `PaneBody` draws the placeholder in the slot and the
  *  pane's terminal and shell are left as they were. There is one second window, so naming a pane puts any other back. A pane that the
- *  tab named does not hold is no change. When it comes back (`null`) the focused pane takes the keyboard it had. True when something changed. */
+ *  tab named does not hold is no change. True when something changed. The keyboard goes back to a pane that had it by `PaneBody`, which
+ *  gives it to the focused pane whenever its terminal is mounted again. */
 export function setPaneAway(at: PaneAddress | null): boolean {
   if (at && !paneIn(at.tabId, at.paneId)) return false;
   let changed = false;
@@ -212,7 +213,7 @@ export function setPaneAway(at: PaneAddress | null): boolean {
     return { ...tab, panes };
   });
   if (!changed) return false;
-  set({ tabs, ...(at ? {} : { focus: state.focus + 1 }) });
+  set({ tabs });
   return true;
 }
 

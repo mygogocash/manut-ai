@@ -219,12 +219,19 @@ describe("a panel pane's shell, in the panel", () => {
     expect(h.shell.closes).toEqual([]);
   });
 
-  it("credits what the shell printed before the host had named it once, when the id is known, not before and not twice", async () => {
+  it("credits what the shell printed before the host had named it once, when the id is known: not before, and not twice", async () => {
+    // the host has not answered yet, and the shell has printed: the page draws it and owes the credit, which it has no shell to give
+    let release!: () => void;
+    h.shell.gate = new Promise<void>((resolve) => (release = resolve));
     h.shell.printOnStart = "early";
     addTerminalTab();
     await mount(1);
     await vi.waitFor(() => expect(paneOwner(1, 1)).not.toBeNull());
     await until(() => rowsOf(h.made[0])[0] === "early", "the early output to be drawn");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.shell.acks).toEqual([]);
+    // the id arrives: what was owed is acknowledged to that shell, once
+    release();
     await until(() => h.shell.acks.length >= 1, "the owed credit");
     print(0, "later");
     await until(() => h.shell.acks.length >= 2, "the credit");

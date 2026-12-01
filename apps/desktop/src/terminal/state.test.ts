@@ -131,14 +131,14 @@ describe("a pane open in the second window", () => {
     expect(panesOf(getTermPanel().tabs[0].layout)).toContain(2);
     expect(paneIn(1, 2)?.away).toBe(true);
     // coming back clears it and takes nothing else: the pane is the very place it was, and no other pane is away
-    const focus = getTermPanel().focus;
+    const keyboard = getTermPanel().tabs[0].focus;
     expect(setPaneAway(null)).toBe(true);
     const back = getTermPanel().tabs[0];
     expect(back.panes.some((p) => p.away)).toBe(false);
     expect(back.panes.every((p) => !("away" in p))).toBe(true);
     expect(panesOf(back.layout)).toContain(2);
-    // and it takes the keyboard the tab's focused pane had
-    expect(getTermPanel().focus).toBeGreaterThan(focus);
+    // which pane has the keyboard is the tab's, not the placeholder's: coming back does not move it
+    expect(back.focus).toBe(keyboard);
   });
 
   it("moves with the pane when the layout around it is rearranged, and stays a slot of its tab through a zoom", () => {
