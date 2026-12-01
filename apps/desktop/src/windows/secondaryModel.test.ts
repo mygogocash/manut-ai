@@ -31,7 +31,7 @@ describe("the screen for a state", () => {
     expect(REFUSALS.every(isRefusal)).toBe(true);
     expect(new Set(REFUSALS).size).toBe(15);
     expect(isRefusal("something_else")).toBe(false);
-    for (const reason of REFUSALS) for (const had of [null, snapshot()]) expect(["loading", "disconnected", "failed"]).toContain(screenOf(waiting(reason, had), true).kind);
+    for (const reason of REFUSALS) for (const had of [null, snapshot()]) expect(["loading", "disconnected", "failed", "ready"]).toContain(screenOf(waiting(reason, had), true).kind);
   });
 
   it("is loading only while the shell says main has published nothing yet, and only for as long as there is patience", () => {
@@ -47,20 +47,29 @@ describe("the screen for a state", () => {
     }
   });
 
-  it("is disconnected at once for every other refusal, since the shell has said it cannot answer and there is nothing to wait out", () => {
+  it("is disconnected at once for every other refusal while it has no view, since the shell has said it cannot answer and there is nothing to wait out", () => {
     for (const reason of REFUSALS.filter((r) => r !== "snapshot_required" && !FINAL.includes(r))) {
       expect(kinds(waiting(reason)), reason).toEqual(["disconnected", "disconnected"]);
-      expect(kinds(waiting(reason, snapshot())), reason).toEqual(["disconnected", "disconnected"]);
     }
-    // having shown a snapshot before, a window that is told main has nothing is not loading again
-    expect(kinds(waiting("snapshot_required", snapshot()))).toEqual(["disconnected", "disconnected"]);
+  });
+
+  it("keeps the lane it has, saying it is waiting, for every refusal that waiting can clear: a person is typing in it, and it is not replaced by a message", () => {
+    for (const reason of REFUSALS.filter((r) => !FINAL.includes(r))) {
+      expect(screenOf(waiting(reason, snapshot("Fix the cart")), true), reason).toEqual({ kind: "ready", title: "Fix the cart", stale: true });
+      expect(screenOf(waiting(reason, snapshot("Fix the cart")), false), reason).toEqual({ kind: "ready", title: "Fix the cart", stale: true });
+    }
+    // having shown a view before, a window that is told main has nothing is not loading again either
+    expect(kinds(waiting("snapshot_required", snapshot()))).toEqual(["ready", "ready"]);
+    // a view that is not a lane's has nothing to keep until the terminal view of item 163j
+    const terminal: Snapshot = { ...snapshot(), view: { kind: "terminal", offset: 0, totalBytes: 0, data: "", columns: 80, rows: 24 } };
+    expect(kinds(waiting("not_available", terminal))).toEqual(["disconnected", "disconnected"]);
   });
 
   it("is ready with the lane's title once main has answered, whatever the patience, and a title only for a lane", () => {
-    expect(screenOf(ready(snapshot("Fix the cart")), true)).toEqual({ kind: "ready", title: "Fix the cart" });
-    expect(screenOf(ready(snapshot("Fix the cart")), false)).toEqual({ kind: "ready", title: "Fix the cart" });
+    expect(screenOf(ready(snapshot("Fix the cart")), true)).toEqual({ kind: "ready", title: "Fix the cart", stale: false });
+    expect(screenOf(ready(snapshot("Fix the cart")), false)).toEqual({ kind: "ready", title: "Fix the cart", stale: false });
     const terminal: Snapshot = { ...snapshot(), view: { kind: "terminal", offset: 0, totalBytes: 0, data: "", columns: 80, rows: 24 } };
-    expect(screenOf(ready(terminal), true)).toEqual({ kind: "ready", title: "" });
+    expect(screenOf(ready(terminal), true)).toEqual({ kind: "ready", title: "", stale: false });
   });
 });
 
@@ -95,7 +104,7 @@ describe("the model", () => {
     expect(seen).toHaveLength(1);
     // and main answering at last is a screen like any other
     s.set(ready(snapshot("Late lane")));
-    expect(model.getSnapshot()).toEqual({ kind: "ready", title: "Late lane" });
+    expect(model.getSnapshot()).toEqual({ kind: "ready", title: "Late lane", stale: false });
     expect(seen).toHaveLength(2);
     model.stop();
   });
@@ -110,7 +119,7 @@ describe("the model", () => {
     expect(model.getSnapshot()).toBe(first);
     expect(told).not.toHaveBeenCalled();
     s.set(ready(snapshot("Renamed", 3)));
-    expect(model.getSnapshot()).toEqual({ kind: "ready", title: "Renamed" });
+    expect(model.getSnapshot()).toEqual({ kind: "ready", title: "Renamed", stale: false });
     expect(told).toHaveBeenCalledTimes(1);
     model.stop();
   });
@@ -119,9 +128,9 @@ describe("the model", () => {
     const s = source(ready());
     const model = createSecondaryModel(s.src);
     s.set(waiting("not_available", snapshot()));
-    expect(model.getSnapshot().kind).toBe("disconnected");
+    expect(model.getSnapshot()).toEqual({ kind: "ready", title: "Lane", stale: true });
     s.set(ready(snapshot("Lane", 2)));
-    expect(model.getSnapshot().kind).toBe("ready");
+    expect(model.getSnapshot()).toEqual({ kind: "ready", title: "Lane", stale: false });
     s.set(waiting("stale_owner", snapshot()));
     expect(model.getSnapshot().kind).toBe("failed");
     model.stop();
@@ -172,12 +181,12 @@ describe("over the real view client and the shell's own answers", () => {
     expect(model.getSnapshot().kind).toBe("loading");
     expect((await shell.bridgeFor("main").publish(snapshot("Checkout"))).ok).toBe(true);
     await client.resync();
-    expect(model.getSnapshot()).toEqual({ kind: "ready", title: "Checkout" });
+    expect(model.getSnapshot()).toEqual({ kind: "ready", title: "Checkout", stale: false });
     client.stop();
     model.stop();
   });
 
-  it("is disconnected when the shell does not answer, and ready again when it does", async () => {
+  it("keeps its lane, waiting, when the shell does not answer, and is whole again when it does; with no lane yet it is disconnected", async () => {
     const shell = new FakeShell(assignedTo(lane()));
     await shell.bridgeFor("main").publish(snapshot("Checkout"));
     const client = createViewClient(shell.assigned, shell.bridgeFor("secondary"));
@@ -186,9 +195,10 @@ describe("over the real view client and the shell's own answers", () => {
     expect(model.getSnapshot().kind).toBe("ready");
     shell.failNext.set("snapshot", 1);
     await client.resync();
-    expect(model.getSnapshot().kind).toBe("disconnected");
+    // the view it has stays, saying it waits, and is whole again when the shell answers
+    expect(model.getSnapshot()).toEqual({ kind: "ready", title: "Checkout", stale: true });
     await client.resync();
-    expect(model.getSnapshot().kind).toBe("ready");
+    expect(model.getSnapshot()).toEqual({ kind: "ready", title: "Checkout", stale: false });
     client.stop();
     model.stop();
   });

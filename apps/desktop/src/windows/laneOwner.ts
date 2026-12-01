@@ -14,7 +14,10 @@ export interface LaneAccess {
   read(target: LaneTarget): LanePresentation | null;
   subscribe(wake: () => void): () => void;
   draft(target: LaneTarget, text: string): void;
-  /** False when the existing send path says nothing was sent, which it also says when the call failed after it began. */
+  /** False when the existing send path says nothing was sent. It marks the message "Not sent" where it made one, which is all the main
+   *  window's own box goes by, and it is no effect to carry on from: the same words may be sent again. A throw means it may have been
+   *  attempted and its end is not known. (163d held a false answer as unknown too; that held the shell's one slot for ever after a send
+   *  to a lane whose agent had gone, and a window that cannot be answered cannot even ask to be given back: item 163g.) */
   send(target: LaneTarget, text: string): Promise<boolean>;
   /** False when there was nothing to stop, so nothing was attempted; a throw means it was attempted and its end is not known. */
   interrupt(target: LaneTarget): Promise<boolean>;
@@ -28,6 +31,10 @@ export interface LaneAccess {
   settle?(target: LaneTarget, item: ApprovalItem, choice: ApprovalChoice, how: Pick<SettleOptions, "shop" | "seen" | "beforeSend">): Promise<Settlement>;
   /** Takes the live buttons of the lane's asks away from the main window, until the returned function gives them back. */
   hold?(target: LaneTarget): () => void;
+  /** The window asked to give the lane back to main (item 163g). It only asks the display's state machine to do so and returns at once,
+   *  so the operation that carried the request ends before the return begins and does not wait for itself. A lane with no such
+   *  access refuses the request with no effect. */
+  requestReturn?(target: LaneTarget): void;
 }
 
 /** A change of the lane's own words reaches the shell at most this often. A streaming answer changes them many times a second,
@@ -58,6 +65,8 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   let body = "";
   let busy: Promise<void> | null = null;
   let dirty = false;
+  // Set when the display is being given back (quiesce): no further request is taken from the shell and no further words go out.
+  let closing = false;
   // The receipt of the operation main ran last, until the shell has it. An unknown one is told once and then kept: the shell holds
   // its one active slot until main settles it, and main does not guess an outcome.
   let completion: Receipt | null = null;
@@ -156,14 +165,15 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           access.draft(target, intent.action.text);
           break;
         case "send":
-          if (!(await access.send(target, intent.action.text))) return unsure;
+          // nothing was sent: refused with no effect, and the shell's slot is free for the next request
+          if (!(await access.send(target, intent.action.text))) return refused("not_available");
           break;
         case "interrupt":
           if (!(await access.interrupt(target))) return refused("not_available");
           break;
         // An answer to an ask goes through its render receipt and the one settlement entry (163e); a question's answer, a pane, a file, a
-        // terminal, a focus and a return arrive in their own items (163g to 163l). Until then each is refused here, with no effect,
-        // rather than reaching a path that was not built for a second window.
+        // terminal and a focus arrive in their own items (163h to 163l). Until then each is refused here, with no effect, rather than
+        // reaching a path that was not built for a second window. A return is 163g's, below.
         case "approval-response": {
           const ref = intent.action;
           const found = access.settle ? access.ask?.(target, ref.itemId) : null;
@@ -209,6 +219,12 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           }
           break;
         }
+        // The window's Return to main (item 163g): main takes the request and the display's state machine does the rest, after this
+        // operation has ended. Accepted means main took it, which is all a window can know of it before its window is gone.
+        case "return":
+          if (!access.requestReturn) return refused("not_available");
+          access.requestReturn(target);
+          break;
         default:
           return refused("not_available");
       }
@@ -275,16 +291,19 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
       // A request is taken before any newer words are published. The shell judges it against the snapshot it holds, which is what the
       // person saw; publishing first would make every request made while an answer streams look stale. The shell hands out one
       // operation at a time, so nothing is asked of it while an unknown outcome is held.
-      if (!completion && !stopped) {
+      if (!completion && !stopped && !closing) {
         const next = await bridge.drain();
         if (next.ok && next.value && !stopped) {
           // Kept before anything else is awaited, and retried as a receipt only, never as another effect.
           completion = await execute(next.value);
           told = false;
           dirty = true;
+          // An effect that ended after the binding was let go (the display gave up waiting for it, item 163g) still tells the shell how it
+          // ended, once: the shell's one slot is held until main does, and no later window could be made. Nothing is run again.
+          if (stopped) await tell();
         }
       }
-      if (!stopped) await publish();
+      if (!stopped && !closing) await publish();
     } catch {
       // Leave any receipt as it is: the next pass tells the shell again, and runs nothing again.
     }
@@ -327,6 +346,13 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     await resync();
     return {
       resync,
+      /** Takes no further request from the shell and publishes no more, ends the pass that is running (an effect already begun is
+       *  carried to its end, once, and never cancelled) and tells the shell how the last operation ended, so that its one slot is
+       *  free when the display is given back. Resolves when that has been done or tried; an outcome main could not know stays unknown. */
+      async quiesce(): Promise<void> {
+        closing = true;
+        await resync();
+      },
       stop() {
         stopped = true;
         unlisten();

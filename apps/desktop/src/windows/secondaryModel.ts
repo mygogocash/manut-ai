@@ -1,13 +1,14 @@
 import type { Refusal } from "./types";
 import type { ViewState } from "./viewClient";
 
-/** What a second window draws (item 163f), worked out from what its view client holds and nothing else. `ready` is only a title
- *  until 163g mounts the lane view there: it says the window was answered. */
+/** What a second window draws (item 163f, and the lane view of item 163g), worked out from what its view client holds and nothing else.
+ *  `ready` is the lane view. It stays while main is not answering (`stale`): a person is typing in it, and what they typed is kept in
+ *  it, so the view is not replaced by a message while the client reads again. Its actions wait for main, and say so. */
 export type Screen =
   | { readonly kind: "loading" }
   | { readonly kind: "disconnected" }
   | { readonly kind: "failed" }
-  | { readonly kind: "ready"; readonly title: string };
+  | { readonly kind: "ready"; readonly title: string; readonly stale: boolean };
 
 /** The part of the view client the screens read. */
 export interface ViewSource {
@@ -47,11 +48,11 @@ const FAILED: Screen = Object.freeze({ kind: "failed" });
 /** Loading is only the wait for the first snapshot, which the shell answers with `snapshot_required` until main has published one.
  *  Any other word from the shell before that, and the same word once the patience is spent, is a window that cannot reach main. */
 export function screenOf(state: ViewState, patient: boolean): Screen {
-  if (state.ready && state.snapshot) {
-    const view = state.snapshot.view;
-    return { kind: "ready", title: view.kind === "lane" ? view.title : "" };
-  }
+  const view = state.snapshot?.view;
+  if (state.ready && view) return { kind: "ready", title: view.kind === "lane" ? view.title : "", stale: false };
   if (state.reason && FINAL[state.reason]) return FAILED;
+  // a lane view already in hand stays, saying it is waiting, while the shell or main does not answer
+  if (view?.kind === "lane") return { kind: "ready", title: view.title, stale: true };
   if (!state.snapshot && state.reason === "snapshot_required" && patient) return LOADING;
   return DISCONNECTED;
 }
@@ -62,7 +63,7 @@ export interface SecondaryModel {
   stop(): void;
 }
 
-const same = (a: Screen, b: Screen) => a.kind === b.kind && (a.kind !== "ready" || (b.kind === "ready" && a.title === b.title));
+const same = (a: Screen, b: Screen) => a.kind === b.kind && (a.kind !== "ready" || (b.kind === "ready" && a.title === b.title && a.stale === b.stale));
 
 /** The screen to draw, as a store a view can subscribe to: it changes when the client's state does, and once when the patience for the
  *  first snapshot is spent. It keeps the same object while nothing changed, which `useSyncExternalStore` needs. It reads and sends
