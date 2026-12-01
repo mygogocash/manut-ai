@@ -322,6 +322,13 @@ program or reaches the network. What it does not understand is `unknown`, and as
   another host, a fetch, pull, clone or push to an address rather than a remote's name, a registry named on the command
   line and a package named by its address all ask, as anything that sends does. `git fetch` from a remote the project
   has stays a read.
+- **A real phone or a store goes live** (item 110, `docs/phone-simulators.md`). `adb install`, `install-multiple`,
+  `install-multi-package` and `uninstall`, `xcrun devicectl device install` and `device uninstall`, and `xcrun altool
+  --upload-app`, `--upload-package` and `--upload-asset-pack` put an app on a phone or in a store, so they ask at every
+  level and keep no rule, and the card says so (`kit.say.phone`); `xcrun altool --validate-app` and `xcrun notarytool
+  submit` send the app to Apple and are read as sending (`src/code/command/phone.ts`). `xcrun`'s and adb's own options
+  before the tool or command are stepped over as their help lists them, and one the reader does not know leaves the
+  command unknown. The simulators' own commands (`xcrun simctl`, `emulator`) ask as before.
 - **What cannot be read in advance.** xargs (the words it adds are not known), awk with any redirect or pipe after a
   print, gawk's `@`, a program that sets ARGV or reads ENVIRON, unpacking an archive, applying a patch, making a link
   (a later change to its path lands where it leads), `git clean -x`, zsh's `=word` and `>!`, and `>& file` read as the

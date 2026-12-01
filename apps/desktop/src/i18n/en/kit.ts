@@ -88,6 +88,7 @@ export const kit = {
   "kit.say.live": "Puts it live. Customers can see it.",
   "kit.say.thisMac": "Changes this Mac outside the project.",
   "kit.say.send": "Sends something to another computer.",
+  "kit.say.phone": "Installs an app on a phone, or sends one to a store.",
   "kit.say.script": "Runs the project's {name} script, which is not checked in advance.",
   "kit.say.unknown": "Runs {program}, which is not checked in advance.",
   "kit.say.opaque": "Runs a command that can't be read in advance.",

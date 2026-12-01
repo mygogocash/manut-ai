@@ -86,6 +86,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.live": "공개해요. 고객이 볼 수 있어요.",
   "kit.say.thisMac": "프로젝트 밖에서 이 Mac을 바꿔요.",
   "kit.say.send": "다른 컴퓨터로 무언가를 보내요.",
+  "kit.say.phone": "휴대폰에 앱을 설치하거나 스토어로 앱을 보내요.",
   "kit.say.script": "프로젝트의 {name} 스크립트를 실행해요. 미리 확인되지 않은 스크립트예요.",
   "kit.say.unknown": "{program}을(를) 실행해요. 미리 확인되지 않은 프로그램이에요.",
   "kit.say.opaque": "미리 읽을 수 없는 명령을 실행해요.",

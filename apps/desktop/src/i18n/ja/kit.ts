@@ -86,6 +86,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.live": "公開します。お客さまが見られるようになります。",
   "kit.say.thisMac": "プロジェクトの外で、この Mac を変えます。",
   "kit.say.send": "ほかのコンピュータに何かを送ります。",
+  "kit.say.phone": "スマートフォンにアプリを入れるか、ストアにアプリを送ります。",
   "kit.say.script": "プロジェクトの {name} スクリプトを実行します。事前に確認されていないスクリプトです。",
   "kit.say.unknown": "{program} を実行します。事前に確認されていないプログラムです。",
   "kit.say.opaque": "事前に読めないコマンドを実行します。",
