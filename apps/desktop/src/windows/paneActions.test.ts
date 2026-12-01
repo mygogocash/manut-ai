@@ -870,6 +870,73 @@ describe("closing and discarding reach main (item 163o)", () => {
   });
 });
 
+// Item 163p, the lead's review of 163o: Discard (and Load from disk, which also throws words away) was made against the base the window saw when its
+// turn came, and again against a view read again when the first try was refused for an older one. A buffer that moved in main between the person's
+// answer and that retry was discarded as it then was, which is not what they were asked about.
+describe("an action that throws words away is made against the version the person confirmed it on (item 163p)", () => {
+  /** A rig whose first request of kind `kind` finds main's buffer changed, as something in main can change it between the person's answer and
+   *  the request (the main window's own editor, or a save). The request that follows is refused for an older base, and is made again. */
+  async function movedAtFirst(kind: "file-discard" | "file-reload") {
+    let t: Rig | undefined;
+    let moved = false;
+    t = await rig({
+      wrap: (bridge) => ({
+        ...bridge,
+        enqueue: async (input) => {
+          if (input.action.kind === kind && !moved) {
+            moved = true;
+            heldBuffer(t!.dir, "src/a.ts")!.change("export const a = 'typed in main after the prompt';\n");
+          }
+          return bridge.enqueue(input);
+        },
+      }),
+    });
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 'unsaved';\n");
+    await flush(FILE_MS + 500);
+    return t;
+  }
+
+  it("refuses Discard when main's buffer has moved since the answer, and does not discard the words it holds now", async () => {
+    const t = await movedAtFirst("file-discard");
+    t.win.closeEdit();
+    expect(t.win.getState().file).toMatchObject({ discarding: true });
+    const outcome = await drive(t.win.discard());
+    expect(outcome.kind).not.toBe("done");
+    // main's buffer is as the move left it, still being edited, and the window's editor is open with the words it held
+    expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: true, text: "export const a = 'typed in main after the prompt';\n" });
+    expect(t.win.getState().file).toMatchObject({ editing: true });
+    // the first request was refused for an older base, and the second was never made against the newer one
+    expect(t.asked.filter((k) => k === "file-discard")).toHaveLength(1);
+  });
+
+  it("still discards in one request when nothing moved, and the person's answer is the version it carries", async () => {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 'unsaved';\n");
+    await flush(FILE_MS + 500);
+    t.win.closeEdit();
+    expect((await drive(t.win.discard())).kind).toBe("done");
+    expect(t.asked.filter((k) => k === "file-discard")).toHaveLength(1);
+    expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: false, text: "export const a = 1;\n" });
+  });
+
+  it("refuses Load from disk when main's buffer has moved since the answer, and keeps the words", async () => {
+    const t = await movedAtFirst("file-reload");
+    // a conflict: the agent changed the file, and the window's save found it
+    t.host.disk.set("src/a.ts", "export const a = 'the agent';\n");
+    await drive(t.win.save());
+    await flush(500);
+    expect(t.win.getState().file?.conflict).not.toBeNull();
+    const outcome = await drive(t.win.loadDisk());
+    expect(outcome.kind).not.toBe("done");
+    expect(heldBuffer(t.dir, "src/a.ts")!.get()).toMatchObject({ editing: true, text: "export const a = 'typed in main after the prompt';\n" });
+    expect(t.asked.filter((k) => k === "file-reload")).toHaveLength(1);
+  });
+});
+
 describe("a return to main never loses an unsaved edit", () => {
   it("passes the editor's words on before it asks for the lane back, and the buffer is still main's, unsaved, when the binding is let go", async () => {
     const t = await rig();
