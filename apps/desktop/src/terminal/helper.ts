@@ -73,10 +73,14 @@ export interface HelperSnapshot {
   readonly status: HelperStatus;
   readonly busy: boolean;
   readonly note: HelperNote | null;
+  /** The number the helper said runs when a press found another (`count_changed`): the button names it, so the next press
+   *  carries the helper's own count and never sticks on one the helper would always refuse (the status can count this app's
+   *  own terminals, which a stop does not compare with). Null: the status's number. */
+  readonly named: number | null;
 }
 
 export class HelperStore {
-  #snapshot: HelperSnapshot = { status: HELPER_OFF, busy: false, note: null };
+  #snapshot: HelperSnapshot = { status: HELPER_OFF, busy: false, note: null, named: null };
   readonly #listeners = new Set<() => void>();
   #revision = 0;
   constructor(readonly shell: HelperShell) {}
@@ -121,7 +125,7 @@ export class HelperStore {
     } catch {
       note = { kind: "failed" };
     }
-    this.#publish({ busy: false, note });
+    this.#publish({ busy: false, note, named: note.kind === "count_changed" ? note.now : null });
     await this.load();
   }
 }
@@ -129,6 +133,17 @@ export class HelperStore {
 /** Browser previews and the specs: a helper that lives in local storage, answering as the shell does, and recording
  *  each press, so a spec sees the card, the count it names and what the press did without a real helper. */
 const MOCK_KEY = "manut.mock.helper";
+
+/** What the stand-in's helper runs by its own list (`running`), which is what a press is compared with, as the shell compares with
+ *  the helper's list and not with the number the card shows; without one, the shown number. */
+function mockRunning(shown: number): number {
+  try {
+    const raw = JSON.parse(localStorage.getItem(MOCK_KEY) ?? "null") as { running?: unknown } | null;
+    return typeof raw?.running === "number" && Number.isInteger(raw.running) && raw.running >= 0 ? raw.running : shown;
+  } catch {
+    return shown;
+  }
+}
 
 /** The stand-in's helper: what a browser preview and the specs see, read the same way by the machine section's stand-in. */
 export function mockStatus(): HelperStatus {
@@ -152,13 +167,14 @@ function shell(): HelperShell {
       (mock.__manutHelperCalls ??= []).push(named);
       const status = mockStatus();
       if (!status.enabled || status.state !== "running") return { result: "no_helper" };
-      if (status.sessions !== named) return { result: "count_changed", now: status.sessions };
+      const running = mockRunning(status.sessions);
+      if (running !== named) return { result: "count_changed", now: running };
       try {
-        localStorage.setItem(MOCK_KEY, JSON.stringify({ ...status, state: "not_running", health: "unknown", sessions: 0 }));
+        localStorage.setItem(MOCK_KEY, JSON.stringify({ ...status, state: "not_running", health: "unknown", sessions: 0, running: 0 }));
       } catch {
         /* the stand-in keeps nothing */
       }
-      return { result: "stopped", ended: named };
+      return { result: "stopped", ended: running };
     },
   };
 }

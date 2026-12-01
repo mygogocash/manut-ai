@@ -102,6 +102,26 @@ describe("the store", () => {
     expect(store.snapshot().busy).toBe(false);
   });
 
+  it("after a press that found another number, the next press carries the helper's own count, so the button never sticks", async () => {
+    // the status counts this app's own 3 terminals, the helper's list 1: the press is compared with the list, as the shell does
+    let current = DEGRADED;
+    const shell: HelperShell = {
+      read: vi.fn(async () => current),
+      stop: vi.fn(async (named: number): Promise<StopResult> => {
+        if (named !== 1) return { result: "count_changed", now: 1 };
+        current = { ...HELPER_OFF, enabled: true, state: "not_running" };
+        return { result: "stopped", ended: 1 };
+      }),
+    };
+    const store = new HelperStore(shell);
+    await store.load();
+    await store.restart(store.snapshot().named ?? store.snapshot().status.sessions);
+    expect(store.snapshot()).toMatchObject({ named: 1, note: { kind: "count_changed", now: 1 } });
+    await store.restart(store.snapshot().named ?? store.snapshot().status.sessions);
+    expect(shell.stop).toHaveBeenLastCalledWith(1);
+    expect(store.snapshot()).toMatchObject({ named: null, note: { kind: "stopped", ended: 1 } });
+  });
+
   it("clears the note when the card leaves", async () => {
     const { store } = fixture(DEGRADED, { result: "count_changed", now: 4 });
     await store.restart(3);
@@ -139,5 +159,16 @@ describe("the browser stand-in answers as the shell does", () => {
     expect(store.snapshot().note).toEqual({ kind: "stopped", ended: 3 });
     expect(store.snapshot().status).toMatchObject({ state: "not_running", sessions: 0, health: "unknown" });
     expect(window.__manutHelperCalls).toEqual([2, 3]);
+  });
+
+  it("compares a press with its helper's own count, not with the number the card shows", async () => {
+    const { window } = page({ ...DEGRADED, running: 1 } as Partial<HelperStatus>);
+    const store = helperStore();
+    await store.load();
+    await store.restart(3);
+    expect(store.snapshot()).toMatchObject({ named: 1, note: { kind: "count_changed", now: 1 } });
+    await store.restart(store.snapshot().named!);
+    expect(store.snapshot().note).toEqual({ kind: "stopped", ended: 1 });
+    expect(window.__manutHelperCalls).toEqual([3, 1]);
   });
 });

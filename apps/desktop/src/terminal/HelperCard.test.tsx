@@ -42,6 +42,12 @@ describe("the degraded-helper card", () => {
     expect(view(DEGRADED, { kind: "failed" })).toContain('role="alert"');
   });
 
+  it("after a changed count names the helper's own number on the button, whatever the status counts (153i review)", () => {
+    const html = renderToString(<HelperCardView status={DEGRADED} busy={false} note={{ kind: "count_changed", now: 1 }} named={1} onRestart={noop} />);
+    expect(words(html)).toContain("Restart this terminal");
+    expect(words(html)).not.toContain("Restart these 3 terminals");
+  });
+
   it("stays to say how a restart went, once the helper is no longer degraded", () => {
     const html = view({ ...DEGRADED, health: "unknown", sessions: 0 }, { kind: "stopped", ended: 3 });
     expect(html).toContain('role="status"');

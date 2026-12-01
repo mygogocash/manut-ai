@@ -232,31 +232,26 @@ impl Client {
         self.inner.lanes.lock().unwrap().remove(id);
         Ok(())
     }
-    /// End `id` the way Stop everything does: the program is told to hang up, and the page's terminal for it hears that
-    /// it ended (a row the person closes is removed instead, which [`Client::close`] serves). The sink is taken out
-    /// first, so a byte still on its way is dropped and no late input or credit is sent for it.
-    pub fn stop(&self, id: &str) {
-        let sink = self.inner.sinks.lock().unwrap().remove(id);
-        self.inner.closing.lock().unwrap().insert(id.into());
-        let _ = self.request(Message::Close {
-            id: id.into(),
-            signal: messages::CloseSignal::Hangup,
-        });
-        if let Some(sink) = sink {
-            (sink.lock().unwrap())(crate::sessions::Output::Exit(None));
-        }
-    }
-    /// Hang up one session at a person's press (Stop everything, a degraded helper's Restart) and leave its sink in place,
-    /// so the page hears the session's own `exit` and shows the row ended. True when the daemon answered `closed`.
+    /// Hang up one session at a person's press (Stop everything, a degraded helper's Restart). When the helper answers
+    /// `closed`, the page's terminal for it hears that it ended, and its sink goes: the helper lets the app go of a session
+    /// before it signals it, so no `exit` of its own would ever come, and the app's count of what runs would stay where it was
+    /// (153i review). True when the helper answered `closed`.
     pub fn hang_up(&self, id: &str) -> bool {
         self.inner.closing.lock().unwrap().insert(id.into());
-        matches!(
+        let closed = matches!(
             self.request(Message::Close {
                 id: id.into(),
                 signal: messages::CloseSignal::Hangup,
             }),
             Ok(Message::Closed { .. })
-        )
+        );
+        if closed {
+            let sink = self.inner.sinks.lock().unwrap().remove(id);
+            if let Some(sink) = sink {
+                (sink.lock().unwrap())(crate::sessions::Output::Exit(None));
+            }
+        }
+        closed
     }
     /// Ask a daemon that holds no running terminal to end. One that does refuses with `busy`, which fails this connection
     /// as every refusal does (the session stays in the daemon, and a later connection reaches it); one that is empty exits,
@@ -964,6 +959,27 @@ mod tests {
         consecutive(&numbers(&all), "second attach");
         assert!(client.alive());
         client.close(&a.id);
+    }
+
+    #[test]
+    fn a_hang_up_the_helper_answers_tells_the_terminal_it_ended_at_once() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let ends = Arc::new(Mutex::new(Vec::new()));
+        let heard = ends.clone();
+        // it ignores the hang-up, so the helper is still ending it when its answer comes
+        let a = client
+            .open(request(1, "trap '' HUP; sleep 30", true), move |o| {
+                if let crate::sessions::Output::Exit(code) = o {
+                    heard.lock().unwrap().push(code);
+                }
+            })
+            .unwrap();
+        assert!(client.hang_up(&a.id));
+        assert_eq!(*ends.lock().unwrap(), vec![None], "the terminal hears one end, with no code, when the helper answers");
+        // and no more: its sink is gone
+        assert!(client.send(Message::Ack { id: a.id.clone(), bytes: 1 }, &[]).is_err());
+        assert!(client.alive());
     }
 
     #[test]

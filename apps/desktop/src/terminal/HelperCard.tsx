@@ -14,6 +14,8 @@ export interface HelperCardProps {
   status: HelperStatus;
   busy: boolean;
   note: HelperNote | null;
+  /** The helper's own count from a press that found another number, which the button names until the next press. */
+  named?: number | null;
   /** The press: `named` is the number on the button. */
   onRestart(named: number): void;
 }
@@ -31,10 +33,10 @@ function noteWords(note: HelperNote): string {
   }
 }
 
-export function HelperCardView({ status, busy, note, onRestart }: HelperCardProps) {
-  const ask = degradedWithSessions(status);
+export function HelperCardView({ status, busy, note, named = null, onRestart }: HelperCardProps) {
+  const ask = degradedWithSessions(status) || (named !== null && named > 0 && status.enabled && status.health === "degraded");
   if (!ask && !note) return null;
-  const n = status.sessions;
+  const n = named ?? status.sessions;
   return (
     <section className="hp-card" aria-label={t("daemon.degraded.title")} data-testid="helper-degraded">
       {ask && (
@@ -59,7 +61,7 @@ export function HelperCardView({ status, busy, note, onRestart }: HelperCardProp
 }
 
 export function HelperCard() {
-  const { status, busy, note } = useHelper();
+  const { status, busy, note, named } = useHelper();
   const store = helperStore();
   useEffect(() => {
     const read = () => {
@@ -72,5 +74,5 @@ export function HelperCard() {
       store.clearNote();
     };
   }, [store]);
-  return <HelperCardView status={status} busy={busy} note={note} onRestart={(named) => void store.restart(named)} />;
+  return <HelperCardView status={status} busy={busy} note={note} named={named} onRestart={(count) => void store.restart(count)} />;
 }
