@@ -67,7 +67,9 @@ for (const answer of ["Keep editing", "Load from disk", "Overwrite"] as const) {
     await expect(banner).toHaveCount(0);
     if (answer === "Load from disk") await expect(page.getByRole("textbox", { name: "File source", exact: true })).toHaveText("agent changed the file");
     else await expect(page.getByRole("textbox", { name: "File source", exact: true })).toHaveText("my draft");
-    expect(await onDisk(page)).toBe(answer === "Overwrite" ? "my draft" : "agent changed the file");
+    // The banner goes when the answer is taken; the write behind an Overwrite lands a moment later, so the file is read
+    // until it holds the answer's text (a read at once failed under load, 1 run in 20 on 1 Dec 2026, on pilot too).
+    await expect.poll(() => onDisk(page)).toBe(answer === "Overwrite" ? "my draft" : "agent changed the file");
     if (answer === "Keep editing") {
       await page.getByTestId("lane-file-save").click();
       await expect(banner).toBeVisible();
@@ -83,7 +85,8 @@ test("an Overwrite checks again if disk changed after the banner appeared", asyn
   await banner.getByRole("button", { name: "Overwrite", exact: true }).click();
   await expect(banner).toBeVisible(); expect(await onDisk(page)).toBe("second change");
   await banner.getByRole("button", { name: "Overwrite", exact: true }).click();
-  await expect(banner).toHaveCount(0); expect(await onDisk(page)).toBe("my draft");
+  // as above: the second Overwrite's write lands after the banner goes
+  await expect(banner).toHaveCount(0); await expect.poll(() => onDisk(page)).toBe("my draft");
 });
 
 test("new, rename, move and an untracked file's Delete question", async ({ page }) => {
