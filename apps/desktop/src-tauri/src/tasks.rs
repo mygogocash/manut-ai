@@ -1321,8 +1321,27 @@ pub(crate) fn run_capped(exe: &Path, argv: &[String], limit: Duration, cap: u64)
     run_until(exe, argv, true, &[], &[], &[], limit, cap)
 }
 
+/// What a program answered, as bytes (`run_capped_bytes`).
+pub(crate) struct RanBytes {
+    pub code: Option<i32>,
+    pub out: Vec<u8>,
+    pub err: Vec<u8>,
+}
+
+/// `run_capped` with `env` added to this one child's environment, and its output kept as bytes: simulators.rs reads a
+/// screenshot as PNG from a program's standard output, which a text answer would spoil.
+pub(crate) fn run_capped_bytes(exe: &Path, argv: &[String], env: &[(&str, &str)], limit: Duration, cap: u64) -> Result<RanBytes, String> {
+    run_until_bytes(exe, argv, true, &[], env, &[], limit, cap)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_until(exe: &Path, argv: &[String], keep: bool, inherited: &[(&str, &str)], env: &[(&str, &str)], unset: &[&str], limit: Duration, cap: u64) -> Result<Ran, String> {
+    let ran = run_until_bytes(exe, argv, keep, inherited, env, unset, limit, cap)?;
+    Ok(Ran { code: ran.code, out: String::from_utf8_lossy(&ran.out).into_owned(), err: String::from_utf8_lossy(&ran.err).into_owned() })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_until_bytes(exe: &Path, argv: &[String], keep: bool, inherited: &[(&str, &str)], env: &[(&str, &str)], unset: &[&str], limit: Duration, cap: u64) -> Result<RanBytes, String> {
     let out = || if keep { Stdio::piped() } else { Stdio::null() };
     let mut cmd = Command::new(exe);
     cmd.args(argv)
@@ -1376,9 +1395,7 @@ fn run_until(exe: &Path, argv: &[String], keep: bool, inherited: &[(&str, &str)]
             Err(e) => return Err(e.to_string()),
         }
     };
-    let out = String::from_utf8_lossy(&to.join().unwrap_or_default()).into_owned();
-    let err = String::from_utf8_lossy(&te.join().unwrap_or_default()).into_owned();
-    Ok(Ran { code, out, err })
+    Ok(RanBytes { code, out: to.join().unwrap_or_default(), err: te.join().unwrap_or_default() })
 }
 
 /// The last non-empty line of an error answer, short, with anything token-like masked.

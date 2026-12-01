@@ -76,6 +76,7 @@ mod report_system;
 mod source_tools;
 mod shop_cache;
 mod shop_cache_key;
+mod simulators;
 mod skill_links;
 mod tailscale;
 mod tailscale_serve;
@@ -2353,6 +2354,7 @@ pub fn run() {
             design_mode::main_window(app)?;
             app.manage(outpost::Outposts::new(app.handle().clone()));
             app.manage(Arc::new(preview_view::Views::new(app.handle().clone())));
+            app.manage(Arc::new(simulators::Simulators::real()));
             app.manage(Arc::new(tasks::Tasks::default()));
             app.manage(Arc::new(gh_me::Me::default()));
             // the asks that push a lane and open or merge its pull request, each settled once (review.rs)
@@ -2771,6 +2773,13 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         threads_mcp::threads_mcp_listen,
         threads_mcp::threads_mcp_reply,
         tailscale::tailscale_state,
+        simulators::simulators_found,
+        simulators::simulators_list,
+        simulators::simulators_start,
+        simulators::simulators_stop,
+        simulators::simulators_erase,
+        simulators::simulators_picture,
+        simulators::simulators_input,
         local_door::local_door_on,
         local_door::local_door_off,
         local_door::local_door_devices,

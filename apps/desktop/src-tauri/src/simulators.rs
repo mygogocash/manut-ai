@@ -1,0 +1,1365 @@
+//! Phone simulators on this Mac (item 110, docs/phone-simulators.md): Xcode's iPhone simulators and Android Studio's
+//! virtual devices, listed, started with no window, shut down, erased, and shown as pictures, with taps and typing on an
+//! Android device.
+//!
+//! The tools are found by their files alone, and nothing is run to find them: `/usr/bin/xcrun` is a stub on a Mac without
+//! developer tools, and running it opens macOS's install dialog, so `simctl` is run by its full path with `DEVELOPER_DIR`
+//! set to the folder it was found in. Every command and flag below was read in the tool's own help on this Mac (Xcode
+//! 27.2's `simctl help`, the emulator 37.3.10.0's `-help`, adb 1.0.41's `help`), or, for what runs inside an Android device
+//! (`screencap`, `input`) and the emulator console's `kill` and `avd name`, in AOSP's source and Android's console page.
+//!
+//! Only simulators are ever reached: `simctl` knows nothing else, and an Android serial is used only when its emulator
+//! console names one of this Mac's virtual devices, so a phone on a USB cable (whose serial is not `emulator-<n>`, and
+//! which has no console) is never listed or touched. `devicectl`, Apple's tool for real devices, is never run. Nothing
+//! here installs an app or publishes one.
+//!
+//! What leaves this module is a fixed word, a device's id, name, system and state, and a picture. A tool's own output is
+//! never put in an error, and of `simctl`'s JSON only each runtime's name and each device's `udid`, `name`, `state` and
+//! `isAvailable` become values: its paths (`dataPath`, `logPath`) are skipped by the parser.
+//!
+//! Every program runs through `Run`, which tests replace with a stand-in that records each argv and answers from a script,
+//! so no test ever starts a simulator.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use data_encoding::BASE64URL_NOPAD;
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+/// A picture's longer side at most, in pixels: sharp in the band at twice its size, and a phone screen near half a
+/// megabyte, about fifteen of the relay's 32 KiB parts.
+pub const MAX_SIDE: u32 = 1280;
+/// 108g's caps for any picture that leaves the machine (`preview_view.rs`, `remote/views.ts`).
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PIXELS: u32 = 4096;
+
+const LIST_LIMIT: Duration = Duration::from_secs(15);
+/// The first boot after Xcode is installed or updated prepares the runtime and can take minutes.
+const BOOT_LIMIT: Duration = Duration::from_secs(180);
+const STEP_LIMIT: Duration = Duration::from_secs(60);
+const SHOT_LIMIT: Duration = Duration::from_secs(10);
+const INPUT_LIMIT: Duration = Duration::from_secs(10);
+/// An emulator's console answers `avd name` at once, or not at all while the device is still coming up.
+const CONSOLE_LIMIT: Duration = Duration::from_secs(5);
+const LIST_CAP: u64 = 2 << 20;
+const SHOT_CAP: u64 = 32 << 20;
+const SMALL_CAP: u64 = 64 << 10;
+/// An Android device this app started counts as starting for this long before adb lists it, then as off.
+const STARTING_FOR: Duration = Duration::from_secs(180);
+/// An Android device told to shut down counts as stopping for this long while adb still lists it.
+const STOPPING_FOR: Duration = Duration::from_secs(60);
+
+/// The longest text one `input text` is given: what 108g's typing takes.
+const MAX_TEXT: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Platform {
+    Ios,
+    Android,
+}
+
+/// Off, starting, on and stopping; busy is a state this module does not know, which offers nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Power {
+    Off,
+    Starting,
+    On,
+    Stopping,
+    Busy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Device {
+    /// `ios:<UDID>` or `android:<virtual device name>`.
+    pub id: String,
+    pub name: String,
+    pub platform: Platform,
+    /// "iOS 27.2", or "Android".
+    pub system: String,
+    pub state: Power,
+}
+
+/// Whether a tool is on this Mac, and whether it listed its devices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tool {
+    Missing,
+    Ready,
+    /// installed, but it did not list its devices (Xcode not yet set up is the usual reason)
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Listing {
+    pub ios: Tool,
+    pub android: Tool,
+    pub devices: Vec<Device>,
+}
+
+/// Which tools are here, by their files alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Found {
+    pub ios: bool,
+    pub android: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Picture {
+    pub mime: &'static str,
+    /// base64url without padding, as 108g's pictures are
+    pub data: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// 108g's click and typing, the same shape as `preview_view::Input`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Input {
+    Click { x: f64, y: f64 },
+    Text { text: String },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Finding the tools
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Xcode {
+    pub developer: PathBuf,
+    pub simctl: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Android {
+    pub sdk: PathBuf,
+    pub emulator: PathBuf,
+    pub adb: PathBuf,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tools {
+    pub xcode: Option<Xcode>,
+    pub android: Option<Android>,
+}
+
+/// Where Xcode's developer folder may be, in the order tried: `DEVELOPER_DIR` when absolute, the folder `xcode-select -s`
+/// chose (`/var/db/xcode_select_link`), then Xcode and Xcode's beta in /Applications. The command line tools alone have no
+/// `simctl`, so a choice of them is passed over by `find`.
+pub fn xcode_dirs(developer_dir: Option<&OsStr>, selected: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = developer_dir.map(PathBuf::from).into_iter().chain(selected).filter(|d| d.is_absolute()).collect();
+    dirs.push(PathBuf::from("/Applications/Xcode.app/Contents/Developer"));
+    dirs.push(PathBuf::from("/Applications/Xcode-beta.app/Contents/Developer"));
+    dirs
+}
+
+/// Where Android's SDK may be, in the order tried: `ANDROID_HOME`, `ANDROID_SDK_ROOT` (each when absolute), then where
+/// Android Studio puts it on a Mac. An app started from the Dock has no shell's environment, so it is usually the last.
+pub fn android_dirs(android_home: Option<&OsStr>, sdk_root: Option<&OsStr>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = [android_home, sdk_root].into_iter().flatten().map(PathBuf::from).filter(|d| d.is_absolute()).collect();
+    if let Some(home) = home.filter(|h| h.is_absolute()) {
+        dirs.push(home.join("Library/Android/sdk"));
+    }
+    dirs
+}
+
+/// The first Xcode folder that holds `usr/bin/simctl` as a program, and the first SDK that holds both `emulator/emulator`
+/// and `platform-tools/adb`: the emulator starts a device and adb reads its screen, so one without the other is no use.
+pub fn find(xcode: &[PathBuf], android: &[PathBuf], is_program: impl Fn(&Path) -> bool) -> Tools {
+    let exe = |name: &str| if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let xcode = xcode.iter().find_map(|dir| {
+        let simctl = dir.join("usr/bin/simctl");
+        is_program(&simctl).then(|| Xcode { developer: dir.clone(), simctl })
+    });
+    let android = android.iter().find_map(|dir| {
+        let (emulator, adb) = (dir.join("emulator").join(exe("emulator")), dir.join("platform-tools").join(exe("adb")));
+        (is_program(&emulator) && is_program(&adb)).then(|| Android { sdk: dir.clone(), emulator, adb })
+    });
+    Tools { xcode, android }
+}
+
+/// This computer's tools, by their files alone.
+pub fn this_computer() -> Tools {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    find(
+        &xcode_dirs(std::env::var_os("DEVELOPER_DIR").as_deref(), std::fs::read_link("/var/db/xcode_select_link").ok()),
+        &android_dirs(std::env::var_os("ANDROID_HOME").as_deref(), std::env::var_os("ANDROID_SDK_ROOT").as_deref(), home.as_deref()),
+        crate::sessions::is_program_file,
+    )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Running them
+
+/// What a program answered: its exit code and at most the cap of its standard output.
+pub struct Output {
+    pub code: Option<i32>,
+    pub out: Vec<u8>,
+}
+
+/// What runs a tool. The real one is `tasks.rs`'s bounded runner (no shell, nothing on standard input, a deadline and a
+/// cap) and, for the emulator, a child left running on its own; tests give a stand-in.
+pub trait Run: Send + Sync {
+    fn run(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], limit: Duration, cap: u64) -> Result<Output, String>;
+    /// Starts a program that keeps running after this call (the emulator), with nothing on its input or outputs.
+    fn spawn(&self, exe: &Path, argv: &[String], env: &[(&str, &str)]) -> Result<(), String>;
+}
+
+pub struct Processes;
+
+impl Run for Processes {
+    fn run(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], limit: Duration, cap: u64) -> Result<Output, String> {
+        let ran = crate::tasks::run_capped_bytes(exe, argv, env, limit, cap)?;
+        Ok(Output { code: ran.code, out: ran.out })
+    }
+    fn spawn(&self, exe: &Path, argv: &[String], env: &[(&str, &str)]) -> Result<(), String> {
+        use std::process::{Command, Stdio};
+        let mut cmd = Command::new(exe);
+        cmd.args(argv).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        // Its own process group, so a signal meant for the app (Control-C in a terminal while developing) does not reach
+        // the emulator: a device keeps running until Shut down, as one started from Android Studio does.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        crate::platform::no_console_window(&mut cmd);
+        crate::appimage::host_env(&mut cmd);
+        let mut child = cmd.spawn().map_err(|_| "not_started".to_string())?;
+        // Waited on by a thread of its own, so an emulator that ends while the app runs leaves nothing behind.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ids, names and answers
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    Ios(String),
+    Android(String),
+}
+
+/// An upper-case UUID, as `simctl` writes a device's `udid`: never `booted` or `all`, the two words it reads as many devices.
+fn udid_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { *c == b'-' } else { c.is_ascii_digit() || (b'A'..=b'F').contains(c) })
+}
+
+/// A virtual device's name as Android Studio makes them: letters, digits, `.`, `_` and `-`, starting with a letter or a
+/// digit, so that it is never read as one of the emulator's options.
+fn avd_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    !b.is_empty() && b.len() <= 100 && b[0].is_ascii_alphanumeric() && b.iter().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(c))
+}
+
+fn target(id: &str) -> Option<Target> {
+    if let Some(udid) = id.strip_prefix("ios:") {
+        return udid_ok(udid).then(|| Target::Ios(udid.to_string()));
+    }
+    id.strip_prefix("android:").filter(|n| avd_ok(n)).map(|n| Target::Android(n.to_string()))
+}
+
+#[derive(Deserialize)]
+struct SimList {
+    devices: HashMap<String, Vec<SimDevice>>,
+}
+
+/// The four fields read of a device; serde skips every other one, its paths among them.
+#[derive(Deserialize)]
+struct SimDevice {
+    udid: String,
+    name: String,
+    state: String,
+    #[serde(rename = "isAvailable", default)]
+    is_available: bool,
+}
+
+/// `iOS-27-2` (or `iOS-27-2-iPhone19-4`, a runtime made for one device) as its version numbers.
+fn ios_version(runtime: &str) -> Option<(u32, u32)> {
+    let rest = runtime.strip_prefix("com.apple.CoreSimulator.SimRuntime.iOS-")?;
+    let mut parts = rest.split('-');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    Some((major, minor))
+}
+
+/// A name as shown: trimmed, no control characters, at most 100 characters.
+fn shown_name(name: &str) -> Option<String> {
+    let name: String = name.trim().chars().filter(|c| !c.is_control()).take(100).collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// `simctl list --json devices available` as this Mac's iPhone and iPad simulators, newest system first; None when it is
+/// not that answer. Only iOS runtimes are read: watchOS, tvOS and visionOS wait.
+pub fn ios_devices(json: &[u8]) -> Option<Vec<Device>> {
+    let list: SimList = serde_json::from_slice(json).ok()?;
+    let mut found: Vec<((u32, u32), Device)> = Vec::new();
+    for (runtime, devices) in list.devices {
+        let Some(version) = ios_version(&runtime) else { continue };
+        for d in devices {
+            let Some(name) = shown_name(&d.name) else { continue };
+            if !d.is_available || !udid_ok(&d.udid) {
+                continue;
+            }
+            let state = match d.state.as_str() {
+                "Shutdown" => Power::Off,
+                "Booted" => Power::On,
+                "Booting" => Power::Starting,
+                "Shutting Down" => Power::Stopping,
+                _ => Power::Busy,
+            };
+            let system = format!("iOS {}.{}", version.0, version.1);
+            found.push((version, Device { id: format!("ios:{}", d.udid), name, platform: Platform::Ios, system, state }));
+        }
+    }
+    found.sort_by(|(va, a), (vb, b)| vb.cmp(va).then_with(|| a.name.cmp(&b.name)).then_with(|| a.id.cmp(&b.id)));
+    Some(found.into_iter().map(|(_, d)| d).collect())
+}
+
+/// `emulator -list-avds`: one name a line. Anything else the emulator prints there (newer ones print `INFO | ...` lines)
+/// is not a name by `avd_ok`, so it is passed over.
+pub fn avd_names(out: &[u8]) -> Vec<String> {
+    let mut names: Vec<String> = String::from_utf8_lossy(out).lines().map(str::trim).filter(|l| avd_ok(l)).map(String::from).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// An emulator's serial, `emulator-<console port>`: anything else is a real device, or one adb reaches over the network.
+fn emulator_serial(s: &str) -> bool {
+    s.strip_prefix("emulator-").is_some_and(|n| !n.is_empty() && n.len() <= 5 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `adb devices`: each emulator's serial and adb's word for it (`device`, `offline`, ...). Its first line is a heading,
+/// and a serial that is not an emulator's is left out here, before anything is asked of it.
+pub fn adb_emulators(out: &[u8]) -> Vec<(String, String)> {
+    String::from_utf8_lossy(out)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (serial, state) = (words.next()?, words.next()?);
+            emulator_serial(serial).then(|| (serial.to_string(), state.to_string()))
+        })
+        .collect()
+}
+
+/// The emulator console's answer to `avd name`: the name on its first line, then `OK`.
+pub fn avd_name_answer(out: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(out);
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    avd_ok(first).then(|| first.to_string())
+}
+
+/// What `emulator` is given to start a device: no window, no sound and no camera of the Mac's (a device can be set to use
+/// `webcam0`), so starting one raises no macOS permission prompt, no boot animation, and no usage reports to Google.
+/// Erase starts it with `-wipe-data` ("reset the user data image"), since the emulator has no erase without starting.
+pub fn start_argv(name: &str, wipe: bool) -> Vec<String> {
+    let mut argv = vec!["-avd", name, "-no-window", "-no-audio", "-no-boot-anim", "-camera-back", "emulated", "-camera-front", "emulated", "-no-metrics"];
+    if wipe {
+        argv.push("-wipe-data");
+    }
+    argv.into_iter().map(String::from).collect()
+}
+
+/// The first whole PNG in `bytes` (T3 Code's `extractPng`, MIT, `pingdotgg/t3code` at `1194aa4d`): `screencap` may print a
+/// warning around its picture, a device with several displays for one.
+pub fn first_png(bytes: &[u8]) -> Option<&[u8]> {
+    const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+    let start = bytes.windows(8).position(|w| w == SIGNATURE)?;
+    let mut chunk = start + 8;
+    while chunk + 12 <= bytes.len() {
+        let length = u32::from_be_bytes(bytes[chunk..chunk + 4].try_into().ok()?) as usize;
+        let end = chunk.checked_add(12)?.checked_add(length)?;
+        if end > bytes.len() {
+            return None;
+        }
+        if &bytes[chunk + 4..chunk + 8] == b"IEND" {
+            return Some(&bytes[start..end]);
+        }
+        chunk = end;
+    }
+    None
+}
+
+/// A PNG's width and height, from its header chunk.
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    if png.len() < 24 || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(png[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(png[20..24].try_into().ok()?);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+/// A PNG fit to leave the machine: on a Mac scaled so its longer side is at most `MAX_SIDE` by 108g's ImageIO encoder;
+/// elsewhere passed as it is when within 108g's caps, and refused otherwise.
+fn fit(png: &[u8], width: u32, height: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    #[cfg(target_os = "macos")]
+    let (bytes, width, height) = if width.max(height) > MAX_SIDE { crate::preview_view::scale_png(png, MAX_SIDE)? } else { (png.to_vec(), width, height) };
+    #[cfg(not(target_os = "macos"))]
+    let bytes = png.to_vec();
+    if bytes.len() > MAX_BYTES || width > MAX_PIXELS || height > MAX_PIXELS {
+        return Err("picture_too_large".into());
+    }
+    Ok((bytes, width, height))
+}
+
+/// Only printable ASCII is typed: `input text` uses the virtual keyboard's key map, which has no key for a Thai letter or
+/// an emoji, and AOSP's `sendText` has no fallback for one.
+fn text_ok(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_TEXT && text.bytes().all(|b| (0x20..=0x7e).contains(&b))
+}
+
+/// `text` in the parts `input text` is given one by one: it reads `%s` inside one argument as a space (AOSP's
+/// `sendText`), so the text is split between a `%` and an `s` that follows it, and arrives as typed.
+pub fn text_parts(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut after_percent = false;
+    for c in text.chars() {
+        if c == 's' && after_percent {
+            parts.push(std::mem::take(&mut part));
+        }
+        part.push(c);
+        after_percent = c == '%';
+    }
+    if !part.is_empty() {
+        parts.push(part);
+    }
+    parts
+}
+
+/// One word for the device's shell (T3 Code's `androidShellWord`, MIT, `pingdotgg/t3code` at `1194aa4d`): `adb shell`
+/// joins its words and hands them to that shell unquoted, so a word that is not plain goes in single quotes.
+pub fn shell_word(word: &str) -> String {
+    if !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&b)) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+fn strings(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| w.to_string()).collect()
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The simulators
+
+#[derive(Default)]
+struct Marks {
+    /// Android devices this app started, and when.
+    started: HashMap<String, Instant>,
+    /// Android devices told to shut down, and when.
+    stopping: HashMap<String, Instant>,
+    /// Each running Android device's serial, from the newest listing.
+    serials: HashMap<String, String>,
+}
+
+pub struct Simulators {
+    run: Box<dyn Run>,
+    tools: Box<dyn Fn() -> Tools + Send + Sync>,
+    now: Box<dyn Fn() -> Instant + Send + Sync>,
+    marks: Mutex<Marks>,
+    /// The size of the last screenshot of each device, before scaling, which a tap's place is measured against.
+    sizes: Mutex<HashMap<String, (u32, u32)>>,
+    /// Devices with a start, shut down or erase under way: one at a time each.
+    busy: Mutex<HashSet<String>>,
+}
+
+/// Lets go of a device's turn when its action ends, however it ends.
+struct Turn<'a> {
+    busy: &'a Mutex<HashSet<String>>,
+    id: String,
+}
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.busy.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+    }
+}
+
+impl Simulators {
+    pub fn new(run: Box<dyn Run>, tools: Box<dyn Fn() -> Tools + Send + Sync>, now: Box<dyn Fn() -> Instant + Send + Sync>) -> Self {
+        Self { run, tools, now, marks: Mutex::default(), sizes: Mutex::default(), busy: Mutex::default() }
+    }
+
+    pub fn real() -> Self {
+        Self::new(Box::new(Processes), Box::new(this_computer), Box::new(Instant::now))
+    }
+
+    fn marks(&self) -> std::sync::MutexGuard<'_, Marks> {
+        self.marks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn turn(&self, id: &str) -> Result<Turn<'_>, String> {
+        let mut busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        if !busy.insert(id.to_string()) {
+            return Err("busy".into());
+        }
+        Ok(Turn { busy: &self.busy, id: id.to_string() })
+    }
+
+    pub fn found(&self) -> Found {
+        let tools = (self.tools)();
+        Found { ios: tools.xcode.is_some(), android: tools.android.is_some() }
+    }
+
+    fn simctl(&self, xcode: &Xcode, argv: &[&str], limit: Duration, cap: u64) -> Result<Output, String> {
+        let developer = xcode.developer.to_string_lossy();
+        self.run.run(&xcode.simctl, &strings(argv), &[("DEVELOPER_DIR", &developer)], limit, cap)
+    }
+
+    fn adb(&self, android: &Android, argv: &[&str], limit: Duration, cap: u64) -> Result<Output, String> {
+        self.run.run(&android.adb, &strings(argv), &[], limit, cap)
+    }
+
+    fn list_ios(&self, xcode: &Xcode) -> Option<Vec<Device>> {
+        let ran = self.simctl(xcode, &["list", "--json", "devices", "available"], LIST_LIMIT, LIST_CAP + 1).ok()?;
+        if ran.code != Some(0) || ran.out.len() as u64 > LIST_CAP {
+            return None;
+        }
+        ios_devices(&ran.out)
+    }
+
+    fn list_android(&self, android: &Android) -> Option<Vec<Device>> {
+        let avds = self.run.run(&android.emulator, &strings(&["-list-avds"]), &[], LIST_LIMIT, SMALL_CAP).ok()?;
+        if avds.code != Some(0) {
+            return None;
+        }
+        let names = avd_names(&avds.out);
+        // adb's list says which emulators run; a device adb cannot answer for is read as not running, never as on.
+        let running: Vec<(String, String)> = match self.adb(android, &["devices"], LIST_LIMIT, SMALL_CAP) {
+            Ok(out) if out.code == Some(0) => adb_emulators(&out.out),
+            _ => Vec::new(),
+        };
+        let mut by_name: HashMap<String, (String, String)> = HashMap::new();
+        for (serial, state) in running {
+            let Ok(answer) = self.adb(android, &["-s", &serial, "emu", "avd", "name"], CONSOLE_LIMIT, SMALL_CAP) else { continue };
+            if answer.code != Some(0) {
+                continue;
+            }
+            if let Some(name) = avd_name_answer(&answer.out).filter(|n| names.contains(n)) {
+                by_name.insert(name, (serial, state));
+            }
+        }
+        let now = (self.now)();
+        let mut marks = self.marks();
+        marks.serials = by_name.iter().filter(|(_, (_, state))| state == "device").map(|(n, (s, _))| (n.clone(), s.clone())).collect();
+        let devices = names
+            .into_iter()
+            .map(|name| {
+                let state = match by_name.get(&name).map(|(_, s)| s.as_str()) {
+                    Some(_) if marks.stopping.get(&name).is_some_and(|t| now.duration_since(*t) < STOPPING_FOR) => Power::Stopping,
+                    Some("device") => {
+                        marks.started.remove(&name);
+                        Power::On
+                    }
+                    Some("offline") => Power::Starting,
+                    Some(_) => Power::Busy,
+                    None => {
+                        marks.stopping.remove(&name);
+                        match marks.started.get(&name) {
+                            Some(t) if now.duration_since(*t) < STARTING_FOR => Power::Starting,
+                            _ => {
+                                marks.started.remove(&name);
+                                Power::Off
+                            }
+                        }
+                    }
+                };
+                Device { id: format!("android:{name}"), name, platform: Platform::Android, system: "Android".into(), state }
+            })
+            .collect();
+        Some(devices)
+    }
+
+    pub fn list(&self) -> Listing {
+        let tools = (self.tools)();
+        let (ios, mut devices) = match &tools.xcode {
+            None => (Tool::Missing, Vec::new()),
+            Some(x) => self.list_ios(x).map_or((Tool::Failed, Vec::new()), |d| (Tool::Ready, d)),
+        };
+        let android = match &tools.android {
+            None => Tool::Missing,
+            Some(a) => match self.list_android(a) {
+                Some(d) => {
+                    devices.extend(d);
+                    Tool::Ready
+                }
+                None => Tool::Failed,
+            },
+        };
+        Listing { ios, android, devices }
+    }
+
+    /// The device as listed now, with the tools that reach it; refused when it is not this Mac's.
+    fn listed(&self, id: &str) -> Result<(Tools, Target, Power), String> {
+        let target = target(id).ok_or("unknown_device")?;
+        let tools = (self.tools)();
+        let devices = match &target {
+            Target::Ios(_) => tools.xcode.as_ref().and_then(|x| self.list_ios(x)),
+            Target::Android(_) => tools.android.as_ref().and_then(|a| self.list_android(a)),
+        }
+        .ok_or("unknown_device")?;
+        let state = devices.iter().find(|d| d.id == id).map(|d| d.state).ok_or("unknown_device")?;
+        Ok((tools, target, state))
+    }
+
+    fn serial(&self, android: &Android, name: &str) -> Result<String, String> {
+        if let Some(serial) = self.marks().serials.get(name).cloned() {
+            return Ok(serial);
+        }
+        self.list_android(android);
+        self.marks().serials.get(name).cloned().ok_or_else(|| "not_on".to_string())
+    }
+
+    fn ok(ran: Result<Output, String>, refusal: &str) -> Result<(), String> {
+        match ran {
+            Ok(out) if out.code == Some(0) => Ok(()),
+            _ => Err(refusal.to_string()),
+        }
+    }
+
+    pub fn start(&self, id: &str) -> Result<(), String> {
+        let _turn = self.turn(id)?;
+        let (tools, target, state) = self.listed(id)?;
+        if state != Power::Off {
+            return Err("not_off".into());
+        }
+        match target {
+            Target::Ios(udid) => Self::ok(self.simctl(tools.xcode.as_ref().ok_or("unknown_device")?, &["boot", &udid], BOOT_LIMIT, SMALL_CAP), "not_started"),
+            Target::Android(name) => self.start_android(tools.android.as_ref().ok_or("unknown_device")?, &name, false),
+        }
+    }
+
+    fn start_android(&self, android: &Android, name: &str, wipe: bool) -> Result<(), String> {
+        let sdk = android.sdk.to_string_lossy();
+        // The emulator finds its SDK from ANDROID_SDK_ROOT (its own `-help-environment`), which an app started from the
+        // Dock does not have.
+        self.run.spawn(&android.emulator, &start_argv(name, wipe), &[("ANDROID_SDK_ROOT", &sdk)])?;
+        let now = (self.now)();
+        let mut marks = self.marks();
+        marks.started.insert(name.to_string(), now);
+        marks.stopping.remove(name);
+        Ok(())
+    }
+
+    pub fn stop(&self, id: &str) -> Result<(), String> {
+        let _turn = self.turn(id)?;
+        let (tools, target, state) = self.listed(id)?;
+        if !matches!(state, Power::On | Power::Starting) {
+            return Err("not_on".into());
+        }
+        match target {
+            Target::Ios(udid) => Self::ok(self.simctl(tools.xcode.as_ref().ok_or("unknown_device")?, &["shutdown", &udid], STEP_LIMIT, SMALL_CAP), "not_stopped"),
+            Target::Android(name) => {
+                let android = tools.android.as_ref().ok_or("unknown_device")?;
+                let serial = self.serial(android, &name)?;
+                Self::ok(self.adb(android, &["-s", &serial, "emu", "kill"], STEP_LIMIT, SMALL_CAP), "not_stopped")?;
+                let now = (self.now)();
+                let mut marks = self.marks();
+                marks.stopping.insert(name.clone(), now);
+                marks.started.remove(&name);
+                marks.serials.remove(&name);
+                Ok(())
+            }
+        }
+    }
+
+    /// Takes a device back to new. Only while it is off: `simctl erase` needs that, and it keeps Erase a deliberate press.
+    pub fn erase(&self, id: &str) -> Result<(), String> {
+        let _turn = self.turn(id)?;
+        let (tools, target, state) = self.listed(id)?;
+        if state != Power::Off {
+            return Err("not_off".into());
+        }
+        match target {
+            Target::Ios(udid) => Self::ok(self.simctl(tools.xcode.as_ref().ok_or("unknown_device")?, &["erase", &udid], STEP_LIMIT, SMALL_CAP), "not_erased"),
+            Target::Android(name) => self.start_android(tools.android.as_ref().ok_or("unknown_device")?, &name, true),
+        }
+    }
+
+    /// The device's screen now, as a PNG fit to leave the machine. It is read only from a device that is on.
+    pub fn picture(&self, id: &str) -> Result<Picture, String> {
+        let target = target(id).ok_or("unknown_device")?;
+        let tools = (self.tools)();
+        let ran = match &target {
+            Target::Ios(udid) => self.simctl(tools.xcode.as_ref().ok_or("unknown_device")?, &["io", udid, "screenshot", "--type=png", "-"], SHOT_LIMIT, SHOT_CAP),
+            Target::Android(name) => {
+                let android = tools.android.as_ref().ok_or("unknown_device")?;
+                let serial = self.serial(android, name)?;
+                self.adb(android, &["-s", &serial, "shell", "-n", "-T", "screencap", "-p"], SHOT_LIMIT, SHOT_CAP)
+            }
+        };
+        let out = match ran {
+            Ok(out) if out.code == Some(0) => out.out,
+            _ => {
+                // A device that went away is looked up again next time rather than asked at an old serial.
+                if let Target::Android(name) = &target {
+                    self.marks().serials.remove(name);
+                }
+                return Err("no_picture".into());
+            }
+        };
+        let png = first_png(&out).ok_or("no_picture")?;
+        let (width, height) = png_size(png).ok_or("no_picture")?;
+        self.sizes.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), (width, height));
+        let (bytes, width, height) = fit(png, width, height)?;
+        Ok(Picture { mime: "image/png", data: BASE64URL_NOPAD.encode(&bytes), width, height })
+    }
+
+    /// A tap or typing, on an Android device only: `simctl` has no command for either.
+    pub fn input(&self, id: &str, input: &Input) -> Result<(), String> {
+        let target = target(id).ok_or("unknown_device")?;
+        let Target::Android(name) = target else { return Err("unsupported".into()) };
+        let commands: Vec<Vec<String>> = match input {
+            Input::Click { x, y } => {
+                if !(x.is_finite() && y.is_finite() && (0.0..1.0).contains(x) && (0.0..1.0).contains(y)) {
+                    return Err("malformed".into());
+                }
+                // The place is a fraction of the picture, turned into the device's own pixels from its last screenshot.
+                let (width, height) = *self.sizes.lock().unwrap_or_else(|e| e.into_inner()).get(id).ok_or("no_picture")?;
+                let px = ((x * width as f64) as u32).min(width - 1);
+                let py = ((y * height as f64) as u32).min(height - 1);
+                vec![strings(&["input", "tap", &px.to_string(), &py.to_string()])]
+            }
+            Input::Text { text } => {
+                if !text_ok(text) {
+                    return Err("text_unsupported".into());
+                }
+                text_parts(text).iter().map(|part| vec!["input".to_string(), "text".to_string(), shell_word(part)]).collect()
+            }
+        };
+        let tools = (self.tools)();
+        let android = tools.android.as_ref().ok_or("unknown_device")?;
+        let serial = self.serial(android, &name)?;
+        for command in commands {
+            let mut argv = strings(&["-s", &serial, "shell", "-n", "-T"]);
+            argv.extend(command);
+            match self.run.run(&android.adb, &argv, &[], INPUT_LIMIT, SMALL_CAP) {
+                Ok(out) if out.code == Some(0) => {}
+                _ => return Err("not_delivered".into()),
+            }
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Commands for the main page (the caller guard in lib.rs refuses every other window)
+
+async fn blocking<T: Send + 'static>(sims: &Arc<Simulators>, work: impl FnOnce(&Simulators) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let sims = sims.clone();
+    tauri::async_runtime::spawn_blocking(move || work(&sims)).await.map_err(|_| "not_taken".to_string())?
+}
+
+/// Which tools are on this Mac, by their files alone: nothing is run.
+#[tauri::command]
+pub async fn simulators_found(sims: State<'_, Arc<Simulators>>) -> Result<Found, String> {
+    blocking(&sims, |s| Ok(s.found())).await
+}
+
+#[tauri::command]
+pub async fn simulators_list(sims: State<'_, Arc<Simulators>>) -> Result<Listing, String> {
+    blocking(&sims, |s| Ok(s.list())).await
+}
+
+#[tauri::command]
+pub async fn simulators_start(sims: State<'_, Arc<Simulators>>, id: String) -> Result<(), String> {
+    blocking(&sims, move |s| s.start(&id)).await
+}
+
+#[tauri::command]
+pub async fn simulators_stop(sims: State<'_, Arc<Simulators>>, id: String) -> Result<(), String> {
+    blocking(&sims, move |s| s.stop(&id)).await
+}
+
+#[tauri::command]
+pub async fn simulators_erase(sims: State<'_, Arc<Simulators>>, id: String) -> Result<(), String> {
+    blocking(&sims, move |s| s.erase(&id)).await
+}
+
+#[tauri::command]
+pub async fn simulators_picture(sims: State<'_, Arc<Simulators>>, id: String) -> Result<Picture, String> {
+    blocking(&sims, move |s| s.picture(&id)).await
+}
+
+#[tauri::command]
+pub async fn simulators_input(sims: State<'_, Arc<Simulators>>, id: String, input: Input) -> Result<(), String> {
+    blocking(&sims, move |s| s.input(&id, &input)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const UDID_A: &str = "0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9";
+    const UDID_B: &str = "11111111-2222-4333-8444-555555555555";
+    const AVD: &str = "Pixel_Test_API_36";
+
+    /// A 64 by 32 PNG, the same hand-built fixture as preview_view/mac.rs's.
+    fn png() -> Vec<u8> {
+        data_encoding::BASE64.decode(b"iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAYAAACinX6EAAAAXElEQVR4nO3QMREAIBDAsBeAMlThHGRkoEP2Xmftc382OkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAO0BL3So06mz1ogAAAAASUVORK5CYII=").unwrap()
+    }
+
+    /// The same PNG with its header saying it is `width` by `height`, for the tap's arithmetic (its pixels never decode).
+    fn png_said(width: u32, height: u32) -> Vec<u8> {
+        let mut p = png();
+        p[16..20].copy_from_slice(&width.to_be_bytes());
+        p[20..24].copy_from_slice(&height.to_be_bytes());
+        p
+    }
+
+    /// A list in the shape of Xcode 27.2's `simctl list --json devices available` (its field names), every value made up.
+    fn sim_json() -> Vec<u8> {
+        json!({"devices": {
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+                {"dataPath": "/Users/someone/Library/Developer/CoreSimulator/Devices/X/data", "dataPathSize": 1, "logPath": "/Users/someone/log", "logPathSize": 1,
+                 "udid": UDID_A, "isAvailable": true, "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro", "state": "Shutdown", "name": "iPhone 18 Pro", "lastUsedAt": "2026-11-30T00:00:00Z"},
+                {"udid": "booted", "isAvailable": true, "state": "Booted", "name": "Not a udid"},
+                {"udid": "abcdefab-cdef-4abc-8def-abcdefabcdef", "isAvailable": true, "state": "Booted", "name": "Lower case"},
+                {"udid": "22222222-3333-4444-8555-666666666666", "isAvailable": false, "state": "Shutdown", "name": "Unavailable"}
+            ],
+            "com.apple.CoreSimulator.SimRuntime.iOS-26-1": [
+                {"udid": UDID_B, "isAvailable": true, "state": "Booted", "name": "iPad Air"}
+            ],
+            "com.apple.CoreSimulator.SimRuntime.watchOS-12-0": [
+                {"udid": "33333333-4444-4555-8666-777777777777", "isAvailable": true, "state": "Shutdown", "name": "Apple Watch"}
+            ]
+        }})
+        .to_string()
+        .into_bytes()
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct Call {
+        exe: String,
+        argv: Vec<String>,
+        env: Vec<(String, String)>,
+        spawned: bool,
+    }
+
+    /// A stand-in for every tool: it records each call and answers from what the test set.
+    #[derive(Default)]
+    struct Stand {
+        calls: Mutex<Vec<Call>>,
+        answers: Mutex<HashMap<String, (i32, Vec<u8>)>>,
+    }
+    impl Stand {
+        fn answer(&self, argv: &str, code: i32, out: impl Into<Vec<u8>>) {
+            self.answers.lock().unwrap().insert(argv.to_string(), (code, out.into()));
+        }
+        fn calls(&self) -> Vec<Call> {
+            self.calls.lock().unwrap().clone()
+        }
+        fn argvs(&self) -> Vec<String> {
+            self.calls().iter().map(|c| format!("{} {}", Path::new(&c.exe).file_name().unwrap().to_string_lossy(), c.argv.join(" "))).collect()
+        }
+        fn clear(&self) {
+            self.calls.lock().unwrap().clear();
+        }
+        fn record(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], spawned: bool) {
+            self.calls.lock().unwrap().push(Call {
+                exe: exe.to_string_lossy().into(),
+                argv: argv.to_vec(),
+                env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+                spawned,
+            });
+        }
+    }
+    impl Run for Arc<Stand> {
+        fn run(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], _: Duration, _: u64) -> Result<Output, String> {
+            self.record(exe, argv, env, false);
+            let key = format!("{} {}", exe.file_name().unwrap().to_string_lossy(), argv.join(" "));
+            match self.answers.lock().unwrap().get(&key) {
+                Some((code, out)) => Ok(Output { code: Some(*code), out: out.clone() }),
+                None => Ok(Output { code: Some(1), out: Vec::new() }),
+            }
+        }
+        fn spawn(&self, exe: &Path, argv: &[String], env: &[(&str, &str)]) -> Result<(), String> {
+            self.record(exe, argv, env, true);
+            Ok(())
+        }
+    }
+
+    struct Rig {
+        stand: Arc<Stand>,
+        clock: Arc<Mutex<Instant>>,
+        sims: Simulators,
+    }
+    impl Rig {
+        fn advance(&self, by: Duration) {
+            *self.clock.lock().unwrap() += by;
+        }
+    }
+
+    fn tools(ios: bool, android: bool) -> Tools {
+        Tools {
+            xcode: ios.then(|| Xcode { developer: PathBuf::from("/X/Developer"), simctl: PathBuf::from("/X/Developer/usr/bin/simctl") }),
+            android: android.then(|| Android { sdk: PathBuf::from("/S/sdk"), emulator: PathBuf::from("/S/sdk/emulator/emulator"), adb: PathBuf::from("/S/sdk/platform-tools/adb") }),
+        }
+    }
+
+    fn rig(ios: bool, android: bool) -> Rig {
+        let stand = Arc::new(Stand::default());
+        let clock = Arc::new(Mutex::new(Instant::now()));
+        let c = clock.clone();
+        let sims = Simulators::new(Box::new(stand.clone()), Box::new(move || tools(ios, android)), Box::new(move || *c.lock().unwrap()));
+        stand.answer("simctl list --json devices available", 0, sim_json());
+        stand.answer("emulator -list-avds", 0, format!("INFO    | Storing crashdata in: /tmp/x\n{AVD}\nOther_Device\n"));
+        stand.answer("adb devices", 0, "List of devices attached\n\n");
+        Rig { stand, clock, sims }
+    }
+
+    /// The Android device as running at `emulator-5554` in adb's word `state`, with a USB phone beside it.
+    fn running(r: &Rig, state: &str) {
+        r.stand.answer("adb devices", 0, format!("List of devices attached\nemulator-5554\t{state}\nR58M1234567\tdevice\n\n"));
+        r.stand.answer("adb -s emulator-5554 emu avd name", 0, format!("{AVD}\r\nOK\r\n"));
+    }
+
+    fn state_of(r: &Rig, id: &str) -> Option<Power> {
+        r.sims.list().devices.into_iter().find(|d| d.id == id).map(|d| d.state)
+    }
+
+    #[test]
+    fn xcode_is_looked_for_in_its_developer_dir_its_selected_folder_then_applications() {
+        let dirs = xcode_dirs(Some(OsStr::new("/Custom/Developer")), Some(PathBuf::from("/Library/Developer/CommandLineTools")));
+        assert_eq!(dirs, ["/Custom/Developer", "/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer", "/Applications/Xcode-beta.app/Contents/Developer"].map(PathBuf::from));
+        // a relative folder would find a program in whatever folder the app runs in
+        assert_eq!(xcode_dirs(Some(OsStr::new("Developer")), Some(PathBuf::from("relative")))[0], PathBuf::from("/Applications/Xcode.app/Contents/Developer"));
+    }
+
+    #[test]
+    fn android_is_looked_for_in_its_two_variables_then_android_studios_own_place() {
+        let dirs = android_dirs(Some(OsStr::new("/A/home")), Some(OsStr::new("/A/root")), Some(Path::new("/Users/someone")));
+        assert_eq!(dirs, ["/A/home", "/A/root", "/Users/someone/Library/Android/sdk"].map(PathBuf::from));
+        assert_eq!(android_dirs(Some(OsStr::new("sdk")), None, None), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_tool_counts_only_when_its_programs_are_there_and_nothing_is_run_to_find_out() {
+        let dir = std::env::temp_dir().join(format!("manut-sims-find-{}", std::process::id()));
+        let clt = dir.join("CommandLineTools");
+        let xcode = dir.join("Xcode/Developer");
+        std::fs::create_dir_all(clt.join("usr/bin")).unwrap();
+        std::fs::create_dir_all(xcode.join("usr/bin")).unwrap();
+        std::fs::write(xcode.join("usr/bin/simctl"), "").unwrap();
+        let half = dir.join("half-sdk");
+        let sdk = dir.join("sdk");
+        for d in [half.join("emulator"), sdk.join("emulator"), sdk.join("platform-tools")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(half.join("emulator/emulator"), "").unwrap();
+        std::fs::write(sdk.join("emulator/emulator"), "").unwrap();
+        std::fs::write(sdk.join("platform-tools/adb"), "").unwrap();
+        // the command line tools have no simctl, and an SDK with an emulator but no adb cannot show a screen
+        let found = find(&[clt.clone(), xcode.clone()], &[half.clone(), sdk.clone()], |p| p.is_file());
+        assert_eq!(found.xcode, Some(Xcode { developer: xcode.clone(), simctl: xcode.join("usr/bin/simctl") }));
+        assert_eq!(found.android.as_ref().map(|a| a.sdk.clone()), Some(sdk.clone()));
+        assert_eq!(find(&[clt], &[half], |p| p.is_file()), Tools::default());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn simctls_list_is_read_for_ios_devices_only_and_never_for_their_paths() {
+        let devices = ios_devices(&sim_json()).unwrap();
+        assert_eq!(
+            devices,
+            vec![
+                Device { id: format!("ios:{UDID_A}"), name: "iPhone 18 Pro".into(), platform: Platform::Ios, system: "iOS 27.2".into(), state: Power::Off },
+                Device { id: format!("ios:{UDID_B}"), name: "iPad Air".into(), platform: Platform::Ios, system: "iOS 26.1".into(), state: Power::On },
+            ]
+        );
+        assert!(!serde_json::to_string(&devices).unwrap().contains("/Users/someone"));
+        assert_eq!(ios_devices(b"not json"), None);
+        assert_eq!(ios_devices(b"{}"), None);
+    }
+
+    #[test]
+    fn simctls_states_and_a_runtime_made_for_one_device() {
+        let list = |state: &str| {
+            json!({"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4": [{"udid": UDID_A, "isAvailable": true, "state": state, "name": " iPhone\u{7} 19 "}]}}).to_string()
+        };
+        for (word, power) in [("Shutdown", Power::Off), ("Booted", Power::On), ("Booting", Power::Starting), ("Shutting Down", Power::Stopping), ("Creating", Power::Busy)] {
+            let d = ios_devices(list(word).as_bytes()).unwrap();
+            assert_eq!((d[0].state, d[0].system.as_str(), d[0].name.as_str()), (power, "iOS 27.2", "iPhone 19"), "{word}");
+        }
+    }
+
+    #[test]
+    fn ids_name_only_a_simulator_and_never_a_word_a_tool_reads_as_many_devices_or_an_option() {
+        assert_eq!(target(&format!("ios:{UDID_A}")), Some(Target::Ios(UDID_A.into())));
+        assert_eq!(target(&format!("android:{AVD}")), Some(Target::Android(AVD.into())));
+        for bad in ["ios:booted", "ios:all", "ios:0a1b2c3d-4e5f-4061-8293-a4b5c6d7e8f9", "android:-wipe-data", "android:", "android:a b", "android:../x", "ipad:x", UDID_A, "android:emulator-5554;kill"] {
+            assert_eq!(target(bad), None, "{bad}");
+        }
+        assert!(!avd_ok(&"a".repeat(101)));
+    }
+
+    #[test]
+    fn the_emulators_list_and_adbs_are_read_as_names_and_emulator_serials_only() {
+        assert_eq!(avd_names(b"INFO    | Storing crashdata in: /tmp/x\nB_dev\nA_dev\n\n-flag\nA_dev\n"), vec!["A_dev", "B_dev"]);
+        assert_eq!(
+            adb_emulators(b"List of devices attached\nemulator-5554\tdevice\nemulator-5556\toffline\nR58M1234567\tdevice\n192.168.1.20:5555\tdevice\nemulator-x\tdevice\n"),
+            vec![("emulator-5554".to_string(), "device".to_string()), ("emulator-5556".to_string(), "offline".to_string())]
+        );
+        assert_eq!(avd_name_answer(b"Pixel_9\r\nOK\r\n").as_deref(), Some("Pixel_9"));
+        assert_eq!(avd_name_answer(b"KO: unknown command\r\n"), None);
+    }
+
+    #[test]
+    fn the_first_whole_png_is_taken_from_around_a_warning() {
+        let p = png();
+        let mut noisy = b"[Warning] Multiple displays were found, but no display id was specified!\n".to_vec();
+        noisy.extend(&p);
+        noisy.extend(b"\ntrailing");
+        assert_eq!(first_png(&noisy), Some(&p[..]));
+        assert_eq!(first_png(&p[..p.len() - 3]), None);
+        assert_eq!(first_png(b"no picture here"), None);
+        assert_eq!(png_size(&p), Some((64, 32)));
+    }
+
+    #[test]
+    fn typed_text_is_split_where_input_would_read_a_space_and_quoted_for_the_devices_shell() {
+        assert_eq!(text_parts("hello world 100%sure"), vec!["hello world 100%", "sure"]);
+        assert_eq!(text_parts("%%s"), vec!["%%", "s"]);
+        assert_eq!(text_parts("a%sb%sc"), vec!["a%", "sb%", "sc"]);
+        assert_eq!(text_parts("50% off"), vec!["50% off"]);
+        assert_eq!(text_parts("%"), vec!["%"]);
+        assert_eq!(shell_word("plain-word_1.2/3@x+y=z:a,b%"), "plain-word_1.2/3@x+y=z:a,b%");
+        assert_eq!(shell_word("hello world"), "'hello world'");
+        assert_eq!(shell_word("it's"), "'it'\\''s'");
+        assert_eq!(shell_word("; rm -rf / $(id) `id`"), "'; rm -rf / $(id) `id`'");
+        assert_eq!(shell_word(""), "''");
+        assert!(text_ok("Hello, world! ~"));
+        for bad in ["", "สวัสดี", "smile \u{1F600}", "tab\there", "line\nbreak"] {
+            assert!(!text_ok(bad), "{bad:?}");
+        }
+        assert!(!text_ok(&"a".repeat(MAX_TEXT + 1)));
+    }
+
+    #[test]
+    fn a_device_starts_with_no_window_sound_camera_or_reports() {
+        assert_eq!(
+            start_argv(AVD, false),
+            ["-avd", AVD, "-no-window", "-no-audio", "-no-boot-anim", "-camera-back", "emulated", "-camera-front", "emulated", "-no-metrics"]
+        );
+        assert_eq!(start_argv(AVD, true).last().map(String::as_str), Some("-wipe-data"));
+    }
+
+    #[test]
+    fn listing_runs_exactly_these_commands_and_simctl_by_its_own_path_with_its_developer_dir() {
+        let r = rig(true, true);
+        running(&r, "device");
+        let listing = r.sims.list();
+        assert_eq!((listing.ios, listing.android), (Tool::Ready, Tool::Ready));
+        assert_eq!(
+            r.stand.argvs(),
+            ["simctl list --json devices available", "emulator -list-avds", "adb devices", "adb -s emulator-5554 emu avd name"]
+        );
+        let calls = r.stand.calls();
+        assert_eq!(calls[0].exe, "/X/Developer/usr/bin/simctl");
+        assert_eq!(calls[0].env, vec![("DEVELOPER_DIR".to_string(), "/X/Developer".to_string())]);
+        assert!(calls.iter().all(|c| !c.spawned && !c.exe.ends_with("xcrun")));
+        // the USB phone is never asked anything, and never listed
+        assert!(!r.stand.argvs().iter().any(|a| a.contains("R58M")));
+        let ids: Vec<_> = listing.devices.iter().map(|d| (d.id.clone(), d.state)).collect();
+        assert_eq!(
+            ids,
+            vec![
+                (format!("ios:{UDID_A}"), Power::Off),
+                (format!("ios:{UDID_B}"), Power::On),
+                ("android:Other_Device".into(), Power::Off),
+                (format!("android:{AVD}"), Power::On),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_tool_is_missing_and_one_that_cannot_list_has_failed() {
+        let r = rig(false, false);
+        assert_eq!(r.sims.list(), Listing { ios: Tool::Missing, android: Tool::Missing, devices: vec![] });
+        assert_eq!(r.sims.found(), Found { ios: false, android: false });
+        assert!(r.stand.calls().is_empty());
+        let r = rig(true, true);
+        r.stand.answer("simctl list --json devices available", 69, "You have not agreed to the Xcode license agreements.");
+        r.stand.answer("emulator -list-avds", 1, "");
+        let listing = r.sims.list();
+        assert_eq!((listing.ios, listing.android, listing.devices.len()), (Tool::Failed, Tool::Failed, 0));
+    }
+
+    #[test]
+    fn an_iphone_simulator_starts_shuts_down_and_erases_with_simctl_alone() {
+        let r = rig(true, false);
+        for argv in [format!("simctl boot {UDID_A}"), format!("simctl shutdown {UDID_B}"), format!("simctl erase {UDID_A}")] {
+            r.stand.answer(&argv, 0, "");
+        }
+        r.sims.start(&format!("ios:{UDID_A}")).unwrap();
+        assert_eq!(r.stand.argvs().last().unwrap(), &format!("simctl boot {UDID_A}"));
+        // it is listed as off, so it may not be shut down, and one that is on may not start or be erased
+        assert_eq!(r.sims.stop(&format!("ios:{UDID_A}")), Err("not_on".into()));
+        assert_eq!(r.sims.start(&format!("ios:{UDID_B}")), Err("not_off".into()));
+        assert_eq!(r.sims.erase(&format!("ios:{UDID_B}")), Err("not_off".into()));
+        r.sims.stop(&format!("ios:{UDID_B}")).unwrap();
+        assert_eq!(r.stand.argvs().last().unwrap(), &format!("simctl shutdown {UDID_B}"));
+        r.sims.erase(&format!("ios:{UDID_A}")).unwrap();
+        assert_eq!(r.stand.argvs().last().unwrap(), &format!("simctl erase {UDID_A}"));
+        assert!(r.stand.calls().iter().all(|c| c.exe == "/X/Developer/usr/bin/simctl" && !c.spawned));
+    }
+
+    #[test]
+    fn a_failed_simctl_says_a_fixed_word_and_never_its_own_output() {
+        let r = rig(true, false);
+        r.stand.answer(&format!("simctl boot {UDID_A}"), 149, "Unable to boot device: /Users/someone/secret path");
+        assert_eq!(r.sims.start(&format!("ios:{UDID_A}")), Err("not_started".into()));
+    }
+
+    #[test]
+    fn a_device_that_is_not_this_macs_is_refused_before_anything_acts_on_it() {
+        let r = rig(true, true);
+        for id in ["ios:99999999-8888-4777-8666-555555555555", "android:Not_Here", "ios:booted", "android:R58M1234567"] {
+            r.stand.clear();
+            assert_eq!(r.sims.start(id), Err("unknown_device".into()), "{id}");
+            assert!(r.stand.calls().iter().all(|c| !c.spawned && (c.argv[0] == "list" || c.argv == ["-list-avds"] || c.argv == ["devices"])), "{id}");
+        }
+    }
+
+    #[test]
+    fn an_android_device_starts_detached_counts_as_starting_then_on_and_shuts_down_through_its_console() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        r.sims.start(&id).unwrap();
+        let spawned = r.stand.calls().into_iter().find(|c| c.spawned).unwrap();
+        assert_eq!(spawned.exe, "/S/sdk/emulator/emulator");
+        assert_eq!(spawned.argv, start_argv(AVD, false));
+        assert_eq!(spawned.env, vec![("ANDROID_SDK_ROOT".to_string(), "/S/sdk".to_string())]);
+        // not yet in adb's list: starting, for three minutes, then off again
+        assert_eq!(state_of(&r, &id), Some(Power::Starting));
+        assert_eq!(r.sims.start(&id), Err("not_off".into()));
+        r.advance(STARTING_FOR);
+        assert_eq!(state_of(&r, &id), Some(Power::Off));
+        r.sims.start(&id).unwrap();
+        running(&r, "offline");
+        assert_eq!(state_of(&r, &id), Some(Power::Starting));
+        running(&r, "device");
+        assert_eq!(state_of(&r, &id), Some(Power::On));
+        r.stand.answer("adb -s emulator-5554 emu kill", 0, "OK\r\n");
+        r.sims.stop(&id).unwrap();
+        assert_eq!(r.stand.argvs().last().unwrap(), "adb -s emulator-5554 emu kill");
+        assert_eq!(state_of(&r, &id), Some(Power::Stopping));
+        r.stand.answer("adb devices", 0, "List of devices attached\n\n");
+        assert_eq!(state_of(&r, &id), Some(Power::Off));
+    }
+
+    #[test]
+    fn an_android_erase_starts_the_device_with_its_data_reset_and_only_while_it_is_off() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        running(&r, "device");
+        assert_eq!(r.sims.erase(&id), Err("not_off".into()));
+        assert!(!r.stand.calls().iter().any(|c| c.spawned));
+        r.stand.answer("adb devices", 0, "List of devices attached\n\n");
+        r.sims.erase(&id).unwrap();
+        let spawned = r.stand.calls().into_iter().find(|c| c.spawned).unwrap();
+        assert_eq!(spawned.argv, start_argv(AVD, true));
+        assert_eq!(state_of(&r, &id), Some(Power::Starting));
+    }
+
+    #[test]
+    fn a_picture_is_the_png_each_tool_writes_to_its_output() {
+        let r = rig(true, true);
+        r.stand.answer(&format!("simctl io {UDID_B} screenshot --type=png -"), 0, png());
+        let p = r.sims.picture(&format!("ios:{UDID_B}")).unwrap();
+        assert_eq!((p.mime, p.width, p.height), ("image/png", 64, 32));
+        assert_eq!(BASE64URL_NOPAD.decode(p.data.as_bytes()).unwrap(), png());
+        running(&r, "device");
+        r.sims.list();
+        let mut noisy = b"WARNING: linker: something\n".to_vec();
+        noisy.extend(png());
+        r.stand.answer("adb -s emulator-5554 shell -n -T screencap -p", 0, noisy);
+        let p = r.sims.picture(&format!("android:{AVD}")).unwrap();
+        assert_eq!((p.width, p.height), (64, 32));
+        assert_eq!(r.stand.argvs().last().unwrap(), "adb -s emulator-5554 shell -n -T screencap -p");
+    }
+
+    #[test]
+    fn no_picture_from_a_device_that_is_off_answers_badly_or_is_not_a_simulator() {
+        let r = rig(true, true);
+        assert_eq!(r.sims.picture(&format!("ios:{UDID_A}")), Err("no_picture".into()));
+        r.stand.answer(&format!("simctl io {UDID_A} screenshot --type=png -"), 0, "not a png");
+        assert_eq!(r.sims.picture(&format!("ios:{UDID_A}")), Err("no_picture".into()));
+        // an Android device adb does not list has no serial to ask
+        assert_eq!(r.sims.picture(&format!("android:{AVD}")), Err("not_on".into()));
+        assert_eq!(r.sims.picture("ios:booted"), Err("unknown_device".into()));
+    }
+
+    /// A grey PNG of `width` by `height`, built by hand: its pixels in one stored (uncompressed) deflate block.
+    fn grey_png(width: u32, height: u32) -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut c = 0xFFFF_FFFFu32;
+            for &b in data {
+                c ^= b as u32;
+                for _ in 0..8 {
+                    c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                }
+            }
+            !c
+        }
+        fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let mut body = kind.to_vec();
+            body.extend(data);
+            out.extend(&body);
+            out.extend(crc32(&body).to_be_bytes());
+        }
+        let raw: Vec<u8> = (0..height).flat_map(|_| std::iter::once(0u8).chain(std::iter::repeat_n(128u8, width as usize))).collect();
+        assert!(raw.len() <= 65535);
+        let (mut a, mut b) = (1u32, 0u32);
+        for &d in &raw {
+            a = (a + d as u32) % 65521;
+            b = (b + a) % 65521;
+        }
+        let mut zlib = vec![0x78, 0x01, 1];
+        zlib.extend((raw.len() as u16).to_le_bytes());
+        zlib.extend((!(raw.len() as u16)).to_le_bytes());
+        zlib.extend(&raw);
+        zlib.extend(((b << 16) | a).to_be_bytes());
+        let mut header = width.to_be_bytes().to_vec();
+        header.extend(height.to_be_bytes());
+        header.extend([8, 0, 0, 0, 0]);
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        chunk(&mut out, b"IHDR", &header);
+        chunk(&mut out, b"IDAT", &zlib);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_large_screen_is_scaled_to_the_longer_side_cap_by_the_imageio_encoder() {
+        let wide = grey_png(2000, 16);
+        assert_eq!(png_size(&wide), Some((2000, 16)));
+        let (bytes, w, h) = fit(&wide, 2000, 16).unwrap();
+        assert_eq!(w, MAX_SIDE);
+        assert!(h <= 16);
+        assert_eq!(png_size(&bytes), Some((w, h)));
+        // a screen already within the cap is passed as it is
+        let small = grey_png(600, 16);
+        assert_eq!(fit(&small, 600, 16).unwrap().0, small);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn elsewhere_a_screen_within_108gs_caps_passes_and_a_larger_one_is_refused() {
+        let wide = grey_png(2000, 16);
+        assert_eq!(fit(&wide, 2000, 16).unwrap(), (wide.clone(), 2000, 16));
+        assert_eq!(fit(&wide, 5000, 16).err().as_deref(), Some("picture_too_large"));
+    }
+
+    #[test]
+    fn taps_land_in_the_devices_own_pixels_and_need_a_screenshot_first() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        running(&r, "device");
+        r.sims.list();
+        assert_eq!(r.sims.input(&id, &Input::Click { x: 0.5, y: 0.25 }), Err("no_picture".into()));
+        r.stand.answer("adb -s emulator-5554 shell -n -T screencap -p", 0, png_said(1080, 2400));
+        // The header says 1,080 by 2,400 over the fixture's 64 by 32 pixels, so how the picture itself fares does not
+        // matter here: the size a tap is measured against is the one the device's screenshot says, kept before scaling.
+        let _ = r.sims.picture(&id);
+        r.stand.answer("adb -s emulator-5554 shell -n -T input tap 540 600", 0, "");
+        r.sims.input(&id, &Input::Click { x: 0.5, y: 0.25 }).unwrap();
+        assert_eq!(r.stand.argvs().last().unwrap(), "adb -s emulator-5554 shell -n -T input tap 540 600");
+        for (x, y) in [(1.0, 0.5), (-0.1, 0.5), (f64::NAN, 0.5), (0.5, f64::INFINITY)] {
+            assert_eq!(r.sims.input(&id, &Input::Click { x, y }), Err("malformed".into()));
+        }
+    }
+
+    #[test]
+    fn typing_goes_in_quoted_parts_and_text_the_keyboard_cannot_type_is_refused_before_anything_runs() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        running(&r, "device");
+        r.sims.list();
+        r.stand.answer("adb -s emulator-5554 shell -n -T input text 'hello world 100%'", 0, "");
+        r.stand.answer("adb -s emulator-5554 shell -n -T input text sure", 0, "");
+        r.stand.clear();
+        r.sims.input(&id, &Input::Text { text: "hello world 100%sure".into() }).unwrap();
+        assert_eq!(r.stand.argvs(), ["adb -s emulator-5554 shell -n -T input text 'hello world 100%'", "adb -s emulator-5554 shell -n -T input text sure"]);
+        r.stand.clear();
+        assert_eq!(r.sims.input(&id, &Input::Text { text: "สวัสดี".into() }), Err("text_unsupported".into()));
+        assert!(r.stand.calls().is_empty());
+        // a part the device did not take stops the rest
+        assert_eq!(r.sims.input(&id, &Input::Text { text: "a%sb".into() }), Err("not_delivered".into()));
+        assert_eq!(r.stand.calls().len(), 1);
+    }
+
+    #[test]
+    fn an_iphone_simulator_takes_no_tap_or_typing() {
+        let r = rig(true, false);
+        assert_eq!(r.sims.input(&format!("ios:{UDID_B}"), &Input::Click { x: 0.5, y: 0.5 }), Err("unsupported".into()));
+        assert_eq!(r.sims.input(&format!("ios:{UDID_B}"), &Input::Text { text: "hi".into() }), Err("unsupported".into()));
+        assert!(r.stand.calls().is_empty());
+    }
+
+    #[test]
+    fn one_action_at_a_time_for_each_device() {
+        let r = rig(true, false);
+        let held = r.sims.turn("ios:x").unwrap();
+        assert_eq!(r.sims.turn("ios:x").err().as_deref(), Some("busy"));
+        assert!(r.sims.turn("ios:y").is_ok());
+        drop(held);
+        assert!(r.sims.turn("ios:x").is_ok());
+    }
+
+    #[test]
+    fn input_takes_108gs_click_and_typing_and_nothing_else() {
+        assert_eq!(serde_json::from_value::<Input>(json!({"kind": "click", "x": 0.1, "y": 0.2})).unwrap(), Input::Click { x: 0.1, y: 0.2 });
+        assert_eq!(serde_json::from_value::<Input>(json!({"kind": "text", "text": "hi"})).unwrap(), Input::Text { text: "hi".into() });
+        assert!(serde_json::from_value::<Input>(json!({"kind": "text", "text": "hi", "shell": "id"})).is_err());
+        assert!(serde_json::from_value::<Input>(json!({"kind": "key", "key": "home"})).is_err());
+    }
+
+    /// The real runner, against a stand-in program: a screenshot's bytes come through unchanged, and a started program
+    /// keeps running on its own after the call.
+    #[cfg(unix)]
+    #[test]
+    fn the_real_runner_passes_a_pngs_bytes_through_and_leaves_a_started_program_running() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("manut-sims-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = dir.join("picture.png");
+        std::fs::write(&picture, png()).unwrap();
+        let tool = dir.join("tool");
+        std::fs::write(&tool, format!("#!/bin/sh\n[ \"$DEVELOPER_DIR\" = /X ] || exit 3\ncat '{}'\n", picture.display())).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let out = Processes.run(&tool, &[], &[("DEVELOPER_DIR", "/X")], Duration::from_secs(10), SHOT_CAP).unwrap();
+        assert_eq!((out.code, out.out), (Some(0), png()));
+        let marker = dir.join("started");
+        let starter = dir.join("starter");
+        std::fs::write(&starter, format!("#!/bin/sh\nsleep 0.2\necho \"$ANDROID_SDK_ROOT\" > '{}'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&starter, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Processes.spawn(&starter, &[], &[("ANDROID_SDK_ROOT", "/S")]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(std::fs::read_to_string(&marker).unwrap_or_default().trim(), "/S");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

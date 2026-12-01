@@ -19,6 +19,15 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent};
 mod mac;
 use tauri::{AppHandle, Manager, Runtime, State, Url, WebviewUrl, WebviewWindowBuilder};
 
+/// A PNG (or TIFF) made smaller, so its longer side is at most `max_side`, and encoded as PNG, by this module's ImageIO
+/// encoder: its bytes, width and height. Item 110's simulator pictures use it too (simulators.rs), so a phone's screen is
+/// scaled by the same bounded code that scales a preview's, with no second encoder.
+#[cfg(target_os = "macos")]
+pub(crate) fn scale_png(bytes: &[u8], max_side: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    let raster = mac::encode(bytes, max_side)?;
+    Ok((raster.bytes, raster.width, raster.height))
+}
+
 /// This fixed label has no capability and is refused explicitly by the shell's caller guard.
 pub const LABEL: &str = "preview-view";
 const MAX_BYTES: usize = 4 * 1024 * 1024;
