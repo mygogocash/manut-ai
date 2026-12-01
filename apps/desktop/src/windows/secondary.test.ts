@@ -400,7 +400,8 @@ describe("what a window's entry can reach", () => {
       visit(source);
       expect(readFileSync(path, "utf8"), file).not.toMatch(/plugin:event\|emit|__TAURI__|\.emitTo?\(/);
     }
-    expect(named).toEqual(["windows/bridge.ts: listen"]);
+    // only `listen`, from the bridge and from 163l's Close Window request (menuRequest.ts), never an emit
+    expect([...named].sort()).toEqual(["windows/bridge.ts: listen", "windows/menuRequest.ts: listen"]);
   });
 
   it("reaches no owner of anything from the second window's entry, by name, including the owner of a terminal", () => {
