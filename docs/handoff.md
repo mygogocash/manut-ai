@@ -20,9 +20,10 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   Playwright shards and the macOS Rust tests in two halves; a run alone takes about 10 minutes, and it is 18 jobs, so
   bursts queue), train 18 (153f, 153i and 163j, with every finding of five reviews; 153f's Settings is the first
   place a person can turn the terminal helper on), and train 19 (108l, the API suite's `rows.filter` line, and the
-  daemon's proof deadline that failed the S2 test in most macOS runs).
-- In flight: 163k (the bottom panel's shells in the second window) on `sub4`, and 108m (three network points the
-  reviews of 108j and 108l left) on `sub2`.
+  daemon's proof deadline that failed the S2 test in most macOS runs), and 163k (the bottom panel's shells in the second
+  window).
+- In flight: 108m's second round (the review's two should-fix points) on `sub4`, 153l (the daemon's startup under
+  load) on `sub4`, 163o (the second window's review follow-ups) on `sub2`, and 163l (menus, focus and keys) on `sub3`.
 - Next: 163l, 163m and 163n after 163k; before 163n opens the second window, the three points under 163n in
   `docs/backlog-notes.md`. Every item gets the lead's review, a fresh read on another account, before it merges.
 - Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
@@ -943,6 +944,11 @@ Every switch that turns a built part on, and what each needs from the owner, is 
 
 ## Known flaky tests (they fail only under heavy load)
 
+- Rust `term_daemon` tombstones test (item 153e): failed under load in 108m's local run and on CI's macOS runner in 163k's
+  first attempts (1 Dec evening, run 46666645955); passes alone. Seen first on 1 Dec morning in the lead's full-suite runs of
+  153e. If it fails again, read its open helper's printed message names (153e's assertion prints them).
+- Rust `lane_files` on CI's ubuntu runner: failed in 163k's first attempts (run 46666645955), passed on the retry. Not yet
+  read.
 - Rust `s9_failed_auth_newer_version_and_shutdown_busy_leave_kept_session_running` (`tests/terminal_daemon.rs`): once in
   nine runs of the whole file with three copies side by side (1 Dec, the lead's check of the S2 fix, heavier than CI), a
   daemon exited during its startup before its socket was ready (`Daemon::ready`, line 73). Not seen on CI. If it shows

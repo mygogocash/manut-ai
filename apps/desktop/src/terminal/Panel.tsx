@@ -15,7 +15,7 @@ import { CloseIcon, PlusIcon, ChevronDown } from "../ui";
 import { t } from "../i18n";
 import { FindBar } from "../sessions/term/find-bar";
 import { FIND_EVENT, type FindRequest } from "../sessions/term/engine-find";
-import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBeforePanel, focusPane, getTermPanel, leafName, movePane, movePaneFocus, pickTerminalTab, seenTerminalTab, setPaneRatio, splitPane, stepPaneFocus, toggleTerminal, useTermPanel, zoomPane, type TermPane, type TermTab } from "./state";
+import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBeforePanel, focusPane, getTermPanel, leafName, movePane, movePaneFocus, pickTerminalTab, returnPane, seenTerminalTab, setPaneRatio, splitPane, stepPaneFocus, toggleTerminal, useTermPanel, zoomPane, type TermPane, type TermTab } from "./state";
 import { attachTerm, disposeTerm, dropOnPane, focusTerm, relookTerms, showTerm, wireFileDrop } from "./terms";
 import { clampRatio, isPane, MAX_PANES, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
 import { readTermSettings } from "../sessions/term/settings";
@@ -70,17 +70,36 @@ const paneMinH = () => {
 
 type NodeProps = { tab: TermTab; front: boolean; shown: boolean; split: boolean; mode: "dark" | "light"; focus: number };
 
+/** The slot of a pane that is open in the second window (item 163k): its terminal and shell are untouched and drawn there, so this only says
+ *  so and offers to bring it back. The slot is the pane's own place in its tab's layout, which is where the terminal returns to. */
+function PanePlaceholder() {
+  return (
+    <div className="termpanel-away" role="status" data-testid="termpanel-away">
+      <div className="termpanel-away-inner">
+        <p className="termpanel-away-title">{t("second.termAwayTitle")}</p>
+        <p className="termpanel-away-note">{t("second.termAwayNote")}</p>
+        <button type="button" className="termpanel-away-return" onClick={() => returnPane()} data-testid="termpanel-away-return">
+          {t("second.termReturnHere")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** One pane: `front`, its tab is the one in front; `shown`, and the panel shows. */
 function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & { pane: TermPane }) {
   const box = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [find, setFind] = useState<FindRequest | null>(null);
+  // in the second window the pane has no box: its terminal is kept for the page's life, and is put into the box again when it comes
+  // back, which starts no shell (attachTerm starts one only the first time a pane is made)
+  const away = !!pane.away;
   useEffect(() => {
-    if (!box.current) return;
+    if (away || !box.current) return;
     return attachTerm(pane.id, pane.want, box.current, mode, !!pane.restored, pane.gh, pane.script);
-    // made once per pane; theme changes go through relookTerms
+    // made once per pane (and again when it comes back); theme changes go through relookTerms
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pane.id]);
+  }, [pane.id, away]);
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
@@ -94,13 +113,14 @@ function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & {
     };
   }, [pane.id]);
   const focused = tab.focus === pane.id;
-  useEffect(() => showTerm(pane.id, shown), [shown, pane.id]);
+  // a terminal that is in the second window is not on this page: it is neither shown nor given the keyboard here
+  useEffect(() => showTerm(pane.id, shown && !away), [shown, away, pane.id]);
   useEffect(() => {
-    if (!shown || !focused) return;
+    if (!shown || !focused || away) return;
     // after the panel is laid out: the terminal is measured, then takes the keyboard
     const r = requestAnimationFrame(() => focusTerm(pane.id));
     return () => cancelAnimationFrame(r);
-  }, [shown, focus, focused, pane.id]);
+  }, [shown, focus, focused, away, pane.id]);
   return (
     <div
       className={`term-wrap termpanel-body${split && focused ? " focused" : ""}${split && !focused ? " dim" : ""}`}
@@ -110,11 +130,12 @@ function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & {
       data-tab={tab.key}
       data-pane={pane.id}
       data-focused={focused ? "true" : "false"}
+      data-away={away ? "true" : undefined}
       onFocusCapture={() => focusPane(pane.id)}
       onPointerDownCapture={() => focusPane(pane.id)}
     >
-      <div className="term-box" ref={box} />
-      {find && shown && <FindBar req={find} onClose={() => setFind(null)} />}
+      {away ? <PanePlaceholder /> : <div className="term-box" ref={box} />}
+      {find && shown && !away && <FindBar req={find} onClose={() => setFind(null)} />}
     </div>
   );
 }
