@@ -3,7 +3,8 @@
 // more; its address reaches a paired device only inside the channel; turning it off, or the main switch off, closes what
 // came by it; and a device's level is the same on it as on the relay. The shell's door is `testkit/localDoor.ts`, whose
 // every call a test can read; the door's own limits are tested in Rust (`local_door.rs`, `remote_door.rs`).
-import { readPairingLink } from "@manut/remote-channel";
+import { DESKTOP_NAME } from "@manut/machine-client";
+import { fromBase64Url, readPairingLink } from "@manut/remote-channel";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { memoryKeyring } from "./keys";
 import { LOCAL_KEY, CONSENT_VERSION, LOCAL_CONSENT_VERSION, acceptLocalAndTurnOn, readLocalChoice, remoteMac, resetRemoteForTests, resumeRemote, turnLocalOff, turnLocalOn, turnOff, turnOn as turnMainOn, writeChoice } from "./state";
@@ -11,8 +12,9 @@ import { settle } from "./testkit/clock";
 import { FakeChats } from "./testkit/chats";
 import { type Harness, macHarness, ORIGIN, pairPhone, RP, turnOn, waitFor } from "./testkit/harness";
 import { FakeLocalDoor } from "./testkit/localDoor";
+import { localHello } from "./testkit/localHello";
 import { FakeRelay } from "./testkit/relay";
-import { TestPhone } from "./testkit/phone";
+import { TestAuthenticator, TestPhone } from "./testkit/phone";
 import type { MachineWork } from "./work";
 
 const ADDRESS = "192.168.1.20:47101";
@@ -34,10 +36,12 @@ const contains = (hay: Uint8Array, needle: string) => {
 };
 const bytesOf = (data: string | Uint8Array) => (typeof data === "string" ? new TextEncoder().encode(data) : data);
 
-/** One paired device that can reach the machine by the relay and by the local door, as the desktop does. */
+/** One paired desktop that can reach the machine by the relay and by the local door, as the desktop does: by the door it
+ *  says the local hello, a proof made with its token, as the desktop's shell says it, and never the token. */
 async function paired(h: Harness, door: FakeLocalDoor) {
   let road: "relay" | "local" = "relay";
-  const phone = new TestPhone({ name: "Mac, Manut AI", connect: (hostId) => (road === "relay" ? h.relay.connectPhone(hostId) : door.connectPhone(hostId)) });
+  const phone = new TestPhone({ name: DESKTOP_NAME, connect: (hostId) => (road === "relay" ? h.relay.connectPhone(hostId) : door.connectPhone(hostId)),
+    hello: async ({ hostId, device, token }) => (road === "local" ? localHello(hostId, device, fromBase64Url(token), Math.floor(Date.now() / 1000)) : null) });
   expect(await h.remote.startPairing()).toBe(true);
   const view = h.remote.snapshot().pairing;
   if (view.phase !== "showing") throw new Error(view.phase);
@@ -269,15 +273,45 @@ describe("what comes by the local road (R9, R10)", () => {
     expect((await next.roadsHeard(2))[1]).toEqual({ t: "road", name: null, local: null });
   });
 
-  it("serves a device that comes by the door as one that comes by the relay, and a device the door was not told of gets nothing", async () => {
+  it("tells only a paired desktop where the local door is: a phone hears the road with no local field at all", async () => {
     const door = new FakeLocalDoor();
     const h = macHarness({ localDoor: door.shell });
     await turnOn(h);
     const { by } = await paired(h, door);
+    // a passkey of its own: the machine refuses a second device that signs with the desktop's (`taken`)
+    const { phone, outcome } = await pairPhone(h, { authenticator: new TestAuthenticator(0xc2) });
+    expect(outcome).toBe("paired");
+    expect(phone.name).not.toBe(DESKTOP_NAME);
+    await h.remote.turnLocalOn();
+    const fromPhone = await phone.connect();
+    expect(await fromPhone.roadsHeard(1)).toEqual([{ t: "road", name: null }]);
+    const fromDesktop = await by("relay");
+    expect(await fromDesktop.roadsHeard(1)).toEqual([{ t: "road", name: null, local: [ADDRESS] }]);
+    // off: each hears the road again, the desktop that the door is gone and the phone still nothing of it
+    h.remote.turnLocalOff();
+    expect((await fromDesktop.roadsHeard(2))[1]).toEqual({ t: "road", name: null, local: null });
+    expect((await fromPhone.roadsHeard(2))[1]).toEqual({ t: "road", name: null });
+  });
+
+  it("serves a device that comes by the door as one that comes by the relay, and a device the door was not told of gets nothing", async () => {
+    const door = new FakeLocalDoor();
+    const h = macHarness({ localDoor: door.shell });
+    await turnOn(h);
+    const { phone, by } = await paired(h, door);
     await h.remote.turnLocalOn();
     const viaDoor = await by("local");
     await waitFor(() => door.openDevices === 1);
     expect(await viaDoor.request({ t: "list" })).toMatchObject({ t: "chats", chats: [{ chat: "buddy" }, { chat: "kit" }] });
+    // the device came in by its proof: nothing the door carried holds its token
+    const token = phone.secrets().token!;
+    for (const data of door.carried) expect(contains(bytesOf(data), token), "door").toBe(false);
+    // and the relay's hello, even with that device's own token, is not taken on this road
+    const old = door.connectPhone(h.remote.hostId!);
+    let oldEnd: number | null = null;
+    old.onclose = (event) => (oldEnd = event.code);
+    old.send(JSON.stringify({ t: "hello", v: 1, device: phone.deviceId, token }));
+    await waitFor(() => oldEnd !== null);
+    expect(oldEnd).toBe(1006);
     // a stranger's hello is not answered, and the machine never hears of it
     const stranger = door.connectPhone(h.remote.hostId!);
     const heard: unknown[] = [];

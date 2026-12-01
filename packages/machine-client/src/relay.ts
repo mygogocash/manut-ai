@@ -251,13 +251,14 @@ export class RelayPipe {
   }
 }
 
-/// Opens the relay's door for `device` with its `token` (base64url), and resolves once the relay says `ready`, or with
-/// why it did not.
+/// Opens the relay's door, and resolves once the relay says `ready`, or with why it did not. `hello` is the device and its
+/// token (base64url) to say first, as the relay and the tailnet's door take it inside TLS; or null for a socket that says
+/// its own hello and needs nothing from this code before `ready`: the desktop shell's local road, whose hello carries a
+/// proof made from the token and never the token, since that road is not encrypted (apps/desktop/src/machines/localRoad.ts).
 export function dialRelay(params: {
   connect: PhoneConnect;
   url: string;
-  device: string;
-  token: string;
+  hello: { device: string; token: string } | null;
   timers?: Timers;
 }): Promise<{ ok: true; pipe: RelayPipe } | { ok: false; end: RelayEnd }> {
   const timers = params.timers ?? systemTimers;
@@ -311,8 +312,9 @@ export function dialRelay(params: {
     };
     socket.onclose = (event) => finish({ ok: false, end: endOf(event.code, host) });
     socket.onerror = () => undefined;
+    if (params.hello === null) return;
     try {
-      socket.send(JSON.stringify({ t: "hello", v: 1, device: params.device, token: params.token }));
+      socket.send(JSON.stringify({ t: "hello", v: 1, device: params.hello.device, token: params.hello.token }));
     } catch {
       finish({ ok: false, end: { why: "lost" } });
     }

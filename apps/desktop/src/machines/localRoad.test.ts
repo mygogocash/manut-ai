@@ -4,12 +4,12 @@
 // client's until a machine has said where its local door is. The sockets are scripted (packages/machine-client/test/kit.ts):
 // the test is the machine on each road, and reads what the desktop sent to it.
 import { acceptSession, importSharedSecret, newPairingGrant, toBase64Url } from "@manut/remote-channel";
-import type { PairedMac } from "@manut/machine-client";
+import { PING_MS, type PairedMac } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
-import { ManualClock, ORIGIN, Sockets, macSession, sayJson, settle, ScriptedSocket } from "../../../../packages/machine-client/test/kit";
+import { ManualClock, ORIGIN, Sockets, macSession, readJson, sayJson, settle, ScriptedSocket } from "../../../../packages/machine-client/test/kit";
 import { desktopBackend } from "./client";
 import { memoryMachineKeyring } from "./keys";
-import { LocalHints, openDesktopSession, privateEndpoint, RELAY_HEAD_START_MS } from "./localRoad";
+import { LocalHints, localKey, openDesktopSession, privateEndpoint, RELAY_HEAD_START_MS } from "./localRoad";
 import { fromBase64, toBase64 } from "../remote/door";
 import type { LocalSocketShell } from "./localSocket";
 
@@ -21,27 +21,36 @@ async function setup() {
   const native = new Sockets(), page = new Sockets(), timers = new ManualClock(), hints = new LocalHints();
   const events: string[] = [];
   const dialled: string[] = [];
+  /** What each local connect was handed, and every string the page handed the shell for the local road, as given. */
+  const connects: { address: string; host: string; device: string; key: string }[] = [];
+  const handed: string[] = [];
   const sockets = new Map<number, ScriptedSocket>();
   // The shell's side: what the page asks of it (connect, send, close) and what it tells the page back, over the same
-  // scripted socket a machine's door would be.
+  // scripted socket a machine's door would be. The shell's own hello, a proof (local_socket.rs), is the shell's and not
+  // the page's: it is not on this scripted socket, which holds what the page sent through the shell.
   const shell: LocalSocketShell = {
-    async connect(address, host, heard) {
+    async connect(address, host, device, key, heard) {
       expect(host).toBe(mac.hostId);
       events.push("local");
       dialled.push(address);
+      connects.push({ address, host, device, key });
+      handed.push(address, host, device, key);
       const socket = native.connect(address), id = sockets.size + 1;
       sockets.set(id, socket);
       socket.onmessage = ({ data }) => heard(typeof data === "string" ? { t: "text", data } : { t: "binary", data: toBase64(new Uint8Array(data as ArrayBuffer)) });
       socket.onclose = ({ code }) => heard({ t: "close", code });
       return id;
     },
-    async send(id, data, binary) { sockets.get(id)!.send(binary ? fromBase64(data)! : data); return true; },
+    async send(id, data, binary) { handed.push(data); sockets.get(id)!.send(binary ? fromBase64(data)! : data); return true; },
     async close(id) { sockets.get(id)!.close(); },
   };
   const connect = (url: string) => { events.push(url.includes("ts.net") ? "tailnet" : "relay"); return page.connect(url); };
   const params = { origin: ORIGIN, shell, hints, timers, connect };
-  return { mac, native, page, timers, hints, events, dialled, shell, connect, params, secrets: new Map([[mac.deviceId, k]]) };
+  return { mac, native, page, timers, hints, events, dialled, connects, handed, shell, connect, params, secrets: new Map([[mac.deviceId, k]]) };
 }
+
+const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+const holds = (hay: Uint8Array, needle: Uint8Array) => hay.some((_, i) => needle.every((n, j) => hay[i + j] === n));
 const address = "192.168.1.20:47101";
 const ready = JSON.stringify({ t: "ready", v: 1 });
 
@@ -114,7 +123,7 @@ describe("the desktop's native local road", () => {
     const local = await h.native.next(), tail = await h.page.next();
     expect(h.events).toEqual(["local", "tailnet"]);
     // anything on the network can say ready; it must still answer the channel's hello with K to carry the session
-    await local.hello(); local.deliver(ready);
+    local.deliver(ready);
     await local.frame();
     h.timers.advance(RELAY_HEAD_START_MS - 1); expect(h.events).toEqual(["local", "tailnet"]);
     h.timers.advance(1); const relay = await h.page.next();
@@ -132,15 +141,15 @@ describe("the desktop's native local road", () => {
     const h = await setup(); h.hints.heard(h.mac.hostId, [address]);
     const opening = openDesktopSession(h.params, h.mac);
     const local = await h.native.next();
-    await local.hello(); local.deliver(ready);
+    local.deliver(ready);
     const hello = await local.frame();
     // a door that holds the same K but answers as another machine
     const other = await acceptSession(hello, { hostId: toBase64Url(new Uint8Array(32).fill(4)), secretFor: (id) => h.secrets.get(id) });
     local.deliver(other.welcome);
     const relay = await h.page.next();
     await settle();
-    // the relay hello and the channel's hello were all that went to it: no finish, no request
-    expect(local.sent).toHaveLength(2);
+    // the channel's hello was all the page sent it (the door's hello is the shell's own): no finish, no request
+    expect(local.sent).toHaveLength(1);
     expect(local.frames()).toHaveLength(1);
     expect(local.closed).not.toBeNull();
     await relay.hello(); relay.deliver(ready);
@@ -152,12 +161,51 @@ describe("the desktop's native local road", () => {
   it("carries the session by the local road when its machine proves K, and never starts the relay", async () => {
     const h = await setup(); h.hints.heard(h.mac.hostId, [address]);
     const opening = openDesktopSession(h.params, h.mac);
-    const local = await h.native.next(); await local.hello(); local.deliver(ready);
+    const local = await h.native.next(); local.deliver(ready);
     await macSession(local, { hostId: h.mac.hostId, secrets: h.secrets });
     const result = await opening; expect(result.ok && result.session.road).toBe("local");
     h.timers.advance(RELAY_HEAD_START_MS); expect(h.page.opened).toHaveLength(0);
     expect(h.events).toEqual(["local"]);
     if (result.ok) result.session.close();
+  });
+
+  /** The blocker this road was fixed for (item 108j): the door token went in the local hello, in the clear. Everything the
+   *  page hands the shell for a whole session by the local road (what it connects with, the channel's records both ways, a
+   *  keepalive, the close) is read here, and none of it holds the token, as bytes or as base64url, base64 or hex, and the
+   *  proof's key only where the shell is handed it. The shell sends nothing of its own but its proof hello
+   *  (src-tauri/src/local_socket.rs, whose test reads the wire). */
+  it("hands the shell the key of the proof and never the door token, for a whole session by the local road", async () => {
+    const h = await setup(); h.hints.heard(h.mac.hostId, [address]);
+    const opening = openDesktopSession(h.params, h.mac);
+    const local = await h.native.next();
+    local.deliver(ready);
+    const channel = await macSession(local, { hostId: h.mac.hostId, secrets: h.secrets });
+    const result = await opening;
+    if (!result.ok) throw new Error("not opened");
+    expect(result.session.road).toBe("local");
+    const asking = result.session.request({ t: "list" });
+    const request = await readJson(local, channel);
+    await sayJson(local, channel, { t: "chats", id: request.id, chats: [] });
+    expect(await asking).toMatchObject({ t: "chats" });
+    h.timers.advance(PING_MS);
+    await settle();
+    result.session.close();
+    await settle();
+    const token = h.mac.doorToken;
+    const forms = (b: Uint8Array) => [toBase64Url(b), toBase64(b), toBase64(b).replace(/=+$/, ""), hex(b), hex(b).toUpperCase()];
+    expect(h.handed.length).toBeGreaterThan(4);
+    for (const value of h.handed) for (const form of forms(token)) expect(value.includes(form), `handed ${value.slice(0, 40)}`).toBe(false);
+    // The proof's key, the token's SHA-256, goes to the shell once, to make the hello with, and on no message after it:
+    // whoever holds it can make a hello of their own, so on the wire it would open the door as the token did.
+    const key = new Uint8Array(await crypto.subtle.digest("SHA-256", token.slice()));
+    expect(h.handed.filter((value) => forms(key).some((form) => value.includes(form)))).toEqual([toBase64Url(key)]);
+    for (const data of local.sent) {
+      if (typeof data === "string") for (const form of [...forms(token), ...forms(key)]) expect(data.includes(form)).toBe(false);
+      else for (const secret of [token, key]) expect(holds(data, secret), "a frame holds the token's or the key's bytes").toBe(false);
+    }
+    // what it handed is the token's SHA-256, the machine door's own key, and its only words were the keepalive
+    expect(h.connects).toEqual([{ address, host: h.mac.hostId, device: h.mac.deviceId, key: await localKey(token) }]);
+    expect(local.sent.filter((d) => typeof d === "string")).toEqual(["ping"]);
   });
 
   it("does not use the local road for a machine that has not said where its door is, and goes to the relay at once", async () => {
@@ -179,7 +227,7 @@ describe("the desktop's native local road", () => {
     const first = await h.native.next(), second = await h.native.next();
     expect(h.dialled).toEqual([address, "10.0.0.5:47101"]);
     // the first is not the machine's door at all and says nothing; the second is
-    await second.hello(); second.deliver(ready);
+    second.deliver(ready);
     await macSession(second, { hostId: h.mac.hostId, secrets: h.secrets });
     const result = await opening;
     expect(result.ok && result.session.road).toBe("local");
@@ -195,7 +243,7 @@ describe("the desktop's native local road", () => {
     const opening = openDesktopSession(h.params, { ...h.mac, tailnet: { name: "mini.tail1234.ts.net", port: 47100 } });
     const local = await h.native.next(), tail = await h.page.next();
     // the local door ends the socket without a word, as it does for a device it does not know; the tailnet's says 4401
-    await local.hello(); local.shut(1006);
+    local.shut(1006);
     await tail.hello(); tail.shut(4401, "unauthenticated");
     const relay = await h.page.next();
     await relay.hello(); relay.shut(4403, "revoked");
@@ -206,7 +254,7 @@ describe("the desktop's native local road", () => {
     const h = await setup(); h.hints.heard(h.mac.hostId, [address]);
     const opening = openDesktopSession(h.params, h.mac);
     const local = await h.native.next();
-    await local.hello();
+    await settle();
     h.timers.advance(RELAY_HEAD_START_MS);
     const relay = await h.page.next();
     await relay.hello(); relay.deliver(ready);
@@ -247,7 +295,7 @@ describe("the desktop's backend", () => {
     const second = made.connect(h.mac);
     const local = await h.native.next();
     expect(h.events).toEqual(["relay", "local"]);
-    await local.hello(); local.deliver(ready);
+    local.deliver(ready);
     await macSession(local, { hostId: h.mac.hostId, secrets: h.secrets });
     const again = await second;
     expect(again.ok && again.link.road).toBe("local");

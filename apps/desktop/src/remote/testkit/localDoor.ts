@@ -1,22 +1,15 @@
 // The local-network door in memory, for the desktop's tests (item 108j): what `src-tauri/src/local_door.rs` is to the host,
 // seen as the `DoorShell` the host talks to, and the socket a desktop would hold to it. It keeps the rules of the real door
-// that a test can see: it opens only when asked, a socket's first message must be a hello that matches a device it was told
-// of, and until then nothing is answered (a bad hello just ends the socket); a device it is no longer told of is closed. It
-// records every call, so a test can say that no door was made, and which devices and state it was given, and every message
-// it carried, so a test can look for what must never travel in the clear.
+// that a test can see: it opens only when asked, a socket's first message must be a local hello (a proof made with a device
+// it was told of, never the token: `localHello.ts`), taken once, and until then nothing is answered (a bad hello just ends
+// the socket); a device it is no longer told of is closed. It records every call, so a test can say that no door was made,
+// and which devices and state it was given, and every message it carried, so a test can look for what must never travel in
+// the clear.
 import type { DoorEvent, DoorShell } from "../door";
 import { fromBase64, toBase64 } from "../door";
+import { readLocalHello } from "./localHello";
 import type { PhoneSocket } from "./phone";
 
-const unb64url = (text: string): Uint8Array<ArrayBuffer> => {
-  const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
-  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
-};
-const b64url = (bytes: Uint8Array): string => {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-};
 const later = (run: () => void) => void Promise.resolve().then(run);
 
 class DoorEnd implements PhoneSocket {
@@ -70,15 +63,19 @@ export class FakeLocalDoor {
   #devices = new Map<string, string>();
   readonly #ends = new Set<DoorEnd>();
   #next = 500;
+  #hostId = "";
+  /** The hellos it took, so that none is taken twice. */
+  readonly #seen = new Set<string>();
 
   readonly shell: DoorShell<string[]> = {
-    on: async (_hostId, _origin, onEvent) => {
+    on: async (hostId, _origin, onEvent) => {
       this.calls.push("on");
       const held = this.hold;
       this.hold = null;
       if (held) await held;
       if (this.failWith) throw new Error(this.failWith);
       this.#heard = onEvent;
+      this.#hostId = hostId;
       this.isOpen = true;
       return this.addresses;
     },
@@ -143,18 +140,10 @@ export class FakeLocalDoor {
   async fromDevice(end: DoorEnd, data: string | Uint8Array): Promise<void> {
     if (!end.open) return;
     if (end.device === null) {
-      // before a hello the door answers nothing: anything but a good hello just ends the socket
-      let hello: Record<string, unknown> | null = null;
-      try {
-        hello = typeof data === "string" ? (JSON.parse(data) as Record<string, unknown>) : null;
-      } catch {
-        hello = null;
-      }
-      const device = typeof hello?.device === "string" ? hello.device : "";
-      const token = typeof hello?.token === "string" ? hello.token : "";
-      const want = this.#devices.get(device);
-      const hash = token ? b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", unb64url(token)))) : "";
-      if (hello?.t !== "hello" || hello.v !== 1 || want === undefined || want !== hash) {
+      // before a hello the door answers nothing: anything but a good local hello just ends the socket
+      const now = Math.floor(Date.now() / 1000);
+      const device = typeof data === "string" ? await readLocalHello(data, this.#devices, this.#hostId, now, this.#seen) : null;
+      if (device === null || !end.open) {
         this.#ends.delete(end);
         return end.shut(1006, "");
       }

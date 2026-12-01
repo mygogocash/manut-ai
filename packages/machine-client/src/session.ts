@@ -181,7 +181,7 @@ export function dialDoor(deps: SessionDeps, target: DoorTarget, timers: Timers):
   const relay = relayUrl(deps.origin, target.hostId);
   const tail = target.tailnet ? tailnetUrl(target.tailnet, target.hostId) : null;
   const dial = async (url: string, road: "relay" | "tailnet") => {
-    const result = await dialRelay({ connect: deps.connect, url, device: target.device, token: target.token, timers });
+    const result = await dialRelay({ connect: deps.connect, url, hello: { device: target.device, token: target.token }, timers });
     return result.ok ? { ...result, road } : result;
   };
   if (!tail) return relay ? dial(relay, "relay") : Promise.resolve({ ok: false, end: { why: "lost" } });

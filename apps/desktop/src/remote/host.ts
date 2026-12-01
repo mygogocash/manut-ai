@@ -32,6 +32,7 @@ import {
   acceptSession,
   pushAddressOk,
 } from "@manut/remote-channel";
+import { DESKTOP_NAME } from "@manut/machine-client";
 import { type Keyring, type PairedPhone, RemoteVault } from "./keys";
 import { type Level, OFFERED_LEVELS } from "./levels";
 import { type LinkState, type RelayProbe, type SocketFactory, type Timers, RelayLink, relaySocketUrl } from "./link";
@@ -416,19 +417,21 @@ export class RemoteMac {
     return this.#tailscale.state === "on";
   }
 
-  /** The `road` message (item 78f-2c): the Mac's tailnet name and the door's port while the Tailscale road is on, else none,
-   *  so a phone tries the tailnet first only while it can work. A tailnet name is no secret: turning on HTTPS for a tailnet
-   *  publishes it in public certificate logs. */
-  #road(): Record<string, unknown> {
+  /** The `road` message (item 78f-2c) for `deviceId`: the Mac's tailnet name and the door's port while the Tailscale road is
+   *  on, else none, so a phone tries the tailnet first only while it can work. A tailnet name is no secret: turning on
+   *  HTTPS for a tailnet publishes it in public certificate logs. A paired desktop also hears `local`, where this machine's
+   *  local door listens or null (item 108j); a phone never does, since only the desktop's shell can dial that road and the
+   *  design gives the address to a paired desktop alone. Which one a device is, is the name it paired by (`DESKTOP_NAME`). */
+  #road(deviceId: string): Record<string, unknown> {
     const road = this.#tailscale;
-    return { ...(road.state === "on" ? { t: "road", name: road.name, port: road.port } : { t: "road", name: null }),
-      local: this.#local.state === "on" ? this.#local.addresses : null };
+    const base = road.state === "on" ? { t: "road", name: road.name, port: road.port } : { t: "road", name: null };
+    const desktop = this.#vault?.phones().some((p) => p.id === deviceId && p.name === DESKTOP_NAME) ?? false;
+    return desktop ? { ...base, local: this.#local.state === "on" ? this.#local.addresses : null } : base;
   }
 
-  /** Every open session hears the road as it is now. */
+  /** Every open session hears the road as it is now, each as its device may. */
   #announceRoad(): void {
-    const message = this.#road();
-    for (const [stream, s] of this.#streams) if (s.state.kind === "open") this.#send(stream, s, message);
+    for (const [stream, s] of this.#streams) if (s.state.kind === "open") this.#send(stream, s, this.#road(s.state.deviceId));
   }
 
   /** The Tailscale road switched off: every stream that came by it closes, Tailscale stops serving the door, and the
@@ -685,7 +688,7 @@ export class RemoteMac {
         }
         s.state = { kind: "open", channel, deviceId };
         // the phone learns, inside the channel, where this Mac's door over the tailnet is, or that it has none (78f-2c)
-        this.#send(stream, s, this.#road());
+        this.#send(stream, s, this.#road(deviceId));
         void vault.seen(deviceId, this.#deps.now()).catch(() => undefined);
         this.#changed();
         return;

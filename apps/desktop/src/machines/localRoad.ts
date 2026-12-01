@@ -7,13 +7,21 @@
 //   desktop where a machine is. It is kept in memory for this run of the app and never written down: a stale address on
 //   another network costs a failed dial, never a wrong machine.
 // - A road wins only after the machine on it has proved K and this paired machine's host id. The hello that opens a road
-//   (device and door token, the relay protocol's) is all that is sent before then; a socket that says `ready` and cannot
-//   prove K is dropped and the other roads go on, so a stranger at a stale address can neither carry a session nor hold the
-//   relay back.
+//   is all that is sent before then; a socket that says `ready` and cannot prove K is dropped and the other roads go on, so
+//   a stranger at a stale address can neither carry a session nor hold the relay back.
+// - The door token never goes on the local road, which is not encrypted: anyone on the network could take it there and use
+//   it at the door and at the relay. Its hello is the shell's, a proof made with the token's SHA-256 (`localKey`), which is
+//   all this page hands the shell for it. The tailnet's and the relay's hellos carry the token, as they did, inside TLS.
 // - A road never changes a level: the machine reads the level from the channel's device id, whichever road it came by.
 import { dialRelay, proveSession, relayUrl, tailnetUrl, systemTimers, type PairedMac, type PhoneConnect, type RelayPipe, type SessionEnd, type Timers, type MacSession } from "@manut/machine-client";
 import { toBase64Url } from "@manut/remote-channel";
 import { localConnect, type LocalSocketShell } from "./localSocket";
+
+/** What the shell needs to say a machine's local hello for this device: base64url of the door token's SHA-256, which is the
+ *  hash the machine's door holds and the key of the proof (src-tauri/src/remote_door.rs, `local_proof`). */
+export async function localKey(doorToken: Uint8Array): Promise<string> {
+  return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", doorToken.slice())));
+}
 
 /** The one port a local door listens on (src-tauri/src/local_door.rs). */
 export const LOCAL_PORT = 47101;
@@ -63,12 +71,16 @@ type Opened = { ok: true; session: MacSession } | { ok: false; end: SessionEnd }
 /** Local first and the tailnet beside it, then the relay `RELAY_HEAD_START_MS` later, or at once when the others have all
  *  turned the desktop away. The first road that proves K carries the session and the others are closed. Turned away by
  *  every road, the relay's reason is the one said, since it names what the machine decided. */
-export function openDesktopSession(p: { origin: string; connect: PhoneConnect; shell: LocalSocketShell; hints: LocalHints; timers?: Timers }, mac: PairedMac): Promise<Opened> {
+export async function openDesktopSession(p: { origin: string; connect: PhoneConnect; shell: LocalSocketShell; hints: LocalHints; timers?: Timers }, mac: PairedMac): Promise<Opened> {
   const timers = p.timers ?? systemTimers;
-  const local = p.hints.get(mac.hostId);
   const tail = mac.tailnet ? tailnetUrl(mac.tailnet, mac.hostId) : null;
   const relay = relayUrl(p.origin, mac.hostId);
-  const token = toBase64Url(mac.doorToken);
+  // Made before any road starts, so the roads still start in their order: local, then the tailnet, then the relay. Without
+  // it there is no local hello to say, and the other roads are taken as for a machine with no local door.
+  const known = p.hints.get(mac.hostId);
+  const key = known.length > 0 ? await localKey(mac.doorToken).catch(() => null) : null;
+  const local = key === null ? [] : known.map((address) => ({ address, key }));
+  const hello = { device: mac.deviceId, token: toBase64Url(mac.doorToken) };
   return new Promise((resolve) => {
     let done = false, pending = 0, relayStarted = false;
     let head: unknown = null;
@@ -83,7 +95,8 @@ export function openDesktopSession(p: { origin: string; connect: PhoneConnect; s
       pending++;
       let own: RelayPipe | null = null;
       void (async (): Promise<Opened> => {
-        const dialled = await dialRelay({ connect, url, device: mac.deviceId, token, timers });
+        // On the local road the shell says the hello, with the proof: this page sends nothing before `ready`.
+        const dialled = await dialRelay({ connect, url, hello: road === "local" ? null : hello, timers });
         if (!dialled.ok) return dialled;
         if (done) { dialled.pipe.close(); return { ok: false, end: { why: "closed" } }; }
         own = dialled.pipe;
@@ -108,7 +121,7 @@ export function openDesktopSession(p: { origin: string; connect: PhoneConnect; s
       relayStarted = true;
       start(relay, p.connect, "relay");
     };
-    for (const address of local) start(address, localConnect(p.shell, address, mac.hostId), "local");
+    for (const { address, key } of local) start(address, localConnect(p.shell, address, mac.hostId, mac.deviceId, key), "local");
     if (tail) start(tail, p.connect, "tailnet");
     if (pending && relay) head = timers.set(startRelay, RELAY_HEAD_START_MS);
     else if (relay) startRelay();
