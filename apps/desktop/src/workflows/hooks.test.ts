@@ -94,7 +94,7 @@ describe("a delivery", () => {
     expect(noteDelivery({ hook: ID, id: "evt_1" }, now + SEEN_MS + 1)).toBe(true);
   });
 
-  it("is taken once even when storage refuses the write, for the rest of this run of the app", () => {
+  it("starts nothing when storage refuses to keep its id, so neither a resend nor a restart can start it twice", () => {
     const now = Date.UTC(2026, 11, 2);
     (globalThis as { localStorage?: unknown }).localStorage = {
       getItem: () => null,
@@ -103,9 +103,11 @@ describe("a delivery", () => {
       },
       removeItem: () => {},
     };
-    expect(noteDelivery({ hook: ID, id: "evt_1" }, now)).toBe(true);
-    // the relay sends it again (its taken was lost) after the first run ended: still not new
+    expect(noteDelivery({ hook: ID, id: "evt_1" }, now)).toBe(false);
+    // the relay sends it again (its taken was lost): still nothing starts, in this run of the app or after a restart
     expect(noteDelivery({ hook: ID, id: "evt_1" }, now + 60_000)).toBe(false);
+    forgetTakenForTests();
+    expect(noteDelivery({ hook: ID, id: "evt_1" }, now + 120_000)).toBe(false);
   });
 
   it("remembers at most five hundred ids, the oldest going first", () => {

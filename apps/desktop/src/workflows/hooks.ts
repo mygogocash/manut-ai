@@ -138,7 +138,10 @@ export function noteDelivery(d: Pick<HookDelivery, "hook" | "id">, now: number):
   try {
     localStorage.setItem(SEEN_KEY, JSON.stringify(Object.fromEntries(kept)));
   } catch {
-    /* no storage: the record in this run of the app still holds, and the relay's own record keeps it after a restart */
+    // Storage refused the write: after a restart nothing here would remember this id, and the relay sends a delivery again
+    // until it hears `taken`. So it starts nothing now (at most one run per delivery); the record in memory still answers
+    // a resend in this run of the app.
+    return false;
   }
   return true;
 }
