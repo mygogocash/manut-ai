@@ -927,13 +927,23 @@ fn posix_spawn_starts_the_real_binary_in_its_own_session_with_only_a_pipe_key() 
         }
     }
     let _reap = Reap(pid);
-    // The prepared pipe pool is already closed on exec while unrelated app launchers run concurrently.
+    // The prepared pipe pool is already closed on exec while unrelated app launchers run concurrently. Each probe writes to a file of
+    // its own, not to a pipe: on Darwin `Command::output` makes its pipes and then marks them close-on-exec, so four probes started
+    // at once could inherit one another's pipe ends (CI's Mac saw [131, 140, 143, 146] in every probe), which says nothing of the
+    // pool. A file is opened close-on-exec in one step.
     std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                let output = Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"]).output().unwrap();
-                assert!(output.status.success());
-                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[]");
+        for n in 0..4 {
+            let temp = &temp;
+            scope.spawn(move || {
+                let out = temp.0.join(format!("probe-{n}.out"));
+                let status = Command::new("/usr/bin/python3").args(["-c", "import os\nfds=[]\nfor fd in range(3,4096):\n try: os.fstat(fd); fds.append(fd)\n except OSError: pass\nprint(fds)"])
+                    .stdin(Stdio::null())
+                    .stdout(File::create(&out).unwrap())
+                    .stderr(Stdio::null())
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+                assert_eq!(fs::read_to_string(&out).unwrap().trim(), "[]");
             });
         }
     });
