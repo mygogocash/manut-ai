@@ -22,11 +22,11 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   place a person can turn the terminal helper on), and train 19 (108l, the API suite's `rows.filter` line, and the
   daemon's proof deadline that failed the S2 test in most macOS runs), 163k (the bottom panel's shells in the second
   window), 163l (focus, menus and keys for the second window), 163o (the second window's review follow-ups), and train 20 (108m, three network points the
-  reviews left; 153l, the daemon's startup under load), and 153m (the daemon opens a program that ends at once).
-- In flight: 163m (the second window's lifecycle) on `sub2`, 163p (the second window's remaining review points) on
-  `sub4`, and 108n (108m's probe test isolated), queued for the next free account.
-- Next: 163n after 163m, with the conditions under 163n in `docs/backlog-notes.md`. Everything else left waits on the
-  owner. Every item gets the lead's review, a fresh read on another account, before it merges.
+  reviews left; 153l, the daemon's startup under load), 153m (the daemon opens a program that ends at once), and 163m (the second window's lifecycle).
+- In flight: 163p (the second window's remaining review points) on `sub4`, and 108n (108m's probe test isolated) on
+  `sub2`.
+- Next: 163n, the last second-window item: its conditions under 163n in `docs/backlog-notes.md` (163p takes most of
+  them), then the real two-window checks on a Mac by the owner or the lead. Everything else left waits on the owner.
 - Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
   helpers run with `claude-run.sh` on `sub2` and `sub4`, never on Fronk's account (`~/.claude-fronk`; the owner, 1 Dec).
   The `~/.claude-info` folder is signed in as `sub3`, so `info` and `sub3` share one five-hour limit, and since the evening

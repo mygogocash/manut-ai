@@ -29,7 +29,9 @@ All bodies are JSON. Times are ISO 8601 strings in UTC. Money is in satang (inte
   string or the body, never in the admin path.
 - The approval link is a capability: an HMAC-SHA256 over the tenant, task id, action id and expiry with the
   Wrangler secret `APPROVAL_LINK_SECRET`, base64url, verified in constant time. It names exactly one action and
-  expires after 24 hours. It can never approve anything else.
+  expires after 24 hours. It can never approve anything else. A link Manut AI's own LINE account sends the owner also
+  signs the owner link it was sent under, and stops working once the shop is unlinked or linked to another LINE user
+  ("Owner messages on LINE", below); the console's links do not, and are unchanged.
 - The deletion link is the same kind of capability: an HMAC-SHA256 with the same secret over the tenant, one owner
   confirmation's id and its expiry. It names exactly one confirmation and expires after 24 hours, with it. Each
   kind of link is signed under its own domain tag (`manut-ai/pilot-approval/v1.`, `manut-ai/pilot-deletion/v1.`),
@@ -285,6 +287,7 @@ type Shop = {
   consent: boolean;
   deletion?: DeletionRequest;   // the shop's latest deletion put to its owner, if any
   deleting?: Deleting;          // its deletion started and has not finished ("Export and deletion", below)
+  ownerLinkedAt?: string;       // when the owner linked on LINE ("Owner messages on LINE"); never who they are
 };
 
 // A deletion under way: running, or stopped part way, for a shop that never went live or one whose owner said yes.
@@ -325,6 +328,7 @@ type ReplyAction = {
   decidedAt?: string;
   dispatchedAt?: string;
   approvalUrl: string;      // re-minted on each read, same expiry
+  ownerCard?: OwnerCard;    // the owner's card about it on LINE, once one was tried ("Owner messages on LINE")
 };
 
 type Payment = {
@@ -350,13 +354,14 @@ type SubscriptionPayment = {
 };
 
 // The backend's tenant export: tasks with their histories, LINE connection metadata, schedules, consent,
-// attention items and `pilot: { shop, messages, replies, payments, subscriptionPayments, displayNames }`, where
-// `shop` carries `trialStartedAt` once the trial has started and `displayNames` is the LINE display names cached
-// for the shop's customers, `{ lineUserId, displayName }[]`. `audit: { entries, missed }` is the shop's audit log,
-// oldest first ("Audit log", below). `memory: { facts, forgottenCount }` is what the team knows about the shop
-// ("Memory", below). `signIns` and `outposts` are the vault's site sign-ins and the outposts, as the operator lists
-// them, never a password or a credential ("Vault sign-ins and outposts", below). `deletedAt` is there once the shop
-// was deleted.
+// attention items and `pilot: { shop, messages, replies, payments, subscriptionPayments, briefs, displayNames }`, where
+// `shop` carries `trialStartedAt` once the trial has started (and `ownerLineUserId` with `ownerLinkedAt` once its owner
+// linked on LINE), `briefs` is the owner's morning briefs by date ("Owner messages on LINE", below), and `displayNames` is
+// the LINE display names cached for the shop's customers, `{ lineUserId, displayName }[]`. `audit: { entries, missed }`
+// is the shop's audit log, oldest first ("Audit log", below). `memory: { facts, forgottenCount }` is what the team knows
+// about the shop ("Memory", below). `signIns` and `outposts` are the vault's site sign-ins and the outposts, as the
+// operator lists them, never a password or a credential ("Vault sign-ins and outposts", below). `deletedAt` is there once
+// the shop was deleted.
 // Saved whole.
 // If any part cannot be read, the answer is 500 `{ "error": "export_incomplete", "failed": [...] }` naming
 // the parts ("index", a task id, "connections", "signIns", "outposts", "consent", "attention", "pilot", "model",
@@ -409,8 +414,8 @@ type DeletedShop = {
   through the same tenant export and deletion a shop's own session would use. Deletion removes the task and
   every reply, the sealed LINE secrets and the webhook route, messages, order and subscription payments, consent,
   what the team knows about the shop, its people (helpers, invites and every helper session, so no helper can open it
-  again), and last of all the shop's registry row. The owner's approval links answer `link_invalid` afterwards and the
-  webhook answers 404.
+  again), the owner's LINE link with its cards, briefs and live link code ("Owner messages on LINE", below), and last of
+  all the shop's registry row. The owner's approval links answer `link_invalid` afterwards and the webhook answers 404.
   - It cannot be undone, so the operator sends the shop's name with its id. The name matches when it differs
     only in outer spaces or in how an accented letter was composed; shop names are stored trimmed.
   - **A live shop also needs its owner's yes.** The operator's request deletes nothing: it records who asked
@@ -490,10 +495,22 @@ practice-mode fake in `apps/web` keeps the same rules.
   down, so it never shows a line it has not reached, and `null` while no shop is counted; `met` compares the exact
   counts with the line. The status is `not_enough_data` while no shop is counted, `on_track` when both shares meet
   their lines, and `below_line` when either does not.
-- **Failures.** A shop whose records cannot be read, or a connected shop whose first connection the vault cannot
-  answer, fails the whole answer with 503 `{ "error": "gate_unavailable" }`: a shop is never left out of the
-  cohort and a trial start is never guessed.
-- **Deleted shops** leave the registry, and with it the gate.
+- **Failures.** Unless its owner said yes to deleting it, a shop whose records cannot be read, or a connected shop whose
+  first connection the vault cannot answer, fails the whole answer with 503 `{ "error": "gate_unavailable" }`, and so do
+  records of deletions that cannot be read: a shop is never left out of the cohort, never counted after its owner's yes
+  to deleting it, and a trial start is never guessed.
+- **Deletion.** A shop leaves the gate once its owner says yes to deleting its data, through their deletion link or by
+  deleting their own account (the owner's decision, 1 Dec 2026, item 186). From that yes it has no row in `shops` and
+  is not counted, whether its deletion is running, stopped part way or finished, and none of its records is needed. The
+  gate reads which owners said yes after it has read every shop, so a yes that lands while it reads still leaves the
+  shop out, whether its records read whole, gone or not at all (a yes is stored before anything is wiped). It is
+  named in `leftOut` instead, with why (`reason: "deletion_confirmed"`), when its owner said yes (`confirmedAt`) and,
+  once the record of the deletion says so, when the deletion finished (`deletedAt`). These come from that record, which
+  outlives the shop, so a shop whose deletion finished at once, the usual case, is named too, and a share that moved
+  always says why. A shop whose owner was only asked, said no or let the link expire counts as before. A shop that never
+  went live, which an operator deletes alone, had no trial and never counted: it leaves the gate with its registry row,
+  unnamed. A shop someone began to make in the app and never finished, deleted with their account, is named too, since
+  the record does not say whether a shop was ever listed.
 - **Self-serve shops.** A shop its owner made in the app ("Making a shop of your own", below) is listed with `selfServe:
   true` and `inCohort: false`, and left out of the cohort's counts, however it does, unless an operator adds it with
   `POST /v1/admin/pilot/gate/cohort` and `{ tenant, counted: true }`, which they can take back with `counted: false`. The
@@ -507,7 +524,8 @@ practice-mode fake in `apps/web` keeps the same rules.
 type PilotGate = {
   asOf: string;                                   // when it was measured
   rules: { trialDays: 14; priceSatang: 49900; activeWindowDays: 7 };
-  shops: GateShop[];                              // every pilot shop, in the order they were created
+  shops: GateShop[];                              // every pilot shop not left out, in the order they were created
+  leftOut: GateLeftOut[];                         // shops left out of the gate, oldest yes first ("Deletion", above)
   cohort: {
     counted: number;                              // shops whose day 14 has passed
     paid: GateMeasure;                            // line 25
@@ -531,6 +549,15 @@ type GateShop = {
   lastDecisionAt?: string;        // the owner's latest decision on a reply
   selfServe?: true;               // made by its owner in the app, with no operator
   inCohort: boolean;              // counted once day 14 has passed: false for a self-serve shop an operator has not added
+};
+
+// A shop the gate leaves out and names instead of counting. The one reason: its owner said yes to deleting its data.
+type GateLeftOut = {
+  tenant: string;
+  name: string;                   // as the record of its deletion kept it
+  reason: "deletion_confirmed";
+  confirmedAt: string;            // when its owner said yes, which is when it left the count
+  deletedAt?: string;             // when the deletion finished, once its record says so
 };
 ```
 
@@ -616,6 +643,9 @@ What is written, and by whom:
 | `helper.session_opened` | helper | `helperId` | `ok` |
 | `helper.session_ended` | helper, ending their own shop session (`POST /v1/shops/session/end`) | `helperId` | `ok` |
 | `owner.session_ended` | the owner's linked account, by its id, ending its own shop session | `ownerAccountId` | `ok` |
+| `owner_line.code_issued` | operator, after AuthObject kept the code ("Owner messages on LINE", below) | none: never the code | `ok` |
+| `owner_line.linked` | owner, through LINE (no id), in the write that links them; not again when the same LINE user sends the code again | none: never who they are on LINE | `ok` |
+| `owner_line.unlinked` | operator, in the write that unlinks; nothing when nobody was linked | none | `ok` |
 | `helper.removed` | operator, or the owner from a session | `helperId` | `ok` |
 | `away.set`, `away.cleared` | operator, or the owner from a session | `helperId` (who covers, or covered) | `ok` |
 | `request.passed_on` | helper | `requestId`, `taskId` | `ok` |
@@ -1573,6 +1603,154 @@ The desktop shows a browser write's `text` as it came, in every language, on the
 whole: never cut, and never in a block that scrolls. A notification offers Approve only when its body is that text,
 unchanged and short enough to be seen whole, which a sentence holding links never is (`docs/browser-control.md`,
 "The desktop showing a browser write").
+
+## Owner messages on LINE
+
+Manut AI's own LINE Official Account messages each shop's owner: one card for every reply waiting for the owner's
+approval, and a morning brief. The code lives in `apps/api/src/owner-line*.ts`.
+
+- **The flag.** Everything sits behind `ownerLine` (the Worker var `OWNER_LINE`, unset in every environment, and the
+  dynamic flag through `PUT /v1/admin/flags`). While it is off, Manut AI's webhook answers 404, no code is issued, no
+  card is pushed and no brief is sent. Setting the account and unlinking an owner work either way. Turning it on
+  needs the owner's go and Manut AI's LINE Official Account.
+- **What these messages are.** Notices from Manut AI to an owner who asked for them by sending a code. They send, post,
+  pay or delete nothing for the shop. A card's only action opens the owner's signed approval page, where the decision
+  is made under the rules above, once.
+- **Quota.** Every card and brief is a push from Manut AI's account, so it counts against Manut AI's LINE plan, not the
+  shop's (`docs/connectors.md`). Answers to codes use the reply token, which is free.
+
+### Public route
+
+`POST /v1/inbound/owner-line` is Manut AI's webhook. It has one fixed path, which stays the same when the account's
+token or secret is replaced. It answers like a shop's webhook:
+
+- Before anything is read: empty 404 while the flag is off or no account is set.
+- Then the signature: 401 for a bad or missing `x-line-signature`, checked with Manut AI's own channel secret.
+- 200 with no body for any correctly signed delivery.
+- 503 when storage cannot be reached, so LINE's redelivery can try again.
+
+It counts against `LINE_INBOUND_LIMITER`. Only text messages from users, addressed to Manut AI's bot, are read. A
+message that is a link code is checked: eight digits, with spaces or hyphens allowed, and Thai or full-width digits
+read as digits. Anything else is neither kept nor answered. A code is answered through the event's reply token once
+LINE has its 200.
+
+### Operator routes (all under the admin gate)
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/admin/pilot/owner-line` | none | `OwnerLineStatus` |
+| `POST /v1/admin/pilot/owner-line/account` | `{ channelId, botUserId, channelSecret, channelAccessToken, basicId? }` | `OwnerLineAccount`. 400 `invalid_request` for anything LINE could not use, 503 `not_configured` without `PUBLIC_API_ORIGIN` |
+| `POST /v1/admin/pilot/owner-line/link-codes` | `{ tenant }` | `{ code, expiresAt }`. 403 `{ "error": "feature_disabled", "feature": "ownerLine" }` while off, 409 `account_not_set` before the account exists, 503 `not_configured` without `APPROVAL_LINK_SECRET` |
+| `POST /v1/admin/pilot/owner-line/unlink` | `{ tenant }` | `{ unlinked: boolean }`: false when no owner was linked |
+| `POST /v1/admin/pilot/owner-line/cards` | `{ tenant, actionId }` | `{ ownerCard: OwnerCard }`. 403 `feature_disabled`, 404 `reply_not_found`, 409 `owner_not_linked`, `reply_not_waiting` or `card_sending` |
+
+The routes naming a shop answer 400 `tenant_required`, 404 `shop_not_found` and 404 `tenant_deleted` as the other
+operator routes do.
+
+```ts
+type OwnerLineStatus = { enabled: boolean; account: OwnerLineAccount | null };
+
+// Never a secret. `basicId` is the ID owners type to add the account ("@manutai"); it is only shown to operators.
+type OwnerLineAccount = { channelId: string; botUserId: string; basicId?: string; webhookUrl: string; connectedAt: string };
+
+// The owner's card about one reply. `reason` is why the latest push did not go through: `provider_429`,
+// `provider_unreachable`, `account_not_set` and so on.
+type OwnerCard = {
+  state: "sending" | "sent" | "failed" | "unknown";
+  attempts: number;         // pushes tried, every one under the same retry key
+  lastTriedAt: string;
+  sentAt?: string;          // when LINE took it
+  reason?: string;
+};
+
+// Added to the types above:
+//   Shop.ownerLinkedAt?: string       when the owner linked; who they are on LINE is never answered
+//   ReplyAction.ownerCard?: OwnerCard once a card was tried
+```
+
+### Rules
+
+- **Manut AI's account** is a connection in its own credential vault (`manut:owner-line`), held the way a shop's is: the
+  channel secret and access token are sealed together and never answered or logged. The connection grants no
+  actions, so no task can name it for a dispatch. Setting a new account revokes the old connection, wiping its
+  secrets.
+- **Link codes.**
+  - Eight digits, working once, for 30 minutes.
+  - One live code per shop: asking again retires the previous code.
+  - The code is answered once, and kept only as an HMAC-SHA256 under `APPROVAL_LINK_SECRET` in a domain of its own
+    (`manut-ai/owner-link-code/v1.`).
+  - The owner adds Manut AI's account as a friend and sends the code in that chat. Whoever sends a live code is linked:
+    their LINE user id goes on the shop, and a newer link replaces an older one.
+  - The same LINE user sending a used code again (LINE's redelivery) is linked again, which changes nothing.
+  - **The owner link.** Each shop has one, a count on its record (`ownerLineGeneration`) that moves on with every link
+    to a new LINE user and every unlink. A code links only while the shop is still under the owner link it was issued
+    for, so an unlink that answered first is never undone by a code redeemed a moment before it: the sender gets the
+    wrong-code answer.
+  - A used, retired, expired or unknown code all get the same answer: "That code did not work. Each code works once,
+    for 30 minutes. Please ask Manut AI for a new one." So an answer never says whether a code exists, or existed,
+    for any shop.
+- **Guesses.** After five wrong codes in an hour from one LINE user, no code from them is checked, right or wrong, until
+  the hour has passed. They are answered "Too many tries". Ordinary chat never counts.
+- **Unlinking** stops cards and briefs, retires the shop's live code, and moves the owner link on, even when nobody
+  was linked. Every approval link the owner was sent on LINE then answers 404 `link_invalid`, before anything is shown,
+  consented to or decided, and a card or brief being prepared for them is not sent. Linking another LINE user does the
+  same to what the owner before was sent. Deleting a shop retires its code too.
+- **Cards.**
+  - A card is pushed after a reply is proposed for a shop whose owner is linked, with the flag on. It goes out after
+    the proposal has answered, so it can never delay or fail the proposal. When a code links a new owner (the shop's
+    first, or one in place of another), every reply still waiting gets its card, now for them, after the answer that
+    the code worked.
+  - A card is claimed for the owner link the shop is under. Who to push it to is read in the shop's object just before
+    the push (`/pilot-owner/card-begin`), with nothing between that and the push but building the message, so a card
+    prepared for an owner who was unlinked or replaced meanwhile is never sent to them; it is recorded `failed` with the
+    reason `owner_not_linked` or `owner_changed`.
+  - Each claim is the next attempt, and only the push holding the latest may begin or record an outcome: a push that
+    stalled past its 2-minute claim and was taken over can neither send nor overwrite what the newer push recorded.
+  - It is one Flex Message bubble: the shop's name, the customer's name and message, the draft, and one button that
+    opens the approval page. The texts are clipped to 500 characters, since the page shows them in full. Its
+    `altText` is plain: "{shop}: Nam drafted a reply to {customer}. It waits for your OK."
+  - Every push of one card to one owner link carries one retry key, made from the shop, the action id and the owner
+    link, so a new owner's card is never taken by LINE for the one the owner before had. It is never the action id
+    itself, which the shop's own channel uses for the customer's reply.
+  - LINE's answers settle it: 2xx, or 409 with `x-line-accepted-request-id`, is `sent`; any other 4xx is `failed`
+    (nothing arrived); a 5xx, a timeout or a network error is `unknown`.
+  - The operator's send works only while the reply still waits (proposed and unexpired). That keeps every push of a
+    card inside LINE's 24-hour retry-key window. A card already sent to the owner linked now is answered as it stands,
+    and one being pushed holds its claim for 2 minutes (`card_sending`).
+  - The console shows a reply's card only when it was for the owner linked now. A reply waiting for a linked owner
+    with no card for them (its first push never began, or they linked after it) says "No card was sent to {owner} on
+    LINE." and offers "Send the card", the same route as "Send the card again".
+- **The morning brief.**
+  - It runs on the API Worker's cron trigger `0,30 1 * * *` (UTC), which fires at 08:00 and 08:30 in Bangkok, set for
+    every environment in `apps/api/wrangler.jsonc`. Both runs are one trigger because the Workers Free plan allows five
+    cron triggers in the whole account, and two in each of three environments would be six. A cron trigger fits better
+    than the schedule object: that object holds each tenant's own routines, which mint tasks under consent and
+    funding, while the brief is one environment-wide job over the pilot's shops.
+  - Each linked owner of a live shop gets one message about yesterday, the Bangkok calendar day before the run:
+    customer messages, replies sent (confirmed, with their send begun yesterday) and payments recorded (customers'
+    order payments). It also gives the replies waiting for the owner now, with a button to the one that has waited
+    longest, which expires first. Each waiting reply also has its own card in the chat.
+  - The brief has counts only, so it shows no money. Its `altText` is the whole summary.
+  - **A day with nothing to say sends nothing**: no messages, no replies sent, no payments and nothing waiting. The day
+    is recorded as `skipped`. Every push counts against Manut AI's monthly LINE quota, and an empty brief teaches
+    owners to skim past the ones that matter. Any waiting reply makes the day worth a message.
+  - **One brief per shop, Bangkok date and owner link**, also across retries. A brief is claimed in the shop's object
+    before anything is sent, and who to send it to is read there just before the push, as a card's is. A brief that
+    was `sent`, refused (`failed`) or `skipped` is final for the day. One LINE never answered (`unknown`), or one cut
+    off while sending (after 2 minutes), is claimed again by a later run that day (08:30), and only the run holding
+    the latest claim records how it went. An owner linked after the day's brief went to the owner before gets it from
+    the next run. Every push of it carries one retry key, made from the shop, the date and the owner link, so LINE
+    shows it once. With the flag off, or no account set, a run sends and writes nothing.
+- **Records and deletion.** The owner's LINE user id, link time and owner link live on the shop's record, each card on
+  its reply's record with the owner link it was for, and each brief by date (`pilot.briefs`). All of them are in the shop's export and deleted with the shop.
+  The daily run also drops expired codes and closed guess windows, so no LINE user id is kept longer than the guess
+  limit needs it.
+- **Audit log.** Getting a code, the owner linking and unlinking are each an entry in the shop's log ("Audit log",
+  above), since whoever is linked receives the shop's cards and its customers' words. No entry names the code or who
+  the owner is on LINE. The cards and briefs are not in the log: each is kept on its own record, which the export
+  carries.
+- **Not the owner's linked account.** This link says where Manut AI's messages to the owner go on LINE and signs
+  nobody in. The owner's linked account ("Several shops", below) is another link, made with another kind of code.
 
 ## One origin
 

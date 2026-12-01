@@ -13,4 +13,3 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 | --- | --- | --- | --- |
 | 163p, the second window's remaining review points | `feat/window-review-points` | `163p-sonnet.md` | A Claude Sonnet helper on `sub4` |
 | 108n, 108m's probe test isolated | `fix/probe-test` | `108n-sonnet.md` | A Claude Sonnet helper, queued for the next free account |
-| 163m, the second window's lifecycle | `feat/window-lifecycle` | `163m-opus.md` | A Claude Opus helper on `sub2` |

@@ -10,6 +10,7 @@ import type { AttentionItem } from "./inbound";
 import { memoryTenantRoute, wipeMemoryTenant } from "./memory-store";
 import { nextNoticeAt, noticesUnsent, sendCapNotices } from "./model-alerts";
 import { holdsExpired, modelTenantRoute, nextSweepAt, sweepExpiredHolds, wipeModelTenant } from "./model-meter";
+import { ownerLineTenantRoute } from "./owner-line-store";
 import { peopleTenantRoute, wipePeopleTenant } from "./people-store";
 import { pilotTenantRoute, wipePilotTenant } from "./pilot-store";
 import { routineTenantRoute, wipeRoutineTenant } from "./routine-store";
@@ -175,6 +176,11 @@ export class TenantObject extends DurableObject {
     }
     if (request.method === "POST" && url.pathname === "/tenant-wipe") {
       return this.tenantWipe(request);
+    }
+    // Owner messages on LINE for this shop (owner-line-store.ts): the owner's link, cards and morning briefs, kept in
+    // the pilot records below.
+    if (url.pathname.startsWith("/pilot-owner/")) {
+      return ownerLineTenantRoute(this.ctx.storage, request, url);
     }
     // Manut AI pilot records for this tenant (pilot-store.ts).
     if (url.pathname.startsWith("/pilot/")) {
