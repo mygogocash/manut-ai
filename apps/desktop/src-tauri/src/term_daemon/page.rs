@@ -68,6 +68,19 @@ impl Held {
     }
 }
 
+/// What the page is told the helper holds: its terminals only. A lane (item 153h) is an agent the chat takes up again through its
+/// own adapter, never a terminal to Open or Stop from What keeps running (`Client::attach_page` refuses one as well).
+pub(crate) fn held_for_page(
+    records: &[SessionRecord],
+    local: &std::collections::HashMap<String, u32>,
+) -> Vec<Held> {
+    records
+        .iter()
+        .filter(|r| r.kind == super::records::SessionKind::Terminal)
+        .map(|r| Held::of(r, local.get(&r.id).copied()))
+        .collect()
+}
+
 /// The saved switch and quit answer, as `daemon_set` answers.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -108,10 +121,7 @@ pub fn status(home: &Path, sessions: &Sessions) -> Status {
                 .iter()
                 .filter(|r| matches!(r.status, SessionState::Running {}))
                 .count();
-            status.held = records
-                .iter()
-                .map(|r| Held::of(r, local.get(&r.id).copied()))
-                .collect();
+            status.held = held_for_page(&records, &local);
             // reading the list may have made this app's connection just now, so its health is read again
             status.health = sessions.helper_health();
         }
@@ -675,6 +685,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_page_is_told_of_the_helpers_terminals_and_never_of_a_lane() {
+        use crate::term_daemon::records::SessionKind;
+        let terminal = sample_record();
+        let mut lane = sample_record();
+        lane.id = "s13-0123456789abcdef".into();
+        lane.kind = SessionKind::Lane;
+        let held = held_for_page(&[terminal.clone(), lane], &Default::default());
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].id, terminal.id);
     }
 
     fn sample_record() -> SessionRecord {

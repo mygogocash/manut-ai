@@ -316,6 +316,11 @@ impl Client {
             .into_iter()
             .find(|r| r.id == id)
             .ok_or_else(|| "gone".to_string())?;
+        // A lane (item 153h) is an agent on pipes whose every input goes through its adapter and approval-core. It is never a page's
+        // terminal, whose bytes would reach the agent's standard input raw, so it is refused here, before anything is sent.
+        if record.kind != SessionKind::Terminal {
+            return Err("not a kept terminal".into());
+        }
         self.inner
             .replay
             .lock()
@@ -937,6 +942,36 @@ mod tests {
         consecutive(&numbers(&all), "second attach");
         assert!(client.alive());
         client.close(&a.id);
+    }
+
+    #[test]
+    fn a_lane_is_never_attached_as_a_pages_terminal_and_the_connection_stays() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let mut lane = request(1, "read line; echo got:$line; read end", true);
+        lane.kind = SessionKind::Lane;
+        lane.label = "claude".into();
+        lane.reconstruction = b"seed".to_vec();
+        let lane = client.open_lane(lane, |_| {}).unwrap();
+        client.detach(&lane.id).unwrap();
+        let heard = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let into = heard.clone();
+        assert_eq!(
+            client
+                .attach_page(&lane.id, move |o| {
+                    if let crate::sessions::Output::Data(bytes) = o {
+                        into.lock().unwrap().extend(bytes);
+                    }
+                })
+                .err()
+                .as_deref(),
+            Some("not a kept terminal")
+        );
+        assert!(client.alive(), "the refusal was the app's own, before any frame");
+        assert!(heard.lock().unwrap().is_empty(), "no byte of the agent's reached a page's terminal");
+        // and nothing was attached: an input for it is refused before it is sent
+        assert!(client.send(Message::Input { id: lane.id.clone(), tape: 0 }, b"x\n").is_err());
+        client.close(&lane.id);
     }
 
     #[test]

@@ -874,7 +874,9 @@ those programs the next time, to Open or Stop; adopting panel tabs themselves is
 
 **Lanes (merged with 153h in train 18).** The helper's list holds 153h's lanes too. The quit card counts a running lane as an agent
 and routes it with the terminals: Keep lets go of it (`ChatSessions::reset`), and Stop, the card's or the saved one, ends it
-(`ChatSessions::close_all`, and `close_kept`, which ends every program the helper lists).
+(`ChatSessions::close_all`, and `close_kept`, which ends every program the helper lists). A lane is never a page's terminal:
+`Held` lists only terminals (`page::held_for_page`), and `Client::attach_page` refuses a lane's id before it sends anything, since
+the page's bytes would reach the agent's standard input raw, past its adapter and approval-core.
 
 **Reload, quit and stop.** A page load lets go of what the helper keeps (`close_unkept`), ends the rest as it always did, and adopts again.
 `Sessions::quit(keep)` is what `RunEvent::Exit` now calls: Keep lets go and ends the app's own other sessions; Stop is `close_all`,
