@@ -49,11 +49,22 @@ export class MachinePreview {
   }
   click(x: number, y: number): Promise<boolean> {
     if (this.#closed || !this.#held || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x >= 1 || y < 0 || y >= 1) return Promise.resolve(false);
-    return this.send("view_input", { action: { kind: "click", x, y } }).then((r) => r?.t === "done");
+    return this.#input({ kind: "click", x, y });
   }
   text(text: string): Promise<boolean> {
     if (this.#closed || !this.#held || !text.length || new TextEncoder().encode(text).length > 4096) return Promise.resolve(false);
-    return this.send("view_input", { action: { kind: "text", text } }).then((r) => r?.t === "done");
+    return this.#input({ kind: "text", text });
+  }
+  /** Click and typing. A machine refuses an input of this shape only when no hold stands there (it was dropped, the page
+   *  began loading again or the view ended), so a refusal drops the local hold to match and the screen stops offering a hold
+   *  that does nothing. An answer that comes after the person pressed Take control or let go again is of an older hold and
+   *  changes nothing; no answer at all says nothing either way. */
+  async #input(action: Message): Promise<boolean> {
+    const turn = this.#controlTurn;
+    const reply = await this.send("view_input", { action });
+    if (reply?.t === "done") return true;
+    if (reply?.t === "refused" && !this.#closed && turn === this.#controlTurn && this.#held) { this.#held = false; this.#changed(); }
+    return false;
   }
   async close(): Promise<void> {
     if (this.#closed) return;
@@ -69,8 +80,10 @@ export class MachinePreview {
       do {
         const reply = await this.send("view_input", { action: { kind: "picture", frame, offset } });
         if (this.#closed) return null;
-        // A passkey asked for on a picture means Work's 15 minutes without an act have passed; watching alone does not renew them.
-        if (reply?.t !== "done") throw new Error(reply?.t === "challenge" ? "preview_idle" : "preview_unavailable");
+        // A picture the machine will not give for want of a passkey means Work's 15 minutes without an act have passed;
+        // watching alone does not renew them. A machine now says it as a plain `passkey_required` and never asks, and one built
+        // before item 108l asked with a challenge: both are the same end.
+        if (reply?.t !== "done") throw new Error(reply?.t === "challenge" || reply?.t === "refused" && reply.reason === "passkey_required" ? "preview_idle" : "preview_unavailable");
         if (offset === 0 && reply.picture === null) return null;
         const p = reply.picture as Message | null;
         if (!p || typeof p.frame !== "string" || !PREVIEW_ID.test(p.frame) || !["image/png", "image/jpeg", "image/webp"].includes(String(p.mime))

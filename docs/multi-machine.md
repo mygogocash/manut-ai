@@ -732,10 +732,11 @@ machine; nothing of it runs in the client's origin. How the shell takes the wind
   label `preview-view`: no capability names it, and the shell's caller guard refuses it by name (`caller_allowed` in
   `lib.rs`), whatever a window registry says, as it refuses the outpost's. Pop-ups are denied and navigation is confined to
   the exact preview origin. The window is incognito, has no inspector, and does not take focus. An opening supplies only a
-  port. The shell builds the localhost address itself, from the live `Previews` roots and `running::lane_ports`:
-  `preview_roots` offers only previews, so a chat's or terminal's listener never qualifies, and `owns_from` answers no when
-  the look at them failed. The port is checked again once the window is built, at every navigation, and at every picture,
-  control and input; the window closes when that preview disappears. One preview window is allowed per machine; another
+  port. The shell builds the address itself, from the live `Previews` roots and `running::lane_ports` (108g built it as
+  `http://localhost:<port>/`; 108l below holds the preview's own address instead): `preview_roots` offers only previews, so
+  a chat's or terminal's listener never qualifies, and a look that failed answers no. The port is checked again once the
+  window is built, at every navigation, and at every picture, control and input; the window closes when that preview
+  disappears. One preview window is allowed per machine; another
   opening is refused as busy. A newly created window waits for its first page load instead of treating its initial blank
   address as an escape. A page that loads again runs `preview_view_close_all` (beside `preview_close_all`, in
   `TauriHost.reset`): the names of its views lived in the page's memory, and a window nobody can name would keep the machine
@@ -765,7 +766,8 @@ machine; nothing of it runs in the client's origin. How the shell takes the wind
   `view_input` and `view_close`. Payloads have exact field lists; no URL, hostname, script, title or shell choice crosses
   this boundary. The passkey binds the port or action, the device and the channel. Work is checked before a challenge,
   after asynchronous work and at every action. Views belong to one device on one channel. Looking at pictures never
-  renews the fifteen-minute Work grace; opening and control or input do. Only a held Take control reaches the native
+  renews the fifteen-minute Work grace; opening and control or input do (108l: past the grace a picture is refused and
+  never challenged, and letting go of control no longer renews it). Only a held Take control reaches the native
   window's input route, which checks its own held state too and shows a translated control title. Release stops local
   input immediately; pending input is checked again. Click coordinates are normalized to this window, and typing is at
   most 4,096 UTF-8 bytes, passed as JSON values to that webview alone, never as OS input.
@@ -808,6 +810,71 @@ machine; nothing of it runs in the client's origin. How the shell takes the wind
   it opened; headless browsers ran the two specs, and no permission prompt was raised. Not checked here, for the lead
   and the owner: the real WKWebView snapshot callback, how a real page answers the injected click and typing, the
   window's title and look on a real screen, and a second machine.
+
+#### What 108l changed (1 Dec 2026)
+
+The lead's review of 108g found seven things, and nothing in them blocked its merge. Each is fixed here with a test that
+fails without it; Take control's approval is as the lead decided it (a person's own hands in their own preview), and no
+per-click approval was added.
+
+- **The window holds the preview's own address, not only its port.** A port number cannot tell a preview on `::1` from
+  another program on `127.0.0.1` with the same port, and `localhost` may reach either. `running.rs` now reads each
+  listening socket's local address with its port (a `Listener`; macOS by the SDK's offsets for the family flag and the
+  address, 288 and 312 in `socket_fdinfo`, which `offsetof` on the SDK's own structures gave and a test proves against real
+  sockets in both families; Linux from the `tcp` and `tcp6` tables). The lane rows carry them to the shell and never to the
+  page, which is sent the ports as before. `preview_view.rs` loads `http://<address>:<port>/`, where the address is the
+  loopback one of its preview's own listeners is reached at: `127.0.0.1` or `::1` (any `127.x`) as bound, a wildcard
+  (`0.0.0.0`, `::`) at its own family's loopback, and a socket on any other address never. An exact loopback is preferred
+  to a wildcard, since a program that binds a loopback address of its own can shadow a wildcard. Navigation is held to that
+  exact origin, so a page that links to `localhost:<port>` by name is refused (the window stays where it is), and the view
+  keeps the address and port it opened on: every look and every navigation finds a preview still listening there, or the
+  window goes. What this does not close: a preview on a wildcard can still be shadowed by another program binding a
+  loopback address of the same port, which only a look at other programs' sockets could tell, and the walk reads nothing
+  but the previews' own trees.
+- **Reading, letting go and closing never ask.** `viewQuiet` (`remote/views.ts`) says which view requests may never issue a
+  challenge. A close and a release of control are done whenever they come, with whatever passkey they carry or lack, so a
+  refusal can no longer leave the native hold up until the viewer's lease ran out; and a release no longer renews the 15
+  minutes, or a lapsed device could re-arm itself with one. A picture past the 15 minutes is refused as `passkey_required`
+  and never challenged, so a client that keeps polling cannot fill the 16 challenges that Allow and Start share (each
+  waited a minute, and nobody answers one for a poll). The shared client reads that refusal, and the challenge of a machine
+  built before this, as the end for want of use, and closing then goes through at once. Opening, Take control, a click and
+  typing ask as before.
+- **The picture's pixels are counted before the TIFF is built.** `preview_view/mac.rs` tested only the byte length after
+  `TIFFRepresentation` had written every pixel out, and a point-size cap said nothing of a 2x bitmap. It now reads the
+  pixel size of the image's largest bitmap (`NSImageRep`; a drawing that leaves a side open counts at one pixel to a
+  point) and refuses a picture over the 64 million pixel cap, or one that says no usable size, before it asks for a TIFF.
+  A headless real `NSImage` made from the fixture proves the getters are read right and hands its TIFF through the same
+  gate to the encoder.
+- **The process walk is off the main thread, and `prepare` asks busy before it walks.** WebKit calls the navigation hook on
+  the main thread, and the hook walked the preview's processes (a table read for each of up to 400) before it answered. It
+  now asks only the newest look the commands made, which they make off the main thread at every picture, control and
+  input, and at the opening itself (`Standing`): a look that found the preview listening at its exact address is believed
+  for five seconds, and none, an old one or one that found it gone is not, so a window nobody looks at any more follows
+  nothing. The cost is that a navigation within five seconds after the preview ended and another program took its address
+  and port can be let through once; the next look, about a second later while anyone watches, closes the window. `prepare`
+  asks whether the one window is taken before it reads the process table, and once more as it takes the slot.
+- **Input without a hold is refused.** `views.ts` answered `done` to a click or typing that arrived with no hold, and to one
+  a release dropped while it waited behind an earlier native call, though nothing reached the window. It answers
+  `not_taken` for both, so the grace is renewed only by input that was delivered. `MachinePreview` drops its local hold
+  when the machine refuses a click or typing, unless the person pressed Take control or let go again since; no answer and a
+  challenge say nothing about the hold.
+- **Downloads are refused by name.** With no hook wry cancels every download today; the window now has a hook that answers
+  no, so a file a remote page offers cannot land on the machine's disk if a later wry changes its default.
+- **The manifest names `NSImage`**, and `NSImageRep` for the pixel check, rather than lean on the features tauri and tao
+  turn on. `NSImageRep` is the one feature this adds to the build; no crate is added and `Cargo.lock` does not change.
+- **The two stand-in machines** (the desktop spec's and the web demo's pretend Mac) answer as the real one now does.
+- **Proof and limits.** Rust: `preview_view.rs` 31 to 40 tests, `preview_view/mac.rs` 2 to 6 and `running.rs` 39 to 43, in
+  the mock runtime and over stand-ins for the process table; TypeScript: `views.test.ts` 16 to 22, `preview.test.ts` of
+  `machine-client` 11 to 15, and one line of `viewsHost.test.ts`, which said that typing with no hold was done (`serve.test.ts`
+  and the two Preview components' tests pass as they were). Every mutant was run alone against the tests that name
+  it, and all of them died after one test was added for the one that survived (`prepare` recording the look that lets the
+  first navigation through, which the opening's own later look had hidden): 14 for the address and its readers, 8 for the
+  passkey rules and the client's reading of them, 5 for input without a hold, and 11 for the pixel gate, the walk, the
+  download hook and the manifest. The two Playwright specs that carry the preview ran headless and passed. The app was never
+  started and no window of it opened. Not checked here, for the lead and the owner: a real WKWebView on a preview listening
+  on `::1` beside another program on `127.0.0.1`, how a real dev server and page behave at `http://127.0.0.1:<port>/` or
+  `http://[::1]:<port>/` instead of `localhost` (a CORS allow-list, an OAuth redirect or a cookie that names `localhost`),
+  the navigation hook with real WebKit, and the real snapshot callback with the new pixel check.
 
 ### 8. The machines page
 
@@ -1023,7 +1090,7 @@ channel's device id, never by anything the client says.
 | `allow`, `reply` with an answer | As today | Answer | Each one |
 | `projects` | The projects there, with their identity | Work | No |
 | `start`, `send` | A new lane in Ask mode; a message to a coding chat | Work | The first of a session, and after 15 minutes without one |
-| `view_open`, `view_input`, `view_close` | The preview as pictures, Take control | Work | As `start` |
+| `view_open`, `view_input`, `view_close` | The preview as pictures, Take control | Work | As `start`, except that a picture, letting go of control and a close never ask (108l) |
 | `move_list`, `move_out`, `move_in` | A move | Work | Each move, on each side |
 | `term_open`, `term_input`, `term_resize`, `term_close` | A terminal | Work and Terminal | Each opening |
 | `update`, `report` | Update itself; the masked report | Work and Manage | `update` only |
