@@ -29,7 +29,9 @@ All bodies are JSON. Times are ISO 8601 strings in UTC. Money is in satang (inte
   string or the body, never in the admin path.
 - The approval link is a capability: an HMAC-SHA256 over the tenant, task id, action id and expiry with the
   Wrangler secret `APPROVAL_LINK_SECRET`, base64url, verified in constant time. It names exactly one action and
-  expires after 24 hours. It can never approve anything else.
+  expires after 24 hours. It can never approve anything else. A link Manut AI's own LINE account sends the owner also
+  signs the owner link it was sent under, and stops working once the shop is unlinked or linked to another LINE user
+  ("Owner messages on LINE", below); the console's links do not, and are unchanged.
 - The deletion link is the same kind of capability: an HMAC-SHA256 with the same secret over the tenant, one owner
   confirmation's id and its expiry. It names exactly one confirmation and expires after 24 hours, with it. Each
   kind of link is signed under its own domain tag (`manut-ai/pilot-approval/v1.`, `manut-ai/pilot-deletion/v1.`),
@@ -1634,26 +1636,45 @@ type OwnerCard = {
     (`manut-ai/owner-link-code/v1.`).
   - The owner adds Manut AI's account as a friend and sends the code in that chat. Whoever sends a live code is linked:
     their LINE user id goes on the shop, and a newer link replaces an older one.
-  - The same LINE user sending a used code again (LINE's redelivery) is linked again.
+  - The same LINE user sending a used code again (LINE's redelivery) is linked again, which changes nothing.
+  - **The owner link.** Each shop has one, a count on its record (`ownerLineGeneration`) that moves on with every link
+    to a new LINE user and every unlink. A code links only while the shop is still under the owner link it was issued
+    for, so an unlink that answered first is never undone by a code redeemed a moment before it: the sender gets the
+    wrong-code answer.
   - A used, retired, expired or unknown code all get the same answer: "That code did not work. Each code works once,
     for 30 minutes. Please ask Manut AI for a new one." So an answer never says whether a code exists, or existed,
     for any shop.
 - **Guesses.** After five wrong codes in an hour from one LINE user, no code from them is checked, right or wrong, until
   the hour has passed. They are answered "Too many tries". Ordinary chat never counts.
-- **Unlinking** stops cards and briefs and retires the shop's live code. Deleting a shop retires it too.
+- **Unlinking** stops cards and briefs, retires the shop's live code, and moves the owner link on, even when nobody
+  was linked. Every approval link the owner was sent on LINE then answers 404 `link_invalid`, before anything is shown,
+  consented to or decided, and a card or brief being prepared for them is not sent. Linking another LINE user does the
+  same to what the owner before was sent. Deleting a shop retires its code too.
 - **Cards.**
   - A card is pushed after a reply is proposed for a shop whose owner is linked, with the flag on. It goes out after
-    the proposal has answered, so it can never delay or fail the proposal.
+    the proposal has answered, so it can never delay or fail the proposal. When a code links a new owner (the shop's
+    first, or one in place of another), every reply still waiting gets its card, now for them, after the answer that
+    the code worked.
+  - A card is claimed for the owner link the shop is under. Who to push it to is read in the shop's object just before
+    the push (`/pilot-owner/card-begin`), with nothing between that and the push but building the message, so a card
+    prepared for an owner who was unlinked or replaced meanwhile is never sent to them; it is recorded `failed` with the
+    reason `owner_not_linked` or `owner_changed`.
+  - Each claim is the next attempt, and only the push holding the latest may begin or record an outcome: a push that
+    stalled past its 2-minute claim and was taken over can neither send nor overwrite what the newer push recorded.
   - It is one Flex Message bubble: the shop's name, the customer's name and message, the draft, and one button that
     opens the approval page. The texts are clipped to 500 characters, since the page shows them in full. Its
     `altText` is plain: "{shop}: Nam drafted a reply to {customer}. It waits for your OK."
-  - Every push of one card carries one retry key, made from the shop and the action id. It is never the action id
+  - Every push of one card to one owner link carries one retry key, made from the shop, the action id and the owner
+    link, so a new owner's card is never taken by LINE for the one the owner before had. It is never the action id
     itself, which the shop's own channel uses for the customer's reply.
   - LINE's answers settle it: 2xx, or 409 with `x-line-accepted-request-id`, is `sent`; any other 4xx is `failed`
     (nothing arrived); a 5xx, a timeout or a network error is `unknown`.
-  - The operator's retry works only while the reply still waits (proposed and unexpired). That keeps every push of a
-    card inside LINE's 24-hour retry-key window. A card already sent is answered as it stands, and one being pushed
-    holds its claim for 2 minutes (`card_sending`).
+  - The operator's send works only while the reply still waits (proposed and unexpired). That keeps every push of a
+    card inside LINE's 24-hour retry-key window. A card already sent to the owner linked now is answered as it stands,
+    and one being pushed holds its claim for 2 minutes (`card_sending`).
+  - The console shows a reply's card only when it was for the owner linked now. A reply waiting for a linked owner
+    with no card for them (its first push never began, or they linked after it) says "No card was sent to {owner} on
+    LINE." and offers "Send the card", the same route as "Send the card again".
 - **The morning brief.**
   - It runs on the API Worker's cron trigger `0,30 1 * * *` (UTC), which fires at 08:00 and 08:30 in Bangkok, set for
     every environment in `apps/api/wrangler.jsonc`. Both runs are one trigger because the Workers Free plan allows five
@@ -1668,13 +1689,15 @@ type OwnerCard = {
   - **A day with nothing to say sends nothing**: no messages, no replies sent, no payments and nothing waiting. The day
     is recorded as `skipped`. Every push counts against Manut AI's monthly LINE quota, and an empty brief teaches
     owners to skim past the ones that matter. Any waiting reply makes the day worth a message.
-  - **One brief per shop per Bangkok date**, also across retries. A brief is claimed in the shop's object before
-    anything is sent. A brief that was `sent`, refused (`failed`) or `skipped` is final for the day. One LINE never
-    answered (`unknown`), or one cut off while sending (after 2 minutes), is claimed again by a later run that day
-    (08:30). Every push of it carries one retry key, made from the shop and the date, so LINE shows it once. With
-    the flag off, or no account set, a run sends and writes nothing.
-- **Records and deletion.** The owner's LINE user id and link time live on the shop's record, each card on its reply's
-  record, and each brief by date (`pilot.briefs`). All of them are in the shop's export and deleted with the shop.
+  - **One brief per shop, Bangkok date and owner link**, also across retries. A brief is claimed in the shop's object
+    before anything is sent, and who to send it to is read there just before the push, as a card's is. A brief that
+    was `sent`, refused (`failed`) or `skipped` is final for the day. One LINE never answered (`unknown`), or one cut
+    off while sending (after 2 minutes), is claimed again by a later run that day (08:30), and only the run holding
+    the latest claim records how it went. An owner linked after the day's brief went to the owner before gets it from
+    the next run. Every push of it carries one retry key, made from the shop, the date and the owner link, so LINE
+    shows it once. With the flag off, or no account set, a run sends and writes nothing.
+- **Records and deletion.** The owner's LINE user id, link time and owner link live on the shop's record, each card on
+  its reply's record with the owner link it was for, and each brief by date (`pilot.briefs`). All of them are in the shop's export and deleted with the shop.
   The daily run also drops expired codes and closed guess windows, so no LINE user id is kept longer than the guess
   limit needs it.
 - **Audit log.** Getting a code, the owner linking and unlinking are each an entry in the shop's log ("Audit log",
