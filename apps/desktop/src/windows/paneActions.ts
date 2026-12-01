@@ -422,6 +422,9 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
    *  given up by either choice, so it is not sent on the way, and the words main then holds are taken (`adoptNext`). */
   async function replace(kind: "file-reload" | "file-discard"): Promise<Outcome> {
     if (!file || busy) return { kind: "unavailable" };
+    // The version of the buffer the person answered about: what this window saw of it when they pressed the button (item 163p). Both verbs throw
+    // words away, so they are made against it on every attempt and not against whatever the view holds when the attempt is made.
+    const confirmed = version;
     busy = true;
     reloading = true;
     note = null;
@@ -432,7 +435,7 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
     refresh();
     try {
       if (pumping) await pumping;
-      const outcome = await ofBuffer(kind);
+      const outcome = await ofBuffer(kind, confirmed);
       if (outcome.kind !== "done") adoptNext = false;
       return outcome;
     } finally {
@@ -442,12 +445,16 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
     }
   }
 
-  /** One of the verbs that act on the buffer as a whole, made against the base the window sees when its turn comes (item 163o). */
-  function ofBuffer(kind: "file-reload" | "file-discard" | "file-close"): Promise<Outcome> {
+  /** One of the verbs that act on the buffer as a whole, made against the base the window sees when its turn comes (item 163o). With `confirmed`,
+   *  the version of the buffer the person answered about (item 163p), it is made against that and nothing else: the runner builds the action
+   *  again from a view read again when its first try is refused for an older one, and a buffer that has moved since the answer (the main window's
+   *  editor, a save) is not the one they were asked about, so no action is made and nothing is thrown away. */
+  function ofBuffer(kind: "file-reload" | "file-discard" | "file-close", confirmed?: number): Promise<Outcome> {
     const bufferId = remote!.bufferId;
     return runner.run((view) => {
       const side = view.view.kind === "lane" ? view.view.side : undefined;
       if (side?.kind !== "file" || side.bufferId !== bufferId) return null;
+      if (confirmed !== undefined && side.bufferVersion !== confirmed) return null;
       return { kind, bufferId, bufferVersion: side.bufferVersion };
     });
   }

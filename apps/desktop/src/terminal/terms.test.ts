@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({ runs: [] as { out: (s: string) => void; exit: (cod
 vi.mock("./host", () => ({ getShellHost: () => ({
   start: async (_cwd: string, _cols: number, _rows: number, out: (s: string) => void, exit: (n: number) => void, _shell?: string, script?: unknown) => {
     h.launches.push(script);
+    if (h.gate && h.startError) await h.gate;
     if (h.startError) throw Error("no shell");
     h.runs.push({ out, exit });
     if (h.gate) await h.gate;
@@ -29,7 +30,7 @@ vi.mock("../sessions/term/engine-marks", () => ({ onCwd: () => () => {} }));
 vi.mock("../sessions/term/history", () => ({ trackHistory: () => ({ touch() {}, stop() {} }), forgetHistory() {} }));
 vi.mock("../sessions/fg", () => ({ onSessionFg: () => () => {} }));
 vi.mock("../sessions/host", () => ({ getHost: () => ({}) }));
-vi.mock("./state", () => ({ closePane: h.closePane, setPaneFg() {}, setPaneCwd() {} }));
+vi.mock("./state", () => ({ closePane: h.closePane, setPaneFg() {}, setPaneCwd() {}, paneIn: () => ({}) }));
 
 class Box extends EventTarget {
   className = ""; clientWidth = 600; clientHeight = 200; isConnected = true;
@@ -38,7 +39,7 @@ class Box extends EventTarget {
   removeChild(el: Box) { if (this.child === el) this.child = null; el.parentElement = null; }
   remove() { this.parentElement?.removeChild(this); }
 }
-const { attachTerm, disposeTerm } = await import("./terms");
+const { attachTerm, disposeTerm, paneOwner } = await import("./terms");
 let box: Box;
 let detach: () => void;
 beforeEach(() => {
@@ -124,5 +125,40 @@ describe("closing a pane", () => {
     release();
     await vi.waitFor(() => expect(h.close).toHaveBeenCalledTimes(1));
     expect(h.close).toHaveBeenCalledWith(1);
+  });
+});
+
+// Item 163p, the lead's review of 163k: a pane shown in the second window has its keys there, and a window's display takes no key once the
+// program has ended, so the line that says "press Return" would promise what the person cannot do. In the main window it is true, and stays.
+describe("the line that says how to start an ended panel shell again", () => {
+  const marker = expect.stringContaining("ended with code 1");
+  const advice = expect.stringContaining("to start a new shell");
+  it("is printed when the shell ends while the pane's keys are the main window's", async () => {
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark");
+    await vi.waitFor(() => expect(h.runs).toHaveLength(1));
+    h.runs[0].exit(1);
+    await vi.waitFor(() => expect(h.feed).toHaveBeenCalledWith(marker));
+    expect(h.feed).toHaveBeenCalledWith(advice);
+  });
+
+  it("is not printed while a display in the window holds the pane's keys, and the end is still said", async () => {
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark");
+    await vi.waitFor(() => expect(h.runs).toHaveLength(1));
+    paneOwner(1, 800)!.active = "presentation";
+    h.runs[0].exit(1);
+    await vi.waitFor(() => expect(h.feed).toHaveBeenCalledWith(marker));
+    expect(h.feed).not.toHaveBeenCalledWith(advice);
+  });
+
+  it("is not printed for a shell that could not start while the window holds the pane's keys either, and the failure is still said", async () => {
+    let release!: () => void;
+    h.startError = true;
+    h.gate = new Promise<void>((resolve) => (release = resolve));
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark");
+    await vi.waitFor(() => expect(h.launches).toHaveLength(1));
+    paneOwner(1, 800)!.active = "presentation";
+    release();
+    await vi.waitFor(() => expect(h.feed).toHaveBeenCalledWith(expect.stringContaining("no shell")));
+    expect(h.feed).not.toHaveBeenCalledWith(advice);
   });
 });

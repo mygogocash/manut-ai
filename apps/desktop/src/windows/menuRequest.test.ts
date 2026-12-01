@@ -35,17 +35,20 @@ describe("the request the menu made for this window", () => {
 
   it("hears the one event the shell sends the window that has a request, and carries nothing of the event on", async () => {
     let heard: ((event: { payload: unknown }) => void) | undefined;
-    const stop = () => {};
+    const stop = vi.fn();
     tauri.listen.mockImplementation(async (name: string, handler: (event: { payload: unknown }) => void) => {
       expect(name).toBe("menu-close");
       heard = handler;
       return stop;
     });
     const wake = vi.fn();
-    expect(await shellMenu.listen(wake)).toBe(stop);
+    const off = await shellMenu.listen(wake);
     expect(MENU_HINT).toBe("menu-close");
     // whatever a page emitted under that name arrives as a call with no argument: the event's payload is not read
     heard!({ payload: { close: true, label: "main" } });
     expect(wake.mock.calls).toEqual([[]]);
+    // and what it returns stops listening through Tauri's own function (which the second window's grant refuses: quietListen.test.ts)
+    off();
+    expect(stop).toHaveBeenCalledOnce();
   });
 });

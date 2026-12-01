@@ -31,6 +31,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use serde_json::Value;
+use tauri::ipc::Channel;
 
 use super::room::{self, clean, hide_links, own_window, role_words, App, Desk, Node, Room, MAX_DEPTH, MAX_NODES};
 use crate::tasks::{mask_mark, mask_secrets};
@@ -38,9 +39,6 @@ use crate::tasks::{mask_mark, mask_secrets};
 /// The key Settings suggests, which the person can take or change. It is only shown until they turn the snapshot on.
 /// Control, Option and Command with M: no shortcut macOS answers, and three modifiers keep it out of apps' own menus.
 pub const SUGGESTED: &str = "Control+Option+Command+M";
-
-/// The event the page hears a snapshot on (src/computer/snapshot.ts).
-pub const EVENT: &str = "app-snapshot";
 
 /// The most characters of a window's lines a snapshot takes, a value's own cap, and a name's.
 pub const TEXT_MAX: usize = 8_000;
@@ -338,6 +336,10 @@ pub struct Snap {
     inner: Mutex<Inner>,
     /// A snapshot is being read: a second press meanwhile does nothing.
     busy: AtomicBool,
+    /// Where what a press took is handed over: the channel main's page gave `snapshot_listen`. Never an app event (item 163p): an event
+    /// reaches every window whose page listens for its name, and the second window may listen, while a snapshot holds the words of whatever
+    /// window was in front. None until the page listens, and a press then is read and dropped, as an event nobody heard always was.
+    page: Mutex<Option<Channel<Taken>>>,
 }
 
 impl Snap {
@@ -345,7 +347,7 @@ impl Snap {
     /// holds.
     pub fn start(home: Option<PathBuf>, hot: Box<dyn Hotkeys>, here: bool) -> Snap {
         let setting = home.as_deref().map(load).unwrap_or_default();
-        let snap = Snap { home, hot, here, inner: Mutex::new(Inner { setting: Setting::default(), status: Status::Off, why: None, registered: None }), busy: AtomicBool::new(false) };
+        let snap = Snap { home, hot, here, inner: Mutex::new(Inner { setting: Setting::default(), status: Status::Off, why: None, registered: None }), busy: AtomicBool::new(false), page: Mutex::new(None) };
         snap.apply(setting);
         snap
     }
@@ -422,6 +424,19 @@ impl Snap {
     /// The snapshot was read and handed to the page.
     pub fn end(&self) {
         self.busy.store(false, Ordering::SeqCst);
+    }
+
+    /// Main's page listens on `channel` from now on, in place of any it gave before (a reloaded page gives a new one).
+    pub fn listen(&self, channel: Channel<Taken>) {
+        if let Ok(mut held) = self.page.lock() {
+            *held = Some(channel);
+        }
+    }
+
+    /// Hands what a press took to the page that listens: false when none does or the one that did is gone, and the snapshot is dropped.
+    pub fn hand_over(&self, taken: Taken) -> bool {
+        let Ok(held) = self.page.lock() else { return false };
+        held.as_ref().is_some_and(|channel| channel.send(taken).is_ok())
     }
 }
 
@@ -609,7 +624,7 @@ pub fn take(desk: &dyn Desk, picture: bool) -> Taken {
 /// read does nothing.
 #[cfg(target_os = "macos")]
 pub fn pressed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    use tauri::{Emitter, Manager};
+    use tauri::Manager;
     let Some(snap) = app.try_state::<Snap>() else { return };
     if !snap.begin() {
         return;
@@ -619,11 +634,18 @@ pub fn pressed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     std::thread::spawn(move || {
         let taken = take(&super::mac::Mac::new(), picture);
         crate::tray::show_main(&app);
-        let _ = app.emit(EVENT, &taken);
         if let Some(snap) = app.try_state::<Snap>() {
+            snap.hand_over(taken);
             snap.end();
         }
     });
+}
+
+/// Main's page is ready to open what a press takes: from now on it is handed over on `on_taken` (item 163p). A command of main's alone (the
+/// caller guard gives a registered secondary the bridge and no other), so the channel is always main's page's.
+#[tauri::command]
+pub fn snapshot_listen(snap: tauri::State<'_, Snap>, on_taken: Channel<Taken>) {
+    snap.listen(on_taken);
 }
 
 /// Settings › Computer reads where the snapshot's key stands.
@@ -1002,6 +1024,62 @@ mod tests {
         let snap = snapshot(take(&s, true));
         assert_eq!((snap.picture, snap.no_picture), (None, true));
         assert!(!s.calls().iter().any(|c| c.starts_with("picture")));
+    }
+
+    /// What a press took reaches main's page on the channel it gave, as one message in the names the page reads, and nowhere else; with no
+    /// page listening it is dropped, and a page that has gone is no page (item 163p: it was an app event, which every window may hear).
+    #[test]
+    fn what_a_press_took_reaches_the_page_on_its_channel_and_nowhere_else() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        use tauri::ipc::InvokeResponseBody;
+        let snap = Snap::start(None, Box::new(Nowhere), true);
+        let taken = || take(&Stand::new(), false);
+        assert!(!snap.hand_over(taken()), "no page is listening: the snapshot is dropped");
+        let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let down = Arc::new(AtomicBool::new(false));
+        let (sink, gone) = (heard.clone(), down.clone());
+        snap.listen(Channel::new(move |body| {
+            if gone.load(Ordering::SeqCst) {
+                return Err(tauri::Error::WebviewNotFound);
+            }
+            let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
+            sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
+            Ok(())
+        }));
+        assert!(snap.hand_over(taken()));
+        {
+            let heard = heard.lock().unwrap();
+            assert_eq!(heard.len(), 1, "what was dropped before the page listened is not replayed");
+            assert_eq!(heard[0]["kind"], "snapshot");
+            assert_eq!(heard[0]["app"], "TextEdit");
+        }
+        // a page that listens again takes over, and the first hears nothing more
+        let second: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let sink = second.clone();
+        snap.listen(Channel::new(move |body| {
+            let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
+            sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
+            Ok(())
+        }));
+        assert!(snap.hand_over(Taken::Nothing { why: "locked" }));
+        assert_eq!((heard.lock().unwrap().len(), second.lock().unwrap().len()), (1, 1));
+        assert_eq!(second.lock().unwrap()[0], serde_json::json!({"kind": "nothing", "why": "locked"}));
+        // a channel whose page has gone is not a page
+        down.store(true, Ordering::SeqCst);
+        snap.listen(Channel::new(|_| Err(tauri::Error::WebviewNotFound)));
+        assert!(!snap.hand_over(taken()));
+    }
+
+    /// The key's side holds no emitter: nothing that listens for an event name, in any window, can hear a snapshot. The module's own source
+    /// names no emitter and no event, which is what a later change has to add to break this.
+    #[test]
+    fn nothing_in_the_snapshot_emits_an_app_event() {
+        let source = include_str!("snap.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        assert!(!code.contains("Emitter"), "the snapshot must not use Tauri's emitter");
+        assert!(!code.contains("app-snapshot"), "a snapshot is not an event any more");
+        assert!(!code.contains(".emit"), "the snapshot must not emit");
     }
 
     /// The key is the shell's alone: the page's capability grants none of the global-shortcut plugin's commands, so no

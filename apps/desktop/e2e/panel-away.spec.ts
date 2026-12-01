@@ -200,6 +200,94 @@ test("the pane that had the keyboard takes it again when it comes back, and the 
   await expect.poll(() => writesTo(page, ptys[1])).toBe("found\r");
 });
 
+/** a 1x1 red PNG in iTerm2's inline image protocol (as e2e/term-images.spec.ts): a picture a program prints, which a copy of its screen cannot carry */
+const OSC_1337 = `\x1b]1337;File=inline=1;size=70:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==\x07`;
+
+// Item 163p, the lead's review of 163k: a pane that comes back on its own took the keyboard, so the rest of what the person was typing in the chat
+// box, Enter included, ran in the shell. It takes the keyboard only when nothing else has it, or in the panel, or when the person pressed the button.
+test("a pane that comes back by itself (its program printed a picture) leaves the keyboard in the chat box, and the rest of what is typed there never reaches a shell", async ({ page }) => {
+  await onePane(page);
+  const [pty] = (await starts(page)).map((c) => c.id);
+  await mounted(page);
+  expect(await show(page, 1, 1)).toEqual({ ok: true });
+  await expect(wrap(page, 1)).toHaveAttribute("data-away", "true");
+  await expect.poll(async () => (await windowPhase(page))?.kind).toBe("live");
+  // the person is writing a message in the chat box
+  const box = page.getByTestId("composer");
+  await box.click();
+  await page.keyboard.type("half of a message");
+  // the program prints a picture while the window holds it: a copy of its screen would drift, so the pane comes back, by itself
+  await printTo(page, pty, `${OSC_1337}\r\n`);
+  await expect(wrap(page, 1)).not.toHaveAttribute("data-away", "true");
+  await expect.poll(() => placement(page)).toBe("main");
+  await expect(wrap(page, 1).locator(".xterm")).toHaveCount(1);
+  // the keyboard did not move, so the rest of the message, Enter included, goes where it was going
+  await expect(box).toBeFocused();
+  await expect.poll(() => focusedPane(page)).toBeNull();
+  await page.keyboard.type(", and the rest");
+  await expect(box).toHaveValue("half of a message, and the rest");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(150);
+  expect((await calls(page)).filter((c) => c.op === "write")).toEqual([]);
+});
+
+test("the placeholder's button gives the pane the keyboard, even when the click moves no focus and the keyboard was in the chat box", async ({ page }) => {
+  await onePane(page);
+  const [pty] = (await starts(page)).map((c) => c.id);
+  await mounted(page);
+  expect(await show(page, 1, 1)).toEqual({ ok: true });
+  await expect(wrap(page, 1)).toHaveAttribute("data-away", "true");
+  await expect.poll(async () => (await windowPhase(page))?.kind).toBe("live");
+  const box = page.getByTestId("composer");
+  await box.click();
+  await expect(box).toBeFocused();
+  // a click that leaves the keyboard where it is, as a button does in Safari: the person pressed it, so the pane they asked for takes the keyboard
+  await page.getByTestId("termpanel-away-return").evaluate((button) => (button as HTMLButtonElement).click());
+  await expect(wrap(page, 1)).not.toHaveAttribute("data-away", "true");
+  await expect.poll(() => focusedPane(page)).toBe("1");
+  await page.keyboard.type("echo asked\r");
+  await expect.poll(() => writesTo(page, pty)).toBe("echo asked\r");
+});
+
+test("a pane that comes back by itself takes the keyboard when it is already in the panel", async ({ page }) => {
+  await onePane(page);
+  const [pty] = (await starts(page)).map((c) => c.id);
+  await setAway(page, { tabId: 1, paneId: 1 });
+  await expect(wrap(page, 1)).toHaveAttribute("data-away", "true");
+  // the keyboard is on a control of the panel (its New tab button)
+  await page.getByTestId("termpanel-new").focus();
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-testid="termpanel"]') !== null)).toBe(true);
+  await setAway(page, null);
+  await expect.poll(() => focusedPane(page)).toBe("1");
+  await page.keyboard.type("in panel\r");
+  await expect.poll(() => writesTo(page, pty)).toBe("in panel\r");
+});
+
+// Item 163p, the lead's review of 163k: the line "press Return to start a new shell" showed in the window, where Return does nothing (a window's display
+// takes no key once its program has ended).
+test("a shell that ends by itself while its pane is in the window says it ended, and does not promise a Return that does nothing there", async ({ page }) => {
+  await onePane(page);
+  const [pty] = (await starts(page)).map((c) => c.id);
+  await mounted(page);
+  expect(await show(page, 1, 1)).toEqual({ ok: true });
+  await expect(wrap(page, 1)).toHaveAttribute("data-away", "true");
+  await expect.poll(async () => (await windowPhase(page))?.kind).toBe("live");
+  // the program ends with an error before anyone typed in it, so its pane stays (the mock host's own exit)
+  await page.evaluate(async (id) => {
+    const host = ((await import("/src/terminal/host.ts" as string)) as typeof import("../src/terminal/host")).getShellHost() as unknown as { live: Map<number, { exit(code: number | null): void }> };
+    host.live.get(id)!.exit(1);
+  }, pty);
+  await expect.poll(() => windowText(page)).toContain("ended with code 1");
+  expect(await windowText(page)).not.toContain("to start a new shell");
+  // back in the main window the same screen says the same, and Return there still starts a new shell, once
+  await wrap(page, 1).getByTestId("termpanel-away-return").click();
+  await expect(wrap(page, 1)).not.toHaveAttribute("data-away", "true");
+  await expect(wrap(page, 1).locator(".xterm-rows")).toContainText("ended with code 1");
+  await expect.poll(() => focusedPane(page)).toBe("1");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await starts(page)).length).toBe(2);
+});
+
 test("the layout around an away pane carries on: a pane closed beside it gives its room to it, and it still comes back to the slot it is in", async ({ page }) => {
   await threePanes(page);
   await setAway(page, { tabId: 1, paneId: 2 });

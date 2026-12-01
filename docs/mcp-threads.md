@@ -190,12 +190,14 @@ shell's error strings for a refused call hold none of the call's arguments. [103
 2. The relay answers `initialize`, `ping` and `tools/list` itself, as `computer/mcp.rs` does, and checks each `tools/call`'s
    name and arguments' shape. It sends one line, `{tool, args, client}`, over the socket and waits for one line back.
 3. The shell reads the peer (M3), refuses a caller from inside (M5), finds or opens the program's run (M6), applies M1 and
-   M10, and emits one app-wide event to the page, `threads-mcp-call`, with a call id, the program's name and path, the tool and
-   its arguments. It never decides about a chat: the chats, item 97's text, `route` and `startOpenedLane` are the page's.
+   M10, and sends the page one message, a call, with a call id, the program's name and path, the tool and its arguments, on the
+   channel main's page gave `threads_mcp_listen` (item 163p: it was an app-wide event, `threads-mcp-call`, which the second window
+   could have heard; a channel reaches the page that made it, and only main may call the command). It never decides about a chat:
+   the chats, item 97's text, `route` and `startOpenedLane` are the page's.
 4. The page's `threadsMcp` store checks the list (M7), builds the card (M8) and, on the press, acts as 102k's `act` does, then
    answers with `invoke("threads_mcp_reply", {call, text, error})`. `list_chats` is answered at once once the program is let in.
 5. The shell writes the reply to the waiting connection; the relay answers the program. A connection closed first (M11) makes
-   the shell emit `threads-mcp-gone` with the call id.
+   the shell send the page the news that the call is gone, with its id, on the same channel (it was `threads-mcp-gone`).
 
 ## Phases and slices
 

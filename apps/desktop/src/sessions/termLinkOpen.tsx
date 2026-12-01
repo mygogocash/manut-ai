@@ -8,7 +8,7 @@ import { t } from "../i18n";
 import { getSessions } from "./sessions";
 import { isLinkId, parseTermLink } from "./termLink";
 import { inTauri } from "../lib/tauri";
-import { bringForward, bringMainForward, secondWindowHeld } from "../windows/holder";
+import { bringForward, bringLaneForward, bringMainForward, secondWindowHeld } from "../windows/holder";
 
 
 type Gone = () => void;
@@ -33,13 +33,18 @@ export function openTermLinkId(id: string): boolean {
 }
 
 /** A link the shell sent main's page: the window that holds the terminal comes forward, and nothing else moves. A terminal shown in the
- *  second window comes forward there and main stays where it is (item 163l). Any other link opens its session in main, and main comes
- *  forward when the shell left that to the page, which it does while the second window is held (term_link.rs `raises_main`): the shell
- *  cannot tell which session a link's id names. A link to a terminal this computer does not have shows its note in main, so main
- *  comes forward for that as well. */
+ *  second window comes forward there and main stays where it is (item 163l), and so does a lane the window holds (item 163p: the store's
+ *  open of a session would raise that window and the page would then raise main over it, hiding what the link was for). Any other link
+ *  opens its session in main, and main comes forward when the shell left that to the page, which it does while the second window is held
+ *  (term_link.rs `raises_main`): the shell cannot tell which session a link's id names. A lane whose window cannot come forward is given
+ *  back and opened in main like any other. A link to a terminal this computer does not have shows its note in main, so main comes
+ *  forward for that as well. */
 export async function followTermLink(id: string): Promise<void> {
   const r = isLinkId(id) ? getSessions().byLink(id) : null;
-  if (r && r.status !== "draft" && (await bringForward({ kind: "session-terminal", sessionId: r.id }))) return;
+  if (r && r.status !== "draft") {
+    if (await bringForward({ kind: "session-terminal", sessionId: r.id })) return;
+    if (await bringLaneForward(r.id)) return;
+  }
   openTermLinkId(id);
   if (await secondWindowHeld()) await bringMainForward();
 }
