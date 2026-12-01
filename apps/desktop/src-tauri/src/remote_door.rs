@@ -891,6 +891,19 @@ impl Heard {
         }
         self.all()
     }
+
+    /// Whether `n` lines were heard within `limit`, looking at their count only: a test of many large frames would copy
+    /// megabytes at each look.
+    pub(crate) fn wait_count(&self, n: usize, limit: Duration) -> bool {
+        let until = Instant::now() + limit;
+        while self.0.lock().unwrap().len() < n {
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
 }
 
 #[cfg(test)]

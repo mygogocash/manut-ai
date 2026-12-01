@@ -13,6 +13,11 @@
 //! socket (`remote_door::local_hello`), which the door takes once. After it the page may send binary frames, the channel's
 //! sealed records, and the text `ping`; any other text is refused here, so no page can put a hello of its own, or a token,
 //! on this road.
+//!
+//! What the page sends goes out at the door's pace: the worker writes the next message only once the last has reached the
+//! network, and a message from the page waits for room in its socket's short queue rather than being refused. So a message
+//! of any size, in as many frames as the channel cuts it into, crosses whole, and the shell holds at most the queue and one
+//! message for a socket. A door that leaves what was written unsent for `STALL` has stopped reading, and the socket ends.
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{Shutdown, SocketAddr, TcpStream};
@@ -27,12 +32,31 @@ use crate::remote_door::{bytes32, device_ok, getrandom_fill, host_ok, local_hell
 
 /// How long a dial may take, the connect and the upgrade together.
 const DIAL: Duration = Duration::from_secs(2);
+/// How long what the shell wrote may stand unsent before the door is taken to have stopped reading and the socket ends
+/// (1006). The shell writes one message at a time (the worker in `open`), so this is one message of at most 64 KiB not
+/// carried in 20 seconds: a road too slow for a session, whose every request waits 20 seconds for its answer.
+const STALL: Duration = Duration::from_secs(20);
+/// The most a message from the page waits for room in its socket's queue (`send_in`). The worker makes room or ends the
+/// socket within `STALL`, so while it runs this is never reached; it bounds the wait if it ever stopped.
+const SEND_WAIT: Duration = Duration::from_secs(30);
 /// How often the socket's worker looks for a message to send and one to read.
 const TICK: Duration = Duration::from_millis(10);
+/// The most messages the worker reads from the door in one tick before it looks at what the page queued again.
+const READS: usize = 64;
 /// Sockets open or being opened at once, all machines together.
 const SOCKETS_MAX: usize = 32;
-/// Messages the page may have queued for one socket.
+/// Messages the page has handed one socket that are not written yet, each a frame of at most 64 KiB. A message from the page
+/// waits for room here (`send_in`), so this is what the shell holds for a socket, never how much the page may send.
 const QUEUE_MAX: usize = 16;
+
+/// How long a dial may take and how long a socket's writes may stand still: the app's, or a test's.
+#[derive(Clone, Copy)]
+struct Limits {
+    dial: Duration,
+    stall: Duration,
+}
+
+const LIMITS: Limits = Limits { dial: DIAL, stall: STALL };
 
 struct Connection {
     socket: TcpStream,
@@ -98,25 +122,25 @@ pub fn hello_for(host: &str, device: &str, key: &str) -> Result<String, String> 
     Ok(local_hello(host, device, &key, now_secs(), &nonce))
 }
 
-/// Dials `addr` within `dial`, asks for `url`, says `hello` before anything else, and starts the worker that carries
-/// messages both ways: what the door says goes to `heard` as `{"t":"text","data"}`, `{"t":"binary","data"}` (base64) and,
-/// once, `{"t":"close","code"}`. Returns the socket's number. `heard` answering false means the page has gone, and the
-/// worker ends.
-fn open(registry: &'static Registry, addr: SocketAddr, url: String, hello: String, dial: Duration, heard: impl Fn(Value) -> bool + Send + 'static) -> Result<u32, String> {
+/// Dials `addr` within the limits' `dial`, asks for `url`, says `hello` before anything else, and starts the worker that
+/// carries messages both ways: what the door says goes to `heard` as `{"t":"text","data"}`, `{"t":"binary","data"}`
+/// (base64) and, once, `{"t":"close","code"}`. Returns the socket's number. `heard` answering false means the page has
+/// gone, and the worker ends.
+fn open(registry: &'static Registry, addr: SocketAddr, url: String, hello: String, limits: Limits, heard: impl Fn(Value) -> bool + Send + 'static) -> Result<u32, String> {
     const GONE: &str = "local road unavailable";
     let id = registry.lock_or_recover().reserve()?;
     let reservation = Reservation { registry, id };
     let started = Instant::now();
-    let tcp = TcpStream::connect_timeout(&addr, dial).map_err(|_| GONE)?;
+    let tcp = TcpStream::connect_timeout(&addr, limits.dial).map_err(|_| GONE)?;
     let socket = tcp.try_clone().map_err(|_| GONE)?;
     let _ = tcp.set_nodelay(true);
     tcp.set_nonblocking(true).map_err(|_| GONE)?;
-    // The door's own limits, the write buffer's cap among them: a door that stops reading ends this socket (1006) once the
-    // library holds `WRITE_BUFFER_MAX` bytes for it, instead of the shell holding everything the page sends.
+    // The door's own limits, the write buffer's cap among them. The worker never fills it (it writes one message at a time,
+    // below); the cap is the bound should that ever change.
     let config = socket_config(MAX_MESSAGE);
     let mut handshake = tungstenite::client::client_with_config(url, tcp, Some(config));
     let mut ws = loop {
-        if started.elapsed() >= dial {
+        if started.elapsed() >= limits.dial {
             return Err(GONE.into());
         }
         match handshake {
@@ -137,39 +161,54 @@ fn open(registry: &'static Registry, addr: SocketAddr, url: String, hello: Strin
         .spawn(move || {
             let _reservation = reservation;
             let would_block = |e: &tungstenite::Error| matches!(e, tungstenite::Error::Io(io) if io.kind() == ErrorKind::WouldBlock);
+            // Since when part of what was written has waited for the network, or None while nothing waits.
+            let mut stalled: Option<Instant> = None;
             let code = 'worker: loop {
                 // the page let go of it
                 if !registry.lock_or_recover().entries.contains_key(&id) {
                     break 1000;
                 }
-                while let Ok(message) = rx.try_recv() {
-                    // a message the socket cannot take yet is queued by the library and goes out with the next flush
+                // The page's next message is taken only once everything written before it has gone to the network, so a door
+                // that reads slowly leaves the page's messages in the queue, where the page waits for room (`send_in`), and
+                // never more than one in the library's buffer. What was written and stands still for `stall` is a door that
+                // has stopped reading.
+                if let Some(since) = stalled {
+                    match ws.flush() {
+                        Ok(()) => stalled = None,
+                        Err(e) if would_block(&e) => {
+                            if since.elapsed() >= limits.stall {
+                                break 1006;
+                            }
+                        }
+                        Err(_) => break 1006,
+                    }
+                }
+                while stalled.is_none() {
+                    let Ok(message) = rx.try_recv() else { break };
                     match ws.send(message) {
                         Ok(()) => {}
-                        Err(e) if would_block(&e) => {}
+                        Err(e) if would_block(&e) => stalled = Some(Instant::now()),
                         Err(_) => break 'worker 1006,
                     }
                 }
-                match ws.read() {
-                    Ok(Message::Text(t)) => {
-                        if !heard(json!({"t": "text", "data": t.as_str()})) {
-                            break 1000;
+                // what the door has said, up to `READS` messages before the page's queue is looked at again
+                for _ in 0..READS {
+                    match ws.read() {
+                        Ok(Message::Text(t)) => {
+                            if !heard(json!({"t": "text", "data": t.as_str()})) {
+                                break 'worker 1000;
+                            }
                         }
-                    }
-                    Ok(Message::Binary(b)) => {
-                        if !heard(json!({"t": "binary", "data": data_encoding::BASE64.encode(&b)})) {
-                            break 1000;
+                        Ok(Message::Binary(b)) => {
+                            if !heard(json!({"t": "binary", "data": data_encoding::BASE64.encode(&b)})) {
+                                break 'worker 1000;
+                            }
                         }
+                        Ok(Message::Close(frame)) => break 'worker frame.map(|f| u16::from(f.code)).unwrap_or(1000),
+                        Ok(_) => {}
+                        Err(e) if would_block(&e) => break,
+                        Err(_) => break 'worker 1006,
                     }
-                    Ok(Message::Close(frame)) => break frame.map(|f| u16::from(f.code)).unwrap_or(1000),
-                    Ok(_) => {}
-                    Err(e) if would_block(&e) => {}
-                    Err(_) => break 1006,
-                }
-                match ws.flush() {
-                    Ok(()) => {}
-                    Err(e) if would_block(&e) => {}
-                    Err(_) => break 1006,
                 }
                 std::thread::sleep(TICK);
             };
@@ -182,11 +221,13 @@ fn open(registry: &'static Registry, addr: SocketAddr, url: String, hello: Strin
     Ok(id)
 }
 
-/// A message for the door on `socket`: binary as standard base64, or the text `ping`. False when there is no such socket,
-/// the message is too large, its queue is full, or it is any other text: the shell has said the hello, and after it the
-/// relay protocol has no text from a device but the keepalive, so a page that tries to send a hello, a token or anything
-/// else in words is refused here and nothing goes out.
-fn send_in(registry: &Registry, socket: u32, data: String, binary: bool) -> bool {
+/// A message for the door on `socket`: binary as standard base64, or the text `ping`. A full queue is waited on, up to
+/// `wait`, rather than refused: the worker takes the next message only as the door reads, so this is how a message of any
+/// size, cut into as many frames as it needs, goes out whole at the door's own pace. False when there is no such socket or
+/// it ended while the message waited, the message is too large, or it is any other text: the shell has said the hello, and
+/// after it the relay protocol has no text from a device but the keepalive, so a page that tries to send a hello, a token
+/// or anything else in words is refused here and nothing goes out.
+fn send_in(registry: &Registry, socket: u32, data: String, binary: bool, wait: Duration) -> bool {
     let message = if binary {
         if data.len() > MAX_MESSAGE * 2 {
             return false;
@@ -202,7 +243,23 @@ fn send_in(registry: &Registry, socket: u32, data: String, binary: bool) -> bool
         }
         Message::Text(data.into())
     };
-    registry.lock_or_recover().entries.get(&socket).and_then(Option::as_ref).is_some_and(|s| s.tx.try_send(message).is_ok())
+    // The registry is not held while the message waits: the worker looks at it every tick.
+    let Some(tx) = registry.lock_or_recover().entries.get(&socket).and_then(Option::as_ref).map(|s| s.tx.clone()) else { return false };
+    let until = Instant::now() + wait;
+    let mut message = message;
+    loop {
+        match tx.try_send(message) {
+            Ok(()) => return true,
+            // the page let go of the socket meanwhile, and nothing more goes out on it
+            Err(mpsc::TrySendError::Full(_)) if !registry.lock_or_recover().entries.contains_key(&socket) => return false,
+            Err(mpsc::TrySendError::Full(back)) if Instant::now() < until => {
+                message = back;
+                std::thread::sleep(TICK);
+            }
+            // the worker ended (its end dropped the queue), or the wait ran out
+            Err(_) => return false,
+        }
+    }
 }
 
 /// The page lets go of `socket`: it closes at once, and the page is not told again.
@@ -220,14 +277,16 @@ fn disconnect_in(registry: &Registry, socket: u32) {
 pub async fn local_connect(address: String, host: String, device: String, key: String, on_event: tauri::ipc::Channel<Value>) -> Result<u32, String> {
     let (addr, url) = target(&address, &host)?;
     let hello = hello_for(&host, &device, &key)?;
-    tauri::async_runtime::spawn_blocking(move || open(&SOCKETS, addr, url, hello, DIAL, move |event| on_event.send(event).is_ok()))
+    tauri::async_runtime::spawn_blocking(move || open(&SOCKETS, addr, url, hello, LIMITS, move |event| on_event.send(event).is_ok()))
         .await
         .map_err(|_| "local road unavailable".to_string())?
 }
 
+/// Answers once the message is in its socket's queue, or false (`send_in`). Off the main thread, since a message may wait
+/// there for room while the door reads; the page sends one message at a time and waits for this answer before the next.
 #[tauri::command]
-pub fn local_send(socket: u32, data: String, binary: bool) -> bool {
-    send_in(&SOCKETS, socket, data, binary)
+pub async fn local_send(socket: u32, data: String, binary: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || send_in(&SOCKETS, socket, data, binary, SEND_WAIT)).await.unwrap_or(false)
 }
 
 #[tauri::command]
@@ -252,6 +311,11 @@ mod tests {
 
     fn held(registry: &Registry) -> usize {
         registry.lock().unwrap().entries.len()
+    }
+
+    /// `local_send` as the page calls it, waiting as long as the app's own command does.
+    fn send(registry: &Registry, socket: u32, data: String, binary: bool) -> bool {
+        send_in(registry, socket, data, binary, SEND_WAIT)
     }
 
     #[test]
@@ -352,7 +416,7 @@ mod tests {
         let (door, heard, key) = door_with_device();
         let page = Page::default();
         // the shell says the hello itself: the page sends nothing before the door's `ready`
-        let id = open(reg, door.addr(), url(&door), hello(&key), DIAL, page.heard()).unwrap();
+        let id = open(reg, door.addr(), url(&door), hello(&key), LIMITS, page.heard()).unwrap();
         assert_eq!(held(reg), 1);
         let events = page.wait(1);
         assert_eq!(events[0]["t"], "text");
@@ -360,7 +424,7 @@ mod tests {
         let log = heard.wait(1);
         let stream: u32 = log.iter().find_map(|l| l.strip_prefix("open ")).expect("the door's page was told of the stream").split(' ').next().unwrap().parse().unwrap();
         // a frame from the page reaches the door's page, and one from the door's page reaches this one
-        assert!(send_in(reg, id, data_encoding::BASE64.encode(b"sealed record"), true));
+        assert!(send(reg, id, data_encoding::BASE64.encode(b"sealed record"), true));
         assert!(heard.wait(2).iter().any(|l| l == &format!("frame {stream} sealed record")));
         assert!(door.send(stream, b"sealed answer".to_vec()));
         let events = page.wait(2);
@@ -371,17 +435,17 @@ mod tests {
         assert_eq!(events[2], json!({"t": "close", "code": 1000}));
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(page.wait(3).len(), 3, "the close is told once");
-        assert!(!send_in(reg, id, "ping".into(), false), "a closed socket takes nothing");
+        assert!(!send(reg, id, "ping".into(), false), "a closed socket takes nothing");
         assert_eq!(held(reg), 0, "and its place is free");
     }
 
     #[test]
     fn a_message_too_large_or_not_base64_is_not_sent_and_an_unknown_socket_takes_nothing() {
         let reg = registry();
-        assert!(!send_in(reg, u32::MAX, "ping".into(), false));
-        assert!(!send_in(reg, u32::MAX, "x".into(), true));
-        assert!(!send_in(reg, 1, "!!not base64!!".into(), true));
-        assert!(!send_in(reg, 1, data_encoding::BASE64.encode(&vec![0u8; MAX_PAYLOAD + 1]), true));
+        assert!(!send(reg, u32::MAX, "ping".into(), false));
+        assert!(!send(reg, u32::MAX, "x".into(), true));
+        assert!(!send(reg, 1, "!!not base64!!".into(), true));
+        assert!(!send(reg, 1, data_encoding::BASE64.encode(&vec![0u8; MAX_PAYLOAD + 1]), true));
     }
 
     #[test]
@@ -389,7 +453,7 @@ mod tests {
         let reg = registry();
         let (door, _heard, key) = door_with_device();
         let page = Page::default();
-        let id = open(reg, door.addr(), url(&door), hello(&key), DIAL, page.heard()).unwrap();
+        let id = open(reg, door.addr(), url(&door), hello(&key), LIMITS, page.heard()).unwrap();
         page.wait(1);
         let (raw, _) = token();
         let refused = [
@@ -403,10 +467,10 @@ mod tests {
             "x".repeat(MAX_MESSAGE + 1),
         ];
         for text in refused {
-            assert!(!send_in(reg, id, text.clone(), false), "the shell took {text:.40}");
+            assert!(!send(reg, id, text.clone(), false), "the shell took {text:.40}");
         }
-        assert!(send_in(reg, id, "ping".into(), false));
-        assert!(send_in(reg, id, data_encoding::BASE64.encode(b"sealed record"), true));
+        assert!(send(reg, id, "ping".into(), false));
+        assert!(send(reg, id, data_encoding::BASE64.encode(b"sealed record"), true));
         // the refusals did not end it: the door answers the ping
         assert!(page.wait(2).iter().any(|e| e == &json!({"t": "text", "data": "pong"})));
     }
@@ -439,7 +503,7 @@ mod tests {
         let reg = registry();
         let (door, heard, key) = door_with_device();
         let page = Page::default();
-        let id = open(reg, door.addr(), url(&door), hello(&key), DIAL, page.heard()).unwrap();
+        let id = open(reg, door.addr(), url(&door), hello(&key), LIMITS, page.heard()).unwrap();
         page.wait(1);
         disconnect_in(reg, id);
         // the door sees its device go
@@ -459,7 +523,7 @@ mod tests {
         let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = gone.local_addr().unwrap();
         drop(gone);
-        assert!(open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), hello(&token().1), DIAL, |_| true).is_err());
+        assert!(open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), hello(&token().1), LIMITS, |_| true).is_err());
         assert_eq!(held(reg), 0);
     }
 
@@ -470,7 +534,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let started = Instant::now();
-        let result = open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), hello(&token().1), Duration::from_millis(300), |_| true);
+        let result = open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), hello(&token().1), Limits { dial: Duration::from_millis(300), stall: STALL }, |_| true);
         assert!(result.is_err());
         assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
         assert_eq!(held(reg), 0);
@@ -484,7 +548,7 @@ mod tests {
         let page = Page::default();
         // a device the door does not know: the local door says nothing, and the socket just ends
         let stranger = hello_for(HOST, "11111111-2222-3333-4444-555555555555", &key).unwrap();
-        open(reg, door.addr(), url(&door), stranger, DIAL, page.heard()).unwrap();
+        open(reg, door.addr(), url(&door), stranger, LIMITS, page.heard()).unwrap();
         let events = page.wait(1);
         assert_eq!(events, vec![json!({"t": "close", "code": 1006})], "no text, no close code from the door");
     }
@@ -565,7 +629,7 @@ mod tests {
         let (via, seen, carrying) = wire(door.addr());
         let page = Page::default();
         let url = format!("ws://{via}/relay/v1/hosts/{HOST}/phone");
-        let id = open(reg, via, url, hello(&key), DIAL, page.heard()).unwrap();
+        let id = open(reg, via, url, hello(&key), LIMITS, page.heard()).unwrap();
         assert_eq!(page.wait(1)[0], json!({"t": "text", "data": "{\"t\":\"ready\",\"v\":1}"}), "the door took the shell's hello");
         let (raw, _) = token();
         let hash: [u8; 32] = Sha256::digest(raw).into();
@@ -583,13 +647,13 @@ mod tests {
             })
             .collect();
         // the page's side of a session: records both ways, a keepalive, and a page that tries to say the old hello
-        assert!(send_in(reg, id, data_encoding::BASE64.encode(b"sealed record one"), true));
+        assert!(send(reg, id, data_encoding::BASE64.encode(b"sealed record one"), true));
         let stream: u32 = heard.wait(1)[0].split(' ').nth(1).unwrap().parse().unwrap();
         assert!(door.send(stream, b"sealed answer".to_vec()));
-        assert!(send_in(reg, id, "ping".into(), false));
+        assert!(send(reg, id, "ping".into(), false));
         let old = json!({"t": "hello", "v": 1, "device": DEVICE, "token": data_encoding::BASE64URL_NOPAD.encode(&raw)}).to_string();
-        assert!(!send_in(reg, id, old, false), "the shell refused the page's own hello");
-        assert!(send_in(reg, id, data_encoding::BASE64.encode(b"sealed record two"), true));
+        assert!(!send(reg, id, old, false), "the shell refused the page's own hello");
+        assert!(send(reg, id, data_encoding::BASE64.encode(b"sealed record two"), true));
         assert!(page.wait(3).iter().any(|e| e == &json!({"t": "text", "data": "pong"})));
         assert!(heard.wait(3).iter().any(|l| l.ends_with("sealed record two")));
         disconnect_in(reg, id);
@@ -613,15 +677,11 @@ mod tests {
         }
     }
 
-    impl Page {
-        fn closed(&self) -> bool {
-            self.0.lock().unwrap().iter().any(|e| e["t"] == "close")
-        }
-    }
-
-    /// A door that stops reading must not make the shell hold whatever the page goes on sending: once the library's write
-    /// buffer holds `WRITE_BUFFER_MAX` bytes the socket ends (1006), and the page is told. What the shell took before that
-    /// is the queue, the write buffer and what the two machines' network buffers hold, and far less than what was offered.
+    /// A door that stops reading must neither make the shell hold whatever the page goes on sending nor keep the page waiting
+    /// for good. The shell takes the page's messages only as the door reads, so each send waits while the shell holds its
+    /// queue and one message; once what was written has stood unsent for the stall time the socket ends (1006), the page is
+    /// told, and the send that was waiting answers false. What the shell took is the queue, one message and what the two
+    /// ends' network buffers hold, far less than a page could offer.
     #[test]
     fn a_door_that_stops_reading_ends_the_socket_before_the_shell_holds_more_than_its_cap() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -637,23 +697,97 @@ mod tests {
         });
         let reg = registry();
         let page = Page::default();
-        let id = open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), hello(&token().1), DIAL, page.heard()).unwrap();
+        let limits = Limits { dial: DIAL, stall: Duration::from_millis(500) };
+        let id = open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), hello(&token().1), limits, page.heard()).unwrap();
         page.wait(1);
         let frame = data_encoding::BASE64.encode(&vec![9u8; MAX_PAYLOAD]);
-        let (mut taken, mut offered) = (0usize, 0usize);
+        let mut taken = 0usize;
         let started = Instant::now();
-        while !page.closed() && offered < 128 << 20 && started.elapsed() < Duration::from_secs(30) {
-            offered += MAX_PAYLOAD;
-            if send_in(reg, id, frame.clone(), true) {
-                taken += MAX_PAYLOAD;
-            } else {
-                // a full queue: the worker takes the next ones within a tick, while the door's socket has room
-                std::thread::sleep(Duration::from_millis(2));
-            }
+        // one message at a time, each after the last was answered, as the page sends them (`localSocket.ts`)
+        while send(reg, id, frame.clone(), true) {
+            taken += MAX_PAYLOAD;
+            assert!(taken < 32 << 20 && started.elapsed() < Duration::from_secs(30), "the shell took {taken} bytes for a door that read none");
         }
-        assert!(page.wait(2).contains(&json!({"t": "close", "code": 1006})), "still open after the shell took {taken} bytes for a door that read none");
-        assert!(taken < 32 << 20, "the shell took {taken} bytes for a door that read none");
+        assert!(page.wait(2).contains(&json!({"t": "close", "code": 1006})), "the page was not told the socket ended");
+        assert!(!send(reg, id, frame, true), "an ended socket takes nothing more");
         done.send(()).unwrap();
         door.join().unwrap();
+    }
+
+    /// The network between this Mac and a machine's door, carrying about `per_ms` bytes a millisecond each way, so that what
+    /// either end sends in a burst waits in the shell or the door rather than all in the network.
+    fn slow_wire(door: SocketAddr, per_ms: usize) -> SocketAddr {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (desktop, _) = listener.accept().unwrap();
+            let machine = TcpStream::connect(door).unwrap();
+            let carry = move |mut from: TcpStream, mut to: TcpStream| {
+                let mut chunk = vec![0u8; per_ms];
+                while let Ok(n @ 1..) = from.read(&mut chunk) {
+                    if to.write_all(&chunk[..n]).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let _ = to.shutdown(Shutdown::Both);
+            };
+            let (from_machine, to_desktop) = (machine.try_clone().unwrap(), desktop.try_clone().unwrap());
+            std::thread::spawn(move || carry(from_machine, to_desktop));
+            carry(desktop, machine);
+        });
+        addr
+    }
+
+    /// The lead's second review: a message the channel cuts into more frames than the page's or the shell's queue held (a
+    /// project move's 2 MiB chunk is about 43 frames, the channel's largest message 65) ended the socket, and a phone's
+    /// queue in the door held 128 messages. Three of the largest messages' worth of frames, far past each of those, cross a
+    /// slow road to a real door whole and in order, from the page to the door and from the door to the page, every send is
+    /// taken, and the socket stays open.
+    #[test]
+    fn a_burst_far_past_the_old_limits_crosses_a_slow_local_road_whole_both_ways() {
+        let reg = registry();
+        let (door, heard, key) = door_with_device();
+        let via = slow_wire(door.addr(), 16 * 1024);
+        let page = Page::default();
+        let id = open(reg, via, format!("ws://{via}/relay/v1/hosts/{HOST}/phone"), hello(&key), LIMITS, page.heard()).unwrap();
+        assert!(page.wait(1)[0]["data"].as_str().is_some_and(|t| t.contains("ready")));
+        let stream: u32 = heard.wait(1)[0].split(' ').nth(1).unwrap().parse().unwrap();
+        let frames = 3 * crate::remote_door::LARGEST_MESSAGE_FRAMES;
+        let frame = |n: usize| {
+            let mut f = vec![b'x'; MAX_PAYLOAD];
+            f[..8].copy_from_slice(format!("{n:08}").as_bytes());
+            f
+        };
+        // from the page to the door, handed over as fast as the shell answers
+        for n in 0..frames {
+            assert!(send(reg, id, data_encoding::BASE64.encode(&frame(n)), true), "frame {n} from the page was refused");
+        }
+        assert!(heard.wait_count(1 + frames, Duration::from_secs(60)), "the door's page heard {} lines", heard.all().len());
+        let prefix = format!("frame {stream} ");
+        let got: Vec<String> = heard.all().into_iter().filter_map(|l| l.strip_prefix(&prefix).map(str::to_string)).collect();
+        assert_eq!(got.len(), frames);
+        for (n, payload) in got.iter().enumerate() {
+            assert_eq!((&payload[..8], payload.len()), (format!("{n:08}").as_str(), MAX_PAYLOAD), "frame {n} at the door");
+        }
+        // from the door to the page, all at once
+        for n in 0..frames {
+            assert!(door.send(stream, frame(n)), "frame {n} from the door was refused");
+        }
+        let binaries = || page.0.lock().unwrap().iter().filter(|e| e["t"] == "binary").count();
+        let until = Instant::now() + Duration::from_secs(60);
+        while binaries() < frames && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let events = page.0.lock().unwrap().clone();
+        let got: Vec<Vec<u8>> = events.iter().filter(|e| e["t"] == "binary").map(|e| data_encoding::BASE64.decode(e["data"].as_str().unwrap().as_bytes()).unwrap()).collect();
+        assert_eq!(got.len(), frames, "the page got {} of {frames}", got.len());
+        for (n, payload) in got.iter().enumerate() {
+            assert!(payload == &frame(n), "frame {n} at the page is not the one sent");
+        }
+        assert!(!events.iter().any(|e| e["t"] == "close"), "the socket ended");
+        assert!(!heard.all().iter().any(|l| l.starts_with("close ")), "the door's page heard the stream close");
+        disconnect_in(reg, id);
     }
 }
