@@ -33,6 +33,9 @@ export const KEEP_RECEIPTS = 4;
 export const RUN_BYTES = 16 * 1024;
 /** Intents handled in one pass, so a flood of keys cannot hold the pass that publishes the screen. */
 const PER_PASS = 16;
+/** How many times the end tells the shell an outcome main holds, a poll apart, before it gives up (train 18 review): as a page the shell
+ *  did not answer is published again (`refused`), so a passing refusal does not hold the shell's one slot. */
+export const END_TELLS = 3;
 
 type Stamp = { generation: number; sequence: number };
 
@@ -360,9 +363,12 @@ export async function bindTerminalOwner(assigned: Generation, bridge: WindowBrid
     finished = true;
     off();
     owner.close();
-    // An outcome main drained and ran is told to the shell even now, once: the shell keeps its one active slot until it hears it,
-    // and no second window can be made while it does (163j review). A shell that will not take it is told nothing it could use.
-    await tell().catch(() => false);
+    // An outcome main drained and ran is told to the shell even now: the shell keeps its one active slot until it hears it, and no
+    // second window can be made while it does (163j review). A shell that does not take it is told again, a poll apart, up to
+    // `END_TELLS` times (train 18 review); one that takes none of them keeps its slot until the app restarts, as before.
+    for (let tries = 1; !(await tell().catch(() => false)) && tries < END_TELLS; tries++) {
+      await new Promise((done) => setTimeout(done, options.pollMs ?? POLL_MS));
+    }
     try {
       // the window may already be gone: a notice nobody reads is no loss
       const message: Message = reason === undefined ? { t: "end", why } : { t: "end", why, reason };

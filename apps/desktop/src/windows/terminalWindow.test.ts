@@ -9,7 +9,7 @@ import { attachImages } from "../sessions/term/engine-image";
 import type { OwnerHooks } from "../sessions/termOwner";
 import { createViewClient } from "./viewClient";
 import { assignedTo, FakeShell } from "./testkit";
-import { bindTerminalOwner, type BindOptions, type TerminalBinding } from "./terminalBinding";
+import { bindTerminalOwner, END_TELLS, type BindOptions, type TerminalBinding } from "./terminalBinding";
 import { createTerminalDisplay, pieces, type DisplayOptions, type Phase } from "./terminalDisplay";
 import { ownerRig, rowsOf, screenOf, until } from "./termkit";
 import { PAGE_BYTES } from "./terminalWire";
@@ -344,6 +344,35 @@ describe("the window going, and the terminal coming back", () => {
     await until(() => r.ends.length === 1, "the terminal to come back");
     await until(() => r.shell.completed.size === before + 1, "the shell to hear how the return ended");
     expect(r.owner.active).toBe("main");
+  });
+
+  it("tells the shell again, a poll apart, when the end's own telling fails too, and gives up after a bounded number of tries", async () => {
+    // train 18 review: one more telling at the end was all there was, so a refusal there held the shell's one slot until a restart
+    const r = rig();
+    await r.port.output("ready");
+    await r.bind();
+    await r.live();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const before = r.shell.completed.size;
+    // the shell takes neither the pass's telling nor the end's first: the end tells it again
+    r.shell.failNext.set("complete", 2);
+    r.display.giveBack();
+    await until(() => r.ends.length === 1, "the terminal to come back");
+    await until(() => r.shell.completed.size === before + 1, "the shell to hear how the return ended");
+    expect(r.owner.active).toBe("main");
+    // a shell that takes none of them is told no more than the pass's telling and the end's `END_TELLS`
+    const q = rig();
+    await q.port.output("ready");
+    await q.bind();
+    await q.live();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const refusals = 1_000_000;
+    q.shell.failNext.set("complete", refusals);
+    q.display.giveBack();
+    await until(() => q.ends.length === 1, "the terminal to come back");
+    expect(q.owner.active).toBe("main");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(refusals - (q.shell.failNext.get("complete") ?? 0)).toBe(1 + END_TELLS);
   });
 
   it("is the main window's again at once when the window asks to return it: the keys and the size, with the program as it was", async () => {
