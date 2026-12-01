@@ -7,7 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { openCode } from "./start";
-import { usePlatform } from "./term-find-helpers";
+import { mock, usePlatform } from "./term-find-helpers";
 
 const ROOT = "/home/you/code/baanmali-preorder";
 
@@ -387,6 +387,54 @@ test("main comes forward for a return the person asked for, and not for a window
   await expect(placeholder(page)).toHaveCount(0);
   await page.waitForTimeout(400);
   expect((await stood(page)).mains).toBe(1);
+});
+
+// Item 163m (docs/second-window.md "Runtime changes, sign-out or shop switch"): the person's own switch of shop brings the lane in the window
+// back first, under the shop it was moved under and with the words the window passed on, and only then is the other shop shown.
+test("a switch of shop brings the lane back first, with what its window passed on, and then shows the other shop", async ({ page }) => {
+  const owned = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const helped = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
+  await mock("mock.shops", { shops: [owned, helped] });
+  try {
+    // the shops are read as the page starts
+    await page.reload();
+    const shown = () =>
+      page.evaluate(async () => {
+        const store = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { getState(): { shops: { current: string | null } } } };
+        return store.getStore().getState().shops.current;
+      });
+    await expect.poll(shown).toBe(owned.id);
+    const id = await laneWithDraft(page, "typed in main first");
+    await display(page, "open", id);
+    await expect(placeholder(page)).toHaveAttribute("data-phase", "secondary");
+    const typed = await ask(page, { kind: "draft", text: "typed in the window before the switch" });
+    await expect.poll(async () => (await stood(page)).completed.find((r) => r.id === typed)?.state).toBe("accepted");
+    // the person switches shop: how often the window had been given back at the moment the other shop became the one shown
+    const closedWhenSwitched = await page.evaluate(async (shop) => {
+      type Store = { getState(): { shops: { current: string | null } }; subscribe(fn: () => void): () => void; actions: { switchShop(id: string): Promise<void> } };
+      const store = ((await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): Store }).getStore();
+      const standIn = (window as any).__standIn;
+      let closed: number | null = null;
+      const off = store.subscribe(() => {
+        if (closed === null && store.getState().shops.current === shop) closed = standIn.closed;
+      });
+      await store.actions.switchShop(shop);
+      off();
+      return closed;
+    }, helped.id);
+    expect(closedWhenSwitched).toBe(1);
+    await expect.poll(shown).toBe(helped.id);
+    // the lane is main's again, with the words its window passed on, and the person is told why
+    await openSession(page, id);
+    await expect(placeholder(page)).toHaveCount(0);
+    await expect(composer(page)).toHaveValue("typed in the window before the switch");
+    await expect(page.getByTestId("session-moved-note")).toContainText("The shop or the connection changed, so the lane is back here.");
+    expect((await stood(page)).closed).toBe(1);
+    // nothing was sent by the move or by the switch
+    expect(await sends(page)).toEqual(["Add a PromptPay QR to the checkout."]);
+  } finally {
+    await mock("mock.shops", { shops: [] });
+  }
 });
 
 // LANE_VIEW_SHOTS=<dir> keeps pictures of the main window while the lane is in its own window, and of the note when it could not be.
