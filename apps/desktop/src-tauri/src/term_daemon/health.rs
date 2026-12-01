@@ -61,8 +61,9 @@ enum One {
 }
 
 /// The child gets an empty environment (the daemon's own holds nothing it needs) and no output, and is handed its root
-/// once. A write the child never reads is not an error here: its exit status says what happened.
-fn start(program: &Path, args: &[&str], pem: &str) -> Option<Child> {
+/// once. Whether the root reached it comes back too: `security` exits 1 for an empty or broken input exactly as for a
+/// refused root, so a child that never got its root says nothing of the service (153i review).
+fn start(program: &Path, args: &[&str], pem: &str) -> Option<(Child, bool)> {
     let mut child = Command::new(program)
         .args(args)
         .env_clear()
@@ -71,26 +72,28 @@ fn start(program: &Path, args: &[&str], pem: &str) -> Option<Child> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(pem.as_bytes());
-    }
-    Some(child)
+    let delivered = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(pem.as_bytes()).is_ok());
+    Some((child, delivered))
 }
 
 /// One child for each root, all run together and all gone when this returns: a child still running at the deadline is
 /// killed and reaped, never left behind.
 pub(crate) fn probe_with(program: &Path, args: &[&str], roots: &[&str], deadline: Duration) -> Verdict {
     let until = Instant::now() + deadline;
-    let mut children: Vec<Option<Child>> = roots.iter().map(|pem| start(program, args, pem)).collect();
+    let started: Vec<Option<(Child, bool)>> = roots.iter().map(|pem| start(program, args, pem)).collect();
+    let delivered: Vec<bool> = started.iter().map(|s| s.as_ref().is_some_and(|(_, sent)| *sent)).collect();
+    let mut children: Vec<Option<Child>> = started.into_iter().map(|s| s.map(|(child, _)| child)).collect();
     let mut result: Vec<Option<One>> = children.iter().map(|c| c.is_none().then_some(One::Unknown)).collect();
     while result.iter().any(Option::is_none) {
-        for (child, done) in children.iter_mut().zip(result.iter_mut()) {
+        for ((child, done), sent) in children.iter_mut().zip(result.iter_mut()).zip(&delivered) {
             let (Some(running), None) = (child.as_mut(), *done) else { continue };
             match running.try_wait() {
                 Ok(Some(status)) => {
                     *done = Some(match status.code() {
                         Some(0) => One::Passed,
-                        Some(_) => One::Refused,
+                        // a refusal only counts for a root the child was given
+                        Some(_) if *sent => One::Refused,
+                        Some(_) => One::Unknown,
                         // Ended by a signal: nothing the service said.
                         None => One::Unknown,
                     });
@@ -195,6 +198,16 @@ mod tests {
         for verdict in [missing, killed, mixed] {
             assert_eq!(verdict.health(), Health::Healthy, "{verdict:?}");
         }
+    }
+
+    #[test]
+    fn a_child_that_never_got_its_root_says_nothing_of_the_service() {
+        // It ends before reading, so a root larger than a pipe holds cannot reach it, and its exit 1 is what `security` says
+        // for an empty input as much as for a refused root (153i review): unknown, never refused, and so never degraded.
+        let big = "x".repeat(1 << 20);
+        let verdict = probe_with(Path::new(SH), &["-c", "exit 1"], &[big.as_str(), big.as_str()], Duration::from_secs(5));
+        assert_eq!(verdict, Verdict::Inconclusive);
+        assert_eq!(verdict.health(), Health::Healthy);
     }
 
     #[test]
