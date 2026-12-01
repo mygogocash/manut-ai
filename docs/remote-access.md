@@ -511,8 +511,8 @@ Mac's tailnet door connects; only a paired phone with no tailnet door has no way
 off, a phone on the tailnet pairs and works, and this road needs no server of ours.
 
 Item 108j adds one field to this same `road` message: `local`, the addresses of the machine's local-network door or `null`,
-told only to a paired device inside the channel and read only by the desktop app (`docs/multi-machine.md`, part 3, "What 108j
-built"). A phone page ignores it, and no pairing code carries it.
+told only to a paired desktop inside the channel and read only by the desktop app (`docs/multi-machine.md`, part 3, "What 108j
+built"). A phone hears the `road` message without it, and no pairing code carries it.
 
 Left: **78f-2c**, the phone: the pairing code and the encrypted channel carry the Mac's tailnet
 name, the phone tries the tailnet first and starts the relay after 1.5 seconds, and `APP_POLICY` gains

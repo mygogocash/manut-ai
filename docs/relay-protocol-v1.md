@@ -19,6 +19,9 @@
 >   GoSpark's `pushToken`, which this relay accepts and ignores; `push` gains an optional `devices` list; and the relay
 >   answers a push address its push service says is gone with its own `webpush` to the Mac. Sections 4, 5, 9 and 14 say
 >   how. The Swift types, tests and plan files named below are GoSpark's.
+> - **The local road (item 108j).** A paired desktop may reach a machine over the local network, on a plain socket with
+>   no TLS. Its hello carries a proof made from the device's token and never the token: section 4, "The local road's
+>   hello". The relay and the tailnet's door are unchanged and refuse that hello.
 
 **Date:** 11 Nov 2026 · **Version:** 1 · **Task:** A4a in [`phase1-track-a-remote-2026-11-09.md`](plans/phase1-track-a-remote-2026-11-09.md)
 **Status:** Partly built. The Worker side is built (A4b, A4c); the Mac side arrives in A5a and
@@ -151,6 +154,57 @@ vectors hold one example of each.
 | `error` | `code`. Reserved: a v1 relay sends no `error` to a phone, and a phone that gets one acts on the close that follows | `{"t":"error","v":1,"code":"over_budget"}` |
 
 The literal text messages `ping` and `pong` are keepalives, not JSON (section 11).
+
+### The local road's hello
+
+Manut AI only (item 108j, `docs/multi-machine.md`, part 3). A paired desktop reaches a machine's local door over a home
+or shop network on a plain `ws://` socket, where anyone on the network can read what it says or pose as the machine.
+The token in the relay's hello would open the machine's door, and the relay's, to them. So on this road the token never
+crosses the network: the desktop's shell (`apps/desktop/src-tauri/src/local_socket.rs`), not its page, says this hello as
+the socket's first message, and the machine's local door (`remote_door.rs`, `local_hello_ok`) takes no other.
+
+| `t` | Fields | Example |
+| --- | --- | --- |
+| `hello` | `device`: its device id; `ts`: the desktop's clock, Unix time in whole seconds; `nonce`: 32 random bytes drawn for this socket; `proof`: 32 bytes, as below | `{"t":"hello","v":1,"device":"E621E1F8-...","ts":1800000000,"nonce":"AgIC...","proof":"NuKl..."}` |
+
+`proof` is HMAC-SHA256, keyed with the device's token hash (section 2), over five fields in this order, each after its
+length as 4 big-endian bytes:
+
+1. the 20 bytes `manut local hello v1`, so that a proof made for anything else can never stand in for one;
+2. the machine's host id, its 43 characters, as the desktop dialled it;
+3. the device id, its 36 characters;
+4. `ts`, as 8 big-endian bytes;
+5. the 32 nonce bytes.
+
+The length in front of each field means no two different hellos are made over the same bytes, however their fields are
+cut. The key is the hash the door already holds for the device, so neither end needs the token to make or check a
+proof, and the desktop's page hands its shell only the hash.
+
+The door takes a hello only when all of these hold, and otherwise ends the socket without a word, as it answers nothing
+before a hello:
+
+- It has exactly the six fields `t`, `v`, `device`, `ts`, `nonce` and `proof`. A hello that carries a `token`, the
+  relay's form, is refused whatever else it says.
+- The device is one the machine told the door of.
+- `ts` is within 120 seconds of the door's clock, either way.
+- The proof, made again from the stored hash and the door's own host id, is the same, compared in constant time.
+- The nonce was not taken for that device while its hello could still be in time. The door keeps the nonce of each hello
+  it took until that hello's `ts` is more than 120 seconds old, at most 256 at once. A full cache refuses a hello rather
+  than forget a nonce early, and only a hello with a good proof reaches it, so only a holder of the device's key can fill it.
+
+A desktop whose clock is more than two minutes from the machine's is turned away on this road and takes the tailnet or
+the relay, as for any road that turns it away. The relay and the tailnet's door take only the relay's hello, inside TLS,
+and close a socket that says this one with 4401.
+
+After `ready` the desktop sends what a phone sends: stream payloads as binary messages and the keepalive `ping`. Its
+shell refuses any other text from its page, so no page can put a hello of its own, or a token, on this road.
+
+The vector, held by `the_local_proof_is_made_over_every_field_each_after_its_length` in `remote_door.rs` and by
+`apps/desktop/src/remote/testkit/localHello.test.ts`, and computed apart from both with Python's `hmac`, `hashlib` and
+`struct`: a token of 32 bytes of `01` (token hash `cs1uhCLEB_ttCYaQ8RMLfe1-wvf14dML2dUh8BU2N5M`), the host id 43 `A`s,
+the device `E621E1F8-C36C-495A-93FC-0C247A3E6E5F`, `ts` 1800000000 and a nonce of 32 bytes of `02` make a message of 159
+bytes and the proof `36e2a5a45dbcbca11cbc04926205fb44b822b78ef1dc63161a9a9243f9aba49b` (hex), which is
+`NuKlpF28vKEcvASSYgX7RLgit47x3GMWGpqSQ_mrpJs` in base64url.
 
 ## 5. The Mac's socket
 
