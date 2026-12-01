@@ -929,7 +929,8 @@ machine. Each is closed with a test that fails without it.
 - **How every listener is read.** Linux reads `/proc/net/tcp` and `tcp6`, which list every socket on the machine, and a row
   it cannot read refuses the whole table. macOS has such a list, `net.inet.tcp.pcblist_n` (and `pcblist64`), but on macOS
   27.2.1 it gives a program without Apple's private `com.apple.private.network.statistics` entitlement, which `netstat`
-  holds, its own sockets only: a probe outside any sandbox got 3 records of the 364 its header counted. A gate built on it
+  holds, its own sockets only: a probe outside any sandbox got 3 records of the 358 its header counted, while `netstat`
+  listed 35 listening sockets. A gate built on it
   would pass every test whose sockets are all its own and never see another program's. So macOS reads every process this
   user runs instead (`proc_listpids` for the effective user, then each one's descriptors and sockets, as the previews' own
   are read). A program of another user cannot bind over a socket of this user's: XNU's `in_pcbbind` and `in6_pcbbind`
