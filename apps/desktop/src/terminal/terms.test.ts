@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({ runs: [] as { out: (s: string) => void; exit: (cod
 vi.mock("./host", () => ({ getShellHost: () => ({
   start: async (_cwd: string, _cols: number, _rows: number, out: (s: string) => void, exit: (n: number) => void, _shell?: string, script?: unknown) => {
     h.launches.push(script);
+    if (h.gate && h.startError) await h.gate;
     if (h.startError) throw Error("no shell");
     h.runs.push({ out, exit });
     if (h.gate) await h.gate;
@@ -146,6 +147,18 @@ describe("the line that says how to start an ended panel shell again", () => {
     paneOwner(1, 800)!.active = "presentation";
     h.runs[0].exit(1);
     await vi.waitFor(() => expect(h.feed).toHaveBeenCalledWith(marker));
+    expect(h.feed).not.toHaveBeenCalledWith(advice);
+  });
+
+  it("is not printed for a shell that could not start while the window holds the pane's keys either, and the failure is still said", async () => {
+    let release!: () => void;
+    h.startError = true;
+    h.gate = new Promise<void>((resolve) => (release = resolve));
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark");
+    await vi.waitFor(() => expect(h.launches).toHaveLength(1));
+    paneOwner(1, 800)!.active = "presentation";
+    release();
+    await vi.waitFor(() => expect(h.feed).toHaveBeenCalledWith(expect.stringContaining("no shell")));
     expect(h.feed).not.toHaveBeenCalledWith(advice);
   });
 });
