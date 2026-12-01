@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { termFontsReady } from "../sessions/term/fonts";
+import { closeOwnWindow, onCloseRequest } from "./secondaryMenu";
 import { createSecondaryModel, type SecondaryModel, type ViewSource } from "./secondaryModel";
 import { savedLook } from "./secondaryPage";
 import { WaitScreen } from "./SecondaryView";
@@ -27,6 +28,7 @@ export function mountTerminal(root: HTMLElement, client: DisplayClient & ViewSou
   tree.render(fallback);
   let display: TerminalDisplay | null = null;
   let closing: (() => void) | null = null;
+  let unregister: (() => void) | null = null;
   let gone = false;
   // The bundled font before the first terminal is made, so its cells are measured in it (the main window waits the same).
   void termFontsReady().then(() => {
@@ -39,9 +41,17 @@ export function mountTerminal(root: HTMLElement, client: DisplayClient & ViewSou
     // a window that is closing says so if it still can; the owner hears of one that could not from the shell and from silence
     closing = () => made.giveBack();
     window.addEventListener("pagehide", closing);
+    // Close Window (⌘W) is Return while there is a terminal to give back, and closes the window when there is not: before its first
+    // screen came, or after the display ended (the terminal went back, was closed or was lost), when the Return button is gone too
+    // (item 163l). The program is never closed or signalled by either.
+    unregister = onCloseRequest(() => {
+      const phase = made.getSnapshot().kind;
+      return phase === "end" || phase === "waiting" ? closeOwnWindow() : made.giveBack();
+    });
   });
   return () => {
     gone = true;
+    unregister?.();
     if (closing) window.removeEventListener("pagehide", closing);
     display?.stop();
     tree.unmount();

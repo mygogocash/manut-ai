@@ -6,6 +6,7 @@ import { createIntentRunner } from "./intentRunner";
 import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
 import { createPaneActions, type PaneActions } from "./paneActions";
 import { PaneView } from "./PaneView";
+import { onCloseRequest } from "./secondaryMenu";
 import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
 import type { ViewState } from "./viewClient";
 
@@ -210,6 +211,9 @@ export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge
     return { pane, actions: createLaneActions({ client, bridge, draft: view.draft, runner, beforeReturn: () => pane.flush() }) };
   });
   const actions = kit?.actions ?? null;
+  // Close Window (⌘W) in this window is Return (item 163l): the box's words and an edit not yet in main go first, as the button's do, and
+  // a return that could not pass them on leaves the lane here and says so. Registered while the lane view is mounted, and no longer.
+  useEffect(() => (kit ? onCloseRequest(() => kit.actions.giveBack()) : undefined), [kit]);
   const state = useSyncExternalStore(actions?.subscribe ?? NO_SUBSCRIPTION, actions?.getState ?? NO_STATE, actions?.getState ?? NO_STATE);
   useEffect(
     () => () => {

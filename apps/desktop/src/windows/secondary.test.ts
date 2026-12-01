@@ -92,7 +92,9 @@ describe("a secondary window, started the way the shell starts it", () => {
     expect(seen.evaluated).toEqual([]);
     // it did ask the shell, and it is listening for the shell's hints
     expect(seen.commands).toEqual(["windows_bootstrap", "windows_snapshot"]);
-    expect(seen.listened).toEqual(["windows-changed"]);
+    // the shell's hint of a change, and the one event the menu's Close Window sends the window that has the keyboard (item 163l): a hint
+    // asks the shell for this window's own request and changes nothing by itself
+    expect(seen.listened).toEqual(["windows-changed", "menu-close"]);
   });
 
   it("calls only the commands that read its own view, however long it runs and whatever it hears", async () => {
@@ -347,9 +349,11 @@ describe("what a window's entry can reach", () => {
       "windows/bridge.ts",
       "windows/intentRunner.ts",
       "windows/laneActions.ts",
+      "windows/menuRequest.ts",
       "windows/paneActions.ts",
       "windows/protocol.ts",
       "windows/secondary.ts",
+      "windows/secondaryMenu.ts",
       "windows/secondaryModel.ts",
       "windows/secondaryPage.tsx",
       "windows/terminalDisplay.ts",
@@ -380,7 +384,9 @@ describe("what a window's entry can reach", () => {
   it("reaches no owner of anything from the second window's entry, by name, including the owner of a terminal", () => {
     const { files } = reach("windows/secondary.ts");
     // 163h's owner of the pane and 163g's commands of main about the window are owners too (merged in train 18)
-    for (const owner of ["sessions/termOwner.ts", "sessions/terminals.ts", "sessions/sessions.ts", "sessions/term/engine.ts", "state/store.ts", "windows/terminalBinding.ts", "windows/terminalMove.ts", "windows/owner.ts", "windows/laneOwner.ts", "windows/paneOwner.ts", "windows/displayShell.ts", "windows/main.tsx"]) {
+    // and the code that shows a notification, takes a person to a window or reads which window holds a lane: those are main's, so a second
+    // window cannot show a second notification, bring a window forward or decide where a lane is (item 163l)
+    for (const owner of ["sessions/termOwner.ts", "sessions/terminals.ts", "sessions/sessions.ts", "sessions/term/engine.ts", "state/store.ts", "windows/terminalBinding.ts", "windows/terminalMove.ts", "windows/owner.ts", "windows/laneOwner.ts", "windows/paneOwner.ts", "windows/displayShell.ts", "windows/main.tsx", "lib/notify.ts", "windows/holder.ts", "windows/display.ts", "windows/displayState.ts", "windows/askDisplay.ts", "app/menuClose.ts"]) {
       expect(files, owner).not.toContain(owner);
     }
   });
