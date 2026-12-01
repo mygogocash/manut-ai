@@ -137,7 +137,9 @@ const LONE_TRIES: usize = 8;
 /// close-on-exec as it makes it, so a program started at that moment holds it from then on: the socket is made
 /// close-on-exec and close-on-fork, after which no process started from this one gets it, and then it is used only if it
 /// has no other holder (`running::socket_shared`). One that does is closed unbound, which leaves the other holder a
-/// socket bound to nothing, and another is made.
+/// socket bound to nothing, and another is made. A system that drops `FD_CLOFORK` (the one on CI's runner takes the flag
+/// and keeps only close-on-exec) leaves a moment more: a program started while the probe's socket is open holds it until
+/// it runs its own program, about a millisecond, so a connection that begins then waits for its resend.
 #[cfg(target_os = "macos")]
 fn lone_socket(family: libc::c_int) -> Result<std::os::fd::OwnedFd, String> {
     lone_socket_with(family, |_| {})
@@ -1685,6 +1687,35 @@ mod tests {
             check()
         }
 
+        /// Whether nothing holds exactly `addr` and `port`, waiting up to five seconds for it. Where macOS does not keep
+        /// `FD_CLOFORK` (the system on CI's runner takes the flag and drops it), a program another test starts holds every
+        /// socket of this process, close-on-exec ones too, until it runs its own program, so a socket the test let go of
+        /// can stay a moment longer.
+        fn free(addr: IpAddr, port: u16) -> bool {
+            until(|| bound_at(addr, port) == Ok(false))
+        }
+
+        /// The read of every listener on `port`, each socket once: a socket two processes hold for a moment (one started
+        /// while it was open) is in both their descriptor tables.
+        fn read_once(port: u16) -> Vec<Listener> {
+            let mut all = crate::running::listening_on(port).unwrap();
+            all.sort();
+            all.dedup();
+            all
+        }
+
+        /// Whether this system keeps `FD_CLOFORK` on a descriptor that is given it: macOS 27 does, and the system on CI's
+        /// runner takes the flag and drops it.
+        fn clofork_kept() -> bool {
+            use std::os::fd::OwnedFd;
+            let raw = unsafe { libc::socket(libc::AF_INET6, libc::SOCK_STREAM, 0) };
+            assert!(raw >= 0);
+            let socket = unsafe { OwnedFd::from_raw_fd(raw) };
+            unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC | FD_CLOFORK) };
+            let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFD) };
+            flags & FD_CLOFORK != 0
+        }
+
         /// The gate over the app's own reads and probe, with `0`, a socket of the test's, standing for the preview's.
         struct Real(Vec<Listener>);
         impl PreviewPorts for Real {
@@ -1699,15 +1730,15 @@ mod tests {
                 let (wildcard, loopback): (IpAddr, IpAddr) = (wildcard.parse().unwrap(), loopback.parse().unwrap());
                 let (preview, port) = preview(wildcard);
                 // The preview's wildcard alone: the bind beside it is let through, and is gone with its socket, so the next is too.
-                assert_eq!(bound_at(loopback, port), Ok(false), "{loopback}");
-                assert_eq!(bound_at(loopback, port), Ok(false), "{loopback}");
+                assert!(free(loopback, port), "{loopback}");
+                assert!(free(loopback, port), "{loopback}");
                 // A server on exactly the loopback address, as Node makes one, and one that sets SO_REUSEPORT too, beside which
                 // a probe that set it as well would bind.
                 for share in [false, true] {
                     let shadow = server(loopback, port, share);
                     assert_eq!(bound_at(loopback, port), Ok(true), "{loopback}, SO_REUSEPORT {share}");
                     drop(shadow);
-                    assert_eq!(bound_at(loopback, port), Ok(false), "{loopback} after SO_REUSEPORT {share}");
+                    assert!(free(loopback, port), "{loopback} after SO_REUSEPORT {share}");
                 }
                 drop(preview);
             }
@@ -1725,10 +1756,10 @@ mod tests {
             // The preview, on the wildcard `::` as Next.js and Express listen, named as the read names it: the one listener on
             // its port.
             let (preview, port) = preview("::".parse().unwrap());
-            let own = crate::running::listening_on(port).unwrap();
+            let own = read_once(port);
             assert_eq!(own.len(), 1, "{own:?}");
             let gate = Real(own.clone());
-            assert_eq!(gate.address(port), Some(v6));
+            assert!(until(|| gate.address(port) == Some(v6)));
             // A program of this user's binds exactly `::1` with the port and keeps the socket as a fileport: once its
             // descriptor is closed no process holds it in a descriptor table, and it still listens.
             let shadow = server(v6, port, false);
@@ -1737,7 +1768,7 @@ mod tests {
             drop(shadow);
             // The read of every listener finds the preview alone on the port, though a connection to `[::1]` is the hidden
             // socket's and the preview has nothing to accept.
-            assert_eq!(crate::running::listening_on(port).unwrap(), own);
+            assert!(until(|| read_once(port) == own), "{:?}", read_once(port));
             let client = std::net::TcpStream::connect_timeout(&SocketAddr::new(v6, port), Duration::from_secs(3)).expect("a connection to the hidden socket");
             preview.set_nonblocking(true).unwrap();
             assert_eq!(preview.accept().map(|_| ()).unwrap_err().kind(), ErrorKind::WouldBlock);
@@ -1748,8 +1779,8 @@ mod tests {
             // The fileport let go, the socket ends with its last reference, and the window may open again.
             drop(client);
             assert_eq!(unsafe { mach_port_deallocate(mach_task_self_, fileport) }, 0);
-            assert!(until(|| bound_at(v6, port) == Ok(false)), "the fileport's socket outlived it");
-            assert_eq!(gate.address(port), Some(v6));
+            assert!(free(v6, port), "the fileport's socket outlived it");
+            assert!(until(|| gate.address(port) == Some(v6)));
             // A child keeps it in an SCM_RIGHTS message nobody has received: the child holds the unix socket the message
             // waits in, and no descriptor of the socket itself.
             let shadow = server(v6, port, false);
@@ -1768,14 +1799,14 @@ mod tests {
                     .unwrap()
             };
             drop((keep, held));
-            assert_eq!(crate::running::listening_on(port).unwrap(), own);
+            assert!(until(|| read_once(port) == own), "{:?}", read_once(port));
             assert_eq!(bound_at(v6, port), Ok(true));
             assert_eq!(gate.address(port), None);
             // The child ends, and the message and the socket in it with it.
             let _ = child.kill();
             let _ = child.wait();
-            assert!(until(|| bound_at(v6, port) == Ok(false)), "the message's socket outlived the child");
-            assert_eq!(gate.address(port), Some(v6));
+            assert!(free(v6, port), "the message's socket outlived the child");
+            assert!(until(|| gate.address(port) == Some(v6)));
             drop(preview);
         }
 
@@ -1787,8 +1818,11 @@ mod tests {
             use std::os::fd::OwnedFd;
             let socket = lone_socket(libc::AF_INET6).unwrap();
             let fd = socket.as_raw_fd();
-            assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, libc::FD_CLOEXEC | FD_CLOFORK);
-            assert_eq!(crate::running::socket_shared(fd), Ok(false));
+            // Close-on-exec, and close-on-fork wherever the system keeps that flag.
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            assert_eq!(flags & libc::FD_CLOEXEC, libc::FD_CLOEXEC);
+            assert_eq!(flags & FD_CLOFORK != 0, clofork_kept(), "{flags}");
+            assert!(until(|| crate::running::socket_shared(fd) == Ok(false)));
             // Another descriptor is another holder, and so is a program that inherited one, until it ends.
             let copy = unsafe { OwnedFd::from_raw_fd(libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0)) };
             assert_eq!(crate::running::socket_shared(fd), Ok(true));
@@ -1824,15 +1858,22 @@ mod tests {
             assert_eq!(local_port(&first), 0, "the socket another holder had was the one used");
         }
 
+        /// Looks run on as many threads as the commands that make them, and two probes at once would each find the other's
+        /// socket and close a window nobody shadows, so a probe binds only while it holds `PROBING`: one asked while another
+        /// holds it waits, and binds once it is let go.
         #[test]
-        fn probes_at_the_same_moment_never_find_each_other() {
+        fn a_probe_waits_while_another_binds() {
             let (preview, port) = preview("::".parse().unwrap());
             let v6: IpAddr = "::1".parse().unwrap();
-            // Looks run on as many threads as the commands that make them; each probe binds alone, or two would each find the
-            // other's socket there and close a window nobody shadows.
-            let threads: Vec<_> = (0..8).map(|_| std::thread::spawn(move || (0..300).filter(|_| bound_at(v6, port) != Ok(false)).count())).collect();
-            let refused: usize = threads.into_iter().map(|t| t.join().unwrap()).sum();
-            assert_eq!(refused, 0, "probes found each other");
+            let holding = PROBING.lock().unwrap_or_else(|e| e.into_inner());
+            let (tx, rx) = std::sync::mpsc::channel();
+            let waiting = std::thread::spawn(move || tx.send(bound_at(v6, port)).unwrap());
+            assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "a probe bound while another held the lock");
+            drop(holding);
+            let answer = rx.recv_timeout(Duration::from_secs(5)).expect("the probe never bound after the lock was let go");
+            assert!(answer.is_ok(), "{answer:?}");
+            waiting.join().unwrap();
+            assert!(free(v6, port));
             drop(preview);
         }
     }
