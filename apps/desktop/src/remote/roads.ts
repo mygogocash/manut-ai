@@ -26,7 +26,7 @@ export interface Road {
   push?(devices: readonly string[]): boolean;
 }
 
-export type RoadName = "relay" | "door";
+export type RoadName = "relay" | "door" | "local";
 
 export class Roads {
   readonly #events: RoadEvents;

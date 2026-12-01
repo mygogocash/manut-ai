@@ -416,15 +416,15 @@ describe("the road message (item 78f-2c)", () => {
     await turnOn(h);
     const { phone } = await pairPhone(h);
     const session = await phone.connect();
-    expect(await session.roadsHeard(1)).toEqual([{ t: "road", name: null }]);
+    expect(await session.roadsHeard(1)).toEqual([{ t: "road", name: null, local: null }]);
     await h.remote.turnTailscaleOn();
-    expect((await session.roadsHeard(2))[1]).toEqual({ t: "road", name: "mac.tail1234.ts.net", port: 47100 });
+    expect((await session.roadsHeard(2))[1]).toEqual({ t: "road", name: "mac.tail1234.ts.net", port: 47100, local: null });
     // a new session hears it at once
     const next = await phone.connect();
-    expect(await next.roadsHeard(1)).toEqual([{ t: "road", name: "mac.tail1234.ts.net", port: 47100 }]);
+    expect(await next.roadsHeard(1)).toEqual([{ t: "road", name: "mac.tail1234.ts.net", port: 47100, local: null }]);
     // off: the open session hears there is none any more
     h.remote.turnTailscaleOff();
-    expect((await next.roadsHeard(2))[1]).toEqual({ t: "road", name: null });
+    expect((await next.roadsHeard(2))[1]).toEqual({ t: "road", name: null, local: null });
   });
 });
 

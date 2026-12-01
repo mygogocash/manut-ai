@@ -24,7 +24,7 @@ export interface MachineSummary {
   readonly operation?: Operation;
   readonly info?: MachineInfo | null;
   readonly lastSeen?: number | null;
-  readonly road?: "relay" | "tailnet" | null;
+  readonly road?: "relay" | "tailnet" | "local" | null;
 }
 
 /** One chat on one machine, as a row marks it. */

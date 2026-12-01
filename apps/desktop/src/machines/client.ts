@@ -3,8 +3,9 @@
 // its own passkey (the shell's key, behind macOS's own sheet) and the relay the page's content policy lets it reach. The
 // browser page builds the same `Machines` over IndexedDB and the browser's passkeys.
 //
-// Nothing here listens on this desktop: a machine is reached over the roads that exist (the relay, and its Tailscale door
-// when it has one), dialled out from this page. Nothing is dialled until there is a machine to reach: the app reads the
+// Nothing here listens on this desktop: a machine is reached over the roads that exist (the relay, its Tailscale door when
+// it has one, both dialled out from this page, and its local-network door once it has said where that is, dialled out from
+// the shell, `localRoad.ts`). Nothing is dialled until there is a machine to reach: the app reads the
 // keychain item at launch (`resumeMachines`) and builds the client only when it holds one, or when the person opens
 // Settings › Machines to pair the first.
 import { useSyncExternalStore } from "react";
@@ -15,6 +16,8 @@ import { readRuntimeSetting } from "../runtime/setting";
 import { healthProbe } from "../remote/fromShell";
 import { type Keyring, keychainVault, shellKeyring } from "./keys";
 import { shellPasskeys } from "./passkeys";
+import { LocalHints, openDesktopSession } from "./localRoad";
+import { shellLocalSocket, type LocalSocketShell } from "./localSocket";
 
 /** The name each machine lists this desktop by in its own Settings, as a phone's browser is "iPhone, Safari". */
 export const DEVICE_NAME = "Mac, Manut AI";
@@ -28,6 +31,7 @@ export interface ClientEnv {
   /** Whether the relay is on: the API's public health answer, read through the shell. */
   relay(): Promise<"on" | "off" | "unknown">;
   readonly connect?: PhoneConnect;
+  readonly localSocket?: LocalSocketShell;
   readonly timers?: Timers;
   now?(): number;
 }
@@ -37,6 +41,10 @@ export interface ClientEnv {
 export function desktopBackend(env: ClientEnv, names: { nameOf(credentialId: Uint8Array): string } = { nameOf: () => "" }): MacBackend {
   const vault = keychainVault(env.keyring);
   const passkeys = shellPasskeys(env.keyring, { origin: env.origin, available: env.inShell, nameOf: names.nameOf });
+  // The local network's road (item 108j) is the desktop's alone, and only the shell can dial it: what a machine says of its
+  // local door is kept in memory, and used only here.
+  const native = env.inShell ? env.localSocket ?? shellLocalSocket() : null;
+  const hints = new LocalHints();
   const live = liveBackend({
     origin: env.origin,
     connect: env.connect ?? browserConnect,
@@ -45,11 +53,24 @@ export function desktopBackend(env: ClientEnv, names: { nameOf(credentialId: Uin
     relay: env.relay,
     name: DEVICE_NAME,
     label: "Manut AI",
+    ...(native ? { onLocalRoad: (host: string, value: unknown) => hints.heard(host, value) } : {}),
     ...(env.now ? { now: env.now } : {}),
     ...(env.timers ? { timers: env.timers } : {}),
   });
   return {
     ...live,
+    ...(native ? {
+      // With the relay down and a local address known, the machine can still be reached.
+      hasLocalRoad: (host: string) => hints.get(host).length > 0,
+      // Until a machine has said where its local door is, a connection is exactly the shared client's; with an address, the
+      // local road is tried first, the tailnet beside it and the relay behind them.
+      connect: async (mac) => {
+        if (hints.get(mac.hostId).length === 0) return live.connect(mac);
+        const result = await openDesktopSession({ origin: env.origin, connect: env.connect ?? browserConnect, shell: native, hints,
+          ...(env.timers ? { timers: env.timers } : {}) }, mac);
+        return result.ok ? { ok: true as const, link: result.session } : result;
+      },
+    } : {}),
     ...(typeof localStorage === "undefined" ? {} : { preferences: preferenceStore(localStorage) }),
     pair: async (text, onStep) => {
       await env.keyring.setPairing(true);

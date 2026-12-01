@@ -25,7 +25,7 @@ export async function waitFor(check: () => boolean, rounds = 400): Promise<void>
   throw new Error("waited too long");
 }
 
-export function macHarness(options: { origin?: string | null; door?: DoorShell; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals; moves?: MachineMoves } = {}) {
+export function macHarness(options: { origin?: string | null; door?: DoorShell; localDoor?: DoorShell<string[]>; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals; moves?: MachineMoves } = {}) {
   const relay = new FakeRelay();
   const clock = new ManualClock();
   const keyring = memoryKeyring();
@@ -49,6 +49,7 @@ export function macHarness(options: { origin?: string | null; door?: DoorShell; 
     timers: clock,
     pushes,
     ...(options.door ? { door: options.door } : {}),
+    ...(options.localDoor ? { localDoor: options.localDoor } : {}),
   });
   const views: RemoteSnapshot["pairing"][] = [];
   remote.subscribe((s) => {

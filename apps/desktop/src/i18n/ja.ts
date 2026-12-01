@@ -66,6 +66,7 @@ import { later } from "./ja/later";
 import { list } from "./ja/list";
 import { live } from "./ja/live";
 import { lk } from "./ja/lk";
+import { local } from "./ja/local";
 import { look } from "./ja/look";
 import { machine } from "./ja/machine";
 import { machines } from "./ja/machines";
@@ -239,6 +240,7 @@ export const ja: Record<Key, string> = {
   ...list,
   ...live,
   ...lk,
+  ...local,
   ...look,
   ...machine,
   ...machines,
