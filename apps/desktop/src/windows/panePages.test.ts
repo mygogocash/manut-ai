@@ -60,6 +60,20 @@ describe("a page of a resource's text", () => {
     expect(decodeSnapshot(snapshot).ok).toBe(true);
   });
 
+  it("keeps a byte order mark, at the start of the text and at the start of a page: a page is as long as its bytes", () => {
+    const text = "\uFEFFfirst line\nsecond";
+    const all = bytes(text);
+    const page = pageOf(all, 0, 4096, 4096)!;
+    expect(page.text).toBe(text);
+    expect(byteLength(page.text)).toBe(all.length);
+    // a mark that begins a later page is the text's own, and is kept too
+    const split = bytes("ab\uFEFFcd");
+    const first = pageOf(split, 0, 2, 100)!;
+    const second = pageOf(split, first.end, 100, 100)!;
+    expect(first.text).toBe("ab");
+    expect(second.text).toBe("\uFEFFcd");
+  });
+
   it("is of an offset that starts a character, and refuses one that does not, or one past the end", () => {
     const all = bytes("a界b");
     expect(pageOf(all, 1, 100, 100)?.text).toBe("界b");

@@ -189,6 +189,12 @@ export function createPaneOwner(port: PanePort): PaneOwner {
     let b = byPath.get(file.path);
     if (!b) {
       const flow = port.buffer(file);
+      // A buffer held from before (this lane's file was open in an editor earlier, here or in the main window) is brought up to the file as
+      // it is now, as the main window's editor does when it opens one. One being edited keeps its words. One that is only open, with nothing
+      // changed and no conflict, is closed first, since an editor that is open takes no new words from the file.
+      const held = flow.get();
+      if (held.editing && !held.busy && held.text === held.baseline && !held.conflict) flow.close();
+      flow.accept(file);
       const made: Buffer = {
         id: `b:${++issued}`,
         path: file.path,
@@ -233,6 +239,14 @@ export function createPaneOwner(port: PanePort): PaneOwner {
       b.wire = { raw, own, shown, encoded: encoder.encode(shown) };
     }
     return b.wire;
+  }
+
+  /** The first page of the buffer's words when it is the whole of them, and null when the buffer is longer than one page of the wire. The
+   *  window edits only what it was shown whole: an edit made over a head would write the file back without its tail. */
+  function wholePage(b: Buffer): { text: string; end: number } | null {
+    const bytes = wireOf(b).encoded;
+    const page = pageOf(bytes, 0, LIMITS.fileChunkBytes, FILE_CHUNK_JSON);
+    return page && page.end === bytes.length ? page : null;
   }
 
   function filePage(path: string, state: FilesState): Side | null {
@@ -410,7 +424,7 @@ export function createPaneOwner(port: PanePort): PaneOwner {
     if (!b) return no("not_available");
     // the base the window edited from is not the buffer's now (a save, a load from disk): it reads again, and the words it holds are its own
     if (a.bufferVersion !== b.version) return no("stale_sequence");
-    if (!editable(b)) return no("not_available");
+    if (!editable(b) || !wholePage(b)) return no("not_available");
     if (a.totalBytes > MAX_EDIT_BYTES) return no("too_large");
     // The window sends the words in one piece, which is the whole buffer: a chunk that is only part of it is no edit, and nothing is put in
     // the buffer from it.
@@ -434,7 +448,7 @@ export function createPaneOwner(port: PanePort): PaneOwner {
     if (a.bufferVersion !== b.version) return no("stale_sequence");
     const before = b.flow.get();
     // nothing to save from a buffer that is not being edited or is busy, and an overwrite only of a conflict the buffer holds
-    if (!editable(b) || !before.editing || before.busy) return no("not_available");
+    if (!editable(b) || !wholePage(b) || !before.editing || before.busy) return no("not_available");
     if (a.conflict === "overwrite" && !before.conflict) return no("not_available");
     await b.flow.save(a.conflict === "overwrite");
     // saved, or the file on disk had moved on and the conflict is held in the buffer: either way the request ran to its end and the buffer says

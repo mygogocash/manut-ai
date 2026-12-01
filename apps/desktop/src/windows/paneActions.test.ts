@@ -3,6 +3,7 @@
 // counts: which folder was read, which file was opened, what the edit buffer holds and what was written to the disk, and how often.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetBuffers, heldBuffer, openBuffer } from "../code/editBuffers";
+import { readFile } from "../code/fileRead";
 import { filesState, loadFiles, showFile } from "../code/fileStore";
 import type { LaneTests } from "../code/lane";
 import { NOT_STARTED, type PreviewRun } from "../code/previewRun";
@@ -17,7 +18,7 @@ import { createLaneActions, DRAFT_MS, type LaneActions } from "./laneActions";
 import { bindLaneOwner, type LaneAccess } from "./laneOwner";
 import { ASK_MS, createPaneActions, FILE_FLUSH_MS, FILE_MS, type PaneActions } from "./paneActions";
 import { createPaneOwner, type PanePort } from "./paneOwner";
-import { decodeSnapshot, type Action, type Pane } from "./protocol";
+import { decodeSnapshot, type Action, type Pane, type Result, type Snapshot } from "./protocol";
 import { assignedTo, FakeShell, lane } from "./testkit";
 import { createViewClient } from "./viewClient";
 
@@ -316,6 +317,9 @@ describe("a pane read is of the lane the window was given, through that lane's o
     expect(state.page?.text).toContain("src/a.ts");
     expect(state.page?.text).toContain("Binary file");
     expect(heldBuffer(t.dir, "src/a.ts")).toBeUndefined();
+    // the words are the answer: it is not left asking, and does not say later that the page could not be read
+    await flush(ASK_MS + 100);
+    expect(t.win.getState()).toMatchObject({ asking: false, note: null });
   });
 
   it("is not left asking for a pane main already shows, which main publishes nothing new for, and says so when a page does not come", async () => {
@@ -324,18 +328,18 @@ describe("a pane read is of the lane the window was given, through that lane's o
     await drive(t.win.choose("diff"));
     await flush(50);
     expect(t.win.getState()).toMatchObject({ chip: "diff", asking: false, note: null });
-    // a file main cannot read: the request is taken, the list stays, and after the wait the pane says the page did not come
+    // a file main cannot read: the request is taken, the list stays with words that say why, and nothing more is waited for
     (t.host.host as unknown as { laneFile: unknown }).laneFile = async () => {
       throw new Error("unread");
     };
     await drive(t.win.choose("files"));
     await flush(300);
     await drive(t.win.open(t.win.getState().page!.entries[0].id));
-    expect(t.win.getState().asking).toBe(true);
-    await flush(ASK_MS + 100);
-    expect(t.win.getState()).toMatchObject({ asking: false, note: "not_read" });
-    expect(t.win.getState().file).toBeNull();
+    await flush(300);
+    expect(t.win.getState()).toMatchObject({ asking: false, note: null, file: null });
     expect(t.win.getState().page?.text).toContain("This file could not be read");
+    await flush(ASK_MS + 100);
+    expect(t.win.getState()).toMatchObject({ asking: false, note: null });
   });
 
   it("waits for the page of the last read it asked for: an earlier read that ends later says nothing of it", async () => {
@@ -457,6 +461,87 @@ describe("an edit is main's buffer, copied to it while it is typed", () => {
     const outcome = await t.raw({ kind: "file-edit", bufferId: view.side.bufferId, bufferVersion: view.side.bufferVersion, offset: 0, totalBytes: 1, text: "x" });
     expect(outcome.kind).toBe("refused");
     expect(t.host.calls.save).toEqual([]);
+  });
+});
+
+describe("what the window may edit is what it was shown whole", () => {
+  const big = `${"a line of a long file\n".repeat(4_000)}end\n`;
+
+  it("is read only when the file is longer than one page of the wire: no editor, and an edit made over its head is refused", async () => {
+    const t = await rig({ files: { "big.txt": big, "src/a.ts": "ok\n" } });
+    const file = await openFile(t, "big.txt");
+    expect(file).toMatchObject({ editable: false, partial: true, editing: false });
+    expect(file.text.length).toBeLessThan(big.length);
+    t.win.startEdit();
+    expect(t.win.getState().file?.editing).toBe(false);
+    const view = t.shell.snapshot!.view;
+    if (view.kind !== "lane" || view.side?.kind !== "file") throw new Error("a file page was expected");
+    const side = view.side;
+    expect((await t.raw({ kind: "file-edit", bufferId: side.bufferId, bufferVersion: side.bufferVersion, offset: 0, totalBytes: 3, text: "abc" })).kind).toBe("refused");
+    expect((await t.raw({ kind: "file-save", bufferId: side.bufferId, bufferVersion: side.bufferVersion, conflict: "check" })).kind).toBe("refused");
+    expect(heldBuffer(t.dir, "big.txt")!.get().text).toBe(big);
+    expect(t.host.calls.save).toEqual([]);
+  });
+
+  it("leaves the editor, with the words kept to read, when a file that was edited whole has grown past one page and is loaded from disk: nothing is written over its tail", async () => {
+    const t = await rig();
+    await openFile(t);
+    t.win.startEdit();
+    t.win.change("export const a = 'mine';\n");
+    await flush(FILE_MS + 500);
+    // the agent makes the file longer than a page, and the save finds it
+    t.host.disk.set("src/a.ts", big);
+    await drive(t.win.save());
+    await flush(500);
+    expect(t.win.getState().file?.conflict).not.toBeNull();
+    await drive(t.win.loadDisk());
+    await flush(500);
+    const file = t.win.getState().file!;
+    expect(file).toMatchObject({ editing: false, editable: false, partial: true });
+    // the editor is gone, so a key does nothing and a save asks nothing; the buffer holds the whole file as the disk has it
+    const asked = t.asked.length;
+    t.win.change("x");
+    expect((await t.win.save()).kind).toBe("unavailable");
+    await flush(FILE_MS + 1_500);
+    expect(t.asked.length).toBe(asked);
+    expect(heldBuffer(t.dir, "src/a.ts")!.get().text).toBe(big);
+    expect(t.host.disk.get("src/a.ts")).toBe(big);
+    expect(t.host.calls.save).toHaveLength(1);
+  });
+
+  it("edits a file that begins with a byte order mark, whole: the mark is part of its words and goes back as it was", async () => {
+    const t = await rig({ files: { "table.csv": "\uFEFFname,price\nmali,590\n" } });
+    const file = await openFile(t, "table.csv");
+    expect(file).toMatchObject({ editable: true, partial: false, text: "\uFEFFname,price\nmali,590\n" });
+    t.win.startEdit();
+    t.win.change("\uFEFFname,price\nmali,600\n");
+    await drive(t.win.save());
+    await flush(500);
+    expect(t.host.disk.get("table.csv")).toBe("\uFEFFname,price\nmali,600\n");
+  });
+});
+
+describe("a buffer held from before is brought up to the file as it is now", () => {
+  it("shows the file as the disk has it for a buffer that was only open, and keeps the words of one that was being edited", async () => {
+    const t = await rig();
+    // the main window's editor had src/a.ts open and clean: its buffer is held, with the old words
+    const file = readFile({ path: "src/a.ts", kind: "text", content: "export const a = 1;\n", cut: false, hash: t.host.hashOf("export const a = 1;\n"), tracked: true });
+    const held = openBuffer(t.dir, file, t.host.host);
+    held.begin();
+    expect(held.get()).toMatchObject({ editing: true, text: "export const a = 1;\n" });
+    // the agent rewrote it since
+    t.host.disk.set("src/a.ts", "export const a = 'the agent';\n");
+    const opened = await openFile(t);
+    expect(opened).toMatchObject({ text: "export const a = 'the agent';\n", editable: true, state: "clean" });
+    // a buffer with unsaved words is not touched by a file that moved on: the words stay, and a save checks the disk
+    t.win.dispose();
+    const second = await rig({ dir: t.dir, files: Object.fromEntries(t.host.disk) });
+    const again = heldBuffer(t.dir, "src/a.ts")!;
+    again.begin();
+    again.change("export const a = 'my words';\n");
+    t.host.disk.set("src/a.ts", "export const a = 'moved on again';\n");
+    const reopened = await openFile(second);
+    expect(reopened).toMatchObject({ text: "export const a = 'my words';\n", state: "dirty", editing: true });
   });
 });
 
@@ -749,6 +834,20 @@ describe("a return to main never loses an unsaved edit", () => {
     await drive(saving);
     await flush(500);
     expect((await drive(t.win.choose("tests"))).kind).toBe("done");
+  });
+
+  it("asks before it closes an editor whose words have reached main but whose state main has not yet published", async () => {
+    // the window reads the state main published a moment ago: nothing unsaved, as it was when the file was opened
+    let frozen: Result<Snapshot> | null = null;
+    const t = await rig({ wrap: (b) => ({ ...b, snapshot: async (seen) => frozen ?? b.snapshot(seen) }) });
+    await openFile(t);
+    t.win.startEdit();
+    frozen = await t.shell.bridgeFor("secondary").snapshot(t.shell.snapshot!.identity);
+    t.win.change("export const a = 9;\n");
+    await drive(t.win.flush());
+    expect(t.win.getState().file).toMatchObject({ unsent: false, state: "clean" });
+    t.win.closeEdit();
+    expect(t.win.getState().file).toMatchObject({ discarding: true, editing: true });
   });
 
   it("keeps the words when the person moves to another pane, by passing them on first", async () => {

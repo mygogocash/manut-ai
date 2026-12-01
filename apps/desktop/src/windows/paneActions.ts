@@ -166,6 +166,9 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
 
   // The words of the open file's buffer, as far as this window knows what main holds, and the base it was last seen on.
   let held = "";
+  // The words the buffer had when main last said it had nothing unsaved: what closing the editor compares the words in it with, since the
+  // state main last published is a moment behind the words that have been passed on since.
+  let base = "";
   let version = 0;
   let conflictToken: string | null = null;
   let dismissed: string | null = null;
@@ -213,6 +216,12 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
     if (!asking || side.pane === chip) {
       chip = side.pane;
       if (asking && !openingFile) stopAsking();
+      // An open that ended without a file (it is not text, or could not be read) leaves the list with words that say why: the words are the
+      // answer, and nothing more is waited for. A list with no words is the one shown while the file is still being read.
+      else if (asking && side.pane === "files" && side.text !== "") {
+        openingFile = false;
+        stopAsking();
+      }
     }
   }
 
@@ -222,6 +231,7 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
     if (!file || file.bufferId !== side.bufferId) {
       // a file opened: a buffer main holds unsaved words in (a lane that went back and came again) is opened in the editor, with them
       held = side.text;
+      base = side.text;
       text = side.text;
       version = side.bufferVersion;
       dismissed = null;
@@ -238,6 +248,14 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
         text = side.text;
         adoptNext = false;
       }
+    }
+    // main says nothing is unsaved: what the editor holds now that main does not hold is unsaved, and what it holds as main does is not
+    if (side.state === "clean" || side.state === "saved") base = side.text;
+    // Main says the buffer cannot be edited from here (the file grew past one page, or lost its hash): the editor goes, with the words kept
+    // to read, and no edit is made over a head of the file
+    if (!remote.editable) {
+      editing = false;
+      discarding = false;
     }
     conflictToken = side.conflict;
     if (conflictToken === null) dismissed = null;
@@ -483,7 +501,7 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
     },
     closeEdit() {
       if (!file || !editing || busy) return;
-      if (text !== held || file.state === "dirty") {
+      if (text !== held || text !== base || file.state === "dirty") {
         discarding = true;
       } else {
         editing = false;

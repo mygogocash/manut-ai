@@ -40,7 +40,9 @@ export function wellFormed(text: string): string {
 export const clean = (text: string): string => maskSecrets(wellFormed(text));
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
+// A page is decoded on its own, and a decoder that strips a byte order mark (its default) would take the mark off the start of a file and
+// off any page that happens to begin at one, so the page would be shorter than its bytes and the text would not be the file's.
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 /** The bytes of `text` once it is a JSON string, without its quotes. */
 const escapedBytes = (text: string): number => byteLength(JSON.stringify(text)) - 2;
 const isBoundary = (bytes: Uint8Array, at: number): boolean => at <= 0 || at >= bytes.length || (bytes[at] & 0xc0) !== 0x80;
