@@ -68,8 +68,8 @@ pub const MAX_PAYLOAD: usize = 65_532;
 pub const AUTH_WAIT: Duration = Duration::from_secs(3);
 /// The local network's door gives a device 10 seconds (R9), upgrade included, then drops the socket without a word.
 pub const LOCAL_AUTH_WAIT: Duration = Duration::from_secs(10);
-/// The most the local door takes as the first message after the upgrade, which must be the `hello`: a hello is about 120
-/// bytes, so a bigger first message is not one and is never buffered whole.
+/// The most the local door takes as the first message after the upgrade, which must be the `hello`: the local road's hello
+/// (`local_hello`) is about 190 bytes, so a bigger first message is not one and is never buffered whole.
 pub const HELLO_MAX: usize = 1024;
 /// How often a socket that is still in its upgrade is looked at again.
 const UPGRADE_TICK: Duration = Duration::from_millis(10);
