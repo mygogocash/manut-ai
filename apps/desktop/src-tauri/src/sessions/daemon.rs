@@ -511,7 +511,8 @@ mod tests {
             .unwrap()
         }
         fn wait_for(mut f: impl FnMut() -> bool) {
-            let until = Instant::now() + Duration::from_secs(10);
+            // a minute: CI's Mac, three cores under the whole suite, is several times slower than a person's
+            let until = Instant::now() + Duration::from_secs(60);
             while !f() {
                 assert!(Instant::now() < until, "timed out");
                 std::thread::sleep(Duration::from_millis(5));

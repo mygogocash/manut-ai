@@ -36,6 +36,13 @@ Run from this worktree with `CARGO_BUILD_JOBS=10` and `CARGO_TARGET_DIR="$HOME/L
 | `playwright test e2e/term-daemon.spec.ts` (new, 14 tests) with `e2e/running`, `settings-column`, `settings-search`, `term-integrated`, `term-look`, `window-bootstrap`, `term-restore`, `resume`, `i18n-zh`, `terminals`, `term-exit` and `term-close-undo` | 125 passed, 16 skipped by their own conditions, 0 failed (the first run caught `settings-search.spec.ts`'s row count, which is why the helper's rows are not in the search index) |
 | `git diff --check` | clean |
 
+CI's first run of this branch (on `bba55dd0`) was green except `Desktop Rust (macos-latest)`, which failed exactly three of 153e's own
+tests (`socket_receipt_is_not_page_credit_and_page_ack_releases_the_program`, `session_and_input_limits_refuse_without_launching_or_writing_more`
+and `s10_kqueue_is_close_on_exec_and_a_later_program_has_only_its_three_descriptors`; the suite took 498 s there, 95 s on this Mac). They are
+the three that the lead's commit `63ec9aa7` on `feat/daemon-terminals` fixes, which this branch (made from `4eb3f47c`, before that commit)
+did not have; it is merged here, and nothing of it is this item's. This item's own timing-bound waits were raised to a minute for the same
+reason.
+
 The two tests of 153d and 153e that this item had to change: `tests/terminal_daemon.rs`'s `switch_and_status_are_read_only_and_only_saved_true_enables`
 (the status now also has `held` and `quit`, which it checks are empty and Ask with no helper) and `resumeBoot.test.ts` (`restore` takes the
 snapshot's time as a third argument). The Rust gate on this Mac was green before and after, so the 24 sandbox failures 153d and 153e

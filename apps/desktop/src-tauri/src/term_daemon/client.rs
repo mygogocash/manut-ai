@@ -586,7 +586,7 @@ mod tests {
     }
     /// How much a loaded machine prints in a moment varies, so the tests wait for the lines they need instead of guessing a time.
     fn until_lines(live: &Arc<Mutex<Vec<u8>>>, at_least: usize) {
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + Duration::from_secs(60);
         while numbers(&live.lock().unwrap()).len() < at_least {
             assert!(Instant::now() < until, "the program printed too little");
             std::thread::sleep(Duration::from_millis(10));
