@@ -20,7 +20,7 @@ all have. No dependency.
 | `acceptSession` → `receiveFinish` | Mac | Answer a hello, with the K kept for the device it names |
 | `Channel.seal`, `Channel.open`, `Channel.close` | Both | Encrypted, numbered messages, split into relay frames |
 | `importSharedSecret` | Both | Turn K into a Web Crypto key that script cannot read back |
-| `DecisionChallenges.issue`, `.verify`, `.revoke` | Mac | The one-use 60-second challenge for one decision, the check of the phone's answer, and dropping a device's challenges at Unpair |
+| `DecisionChallenges.issue`, `.verify`, `.spend`, `.revoke` | Mac | The one-use 60-second challenge for one decision, the check of the phone's answer, spending the challenge of an answer refused before its check, and dropping a device's challenges at Unpair |
 | `decisionChallenge` | Phone | Recompute the challenge from what its screen shows, to pass to `navigator.credentials.get` |
 | `answerOption` | Both | The choice an answer to a question binds its challenge to: a digest of the exact words |
 | `verifyPasskeyRegistration` | Mac | Check the passkey the phone makes at pairing, and keep its key |
@@ -191,7 +191,9 @@ read: the phone's session handshake its K and throwaway key at the welcome, the 
   an answer's challenge to its exact words with `answerOption`. Pass the decision on (`settleApproval`, or the
   question's answer) only after `verify` says `ok`, storing its `signCount`, and only if the ask still shows the
   revision the challenge was bound to. If two answers from one device are checked at once, store their counters in
-  the order they were checked, or check one device's answers one at a time.
+  the order they were checked, or check one device's answers one at a time. An answer refused before `verify` reads it
+  (its ask closed or changed meanwhile) still spends its challenge: call `spend` for it, so it does not wait out its
+  minute in the device's share.
 - Refuse a credential id already registered to another device, and keep K, the door token and the passkey record
   where the design says (keychain on the Mac, IndexedDB as non-extractable keys on the phone).
 - Close the channel and open a new session on any refusal, on `exhausted`, and when the relay closes the stream. The

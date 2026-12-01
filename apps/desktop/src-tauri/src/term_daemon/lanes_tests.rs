@@ -19,8 +19,11 @@ fn open(t: &mut Terminals, script: &str) -> String {
     assert!(matches!(out[0].message, Message::OpenOk { .. }));
     id
 }
-fn until(t: &mut Terminals, mut f: impl FnMut(&[Delivery]) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(6);
+fn until(t: &mut Terminals, f: impl FnMut(&[Delivery]) -> bool) {
+    until_within(t, Duration::from_secs(6), f)
+}
+fn until_within(t: &mut Terminals, wait: Duration, mut f: impl FnMut(&[Delivery]) -> bool) {
+    let deadline = Instant::now() + wait;
     loop {
         let out = t.tick(Instant::now());
         if f(&out) {
@@ -597,7 +600,9 @@ fn s10_lane_uses_real_pipes_and_child_inherits_no_other_session_descriptors() {
     let mut t = Terminals::default();
     let id=open(&mut t,"/usr/bin/python3 -c 'import os; print([fd for fd in range(64) if os.path.exists(\"/dev/fd/%s\" % fd)]); print(os.isatty(0)); input()'");
     let mut output = vec![];
-    until(&mut t, |out| {
+    // Python's start is the heavy part, and under the whole suite on CI's Mac it once took more than six seconds (run
+    // 46682129394, item 153l's branch, which changes nothing here), so it has thirty, as the other heavy tests have.
+    until_within(&mut t, Duration::from_secs(30), |out| {
         output.extend(bytes(out, Stream::Output));
         output.windows(6).any(|b| b == b"False\n")
     });

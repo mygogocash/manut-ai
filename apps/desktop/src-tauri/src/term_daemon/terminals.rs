@@ -102,6 +102,10 @@ impl Terminal {
 pub struct Terminals {
     live: HashMap<String, Terminal>,
     ended: VecDeque<String>,
+    /// Why the newest open was refused, for a test to print (item 153m): the step that failed and the system's error
+    /// number, never a request's words.
+    #[cfg(test)]
+    refusal: Option<String>,
 }
 impl Terminals {
     /// Borrow descriptors while the old loop is frozen. Failure leaves ownership and attachments untouched.
@@ -329,7 +333,13 @@ impl Terminals {
                 }
 
                 // The app builds the complete launch plan from its allow-list. Only a proved app reaches here.
-                let pty = os::Program::spawn(&request).map_err(|_| ErrorCode::Refused)?;
+                let pty = os::Program::spawn(&request).map_err(|_why| {
+                    #[cfg(test)]
+                    {
+                        self.refusal = Some(_why.to_string());
+                    }
+                    ErrorCode::Refused
+                })?;
                 let process = pty.identity();
                 let ring = History::new(request.kind, &request.reconstruction);
                 let OpenRequest {
@@ -710,10 +720,17 @@ pub(crate) mod tests {
         let request = request(n, script, keep);
         let id = request.id.clone();
         let out = t.command(1, Message::Open { request }, &[], Instant::now());
+        // Names, an error's code and the step that refused only: a message may hold what a person typed (item 153m).
         assert!(
             matches!(out[0].message, Message::OpenOk { .. }),
-            "open {n} answered {:?} (names only: a message may hold what a person typed)",
-            out.iter().map(|d| d.message.name()).collect::<Vec<_>>()
+            "open {n} answered {:?}, refused at {:?}",
+            out.iter()
+                .map(|d| match &d.message {
+                    Message::Error { code } => format!("error {code:?}"),
+                    message => message.name().to_owned(),
+                })
+                .collect::<Vec<_>>(),
+            t.refusal
         );
         id
     }
