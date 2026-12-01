@@ -175,11 +175,11 @@ test("edits a file in main's buffer: the words go to main as they are typed, onc
   await expect(page.getByTestId("second-file-text")).toHaveText("export const a = 1;\n");
   await page.getByTestId("second-file-edit").click();
   await page.getByTestId("second-file-input").fill("export const a = 2;\n");
-  // nothing goes before the pause, and one edit goes after it, naming the buffer, the base it was made on and the whole of the words
+  // the words are the window's and not main's yet: it says so, and nothing goes before the pause
+  await expect(page.getByTestId("second-file-status")).toHaveText("Unsaved changes");
   expect(await kinds(page, "file-edit")).toEqual([]);
   await expect.poll(async () => (await kinds(page, "file-edit")).length, { timeout: 5_000 }).toBe(1);
   expect((await kinds(page, "file-edit"))[0].action).toEqual({ kind: "file-edit", bufferId: "b:1", bufferVersion: 1, offset: 0, totalBytes: 20, text: "export const a = 2;\n" });
-  await expect(page.getByTestId("second-file-status")).toHaveText("Unsaved changes", { timeout: 5_000 }).catch(() => undefined);
   // Save, pressed twice, is one request
   await page.getByTestId("second-file-save").dblclick();
   await expect.poll(async () => (await kinds(page, "file-save")).length, { timeout: 5_000 }).toBe(1);
