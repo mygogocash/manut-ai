@@ -366,10 +366,10 @@ bare, half upgraded, waiting and open; the cap of 8 and the oldest dropped; the 
 request that trickles in; the idle close; and nothing answered before a hello, tried with every kind of message and every kind of
 refused request, read as raw bytes. A test never opens a port on the machine's real network: a loopback listener stands in for an
 interface. The three tests that bind a port again right after a door let go of it (this item's off test and switch test, and item 142's
-launch test) wait up to two seconds while another program's socket sits on it, and fail at once if anything still listens there. They failed with
-"address in use" in about half the whole-suite runs on a loaded Mac and never alone, and the holder was not caught in the act. The likely
-cause is that macOS hands ephemeral ports out in sequence, so a machine busy with other programs sweeps its whole range in seconds and
-can land on a port a test has just freed. In TypeScript, the host against a stand-in door whose every call is read (no call with the
+launch test) wait up to five seconds for the port, whatever holds it, and fail only if it is still refused after that. They failed with "address in
+use" in about half the whole-suite runs on a loaded Mac and never alone, and the holder was not caught in the act. The likely causes are a
+child that another test forked and has not yet exec'd, which holds a copy of the listener, and macOS handing ephemeral ports out in
+sequence, so that a machine busy with other programs sweeps its whole range in seconds and can land on a port a test has just freed. In TypeScript, the host against a stand-in door whose every call is read (no call with the
 switch off, the sheet's consent, resume at launch, off closing what came by it, the address only inside the channel, one device's level
 the same on the relay and on the door), the road order against scripted sockets including a door that answers as another host, the
 socket's page side, the Settings section and both content policies. Playwright's `remote-settings.spec.ts` draws each state of the
