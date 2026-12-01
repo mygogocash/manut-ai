@@ -674,6 +674,62 @@ and quit lifecycle are 153f; handover, successor descriptors and lane pipes rema
 real signed-update checks remain 153j. Decisions, final receipts and restored mutation checks are in
 `decisions/153e-daemon-terminals.md`.
 
+### What 153g built
+
+`term_daemon/handover.rs` implements the app's preparation, successor transfer and adoption. The native backend checks
+the saved switch before reading a key or connecting. For a different, older compatible daemon, the signed app gives
+it a random one-use token in `prepare_handover`, waits for a `hello-ack` with `handover: true`, closes that preparation
+connection and starts its own binary with `--terminal-daemon --dir <folder> --successor`. The startup-prepared anonymous
+pipe carries exactly 64 bytes: the 32-byte key and 32-byte token. Neither enters arguments, environment, disk or logs.
+The same cleared environment, new session and close-on-exec spawn policy as 153e applies. Ad hoc successors are refused;
+this keeps the owner's accepted ad hoc update fallback. `SecCode` checks this process's Apple signing anchor and app
+identifier only as a capability gate. The peer audit-token requirement with the owner's Team ID remains 153j's work.
+
+Only a mutually proved app can prepare, and only a mutually proved successor can send `takeover`. The grant expires
+ten seconds after preparation and is consumed even by a wrong attempt. Preparing while another grant is live, or
+while an ephemeral/closing terminal exists, returns Busy. No existing attachment changes during preparation. After
+takeover, the old daemon's single loop stops session I/O while its synchronous transfer runs under the grant's absolute
+deadline. The manifest arrives in indexed chunks, then retained bytes in session/stream/offset order, then descriptor
+frames naming every master in exact ancillary order, at most 64 per SCM_RIGHTS batch. Missing, repeated, reordered,
+oversized, unsupported or cut-short data cannot produce `adopted`. Lane pipes remain refused until 153h supplies their
+adopter. Transport tests pass batches of 64, 64 and 2 descriptors; today's terminal-only maximum needs one batch.
+
+The successor receives rights only in its headless startup, before any program launcher exists. Every received fd
+becomes an owned close-on-exec descriptor before decoding; malformed/truncated ancillary data closes every received
+copy. Darwin has no atomic receipt flag, so the small receipt/fcntl window is contained by that process isolation.
+Adoption checks the live pid and exact recorded start time, verifies the master and sets O_NONBLOCK while preserving
+other file flags. Tests check close-on-exec at receipt, nonblocking at adoption and the shared open-file-description
+flag observed through the old master's copy. No child is launched until all descriptors have those flags. Receipt tests
+run in separate CLOEXEC_DEFAULT test processes to match this invariant instead of racing unrelated test launchers.
+
+An adopted terminal uses the received master for I/O, resize and foreground lookup; it has no child handle and reports
+an eventual exit with an unknown code. Its modes, scanner state, safe first retained line, absolute dropped count,
+metadata and tombstones survive. It starts detached with no pending input or inherited attachment authority. An app's
+fresh native attach still uses 153e's existing methods; the page's replay helper restores the modes without answering
+queries. The new desktop fixture test and `e2e/daemon-handover.spec.ts` cover that page boundary; the latter is for CI.
+
+S13's commit point is the complete `adopted` frame. Every earlier error or timeout leaves the old session objects,
+masters and attachments intact and resumes the old loop. A successful transfer drops the old copies directly, never
+through close, disconnect, stop or signal, releases its socket and lock, and exits. The successor waits up to five
+seconds for that lock; the app polls metadata and reconnects with backoff for ten seconds, consuming a prepared socket
+only when the new version holds the lock. A failed update is tried once per app launch and the read-only status can
+say `update_pending`. No failure kills a session. After `adopted`, a successor crash is the new owner's crash, as in the
+design; the old daemon cannot resume ownership after that commit point.
+
+S5 checks uid, lock ownership, kernel pid/start time and mutual proof as before. Normal attachment still requires the
+same app version. Upgrade-only connections permit an older stable or repository-format `nightly.YYYYMMDD` version,
+never a newer or unrecognised one. Identity uses the compiled Tauri configuration's version, including the nightly
+`TAURI_CONFIG` merge, rather than Cargo.toml's unchanged version. Only protocol and manifest v1 exist, so no v0 reader
+is invented. `test-data/term-daemon/handover-0.1.1-v1.json` freezes a valid terminal/tombstone stand-in for 153e's previous
+implementation; its README explains its provenance. There has not been a released terminal daemon yet. A future layout
+must preserve the previous released reader and golden; a real signed release-to-release test remains with 153j.
+
+Tests drop a successor before its manifest, after manifest, after retention, after rights, and after reconstruction
+before `adopted`; silence, the wrong final answer and a cut-short/newer manifest also leave the old owner serving a
+fresh input with no signal observed. The real ad hoc binary refuses preparation/successor startup and keeps the old
+pid, attachment and terminal alive. The two required mutations and verification receipts are recorded in
+`decisions/153g-handover.md`. The switch remains off, with no dependency or visible default-path change.
+
 ## Safety rules
 
 Each is pinned by a test that fails when the rule is broken, and each test is checked by removing the guard it names (the

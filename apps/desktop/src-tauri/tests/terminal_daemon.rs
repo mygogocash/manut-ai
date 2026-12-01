@@ -1424,6 +1424,55 @@ fn s9_failed_auth_newer_version_and_shutdown_busy_leave_kept_session_running() {
 }
 
 #[test]
+fn s13_ad_hoc_prepare_and_successor_are_refused_without_replacing_or_signalling_old_work() {
+    let temp = Temp::new();
+    let mut daemon = Daemon::start(&temp.0);
+    daemon.ready();
+    let old_pid = daemon.child.id();
+    let mut app = client(&temp.0);
+    let record = open_terminal(&mut app, &temp.0, 4, "trap 'printf SIGNALLED' HUP TERM; stty -echo; printf 'ready\\n'; read answer; printf 'alive:%s\\n' \"$answer\"", true);
+    output_until(&mut app, b"ready");
+    write(
+        &mut app,
+        Message::PrepareHandover {
+            token: messages::Secret32(Zeroizing::new([8; 32])),
+        },
+        &[],
+    );
+    assert!(matches!(read(&mut app), Message::Error { .. }));
+    let mut successor = Command::new(env!("CARGO_BIN_EXE_manut"))
+        .args(["--terminal-daemon", "--dir"])
+        .arg(&temp.0)
+        .arg("--successor")
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Only synthetic pipe material is used; the ad hoc successor may refuse before it reads it.
+    let _ = successor.stdin.take().unwrap().write_all(&[7; 64]);
+    let result = successor.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty() && result.stderr.is_empty());
+    assert_eq!(door::inspect(&temp.0).unwrap().pid, old_pid);
+    assert_eq!(list(&mut app)[0], record);
+    write(&mut app, Message::Input { id: record.id }, b"probe\n");
+    let bytes = output_until(&mut app, b"alive:probe");
+    lacks(&bytes, b"SIGNALLED");
+    let until = Instant::now() + Duration::from_secs(3);
+    while list(&mut app)
+        .iter()
+        .any(|r| matches!(r.status, term_daemon::records::SessionState::Running {}))
+    {
+        assert!(Instant::now() < until, "probe terminal did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(app);
+    shutdown(&mut daemon);
+}
+
+#[test]
 fn credit_reaches_the_daemon_and_thirty_seconds_without_page_ack_detaches_only_the_session() {
     let temp = Temp::new();
     let mut daemon = Daemon::start(&temp.0);

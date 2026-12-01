@@ -10,6 +10,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::{
     frame,
+    handover::{self, Grant},
     messages::{self, Envelope, Message, Role},
     os,
     proof::{MutualProof, Side, Transcript},
@@ -46,6 +47,9 @@ pub struct Lock {
 }
 
 fn record(file: &mut File) -> io::Result<Lock> {
+    record_for(file, false)
+}
+fn record_for(file: &mut File, older: bool) -> io::Result<Lock> {
     let mut bytes = Vec::new();
     file.take(4097).read_to_end(&mut bytes)?;
     if bytes.len() > 4096 {
@@ -53,7 +57,8 @@ fn record(file: &mut File) -> io::Result<Lock> {
     }
     let lock: Lock = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     if lock.protocol != 1
-        || lock.version != env!("CARGO_PKG_VERSION")
+        || !(lock.version == super::app_version()
+            || older && handover::compatible(&lock.version, super::app_version()))
         || lock.pid == 0
         || crate::running::process_start(lock.pid) != Some(lock.started)
     {
@@ -103,10 +108,45 @@ fn connect_with(
     peers: &dyn Peers,
     prepared: bool,
 ) -> io::Result<UnixStream> {
+    connect_role(path, key, peers, prepared, Role::App, false).map(|connection| connection.stream)
+}
+
+pub(crate) struct Connection {
+    pub stream: UnixStream,
+    pub lock: Lock,
+    pub handover: bool,
+}
+pub(crate) fn connect_update(
+    path: &Path,
+    key: Zeroizing<[u8; 32]>,
+    successor: bool,
+    signed: bool,
+) -> io::Result<Connection> {
+    connect_role(
+        path,
+        key,
+        &System,
+        !successor,
+        if successor {
+            Role::Successor
+        } else {
+            Role::App
+        },
+        signed,
+    )
+}
+fn connect_role(
+    path: &Path,
+    key: Zeroizing<[u8; 32]>,
+    peers: &dyn Peers,
+    prepared: bool,
+    role: Role,
+    older: bool,
+) -> io::Result<Connection> {
     let dir = os::Directory::open(path, false)?;
     let mut file = dir.file("daemon.lock", false, false)?;
     held(&dir, &file)?;
-    let lock = record(&mut file)?;
+    let lock = record_for(&mut file, older)?;
     let connect_until = Instant::now() + Duration::from_secs(5);
     let mut before;
     let mut stream = loop {
@@ -209,7 +249,7 @@ fn connect_with(
         &mut stream,
         Message::Hello {
             protocols: vec![1],
-            role: Role::App,
+            role,
         },
         until,
     )?;
@@ -218,8 +258,13 @@ fn connect_with(
             protocol: Version,
             app_version,
             daemon_pid,
+            handover,
             ..
-        } if daemon_pid == lock.pid && app_version == env!("CARGO_PKG_VERSION") => Ok(stream),
+        } if daemon_pid == lock.pid && app_version == lock.version => Ok(Connection {
+            stream,
+            lock,
+            handover,
+        }),
         _ => Err(invalid()),
     }
 }
@@ -266,7 +311,11 @@ impl Incoming {
     }
 }
 
-fn receive(stream: &mut UnixStream, input: &mut Incoming, until: Instant) -> io::Result<Message> {
+pub(crate) fn receive(
+    stream: &mut UnixStream,
+    input: &mut Incoming,
+    until: Instant,
+) -> io::Result<Message> {
     loop {
         if Instant::now() >= until {
             return Err(invalid());
@@ -347,6 +396,12 @@ struct Peer {
     proof: Option<MutualProof>,
     deliveries: Vec<Delivery>,
 }
+
+#[derive(Default)]
+struct Handover {
+    supported: bool,
+    grant: Option<Grant>,
+}
 impl Peer {
     fn new(stream: UnixStream, peers: &dyn Peers) -> io::Result<Self> {
         let (caller, uid) = peers.socket_peer(&stream).ok_or_else(invalid)?;
@@ -395,15 +450,16 @@ impl Peer {
         Ok(())
     }
     fn authenticated(&self) -> bool {
-        self.stage == 3 && self.proof.as_ref().is_some_and(MutualProof::authenticated)
+        self.stage >= 3 && self.proof.as_ref().is_some_and(MutualProof::authenticated)
     }
     fn tick(
         &mut self,
         key: &Zeroizing<[u8; 32]>,
         peers: &dyn Peers,
         sessions: &mut Terminals,
+        handover: &mut Handover,
     ) -> io::Result<bool> {
-        if (!self.authenticated() && Instant::now() >= self.until)
+        if ((!self.authenticated() || self.stage == 4) && Instant::now() >= self.until)
             || peers.socket_peer(&self.stream) != Some((self.caller, self.uid))
         {
             return Err(invalid());
@@ -454,7 +510,9 @@ impl Peer {
                     | "detach"
                     | "ack"
                     | "foreground"
+                    | "prepare_handover"
             ),
+            4 => tag.message.kind == "takeover",
             _ => false,
         };
         if !allowed {
@@ -496,23 +554,57 @@ impl Peer {
                 wire(self.proof.as_mut().ok_or_else(invalid)?.verify(&mac))?;
                 self.stage = 2;
             }
-            (
-                2,
-                Message::Hello {
-                    protocols,
-                    role: Role::App,
-                },
-            ) if self.proof.as_ref().is_some_and(MutualProof::authenticated) => {
+            (2, Message::Hello { protocols, role })
+                if self.proof.as_ref().is_some_and(MutualProof::authenticated) =>
+            {
                 wire(super::records::negotiate(&protocols))?;
                 self.reply(Message::HelloAck {
                     protocol: Version,
-                    app_version: env!("CARGO_PKG_VERSION").into(),
+                    app_version: super::app_version().into(),
                     daemon_pid: std::process::id(),
-                    handover: false,
+                    handover: handover.supported,
                     trustd_healthy: false,
                 })?;
-                self.stage = 3;
-                self.until = Instant::now() + IDLE;
+                self.stage = if role == Role::App { 3 } else { 4 };
+                self.until = Instant::now() + handover::WINDOW;
+                if role == Role::Successor
+                    && (!handover.supported
+                        || handover
+                            .grant
+                            .as_ref()
+                            .is_none_or(|g| Instant::now() >= g.until))
+                {
+                    return Err(invalid());
+                }
+            }
+            (3, Message::PrepareHandover { token })
+                if self.authenticated() && handover.supported =>
+            {
+                if handover
+                    .grant
+                    .as_ref()
+                    .is_some_and(|g| Instant::now() < g.until)
+                    || sessions.snapshot().is_err()
+                {
+                    self.reply(Message::Error {
+                        code: super::messages::ErrorCode::Busy,
+                    })?;
+                } else {
+                    handover.grant = Some(Grant::new(token));
+                    self.reply(Message::HelloAck {
+                        protocol: Version,
+                        app_version: super::app_version().into(),
+                        daemon_pid: std::process::id(),
+                        handover: true,
+                        trustd_healthy: false,
+                    })?;
+                }
+            }
+            (4, Message::Takeover { token }) if self.authenticated() && handover.supported => {
+                let until = Grant::consume(&mut handover.grant, &token)?;
+                // The single loop cannot read or write any terminal while transfer is on this stack.
+                handover::transfer(&mut self.stream, sessions, until)?;
+                return Ok(true);
             }
             (3, Message::Shutdown {}) if self.authenticated() => {
                 if sessions.is_empty() {
@@ -579,11 +671,15 @@ impl std::fmt::Display for BindFallback {
 }
 impl std::error::Error for BindFallback {}
 
-fn serve(path: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<()> {
+fn serve(path: &Path, key: &Zeroizing<[u8; 32]>, initial: Option<Terminals>) -> io::Result<()> {
     let dir = os::Directory::open(path, true)?;
     let mut lock = dir.file("daemon.lock", true, true)?;
-    if !os::lock(&lock)? {
-        return Err(invalid());
+    let lock_until = Instant::now() + Duration::from_secs(5);
+    while !os::lock(&lock)? {
+        if initial.is_none() || Instant::now() >= lock_until {
+            return Err(invalid());
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
     if !dir.same_file("daemon.lock", &lock) {
         return Err(invalid());
@@ -604,7 +700,7 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<()> {
     let identity = Lock {
         pid: std::process::id(),
         started: crate::running::process_start(std::process::id()).ok_or_else(invalid)?,
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: super::app_version().into(),
         protocol: 1,
     };
     lock.set_len(0)?;
@@ -619,7 +715,11 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<()> {
     let mut pause = Instant::now();
     let mut last_app = Instant::now();
     let mut check = Instant::now();
-    let mut sessions = Terminals::default();
+    let mut sessions = initial.unwrap_or_default();
+    let mut handover = Handover {
+        supported: os::signed_handover(),
+        grant: None,
+    };
     let mut next_peer = 0u64;
     let result = (|| {
         while !os::stopped() {
@@ -667,7 +767,7 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<()> {
             }
             let mut index = 0;
             while index < clients.len() {
-                match clients[index].tick(key, &peers, &mut sessions) {
+                match clients[index].tick(key, &peers, &mut sessions, &mut handover) {
                     Ok(true) => return Ok(()),
                     Ok(false) => {
                         if clients[index].authenticated() {
@@ -741,14 +841,29 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>) -> io::Result<()> {
 pub fn main(args: &[std::ffi::OsString]) -> i32 {
     let run = || -> io::Result<()> {
         os::harden()?;
+        let successor = args.last().is_some_and(|flag| flag == "--successor");
         let path = match args {
             [_, _, flag, path] if flag == "--dir" => PathBuf::from(path),
+            [_, _, flag, path, mode] if flag == "--dir" && mode == "--successor" => {
+                PathBuf::from(path)
+            }
             [_, _] => crate::user_home()
                 .map_err(|_| invalid())?
                 .join(".manut/term-daemon"),
             _ => return Err(invalid()),
         };
-        let key = os::key()?;
+        if successor && !os::signed_handover() {
+            return Err(invalid());
+        }
+        let material = if successor {
+            Some(os::bootstrap::<64>()?)
+        } else {
+            None
+        };
+        let key = match &material {
+            Some(material) => Zeroizing::new(material[..32].try_into().map_err(|_| invalid())?),
+            None => os::key()?,
+        };
         let chosen = if os::fits(&path) {
             path
         } else {
@@ -757,16 +872,40 @@ pub fn main(args: &[std::ffi::OsString]) -> i32 {
         if !os::fits(&chosen) {
             return Err(invalid());
         }
-        match serve(&chosen, &key) {
+        let initial = if let Some(material) = material {
+            let mut connection = connect_update(&chosen, Zeroizing::new(*key), true, true)?;
+            if !connection.handover {
+                return Err(invalid());
+            }
+            let until = Instant::now() + handover::WINDOW;
+            handover::send(
+                &mut connection.stream,
+                Message::Takeover {
+                    token: messages::Secret32(Zeroizing::new(
+                        material[32..].try_into().map_err(|_| invalid())?,
+                    )),
+                },
+                &[],
+                &[],
+                until,
+            )?;
+            let sessions = handover::collect(&connection.stream, until)?;
+            handover::send(&mut connection.stream, Message::Adopted {}, &[], &[], until)?;
+            Some(sessions)
+        } else {
+            None
+        };
+        match serve(&chosen, &key, initial) {
             Err(e)
                 if e.get_ref().is_some_and(|e| e.is::<BindFallback>())
+                    && !successor
                     && chosen != os::fallback() =>
             {
                 let fallback = os::fallback();
                 if !os::fits(&fallback) {
                     return Err(invalid());
                 }
-                serve(&fallback, &key)
+                serve(&fallback, &key, None)
             }
             result => result,
         }
@@ -814,6 +953,113 @@ mod tests {
         }
     }
 
+    fn proved(stage: u8) -> (Peer, UnixStream) {
+        let (stream, reader) = UnixStream::pair().unwrap();
+        let mut peer = Peer::new(stream, &named()).unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let transcript = Transcript {
+            daemon_nonce: [1; 16],
+            client_nonce: [2; 16],
+            daemon_pid: 42,
+        };
+        let mut daemon =
+            MutualProof::new(Zeroizing::new([7; 32]), transcript, Side::Daemon).unwrap();
+        let mut client =
+            MutualProof::new(Zeroizing::new([7; 32]), transcript, Side::Client).unwrap();
+        daemon.answer().unwrap();
+        daemon.verify(&client.answer().unwrap()).unwrap();
+        peer.proof = Some(daemon);
+        peer.stage = stage;
+        peer.output.zeroize();
+        (peer, reader)
+    }
+
+    impl Peer {
+        fn test_tick(
+            &mut self,
+            key: &Zeroizing<[u8; 32]>,
+            control: &mut Handover,
+        ) -> io::Result<bool> {
+            let mut sessions = Terminals::default();
+            self.tick(key, &named(), &mut sessions, control)?;
+            self.tick(key, &named(), &mut sessions, control)
+        }
+    }
+
+    #[test]
+    fn only_proved_apps_prepare_and_only_proved_successors_with_a_live_token_take_over() {
+        let key = Zeroizing::new([7; 32]);
+        for stage in [0, 1, 2, 4] {
+            let (mut peer, mut reader) = proved(stage);
+            let mut control = Handover {
+                supported: true,
+                grant: None,
+            };
+            handover::send(
+                &mut reader,
+                Message::PrepareHandover {
+                    token: messages::Secret32(Zeroizing::new([8; 32])),
+                },
+                &[],
+                &[],
+                Instant::now() + PROVE,
+            )
+            .unwrap();
+            assert!(peer.test_tick(&key, &mut control).is_err());
+            assert!(control.grant.is_none());
+        }
+        let (mut peer, mut reader) = proved(3);
+        let mut control = Handover {
+            supported: true,
+            grant: None,
+        };
+        handover::send(
+            &mut reader,
+            Message::PrepareHandover {
+                token: messages::Secret32(Zeroizing::new([8; 32])),
+            },
+            &[],
+            &[],
+            Instant::now() + PROVE,
+        )
+        .unwrap();
+        peer.test_tick(&key, &mut control).unwrap();
+        assert!(control.grant.is_some());
+        handover::send(
+            &mut reader,
+            Message::Takeover {
+                token: messages::Secret32(Zeroizing::new([8; 32])),
+            },
+            &[],
+            &[],
+            Instant::now() + PROVE,
+        )
+        .unwrap();
+        assert!(peer.test_tick(&key, &mut control).is_err());
+        assert!(
+            control.grant.is_some(),
+            "app role consumed a successor's token"
+        );
+        for signed in [false, true] {
+            let (mut peer, mut reader) = proved(4);
+            let mut control = Handover {
+                supported: signed,
+                grant: Some(Grant::new(messages::Secret32(Zeroizing::new([8; 32])))),
+            };
+            handover::send(
+                &mut reader,
+                Message::Takeover {
+                    token: messages::Secret32(Zeroizing::new([9; 32])),
+                },
+                &[],
+                &[],
+                Instant::now() + PROVE,
+            )
+            .unwrap();
+            assert!(peer.test_tick(&key, &mut control).is_err());
+        }
+    }
+
     #[test]
     fn peer_uid_and_audit_identity_are_checked_before_every_exchange() {
         let (stream, mut reader) = UnixStream::pair().unwrap();
@@ -838,7 +1084,8 @@ mod tests {
                 .tick(
                     &Zeroizing::new([7; 32]),
                     &changed,
-                    &mut Terminals::default()
+                    &mut Terminals::default(),
+                    &mut Handover::default()
                 )
                 .is_err());
             drop(peer);
@@ -887,7 +1134,8 @@ mod tests {
             .tick(
                 &Zeroizing::new([7; 32]),
                 &named(),
-                &mut Terminals::default()
+                &mut Terminals::default(),
+                &mut Handover::default()
             )
             .is_ok());
     }

@@ -1,6 +1,7 @@
 import { Terminal } from "@xterm/xterm";
 import { describe, expect, it, vi } from "vitest";
 import fixture from "../../../src-tauri/test-data/term-daemon/modes-v1.json";
+import handover from "../../../src-tauri/test-data/term-daemon/handover-0.1.1-v1.json";
 import transitions from "../../../src-tauri/test-data/term-daemon/mode-transitions.json";
 import trace from "../../../src-tauri/test-data/term-daemon/reclaimer-trace.json";
 import { attachFromDaemon, modePreamble, type TerminalModesSnapshot } from "./daemon-attach";
@@ -70,6 +71,26 @@ describe("the shared Rust/page mode contract", () => {
 });
 
 describe("attachFromDaemon", () => {
+  it("restores the previous implementation's handover fixture and completes its retained partial control without input", async () => {
+    const record = handover.sessions[0]!;
+    const snapshot = JSON.parse(new TextDecoder().decode(new Uint8Array(record.modes.bytes))) as TerminalModesSnapshot;
+    const term = make();
+    const input: string[] = [];
+    const subscription = term.onData((bytes) => input.push(bytes));
+    try {
+      await attachFromDaemon({ term, el: el(), modes: snapshot, replay: [enc.encode("\x1b[0mold\n\x1b[?200")],
+        realSize: () => ({ cols: record.session.size.cols, rows: record.session.size.rows }), resize: async () => {},
+      });
+      expect(input).toEqual([]);
+      expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("old");
+      await write(term, "4lLIVE");
+      expect(term.modes.bracketedPasteMode).toBe(false);
+      expect(term.buffer.active.getLine(1)?.translateToString(true)).toContain("LIVE");
+      term.input("answer\r", true);
+      expect(input).toEqual(["answer\r"]);
+    } finally { subscription.dispose(); term.dispose(); }
+  });
+
   it("never answers replayed terminal queries and preserves an unfinished UTF-8 character for live output", async () => {
     const term = make();
     const data: string[] = [];
