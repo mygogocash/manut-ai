@@ -3,9 +3,10 @@
 // allows; viewing Ran Pa Noi shows Buddy alone with the requests; and switching under the app's store reads every page
 // again while every shop's asks stay.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLang } from "../../i18n";
+import { setLang, t } from "../../i18n";
 import type { BridgeEvent, EventOf } from "../../lib/protocol";
 import { createStore, selectAsks, viewedShopName, type ApprovalItem } from "../../state/store";
+import { setForwarder } from "../../windows/holder";
 import { MockHost, MockRuntime } from "./index";
 import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP } from "./shops";
 
@@ -121,6 +122,54 @@ describe("switching shops under the app's store", () => {
     expect(s.chats.nam?.items ?? []).toEqual([]);
     expect(s.chats.buddy.items.filter((i) => i.kind === "assistant").map((i) => (i.kind === "assistant" ? i.text : ""))).toEqual([HELPED_INTRO]);
     expect(shopAsks()).toHaveLength(3);
+  });
+
+  // Item 163m (docs/second-window.md "Runtime changes, sign-out or shop switch"): a lane in the second window was moved under the shop shown
+  // now, so it comes back to main before another shop is asked for, and no shop is asked for while something the window asked for runs.
+  it("gives the lane in the second window back before it asks for another shop, and asks for none while what the window asked for still runs", async () => {
+    const host = new MockHost({ now: () => T0, pace: 0 });
+    const runtime = new MockRuntime(host);
+    const store = createStore(runtime, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+    await store.actions.init();
+    for (let i = 0; i < 20; i += 1) await vi.advanceTimersByTimeAsync(5);
+    expect(store.getState().shops.current).toBe(OWN_SHOP);
+    const order: string[] = [];
+    const request = runtime.request.bind(runtime);
+    vi.spyOn(runtime, "request").mockImplementation(((op: string, params: unknown) => {
+      if (op === "shops.switch") order.push("shops.switch");
+      return request(op as never, params as never);
+    }) as never);
+    let settled = false;
+    setForwarder({
+      forward: async () => false,
+      main: async () => {},
+      held: async () => true,
+      giveBack: async () => {},
+      scopeChanging: async () => {
+        order.push("lane back");
+        return settled;
+      },
+    });
+    try {
+      // something the window asked for is still running: no other shop is asked for, and the person is told why
+      await store.actions.switchShop(HELPED_SHOP);
+      for (let i = 0; i < 20; i += 1) await vi.advanceTimersByTimeAsync(5);
+      expect(order).toEqual(["lane back"]);
+      expect(store.getState().shops.current).toBe(OWN_SHOP);
+      expect(store.getState().lastError).toBe(t("second.switchWait"));
+      // once it has ended the switch goes on: the lane is back first, and only then is the other shop asked for
+      settled = true;
+      await store.actions.switchShop(HELPED_SHOP);
+      for (let i = 0; i < 20; i += 1) await vi.advanceTimersByTimeAsync(5);
+      expect(order).toEqual(["lane back", "lane back", "shops.switch"]);
+      expect(store.getState().shops.current).toBe(HELPED_SHOP);
+      // the shop already shown is no switch: nothing is given back and nothing is asked for
+      order.length = 0;
+      await store.actions.switchShop(HELPED_SHOP);
+      expect(order).toEqual([]);
+    } finally {
+      setForwarder(null);
+    }
   });
 });
 

@@ -39,6 +39,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteNotReady": "新界面没有出现，所以泳道已回到这里。",
   "second.noteClosed": "该界面已关闭。泳道连同你输入的内容回到了这里。",
   "second.noteScope": "店铺或连接发生了变化，所以泳道已回到这里。",
+  "second.switchWait": "泳道界面中你请求的操作还没有完成，所以店铺没有切换。请稍后再试。",
   "second.dismiss": "关闭",
 
   // The pane beside a lane in its own window (item 163h, src/windows/PaneView.tsx).

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { holdAsks, resetAskDisplay } from "./askDisplay";
 import { displayState } from "./displayState";
-import { bringChatForward, bringForward, bringLaneForward, bringMainForward, laneAway, secondaryWatching, secondWindowHeld, setForwarder, type Forwarder } from "./holder";
+import { bringChatForward, bringForward, bringLaneForward, bringMainForward, laneAway, returnBeforeScopeChange, secondaryWatching, secondWindowHeld, setForwarder, type Forwarder } from "./holder";
 import type { Target } from "./protocol";
 
 const reset = () => {
@@ -115,5 +115,35 @@ describe("looking at a lane in the second window", () => {
     expect(secondaryWatching("agent:other")).toBe(false);
     give();
     expect(secondaryWatching("agent:lane-1")).toBe(false);
+  });
+});
+
+// Item 163m: the store's switch of shop asks here first, and the display's answer is what it goes by.
+describe("before a switch of shop", () => {
+  it("may go on with no forwarder, with a forwarder that has no window to settle, and when the display cannot say", async () => {
+    expect(await returnBeforeScopeChange()).toBe(true);
+    forwarder();
+    expect(await returnBeforeScopeChange()).toBe(true);
+    forwarder({
+      scopeChanging: async () => {
+        throw new Error("the display did not answer");
+      },
+    });
+    expect(await returnBeforeScopeChange()).toBe(true);
+  });
+
+  it("waits for the display to bring the lane back, and says the switch should wait when the display says so", async () => {
+    let answer!: (ok: boolean) => void;
+    const calls = forwarder({ scopeChanging: () => new Promise<boolean>((resolve) => (answer = resolve)) });
+    let settled: boolean | undefined;
+    void returnBeforeScopeChange().then((ok) => (settled = ok));
+    await Promise.resolve();
+    expect(settled).toBeUndefined();
+    answer(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    // it moves no window and brings nothing forward of its own
+    expect(calls).toEqual([]);
   });
 });
