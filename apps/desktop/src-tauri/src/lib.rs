@@ -2388,6 +2388,7 @@ fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 /// Every command the page may call (`invoke_handler` in `run` refuses them all to the outpost's window).
 fn commands(invoke: tauri::ipc::Invoke) -> bool {
     let answer: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        term_daemon::daemon_status,
         windows::windows_bootstrap,
         windows::windows_publish,
         windows::windows_snapshot,
