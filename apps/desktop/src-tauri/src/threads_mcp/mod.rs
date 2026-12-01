@@ -193,9 +193,14 @@ pub fn threads_mcp_set(on: bool) -> Result<Shown, String> {
 /// gives a registered secondary the bridge and no other), so the channel is always main's page's.
 #[tauri::command]
 pub fn threads_mcp_listen(on_event: Channel<PageEvent>) -> bool {
-    match STARTED.get() {
-        Some(s) => {
-            s.page.listen(on_event);
+    listen_on(STARTED.get().map(|s| &s.page), on_event)
+}
+
+/// The page's side given the channel, or false when the door has not started and there is no page to give it to.
+fn listen_on(page: Option<&Arc<TauriPage>>, on_event: Channel<PageEvent>) -> bool {
+    match page {
+        Some(page) => {
+            page.listen(on_event);
             true
         }
         None => false,
@@ -326,6 +331,19 @@ mod tests {
         assert!(!page.call(&a_call("tm-2")));
         page.gone("tm-2");
         assert_eq!(second_heard.lock().unwrap().len(), 1);
+    }
+
+    /// The command that gives the page's channel stores it for the page that asked, and says no when the door has not started.
+    #[test]
+    fn the_command_keeps_the_channel_it_is_given_for_the_page_that_asked() {
+        let (channel, heard, _) = page_end();
+        assert!(!listen_on(None, channel), "no door, no page to give it to");
+        let page = Arc::new(TauriPage::default());
+        let (channel, heard_by_page, _) = page_end();
+        assert!(listen_on(Some(&page), channel));
+        assert!(page.call(&a_call("tm-1")));
+        assert_eq!(heard_by_page.lock().unwrap().len(), 1);
+        assert_eq!(heard.lock().unwrap().len(), 0, "a channel that was refused hears nothing");
     }
 
     /// The page's side holds no handle on the app, so it has no way to emit an event: nothing that listens for an event name, in any window,
