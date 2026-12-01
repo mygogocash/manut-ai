@@ -395,6 +395,20 @@ test("a switch of shop brings the lane back first, with what its window passed o
   const owned = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
   const helped = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
   await mock("mock.shops", { shops: [owned, helped] });
+  // what the page sends the bridge, in the page's own order: the request for another shop is read off the socket itself
+  await page.addInitScript(() => {
+    const w = window as unknown as { __order: string[] };
+    w.__order = [];
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (this: WebSocket, data: Parameters<WebSocket["send"]>[0]) {
+      try {
+        if (JSON.parse(String(data))?.op === "shops.switch") w.__order.push("shops.switch");
+      } catch {
+        /* not a request of the app's */
+      }
+      return send.call(this, data);
+    };
+  });
   try {
     // the shops are read as the page starts
     await page.reload();
@@ -409,19 +423,27 @@ test("a switch of shop brings the lane back first, with what its window passed o
     await expect(placeholder(page)).toHaveAttribute("data-phase", "secondary");
     const typed = await ask(page, { kind: "draft", text: "typed in the window before the switch" });
     await expect.poll(async () => (await stood(page)).completed.find((r) => r.id === typed)?.state).toBe("accepted");
-    // the person switches shop: how often the window had been given back at the moment the other shop became the one shown
+    // The person switches shop. Read in the page's own order: when the window was given back, when the bridge was asked for the other shop,
+    // and how often the window had been given back by the moment the other shop became the one shown.
     const closedWhenSwitched = await page.evaluate(async (shop) => {
       type Store = { getState(): { shops: { current: string | null } }; subscribe(fn: () => void): () => void; actions: { switchShop(id: string): Promise<void> } };
       const store = ((await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): Store }).getStore();
-      const standIn = (window as any).__standIn;
+      const w = window as any;
+      const shell = w.__MANUT_DISPLAY_STAND_IN__.shell;
+      const close = shell.close;
+      shell.close = async () => {
+        w.__order.push("close");
+        return close();
+      };
       let closed: number | null = null;
       const off = store.subscribe(() => {
-        if (closed === null && store.getState().shops.current === shop) closed = standIn.closed;
+        if (closed === null && store.getState().shops.current === shop) closed = w.__standIn.closed;
       });
       await store.actions.switchShop(shop);
       off();
       return closed;
     }, helped.id);
+    expect(await page.evaluate(() => (window as any).__order)).toEqual(["close", "shops.switch"]);
     expect(closedWhenSwitched).toBe(1);
     await expect.poll(shown).toBe(helped.id);
     // the lane is main's again, with the words its window passed on, and the person is told why
