@@ -267,7 +267,7 @@ it("refuses a plan that carries no branch or whose current branch is not one of 
 
 // ---- the two requests that ask for a passkey, through a paired machine ----
 
-async function paired(grant: Grant = WORK, requests: string[] = SERVED, road: "relay" | "tailnet" | null = "relay") {
+async function paired(grant: Grant = WORK, requests: string[] = SERVED, road: "relay" | "tailnet" | "local" | null = "relay") {
   const vault = memoryVault(), clock = new ManualClock(), passkeys = new StandInPasskeys();
   const sent: { message: Message; ms: number | undefined }[] = [];
   const state = { answer: null as Message | null, refuse: null as string | null, data: {} as Message };
@@ -405,8 +405,8 @@ it("sends no name but the three of the request table through a machine, whatever
   } finally { s.machines.dispose(); }
 });
 
-it("counts a machine reached over the tailnet's door as a road with the larger limit, and any other as the relay", async () => {
-  for (const [road, want] of [["tailnet", "door"], ["relay", "relay"], [null, "relay"]] as const) {
+it("counts a machine reached over the tailnet's door or the local network's door as a road with the larger limit, and any other as the relay", async () => {
+  for (const [road, want] of [["tailnet", "door"], ["local", "door"], ["relay", "relay"], [null, "relay"]] as const) {
     const s = await paired(WORK, SERVED, road);
     try {
       await settle();

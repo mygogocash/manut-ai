@@ -17,9 +17,9 @@ export type DoorEvent =
   | { t: "close"; stream: number; reason: string };
 
 /** The shell's door commands (`tailscale_door_on` and the rest). */
-export interface DoorShell {
+export interface DoorShell<Served = { name: string; port: number }> {
   /** Starts the door and has Tailscale serve it; the Mac's tailnet name and the door's port. Rejects with why it did not. */
-  on(hostId: string, origin: string, onEvent: (e: DoorEvent) => void): Promise<{ name: string; port: number }>;
+  on(hostId: string, origin: string, onEvent: (e: DoorEvent) => void): Promise<Served>;
   off(): Promise<void>;
   devices(list: { id: string; tokenHash: string }[]): Promise<boolean>;
   status(state: RelayPresence): Promise<boolean>;
@@ -47,8 +47,8 @@ export const fromBase64 = (s: string): Uint8Array | null => {
 /** The events the host hands a road: a stream opened, a frame on it, and its close. */
 export type RoadEvents = Pick<LinkEvents, "onOpen" | "onFrame" | "onClose">;
 
-export class DoorLink {
-  readonly #shell: DoorShell;
+export class DoorLink<Served = { name: string; port: number }> {
+  readonly #shell: DoorShell<Served>;
   readonly #hostId: string;
   readonly #origin: string;
   readonly #events: RoadEvents;
@@ -56,7 +56,7 @@ export class DoorLink {
   #presence: RelayPresence = "available";
   #open = false;
 
-  constructor(p: { shell: DoorShell; hostId: string; origin: string; events: RoadEvents }) {
+  constructor(p: { shell: DoorShell<Served>; hostId: string; origin: string; events: RoadEvents }) {
     this.#shell = p.shell;
     this.#hostId = p.hostId;
     this.#origin = p.origin;
@@ -64,7 +64,7 @@ export class DoorLink {
   }
 
   /** Starts the door and Tailscale's serving of it, then tells it the devices and the Mac's state as they are now. */
-  async open(): Promise<{ name: string; port: number }> {
+  async open(): Promise<Served> {
     const served = await this.#shell.on(this.#hostId, this.#origin, (e) => this.#heard(e));
     this.#open = true;
     await this.#shell.devices(this.#list());

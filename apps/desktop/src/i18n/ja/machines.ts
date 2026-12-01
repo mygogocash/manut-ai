@@ -199,6 +199,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.manage.roads": "有効な接続経路: {roads}",
   "machines.manage.road": "使用中の接続経路: {road}",
   "machines.manage.relay": "リレー",
+  "machines.manage.local": "ローカルネットワーク",
   "machines.manage.tailnet": "Tailscale",
   "machines.manage.none": "なし",
   "machines.manage.agents": "エージェント: {agents}",

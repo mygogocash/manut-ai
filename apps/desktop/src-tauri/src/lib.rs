@@ -63,6 +63,8 @@ mod pull_stacks;
 mod pulls_other;
 mod providers;
 mod remote_door;
+mod local_door;
+mod local_socket;
 mod remote_keys;
 #[cfg(all(test, unix))]
 mod pty_bench;
@@ -2433,6 +2435,8 @@ pub fn run() {
         }
         if let RunEvent::Exit = event {
             // Real quits, including a window close set to quit, remove the proxy while its port is still held.
+            // the local network's door closes every socket it holds before the process ends
+            local_door::shutdown();
             remote_door::shutdown();
             // this Mac's outpost stops, and its window closes
             outpost::shutdown(handle);
@@ -2750,6 +2754,15 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         threads_mcp::threads_mcp_listen,
         threads_mcp::threads_mcp_reply,
         tailscale::tailscale_state,
+        local_door::local_door_on,
+        local_door::local_door_off,
+        local_door::local_door_devices,
+        local_door::local_door_status,
+        local_door::local_door_send,
+        local_door::local_door_close,
+        local_socket::local_connect,
+        local_socket::local_send,
+        local_socket::local_disconnect,
         remote_door::tailscale_door_on,
         remote_door::tailscale_door_off,
         remote_door::door_devices,

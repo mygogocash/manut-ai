@@ -20,7 +20,7 @@ const PREFERENCES: { value: Preference; key: Key }[] = [
 const same = (a: Grant, b: Grant) => a.level === b.level && a.terminal === b.terminal && a.manage === b.manage;
 const unknown = () => t("machines.manage.unknown");
 
-export function MachineTelemetry({ info, lastSeen, live, road = null }: { info: MachineInfo; lastSeen: number | null; live: boolean; road?: "relay" | "tailnet" | null }) {
+export function MachineTelemetry({ info, lastSeen, live, road = null }: { info: MachineInfo; lastSeen: number | null; live: boolean; road?: "relay" | "tailnet" | "local" | null }) {
   const s = info.status;
   const on = (v: boolean | undefined) => v === undefined ? unknown() : t(v ? "machines.manage.on" : "machines.manage.off");
   return <div className="rm-card" data-testid="machine-telemetry">
@@ -31,7 +31,7 @@ export function MachineTelemetry({ info, lastSeen, live, road = null }: { info: 
     <p>{t("machines.manage.disk", { level: t(`machines.manage.disk.${s.disk.level}`), free: (s.disk.free / 1e9).toFixed(1) })}</p>
     <p>{t("machines.manage.awake", { state: on(s.keepAwake) })}</p>
     <p>{t("machines.manage.tailscale", { state: s.tailscale ? t(`machines.manage.tailscale.${s.tailscale}`) : unknown() })}</p>
-    <p>{t("machines.manage.roads", { roads: s.roads ? [s.roads.relay ? t("machines.manage.relay") : "", s.roads.tailnet ? t("machines.manage.tailnet") : ""].filter(Boolean).join(", ") || t("machines.manage.none") : unknown() })}</p>
+    <p>{t("machines.manage.roads", { roads: s.roads ? [s.roads.relay ? t("machines.manage.relay") : "", s.roads.tailnet ? t("machines.manage.tailnet") : "", s.roads.local ? t("machines.manage.local") : ""].filter(Boolean).join(", ") || t("machines.manage.none") : unknown() })}</p>
     <p>{t("machines.manage.agents", { agents: s.agents.map((a) => t("machines.manage.agent", { name: a.name, installed: on(a.installed), enabled: on(a.enabled), signedIn: on(a.signedIn) })).join("; ") || t("machines.manage.none") })}</p>
     {!live && <p>{t("machines.manage.signOut", { agents: s.agents.filter((a) => a.signedIn ?? a.ready).map((a) => a.name).join(", ") || t("machines.manage.none") })}</p>}
     {s.update && <p role="status">{t("machines.manage.updateState", { state: t(`machines.manage.update.${s.update.state}`) })}{s.update.reason ? `: ${t(`machines.manage.reason.${["check_failed", "install_failed", "expired", "level", "not_taken"].includes(s.update.reason) ? s.update.reason as "check_failed" | "install_failed" | "expired" | "level" | "not_taken" : "unknown"}`)}` : ""}</p>}

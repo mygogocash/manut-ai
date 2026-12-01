@@ -67,6 +67,7 @@ import { later } from "./zh/later";
 import { list } from "./zh/list";
 import { live } from "./zh/live";
 import { lk } from "./zh/lk";
+import { local } from "./zh/local";
 import { look } from "./zh/look";
 import { machine } from "./zh/machine";
 import { machines } from "./zh/machines";
@@ -242,6 +243,7 @@ export const zh: Record<Key, string> = {
   ...list,
   ...live,
   ...lk,
+  ...local,
   ...look,
   ...machine,
   ...machines,

@@ -320,3 +320,38 @@ describe("the Tailscale road (item 78f-2b)", () => {
     expect(html).toContain("Not now");
   });
 });
+
+describe("the local network road (item 108j)", () => {
+  const plain = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+  const here = { localHere: true };
+
+  it("shows only while the main switch is on and only where the shell has a door for it, never in a browser", () => {
+    expect(view({ on: true, link: "ready" })).not.toContain('data-testid="remote-local"');
+    expect(view({ on: false }, here)).not.toContain('data-testid="remote-local"');
+    const shown = view({ on: true, link: "ready" }, here);
+    expect(shown).toContain('data-testid="remote-local"');
+    // it starts off, with no door open and no sheet showing
+    expect(shown).toMatch(/data-testid="remote-local-switch"/);
+    expect(shown).toContain('aria-checked="false"');
+    expect(plain(shown)).toContain("Off. No door is open on this network.");
+    expect(shown).not.toContain('data-testid="remote-local-consent"');
+    // a snapshot made before this road reads as off
+    expect(plain(view({ on: true, link: "ready", local: undefined }, here))).toContain("Off. No door is open on this network.");
+  });
+
+  it("says when it is on and where, starting, or did not open", () => {
+    expect(plain(view({ on: true, link: "ready", local: { state: "on", addresses: ["192.168.1.20:47101", "[fd12:3456::1]:47101"] } }, here)))
+      .toContain("On. Desktops you paired can reach this machine at 192.168.1.20:47101, [fd12:3456::1]:47101.");
+    expect(plain(view({ on: true, link: "ready", local: { state: "starting" } }, here))).toContain("Opening a door on this network.");
+    expect(plain(view({ on: true, link: "ready", local: { state: "failed" } }, here))).toContain("It did not open.");
+  });
+
+  it("asks first on its own sheet, which opens with the design's sentence, and leaves the switch where it was", () => {
+    const html = view({ on: true, link: "ready" }, { ...here, localConsenting: true });
+    expect(html).toContain('data-testid="remote-local-consent"');
+    expect(html).toContain('aria-checked="false"');
+    expect(plain(html)).toContain("Anyone on this network can try to reach this machine. It answers only devices you paired. Do not turn this on over Wi-Fi your customers use.");
+    expect(plain(html)).toContain("never a web page");
+    expect(plain(html)).toContain("turning this off closes every connection");
+  });
+});

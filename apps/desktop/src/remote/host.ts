@@ -32,6 +32,7 @@ import {
   acceptSession,
   pushAddressOk,
 } from "@manut/remote-channel";
+import { DESKTOP_NAME } from "@manut/machine-client";
 import { type Keyring, type PairedPhone, RemoteVault } from "./keys";
 import { type Level, OFFERED_LEVELS } from "./levels";
 import { type LinkState, type RelayProbe, type SocketFactory, type Timers, RelayLink, relaySocketUrl } from "./link";
@@ -68,9 +69,16 @@ export interface RemoteMacDeps {
   readonly random?: RandomBytes;
   /** The shell's Tailscale door (item 78f); absent where there is none (a browser, the tests that do not use it). */
   readonly door?: DoorShell;
+  /** The shell's local-network door (item 108j, src-tauri/src/local_door.rs); absent where there is none. Its `on` answers
+   *  with the private addresses it listens on. */
+  readonly localDoor?: DoorShell<string[]>;
   /** Where each phone's push address is kept (item 78d, push.ts); in memory when absent. */
   readonly pushes?: PushStore;
 }
+
+/** The local-network road (item 108j), as Settings shows it: off; starting; on at the private addresses the door listens
+ *  on; or failed. */
+export type LocalRoad = { state: "off" | "starting" | "failed" } | { state: "on"; addresses: string[] };
 
 /** The Tailscale road, as Settings shows it: off; starting; on under the Mac's tailnet name; or failed, with why. */
 export type TailscaleRoad = { state: "off" } | { state: "starting" } | { state: "on"; name: string; port: number } | { state: "failed"; why: string };
@@ -85,6 +93,8 @@ export interface RemoteSnapshot {
   /** `push`: the phone turned on "Tell me when my Mac needs me", and this Mac keeps its push address. */
   readonly phones: readonly (PairedPhone & { readonly connected: boolean; readonly push: boolean })[];
   readonly tailscale: TailscaleRoad;
+  /** Absent in a snapshot made before 108j, which reads as off. */
+  readonly local?: LocalRoad;
 }
 
 const encoder = new TextEncoder();
@@ -129,6 +139,8 @@ export class RemoteMac {
   #link: Roads | null = null;
   #rpOrigin: string | null = null;
   #tailscale: TailscaleRoad = { state: "off" };
+  #local: LocalRoad = { state: "off" };
+  #localTurn = 0;
   #pairing: PairingDoor | null = null;
   #server: Server | null = null;
   #challenges = new DecisionChallenges();
@@ -181,6 +193,7 @@ export class RemoteMac {
       pairing: this.#pairingView,
       phones: (this.#vault?.phones() ?? []).map((p) => ({ ...p, connected: connected.has(p.id), push: p.id in book })),
       tailscale: this.#tailscale,
+      local: this.#local,
     };
   }
 
@@ -282,7 +295,7 @@ export class RemoteMac {
       work: this.#deps.work ? { ...this.#deps.work, status: async () => {
         const status = await this.#deps.work!.status();
         const pairing = this.#pairingView;
-        return { ...status, tailscale: this.#tailscale.state, roads: { relay: this.#linkState === "ready", tailnet: this.#tailscale.state === "on" },
+        return { ...status, tailscale: this.#tailscale.state, roads: { relay: this.#linkState === "ready", tailnet: this.#tailscale.state === "on", local: this.#local.state === "on" },
           pairing: pairing.phase === "showing" ? { phase: pairing.phase, link: pairing.link, expiresAt: pairing.expiresAt } : { phase: pairing.phase } };
       } } : undefined,
       terminals: this.#deps.terminals,
@@ -310,7 +323,7 @@ export class RemoteMac {
       moves: this.#deps.moves,
       road: (_device, session) => {
         const road = this.#link?.roadOf(Number(session));
-        return road === "door" ? "door" : road === "relay" ? "relay" : null;
+        return road === "local" || road === "door" ? "door" : road === "relay" ? "relay" : null;
       },
       pushSession: (device, session, message) => {
         const stream = Number(session), s = this.#streams.get(stream);
@@ -350,6 +363,7 @@ export class RemoteMac {
   /** The switch went off: the pairing ends, every channel and challenge with it, the journals are dropped and the socket
    *  closes. The paired phones stay paired, so turning it on again needs no new pairing. */
   turnOff(): void {
+    this.turnLocalOff();
     if (!this.#on) return;
     this.#on = false;
     this.#generation += 1;
@@ -409,18 +423,21 @@ export class RemoteMac {
     return this.#tailscale.state === "on";
   }
 
-  /** The `road` message (item 78f-2c): the Mac's tailnet name and the door's port while the Tailscale road is on, else none,
-   *  so a phone tries the tailnet first only while it can work. A tailnet name is no secret: turning on HTTPS for a tailnet
-   *  publishes it in public certificate logs. */
-  #road(): Record<string, unknown> {
+  /** The `road` message (item 78f-2c) for `deviceId`: the Mac's tailnet name and the door's port while the Tailscale road is
+   *  on, else none, so a phone tries the tailnet first only while it can work. A tailnet name is no secret: turning on
+   *  HTTPS for a tailnet publishes it in public certificate logs. A paired desktop also hears `local`, where this machine's
+   *  local door listens or null (item 108j); a phone never does, since only the desktop's shell can dial that road and the
+   *  design gives the address to a paired desktop alone. Which one a device is, is the name it paired by (`DESKTOP_NAME`). */
+  #road(deviceId: string): Record<string, unknown> {
     const road = this.#tailscale;
-    return road.state === "on" ? { t: "road", name: road.name, port: road.port } : { t: "road", name: null };
+    const base = road.state === "on" ? { t: "road", name: road.name, port: road.port } : { t: "road", name: null };
+    const desktop = this.#vault?.phones().some((p) => p.id === deviceId && p.name === DESKTOP_NAME) ?? false;
+    return desktop ? { ...base, local: this.#local.state === "on" ? this.#local.addresses : null } : base;
   }
 
-  /** Every open session hears the road as it is now. */
+  /** Every open session hears the road as it is now, each as its device may. */
   #announceRoad(): void {
-    const message = this.#road();
-    for (const [stream, s] of this.#streams) if (s.state.kind === "open") this.#send(stream, s, message);
+    for (const [stream, s] of this.#streams) if (s.state.kind === "open") this.#send(stream, s, this.#road(s.state.deviceId));
   }
 
   /** The Tailscale road switched off: every stream that came by it closes, Tailscale stops serving the door, and the
@@ -433,6 +450,54 @@ export class RemoteMac {
     }
     const was = this.#tailscale.state;
     this.#tailscale = { state: "off" };
+    if (was === "on") this.#announceRoad();
+    this.#changed();
+  }
+
+  /** The local-network road switched on, after its own consent (item 108j, R9): only while the main switch is on, and only
+   *  where the shell has a door. The shell opens the door on this machine's private addresses and is told the same devices
+   *  and state the relay is; a session that comes by it is served exactly as one by the relay, by the same server, which reads
+   *  each device's level from the channel and never from the road. Until this is asked for, no door is made. */
+  async turnLocalOn(): Promise<boolean> {
+    const roads = this.#link, hostId = this.hostId, origin = this.#rpOrigin, shell = this.#deps.localDoor;
+    if (!this.#on || !roads || !hostId || !origin) return false;
+    if (!shell) {
+      this.#local = { state: "failed" };
+      this.#changed();
+      return false;
+    }
+    if (this.#local.state === "on") return true;
+    if (this.#local.state === "starting") return false;
+    const turn = ++this.#localTurn;
+    this.#local = { state: "starting" };
+    this.#changed();
+    const door = new DoorLink({ shell, hostId, origin, events: roads.eventsFor("local") });
+    try {
+      const addresses = await door.open();
+      // Off already queued shell.off after this on, even when the IPC reply is still pending.
+      if (turn !== this.#localTurn || this.#link !== roads) return false;
+      roads.setRoad("local", door);
+      this.#local = { state: "on", addresses };
+      this.#announceRoad();
+    } catch {
+      if (turn === this.#localTurn) {
+        this.#local = { state: "failed" };
+        void shell.off().catch(() => undefined);
+      }
+    }
+    this.#changed();
+    return this.#local.state === "on";
+  }
+
+  /** The local-network road switched off, or taken with the main switch: every stream that came by it closes, and the shell
+   *  closes every socket its door holds, the ones still waiting for a hello too. Whatever the road was doing, an `on` still
+   *  under way is voided, and the shell is asked to close after it. */
+  turnLocalOff(): void {
+    ++this.#localTurn;
+    const was = this.#local.state;
+    this.#local = { state: "off" };
+    if (this.#link?.has("local")) this.#link.removeRoad("local");
+    else if (was !== "off") void this.#deps.localDoor?.off().catch(() => undefined);
     if (was === "on") this.#announceRoad();
     this.#changed();
   }
@@ -629,7 +694,7 @@ export class RemoteMac {
         }
         s.state = { kind: "open", channel, deviceId };
         // the phone learns, inside the channel, where this Mac's door over the tailnet is, or that it has none (78f-2c)
-        this.#send(stream, s, this.#road());
+        this.#send(stream, s, this.#road(deviceId));
         void vault.seen(deviceId, this.#deps.now()).catch(() => undefined);
         this.#changed();
         return;

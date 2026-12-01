@@ -43,6 +43,16 @@ it("renders the complete status row and the last reported provider sign-outs aft
   const html = renderToString(<MachineTelemetry info={info} lastSeen={1} live={false} />);
   for (const word of ["1.0.0", "1.1.0", "2 of 3 agents", "1 waiting", "1 asks waiting", "Low", "2.0 GB", "Keep awake: On", "Tailscale: On", "Relay, Tailscale", "installed On", "enabled On", "signed in On", "After a loss", "Waiting for idle"]) expect(html).toContain(word);
 });
+it("names the local network among the roads a machine has on, and as the road in use, only when the machine says so (item 108j)", () => {
+  const withLocal: MachineInfo = { ...info, status: { ...info.status, roads: { relay: true, tailnet: false, local: true } } };
+  const html = renderToString(<MachineTelemetry info={withLocal} lastSeen={1} live road="local" />);
+  expect(html).toContain("Roads on: Relay, Local network");
+  expect(html).toContain("Road in use: Local network");
+  // a status with the door off, or one from a machine older than this road, says nothing of it
+  const off: MachineInfo = { ...info, status: { ...info.status, roads: { relay: true, tailnet: true, local: false } } };
+  expect(renderToString(<MachineTelemetry info={off} lastSeen={1} live road="relay" />)).not.toContain("Local network");
+  expect(renderToString(<MachineTelemetry info={info} lastSeen={1} live road="relay" />)).not.toContain("Local network");
+});
 it("hides management on a connection without Manage or on an older machine that does not advertise the requests", async () => {
   for (const [manage, requests] of [[false, info.requests], [true, ["status", "list"]]] as const) {
     const s = await fixture(manage, [...requests]);

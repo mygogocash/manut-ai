@@ -2248,6 +2248,7 @@ dependencies = [
  "plist",
  "portable-pty",
  "regex",
+ "ring",
  "ruzstd",
  "security-framework",
  "security-framework-sys",
