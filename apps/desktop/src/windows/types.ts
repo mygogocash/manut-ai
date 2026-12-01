@@ -27,7 +27,10 @@ export const LIMITS = Object.freeze({
 });
 
 export type LaneTarget = { readonly kind: "lane"; readonly laneId: string };
-type TerminalTarget =
+/** A terminal is a TERMINALS session's (named by the sessions store's id, a string) or a pane of the bottom panel (named by the tab's key
+ *  and the pane's id, two numbers). The kinds are never compared with one another: a session `"1"` and the panel's pane 1 are different
+ *  terminals (`sameTarget`), and so are tab 3's pane 3 and tab 1's pane 3 (item 163k). */
+export type TerminalTarget =
   | { readonly kind: "session-terminal"; readonly sessionId: string }
   | { readonly kind: "panel-pane"; readonly tabId: number; readonly paneId: number };
 export type Target = LaneTarget | TerminalTarget;

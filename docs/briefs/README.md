@@ -11,7 +11,6 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 
 | Item | Branch | Brief | State (1 Dec 2026, evening) |
 | --- | --- | --- | --- |
-| 163k, the bottom panel's shells in the second window | `feat/panel-transport` | `163k-sonnet.md` | A Claude Sonnet helper on `sub4` |
 | 108m, three network points the reviews left | `feat/network-hardening` | `108m-opus.md` | A Claude Opus helper on `sub2` |
 | 163l, menus, focus and keys for the second window | `feat/window-focus` | `163l-sonnet.md` | A Claude Sonnet helper on `sub3`, begun beside 163k |
 | 163o, the second window's review follow-ups | `feat/window-review-fixes` | `163o-sonnet.md` | A Claude Sonnet helper on `sub2` |

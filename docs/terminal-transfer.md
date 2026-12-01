@@ -214,7 +214,36 @@ Everything above ran over the fake shell with real xterms, and in Chromium again
 (creation, the delivery order of the shell's hints between two webviews, how fast one page per snapshot goes through the real IPC,
 focus on open, an input method typed in the window), a screen of several MiB, sustained output at a display that cannot keep up
 (it is sent a fresh screen again and again, and never becomes the one that types while output outruns it), and main hidden.
-Those are 163n's list. Not built: main's "Open in other window" placeholder (while shown, the terminal stays drawn in main and its
-keys are refused), closing the window when the terminal goes back (the shell has no command for it; 163l and 163m), panel shells
-(163k), and the font, find and macOS line-editing keys in the window (they write settings or reach other owners). A copy never sends
-the terminal's own reports (a focus report, a cursor position): those are the owner's terminal's.
+Those are 163n's list. Not built: main's "Open in other window" placeholder for a session terminal (while shown, it stays drawn in main
+and its keys are refused; a panel pane's slot has one since 163k, below), and the font, find and macOS line-editing keys in the window
+(they write settings or reach other owners). Closing the window when the terminal goes back is built (train 18, in the table above). A
+copy never sends the terminal's own reports (a focus report, a cursor position): those are the owner's terminal's.
+
+## Item 163k: a bottom-panel pane in the second window
+
+A pane of the bottom panel is carried by the same mover, binding and display as a session terminal: nothing in the window or on the wire
+knows which of the two it shows. What changed is who owns the pane's shell and how the pane is named. Like 163j's it is **not enabled for
+a person**: only tests and specs call `ownerTerminalMover()`, and the entry that does is 163n's. No terminal backend is new, and the shell
+(`windows.rs`) already took a `panel-pane` target; it gained one test.
+
+| What | Where | Rule |
+| --- | --- | --- |
+| The pane's shell has an owner | `terminal/terms.ts`: `PanelTerm` is an `OwnedTerm` and has a `TermOwner` | The pane's output and its credit (`forRun`, once, after the parse, to its own run), the page's keys and the terminal's replies (`watch`), the size told to the shell (`tellSize`), what the app prints in it (`print`) and the one place its shell is closed (`disposeTerm`, `stopProgram`) are the owner's, as a TERMINALS terminal's are since 163i. The shell still runs in the app and is never the terminal helper's (153f), so a pane that moves stays the app's. |
+| A pane is named by its tab and its id | `windows/types.ts` `TerminalTarget`; `terminal/state.ts` `paneIn`; `terminal/terms.ts` `paneOwner` | A target is `{ kind: "session-terminal", sessionId }` or `{ kind: "panel-pane", tabId, paneId }`, compared by kind first (`sameTarget`). A tab's key and a pane's id are counted apart and overlap as numbers (a restored tab's one pane has the tab's key; a split adds a pane no tab has the number of), and a session's id is a string, so `paneOwner` finds a pane only in the tab that holds it, and a session `"1"`, the panel's pane 1 and tab 3's pane 3 are four different terminals. |
+| The mover takes either | `windows/terminalMove.ts`: `show(target)`, `shown()`, `MoveDeps.owner(target)`; `windows/owner.ts` `terminalOwnerOf` | One machine, as 163j wrote it. The owner a target names is read by its kind (a session's from the sessions store, a pane's from the panel) and never the other's. `terminalBinding.ts` and `secondary.ts` take either kind of terminal and refuse only a lane's. |
+| The slot is a placeholder while the pane is away | `terminal/state.ts` `TermPane.away`, `setPaneAway`; `Panel.tsx` `PanePlaceholder`; `windows/panePlacement.ts` | The pane stays in its tab's layout, so every split, close, swap and zoom around it treats its slot as the pane's, and `PaneBody` draws a placeholder (with a button that asks the mover to bring it back) where the terminal was. The placeholder follows the mover and never leads it: it is up only while the terminal is in the window (`secondary`), not while it is copied or the window made (a terminal that cannot move changes nothing in the panel), and not once it is coming back. A short slot shows the title and the button alone, and a taller one the note too (a pane can be 120 px wide and four rows tall); the block is centred while it fits and starts at the top when it does not. One pane at most, as there is one window; not kept across a restart. |
+| Coming back starts no shell | `terminal/terms.ts` `attachTerm`; `Panel.tsx` `PaneBody` | The panel keeps a pane's terminal for the page's life. A pane that returns is mounted into its box again (the effect depends on `away`), which is `attachTerm` with a terminal that exists: no new xterm, no `shell_start`, and its screen is the one it had. |
+| A window going never closes a shell | `termOwner.ts` (163j), `terms.ts` `disposeTerm` | The display's end, for any reason, is the binding's `finish`: the keys and the size go back. The only `close` of a pane's shell is its own close (its tab, its x, its shell ended), once. |
+
+Two small things follow from giving the panel an owner, and change what a panel pane does on its own: a size the panel became while its
+shell was starting is sent once the shell has an id (it was dropped before), and a size that xterm reflowed and came back to is told
+with the redraw nudge a TERMINALS terminal gets. A pane the person typed in, in the window, counts as typed, so a shell that exits there
+with an error closes its pane, as one that exited here does. A file dropped on the pane (or on its placeholder) is typed into its shell
+whichever window holds the keys, as 163j decided for a session terminal.
+
+Tests: `windows/terminalPane.test.ts` runs the panel's real `terms.ts` over a real unopened xterm and a fake shell host, with the real
+mover, binding and display, and counts the host's `start` and `close` in each case; `terminal/state.test.ts` (the slot, and a pane found
+only in its tab), `windows/terminalMove.test.ts` and `ownerTerminal.test.ts` (typed targets, the owner by kind, the placeholder wired to
+the real mover), `windows/panePlacement.test.ts`, `e2e/panel-away.spec.ts` (the panel in Chromium: the placeholder in the slot, the real
+mover over the panel, a pane closed while away) and a `windows.rs` test (the shell holds a pane, a session and another tab's pane of the
+same number apart). What is not checked is 163j's list, and a real window: that is 163n's.
