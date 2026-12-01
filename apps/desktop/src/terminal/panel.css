@@ -209,3 +209,40 @@
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
 }
+
+/* A pane that is open in the second window (item 163k, Panel.tsx `PanePlaceholder`): its slot stays where it was in the tab's layout and says
+   so, as a lane's placeholder does (sessions.css `.ss-moved`); its terminal and shell are untouched. */
+.termpanel-away {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  text-align: center;
+}
+.termpanel-away-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+.termpanel-away-note {
+  max-width: 46ch;
+  color: var(--muted);
+}
+.termpanel-away-return {
+  flex: none;
+  font: inherit;
+  font-weight: 560;
+  color: var(--body);
+  background: var(--raise2);
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.termpanel-away-return:hover {
+  color: var(--ink);
+}

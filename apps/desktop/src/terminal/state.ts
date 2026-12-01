@@ -32,6 +32,10 @@ export interface TermPane {
   gh?: { host: string | null };
   /** One-shot launch, never persisted or replayed on shell retry. */
   script?: ScriptLaunch;
+  /** Shown in the second window (item 163k): the pane's slot stays where it was in its tab's layout and draws a placeholder, while its
+   *  shell keeps running here and its terminal is kept for the page's life. Set and cleared by `setPaneAway` and never kept across a
+   *  restart, since no second window is restored. */
+  away?: boolean;
 }
 
 export interface TermTab {
@@ -172,6 +176,56 @@ function mirror(tab: TermTab): TermTab {
 }
 
 const tabOfPane = (pane: number) => state.tabs.find((t) => t.panes.some((p) => p.id === pane));
+
+/** Where a pane is, as the second window's target names it: the tab's key and the pane's id. */
+export interface PaneAddress {
+  tabId: number;
+  paneId: number;
+}
+
+/** The pane `paneId` of tab `tabId`, or null unless that very tab holds it. A tab's key and a pane's id are counted apart (`nextKey`,
+ *  `nextPane`) and overlap as numbers: a restored tab's one pane has the tab's key, and a split adds a pane that no tab shares the number
+ *  of, so tab 3 and pane 3 can be two different things, and a number is only ever read together with the other (item 163k). */
+export function paneIn(tabId: number, paneId: number): TermPane | null {
+  return state.tabs.find((t) => t.key === tabId)?.panes.find((p) => p.id === paneId) ?? null;
+}
+
+/** The one pane shown in the second window, or none (item 163k). Its slot stays in its tab's layout, so it is the same place it comes back to
+ *  and what is split, closed or moved around it moves the placeholder with it; `PaneBody` draws the placeholder in the slot and the
+ *  pane's terminal and shell are left as they were. There is one second window, so naming a pane puts any other back. A pane that the
+ *  tab named does not hold is no change. When it comes back (`null`) the focused pane takes the keyboard it had. True when something changed. */
+export function setPaneAway(at: PaneAddress | null): boolean {
+  if (at && !paneIn(at.tabId, at.paneId)) return false;
+  let changed = false;
+  const tabs = state.tabs.map((tab) => {
+    let touched = false;
+    const panes = tab.panes.map((pane) => {
+      const away = !!at && tab.key === at.tabId && pane.id === at.paneId;
+      if (!!pane.away === away) return pane;
+      touched = true;
+      if (away) return { ...pane, away: true };
+      const { away: _gone, ...rest } = pane;
+      return rest;
+    });
+    if (!touched) return tab;
+    changed = true;
+    return { ...tab, panes };
+  });
+  if (!changed) return false;
+  set({ tabs, ...(at ? {} : { focus: state.focus + 1 }) });
+  return true;
+}
+
+let bringBack: (() => void) | null = null;
+/** Who brings the pane in the second window back (windows/owner.ts installs it with the mover). The placeholder's button asks through
+ *  `returnPane`, so the panel imports nothing of the windows. Returns what takes the handler away again. */
+export function onPaneReturn(handler: () => void): () => void {
+  bringBack = handler;
+  return () => {
+    if (bringBack === handler) bringBack = null;
+  };
+}
+export const returnPane = (): void => bringBack?.();
 
 function putTab(tab: TermTab, patch: Partial<TermPanelState> = {}): void {
   set({ tabs: state.tabs.map((t) => (t.key === tab.key ? mirror(tab) : t)), ...patch });

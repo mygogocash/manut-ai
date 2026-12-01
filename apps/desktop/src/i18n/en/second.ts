@@ -63,6 +63,9 @@ export const second = {
   "second.termBadTitle": "This window could not show the terminal",
   "second.termBadNote": "It asked the main window to take the terminal back. You can close this window.",
   "second.termNoWindow": "The new window could not be opened. This terminal stays here and keeps running.",
+  "second.termAwayTitle": "This terminal is open in its own window",
+  "second.termAwayNote": "Its screen and keys are there. Nothing was stopped, and its program keeps running.",
+  "second.termReturnHere": "Bring this terminal back to this window",
   // Why a terminal cannot be shown in another window right now, as the owner's copy of its screen refuses it (sessions/termOwner.ts).
   "second.termWontMove": "This terminal cannot be shown in another window right now. {why} It stays here and keeps running.",
   "second.whyImages": "It is showing a picture, and pictures cannot be copied to another window yet.",

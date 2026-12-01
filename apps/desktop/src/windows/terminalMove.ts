@@ -1,5 +1,9 @@
-// Moving one session terminal to the second window, and back (item 163j): the display state machine
+// Moving one terminal to the second window, and back (item 163j; a bottom-panel pane as well since 163k): the display state machine
 // `main -> opening -> secondary -> returning -> main` for a terminal, in the main window.
+//
+// A terminal is named by a typed target (`session-terminal` or `panel-pane`), never by a bare id: a session `"1"` and the panel's pane 1 are
+// different terminals, and a tab's key and a pane's id overlap as numbers, so everything here compares targets with `sameTarget`, which
+// compares the kind first (item 163k). Whose owner a target names is the caller's to say (`MoveDeps.owner`); the machine is the same.
 //
 // Nothing here starts, closes or signals a program. Opening asks the owner whether the screen can be copied at all (`capture`), and a
 // terminal that cannot move (a picture in its scrollback, a screen mode the copy cannot reproduce) stays exactly as it was, with the
@@ -11,7 +15,7 @@
 // what enables the second window for a person.
 import type { TermOwner } from "../sessions/termOwner";
 import type { Registration } from "./bridge";
-import type { Target } from "./protocol";
+import { sameTarget, type Target, type TerminalTarget } from "./protocol";
 import type { BindOptions, TerminalBinding } from "./terminalBinding";
 import { explainRefusal } from "./terminalWords";
 import { t } from "../i18n";
@@ -23,8 +27,8 @@ export type Placement = "main" | "opening" | "secondary" | "returning";
 export type Shown = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly words: string };
 
 export interface MoveDeps {
-  /** The owner of session `id`'s terminal, null while it has none. */
-  owner(sessionId: string): TermOwner | null;
+  /** The owner of the terminal `target` names (a session's, or a bottom-panel pane's), null while it has none. */
+  owner(target: TerminalTarget): TermOwner | null;
   /** Makes the second window for the target, registered first (windows_open_secondary); rejects when it could not. */
   open(target: Target): Promise<Registration>;
   /** Gives back the window the shell holds for `target`, if it holds one (windows_close_secondary): revoked and closed, so the
@@ -36,17 +40,17 @@ export interface MoveDeps {
 
 export interface TerminalMover {
   placement(): Placement;
-  /** The session shown in the second window, or null. */
-  shown(): string | null;
+  /** The terminal shown in the second window, or null. */
+  shown(): TerminalTarget | null;
   subscribe(listener: () => void): () => void;
-  show(sessionId: string): Promise<Shown>;
+  show(target: TerminalTarget): Promise<Shown>;
   /** Takes the terminal back to the main window; nothing when none is shown. */
   back(): Promise<void>;
 }
 
 export function createTerminalMover(deps: MoveDeps): TerminalMover {
   let placement: Placement = "main";
-  let session: string | null = null;
+  let shown: TerminalTarget | null = null;
   let binding: TerminalBinding | null = null;
   /** The window this mover made and has not given back: still registered with the shell while it shows why its terminal went back
    *  (a Return of its own, a window that stopped answering), and the shell makes no other until it is given back. */
@@ -57,9 +61,9 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
     if (window) await deps.close(window).catch(() => undefined);
   };
   const listeners = new Set<() => void>();
-  const move = (to: Placement, id: string | null = session) => {
+  const move = (to: Placement, target: TerminalTarget | null = shown) => {
     placement = to;
-    session = to === "main" ? null : id;
+    shown = to === "main" ? null : target;
     for (const fn of [...listeners]) fn();
   };
   const refused = (reason: string, words: string): Shown => ({ ok: false, reason, words });
@@ -74,19 +78,20 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
     await giveWindowBack();
   }
 
-  async function show(sessionId: string): Promise<Shown> {
-    // the one second window shows one terminal: the one already shown stays; another sends it back first
-    if (at() === "secondary" && session === sessionId) return { ok: true };
+  async function show(target: TerminalTarget): Promise<Shown> {
+    // the one second window shows one terminal: the one already shown stays; another sends it back first. Whether it is the same one is
+    // the typed target's to say, so a session "1" is never taken for the panel's pane 1 (item 163k).
+    if (at() === "secondary" && shown && sameTarget(shown, target)) return { ok: true };
     if (at() === "secondary") await back();
     if (at() !== "main") return refused("superseded", explainRefusal("superseded"));
-    const owner = deps.owner(sessionId);
+    const owner = deps.owner(target);
     if (!owner) return refused("closed", explainRefusal("closed"));
     // a window of this mover's that still says why its terminal went back is given back first: the shell makes one at a time
     if (lentWindow) {
       await giveWindowBack();
       if (at() !== "main") return refused("superseded", explainRefusal("superseded"));
     }
-    move("opening", sessionId);
+    move("opening", target);
     // Can the screen be copied at all? Asked before any window exists, so a terminal that cannot move makes no window and is left as
     // it was. A copy that can be made is kept by the owner for the display, which reuses it if it is still the newest.
     const probe = await owner.capture();
@@ -98,7 +103,6 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
       return refused(probe.reason, explainRefusal(probe.reason));
     }
     let role: Registration;
-    const target: Target = { kind: "session-terminal", sessionId };
     try {
       role = await deps.open(target);
       lentWindow = target;
@@ -134,7 +138,7 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
 
   return {
     placement: () => placement,
-    shown: () => session,
+    shown: () => shown,
     subscribe(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

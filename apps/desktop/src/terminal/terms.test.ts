@@ -1,11 +1,13 @@
 // Drive the panel's real retry wiring without a browser or a real login shell.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ runs: [] as { out: (s: string) => void; exit: (code: number) => void }[], ack: vi.fn(), close: vi.fn(async () => {}), closePane: vi.fn(), feed: vi.fn(), startError: false, launches: [] as unknown[] }));
+const h = vi.hoisted(() => ({ runs: [] as { out: (s: string) => void; exit: (code: number) => void }[], ack: vi.fn(), close: vi.fn(async () => {}), closePane: vi.fn(), feed: vi.fn(), startError: false, launches: [] as unknown[], gate: null as Promise<void> | null }));
 vi.mock("./host", () => ({ getShellHost: () => ({
   start: async (_cwd: string, _cols: number, _rows: number, out: (s: string) => void, exit: (n: number) => void, _shell?: string, script?: unknown) => {
     h.launches.push(script);
     if (h.startError) throw Error("no shell");
-    h.runs.push({ out, exit }); return { id: h.runs.length, cwd: "/work" };
+    h.runs.push({ out, exit });
+    if (h.gate) await h.gate;
+    return { id: h.runs.length, cwd: "/work" };
   }, ack: h.ack, close: h.close,
 }) }));
 vi.mock("@xterm/xterm", () => ({ Terminal: class {
@@ -15,8 +17,8 @@ vi.mock("@xterm/xterm", () => ({ Terminal: class {
 } }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 vi.mock("../sessions/term/engine", () => ({
-  CELLS_EVENT: "cells",
-  live: (t: unknown) => t, afterOpen: () => () => {}, isParked: () => false, onVisible() {},
+  CELLS_EVENT: "cells", PICTURE_EVENT: "picture",
+  live: (t: unknown) => t, afterOpen: () => () => {}, isParked: () => false, onVisible() {}, keepLive() {}, loadSerialize: async () => class {},
   feed: (_t: unknown, d: string, done?: () => void) => { h.feed(d); done?.(); },
 }));
 vi.mock("../sessions/term/fonts", () => ({ termFontsReady: async () => {} }));
@@ -40,7 +42,7 @@ const { attachTerm, disposeTerm } = await import("./terms");
 let box: Box;
 let detach: () => void;
 beforeEach(() => {
-  h.runs.length = 0; h.launches.length = 0; h.startError = false; vi.clearAllMocks();
+  h.runs.length = 0; h.launches.length = 0; h.startError = false; h.gate = null; vi.clearAllMocks();
   vi.stubGlobal("document", { createElement: () => new Box() });
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   box = new Box();
@@ -87,4 +89,40 @@ it("hands the complete one-shot script to shell_start and never replays it on Re
   h.runs[0].exit(1); enter();
   await vi.waitFor(() => expect(h.runs).toHaveLength(2));
   expect(h.launches).toEqual([script, undefined]);
+});
+
+// The one place a pane's shell is closed is the pane's own close (item 163k): a window that shows it coming or going never reaches it.
+describe("closing a pane", () => {
+  it("closes its shell once, and a pane that is gone has none left to close", async () => {
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark");
+    await vi.waitFor(() => expect(h.runs).toHaveLength(1));
+    await vi.waitFor(() => expect(h.ack).not.toHaveBeenCalled());
+    disposeTerm(800);
+    expect(h.close).toHaveBeenCalledTimes(1);
+    expect(h.close).toHaveBeenCalledWith(1);
+    disposeTerm(800);
+    expect(h.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes no shell for a pane whose shell had ended by itself", async () => {
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark");
+    await vi.waitFor(() => expect(h.runs).toHaveLength(1));
+    h.runs[0].exit(1);
+    disposeTerm(800);
+    expect(h.close).not.toHaveBeenCalled();
+  });
+
+  it("closes the shell that was started while the pane was being closed, which the pane no longer owns", async () => {
+    let release!: () => void;
+    h.gate = new Promise<void>((resolve) => (release = resolve));
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark");
+    await vi.waitFor(() => expect(h.runs).toHaveLength(1));
+    // closed before the host answered: there was no id to close yet, so nothing is closed now...
+    disposeTerm(800);
+    expect(h.close).not.toHaveBeenCalled();
+    // ...and the id arrives for a pane that is gone, and the shell it names is closed, once
+    release();
+    await vi.waitFor(() => expect(h.close).toHaveBeenCalledTimes(1));
+    expect(h.close).toHaveBeenCalledWith(1);
+  });
 });
