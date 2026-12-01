@@ -694,12 +694,18 @@ mod system {
         fn sockets(&self, pid: u32) -> Result<Vec<i32>, i32>;
         /// `None` for a socket that is not a listening TCP socket.
         fn listener(&self, pid: u32, fd: i32) -> Result<Option<Listener>, i32>;
+        /// Whether `pid` still runs as this user, asked of a process that refused to be read: false only for one gone, or
+        /// one the system says now runs as another user.
+        fn still_ours(&self, pid: u32) -> bool;
     }
 
     /// Every listener on `port` that `holders` hold. A process that ended since it was listed, or that waits to be reaped,
     /// holds nothing (`ESRCH`: a process that has exited has no files left), and so does a descriptor closed or replaced
-    /// by one that is not a socket since its process's list was read (`EBADF`, `ENOTSOCK`). Any other failure, a process
-    /// of this user's that refuses to be read among them, refuses the whole read, since what it holds is not known.
+    /// by one that is not a socket since its process's list was read (`EBADF`, `ENOTSOCK`). A process that refuses to be
+    /// read (`EPERM`) because it no longer runs as this user is out of the read, as every other user's process is: one that
+    /// started a setuid program since the list was made (`ps`, `top` and `sudo` are, on macOS), which dev tools do all the
+    /// time. Any other failure, a process still this user's that refuses to be read among them, refuses the whole read,
+    /// since what it holds is not known.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(super) fn scan(holders: &dyn Holders, port: u16) -> Result<Vec<Listener>, String> {
         let pids = holders.pids().map_err(|e| format!("the processes could not be listed ({e})"))?;
@@ -711,6 +717,7 @@ mod system {
             let fds = match holders.sockets(pid) {
                 Ok(fds) => fds,
                 Err(libc::ESRCH) => continue,
+                Err(libc::EPERM) if !holders.still_ours(pid) => continue,
                 Err(e) => return Err(format!("process {pid} could not be read ({e})")),
             };
             for fd in fds {
@@ -721,6 +728,7 @@ mod system {
                 match holders.listener(pid, fd) {
                     Ok(Some(l)) if l.port == port => found.push(l),
                     Ok(_) | Err(libc::EBADF | libc::ENOTSOCK | libc::ESRCH) => {}
+                    Err(libc::EPERM) if !holders.still_ours(pid) => break,
                     Err(e) => return Err(format!("a socket of process {pid} could not be read ({e})")),
                 }
             }
@@ -1071,6 +1079,21 @@ mod system {
                 }
                 // A short answer, or a failure that left no errno, is no socket read: it refuses the read, never skipped.
                 Err(match errno() { 0 => libc::EIO, e => e })
+            }
+
+            fn still_ours(&self, pid: u32) -> bool {
+                // The short description of a process is given for any process, whoever runs it (XNU's
+                // `PROC_PIDT_SHORTBSDINFO` asks no same-user check), and says who runs it now, its effective user being
+                // what the descriptor reads compare.
+                let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+                let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+                clear_errno();
+                let n = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDT_SHORTBSDINFO, 0, (&mut info as *mut libc::proc_bsdshortinfo).cast(), size) };
+                if n == size {
+                    return info.pbsi_uid == unsafe { libc::geteuid() };
+                }
+                // Gone is not this user's any more; anything else is not known to have changed, and its refusal stands.
+                errno() != libc::ESRCH
             }
         }
 
@@ -2150,11 +2173,14 @@ mod tests {
             pids: Option<Vec<u32>>,
             sockets: HashMap<u32, Result<Vec<i32>, i32>>,
             listeners: HashMap<(u32, i32), Result<Option<Listener>, i32>>,
+            /// The processes that run as another user now, though they were this user's when the list was made.
+            left: HashSet<u32>,
         }
         impl Holders for Table {
             fn pids(&self) -> Result<Vec<u32>, i32> { self.pids.clone().ok_or(libc::ENOMEM) }
             fn sockets(&self, pid: u32) -> Result<Vec<i32>, i32> { self.sockets.get(&pid).cloned().unwrap_or(Ok(Vec::new())) }
             fn listener(&self, pid: u32, fd: i32) -> Result<Option<Listener>, i32> { self.listeners.get(&(pid, fd)).cloned().unwrap_or(Ok(None)) }
+            fn still_ours(&self, pid: u32) -> bool { !self.left.contains(&pid) }
         }
 
         #[test]
@@ -2193,6 +2219,18 @@ mod tests {
                 assert!(scan(&socket, 5173).is_err(), "a socket that answered {refusal}");
             }
             assert!(scan(&Table { pids: None, ..t.clone() }, 5173).is_err());
+            // One that refuses because it runs as another user now (it started `ps`, which is setuid, since the list was
+            // made) is out of the read, as another user's process always is; what it was seen to hold before stays found.
+            let mut left = t.clone();
+            left.sockets.insert(30, Err(libc::EPERM));
+            left.sockets.insert(20, Ok(vec![6, 7]));
+            left.listeners.insert((20, 6), Ok(Some(at("::1", 5173, 5))));
+            left.listeners.insert((20, 7), Err(libc::EPERM));
+            left.left.extend([20, 30]);
+            assert_eq!(scan(&left, 5173), Ok(vec![preview, at("::1", 5173, 5)]));
+            // but only a refusal for that reason: anything else from it still refuses the whole read.
+            left.sockets.insert(30, Err(libc::EIO));
+            assert!(scan(&left, 5173).is_err());
         }
 
         #[test]
