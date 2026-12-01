@@ -259,6 +259,9 @@ test.describe("What keeps running", () => {
     await expect(page.getByTestId("kept-row")).toHaveCount(1);
     await page.getByTestId("kept-open").click();
     await expect(page.getByTestId("terminal")).toBeVisible();
+    // the screen as it stands: only the adoption's replay draws it, and the adoption runs as the new row's terminal starts, a moment
+    // after it shows, so the stand-in's log is read once it is drawn (CI's run of train 18 read it before, once)
+    await expect(page.locator(".xterm-rows").last()).toContainText("still here");
     expect(await calls(page, "daemon.adopt")).toEqual([expect.objectContaining({ id: A })]);
     await expect(page.getByTestId("kept-terminals")).toHaveCount(0);
   });
