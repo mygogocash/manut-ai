@@ -4,8 +4,13 @@ import { inTauri } from "../lib/tauri";
 import { mockStatus as mockHelper, type HelperStatus } from "../terminal/helper";
 
 /** The consent sheet's version, the shell's `run_as_machine::CONSENT_VERSION`. 2: item 153i's line about terminals and agents that keep
- *  running (the owner's words, 1 Dec 2026), so a person who accepted version 1 is asked again. */
+ *  running (the owner's words, 1 Dec 2026), so a person who accepted version 1 is asked again and sees it. */
 export const MACHINE_CONSENT_VERSION = 2;
+/** The sheet without that line, as it reads while the terminal helper's switch is off (`CONSENT_VERSION_WITHOUT_HELPER`). */
+export const MACHINE_CONSENT_VERSION_WITHOUT_HELPER = 1;
+/** The version of the sheet a person is shown, which is what their yes is to: the line, and so version 2, only while the helper's
+ *  switch is on (`run_as_machine::sheet_version`). With the switch off the sheet reads as version 1 did, and a yes to it stands. */
+const sheetVersion = (helper: HelperStatus | undefined): number => (helper?.enabled ? MACHINE_CONSENT_VERSION : MACHINE_CONSENT_VERSION_WITHOUT_HELPER);
 export type LoginItemState = "notRegistered" | "enabled" | "requiresApproval" | "notFound" | "unavailable";
 export interface MachineStatus {
   readonly on: boolean;
@@ -69,10 +74,12 @@ export class MachineSetting {
     await this.#set(true);
   }
   async #set(on: boolean): Promise<void> {
+    // the sheet as it was drawn from this status: the shell takes the yes only if it still reads so
+    const consent = on ? sheetVersion(this.#snapshot.status?.helper) : undefined;
     ++this.#revision;
     this.#publish({ consenting: false, busy: true, failed: false });
     try {
-      const status = await this.shell.set(on, on ? MACHINE_CONSENT_VERSION : undefined);
+      const status = await this.shell.set(on, consent);
       this.#publish({ status });
     } catch {
       // A failed OS or disk write may have changed its state. Read it back, without retrying any write.
@@ -102,7 +109,8 @@ function shell(): MachineShell {
   return {
     read,
     async set(on, consentVersion) {
-      if (on && consentVersion !== MACHINE_CONSENT_VERSION) throw new Error("consent required");
+      // as the shell compares: a yes to the sheet as it reads now, for the stand-in helper's switch
+      if (on && consentVersion !== sheetVersion(mockHelper())) throw new Error("consent required");
       const mock = window as unknown as { __manutMachineCalls?: string[] };
       (mock.__manutMachineCalls ??= []).push(on ? "register" : "unregister");
       localStorage.setItem("manut.mock.machine", on ? "on" : "off");

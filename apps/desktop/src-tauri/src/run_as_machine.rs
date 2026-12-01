@@ -9,6 +9,23 @@ use serde::{Deserialize, Serialize};
 /// (shown while the terminal helper's switch is on; the owner's words, 1 Dec 2026), so a person who accepted version 1 is asked
 /// again and sees it.
 pub const CONSENT_VERSION: u32 = 2;
+/// The sheet without that line, as it reads while the helper's switch is off: the words a yes to version 1 was given to.
+pub const CONSENT_VERSION_WITHOUT_HELPER: u32 = 1;
+
+/// The version of the sheet as a person sees it now. The line is there only while the terminal helper's switch is on, so only
+/// then is version 2 asked for; with the switch off nothing a person sees has changed, and a yes to version 1 still stands
+/// (the lead's call within the owner's answer of 1 Dec 2026, train 18).
+pub fn sheet_version(helper_on: bool) -> u32 {
+    if helper_on {
+        CONSENT_VERSION
+    } else {
+        CONSENT_VERSION_WITHOUT_HELPER
+    }
+}
+
+/// Reads the terminal helper's saved switch (`term_daemon::settings::enabled`) each time the choice is read, so a switch turned
+/// on asks again of a yes that was given to the sheet without its line. A stand-in in tests.
+pub type HelperSwitch = Box<dyn Fn() -> bool + Send>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,8 +51,10 @@ pub struct Choice {
 }
 
 impl Choice {
-    pub fn enabled(self) -> bool {
-        self.on && self.consent_version == CONSENT_VERSION
+    /// On, with a yes to the sheet as it reads now. Version 2 holds every line version 1 has, so it stands either way; version 1
+    /// stands only while the helper's switch is off. Any other number, an unknown later one included, is off.
+    pub fn enabled(self, helper_on: bool) -> bool {
+        self.on && (self.consent_version == CONSENT_VERSION || self.consent_version == sheet_version(helper_on))
     }
 }
 
@@ -79,6 +98,7 @@ struct Inner {
     choice: Choice,
     login: Box<dyn LoginItem>,
     path: Option<PathBuf>,
+    helper: HelperSwitch,
 }
 
 pub struct Machine(Mutex<Inner>);
@@ -96,26 +116,29 @@ pub struct Status {
 }
 
 impl Machine {
-    pub fn new(path: Option<PathBuf>, login: Box<dyn LoginItem>) -> Self {
+    pub fn new(path: Option<PathBuf>, login: Box<dyn LoginItem>, helper: HelperSwitch) -> Self {
         let choice = path.as_deref().map(load).unwrap_or_default();
-        Self(Mutex::new(Inner { choice, login, path }))
+        Self(Mutex::new(Inner { choice, login, path, helper }))
     }
 
     pub fn on(&self) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).choice.enabled()
+        let inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        inner.choice.enabled((inner.helper)())
     }
 
     pub fn status(&self, keep_awake: crate::power::Status, hidden: bool) -> Status {
         let inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        Status { on: inner.choice.enabled(), login_item: inner.login.status(), keep_awake, hidden, helper: crate::term_daemon::settings::Status::off() }
+        Status { on: inner.choice.enabled((inner.helper)()), login_item: inner.login.status(), keep_awake, hidden, helper: crate::term_daemon::settings::Status::off() }
     }
 
     pub fn set(&self, on: bool, consent_version: Option<u32>) -> Result<(), Error> {
-        // Even a direct shell call cannot register before the page supplies acceptance of these words.
-        if on && consent_version != Some(CONSENT_VERSION) {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // Even a direct shell call cannot register before the page supplies acceptance of these words: the sheet as it reads
+        // now, so a yes to the sheet without the helper's line never stands for the sheet with it.
+        let sheet = sheet_version((inner.helper)());
+        if on && consent_version != Some(sheet) {
             return Err(Error::ConsentRequired);
         }
-        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let path = inner.path.clone().ok_or(Error::Storage)?;
         let before = inner.login.status();
         if on && before == LoginState::Unavailable {
@@ -141,7 +164,7 @@ impl Machine {
         } else {
             false
         };
-        let choice = Choice { on, consent_version: if on { CONSENT_VERSION } else { inner.choice.consent_version } };
+        let choice = Choice { on, consent_version: if on { sheet } else { inner.choice.consent_version } };
         if let Err(error) = save(&path, choice) {
             // A preference that could not be kept must not silently leave a newly installed login item behind.
             if on && changed {
@@ -259,9 +282,15 @@ impl LoginItem for Os {
 mod tests {
     use super::*;
     use std::sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     };
+
+    /// The terminal helper's saved switch as the machine reads it, turned by the test.
+    fn switch(flag: &Arc<AtomicBool>) -> HelperSwitch {
+        let flag = flag.clone();
+        Box::new(move || flag.load(Ordering::Relaxed))
+    }
 
     struct Calls {
         log: Vec<&'static str>,
@@ -300,6 +329,9 @@ mod tests {
     struct Fixture {
         home: PathBuf,
         calls: Arc<Mutex<Calls>>,
+        /// On unless a test turns it off, so `CONSENT_VERSION` is the sheet as it reads now in the tests written before the switch
+        /// mattered.
+        helper: Arc<AtomicBool>,
         machine: Machine,
     }
     impl Fixture {
@@ -308,8 +340,12 @@ mod tests {
             let home = std::env::temp_dir().join(format!("manut-machine-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
             std::fs::create_dir_all(&home).unwrap();
             let calls = Arc::new(Mutex::new(Calls { log: vec![], state: LoginState::NotRegistered, registered: Some(LoginState::Enabled), refuse_off: false }));
-            let machine = Machine::new(Some(file(&home)), Box::new(Fake(calls.clone())));
-            Self { home, calls, machine }
+            let helper = Arc::new(AtomicBool::new(true));
+            let machine = Machine::new(Some(file(&home)), Box::new(Fake(calls.clone())), switch(&helper));
+            Self { home, calls, helper, machine }
+        }
+        fn helper(&self, on: bool) {
+            self.helper.store(on, Ordering::Relaxed);
         }
         fn writes(&self) -> Vec<&'static str> {
             self.calls.lock().unwrap().log.iter().copied().filter(|s| *s != "read").collect()
@@ -352,11 +388,11 @@ mod tests {
     fn on_registers_off_unregisters_and_each_state_is_read_back() {
         let f = Fixture::new();
         f.machine.set(true, Some(CONSENT_VERSION)).unwrap();
-        assert!(load(&file(&f.home)).enabled());
+        assert!(load(&file(&f.home)).enabled(true));
         assert!(f.machine.on());
         assert_eq!(f.calls.lock().unwrap().log, ["read", "register", "read"]);
         f.machine.set(false, None).unwrap();
-        assert!(!load(&file(&f.home)).enabled());
+        assert!(!load(&file(&f.home)).enabled(true));
         assert_eq!(f.calls.lock().unwrap().log, ["read", "register", "read", "read", "unregister", "read"]);
         assert_eq!(f.writes(), ["register", "unregister"]);
     }
@@ -400,7 +436,7 @@ mod tests {
             }
         }
         let f = Fixture::new();
-        let machine = Machine::new(Some(file(&f.home)), Box::new(Denied(false)));
+        let machine = Machine::new(Some(file(&f.home)), Box::new(Denied(false)), switch(&f.helper));
         machine.set(true, Some(CONSENT_VERSION)).unwrap();
         assert!(machine.on());
         assert_eq!(machine.status(crate::power::Status { enabled: true, held: false }, true).login_item, LoginState::RequiresApproval);
@@ -412,7 +448,7 @@ mod tests {
     fn opening_existing_choice_and_repeating_an_on_do_not_register_again() {
         let f = Fixture::new();
         f.machine.set(true, Some(CONSENT_VERSION)).unwrap();
-        let next = Machine::new(Some(file(&f.home)), Box::new(Fake(f.calls.clone())));
+        let next = Machine::new(Some(file(&f.home)), Box::new(Fake(f.calls.clone())), switch(&f.helper));
         assert!(next.on());
         next.set(true, Some(CONSENT_VERSION)).unwrap();
         assert_eq!(f.writes(), ["register"]);
@@ -420,13 +456,59 @@ mod tests {
 
     #[test]
     fn a_consent_given_before_the_terminal_helpers_line_is_asked_again() {
-        // the sheet gained 153i's line, so the version went up: the earlier yes no longer turns the machine on by itself
+        // the sheet gained 153i's line while the helper's switch is on (the fixture's), so the version went up: the earlier yes no
+        // longer turns the machine on by itself
         let f = Fixture::new();
         std::fs::create_dir_all(file(&f.home).parent().unwrap()).unwrap();
         std::fs::write(file(&f.home), r#"{"on":true,"consentVersion":1}"#).unwrap();
-        assert!(!load(&file(&f.home)).enabled());
-        assert_eq!(f.machine.set(true, Some(1)), Err(Error::ConsentRequired));
+        assert!(!load(&file(&f.home)).enabled(true));
+        let machine = Machine::new(Some(file(&f.home)), Box::new(Fake(f.calls.clone())), switch(&f.helper));
+        assert!(!machine.on());
+        assert_eq!(machine.set(true, Some(1)), Err(Error::ConsentRequired));
         assert!(f.writes().is_empty());
+    }
+
+    #[test]
+    fn a_yes_to_the_sheet_without_the_helpers_line_stands_while_the_switch_is_off() {
+        // A Mac that runs as a machine on a yes given before 153i's line keeps running as one after the update while the helper's
+        // switch is off, since nothing the sheet shows has changed (the lead's call within the owner's answer, train 18).
+        let f = Fixture::new();
+        f.helper(false);
+        f.calls.lock().unwrap().state = LoginState::Enabled;
+        std::fs::create_dir_all(file(&f.home).parent().unwrap()).unwrap();
+        std::fs::write(file(&f.home), r#"{"on":true,"consentVersion":1}"#).unwrap();
+        let machine = Machine::new(Some(file(&f.home)), Box::new(Fake(f.calls.clone())), switch(&f.helper));
+        let awake = crate::power::Status { enabled: true, held: false };
+        assert!(machine.on(), "a version-1 yes stopped the machine with the switch off");
+        assert!(machine.status(awake, true).on);
+        // The switch on: the sheet gains the line, which that yes never covered, so the machine waits for the person to read it.
+        f.helper(true);
+        assert!(!machine.on());
+        assert!(!machine.status(awake, true).on);
+        assert_eq!(machine.set(true, Some(CONSENT_VERSION_WITHOUT_HELPER)), Err(Error::ConsentRequired));
+        machine.set(true, Some(CONSENT_VERSION)).unwrap();
+        assert!(machine.on());
+        // A yes to the sheet with the line holds every line of the one without it.
+        f.helper(false);
+        assert!(machine.on());
+        // and the login item already there was never registered a second time
+        assert!(f.writes().is_empty());
+    }
+
+    #[test]
+    fn a_yes_given_with_the_switch_off_is_asked_again_when_the_switch_comes_on() {
+        let f = Fixture::new();
+        f.helper(false);
+        // The sheet shown has no helper's line, so only a yes to that sheet is taken: version 2 is words the person was not shown.
+        assert_eq!(f.machine.set(true, Some(CONSENT_VERSION)), Err(Error::ConsentRequired));
+        assert!(f.writes().is_empty());
+        f.machine.set(true, Some(CONSENT_VERSION_WITHOUT_HELPER)).unwrap();
+        assert!(f.machine.on());
+        assert_eq!(load(&file(&f.home)).consent_version, CONSENT_VERSION_WITHOUT_HELPER);
+        f.helper(true);
+        assert!(!f.machine.on(), "a yes given without the helper's line stood for the sheet with it");
+        assert_eq!(sheet_version(true), CONSENT_VERSION);
+        assert_eq!(sheet_version(false), CONSENT_VERSION_WITHOUT_HELPER);
     }
 
     #[test]
@@ -435,7 +517,7 @@ mod tests {
         std::fs::create_dir_all(file(&f.home).parent().unwrap()).unwrap();
         for raw in ["broken", "{}", r#"{"on":true,"consentVersion":0}"#, r#"{"on":"yes","consentVersion":1}"#] {
             std::fs::write(file(&f.home), raw).unwrap();
-            assert!(!load(&file(&f.home)).enabled());
+            assert!(!load(&file(&f.home)).enabled(true) && !load(&file(&f.home)).enabled(false));
         }
         assert!(f.writes().is_empty());
     }
@@ -452,7 +534,7 @@ mod tests {
         f.calls.lock().unwrap().refuse_off = true;
         assert_eq!(f.machine.set(false, None), Err(Error::LoginItem));
         assert!(f.machine.on());
-        assert!(load(&file(&f.home)).enabled());
+        assert!(load(&file(&f.home)).enabled(true));
     }
 
     #[test]
@@ -480,6 +562,6 @@ mod tests {
         f.calls.lock().unwrap().state = LoginState::NotFound;
         f.machine.set(false, None).unwrap();
         assert!(!f.machine.on());
-        assert!(!load(&file(&f.home)).enabled());
+        assert!(!load(&file(&f.home)).enabled(true));
     }
 }

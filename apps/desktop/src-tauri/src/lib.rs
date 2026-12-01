@@ -927,8 +927,14 @@ async fn daemon_stop(shell: State<'_, Shell>, count: usize) -> Result<term_daemo
 
 /// Settings, Terminal: the saved switch and the quit answer (`ask`, `keep` or `stop`). Ends nothing.
 #[tauri::command]
-fn daemon_set(on: Option<bool>, quit: Option<String>) -> Result<term_daemon::page::Switch, String> {
-    term_daemon::page::set(&user_home()?, on, quit.as_deref())
+fn daemon_set(app: AppHandle, on: Option<bool>, quit: Option<String>) -> Result<term_daemon::page::Switch, String> {
+    let switch = term_daemon::page::set(&user_home()?, on, quit.as_deref())?;
+    // The machine's consent sheet gains the helper's line while the switch is on, so a yes given to it without the line stops
+    // counting now: the keep-awake and the tray hear whether this Mac still runs as a machine (item 153i, train 18).
+    if on.is_some() {
+        machine_apply(&app);
+    }
+    Ok(switch)
 }
 
 /// The quit card's answer (`keep`, `stop` or `cancel`; `always` saves it). Taken only after the shell asked.
@@ -2208,19 +2214,24 @@ fn machine_status<R: tauri::Runtime>(app: AppHandle<R>) -> Result<run_as_machine
 
 #[tauri::command]
 fn machine_set(app: AppHandle, on: bool, consent_version: Option<u32>) -> Result<run_as_machine::Status, String> {
-    let tray = app.try_state::<tray::TrayMenu<tauri::Wry>>();
-    if on && tray.is_none() { return Err("tray unavailable".into()) }
-    let machine = app.state::<run_as_machine::Machine>();
-    let result = machine.set(on, consent_version);
-    let on = machine.on();
+    if on && app.try_state::<tray::TrayMenu<tauri::Wry>>().is_none() { return Err("tray unavailable".into()) }
+    let result = app.state::<run_as_machine::Machine>().set(on, consent_version);
+    if !machine_apply(&app) { tray::show_main(&app); }
+    result.map_err(|error| format!("{error:?}"))?;
+    machine_status(app)
+}
+
+/// Tells the keep-awake and the tray whether this Mac runs as a machine now, and answers it. Whether it does follows the saved
+/// choice and the sheet the terminal helper's switch shows (`run_as_machine::Choice::enabled`), so both are told again when
+/// either changes.
+fn machine_apply(app: &AppHandle) -> bool {
+    let on = app.state::<run_as_machine::Machine>().on();
     app.state::<power::Power>().machine(on);
-    if let Some(tray) = tray {
+    if let Some(tray) = app.try_state::<tray::TrayMenu<tauri::Wry>>() {
         tray.machine(on, "");
         tray.apply(app.state::<tray::TrayState>().hides(), "", "");
     }
-    if !on { tray::show_main(&app); }
-    result.map_err(|error| format!("{error:?}"))?;
-    machine_status(app)
+    on
 }
 
 /// `manut --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
@@ -2261,7 +2272,13 @@ pub fn terminal_status_relay(args: &[std::ffi::OsString]) -> Option<i32> {
 }
 
 pub fn run() {
-    let machine = run_as_machine::Machine::new(user_home().ok().map(|home| run_as_machine::file(&home)), Box::new(run_as_machine::Os));
+    let home = user_home().ok();
+    let machine = run_as_machine::Machine::new(
+        home.as_deref().map(run_as_machine::file),
+        Box::new(run_as_machine::Os),
+        // the sheet a person sees, and so the yes it needs, follows the terminal helper's saved switch (item 153i, train 18)
+        Box::new(move || home.as_deref().is_some_and(term_daemon::settings::enabled)),
+    );
     // There is no reliable launch reason at this early point without legacy process inspection. The consent sheet
     // explains that all fresh launches with this choice on are hidden; a later reopen shows the ordinary window.
     let mut context = tauri::generate_context!();
@@ -2803,7 +2820,7 @@ mod tests {
             fn release(&mut self) {}
         }
         let app = tauri::test::mock_builder()
-            .manage(crate::run_as_machine::Machine::new(None, Box::new(Login)))
+            .manage(crate::run_as_machine::Machine::new(None, Box::new(Login), Box::new(|| false)))
             .manage(crate::power::Power::start_with(Power))
             .build(tauri::generate_context!(test = true)).unwrap();
         let _main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();

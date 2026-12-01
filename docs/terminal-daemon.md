@@ -983,8 +983,12 @@ that names the count ("Restart these 3 terminals"). A press that finds another n
 **The machine.** Settings, Sharing and access shows a "Terminal helper" row (running and how many it keeps, on and not started,
 or degraded) only while the switch is on, and the machine's consent sheet gains one line, "Terminals and agents keep running
 while Manut AI restarts or updates", only then too (it would not be true otherwise). The owner kept these words
-on 1 Dec 2026 and asked for the consent's version to go up with them (train 18): it is 2 on both sides
-(`run_as_machine::CONSENT_VERSION`, `MACHINE_CONSENT_VERSION`), so a person who accepted version 1 is asked again and sees it.
+on 1 Dec 2026 and asked for the consent's version to go up with them (train 18): the sheet with the line is version 2 on both
+sides (`run_as_machine::CONSENT_VERSION`, `MACHINE_CONSENT_VERSION`), and it is asked for only while the switch is on. With the
+switch off the sheet reads as version 1 did, so a yes to version 1 stands and a Mac that runs as a machine on one keeps doing so
+after the update; a yes given then is to version 1, the sheet shown. Turning the switch on asks again of a version-1 yes: the
+machine waits, its tray item and keep-awake told so at once (`daemon_set`), until the person reads the sheet with the line and
+says yes (`run_as_machine::sheet_version`, the page's `sheetVersion`).
 
 **Once for each request id.** A lane the helper keeps waits on an ask across a restart, and the page that comes back is handed
 the ask rebuilt under the agent's own request id (S3). `lib/askTold.ts` keeps, for each channel that tells the person (`note`,
