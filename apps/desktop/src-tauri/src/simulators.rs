@@ -52,6 +52,8 @@ const SMALL_CAP: u64 = 64 << 10;
 const STARTING_FOR: Duration = Duration::from_secs(180);
 /// An Android device told to shut down counts as stopping for this long while adb still lists it.
 const STOPPING_FOR: Duration = Duration::from_secs(60);
+/// How long a picture trusts a remembered serial before asking it which device it is again.
+const SERIAL_TRUSTED: Duration = Duration::from_secs(10);
 
 /// The longest text one `input text` is given: what 108g's typing takes.
 const MAX_TEXT: usize = 4096;
@@ -465,8 +467,8 @@ struct Marks {
     started: HashMap<String, Instant>,
     /// Android devices told to shut down, and when.
     stopping: HashMap<String, Instant>,
-    /// Each running Android device's serial, from the newest listing.
-    serials: HashMap<String, String>,
+    /// Each running Android device's serial, and when it was last known to be that device's.
+    serials: HashMap<String, (String, Instant)>,
 }
 
 pub struct Simulators {
@@ -557,7 +559,7 @@ impl Simulators {
         }
         let now = (self.now)();
         let mut marks = self.marks();
-        marks.serials = by_name.iter().filter(|(_, (_, state))| state == "device").map(|(n, (s, _))| (n.clone(), s.clone())).collect();
+        marks.serials = by_name.iter().filter(|(_, (_, state))| state == "device").map(|(n, (s, _))| (n.clone(), (s.clone(), now))).collect();
         let devices = names
             .into_iter()
             .map(|name| {
@@ -618,12 +620,26 @@ impl Simulators {
         Ok((tools, target, state))
     }
 
-    fn serial(&self, android: &Android, name: &str) -> Result<String, String> {
-        if let Some(serial) = self.marks().serials.get(name).cloned() {
-            return Ok(serial);
+    /// The serial a running Android device is at now. A serial is an emulator's console port, which another device takes
+    /// once this one stops (stopped outside the app, say), so a remembered one is asked `avd name` again before it is used:
+    /// always for a tap or typing (`strict`), and for a picture once it is older than `SERIAL_TRUSTED`. One that names
+    /// another device is forgotten and the devices are listed again.
+    fn serial(&self, android: &Android, name: &str, strict: bool) -> Result<String, String> {
+        let known = self.marks().serials.get(name).cloned();
+        if let Some((serial, at)) = known {
+            let now = (self.now)();
+            if !strict && now.duration_since(at) < SERIAL_TRUSTED {
+                return Ok(serial);
+            }
+            let answer = self.adb(android, &["-s", &serial, "emu", "avd", "name"], CONSOLE_LIMIT, SMALL_CAP);
+            if matches!(&answer, Ok(out) if out.code == Some(0) && avd_name_answer(&out.out).as_deref() == Some(name)) {
+                self.marks().serials.insert(name.to_string(), (serial.clone(), now));
+                return Ok(serial);
+            }
+            self.marks().serials.remove(name);
         }
         self.list_android(android);
-        self.marks().serials.get(name).cloned().ok_or_else(|| "not_on".to_string())
+        self.marks().serials.get(name).map(|(s, _)| s.clone()).ok_or_else(|| "not_on".to_string())
     }
 
     fn ok(ran: Result<Output, String>, refusal: &str) -> Result<(), String> {
@@ -667,7 +683,7 @@ impl Simulators {
             Target::Ios(udid) => Self::ok(self.simctl(tools.xcode.as_ref().ok_or("unknown_device")?, &["shutdown", &udid], STEP_LIMIT, SMALL_CAP), "not_stopped"),
             Target::Android(name) => {
                 let android = tools.android.as_ref().ok_or("unknown_device")?;
-                let serial = self.serial(android, &name)?;
+                let serial = self.serial(android, &name, true)?;
                 Self::ok(self.adb(android, &["-s", &serial, "emu", "kill"], STEP_LIMIT, SMALL_CAP), "not_stopped")?;
                 let now = (self.now)();
                 let mut marks = self.marks();
@@ -700,7 +716,7 @@ impl Simulators {
             Target::Ios(udid) => self.simctl(tools.xcode.as_ref().ok_or("unknown_device")?, &["io", udid, "screenshot", "--type=png", "-"], SHOT_LIMIT, SHOT_CAP),
             Target::Android(name) => {
                 let android = tools.android.as_ref().ok_or("unknown_device")?;
-                let serial = self.serial(android, name)?;
+                let serial = self.serial(android, name, false)?;
                 self.adb(android, &["-s", &serial, "shell", "-n", "-T", "screencap", "-p"], SHOT_LIMIT, SHOT_CAP)
             }
         };
@@ -745,7 +761,7 @@ impl Simulators {
         };
         let tools = (self.tools)();
         let android = tools.android.as_ref().ok_or("unknown_device")?;
-        let serial = self.serial(android, &name)?;
+        let serial = self.serial(android, &name, true)?;
         for command in commands {
             let mut argv = strings(&["-s", &serial, "shell", "-n", "-T"]);
             argv.extend(command);
@@ -1299,13 +1315,43 @@ mod tests {
         r.stand.answer("adb -s emulator-5554 shell -n -T input text sure", 0, "");
         r.stand.clear();
         r.sims.input(&id, &Input::Text { text: "hello world 100%sure".into() }).unwrap();
-        assert_eq!(r.stand.argvs(), ["adb -s emulator-5554 shell -n -T input text 'hello world 100%'", "adb -s emulator-5554 shell -n -T input text sure"]);
+        // the serial is asked which device it is before anything is typed into it
+        assert_eq!(
+            r.stand.argvs(),
+            ["adb -s emulator-5554 emu avd name", "adb -s emulator-5554 shell -n -T input text 'hello world 100%'", "adb -s emulator-5554 shell -n -T input text sure"]
+        );
         r.stand.clear();
         assert_eq!(r.sims.input(&id, &Input::Text { text: "สวัสดี".into() }), Err("text_unsupported".into()));
         assert!(r.stand.calls().is_empty());
         // a part the device did not take stops the rest
+        r.stand.clear();
         assert_eq!(r.sims.input(&id, &Input::Text { text: "a%sb".into() }), Err("not_delivered".into()));
-        assert_eq!(r.stand.calls().len(), 1);
+        assert_eq!(r.stand.argvs(), ["adb -s emulator-5554 emu avd name", "adb -s emulator-5554 shell -n -T input text a%"]);
+    }
+
+    #[test]
+    fn a_serial_another_device_took_is_asked_again_and_never_tapped() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        running(&r, "device");
+        r.sims.list();
+        // The device stopped outside the app and another took its console port: the remembered serial now names Other_Device.
+        r.stand.answer("adb -s emulator-5554 emu avd name", 0, "Other_Device\r\nOK\r\n");
+        r.stand.answer("adb devices", 0, "List of devices attached\nemulator-5554\tdevice\n\n");
+        r.stand.clear();
+        assert_eq!(r.sims.input(&id, &Input::Text { text: "hi".into() }), Err("not_on".into()));
+        assert!(!r.stand.argvs().iter().any(|a| a.contains("input text")), "{:?}", r.stand.argvs());
+        // a picture within ten seconds of the listing still trusts it; after that it asks first
+        running(&r, "device");
+        r.sims.list();
+        r.stand.answer("adb -s emulator-5554 shell -n -T screencap -p", 0, png());
+        r.stand.clear();
+        r.sims.picture(&id).unwrap();
+        assert_eq!(r.stand.argvs(), ["adb -s emulator-5554 shell -n -T screencap -p"]);
+        r.advance(SERIAL_TRUSTED);
+        r.stand.clear();
+        r.sims.picture(&id).unwrap();
+        assert_eq!(r.stand.argvs(), ["adb -s emulator-5554 emu avd name", "adb -s emulator-5554 shell -n -T screencap -p"]);
     }
 
     #[test]

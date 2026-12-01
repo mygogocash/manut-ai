@@ -101,6 +101,10 @@ Why each is as it is:
   only printable ASCII is taken, and anything else is refused before anything runs. Within one argument it reads `%s`
   as a space, so a text is split between a `%` and an `s` that follows it and each part typed in turn, and what the person
   typed arrives exactly.
+- **A serial is asked again before it is used.** A serial is an emulator's console port, which another device takes once
+  this one stops (stopped from Android Studio, say). So the serial remembered from a listing is asked `avd name` before
+  every tap, typing and shut down, and before a picture once it is ten seconds old; one that names another device is
+  forgotten and the devices are listed again, so a tap never lands on a device other than the one shown.
 - **Shut down and erase.** `emu kill` is the emulator console's "Terminates the virtual device". `simctl erase` needs the
   device off, so Erase is offered only then. The emulator has no erase of its own without starting, so an Android Erase
   starts the device with `-wipe-data` ("reset the user data image"), which is why the button says it starts too.
@@ -200,8 +204,9 @@ first-run window.
 
 ## Tested how
 
-The shell's module runs against stand-in `simctl`, `emulator` and `adb` programs in a temporary folder, whose call logs
-hold the exact argv, so each command above is checked word for word, and nothing real is started; the parsers run on
-answers in the shape of this Mac's own (every value made up). The page's band runs against a stand-in shell; the view
+The shell's module runs every program through `Run`, which the tests replace with a stand-in that records each argv and
+environment and answers from a script, so each command above is checked word for word and nothing real is started; one
+test runs the real runner against a stand-in script, for the bytes of a PNG and a program left running. The parsers run on
+answers in the shape of this Mac's own (every value made up), and the scaler on a real PNG with no window. The page's band runs against a stand-in shell; the view
 host and the two requests run through the real `Server` and `MachineViews` with a stand-in simulator host, and the phone's
 screens against the web demo's pretend Mac. The dial's new names run through `readCommand` and `kitDecide` at every level.
