@@ -36,9 +36,11 @@ type OpenResult =
   // `not_available`: the window could not be made (the lane is where it was)
   | { readonly ok: false; readonly reason: "busy" | "not_a_lane" | "not_available" };
 
-/** What the display needs of the owner's binding: to end what it runs, and to let go. */
+/** What the display needs of the owner's binding: to end what it runs, to give up as unknown an operation that has not ended when the
+ *  wait for it is over (item 163m), and to let go. */
 export interface DisplayBinding {
   quiesce(): Promise<void>;
+  abandon(): Promise<void>;
   stop(): void;
 }
 
@@ -68,16 +70,23 @@ export interface Display {
   /** Gives the lane back to main, whichever way it was asked for: the button, the palette, the window's own Return, or a window that
    *  closed. Safe to ask twice and with nothing in the window; resolves when the lane is main's again. */
   giveBack(note?: Note | null, options?: ReturnOptions): Promise<void>;
+  /** Before main's shop changes by the person's own switch (item 163m, docs/second-window.md "Runtime changes, sign-out or shop
+   *  switch"): the lane in the window comes back to main first, under the shop it was moved under, with the words its window passed on.
+   *  True when nothing the window asked for is left running, so the switch may go on; false when an operation was still running when the
+   *  wait for it ended (it was given up as unknown, and the lane is main's all the same), so the switch should wait for it. True at once
+   *  with nothing in the window. */
+  beforeScopeChange(): Promise<boolean>;
   /** Stops saying why the lane came back. */
   dismissNote(): void;
 }
 
+/** Whether `work` ended within `ms`. Either way it is not cancelled. */
 const within = (work: Promise<unknown>, ms: number) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
+  new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
     void work.then(
-      () => resolve(),
-      () => resolve(),
+      () => resolve(true),
+      () => resolve(true),
     ).finally(() => clearTimeout(timer));
   });
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -86,7 +95,8 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
   const now = deps.now ?? Date.now;
   let binding: DisplayBinding | null = null;
   let opening: Promise<OpenResult> | null = null;
-  let returning: Promise<void> | null = null;
+  // a return under way, and whether what main ran for the window ended within the wait (item 163m)
+  let returning: Promise<boolean> | null = null;
   let stopWatching: (() => void) | null = null;
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -224,19 +234,24 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     }
   }
 
-  function giveBack(note: Note | null = null, options: ReturnOptions = {}): Promise<void> {
+  /** The return itself, once however often it is asked. True when what main was running for the window ended within the wait. */
+  function returnLane(note: Note | null = null, options: ReturnOptions = {}): Promise<boolean> {
     if (returning) return returning;
-    if (store.get().phase === "main" && !opening) return Promise.resolve();
-    const run: Promise<void> = (async () => {
+    if (store.get().phase === "main" && !opening) return Promise.resolve(true);
+    const run: Promise<boolean> = (async () => {
       // an open that is still being made ends first: it left the lane in main, or put it in the window, which is now given back
       if (opening) await opening.catch(() => {});
-      if (store.get().phase === "main") return;
+      if (store.get().phase === "main") return true;
       const laneId = store.get().laneId;
       store.set({ phase: "returning" });
       stopWatching?.();
       const held = binding;
       // 1. no further request is taken, and what main already runs for the window ends and tells the shell, once
-      if (held) await within(held.quiesce(), RETURN_WAIT_MS);
+      const ended = held ? await within(held.quiesce(), RETURN_WAIT_MS) : true;
+      // An operation that has not ended by then is never cancelled, but the shell would keep its one slot for it, and refuse every later
+      // window, until it ends, which a call that never answers never does (item 163m): it is given up as unknown, which the shell lets go
+      // of when the display is given back below.
+      if (held && !ended) await held.abandon().catch(() => {});
       // 2. the window loses its right to anything, and closes: the old display is revoked before the new one is granted
       await close();
       // 3. the lane's ask buttons and its box are main's again, with the draft the window left in the owner's store
@@ -251,6 +266,7 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
           /* the lane is back whether or not main could be brought forward */
         }
       }
+      return ended;
     })().finally(() => {
       if (returning === run) returning = null;
     });
@@ -258,9 +274,16 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     return run;
   }
 
+  function giveBack(note: Note | null = null, options: ReturnOptions = {}): Promise<void> {
+    return returnLane(note, options).then(() => undefined);
+  }
+
   return {
     open,
     giveBack,
+    // The person's own switch of shop (item 163m): the lane comes back first, with the note that says why, and the switch learns whether
+    // anything the window asked for was still running.
+    beforeScopeChange: () => returnLane("scope"),
     dismissNote() {
       clearNote();
       if (store.get().phase === "main") store.set({ laneId: null, note: null });
@@ -307,6 +330,8 @@ setForwarder({
   main: async () => void (await reach()?.focusMain()),
   held: async () => (await reach()?.read())?.lifecycle === "ready",
   giveBack: () => getDisplay().giveBack("closed"),
+  // the store's switch of shop asks first (item 163m); with nothing in the window the display answers at once, and asks the shell nothing
+  scopeChanging: () => getDisplay().beforeScopeChange(),
 });
 
 /** For a browser spec: when it has put a stand-in for the shell in the page, the display is reachable from the page to drive it. The

@@ -72,6 +72,11 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   const scope = access.scope();
   let stopped = false;
   let current: Snapshot | null = null;
+  // The highest sequence main has offered the shell, taken or not (item 163m, 163d's left item). The next snapshot goes above it: a
+  // publish the shell took whose answer was lost leaves main not knowing the shell holds it, and offering that sequence again would be
+  // refused as stale for good, so the window would never be shown newer words. A gap is safe: the window takes a newer snapshot whole,
+  // and an intent made against one main does not know it published is refused before any effect (`sequence_gap`).
+  let offered = 0;
   // what the shell holds was projected from this, so a wake with the same words in it projects nothing
   let last: LanePresentation | null = null;
   let body = "";
@@ -93,6 +98,10 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   // its one active slot until main settles it, and main does not guess an outcome.
   let completion: Receipt | null = null;
   let told = false;
+  // The operation main is carrying out now, from the moment the shell handed it over until its outcome is in hand, and whether the display
+  // gave it up (`abandon`, item 163m): one given up is the shell's as unknown, and what it comes to later is told to nobody.
+  let running: Delivery | null = null;
+  let abandoned = false;
   const finished: number[] = [];
   let releaseThrough: number | null = null;
   let soon: ReturnType<typeof setTimeout> | undefined;
@@ -133,13 +142,16 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     }
     // Receipts are issued for this snapshot and kept only once the shell has it, so what a window can answer to is what it was given.
     receipts.begin();
-    const projected = projectLane({ ...assigned, sequence: (current?.identity.sequence ?? 0) + 1 }, lane, access.settle ? stamper : undefined, side);
+    const sequence = Math.max(offered, current?.identity.sequence ?? 0) + 1;
+    const projected = projectLane({ ...assigned, sequence }, lane, access.settle ? stamper : undefined, side);
     if (!projected.ok) {
       receipts.rollback();
       return projected;
     }
     const next = JSON.stringify(projected.value.view);
     if (next !== body) {
+      // counted before the answer: the shell may hold it whatever answer comes back
+      offered = sequence;
       const result = await bridge.publish(projected.value);
       if (!result.ok) {
         receipts.rollback();
@@ -357,8 +369,13 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
       if (!completion && !stopped && !closing) {
         const next = await bridge.drain();
         if (next.ok && next.value && !stopped) {
+          running = next.value;
+          const outcome = await execute(next.value);
+          running = null;
+          // the display gave it up as unknown while it ran (item 163m): the shell already holds that, and has let it go
+          if (abandoned) return;
           // Kept before anything else is awaited, and retried as a receipt only, never as another effect.
-          completion = await execute(next.value);
+          completion = outcome;
           told = false;
           dirty = true;
           // An effect that ended after the binding was let go (the display gave up waiting for it, item 163g) still tells the shell how it
@@ -440,6 +457,22 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
       async quiesce(): Promise<void> {
         closing = true;
         await resync();
+      },
+      /** The display waited for the operation main is carrying out and it has not ended (item 163m: a save or a send whose call never
+       *  answers). It is completed with the shell as unknown (`owner_timeout`), which the display's give-back then lets go of, so the shell's
+       *  one slot does not wait on it for ever and the next window can be made. The effect is not cancelled, what it comes to later is told
+       *  to nobody, and it is never run again: an outcome nobody can know is never read as taken or as not taken. Told as an ending binding
+       *  tells (`END_TELLS` tries, a poll apart). Nothing when no operation is running. */
+      async abandon(): Promise<void> {
+        const op = running;
+        if (!op || abandoned) return;
+        abandoned = true;
+        // the identity the shell started it under, which a completion must not be older than
+        const given: Receipt = { kind: "receipt", operationId: op.intent.operationId, identity: op.receipt.identity, state: "unknown", reason: "owner_timeout" };
+        for (let tries = 1; tries <= END_TELLS; tries++) {
+          if ((await bridge.complete(given)).ok) return;
+          if (tries < END_TELLS) await pause(POLL_MS);
+        }
       },
       stop: letGo,
     };
