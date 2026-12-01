@@ -24,6 +24,7 @@ import { MessagesTab } from "./MessagesTab";
 import { ModelSpendView } from "./ModelSpendView";
 import { NewShopForm } from "./NewShopForm";
 import { forgetOperatorKey, readOperatorKey, saveOperatorKey } from "./operatorKey";
+import { OwnerLineTab } from "./OwnerLineTab";
 import { PaymentsTab } from "./PaymentsTab";
 import { PeopleView } from "./PeopleView";
 import { QuestionsTab } from "./QuestionsTab";
@@ -42,6 +43,7 @@ import {
   memoryWords,
   modelSpendWords,
   newShopWords,
+  ownerLineWords,
   peopleWords,
   questionsWords,
   routinesWords,
@@ -66,8 +68,9 @@ import {
 
 const REFRESH_MS = 15000;
 
-/// `questions` is a shop's first week, for a shop made from a template.
-type Tab = "messages" | "payments" | "data" | "questions";
+/// `owner` is the shop's owner on LINE: whether Manut AI's messages reach them. `questions` is a shop's first week, for a
+/// shop made from a template.
+type Tab = "messages" | "payments" | "data" | "owner" | "questions";
 /// What the main column shows: the chosen shop, every shop at a glance, the Pilot gate across all of them, or one shop's
 /// audit log, memory, drafts, people, model spend, connections or routines.
 type Page = "overview" | "shop" | "gate" | "audit" | "memory" | "drafts" | "people" | "model" | "connections" | "routines";
@@ -361,6 +364,9 @@ export function OpsConsole() {
                   <span className={shop.consent ? "tag ok" : "tag warn"}>
                     {shop.consent ? "Owner allowed sending" : "Owner has not allowed sending yet"}
                   </span>
+                  <span className={shop.ownerLinkedAt ? "tag ok" : "tag"}>
+                    {shop.ownerLinkedAt ? ownerLineWords.linkedTag : ownerLineWords.notLinkedTag}
+                  </span>
                   {shopDeletion?.state === "awaiting_owner" && (
                     <span className="tag warn">{shopDataWords.waitingTag(shop.ownerName)}</span>
                   )}
@@ -400,6 +406,17 @@ export function OpsConsole() {
                   onClick={() => setTab("data")}
                 >
                   {shopDataWords.tab}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-owner"
+                  className="tab"
+                  aria-selected={tab === "owner"}
+                  aria-controls="panel-owner"
+                  onClick={() => setTab("owner")}
+                >
+                  {ownerLineWords.tab}
                 </button>
                 {shop?.template && (
                   <button
@@ -478,6 +495,8 @@ export function OpsConsole() {
                 />
               ) : tab === "payments" ? (
                 <PaymentsTab key={shop.tenant} shop={shop} />
+              ) : tab === "owner" ? (
+                <OwnerLineTab key={shop.tenant} shop={shop} onChanged={shops.reload} />
               ) : (
                 <ShopDataTab
                   key={shop.tenant}
