@@ -36,16 +36,16 @@
 //! with the token's SHA-256 (`local_proof`), which is the hash this door already holds, bound to this door's host id, the
 //! device, the desktop's clock and a fresh nonce (`local_hello_ok`). A hello is good within `HELLO_SKEW` of this machine's
 //! clock and once: the door keeps the nonces of the hellos it took while they could still be in time (`Nonces`). A hello
-//! that carries a token is refused here, whatever else it says. It takes a socket only from a private address, and holds at
-//! most `PEER_WAITING_MAX` waiting sockets from any one address, so one device cannot fill the pool and evict a paired
-//! desktop's socket.
+//! that carries a token is refused here, whatever else it says. It takes a socket only from a private address, holds at
+//! most `PEER_WAITING_MAX` waiting sockets from any one source group (an IPv4 address or an IPv6 /64, as the relay counts
+//! them), and when full evicts from the group that holds the most, so one device cannot evict a paired desktop's socket.
 //!
 //! Neither door holds more for a peer that stops reading than its caps: a phone's queue holds `OUT_MAX` messages, and its
 //! socket's write buffer `WRITE_BUFFER_MAX` bytes (`socket_config`, which the desktop's own local socket uses too). Past
 //! either, the socket is shut and the page hears the stream close.
 use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
 
@@ -87,8 +87,9 @@ pub const HELLO_SKEW: u64 = 120;
 /// The most nonces the local door keeps of the hellos it took. Only a hello with a good proof is kept, so only the holder of
 /// a device's key can fill it, and a desktop says one hello for each local address it dials.
 pub const NONCES_MAX: usize = 256;
-/// The most sockets one peer address may hold before a hello on the local door, as the relay holds one source group to 4
-/// (threat model RT-2): with `UNAUTH_MAX` at 8, one device can never fill the pool, so it can never evict another's socket.
+/// The most sockets one source group (`source_group`: an IPv4 address or an IPv6 /64) may hold before a hello on the local
+/// door, as the relay holds one to 4 (threat model RT-2). With `UNAUTH_MAX` at 8, one group can never fill the pool; what
+/// keeps a device that holds two groups from evicting a paired desktop's socket is the order `Unauth::admit` evicts in.
 pub const PEER_WAITING_MAX: usize = 4;
 /// Messages waiting for one phone's thread. Two of the largest messages a channel carries (4 MiB, 65 frames each) fit, so
 /// no burst the machine really sends is refused, and no more than 8 MiB waits for a phone that has stopped reading.
@@ -179,7 +180,7 @@ struct Inner {
     origin: String,
     devices: Mutex<HashMap<String, [u8; 32]>>,
     phones: Mutex<HashMap<u32, Phone>>,
-    /// Each socket waiting for its hello, with the address it came from.
+    /// Each socket waiting for its hello, with the source group it came from (`source_group`).
     unauth: Mutex<VecDeque<(Arc<TcpStream>, IpAddr)>>,
     /// The local door's record of the hellos it took (`local_hello_ok`). Locked only inside `devices`' lock.
     nonces: Mutex<Nonces>,
@@ -350,6 +351,23 @@ fn close_with(ws: &mut WebSocket<TcpStream>, code: u16, reason: &'static str) {
     }
 }
 
+/// The source group a peer is counted in, as the relay counts one (threat model RT-2; `relaySourceGroup` in
+/// apps/api/src/relay.ts): an IPv4 address on its own, an IPv4 address written as IPv6 as that IPv4 address, and any other
+/// IPv6 address by its /64. A device on an IPv6 network holds several addresses in its /64 and may take as many more as it
+/// likes, so a cap counted by address would give it four places for each.
+pub fn source_group(peer: IpAddr) -> IpAddr {
+    match peer {
+        IpAddr::V4(_) => peer,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => {
+                let s = v6.segments();
+                IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+            }
+        },
+    }
+}
+
 /// Holds a waiting place until the valid hello or any early return. Socket identity keeps an evicted guard from
 /// removing the socket that replaced it.
 struct Unauth {
@@ -358,23 +376,31 @@ struct Unauth {
     started: Instant,
 }
 impl Unauth {
-    /// A waiting place for `tcp`, which came from `peer`, or None when the local door refuses it: that address already
-    /// holds `PEER_WAITING_MAX` places. A full pool otherwise gives up its oldest socket for the new one, so a paired
-    /// device is never kept out by silent sockets; the per-address cap is what keeps one device from being every socket
-    /// in the pool and so evicting the rest. (The tailnet's door cannot tell its peers apart: every one arrives from
-    /// 127.0.0.1, through `tailscale serve`.)
+    /// A waiting place for `tcp`, which came from `peer`, or None when the local door refuses it: `peer`'s source group
+    /// already holds `PEER_WAITING_MAX` places. A full pool otherwise gives up a socket for the new one, so a paired device
+    /// is never kept out by silent sockets, and the socket it gives up is the oldest of the group that holds the most
+    /// places. The cap alone would not keep a paired desktop's socket: one device on a network with IPv6 holds two groups,
+    /// its IPv4 address and its /64, so it can fill all 8 places and, oldest first, open sockets until the desktop's is
+    /// the oldest. Taken from the largest group, a group that holds fewer places than another is never the one evicted,
+    /// so a desktop's one waiting socket gives way only when eight groups hold one each. (The tailnet's door cannot tell
+    /// its peers apart: every one arrives from 127.0.0.1, through `tailscale serve`, so its one group gives up its oldest.)
     fn admit(inner: &Arc<Inner>, tcp: &TcpStream, peer: IpAddr) -> Option<Self> {
         let socket = Arc::new(tcp.try_clone().ok()?);
+        let group = source_group(peer);
         let mut pool = inner.unauth.lock_or_recover();
-        if inner.local && pool.iter().filter(|(_, from)| *from == peer).count() >= PEER_WAITING_MAX {
+        // The pool holds at most `UNAUTH_MAX` sockets, so counting a group's places again for each is cheap.
+        let held = |pool: &VecDeque<(Arc<TcpStream>, IpAddr)>, g: IpAddr| pool.iter().filter(|(_, from)| *from == g).count();
+        if inner.local && held(&pool, group) >= PEER_WAITING_MAX {
             return None;
         }
         if pool.len() >= UNAUTH_MAX {
-            if let Some((oldest, _)) = pool.pop_front() {
-                let _ = oldest.shutdown(Shutdown::Both);
+            let most = pool.iter().map(|(_, g)| held(&pool, *g)).max().unwrap_or(0);
+            let index = pool.iter().position(|(_, g)| held(&pool, *g) == most);
+            if let Some((evicted, _)) = index.and_then(|i| pool.remove(i)) {
+                let _ = evicted.shutdown(Shutdown::Both);
             }
         }
-        pool.push_back((socket.clone(), peer));
+        pool.push_back((socket.clone(), group));
         Some(Self { inner: inner.clone(), socket: Some(socket), started: Instant::now() })
     }
 
@@ -1360,6 +1386,73 @@ mod tests {
         let places: Vec<_> = (0..UNAUTH_MAX).map(|_| Unauth::admit(&tailnet.inner, &pair().0, IpAddr::from([127, 0, 0, 1]))).collect();
         assert!(places.iter().all(Option::is_some));
         assert!(heard.all().is_empty());
+    }
+
+    #[test]
+    fn a_source_group_is_an_ipv4_address_or_an_ipv6_64_as_the_relay_counts_it() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(source_group(ip("192.168.1.66")), ip("192.168.1.66"));
+        assert_ne!(source_group(ip("192.168.1.66")), source_group(ip("192.168.1.67")));
+        // an IPv4 address written as IPv6 is that IPv4 address, as `relaySourceGroup` reads it
+        assert_eq!(source_group(ip("::ffff:192.168.1.66")), ip("192.168.1.66"));
+        assert_eq!(source_group(ip("fd12:3456:789a:1:aaaa:bbbb:cccc:dddd")), ip("fd12:3456:789a:1::"));
+        assert_eq!(source_group(ip("fd12:3456:789a:1::1")), source_group(ip("fd12:3456:789a:1:ffff::9")));
+        assert_ne!(source_group(ip("fd12:3456:789a:1::1")), source_group(ip("fd12:3456:789a:2::1")));
+        assert_eq!(source_group(ip("fe80::1")), source_group(ip("fe80::aaaa:bbbb:cccc:dddd")));
+    }
+
+    /// One device holds more than one address: an IPv6 host has several in its /64 and may take as many more as it likes,
+    /// and on a network with IPv6 it has an IPv4 address too. The cap counts each /64 once, and a full pool gives up the
+    /// oldest socket of the group that holds the most places, so a device that fills all 8 from its two groups and goes on
+    /// opening sockets, with a new IPv6 address each time, never evicts a paired desktop's one waiting socket. Evicting the
+    /// oldest instead, the desktop's goes at the device's fifteenth socket after it.
+    #[test]
+    fn one_device_with_many_addresses_never_evicts_a_paired_desktops_waiting_socket() {
+        let (d, heard) = local_door(Duration::from_secs(30), IDLE);
+        let v6 = |n: u16| IpAddr::from([0xfd12, 0x3456, 0x789a, 0x1, 0, 0, 0, n]);
+        let v4 = IpAddr::from([192, 168, 1, 66]);
+        let mut device = Vec::new();
+        // six addresses in one /64 hold four places between them
+        for n in 1..=6u16 {
+            let (door_end, peer) = pair();
+            let place = Unauth::admit(&d.inner, &door_end, v6(n));
+            assert_eq!(place.is_some(), usize::from(n) <= PEER_WAITING_MAX, "address {n} of one /64");
+            device.push((place, peer));
+        }
+        // its IPv4 address holds four more, and the pool is full of the device's sockets
+        for _ in 0..PEER_WAITING_MAX {
+            let (door_end, peer) = pair();
+            device.push((Some(Unauth::admit(&d.inner, &door_end, v4).expect("its IPv4 address's places")), peer));
+        }
+        assert_eq!(waiting(&d), UNAUTH_MAX);
+        // a paired desktop's socket still gets a place: one of the device's gives way
+        let (door_end, mut desktop) = pair();
+        let place = Unauth::admit(&d.inner, &door_end, IpAddr::from([192, 168, 1, 20])).expect("the desktop's place");
+        let mine = place.socket.clone().unwrap();
+        let in_pool = || d.inner.unauth.lock().unwrap().iter().any(|(s, _)| Arc::ptr_eq(s, &mine));
+        assert!(in_pool());
+        // and stays, however many more the device opens from either group
+        for n in 0..40u16 {
+            let (door_end, peer) = pair();
+            device.push((Unauth::admit(&d.inner, &door_end, if n % 2 == 0 { v4 } else { v6(100 + n) }), peer));
+            assert!(in_pool(), "the desktop's waiting socket was evicted by the device's socket {n} after it");
+            assert_eq!(waiting(&d), UNAUTH_MAX);
+        }
+        assert!(held_open(&mut desktop), "the desktop's waiting socket was shut");
+        drop(place);
+        assert!(heard.all().is_empty());
+        // the tailnet's door has one group, 127.0.0.1, so a ninth gives up the oldest, as it always did
+        let tailnet = door(&Arc::new(Heard::default()), AUTH_WAIT);
+        let mut places: Vec<_> = (0..=UNAUTH_MAX)
+            .map(|_| {
+                let (door_end, peer) = pair();
+                (Unauth::admit(&tailnet.inner, &door_end, IpAddr::from([127, 0, 0, 1])).expect("a place"), peer)
+            })
+            .collect();
+        assert!(ended(&mut places[0].1), "the tailnet door's oldest is still held");
+        for (_, peer) in &mut places[1..] {
+            assert!(held_open(peer), "a newer socket on the tailnet door was shut");
+        }
     }
 
     #[test]
