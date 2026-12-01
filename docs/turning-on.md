@@ -108,8 +108,8 @@ Check: write to the account from a phone. The message shows on the shop's Messag
 send the owner its approval link: on the link the owner agrees to cloud work once and approves, and the reply arrives in
 LINE. A token LINE refuses is caught at Connect, before anything is stored.
 
-Manut AI's own account, for the owner's cards and morning brief, has nothing to connect yet: that code is parked on
-`backup/feat/owner-line-cards`, outside `pilot/week-1`.
+Manut AI's own account, for the owner's cards and morning brief, has nothing to connect in `pilot/week-1` yet: draft pull
+request #124 (item 188) ports that code from `backup/feat/owner-line-cards`, off by default, and its own steps come with it.
 
 ### What turning on does not cover
 
@@ -207,7 +207,7 @@ inside the included 5 GB-month. A page opened 10,000 times a month is 10,000 Wor
 
 | What | Why it waits | Details |
 | --- | --- | --- |
-| LINE: approval cards and the morning brief on LINE, the LINE client, LINE Login | Parked by the owner on 23 November (`backup/feat/owner-line-cards` holds the cards and the brief, not merged). The owner is making Manut AI's own free LINE Official Account for the cards (1 Dec 2026) | `docs/connectors.md`, 1 |
+| LINE: approval cards and the morning brief on LINE, the LINE client, LINE Login | Parked by the owner on 23 November (`backup/feat/owner-line-cards` holds the cards and the brief; draft pull request #124, item 188, ports them onto `pilot/week-1`, off by default). The owner is making Manut AI's own free LINE Official Account for the cards (1 Dec 2026) | `docs/connectors.md`, 1 |
 | Payments: PromptPay billing, payment slips, refunds | Parked by the owner on 23 November | `docs/plan.md` |
 | FlowAccount for Ton's books | FlowAccount's Open API is by application, as an app partner, with a 30-day sandbox; each shop needs a Pro Business plan | `docs/connectors.md`, 4a |
 | Shopee, Lazada and Meta | Shopee's chat API is closed; Lazada and Meta need applications | `docs/connectors.md` |
