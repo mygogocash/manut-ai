@@ -1652,10 +1652,11 @@ type OwnerCard = {
     card inside LINE's 24-hour retry-key window. A card already sent is answered as it stands, and one being pushed
     holds its claim for 2 minutes (`card_sending`).
 - **The morning brief.**
-  - It runs on the API Worker's cron triggers `0 1 * * *` and `30 1 * * *` (UTC), which are 08:00 and 08:30 in
-    Bangkok, set for every environment in `apps/api/wrangler.jsonc`. A cron trigger fits better than the schedule
-    object: that object holds each tenant's own routines, which mint tasks under consent and funding, while the
-    brief is one environment-wide job over the pilot's shops.
+  - It runs on the API Worker's cron trigger `0,30 1 * * *` (UTC), which fires at 08:00 and 08:30 in Bangkok, set for
+    every environment in `apps/api/wrangler.jsonc`. Both runs are one trigger because the Workers Free plan allows five
+    cron triggers in the whole account, and two in each of three environments would be six. A cron trigger fits better
+    than the schedule object: that object holds each tenant's own routines, which mint tasks under consent and
+    funding, while the brief is one environment-wide job over the pilot's shops.
   - Each linked owner of a live shop gets one message about yesterday, the Bangkok calendar day before the run:
     customer messages, replies sent (confirmed, with their send begun yesterday) and payments recorded (customers'
     order payments). It also gives the replies waiting for the owner now, with a button to the one that has waited

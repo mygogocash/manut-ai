@@ -593,7 +593,7 @@ describe("the morning brief", () => {
     await customerWrites(shop, "มีของไหม");
     await setFlags({ ownerLine: false });
     const context = createExecutionContext();
-    await worker.scheduled(createScheduledController({ scheduledTime: tomorrowMorning(), cron: "0 1 * * *" }),
+    await worker.scheduled(createScheduledController({ scheduledTime: tomorrowMorning(), cron: "0,30 1 * * *" }),
       bindings, context);
     await waitOnExecutionContext(context);
     expect(briefsTo(owner)).toEqual([]);
@@ -612,7 +612,7 @@ describe("the morning brief", () => {
     const owner = await linkOwner(shop);
     await customerWrites(shop, "ราคาเท่าไหร่คะ");
     const context = createExecutionContext();
-    await worker.scheduled(createScheduledController({ scheduledTime: tomorrowMorning(), cron: "0 1 * * *" }),
+    await worker.scheduled(createScheduledController({ scheduledTime: tomorrowMorning(), cron: "0,30 1 * * *" }),
       bindings, context);
     await waitOnExecutionContext(context);
     expect(briefsTo(owner)).toHaveLength(1);

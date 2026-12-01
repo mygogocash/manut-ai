@@ -2450,9 +2450,9 @@ export default {
     return json({ error: "not_found" }, 404);
   },
 
-  /// The Worker's cron triggers (wrangler.jsonc): the owners' morning brief
-  /// on LINE at 08:00 Bangkok time, and a second run at 08:30 that retries
-  /// what the first could not finish (owner-line.ts). A shop's brief is
+  /// The Worker's cron trigger (wrangler.jsonc, `0,30 1 * * *`): the owners'
+  /// morning brief on LINE at 08:00 Bangkok time, and a second run at 08:30
+  /// that retries what the first could not finish (owner-line.ts). A shop's brief is
   /// claimed for its date before it is sent and carries a retry key made from
   /// the shop and the date, so neither run, nor the platform running one
   /// again, sends it twice. With `ownerLine` off it sends nothing; expired
