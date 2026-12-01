@@ -393,13 +393,18 @@ fn answer_with(
         }
         _ => return Err("not an answer".into()),
     };
-    let asked = state.asked.lock().unwrap().take();
+    // The question is used up only once the answer is taken, under its lock, so an answer is still used once, and a save that
+    // fails leaves the card able to answer again, not only to cancel (153f review).
+    let mut asked = state.asked.lock().unwrap();
     if !asked.is_some_and(|at| at.elapsed() < ASK_VALID_FOR) {
+        asked.take();
         return Err("nothing was asked".into());
     }
     if always {
         settings::write(home, None, Some(choice.word()))?;
     }
+    asked.take();
+    drop(asked);
     *state.decided.lock().unwrap() = Some(choice);
     exit();
     Ok(())
@@ -491,6 +496,22 @@ mod tests {
         ));
         std::fs::create_dir_all(&home).unwrap();
         home
+    }
+
+    #[test]
+    fn a_saved_answer_that_cannot_be_written_leaves_the_card_able_to_answer() {
+        let home = home();
+        // the saved answer has nowhere to go
+        std::fs::write(home.join(".manut"), b"not a folder").unwrap();
+        let state = QuitState::default();
+        *state.asked.lock().unwrap() = Some(Instant::now());
+        let mut exits = 0;
+        assert!(answer_with(&state, &home, "stop", true, || exits += 1).is_err());
+        assert_eq!((exits, *state.decided.lock().unwrap()), (0, None));
+        // the card can still answer, not only cancel
+        assert!(answer_with(&state, &home, "stop", false, || exits += 1).is_ok());
+        assert_eq!((exits, *state.decided.lock().unwrap()), (1, Some(Choice::Stop)));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
