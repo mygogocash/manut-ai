@@ -202,6 +202,26 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("draws a terminal's window with the minimal screens first and the terminal's own parts after, and a lane's window never loads them", async () => {
+    light(null);
+    const { startSecondary } = await import("./secondary");
+    await startSecondary({ label: "secondary", role: "secondary", target: { kind: "lane", laneId: "lane-1" }, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(seen.rendered).toHaveLength(1);
+    seen.rendered.length = 0;
+    vi.resetModules();
+    // a terminal reads the page's own monospace stack for its font; this page is a stand-in with no styles
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+    const again = await import("./secondary");
+    await again.startSecondary({ label: "secondary", role: "secondary", target: { kind: "session-terminal", sessionId: "session-1" }, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 });
+    // the screens that say it is loading are drawn first, as any second window draws them, and the terminal's parts replace them after
+    expect(Object.keys(seen.rendered[0][1].props)).toEqual(["model"]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(seen.rendered).toHaveLength(2);
+    expect(Object.keys(seen.rendered[1][1].props).sort()).toEqual(["display", "model", "surface"]);
+    expect(seen.evaluated).toEqual([]);
+  });
+
   it("draws nothing for a page with no element to draw into, and still reads", async () => {
     light(null);
     page.document = { documentElement: html, getElementById: () => null };
@@ -274,7 +294,7 @@ function reach(entry: string, stopAt: readonly string[] = []) {
 }
 
 describe("what a window's entry can reach", () => {
-  it("is, for a secondary, the view client, the shell commands, the protocol, the screens, the lane view, the pane beside it and their actions, and their words, and nothing else", () => {
+  it("is, for a secondary, the view client, the shell commands, the protocol, the screens, the lane view, the pane beside it and their actions, a terminal's display parts, and their words, and nothing else", () => {
     const { files, packages, styles, data } = reach("windows/secondary.ts");
     // the words are the four dictionaries, whose modules import each other and React and nothing of the app
     expect(files.filter((f) => f.startsWith("i18n/")).length).toBeGreaterThan(600);
@@ -290,9 +310,27 @@ describe("what a window's entry can reach", () => {
       "code/useDesignFrame.ts",
       "lib/ime.ts",
       "lib/secrets.ts",
+      // what a terminal's window adds (item 163j), reached only by a dynamic import when the window's target is a terminal: the display
+      // and its passive xterm, the wire it is sent over, and the pure terminal modules that give it the main window's look, its input
+      // method and its paste confirm. Not one of them starts, closes, acknowledges or answers anything, and none is an owner: the owner of
+      // a terminal (sessions/termOwner.ts), the engine and the sessions store are not here.
+      "sessions/term/appColors.ts",
+      "sessions/term/capture-reasons.ts",
+      "sessions/term/engine-find.ts",
+      "sessions/term/engine-ime.ts",
+      "sessions/term/find-colors.ts",
+      "sessions/term/fonts.ts",
+      "sessions/term/input-origin.ts",
+      "sessions/term/look.ts",
+      "sessions/term/park.ts",
+      "sessions/term/paste-guard.ts",
+      "sessions/term/settings.ts",
+      "sessions/term/themes-orca.ts",
+      "sessions/term/themes.ts",
       "windows/LaneView.tsx",
       "windows/PaneView.tsx",
       "windows/SecondaryView.tsx",
+      "windows/TerminalView.tsx",
       "windows/bridge.ts",
       "windows/intentRunner.ts",
       "windows/laneActions.ts",
@@ -301,12 +339,37 @@ describe("what a window's entry can reach", () => {
       "windows/secondary.ts",
       "windows/secondaryModel.ts",
       "windows/secondaryPage.tsx",
+      "windows/terminalDisplay.ts",
+      "windows/terminalPage.tsx",
+      "windows/terminalPresentation.ts",
+      "windows/terminalSurface.ts",
+      "windows/terminalWire.ts",
+      "windows/terminalWords.ts",
       "windows/types.ts",
       "windows/viewClient.ts",
     ]);
-    expect(packages).toEqual(["@manut/mask-secrets", "@tauri-apps/api/core", "@tauri-apps/api/event", "react", "react-dom/client"]);
+    expect(packages).toEqual([
+      "@manut/mask-secrets",
+      "@tauri-apps/api/core",
+      "@tauri-apps/api/event",
+      "@xterm/addon-fit",
+      "@xterm/addon-search",
+      "@xterm/addon-unicode-graphemes",
+      "@xterm/xterm",
+      "@xterm/xterm/css/xterm.css",
+      "react",
+      "react-dom/client",
+    ]);
     expect(data).toEqual(["code/designModePolicy.json"]);
-    expect(styles).toEqual(["theme/base.css", "theme/contrast.css", "theme/fonts.css", "theme/tokens.css", "windows/secondary.css"]);
+    expect(styles).toEqual(["sessions/term/fonts.css", "sessions/term/paste-guard.css", "theme/base.css", "theme/contrast.css", "theme/fonts.css", "theme/tokens.css", "windows/secondary.css"]);
+  });
+
+  it("reaches no owner of anything from the second window's entry, by name, including the owner of a terminal", () => {
+    const { files } = reach("windows/secondary.ts");
+    // 163h's owner of the pane and 163g's commands of main about the window are owners too (merged in train 18)
+    for (const owner of ["sessions/termOwner.ts", "sessions/terminals.ts", "sessions/sessions.ts", "sessions/term/engine.ts", "state/store.ts", "windows/terminalBinding.ts", "windows/terminalMove.ts", "windows/owner.ts", "windows/laneOwner.ts", "windows/paneOwner.ts", "windows/displayShell.ts", "windows/main.tsx"]) {
+      expect(files, owner).not.toContain(owner);
+    }
   });
 
   it("is, for the bootstrap before the shell has answered, the shell commands and the question whether this is a shell", () => {

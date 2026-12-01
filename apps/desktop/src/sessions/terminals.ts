@@ -100,9 +100,21 @@ export function createTerminals(d: TerminalsDeps) {
   /** The owner of each terminal's program: its output and credit, its replies and the person's input, its size (termOwner.ts).
    *  Made when first asked for, so a record built by hand in a test has one too. */
   const owners = new WeakMap<Term, TermOwner>();
+  const idOf = (t: Term): string | undefined => {
+    for (const [id, v] of terms) if (v === t) return id;
+    return undefined;
+  };
   const ownerOf = (t: Term): TermOwner => {
     let o = owners.get(t);
-    if (!o) owners.set(t, (o = new TermOwner(t)));
+    if (!o) {
+      // The person's bytes that reached the program from a display in another window mark the row used, as the keys pressed on the
+      // page do through TERM_INPUT_EVENT: `pressed` does nothing the second time, and the terminal's own replies never count
+      // (item 163j). Without it, a conversation typed only in the second window would read as unused and be started again as new.
+      owners.set(t, (o = new TermOwner(t, { input: (_data, origin) => {
+        const id = origin === "user" ? idOf(t) : undefined;
+        if (id !== undefined) pressed(id, t);
+      } })));
+    }
     return o;
   };
 
@@ -905,6 +917,12 @@ export function createTerminals(d: TerminalsDeps) {
   return {
     setLook,
     termRuns,
+    /** Session `id`'s terminal owner (termOwner.ts), null while it has no terminal in this page load. What carries its screen to a
+     *  display in another window reads and drives the terminal through it and nothing else (windows/terminalBinding.ts). */
+    ownerFor: (id: string): TermOwner | null => {
+      const t = terms.get(id);
+      return t ? ownerOf(t) : null;
+    },
     startTerm,
     pressed,
     tellSize,

@@ -15,10 +15,11 @@
 // them), and meanwhile the ones after it wait outside the xterm, so a display's copy and its later frames agree to the byte.
 import type { IDisposable, Terminal } from "@xterm/xterm";
 import type { SerializeAddon } from "@xterm/addon-serialize";
-import { feed, loadSerialize } from "./term/engine";
+import { feed, keepLive, loadSerialize } from "./term/engine";
 import { holdsPicture } from "./term/engine-image";
 import { terminalInput } from "./term/input-origin";
 import { cannotPark, carriedOf, extras, innerOf, type Carried } from "./term/park";
+import type { CaptureReason } from "./term/capture-reasons";
 import { RESIZE_SETTLE_MS, utf8 } from "./sessionPure";
 import type { TermIo } from "./sessionTypes";
 
@@ -89,6 +90,9 @@ export class TermOwner {
   private connected = false;
   private resizing = false;
   private disposed = false;
+  /** the terminal is held out of parking because a display may be reading it (item 163j, `link`) */
+  private linked = false;
+  private readonly listeners = new Set<() => void>();
   /** the xterm says which of its bytes the person typed: without that no display is ever offered */
   private provenance = false;
   generation = 0;
@@ -159,6 +163,7 @@ export class TermOwner {
     }
     this.frames.push({ kind: "output", data: op.data, generation: this.generation, sequence });
     this.bytes += bytes;
+    this.changed();
   }
 
   private pump(): void {
@@ -336,6 +341,39 @@ export class TermOwner {
     this.acknowledged = -1;
     this.active = null;
     this.needsSnapshot = true;
+    this.changed();
+  }
+
+  /** Tells whoever carries this terminal's frames to its display (windows/terminalBinding.ts) that there is something to do: a
+   *  frame waits, the copy of the screen ended and needs a fresh one, or the display was taken back or the terminal went. It is
+   *  only a wake-up: what to send is read from the owner when the listener runs. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  private changed(): void {
+    for (const fn of [...this.listeners]) fn();
+  }
+
+  /** A display may be reading this terminal, or none is: a terminal with one is kept from parking in the main window, which keeps
+   *  no pending wrap and so would leave the display's screen differing from the terminal's (item 163j). Reading `t.term` makes a
+   *  parked terminal again, which is the one thing wanted when a display is asked for, so a terminal is only read this way when
+   *  it is being linked, never when a display that was never linked goes. */
+  private link(on: boolean): void {
+    if (on === this.linked) return;
+    this.linked = on;
+    keepLive(this.t.term, on);
+  }
+
+  /** The program's end, or the terminal's removal, has happened: nothing more will come of this owner. */
+  get gone(): boolean {
+    return this.disposed;
+  }
+
+  /** The canonical screen's size. Reads the terminal, which makes a parked one again: ask only while a display holds it (`link`). */
+  get size(): { cols: number; rows: number } {
+    return { cols: this.t.term.cols, rows: this.t.term.rows };
   }
 
   /** A picture was placed in the canonical xterm (term/engine.ts `PICTURE_EVENT`). A copy of the screen has no image
@@ -347,6 +385,7 @@ export class TermOwner {
   /** Freeze synchronously, then capture between ordered output messages. No await splits serialization. */
   capture(): Promise<Capture> {
     this.connected = true;
+    this.link(true);
     this.invalidate();
     const generation = this.generation;
     let Serialize: typeof SerializeAddon | undefined;
@@ -354,10 +393,12 @@ export class TermOwner {
     return this.ordered<Capture>(
       () => {
         if (!this.connected || this.generation !== generation) return { supported: false, reason: "superseded" };
-        const fail = (reason: string): Capture => {
+        const fail = (reason: CaptureReason): Capture => {
           this.connected = false;
+          this.link(false);
           this.active = "main";
           this.needsSnapshot = false;
+          this.changed();
           return { supported: false, reason };
         };
         const canonical = this.t.term;
@@ -403,6 +444,25 @@ export class TermOwner {
     return this.frames[0] ? structuredClone(this.frames[0]) : null;
   }
 
+  /** What waits for the display, from the head: a snapshot alone, or the run of output frames behind the head up to `maxBytes`
+   *  (the first is always taken, so one large message is never stuck). A copy, so what is sent cannot change what is kept. The
+   *  frames stay queued until each is `delivered`: a stalled display holds no more than the owner's own bounds. */
+  peek(maxBytes: number): TransferFrame[] {
+    const head = this.frames[0];
+    if (!head) return [];
+    if (head.kind === "snapshot") return [structuredClone(head)];
+    const run: TransferFrame[] = [];
+    let used = 0;
+    for (const frame of this.frames) {
+      if (frame.kind !== "output") break;
+      const size = sizeOf(frame.data);
+      if (run.length && used + size > maxBytes) break;
+      run.push(structuredClone(frame));
+      used += size;
+    }
+    return run;
+  }
+
   delivered(stamp: Stamp): boolean {
     const head = this.frames[0];
     if (!head || stamp.generation !== this.generation || stamp.generation !== head.generation || stamp.sequence !== head.sequence) return false;
@@ -421,9 +481,11 @@ export class TermOwner {
   /** The display is gone (closed, failed, or the terminal was taken back): the keys and the size are the page's again. */
   close(): void {
     this.connected = false;
+    this.link(false);
     this.invalidate();
     this.needsSnapshot = false;
     this.active = "main";
+    this.changed();
   }
 
   get queued() {
@@ -449,5 +511,6 @@ export class TermOwner {
       if (op.kind === "barrier") op.abandon();
       else op.done();
     }
+    this.listeners.clear();
   }
 }
