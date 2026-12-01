@@ -1611,8 +1611,19 @@ mod tests {
         /// A listening TCP socket of this test's on `addr` and `port`, made as a server makes one: SO_REUSEADDR, as Node
         /// sets it on every server, and SO_REUSEPORT as well when `share`. It is made as the probe makes its own
         /// (`lone_socket`), so that no program another test starts meanwhile keeps it open after the test lets it go.
+        ///
+        /// It waits, up to five seconds, for the address to be bindable (`until`), since a test that has just seen the
+        /// address free (`free`) still cannot count on it: the probe that saw it free made a socket there and let it go
+        /// a moment before, and where macOS does not keep `FD_CLOFORK` a program another test of the crate started in
+        /// that moment holds the socket until it runs its own program (item 108n: CI's run 46724927412 failed here, at
+        /// 127.0.0.1 and port 36000, where it had not waited). An address that is still taken after the wait is held.
         fn server(addr: IpAddr, port: u16, share: bool) -> std::net::TcpListener {
-            try_server(addr, port, share).unwrap_or_else(|| panic!("{addr} {port} is taken"))
+            let mut made = None;
+            until(|| {
+                made = try_server(addr, port, share);
+                made.is_some()
+            });
+            made.unwrap_or_else(|| panic!("{addr} {port} is taken"))
         }
 
         /// `server`, or None when the address and port are taken.
@@ -1679,7 +1690,7 @@ mod tests {
         }
 
         /// Waits up to five seconds for `check`, so a test does not depend on how busy the machine is.
-        fn until(check: impl Fn() -> bool) -> bool {
+        fn until(mut check: impl FnMut() -> bool) -> bool {
             for _ in 0..500 {
                 if check() { return true; }
                 std::thread::sleep(Duration::from_millis(10));
@@ -1690,7 +1701,8 @@ mod tests {
         /// Whether nothing holds exactly `addr` and `port`, waiting up to five seconds for it. Where macOS does not keep
         /// `FD_CLOFORK` (the system on CI's runner takes the flag and drops it), a program another test starts holds every
         /// socket of this process, close-on-exec ones too, until it runs its own program, so a socket the test let go of
-        /// can stay a moment longer.
+        /// can stay a moment longer. The probe's own is such a socket, so an address that `free` has found free can be
+        /// taken again a moment later, and the test that binds there next waits for that too (`server`).
         fn free(addr: IpAddr, port: u16) -> bool {
             until(|| bound_at(addr, port) == Ok(false))
         }
@@ -1874,6 +1886,22 @@ mod tests {
             assert!(answer.is_ok(), "{answer:?}");
             waiting.join().unwrap();
             assert!(free(v6, port));
+            drop(preview);
+        }
+
+        /// A bind that is refused is tried again until the socket in the way is let go (item 108n): a program another test
+        /// started holds the probe's socket for a moment after the probe lets it go, and `server` binds there next.
+        #[test]
+        fn a_server_waits_for_the_socket_still_in_its_way_to_be_let_go() {
+            let v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
+            let (preview, port) = preview(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+            let in_the_way = server(v6, port, false);
+            let waiting = std::thread::spawn(move || server(v6, port, false));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!waiting.is_finished(), "a server bound, or gave up, while the address was still held");
+            drop(in_the_way);
+            // A server that gave up has panicked, which `join` reports.
+            drop(waiting.join().expect("the server never bound after the socket in its way was let go"));
             drop(preview);
         }
     }
