@@ -5,10 +5,11 @@
 //! permission. Tests drive the small Snapshot boundary with a stand-in and exercise the real ImageIO encoder headlessly.
 
 use crate::preview::Previews;
-use crate::running::{Kind, PortRow, Root};
+use crate::running::{Kind, Listener, PortRow, Root};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -27,8 +28,39 @@ const HEIGHT: u32 = 760;
 /// tens of seconds, so this is longer than the outpost's wait for an answer; a page that never loads still ends.
 const LOAD_PATIENCE: Duration = Duration::from_secs(60);
 
-fn allowed_port(port: u16, rows: &[PortRow]) -> bool {
-    port != 0 && rows.iter().any(|row| row.kind == Kind::Preview && row.ports.contains(&port))
+/// The previews' own listeners in a look at them: a preview's only, never a terminal's or a chat's, whatever port that is on.
+fn preview_listeners(rows: &[PortRow]) -> Vec<Listener> {
+    rows.iter().filter(|row| row.kind == Kind::Preview).flat_map(|row| row.listeners.iter().copied()).collect()
+}
+
+/// The loopback address a socket bound to `bound` is reached at, and none for any other. A socket on a network address is
+/// one the shop's network can reach, and a window must never be pointed there; a wildcard is reached at its own family's
+/// loopback. This one rule decides both what a window loads and what it must still find listening, so the two never differ.
+fn loopback_of(bound: IpAddr) -> Option<IpAddr> {
+    match bound {
+        IpAddr::V4(a) if a.is_loopback() => Some(bound),
+        IpAddr::V4(a) if a.is_unspecified() => Some(Ipv4Addr::LOCALHOST.into()),
+        IpAddr::V6(a) if a.is_loopback() => Some(bound),
+        IpAddr::V6(a) if a.is_unspecified() => Some(Ipv6Addr::LOCALHOST.into()),
+        _ => None,
+    }
+}
+
+/// The address a request for `port` loads: where one of the previews' own listeners on that port is reached, written as an
+/// address and never left to the name `localhost`, which can pick another program when two share a port (a preview on `::1`
+/// and a program on `127.0.0.1`). A socket bound to exactly a loopback address is preferred to a wildcard, which a program
+/// that binds a loopback address of its own can shadow, and IPv4 to IPv6 only to make the choice the same every time.
+fn loaded_address(listeners: &[Listener], port: u16) -> Option<IpAddr> {
+    if port == 0 { return None; }
+    listeners.iter().filter(|l| l.port == port).filter_map(|l| {
+        let to = loopback_of(l.addr)?;
+        Some(((l.addr.is_unspecified(), to.is_ipv6()), to))
+    }).min().map(|(_, to)| to)
+}
+
+/// Whether one of the previews' listeners is still the one `addr` and `port` reach.
+fn listens_at(listeners: &[Listener], addr: IpAddr, port: u16) -> bool {
+    port != 0 && listeners.iter().any(|l| l.port == port && loopback_of(l.addr) == Some(addr))
 }
 
 /// The previews this shell started, as the roots whose process trees are looked at for listeners. Only previews are offered:
@@ -41,27 +73,36 @@ fn ports(previews: &Previews) -> Result<Vec<PortRow>, String> {
     crate::running::lane_ports(&crate::user_home()?, &preview_roots(previews.roots()))
 }
 
-/// The answer to "is this one of the previews' ports" from what a look at them found. A look that failed (no home folder, no
-/// reader for the process table) answers no and never yes, so a shell that cannot see its previews opens nothing.
-fn owns_from(rows: Result<Vec<PortRow>, String>, port: u16) -> bool {
-    rows.is_ok_and(|rows| allowed_port(port, &rows))
+/// What a look at the previews found, as their listeners. A look that failed (no home folder, no reader for the process
+/// table) finds none and never some, so a shell that cannot see its previews opens nothing.
+fn listeners_from(rows: Result<Vec<PortRow>, String>) -> Option<Vec<Listener>> {
+    rows.ok().map(|rows| preview_listeners(&rows))
 }
 
-/// Whether a port is one this machine's own previews listen on, asked afresh each time since a preview can end at any
-/// moment. The shell's `Previews` answers it in the app; the tests give a fixed list, so the gates that call it are tested
-/// without starting a process.
+/// Where this machine's own previews listen, asked afresh each time since a preview can end at any moment. The shell's
+/// `Previews` answers it in the app; the tests give a list of their own, so the gates built on it are tested without
+/// starting a process. `None` is a look that failed, which never says yes.
 trait PreviewPorts: Send + Sync {
-    fn owns(&self, port: u16) -> bool;
+    fn listening(&self) -> Option<Vec<Listener>>;
+    /// The address a window for `port` loads, when one of the previews listens there.
+    fn address(&self, port: u16) -> Option<IpAddr> {
+        loaded_address(&self.listening()?, port)
+    }
+    /// Whether a preview still listens where `addr` and `port` reach.
+    fn owns(&self, addr: IpAddr, port: u16) -> bool {
+        self.listening().is_some_and(|listeners| listens_at(&listeners, addr, port))
+    }
 }
 impl PreviewPorts for Previews {
-    fn owns(&self, port: u16) -> bool {
-        owns_from(ports(self), port)
+    fn listening(&self) -> Option<Vec<Listener>> {
+        listeners_from(ports(self))
     }
 }
 
-fn origin(port: u16) -> Url {
-    // A request supplies only a number, never an address, hostname, path, query or credentials.
-    Url::parse(&format!("http://localhost:{port}/")).expect("a nonzero u16 makes a loopback URL")
+fn origin(addr: IpAddr, port: u16) -> Url {
+    // A request supplies only a number, never an address, hostname, path, query or credentials: the shell reads the address
+    // off the preview's own socket, so which program answers does not depend on how a name resolves.
+    Url::parse(&format!("http://{}/", SocketAddr::new(addr, port))).expect("a loopback address and a port make a URL")
 }
 
 fn navigation_allowed(url: &Url, expected: &Url) -> bool {
@@ -80,9 +121,30 @@ fn page_ready(loaded: bool, current: Option<&Url>, expected: &Url) -> Result<boo
     Err(())
 }
 
-/// The hook the window asks before every navigation, its own and its frames': `navigation_ok` for this preview's port.
-fn navigation_hook(expected: Url, previews: Arc<dyn PreviewPorts>, port: u16) -> impl Fn(&Url) -> bool + Send + 'static {
-    move |url| navigation_ok(url, &expected, || previews.owns(port))
+/// How old the newest look at a window's preview may be for the navigation hook to go on believing it.
+const STANDING_MAX_AGE: Duration = Duration::from_secs(5);
+
+/// What the newest look at a view's preview found, and when it was made. WebKit calls the navigation hook on the main
+/// thread, where a walk of the preview's processes (a table read for each of up to four hundred of them) stalls the whole
+/// app, so the hook never walks: it asks this, which every look the commands make writes. The commands run off the main
+/// thread and look at every picture, control and input, about once a second while anyone watches. A look older than
+/// `STANDING_MAX_AGE`, or none yet, is not believed, so a window that nobody looks at any more follows nothing.
+struct Standing(Mutex<Option<(Instant, bool)>>);
+impl Standing {
+    fn new() -> Self { Self(Mutex::new(None)) }
+    /// A look just made found the preview listening at the window's address (`true`) or not.
+    fn record(&self, owned: bool) { self.record_at(owned, Instant::now()); }
+    fn record_at(&self, owned: bool, at: Instant) { *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, owned)); }
+    /// Whether the newest look found the preview there, and is not older than `STANDING_MAX_AGE` at `now`.
+    fn holds(&self, now: Instant) -> bool {
+        matches!(*self.0.lock().unwrap_or_else(|e| e.into_inner()), Some((at, true)) if now.saturating_duration_since(at) <= STANDING_MAX_AGE)
+    }
+}
+
+/// The hook the window asks before every navigation, its own and its frames': `navigation_ok` for this preview's exact
+/// origin, and for the newest look at whether the preview still listens there (`Standing`), never a look of its own.
+fn navigation_hook(expected: Url, standing: Arc<Standing>) -> impl Fn(&Url) -> bool + Send + 'static {
+    move |url| navigation_ok(url, &expected, || standing.holds(Instant::now()))
 }
 
 /// What the window's page-load hook records: a page counts as loaded only once it has finished on the exact origin, and the
@@ -115,9 +177,10 @@ fn deliver_if_held(held: bool, cancelled: bool, deliver: impl FnOnce() -> Result
 
 /// What the window's own thread does with queued input, from the state it finds there and not the state its sender saw:
 /// only a view still in the slot, with Take control held and its page loaded, and whose sender has not given up, gets it.
-fn deliver(live: Option<&Live>, id: &str, abandoned: bool, send: impl FnOnce(u16) -> Result<(), String>) -> Result<bool, String> {
+/// `send` is told the exact origin the page must still be on.
+fn deliver(live: Option<&Live>, id: &str, abandoned: bool, send: impl FnOnce(&Url) -> Result<(), String>) -> Result<bool, String> {
     let view = live.filter(|v| v.id == id).ok_or("no_view")?;
-    deliver_if_held(view.held, abandoned || !view.ready.load(Ordering::Acquire), || send(view.port))
+    deliver_if_held(view.held, abandoned || !view.ready.load(Ordering::Acquire), || send(&origin(view.addr, view.port)))
 }
 
 /// Take control on or off. It arms only a loaded page, and only after `show` has put the title that says someone is in
@@ -210,7 +273,9 @@ impl Frames {
     }
 }
 
-struct Live { id: String, port: u16, title: String, control_title: String, held: bool, frames: Frames, ready: Arc<AtomicBool>, waiting_since: Arc<Mutex<Instant>> }
+/// `addr` and `port` are the exact socket of the preview this view was opened on, read off the preview's own listener when it
+/// opened and never changed: the window loads it, navigation is held to it, and every look finds it still listening.
+struct Live { id: String, port: u16, addr: IpAddr, title: String, control_title: String, held: bool, frames: Frames, ready: Arc<AtomicBool>, waiting_since: Arc<Mutex<Instant>>, standing: Arc<Standing> }
 
 pub struct Views {
     next: AtomicU64,
@@ -237,9 +302,14 @@ impl Views {
         views
     }
 
-    /// The opening boundary runs before a window is built. Only a live listener owned by a preview can reserve its slot.
+    /// The opening boundary runs before a window is built. Only a live listener owned by a preview can reserve its slot, and the
+    /// slot keeps the exact address that listener is reached at.
     fn prepare(&self, previews: &dyn PreviewPorts, port: u16, title: String, control_title: String) -> Result<String, String> {
-        if !previews.owns(port) { return Err("no_preview".into()); }
+        // Busy is asked first because it costs nothing: the look below reads the process table, and one for an opening that
+        // is refused anyway is wasted, again for each time a client asks while the window is open. It is asked once more when
+        // the slot is taken, since another opening can get in while this one looks.
+        if self.live.lock().unwrap_or_else(|e| e.into_inner()).is_some() { return Err("busy".into()); }
+        let Some(addr) = previews.address(port) else { return Err("no_preview".into()); };
         if [&title, &control_title].iter().any(|s| s.trim().is_empty() || s.chars().count() > 160 || s.chars().any(char::is_control)) {
             return Err("malformed".into());
         }
@@ -247,30 +317,41 @@ impl Views {
         {
             let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
             if live.is_some() { return Err("busy".into()); }
-            *live = Some(Live { id: id.clone(), port, title: title.clone(), control_title, held: false, frames: Frames::default(), ready: Arc::new(AtomicBool::new(false)), waiting_since: Arc::new(Mutex::new(Instant::now())) });
+            // The look above found the preview there, which is the first thing the window's navigation hook believes.
+            let standing = Arc::new(Standing::new());
+            standing.record(true);
+            *live = Some(Live { id: id.clone(), port, addr, title: title.clone(), control_title, held: false, frames: Frames::default(), ready: Arc::new(AtomicBool::new(false)), waiting_since: Arc::new(Mutex::new(Instant::now())), standing });
         }
         Ok(id)
     }
 
     fn open<R: Runtime>(&self, app: &AppHandle<R>, previews: &Arc<dyn PreviewPorts>, port: u16, title: String, control_title: String) -> Result<Opened, String> {
         let id = self.prepare(previews.as_ref(), port, title.clone(), control_title)?;
-        let (ready, waiting_since) = {
+        let (ready, waiting_since, addr, standing) = {
             let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
             let view = live.as_ref().filter(|v| v.id == id).ok_or("no_view")?;
-            (view.ready.clone(), view.waiting_since.clone())
+            (view.ready.clone(), view.waiting_since.clone(), view.addr, view.standing.clone())
         };
-        let expected = origin(port);
+        let expected = origin(addr, port);
         let load_origin = expected.clone();
-        let watched = previews.clone();
         let target = expected.clone();
+        // This window has no download hook, and must not get one. wry 0.57.1 (`wkwebview/navigation.rs`) answers a download
+        // action by whether a hook exists: with one it says Download whatever the hook will answer, and never asks the
+        // navigation hook, so a page's `<a download href="http://192.168.1.1/">`, or a Take control click on one, would make
+        // WebKit request an address outside the origin gate. With none it says Cancel before any request is made, and
+        // installs no download delegate, so no code here or in wry picks a place on this machine's disk for a file. A test
+        // reads this file for it.
         let result = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(target))
             .title(title).inner_size(WIDTH as f64, HEIGHT as f64).max_inner_size(2048.0, 1536.0).focused(false).visible(true)
             .incognito(true).devtools(false)
-            .on_navigation(navigation_hook(expected, watched, port))
+            .on_navigation(navigation_hook(expected, standing.clone()))
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_page_load(move |_, payload| page_loaded(&ready, &waiting_since, payload.event(), payload.url(), &load_origin))
             .build();
-        if result.is_err() || !previews.owns(port) {
+        // The look after the window was built is the newest one the window's first navigations will be held to.
+        let owned = previews.owns(addr, port);
+        standing.record(owned);
+        if result.is_err() || !owned {
             let _ = self.close(app, &id);
             return Err("no_preview".into());
         }
@@ -280,15 +361,19 @@ impl Views {
     /// Whether the page is loaded and showing, and an error when the window has to go: the preview ended, the page left its
     /// origin, or it did not load in time. A window that has to go is closed here, before the caller hears of it.
     fn check<R: Runtime>(&self, app: &AppHandle<R>, previews: &dyn PreviewPorts, id: &str) -> Result<bool, String> {
-        let (port, ready, waited_too_long) = {
+        let (port, addr, ready, waited_too_long, standing) = {
             let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
             let view = live.as_ref().filter(|v| v.id == id).ok_or("no_view")?;
             let waited = view.waiting_since.lock().unwrap_or_else(|e| e.into_inner()).elapsed() > LOAD_PATIENCE;
-            (view.port, view.ready.load(Ordering::Acquire), waited)
+            (view.port, view.addr, view.ready.load(Ordering::Acquire), waited, view.standing.clone())
         };
         let window = app.get_webview_window(LABEL).ok_or("no_view")?;
         let address = window.url().ok();
-        match look(previews.owns(port), ready, waited_too_long, address.as_ref(), &origin(port)) {
+        // This look walks the process table, on the thread the command runs on and never the main one; what it finds is what
+        // the window's navigation hook believes until the next look.
+        let owned = previews.owns(addr, port);
+        standing.record(owned);
+        match look(owned, ready, waited_too_long, address.as_ref(), &origin(addr, port)) {
             Look::Ready => Ok(true),
             Look::Loading => Ok(false),
             Look::Gone => { let _ = self.close(app, id); Err("no_preview".into()) }
@@ -341,9 +426,9 @@ impl Views {
             let live = views.live.lock().unwrap_or_else(|e| e.into_inner());
             // Recheck on the main thread immediately before eval, so release also drops input already in its queue.
             // tauri-runtime-wry's send_user_message executes inline when already on this thread.
-            let result = deliver(live.as_ref(), &id, queued_cancelled.load(Ordering::Acquire), |port| {
+            let result = deliver(live.as_ref(), &id, queued_cancelled.load(Ordering::Acquire), |expected| {
                 let window = app_on_main.get_webview_window(LABEL).ok_or("no_view".to_string())?;
-                if !window.url().is_ok_and(|url| navigation_allowed(&url, &origin(port))) { return Err("no_preview".into()); }
+                if !window.url().is_ok_and(|url| navigation_allowed(&url, expected)) { return Err("no_preview".into()); }
                 window.eval(source).map_err(|_| "no_view".to_string())
             });
             let _ = tx.send(result);
@@ -461,8 +546,17 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
+    /// The IPv4 loopback, where most test previews listen; `lo(port)` is the origin a window for one there is held to.
+    const LO: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    fn lo(port: u16) -> Url { origin(LO, port) }
+    fn on(addr: &str, port: u16) -> Listener { Listener { addr: addr.parse().unwrap(), port } }
     fn row(kind: Kind, ports: Vec<u16>) -> PortRow {
-        PortRow { kind, session: 1, folder: String::new(), ports, config: None, url: None }
+        let listeners = ports.iter().map(|&port| Listener { addr: LO, port }).collect();
+        PortRow { kind, session: 1, folder: String::new(), ports, listeners, config: None, url: None }
+    }
+    /// A row whose sockets are at the exact addresses a test names.
+    fn row_at(kind: Kind, sockets: &[(&str, u16)]) -> PortRow {
+        PortRow { listeners: sockets.iter().map(|(addr, port)| on(addr, *port)).collect(), ..row(kind, sockets.iter().map(|(_, port)| *port).collect()) }
     }
     fn png(size: usize) -> Raster {
         let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec(); bytes.resize(size.max(8), 0);
@@ -480,8 +574,9 @@ mod tests {
     #[test]
     fn refuses_a_port_this_machines_previews_did_not_open() {
         let rows = [row(Kind::Preview, vec![5173]), row(Kind::Pty, vec![9999]), row(Kind::Chat, vec![8888])];
-        assert!(allowed_port(5173, &rows)); assert!(!allowed_port(5174, &rows)); assert!(!allowed_port(9999, &rows));
-        assert!(!allowed_port(8888, &rows)); assert!(!allowed_port(5173, &[])); assert!(!allowed_port(0, &[row(Kind::Preview, vec![0])]));
+        let loads = |port, rows: &[PortRow]| loaded_address(&preview_listeners(rows), port);
+        assert_eq!(loads(5173, &rows), Some(LO)); assert_eq!(loads(5174, &rows), None); assert_eq!(loads(9999, &rows), None);
+        assert_eq!(loads(8888, &rows), None); assert_eq!(loads(5173, &[]), None); assert_eq!(loads(0, &[row(Kind::Preview, vec![0])]), None);
     }
     #[test]
     fn only_previews_are_offered_and_a_look_that_failed_opens_nothing() {
@@ -493,8 +588,58 @@ mod tests {
         assert!(preview_roots(vec![]).is_empty());
         // What the look found decides, and a look that could not be made never says yes.
         let found = || Ok(vec![row(Kind::Preview, vec![5173]), row(Kind::Pty, vec![9999])]);
-        assert!(owns_from(found(), 5173)); assert!(!owns_from(found(), 9999)); assert!(!owns_from(found(), 5174));
-        for failed in ["no home folder", "unsupported"] { assert!(!owns_from(Err(failed.into()), 5173), "{failed}"); }
+        let seen = Listening(Mutex::new(listeners_from(found()).unwrap()));
+        assert_eq!(seen.address(5173), Some(LO)); assert_eq!(seen.address(9999), None); assert_eq!(seen.address(5174), None);
+        assert!(seen.owns(LO, 5173) && !seen.owns(LO, 9999) && !seen.owns(LO, 5174));
+        // A look that failed is no answer at all, never "none listen", and through the trait it opens and keeps nothing.
+        for failed in ["no home folder", "unsupported"] { assert!(listeners_from(Err(failed.into())).is_none(), "{failed}"); }
+        struct LookFailed;
+        impl PreviewPorts for LookFailed { fn listening(&self) -> Option<Vec<Listener>> { None } }
+        assert_eq!(LookFailed.address(5173), None); assert!(!LookFailed.owns(LO, 5173));
+    }
+    #[test]
+    fn a_window_loads_the_address_its_preview_listens_on_and_never_the_other_program_on_the_port() {
+        let loads = |sockets: &[(&str, u16)], port| loaded_address(&preview_listeners(&[row_at(Kind::Preview, sockets)]), port);
+        // The case of item 108l: a preview on `::1` loads `::1`, and a name that may resolve to `127.0.0.1` is never used.
+        assert_eq!(loads(&[("::1", 5173)], 5173), Some("::1".parse().unwrap()));
+        assert_eq!(loads(&[("127.0.0.1", 5173)], 5173), Some(LO));
+        assert_eq!(loads(&[("127.0.0.2", 5173)], 5173), Some("127.0.0.2".parse().unwrap()));
+        // Another program's socket on the same port, in another kind of row, is not the preview's: the preview's own is loaded.
+        let rows = [row_at(Kind::Pty, &[("127.0.0.1", 5173)]), row_at(Kind::Chat, &[("::", 5173)]), row_at(Kind::Preview, &[("::1", 5173)])];
+        assert_eq!(loaded_address(&preview_listeners(&rows), 5173), Some("::1".parse().unwrap()));
+        assert!(!listens_at(&preview_listeners(&rows), LO, 5173));
+        // A wildcard is reached at its own family's loopback, and an exact loopback is preferred to one.
+        assert_eq!(loads(&[("0.0.0.0", 5173)], 5173), Some(LO));
+        assert_eq!(loads(&[("::", 5173)], 5173), Some("::1".parse().unwrap()));
+        assert_eq!(loads(&[("0.0.0.0", 5173), ("::1", 5173)], 5173), Some("::1".parse().unwrap()));
+        assert_eq!(loads(&[("::1", 5173), ("127.0.0.1", 5173)], 5173), Some(LO));
+        // An address the shop's network or the internet can reach is never loaded, nor is port 0 or another port.
+        for away in ["192.168.1.5", "10.0.0.2", "169.254.1.1", "8.8.8.8", "fe80::1", "2001:db8::1", "ff02::1"] {
+            assert_eq!(loads(&[(away, 5173)], 5173), None, "{away}");
+        }
+        assert_eq!(loads(&[("127.0.0.1", 0)], 0), None);
+        assert_eq!(loads(&[("127.0.0.1", 5173)], 5174), None);
+        // Whatever is chosen is something the gate then accepts, so a window never opens on a socket it would close at its first look.
+        for sockets in [&[("::1", 5173)][..], &[("0.0.0.0", 5173)], &[("::", 5173), ("127.0.0.3", 5173)], &[("0.0.0.0", 5173), ("::1", 5173)]] {
+            let listeners = preview_listeners(&[row_at(Kind::Preview, sockets)]);
+            assert!(listens_at(&listeners, loaded_address(&listeners, 5173).unwrap(), 5173), "{sockets:?}");
+        }
+    }
+    #[test]
+    fn the_gate_holds_the_address_as_well_as_the_port() {
+        let preview = preview_listeners(&[row_at(Kind::Preview, &[("::1", 5173)])]);
+        let v6: IpAddr = "::1".parse().unwrap();
+        assert!(listens_at(&preview, v6, 5173));
+        // The same port at the other loopback address is another program's, and so is a name's other answer.
+        assert!(!listens_at(&preview, LO, 5173));
+        assert!(!listens_at(&preview, "127.0.0.2".parse().unwrap(), 5173));
+        assert!(!listens_at(&preview, v6, 5174) && !listens_at(&preview, v6, 0));
+        // A wildcard covers its own family's loopback and no other address, and a network address is covered by nothing.
+        let wild = preview_listeners(&[row_at(Kind::Preview, &[("0.0.0.0", 5173)])]);
+        assert!(listens_at(&wild, LO, 5173) && !listens_at(&wild, v6, 5173) && !listens_at(&wild, "192.168.1.5".parse().unwrap(), 5173));
+        let lan = preview_listeners(&[row_at(Kind::Preview, &[("192.168.1.5", 5173)])]);
+        assert!(!listens_at(&lan, "192.168.1.5".parse().unwrap(), 5173));
+        assert!(!listens_at(&[], LO, 5173));
     }
     #[test]
     fn input_without_take_control_is_dropped() {
@@ -515,18 +660,23 @@ mod tests {
         assert_eq!(views.prepare(previews.as_ref(), 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
         assert!(views.live.lock().unwrap().is_none());
     }
-    /// Ports a test says this machine's previews listen on, which it can change under a live view.
-    struct Listening(Mutex<Vec<u16>>);
+    /// Where a test says this machine's previews listen, which it can change under a live view.
+    struct Listening(Mutex<Vec<Listener>>);
     impl Listening {
-        fn on(ports: &[u16]) -> Self { Self(Mutex::new(ports.to_vec())) }
+        /// `ports` on the IPv4 loopback.
+        fn on(ports: &[u16]) -> Self { Self(Mutex::new(ports.iter().map(|&port| Listener { addr: LO, port }).collect())) }
+        /// Sockets at exact addresses.
+        fn at(sockets: &[(&str, u16)]) -> Self { Self(Mutex::new(sockets.iter().map(|(addr, port)| on(addr, *port)).collect())) }
         fn stop(&self) { self.0.lock().unwrap().clear(); }
+        /// The previews listen at these sockets from now on.
+        fn move_to(&self, sockets: &[(&str, u16)]) { *self.0.lock().unwrap() = sockets.iter().map(|(addr, port)| on(addr, *port)).collect(); }
     }
     impl PreviewPorts for Listening {
-        fn owns(&self, port: u16) -> bool { self.0.lock().unwrap().contains(&port) }
+        fn listening(&self) -> Option<Vec<Listener>> { Some(self.0.lock().unwrap().clone()) }
     }
     fn live(port: u16) -> Live {
-        Live { id: "preview-1".into(), port, title: "Preview".into(), control_title: "Taking control".into(), held: false, frames: Frames::default(),
-            ready: Arc::new(AtomicBool::new(true)), waiting_since: Arc::new(Mutex::new(Instant::now())) }
+        Live { id: "preview-1".into(), port, addr: LO, title: "Preview".into(), control_title: "Taking control".into(), held: false, frames: Frames::default(),
+            ready: Arc::new(AtomicBool::new(true)), waiting_since: Arc::new(Mutex::new(Instant::now())), standing: Arc::new(Standing::new()) }
     }
     #[test]
     fn the_one_slot_is_reserved_only_for_a_port_a_preview_owns() {
@@ -549,19 +699,84 @@ mod tests {
         assert_eq!(views.prepare(&some, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("busy"));
         assert_eq!(views.live.lock().unwrap().as_ref().map(|v| v.port), Some(5173));
     }
+    /// Listeners a test hands out, and how many times it was asked: each ask is a walk of the process table in the app.
+    struct Counting { listeners: Vec<Listener>, looks: AtomicUsize }
+    impl PreviewPorts for Counting {
+        fn listening(&self) -> Option<Vec<Listener>> { self.looks.fetch_add(1, Ordering::Relaxed); Some(self.listeners.clone()) }
+    }
+    #[test]
+    fn a_busy_machine_answers_busy_before_it_reads_the_process_table() {
+        let (views, previews) = (Views::default(), Counting { listeners: vec![on("127.0.0.1", 5173)], looks: AtomicUsize::new(0) });
+        let looks = || previews.looks.load(Ordering::Relaxed);
+        let id = views.prepare(&previews, 5173, "Preview".into(), "Taking control".into()).unwrap();
+        assert_eq!(looks(), 1);
+        // The slot is taken: another opening is refused as busy, whatever port and words it brings, and costs no look at all.
+        for (port, title) in [(5173, "Preview"), (9999, "Preview"), (5173, ""), (0, "two\nlines")] {
+            assert_eq!(views.prepare(&previews, port, title.into(), "Taking control".into()).err().as_deref(), Some("busy"), "{port} {title:?}");
+        }
+        assert_eq!(looks(), 1);
+        assert_eq!(views.live.lock().unwrap().as_ref().map(|v| v.id.clone()), Some(id));
+        // With the slot free the next opening does look, and a port no preview listens on is still refused for it.
+        *views.live.lock().unwrap() = None;
+        assert_eq!(views.prepare(&previews, 9999, "Preview".into(), "Taking control".into()).err().as_deref(), Some("no_preview"));
+        assert_eq!(looks(), 2);
+    }
+    #[test]
+    fn the_navigation_hook_believes_only_a_recent_look_that_found_the_preview_there() {
+        let standing = Standing::new();
+        let t0 = Instant::now();
+        // No look yet is not believed.
+        assert!(!standing.holds(t0));
+        // A look that found it there is believed for `STANDING_MAX_AGE` and not a moment longer.
+        standing.record_at(true, t0);
+        assert!(standing.holds(t0) && standing.holds(t0 + STANDING_MAX_AGE));
+        assert!(!standing.holds(t0 + STANDING_MAX_AGE + Duration::from_millis(1)));
+        // A look that found it gone is not believed however recent, until a later look finds it there again.
+        standing.record_at(false, t0 + Duration::from_secs(1));
+        assert!(!standing.holds(t0 + Duration::from_secs(1)) && !standing.holds(t0 + Duration::from_secs(2)));
+        standing.record_at(true, t0 + Duration::from_secs(2));
+        assert!(standing.holds(t0 + Duration::from_secs(3)));
+        // A clock that reads before the look reads it as just made, and never fails.
+        assert!(standing.holds(t0));
+    }
+    #[test]
+    fn the_slot_an_opening_takes_starts_with_the_look_that_found_its_preview() {
+        // The window's first navigation is decided while it is still being built, before `open` makes a look of its own, so the
+        // look that let the opening through is what that navigation is held to.
+        let views = Views::default();
+        views.prepare(&Listening::on(&[5173]), 5173, "Preview".into(), "Taking control".into()).unwrap();
+        assert!(views.live.lock().unwrap().as_ref().unwrap().standing.holds(Instant::now()));
+    }
+    #[test]
+    fn a_new_window_is_believed_from_its_opening_and_every_look_renews_what_its_hook_believes() {
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let views = Views::default();
+        let ports = Arc::new(Listening::on(&[5173]));
+        let dynamic: Arc<dyn PreviewPorts> = ports.clone();
+        let id = views.open(&handle, &dynamic, 5173, "Preview".into(), "Taking control".into()).unwrap().view;
+        let standing = views.live.lock().unwrap().as_ref().unwrap().standing.clone();
+        // The opening's own looks found it there, so the window's first navigations are not refused for want of one.
+        assert!(standing.holds(Instant::now()));
+        // An old look is not believed; a look made now, by any command, makes it believed again, without the hook's help.
+        standing.record_at(true, Instant::now() - STANDING_MAX_AGE - Duration::from_secs(1));
+        assert!(!standing.holds(Instant::now()));
+        views.live.lock().unwrap().as_ref().unwrap().ready.store(true, Ordering::Release);
+        assert_eq!(views.check(&handle, ports.as_ref(), &id), Ok(true));
+        assert!(standing.holds(Instant::now()));
+    }
     #[test]
     fn navigation_needs_the_preview_to_still_own_its_port() {
-        let expected = origin(5173);
-        let same: Url = "http://localhost:5173/page".parse().unwrap();
+        let expected = lo(5173);
+        let same: Url = "http://127.0.0.1:5173/page".parse().unwrap();
         assert!(navigation_ok(&same, &expected, || true));
         assert!(!navigation_ok(&same, &expected, || false));
-        assert!(!navigation_ok(&origin(5174), &expected, || true));
+        assert!(!navigation_ok(&lo(5174), &expected, || true));
         // Another origin is refused without a look at the process table.
         assert!(!navigation_ok(&"https://example.com/".parse().unwrap(), &expected, || panic!("asked about a port for another origin")));
     }
     #[test]
     fn a_window_stays_only_while_its_preview_owns_the_port_inside_the_origin_and_loads_in_time() {
-        let expected = origin(5173);
+        let expected = lo(5173);
         let blank: Url = "about:blank".parse().unwrap();
         assert_eq!(look(true, true, false, Some(&expected), &expected), Look::Ready);
         assert_eq!(look(true, true, true, Some(&expected), &expected), Look::Ready);
@@ -570,8 +785,8 @@ mod tests {
         assert_eq!(look(false, true, false, Some(&expected), &expected), Look::Gone);
         assert_eq!(look(false, false, false, None, &expected), Look::Gone);
         // The page left the exact origin, or never loaded in time.
-        assert_eq!(look(true, true, false, Some(&origin(9999)), &expected), Look::Gone);
-        assert_eq!(look(true, false, false, Some(&origin(9999)), &expected), Look::Gone);
+        assert_eq!(look(true, true, false, Some(&lo(9999)), &expected), Look::Gone);
+        assert_eq!(look(true, false, false, Some(&lo(9999)), &expected), Look::Gone);
         assert_eq!(look(true, false, true, Some(&expected), &expected), Look::Gone);
     }
     #[test]
@@ -602,7 +817,7 @@ mod tests {
     #[test]
     fn queued_input_reaches_the_page_only_while_control_is_held_on_a_loaded_page() {
         let sent = AtomicUsize::new(0);
-        let send = |port: u16| { assert_eq!(port, 5173); sent.fetch_add(1, Ordering::Relaxed); Ok(()) };
+        let send = |expected: &Url| { assert_eq!(*expected, lo(5173)); sent.fetch_add(1, Ordering::Relaxed); Ok(()) };
         let mut view = live(5173);
         assert_eq!(deliver(Some(&view), "preview-1", false, send), Ok(false));
         view.held = true;
@@ -716,23 +931,32 @@ mod tests {
     }
     #[test]
     fn first_load_waits_without_destroying_a_new_window_and_other_origins_are_refused() {
-        let expected = origin(5173);
+        let expected = lo(5173);
         let blank: Url = "about:blank".parse().unwrap();
         assert_eq!(page_ready(false, None, &expected), Ok(false));
         assert_eq!(page_ready(false, Some(&blank), &expected), Ok(false));
         assert_eq!(page_ready(false, Some(&expected), &expected), Ok(false));
         assert_eq!(page_ready(true, Some(&expected), &expected), Ok(true));
         assert!(page_ready(true, Some(&blank), &expected).is_err());
-        assert!(page_ready(false, Some(&origin(9999)), &expected).is_err());
+        assert!(page_ready(false, Some(&lo(9999)), &expected).is_err());
     }
     #[test]
     fn navigation_stays_on_the_opened_previews_origin() {
-        let expected = origin(5173);
-        for good in ["http://localhost:5173/", "http://localhost:5173/path?q=x#f"] {
+        let expected = lo(5173);
+        for good in ["http://127.0.0.1:5173/", "http://127.0.0.1:5173/path?q=x#f"] {
             assert!(navigation_allowed(&good.parse().unwrap(), &expected));
         }
-        for bad in ["http://localhost:5174/", "http://127.0.0.1:5173/", "https://localhost:5173/", "http://localhost.evil:5173/", "http://user@localhost:5173/", "https://example.com/", "tauri://localhost", "about:blank", "data:text/html,x"] {
+        // `localhost` is refused too: it may resolve to the other address, where another program can be listening.
+        for bad in ["http://127.0.0.1:5174/", "http://localhost:5173/", "http://[::1]:5173/", "http://127.0.0.2:5173/", "https://127.0.0.1:5173/", "http://127.0.0.1.evil:5173/", "http://user@127.0.0.1:5173/", "https://example.com/", "tauri://localhost", "about:blank", "data:text/html,x"] {
             assert!(!navigation_allowed(&bad.parse().unwrap(), &expected), "{bad}");
+        }
+        // A preview on `::1` is held to `::1`: the IPv4 loopback and the name are the other program's.
+        let v6 = origin("::1".parse().unwrap(), 5173);
+        assert_eq!(v6.as_str(), "http://[::1]:5173/");
+        assert!(navigation_allowed(&"http://[::1]:5173/page".parse().unwrap(), &v6));
+        assert!(navigation_allowed(&"http://[0:0:0:0:0:0:0:1]:5173/".parse().unwrap(), &v6));
+        for bad in ["http://127.0.0.1:5173/", "http://localhost:5173/", "http://[::1]:5174/", "http://[::ffff:127.0.0.1]:5173/", "http://[::2]:5173/"] {
+            assert!(!navigation_allowed(&bad.parse().unwrap(), &v6), "{bad}");
         }
     }
     #[test]
@@ -784,6 +1008,21 @@ mod tests {
         assert_eq!(fit(&Broken, invalid).err().as_deref(), Some("bad_picture"));
     }
     #[test]
+    fn the_window_has_no_download_hook_so_wry_cancels_a_download_before_any_request_is_made() {
+        // wry 0.57.1 (`wkwebview/navigation.rs`) answers a download action by whether a download hook exists. With one it
+        // says Download and never asks the navigation hook, so a page's `<a download href="http://192.168.1.1/">`, or a Take
+        // control click on one, makes WebKit request an address outside the origin gate; with none it says Cancel before any
+        // request is made. No builder can be asked what it was given, so the source is read, as for the snapshot's calls
+        // below. Only lines of code are read, so the comment in `open` can say why, and each needle is written in pieces so
+        // that this test's own text cannot be what it finds.
+        let source = include_str!("preview_view.rs");
+        let code = source.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        assert!(!code.contains(concat!("on_down", "load")), "a download hook makes wry answer Download without asking the navigation hook");
+        assert!(!code.contains(concat!("Download", "Event")), "nothing here has a download event to answer");
+        // The builder this reads still holds its other hooks, so a rename of the file's calls cannot turn the above into a pass.
+        assert!(code.contains(concat!(".on_navi", "gation(navigation_hook(")) && code.contains(concat!(".on_new_", "window(")));
+    }
+    #[test]
     fn native_snapshot_source_has_no_screen_capture_or_permission_request() {
         let source = include_str!("preview_view/mac.rs");
         for forbidden in ["CGWindowListCreateImage", "CGRequestScreenCaptureAccess", "CGPreflightScreenCaptureAccess", "SCShareableContent", "SCScreenshotManager", "CGDisplayCreateImage"] {
@@ -819,15 +1058,49 @@ mod tests {
         assert!(handle.get_webview_window(LABEL).is_some());
         assert_eq!(views.live.lock().unwrap().as_ref().map(|v| v.id.clone()), Some(opened.view.clone()));
         // The window has no capability and says nothing of the app: it shows only the exact preview origin.
-        assert_eq!(handle.get_webview_window(LABEL).unwrap().url().unwrap(), origin(5173));
+        assert_eq!(handle.get_webview_window(LABEL).unwrap().url().unwrap(), lo(5173));
         assert_eq!(views.open(&handle, &owned, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("busy"));
+    }
+    #[test]
+    fn a_window_for_a_preview_on_ipv6_loads_that_address_and_is_held_to_it() {
+        let app = tauri::test::mock_app(); let handle = app.handle().clone();
+        let views = Views::default();
+        let ports = Arc::new(Listening::at(&[("::1", 5173)]));
+        let dynamic: Arc<dyn PreviewPorts> = ports.clone();
+        let opened = views.open(&handle, &dynamic, 5173, "Preview".into(), "Taking control".into()).unwrap();
+        // The window loads the address and not `localhost`, which could be the other program on this port.
+        let window = handle.get_webview_window(LABEL).unwrap();
+        assert_eq!(window.url().unwrap().as_str(), "http://[::1]:5173/");
+        assert_eq!(views.live.lock().unwrap().as_ref().map(|v| (v.addr, v.port)), Some(("::1".parse().unwrap(), 5173)));
+        // A look finds it still there while the preview stays on that address...
+        let standing = views.live.lock().unwrap().as_ref().unwrap().standing.clone();
+        views.live.lock().unwrap().as_ref().unwrap().ready.store(true, Ordering::Release);
+        assert_eq!(views.check(&handle, ports.as_ref(), &opened.view), Ok(true));
+        assert!(standing.holds(Instant::now()));
+        // ...and the window goes the moment the port is answered at another address: the preview's own socket is gone, and
+        // the program now on `127.0.0.1` with the same port is not what this window was opened on. Its navigation hook, which
+        // asks nobody but the newest look, is told so by that look.
+        ports.move_to(&[("127.0.0.1", 5173)]);
+        assert_eq!(views.check(&handle, ports.as_ref(), &opened.view).err().as_deref(), Some("no_preview"));
+        assert!(!standing.holds(Instant::now()));
+    }
+    #[test]
+    fn a_window_for_a_preview_on_ipv6_refuses_the_ipv4_address_and_the_name() {
+        let standing = Arc::new(Standing::new());
+        standing.record(true);
+        let hook = navigation_hook(origin("::1".parse().unwrap(), 5173), standing.clone());
+        assert!(hook(&"http://[::1]:5173/x".parse().unwrap()));
+        for other in ["http://127.0.0.1:5173/", "http://localhost:5173/"] { assert!(!hook(&other.parse().unwrap()), "{other}"); }
+        // Once the newest look found nothing at that address any more, there is nothing for the window to follow.
+        standing.record(false);
+        assert!(!hook(&"http://[::1]:5173/x".parse().unwrap()));
     }
     #[test]
     fn a_preview_that_ends_while_its_window_is_being_built_leaves_no_window_for_the_view() {
         // The port is owned when the opening is checked and gone by the time the window is there.
         struct EndsAfterOne(AtomicUsize);
         impl PreviewPorts for EndsAfterOne {
-            fn owns(&self, _: u16) -> bool { self.0.fetch_add(1, Ordering::Relaxed) == 0 }
+            fn listening(&self) -> Option<Vec<Listener>> { Some(if self.0.fetch_add(1, Ordering::Relaxed) == 0 { vec![on("127.0.0.1", 5173)] } else { vec![] }) }
         }
         let app = tauri::test::mock_app(); let handle = app.handle().clone();
         let views = Views::default();
@@ -848,9 +1121,9 @@ mod tests {
         assert_eq!(views.check(&handle, ports.as_ref(), "preview-9").err().as_deref(), Some("no_view"));
         // The page leaves the exact origin.
         let window = handle.get_webview_window(LABEL).unwrap();
-        window.navigate("http://localhost:5174/".parse().unwrap()).unwrap();
+        window.navigate("http://127.0.0.1:5174/".parse().unwrap()).unwrap();
         assert_eq!(views.check(&handle, ports.as_ref(), &id).err().as_deref(), Some("no_preview"));
-        window.navigate(origin(5173)).unwrap();
+        window.navigate(lo(5173)).unwrap();
         assert_eq!(views.check(&handle, ports.as_ref(), &id), Ok(true));
         // The preview ends: the next look refuses, and so does every use of the view.
         ports.stop();
@@ -890,7 +1163,7 @@ mod tests {
         assert_eq!(views.input(&handle, ports.as_ref(), &id, Input::Click { x: 1.5, y: 0.5 }).err().as_deref(), Some("malformed"));
         // A page that left its origin during the hold stops receiving input, and the hold goes with the window.
         views.control(&handle, ports.as_ref(), &id, true).unwrap();
-        handle.get_webview_window(LABEL).unwrap().navigate("http://localhost:5174/".parse().unwrap()).unwrap();
+        handle.get_webview_window(LABEL).unwrap().navigate("http://127.0.0.1:5174/".parse().unwrap()).unwrap();
         assert_eq!(views.input(&handle, ports.as_ref(), &id, click()).err().as_deref(), Some("no_preview"));
     }
     #[test]
@@ -948,23 +1221,25 @@ mod tests {
         assert_eq!(views.open(&handle, &owned, 5173, "Preview".into(), "Taking control".into()).err().as_deref(), Some("busy"));
     }
     #[test]
-    fn the_navigation_hook_asks_the_preview_and_the_load_hook_needs_a_finished_page_on_the_origin() {
-        let (none, owned): (Arc<dyn PreviewPorts>, Arc<dyn PreviewPorts>) = (Arc::new(Listening::on(&[])), Arc::new(Listening::on(&[5173])));
-        let ends = navigation_hook(origin(5173), none, 5173);
-        let stands = navigation_hook(origin(5173), owned, 5173);
-        let page: Url = "http://localhost:5173/a?b=c".parse().unwrap();
+    fn the_navigation_hook_asks_the_newest_look_and_the_load_hook_needs_a_finished_page_on_the_origin() {
+        let (gone, there) = (Arc::new(Standing::new()), Arc::new(Standing::new()));
+        gone.record(false);
+        there.record(true);
+        let ends = navigation_hook(lo(5173), gone);
+        let stands = navigation_hook(lo(5173), there);
+        let page: Url = "http://127.0.0.1:5173/a?b=c".parse().unwrap();
         assert!(stands(&page) && !ends(&page));
-        assert!(!stands(&"http://localhost:5174/".parse().unwrap()) && !stands(&"https://example.com/".parse().unwrap()));
+        assert!(!stands(&"http://127.0.0.1:5174/".parse().unwrap()) && !stands(&"https://example.com/".parse().unwrap()));
         let (ready, waiting) = (AtomicBool::new(false), Mutex::new(Instant::now() - Duration::from_secs(30)));
-        page_loaded(&ready, &waiting, PageLoadEvent::Started, &page, &origin(5173));
+        page_loaded(&ready, &waiting, PageLoadEvent::Started, &page, &lo(5173));
         assert!(!ready.load(Ordering::Acquire) && waiting.lock().unwrap().elapsed() < Duration::from_secs(5));
-        page_loaded(&ready, &waiting, PageLoadEvent::Finished, &page, &origin(5173));
+        page_loaded(&ready, &waiting, PageLoadEvent::Finished, &page, &lo(5173));
         assert!(ready.load(Ordering::Acquire));
         // A page that finished somewhere else, or one that begins again, is not ready.
-        page_loaded(&ready, &waiting, PageLoadEvent::Finished, &"http://localhost:5174/".parse().unwrap(), &origin(5173));
+        page_loaded(&ready, &waiting, PageLoadEvent::Finished, &"http://127.0.0.1:5174/".parse().unwrap(), &lo(5173));
         assert!(!ready.load(Ordering::Acquire));
-        page_loaded(&ready, &waiting, PageLoadEvent::Finished, &page, &origin(5173));
-        page_loaded(&ready, &waiting, PageLoadEvent::Started, &page, &origin(5173));
+        page_loaded(&ready, &waiting, PageLoadEvent::Finished, &page, &lo(5173));
+        page_loaded(&ready, &waiting, PageLoadEvent::Started, &page, &lo(5173));
         assert!(!ready.load(Ordering::Acquire));
     }
 }

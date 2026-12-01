@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { DecisionChallenges, decisionChallenge, fromBase64Url, toBase64Url, verifyPasskeyRegistration, type Grant } from "@manut/remote-channel";
-import { MachineViews, VIEW_LEASE_MS } from "./views";
+import { MachineViews, VIEW_LEASE_MS, viewQuiet } from "./views";
 import { Server } from "./serve";
 import { FakeChats } from "./testkit/chats";
 import { ManualClock } from "./testkit/clock";
@@ -22,8 +22,9 @@ async function setup() {
   const views = new MachineViews(host, clock, () => clock.now);
   const grants = new Map<string, Grant>([A,B].map((id) => [id, { level: "work", terminal: false, manage: false }]));
   const chats = new FakeChats();
+  const challenges = new DecisionChallenges();
   const server = new Server({ chats, actions: chats.actions, phones: { has: () => true, grant: (id) => grants.get(id), passkey: () => key.passkey, seen: async () => {} },
-    challenges: new DecisionChallenges(), rp: RP, now: () => clock.now, push: () => {}, views });
+    challenges, rp: RP, now: () => clock.now, push: () => {}, views });
   let seq = 0;
   const send = async (p: Record<string, unknown>, device = A, session = "one") => (await server.handle(device, new TextEncoder().encode(JSON.stringify({ ...p, id: ++seq })), session))[0]!;
   const sign = async (c: Record<string, unknown>) => {
@@ -35,7 +36,16 @@ async function setup() {
   const opened = async () => String((await act({ t: "view_open", port: 3000 })).view);
   const input = (view: string, action: Record<string, unknown>) => act({ t: "view_input", view, action });
   const picture = (view: string, frame: string | null = null, offset = 0) => input(view, { kind: "picture", frame, offset });
-  return { clock,native,host,views,grants,server,send,sign,act,opened,input,picture,setRaw: (r: typeof raw) => { raw = r; } };
+  return { clock,native,host,views,grants,server,challenges,send,sign,act,opened,input,picture,setRaw: (r: typeof raw) => { raw = r; } };
+}
+/** Watches a view for 14 minutes 50 seconds, a served picture every ten, so its lease holds, then lets 10 seconds more pass:
+ *  Work's 15 minutes since the last act have just passed, and the view is still there. */
+async function lapse(s: Awaited<ReturnType<typeof setup>>, view: string) {
+  for (let seconds = 10; seconds <= 890; seconds += 10) {
+    s.clock.advance(10_000);
+    expect(await s.send({ t: "view_input", view, action: { kind: "picture", frame: null, offset: 0 } }), `${seconds} s`).toMatchObject({ t: "done" });
+  }
+  s.clock.advance(10_000);
 }
 
 it("offers views only with a store and checks Work before any native opening", async () => {
@@ -57,7 +67,9 @@ it("binds the passkey to the exact preview port and session and renews Work only
   expect(s.host.open).not.toHaveBeenCalled();
   const view = await s.opened();
   expect(await s.input(view,{kind:"control",held:true})).toMatchObject({t:"done"});
-  expect(await s.send({t:"view_close",view},A,"other")).toMatchObject({t:"challenge"});
+  // Another channel session has no view of that name and is not asked either: a close never asks, so it is the plain answer.
+  expect(await s.send({t:"view_close",view},A,"other")).toMatchObject({t:"refused",reason:"not_taken"});
+  expect(s.host.close).not.toHaveBeenCalled();
 });
 it("rejects addresses, unknown fields, invalid ports and arbitrary scripts before a challenge", async () => {
   const s = await setup();
@@ -74,10 +86,10 @@ it("a port the shell says none of this machine's previews listen on is refused, 
   expect(await s.act({ t: "view_open", port: 22 })).toMatchObject({ t: "refused", reason: "not_taken" });
   expect(s.host.open).toHaveBeenCalledWith(22);
   expect(s.host.close).not.toHaveBeenCalled();
-  // No view exists, so there is nothing to take control of or to look at, under any name.
-  for (const action of [{ kind: "control", held: true }, { kind: "picture", frame: null, offset: 0 }]) {
-    expect(await s.input("11111111-2222-4333-8444-555555555555", action)).toMatchObject({ t: "refused", reason: "not_taken" });
-  }
+  // No view exists, so there is nothing to take control of or to look at, under any name. Taking control asks first and is then
+  // told there is nothing; a picture asks nothing, and this session has not acted yet, so it is refused for want of that.
+  expect(await s.input("11111111-2222-4333-8444-555555555555", { kind: "control", held: true })).toMatchObject({ t: "refused", reason: "not_taken" });
+  expect(await s.input("11111111-2222-4333-8444-555555555555", { kind: "picture", frame: null, offset: 0 })).toMatchObject({ t: "refused", reason: "passkey_required" });
   expect(s.host.control).not.toHaveBeenCalled();
   expect(s.host.picture).not.toHaveBeenCalled();
   // The refusal leaves the machine as it was: the next opening, of a port its previews do listen on, is served.
@@ -167,7 +179,8 @@ it("spaces pictures from a slow capture and never overlaps snapshot calls", asyn
   const s=await setup(),view=await s.opened();
   let finish!:(p:{mime:string;data:string;width:number;height:number})=>void;
   s.host.picture.mockImplementationOnce(()=>new Promise((r)=>{finish=r;}));
-  const read=()=>s.views.action(A,"one",view,{kind:"picture",frame:null,offset:0});
+  // Only a click or typing can meet a loading page: a picture's answer is never that word.
+  const read=async()=>{const answer=await s.views.action(A,"one",view,{kind:"picture",frame:null,offset:0});if(answer==="loading")throw new Error("a picture was refused as loading");return answer;};
   const first=read();
   await vi.waitFor(()=>expect(s.host.picture).toHaveBeenCalled());
   s.clock.advance(2000);
@@ -186,9 +199,28 @@ it("release drops queued input before a pending native control change completes"
   await vi.waitFor(()=>expect(s.host.control).toHaveBeenCalled());
   const typing=s.views.action(A,"one",view,{kind:"text",text:"dropped"});
   const release=s.views.action(A,"one",view,{kind:"control",held:false});
-  finish();await Promise.all([take,typing,release]);
+  finish();const [,typed,released]=await Promise.all([take,typing,release]);
   expect(s.host.input).not.toHaveBeenCalled();
   expect(s.host.control).toHaveBeenLastCalledWith(s.native,false);
+  // What the release dropped is refused, not reported as typed; the release itself is done.
+  expect(typed).toBeNull();expect(released).toEqual({});
+});
+it("input sent without a hold is refused, never reported done, and renews nothing", async () => {
+  const s = await setup(), view = await s.opened();
+  const typed = { kind: "text", text: "hello" }, click = { kind: "click", x: 0.5, y: 0.5 };
+  // Never held, and held then let go: the machine says nothing landed.
+  for (const action of [typed, click]) expect(await s.input(view, action), JSON.stringify(action)).toMatchObject({ t: "refused", reason: "not_taken" });
+  expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+  expect(await s.input(view, typed)).toMatchObject({ t: "done" });
+  expect(await s.input(view, { kind: "control", held: false })).toMatchObject({ t: "done" });
+  for (const action of [typed, click]) expect(await s.input(view, action), JSON.stringify(action)).toMatchObject({ t: "refused", reason: "not_taken" });
+  expect(s.host.input).toHaveBeenCalledTimes(1);
+  // A refused input did nothing, so it does not count as an act: past Work's 15 minutes it asks, and is refused, and the next
+  // one still asks, which a grace it had renewed would not.
+  await lapse(s, view);
+  const refused = await s.input(view, click);
+  expect(refused).toMatchObject({ t: "refused", reason: "not_taken" });
+  expect(await s.send({ t: "view_input", view, action: click })).toMatchObject({ t: "challenge" });
 });
 it("does not acknowledge input the native window refused", async () => {
   const s=await setup(),view=await s.opened();
@@ -197,6 +229,47 @@ it("does not acknowledge input the native window refused", async () => {
   expect(await s.input(view,{kind:"text",text:"keep this text"})).toMatchObject({t:"refused",reason:"not_taken"});
   await s.input(view,{kind:"text",text:"still unarmed"});
   expect(s.host.input).toHaveBeenCalledTimes(1);
+});
+it("a click or typing that meets a loading page is refused as loading, and the hold stands in the window to take the next one", async () => {
+  // Tauri hands the shell's word back as the rejection itself, so both forms of it are read the same way.
+  for (const loading of ["loading", new Error("loading")]) {
+    for (const action of [{ kind: "click", x: 0.5, y: 0.5 }, { kind: "text", text: "hello" }]) {
+      const s = await setup(), view = await s.opened();
+      expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+      s.host.input.mockRejectedValueOnce(loading);
+      // Its own word and not `not_taken`, which tells the viewer that no hold stands: the view stays, and so does the hold.
+      expect(await s.input(view, action), JSON.stringify(action)).toMatchObject({ t: "refused", reason: "loading" });
+      expect(s.host.close).not.toHaveBeenCalled();
+      expect(s.host.control).toHaveBeenCalledTimes(1);
+      // The page has loaded: the same hold takes the next one, and nobody pressed Take control again.
+      expect(await s.input(view, action), JSON.stringify(action)).toMatchObject({ t: "done" });
+      expect(s.host.input).toHaveBeenCalledTimes(2);
+      expect(s.host.control).toHaveBeenCalledTimes(1);
+    }
+  }
+});
+it("an input refused because the page is loading is no act: it renews Work's 15 minutes no more than any other refusal", async () => {
+  const s = await setup(), view = await s.opened(), click = { kind: "click", x: 0.5, y: 0.5 };
+  expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+  await lapse(s, view);
+  // Past the 15 minutes the click asks first, and once answered it reaches a page that is still loading.
+  s.host.input.mockRejectedValueOnce("loading");
+  expect(await s.input(view, click)).toMatchObject({ t: "refused", reason: "loading" });
+  // Nothing landed, so the next one asks again, which a grace it had renewed would not.
+  expect(await s.send({ t: "view_input", view, action: click })).toMatchObject({ t: "challenge" });
+});
+it("an input refused as loading by a view that ended meanwhile is refused as not taken, since no hold stands there", async () => {
+  const s = await setup(), view = await s.opened();
+  expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+  let fail!: (word: string) => void;
+  s.host.input.mockImplementationOnce(() => new Promise<boolean>((_, reject) => { fail = reject; }));
+  const clicking = s.input(view, { kind: "click", x: 0.5, y: 0.5 });
+  await vi.waitFor(() => expect(s.host.input).toHaveBeenCalled());
+  // Nothing asked for 15 seconds, so the viewer's lease ran out and the window went; the channel itself is still there.
+  s.clock.advance(VIEW_LEASE_MS);
+  expect(s.host.close).toHaveBeenCalledWith(s.native);
+  fail("loading");
+  expect(await clicking).toMatchObject({ t: "refused", reason: "not_taken" });
 });
 it("a Take control pressed while the page loads is refused and the view stays, to be pressed again", async () => {
   // Tauri hands the shell's word back as the rejection itself, so both forms of it are read the same way.
@@ -221,18 +294,77 @@ it("any other failure to arm Take control ends the view and leaves nothing armed
   expect(await s.input(view, { kind: "text", text: "late" })).toMatchObject({ t: "refused", reason: "not_taken" });
   expect(s.host.input).not.toHaveBeenCalled();
 });
-it("watching does not renew Work's 15 minutes: a view only watched is asked for a passkey at the 15th minute, and closes with its lease", async () => {
+it("watching does not renew Work's 15 minutes: a view only watched is refused a picture at the 15th minute, asked nothing, and closes with its lease", async () => {
   const s = await setup(), view = await s.opened();
   const poll = () => s.send({ t: "view_input", view, action: { kind: "picture", frame: null, offset: 0 } });
   // A picture every ten seconds for 14 minutes 50 seconds: each is served, and the lease is renewed by each.
-  for (let seconds = 10; seconds <= 890; seconds += 10) {
-    s.clock.advance(10_000);
-    expect(await poll(), `${seconds} s`).toMatchObject({ t: "done" });
-  }
-  s.clock.advance(10_000);
-  expect(await poll()).toMatchObject({ t: "challenge" });
+  await lapse(s, view);
+  // The 15th minute: refused plainly, with no challenge for anyone to answer.
+  expect(await poll()).toMatchObject({ t: "refused", reason: "passkey_required" });
+  expect(s.challenges.size).toBe(0);
   expect(s.host.close).not.toHaveBeenCalled();
-  // Nobody answers it, so the picture requests that would renew the lease stop, and the window goes with the lease.
+  // The refused picture requests renew nothing, so the window goes with the lease.
   s.clock.advance(15_000);
   expect(s.host.close).toHaveBeenCalledWith(s.native);
+});
+it("a client that keeps polling after Work's 15 minutes fills no challenge, so Allow and Start are never locked out", async () => {
+  const s = await setup(), view = await s.opened();
+  await lapse(s, view);
+  // Far more than the sixteen that every request asking for a passkey shares: none is issued for a picture.
+  for (let poll = 1; poll <= 40; poll++) {
+    expect(await s.send({ t: "view_input", view, action: { kind: "picture", frame: null, offset: 0 } }), `poll ${poll}`).toMatchObject({ t: "refused", reason: "passkey_required" });
+  }
+  expect(s.challenges.size).toBe(0);
+  // A request that does ask is still asked, which a full table would have refused.
+  expect(await s.send({ t: "view_open", port: 3000 })).toMatchObject({ t: "challenge" });
+  expect(s.challenges.size).toBe(1);
+});
+it("letting go of control and closing a view are done after Work's 15 minutes, asking nobody, and the hold goes down at once", async () => {
+  const s = await setup(), view = await s.opened();
+  expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+  await lapse(s, view);
+  expect(await s.send({ t: "view_input", view, action: { kind: "control", held: false } })).toMatchObject({ t: "done" });
+  // The shell is told now, not when the viewer's lease would have ended, and input is dropped from here on.
+  expect(s.host.control).toHaveBeenLastCalledWith(s.native, false);
+  expect(await s.send({ t: "view_input", view, action: { kind: "text", text: "late" } })).toMatchObject({ t: "challenge" });
+  expect(s.host.input).not.toHaveBeenCalled();
+  expect(await s.send({ t: "view_close", view })).toMatchObject({ t: "done" });
+  expect(s.host.close).toHaveBeenCalledWith(s.native);
+  // The one challenge there is was issued for the typing, which is an act and asks; the release and the close issued none.
+  expect(s.challenges.size).toBe(1);
+});
+it("a release and a close are done whatever passkey they carry, even a wrong one, so a refusal can never leave control held", async () => {
+  const s = await setup(), view = await s.opened();
+  expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+  const wrong = { challengeId: "x", credentialId: "x", clientDataJSON: "x", authenticatorData: "x", signature: "x" };
+  expect(await s.send({ t: "view_input", view, action: { kind: "control", held: false }, passkey: wrong })).toMatchObject({ t: "done" });
+  expect(s.host.control).toHaveBeenLastCalledWith(s.native, false);
+  expect(await s.send({ t: "view_close", view, passkey: wrong })).toMatchObject({ t: "done" });
+  expect(s.host.close).toHaveBeenCalledWith(s.native);
+});
+it("letting go of control does not renew Work's 15 minutes: a lapsed device still asks before Take control, a click or typing", async () => {
+  const s = await setup(), view = await s.opened();
+  await lapse(s, view);
+  expect(await s.send({ t: "view_input", view, action: { kind: "control", held: false } })).toMatchObject({ t: "done" });
+  // The release asked nobody and re-armed nothing: each act still asks, as the first act of a session does.
+  for (const action of [{ kind: "control", held: true }, { kind: "click", x: 0.5, y: 0.5 }, { kind: "text", text: "hi" }]) {
+    expect(await s.send({ t: "view_input", view, action }), JSON.stringify(action)).toMatchObject({ t: "challenge" });
+  }
+  expect(await s.send({ t: "view_open", port: 3000 })).toMatchObject({ t: "challenge" });
+  expect(s.host.input).not.toHaveBeenCalled();
+  expect(s.host.open).toHaveBeenCalledTimes(1);
+});
+it("only a picture, a release and a close may never ask: the rest of the view requests are acts", () => {
+  const picture = { kind: "picture", frame: null, offset: 0 } as const;
+  expect(viewQuiet("view_input", picture)).toBe("look");
+  expect(viewQuiet("view_input", { kind: "control", held: false })).toBe("release");
+  expect(viewQuiet("view_close")).toBe("release");
+  // Taking control, a click and typing act on the person's behalf; an opening is not input at all.
+  expect(viewQuiet("view_input", { kind: "control", held: true })).toBeNull();
+  expect(viewQuiet("view_input", { kind: "click", x: 0.5, y: 0.5 })).toBeNull();
+  expect(viewQuiet("view_input", { kind: "text", text: "x" })).toBeNull();
+  expect(viewQuiet("view_open")).toBeNull();
+  // Any other request, and an input that names no action, is not quiet.
+  for (const name of ["start", "send", "term_open", "update", "status", "constructor", "__proto__", ""]) expect(viewQuiet(name, picture), name).toBeNull();
+  expect(viewQuiet("view_input")).toBeNull();
 });

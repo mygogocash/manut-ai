@@ -21,6 +21,7 @@
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -93,14 +94,26 @@ pub struct Info {
     pub started: Option<u64>,
 }
 
+/// One listening TCP socket: the address it is bound to and its port. The address is what tells a preview on `::1` from
+/// another program on `127.0.0.1` with the same port, which a port number alone cannot (item 108l).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Listener {
+    pub addr: IpAddr,
+    pub port: u16,
+}
+
 /// The processes of this computer, as far as the walk reads them.
 pub trait Procs {
     /// The processes whose parent is `pid`.
     fn children(&self, pid: u32) -> Vec<u32>;
     /// `None` when there is no such process (any more), or the system would not say what it is.
     fn info(&self, pid: u32) -> Option<Info>;
+    /// The TCP sockets `pid` itself is listening on, each with the address it is bound to.
+    fn listeners(&self, pid: u32) -> Vec<Listener>;
     /// The TCP ports `pid` itself is listening on.
-    fn ports(&self, pid: u32) -> Vec<u16>;
+    fn ports(&self, pid: u32) -> Vec<u16> {
+        self.listeners(pid).into_iter().map(|l| l.port).collect()
+    }
     /// Only the metrics sampler calls this, after checking the attributed process's identity again.
     fn counters(&self, _pid: u32) -> Option<Counters> { None }
 }
@@ -219,6 +232,10 @@ pub struct PortRow {
     pub session: u32,
     pub folder: String,
     pub ports: Vec<u16>,
+    /// Where each of those ports listens, for the shell's own gates (the preview window loads the address a preview
+    /// listens on, not a name). The page is sent the ports as before and never these.
+    #[serde(skip)]
+    pub listeners: Vec<Listener>,
     pub config: Option<String>,
     pub url: Option<String>,
 }
@@ -249,23 +266,27 @@ fn session_ports(os: &dyn Procs, roots: &[Root]) -> Vec<PortRow> {
             if pid == root.pid { Some((pid, info.clone())) } else { os.info(pid).map(|i| (pid, i)) }
         }).collect();
         if !same(os, root.pid, &info) { continue; }
-        let mut ports: Vec<_> = tree.iter().flat_map(|(pid, then)| checked_ports(os, *pid, then)).collect();
+        let mut listeners: Vec<_> = tree.iter().flat_map(|(pid, then)| checked_listeners(os, *pid, then)).collect();
         if !same(os, root.pid, &info) { continue; }
-        ports.retain(|p| *p != 0);
+        listeners.retain(|l| l.port != 0);
+        listeners.sort_unstable();
+        listeners.dedup();
+        // The ports are read from the same listeners, so the two lists can never disagree about what listens.
+        let mut ports: Vec<u16> = listeners.iter().map(|l| l.port).collect();
         ports.sort_unstable();
         ports.dedup();
         let config = configs.entry(root.folder.clone()).or_insert_with(|| port_config(&root.folder)).clone();
-        rows.push(PortRow { kind: root.kind, session: root.session, folder: root.folder.to_string_lossy().into_owned(), ports, config, url: None });
+        rows.push(PortRow { kind: root.kind, session: root.session, folder: root.folder.to_string_lossy().into_owned(), ports, listeners, config, url: None });
     }
     let urls: Vec<_> = rows.iter().map(|r| if r.kind == Kind::Preview { preview_port_url(&rows, r.session) } else { None }).collect();
     for (row, url) in rows.iter_mut().zip(urls) { row.url = url; }
     rows
 }
 
-fn checked_ports(os: &dyn Procs, pid: u32, then: &Info) -> Vec<u16> {
+fn checked_listeners(os: &dyn Procs, pid: u32, then: &Info) -> Vec<Listener> {
     if then.started.is_none() || !same(os, pid, then) { return Vec::new(); }
-    let ports = os.ports(pid);
-    if same(os, pid, then) { ports } else { Vec::new() }
+    let listeners = os.listeners(pid);
+    if same(os, pid, then) { listeners } else { Vec::new() }
 }
 
 /// Project data is never executed or followed through a file link. Only masked label fields reach the page.
@@ -579,7 +600,18 @@ mod system {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{same, to_stop, Counters, Info, Procs, Root, Target};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use super::{same, to_stop, Counters, Info, Listener, Procs, Root, Target};
+
+    /// An IPv4 address an IPv6 socket carries in its mapped form (`::ffff:127.0.0.1`) is that IPv4 address: one program
+    /// listens on it, whichever family the system names it by, and the gate compares addresses by value.
+    pub(super) fn canonical(addr: IpAddr) -> IpAddr {
+        match addr {
+            IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+            v4 => v4,
+        }
+    }
 
     /// How many children of one process are read.
     #[cfg(target_os = "macos")]
@@ -630,7 +662,7 @@ mod system {
             Some(Info { exe, argv, started })
         }
 
-        fn ports(&self, pid: u32) -> Vec<u16> {
+        fn listeners(&self, pid: u32) -> Vec<Listener> {
             #[cfg(target_os = "macos")]
             return macos::listening(pid);
             #[cfg(not(target_os = "macos"))]
@@ -697,10 +729,31 @@ mod system {
         Some(Counters { memory_bytes: field(24)?.checked_mul(page_size as u64)?, cpu_ns })
     }
 
-    /// The local ports of the listening sockets in a `/proc/net/tcp` (or `tcp6`) table whose inode is one of `inodes`:
-    /// the rows whose state is `0A` (LISTEN), by the port after the colon of the local address, in hex.
+    /// The address of a `/proc/net/tcp` row's local address, as the kernel prints it: eight hex digits for an IPv4 address,
+    /// thirty-two for an IPv6 one, each 32-bit word printed as the machine holds it, so the bytes are the words' native
+    /// bytes in order (`0100007F` is 127.0.0.1 and `...01000000` is `::1` on a little-endian machine, and on a big-endian
+    /// one the same bytes come out of the same words).
     #[cfg_attr(target_os = "macos", allow(dead_code))]
-    pub(super) fn parse_listening(table: &str, inodes: &HashSet<u64>) -> Vec<u16> {
+    fn proc_address(hex: &str) -> Option<IpAddr> {
+        let word = |at: usize| u32::from_str_radix(hex.get(at..at + 8)?, 16).ok().map(u32::to_ne_bytes);
+        match hex.len() {
+            8 => Some(IpAddr::V4(Ipv4Addr::from(word(0)?))),
+            32 => {
+                let mut raw = [0u8; 16];
+                for (i, part) in raw.chunks_exact_mut(4).enumerate() {
+                    part.copy_from_slice(&word(i * 8)?);
+                }
+                Some(canonical(IpAddr::V6(Ipv6Addr::from(raw))))
+            }
+            _ => None,
+        }
+    }
+
+    /// The listening sockets in a `/proc/net/tcp` (or `tcp6`) table whose inode is one of `inodes`: the rows whose state is
+    /// `0A` (LISTEN), by the local address and the port after its colon, in hex. A row whose address cannot be read is
+    /// left out, never given an address it did not have.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(super) fn parse_listening(table: &str, inodes: &HashSet<u64>) -> Vec<Listener> {
         table
             .lines()
             .skip(1)
@@ -710,7 +763,8 @@ mod system {
                 if *state != "0A" || !inodes.contains(&inode.parse::<u64>().ok()?) {
                     return None;
                 }
-                u16::from_str_radix(local.rsplit_once(':')?.1, 16).ok()
+                let (addr, port) = local.rsplit_once(':')?;
+                Some(Listener { addr: proc_address(addr)?, port: u16::from_str_radix(port, 16).ok()? })
             })
             .collect()
     }
@@ -725,16 +779,23 @@ mod system {
     #[cfg(target_os = "macos")]
     mod macos {
         /// sys/proc_info.h: `PROC_PIDFDSOCKETINFO`, and where in a `struct socket_fdinfo` (792 bytes, the same on arm64 and
-        /// x86_64: checked with the SDK's own header) the socket's kind, its local port and its TCP state are. libc does
-        /// not carry the structure, so it is read by offset, and a test listens on a port of its own to prove the offsets.
+        /// x86_64: checked with the SDK's own header) the socket's kind, its local port, its TCP state, which family its
+        /// local address is in and the address itself are (`offsetof` on the SDK's structures gave 256, 268, 344, 288 and
+        /// 312). libc does not carry the structure, so it is read by offset, and a test listens on a port of its own, in
+        /// each family, to prove the offsets.
         const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
         const SOCKET_FDINFO_SIZE: usize = 792;
         const OFF_KIND: usize = 256;
         const OFF_LOCAL_PORT: usize = 268;
         const OFF_TCP_STATE: usize = 344;
+        const OFF_VFLAG: usize = 288;
+        const OFF_LOCAL_ADDR: usize = 312;
         /// `SOCKINFO_TCP` and `TSI_S_LISTEN`.
         const KIND_TCP: i32 = 2;
         const STATE_LISTEN: i32 = 1;
+        /// `INI_IPV4` and `INI_IPV6`: which families a socket's local address may be read in. A dual-stack IPv6 socket has both.
+        const VFLAG_V4: u8 = 0x1;
+        const VFLAG_V6: u8 = 0x2;
 
         pub fn children(pid: u32) -> Vec<u32> {
             let mut buf = [0 as libc::pid_t; super::MAX_CHILDREN];
@@ -784,9 +845,29 @@ mod system {
             (int(OFF_KIND) == KIND_TCP && int(OFF_TCP_STATE) == STATE_LISTEN).then(|| u16::from_be(int(OFF_LOCAL_PORT) as u16))
         }
 
-        /// The TCP ports `pid` listens on: each of its sockets is read (`proc_pidinfo` PROC_PIDLISTFDS, then
+        /// The local address of a `socket_fdinfo`. A socket with the IPv6 flag (a dual-stack one has both) holds its sixteen
+        /// bytes in `insi_laddr`; an IPv4-only one holds its address in the last four of them, as `in4in6_addr` lays it out.
+        /// A socket with neither flag says no address, and none is made up for it.
+        pub fn local_address(buf: &[u8; SOCKET_FDINFO_SIZE]) -> Option<std::net::IpAddr> {
+            let raw: [u8; 16] = buf[OFF_LOCAL_ADDR..OFF_LOCAL_ADDR + 16].try_into().ok()?;
+            let vflag = buf[OFF_VFLAG];
+            if vflag & VFLAG_V6 != 0 {
+                Some(super::canonical(std::net::IpAddr::V6(raw.into())))
+            } else if vflag & VFLAG_V4 != 0 {
+                Some(std::net::IpAddr::V4(std::net::Ipv4Addr::new(raw[12], raw[13], raw[14], raw[15])))
+            } else {
+                None
+            }
+        }
+
+        /// A `socket_fdinfo` that is a TCP socket in LISTEN, with the address and port it listens on.
+        pub fn listener_of(buf: &[u8; SOCKET_FDINFO_SIZE]) -> Option<super::Listener> {
+            Some(super::Listener { addr: local_address(buf)?, port: listener_port(buf)? })
+        }
+
+        /// The TCP sockets `pid` listens on: each of its sockets is read (`proc_pidinfo` PROC_PIDLISTFDS, then
         /// `proc_pidfdinfo` for each socket). Nothing is opened, and nothing is read from a socket.
-        pub fn listening(pid: u32) -> Vec<u16> {
+        pub fn listening(pid: u32) -> Vec<super::Listener> {
             let pid = pid as libc::c_int;
             let need = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
             if need <= 0 {
@@ -804,14 +885,17 @@ mod system {
             for fd in fds.iter().filter(|f| f.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32) {
                 let n = unsafe { libc::proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr().cast(), SOCKET_FDINFO_SIZE as libc::c_int) };
                 if n as usize == SOCKET_FDINFO_SIZE {
-                    out.extend(listener_port(&buf));
+                    out.extend(listener_of(&buf));
                 }
             }
             out
         }
 
         #[cfg(test)]
-        pub(super) const TEST_LAYOUT: (usize, usize, usize, usize, i32, i32) = (SOCKET_FDINFO_SIZE, OFF_KIND, OFF_LOCAL_PORT, OFF_TCP_STATE, KIND_TCP, STATE_LISTEN);
+        pub(super) const TEST_LAYOUT: super::Layout = super::Layout {
+            size: SOCKET_FDINFO_SIZE, kind: OFF_KIND, port: OFF_LOCAL_PORT, state: OFF_TCP_STATE, vflag: OFF_VFLAG, addr: OFF_LOCAL_ADDR,
+            tcp: KIND_TCP, listen: STATE_LISTEN, v4: VFLAG_V4, v6: VFLAG_V6,
+        };
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -852,26 +936,41 @@ mod system {
             super::stat_counters(&stat, unsafe { libc::sysconf(libc::_SC_CLK_TCK) }, unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
         }
 
-        /// The TCP ports `pid` listens on: the inodes of its sockets (`/proc/<pid>/fd`), matched to the listening rows of
+        /// The TCP sockets `pid` listens on: the inodes of its sockets (`/proc/<pid>/fd`), matched to the listening rows of
         /// this computer's TCP tables.
-        pub fn listening(pid: u32) -> Vec<u16> {
+        pub fn listening(pid: u32) -> Vec<super::Listener> {
             let Ok(dir) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { return Vec::new() };
             let inodes: HashSet<u64> = dir.filter_map(|e| std::fs::read_link(e.ok()?.path()).ok()).filter_map(|l| super::socket_inode(&l.to_string_lossy())).collect();
             if inodes.is_empty() {
                 return Vec::new();
             }
-            let mut ports = Vec::new();
+            let mut listeners = Vec::new();
             for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
                 if let Ok(text) = std::fs::read_to_string(table) {
-                    ports.extend(super::parse_listening(&text, &inodes));
+                    listeners.extend(super::parse_listening(&text, &inodes));
                 }
             }
-            ports
+            listeners
         }
     }
 
+    /// Where a macOS `socket_fdinfo`'s fields are, for the test that builds one by hand.
     #[cfg(test)]
-    pub(super) fn layout() -> Option<(usize, usize, usize, usize, i32, i32)> {
+    pub(super) struct Layout {
+        pub size: usize,
+        pub kind: usize,
+        pub port: usize,
+        pub state: usize,
+        pub vflag: usize,
+        pub addr: usize,
+        pub tcp: i32,
+        pub listen: i32,
+        pub v4: u8,
+        pub v6: u8,
+    }
+
+    #[cfg(test)]
+    pub(super) fn layout() -> Option<Layout> {
         #[cfg(target_os = "macos")]
         return Some(macos::TEST_LAYOUT);
         #[cfg(not(target_os = "macos"))]
@@ -879,7 +978,7 @@ mod system {
     }
 
     #[cfg(all(test, target_os = "macos"))]
-    pub(super) use macos::listener_port;
+    pub(super) use macos::{listener_of, listener_port, local_address};
 }
 
 #[cfg(all(test, unix))]
@@ -899,7 +998,7 @@ mod tests {
     struct Fake {
         kids: HashMap<u32, Vec<u32>>,
         info: HashMap<u32, Info>,
-        ports: HashMap<u32, Vec<u16>>,
+        listening: HashMap<u32, Vec<Listener>>,
         metrics: HashMap<u32, Counters>,
         reads: std::cell::RefCell<Vec<u32>>,
         port_reads: std::cell::RefCell<Vec<u32>>,
@@ -913,8 +1012,15 @@ mod tests {
             self.info.insert(pid, Info { exe: exe.into(), argv: argv.iter().map(|a| a.to_string()).collect(), started: Some(started) });
             self
         }
+        /// `ports` on the IPv4 loopback, which is where a dev server most often listens.
         fn listen(&mut self, pid: u32, ports: &[u16]) -> &mut Fake {
-            self.ports.insert(pid, ports.to_vec());
+            let loopback = IpAddr::from([127, 0, 0, 1]);
+            self.listening.insert(pid, ports.iter().map(|&port| Listener { addr: loopback, port }).collect());
+            self
+        }
+        /// One socket at an exact address, besides any `pid` already has.
+        fn listen_at(&mut self, pid: u32, addr: &str, port: u16) -> &mut Fake {
+            self.listening.entry(pid).or_default().push(Listener { addr: addr.parse().unwrap(), port });
             self
         }
     }
@@ -929,9 +1035,9 @@ mod tests {
             if self.replace_on_walk == Some(pid) && self.walked.get() { info.started = info.started.map(|s| s + 1); }
             Some(info)
         }
-        fn ports(&self, pid: u32) -> Vec<u16> {
+        fn listeners(&self, pid: u32) -> Vec<Listener> {
             self.port_reads.borrow_mut().push(pid);
-            self.ports.get(&pid).cloned().unwrap_or_default()
+            self.listening.get(&pid).cloned().unwrap_or_default()
         }
         fn counters(&self, pid: u32) -> Option<Counters> {
             self.reads.borrow_mut().push(pid);
@@ -1039,6 +1145,24 @@ mod tests {
     }
 
     #[test]
+    fn a_lane_row_keeps_where_each_port_listens_and_the_page_is_never_sent_it() {
+        let mut f = shell_terminal();
+        // One port on two addresses, which a number alone cannot tell apart, and a wildcard on another port.
+        f.listen_at(12, "::1", 5173).listen_at(12, "127.0.0.1", 5173).listen_at(13, "0.0.0.0", 24678).listen_at(13, "127.0.0.1", 0);
+        let rows = session_ports(&f, &[root(Kind::Preview, 1, 10)]);
+        let at = |addr: &str, port: u16| Listener { addr: addr.parse().unwrap(), port };
+        // Sorted by address, each once, and a socket on port 0 left out as the ports are.
+        assert_eq!(rows[0].listeners, [at("0.0.0.0", 24678), at("127.0.0.1", 5173), at("::1", 5173)]);
+        // The ports are those same listeners' ports, lowest first, each once, as before.
+        assert_eq!(rows[0].ports, [5173, 24678]);
+        // The page's row is what it was: the ports, never the addresses.
+        let sent = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(sent["ports"], serde_json::json!([5173, 24678]));
+        assert!(sent.get("listeners").is_none(), "{sent}");
+        assert!(!sent.to_string().contains("127.0.0.1") && !sent.to_string().contains("::1"), "{sent}");
+    }
+
+    #[test]
     fn lane_ports_refuse_reused_roots_before_reading_any_ports() {
         let mut f = shell_terminal();
         let roots = [root(Kind::Chat, 1, 10)];
@@ -1074,8 +1198,8 @@ mod tests {
         let f = shell_terminal();
         let original = f.info(12).unwrap();
         let reused = Info { started: Some(42), ..original.clone() };
-        assert!(checked_ports(&f, 12, &reused).is_empty());
-        assert!(checked_ports(&f, 12, &Info { started: None, ..original }).is_empty());
+        assert!(checked_listeners(&f, 12, &reused).is_empty());
+        assert!(checked_listeners(&f, 12, &Info { started: None, ..original }).is_empty());
         assert!(f.port_reads.borrow().is_empty());
         struct ChangesOnRead(Fake);
         impl Procs for ChangesOnRead {
@@ -1085,11 +1209,11 @@ mod tests {
                 if !self.0.port_reads.borrow().is_empty() { info.started = Some(42); }
                 Some(info)
             }
-            fn ports(&self, pid: u32) -> Vec<u16> { self.0.ports(pid) }
+            fn listeners(&self, pid: u32) -> Vec<Listener> { self.0.listeners(pid) }
         }
         let changed = ChangesOnRead(f);
         let original = changed.info(12).unwrap();
-        assert!(checked_ports(&changed, 12, &original).is_empty());
+        assert!(checked_listeners(&changed, 12, &original).is_empty());
         assert_eq!(*changed.0.port_reads.borrow(), [12]);
     }
 
@@ -1529,6 +1653,26 @@ mod tests {
         }
 
         #[test]
+        fn reads_the_address_this_process_listens_on_in_each_family_and_tells_one_port_on_two_addresses_apart() {
+            let v4 = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = v4.local_addr().unwrap().port();
+            // The very case of item 108l: another socket on the same port at the other loopback address. A machine with no
+            // IPv6 loopback (a container) cannot make it, and then only the IPv4 half is checked.
+            let v6 = std::net::TcpListener::bind(("::1", port)).ok();
+            let mine = System::new().listeners(std::process::id());
+            let at = |addr: &str| Listener { addr: addr.parse().unwrap(), port };
+            assert!(mine.contains(&at("127.0.0.1")), "{mine:?} should hold 127.0.0.1:{port}");
+            assert_eq!(mine.contains(&at("::1")), v6.is_some(), "{mine:?}: ::1:{port} is there exactly when it was bound");
+            // The page's list of ports does not tell them apart, and the listeners do.
+            assert!(System::new().ports(std::process::id()).contains(&port));
+            // Let go of the IPv4 one and only the IPv6 one is left: the address, not the port, says what ended.
+            drop(v4);
+            let mine = System::new().listeners(std::process::id());
+            assert!(!mine.contains(&at("127.0.0.1")), "{mine:?}");
+            assert_eq!(mine.contains(&at("::1")), v6.is_some(), "{mine:?}");
+        }
+
+        #[test]
         fn reads_the_port_of_a_server_a_command_started_two_levels_down() {
             if Command::new("python3").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| !s.success()).unwrap_or(true) {
                 eprintln!("no python3 here: skipped");
@@ -1612,7 +1756,11 @@ mod tests {
     #[cfg(unix)]
     mod parsers {
         use super::super::system::{parse_listening, socket_inode, stat_start_ticks, stat_counters};
+        use super::super::Listener;
         use std::collections::HashSet;
+
+        /// One listener at an exact address, as a test names it.
+        fn at(addr: &str, port: u16) -> Listener { Listener { addr: addr.parse().unwrap(), port } }
 
         #[test]
         fn a_proc_link_names_a_socket_by_its_inode() {
@@ -1631,11 +1779,35 @@ mod tests {
                 \x20  3: 00000000000000000000000001000000:1771 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 777 1 ffff 100 0 0 10 0\n";
             let ours: HashSet<u64> = HashSet::from([12345, 55555, 777]);
             // 0BB8 is 3000, 1771 is 6001; the connection (state 01) is no listener and 99999 is another process's
-            assert_eq!(parse_listening(table, &ours), [3000, 6001]);
+            assert_eq!(parse_listening(table, &ours), [at("127.0.0.1", 3000), at("::1", 6001)]);
             assert!(parse_listening(table, &HashSet::new()).is_empty());
             assert!(parse_listening("", &ours).is_empty());
             assert!(parse_listening("header only\n", &ours).is_empty());
             assert!(parse_listening("  sl\n garbage line\n 0: x\n", &ours).is_empty());
+        }
+
+        #[test]
+        fn a_tcp_table_row_gives_the_address_it_listens_on_in_either_family_and_none_it_did_not_have() {
+            // Each row is a listener of one of our sockets; only the local address and the port after it differ.
+            let row = |local: &str, inode: u64| format!("  0: {local} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 {inode} 1 ffff 100 0 0 10 0\n");
+            let table = |rows: &[String]| format!("  sl  local_address ...\n{}", rows.concat());
+            let ours: HashSet<u64> = (1..=9).collect();
+            let read = |local: &str| parse_listening(&table(&[row(local, 1)]), &ours);
+            // IPv4: the loopback, another loopback address, a wildcard and a network address.
+            assert_eq!(read("0100007F:1435"), [at("127.0.0.1", 5173)]);
+            assert_eq!(read("0200007F:1435"), [at("127.0.0.2", 5173)]);
+            assert_eq!(read("00000000:1435"), [at("0.0.0.0", 5173)]);
+            assert_eq!(read("0501A8C0:1435"), [at("192.168.1.5", 5173)]);
+            // IPv6: the loopback, a wildcard, and an IPv4 address in its mapped form, which is that IPv4 address.
+            assert_eq!(read("00000000000000000000000001000000:1435"), [at("::1", 5173)]);
+            assert_eq!(read("00000000000000000000000000000000:1435"), [at("::", 5173)]);
+            assert_eq!(read("0000000000000000FFFF00000100007F:1435"), [at("127.0.0.1", 5173)]);
+            // Two sockets on one port in two families stay two listeners: the port alone would have said one.
+            assert_eq!(parse_listening(&table(&[row("0100007F:1435", 1), row("00000000000000000000000001000000:1435", 2)]), &ours), [at("127.0.0.1", 5173), at("::1", 5173)]);
+            // An address that is neither eight nor thirty-two hex digits, or not hex, leaves its row out.
+            for bad in ["0100:1435", "0100007F00:1435", "ZZZZZZZZ:1435", "0000000000000000FFFF00000100007:1435", ":1435"] {
+                assert!(read(bad).is_empty(), "{bad}");
+            }
         }
 
         #[test]
@@ -1666,7 +1838,7 @@ mod tests {
     #[test]
     fn a_macos_socket_is_read_by_the_offsets_of_the_sdks_own_structure() {
         use super::system::{layout, listener_port};
-        let (size, kind, port, state, tcp, listen) = layout().unwrap();
+        let super::system::Layout { size, kind, port, state, tcp, listen, .. } = layout().unwrap();
         let mut buf = [0u8; 792];
         assert_eq!(buf.len(), size);
         let put = |buf: &mut [u8; 792], at: usize, v: i32| buf[at..at + 4].copy_from_slice(&v.to_ne_bytes());
@@ -1683,5 +1855,46 @@ mod tests {
         put(&mut udp, kind, 1);
         assert_eq!(listener_port(&udp), None);
         assert_eq!(listener_port(&[0u8; 792]), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macos_socket_gives_its_local_address_by_the_sdks_offsets_in_every_form_it_can_take() {
+        use super::system::{layout, listener_of, local_address, Layout};
+        let Layout { size, kind, port, state, vflag, addr, tcp, listen, v4, v6 } = layout().unwrap();
+        // A listening TCP socket on port 5173 whose local address is `raw` in the family `flags` says.
+        let socket = |flags: u8, raw: [u8; 16]| {
+            let mut buf = [0u8; 792];
+            assert_eq!(buf.len(), size);
+            buf[kind..kind + 4].copy_from_slice(&tcp.to_ne_bytes());
+            buf[state..state + 4].copy_from_slice(&listen.to_ne_bytes());
+            buf[port..port + 4].copy_from_slice(&i32::from(u16::from_ne_bytes(5173u16.to_be_bytes())).to_ne_bytes());
+            buf[vflag] = flags;
+            buf[addr..addr + 16].copy_from_slice(&raw);
+            buf
+        };
+        let at = |a: &str| Some(Listener { addr: a.parse().unwrap(), port: 5173 });
+        // An IPv4 address sits in the last four bytes of the union, in network order, the first twelve being padding.
+        let v4_at = |a: [u8; 4]| { let mut raw = [0u8; 16]; raw[12..].copy_from_slice(&a); raw };
+        assert_eq!(listener_of(&socket(v4, v4_at([127, 0, 0, 1]))), at("127.0.0.1"));
+        assert_eq!(listener_of(&socket(v4, v4_at([0, 0, 0, 0]))), at("0.0.0.0"));
+        assert_eq!(listener_of(&socket(v4, v4_at([192, 168, 1, 5]))), at("192.168.1.5"));
+        // An IPv6 address fills the union: the loopback, a wildcard, a dual-stack wildcard (both flags), and a mapped IPv4.
+        let loopback6 = { let mut raw = [0u8; 16]; raw[15] = 1; raw };
+        assert_eq!(listener_of(&socket(v6, loopback6)), at("::1"));
+        assert_eq!(listener_of(&socket(v6, [0; 16])), at("::"));
+        assert_eq!(listener_of(&socket(v4 | v6, [0; 16])), at("::"));
+        let mapped = { let mut raw = [0u8; 16]; raw[10] = 0xff; raw[11] = 0xff; raw[12..].copy_from_slice(&[127, 0, 0, 1]); raw };
+        assert_eq!(listener_of(&socket(v6, mapped)), at("127.0.0.1"));
+        // The same bytes mean different addresses in the two families, so the flag decides which way they are read.
+        assert_eq!(local_address(&socket(v4, loopback6)).map(|a| a.to_string()).as_deref(), Some("0.0.0.1"));
+        assert_eq!(local_address(&socket(v6, v4_at([127, 0, 0, 1]))).map(|a| a.to_string()).as_deref(), Some("::7f00:1"));
+        // A socket that says no family has no address to give, so it is no listener at all rather than one made up.
+        assert_eq!(local_address(&socket(0, loopback6)), None);
+        assert_eq!(listener_of(&socket(0, v4_at([127, 0, 0, 1]))), None);
+        // And what is not a listening TCP socket is still none, whatever its address.
+        let mut not_listening = socket(v4, v4_at([127, 0, 0, 1]));
+        not_listening[state..state + 4].copy_from_slice(&4i32.to_ne_bytes());
+        assert_eq!(listener_of(&not_listening), None);
     }
 }

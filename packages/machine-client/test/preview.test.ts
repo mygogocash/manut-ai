@@ -1,5 +1,5 @@
 import { answerOption, importSharedSecret, toBase64Url, type Grant } from "@manut/remote-channel";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Machines } from "../src/machines";
 import { MachinePreview, PREVIEW_MAX_BYTES, PREVIEW_PART, validateRaster } from "../src/preview";
 import type { MacBackend } from "../src/remote";
@@ -45,6 +45,60 @@ it("a Take control the machine refused is not held, so no click or typing is sen
   expect(await p.click(0.5, 0.5)).toBe(false); expect(await p.text("x")).toBe(false);
   expect(sent).toEqual(["view_input"]);
 });
+it("input the machine refuses means no hold stands there, so it is not delivered and the local hold is dropped to match", async () => {
+  for (const send of ["click", "text"] as const) {
+    const sent: string[] = []; let refuse = false;
+    const p = new MachinePreview(ID, async (_, f) => { sent.push((f.action as Message).kind as string); return refuse ? { t: "refused", reason: "not_taken" } : { t: "done" }; });
+    let changes = 0; p.subscribe(() => { changes++; });
+    await p.control(true); expect(p.held).toBe(true); changes = 0;
+    refuse = true;
+    expect(await (send === "click" ? p.click(0.5, 0.5) : p.text("hello"))).toBe(false);
+    // The screen is told, so it stops offering a hold that does nothing, and nothing more is sent from it.
+    expect([p.held, changes], send).toEqual([false, 1]);
+    expect(await p.click(0.5, 0.5)).toBe(false); expect(await p.text("x")).toBe(false);
+    expect(sent).toEqual(["control", send]);
+  }
+});
+it("input the machine refuses only because the page is loading keeps the hold, which stands on the machine too, and the next input goes", async () => {
+  for (const send of ["click", "text"] as const) {
+    const sent: string[] = []; let loading = true;
+    const p = new MachinePreview(ID, async (_, f) => {
+      const kind = (f.action as Message).kind as string; sent.push(kind);
+      return kind === "control" || !loading ? { t: "done" } : { t: "refused", reason: "loading" };
+    });
+    let changes = 0; p.subscribe(() => { changes++; });
+    await p.control(true); expect(p.held).toBe(true); changes = 0;
+    expect(await (send === "click" ? p.click(0.5, 0.5) : p.text("hello"))).toBe(false);
+    // This input was lost, but nothing about the hold changed, so the screen is told nothing and keeps offering it.
+    expect([p.held, changes], send).toEqual([true, 0]);
+    // The page has loaded: the same hold takes the next one, and nobody pressed Take control again.
+    loading = false;
+    expect(await (send === "click" ? p.click(0.5, 0.5) : p.text("hello"))).toBe(true);
+    expect([p.held, sent], send).toEqual([true, ["control", send, send]]);
+  }
+});
+it("an answer to no input at all says nothing about the hold, and only a refusal drops it", async () => {
+  for (const [reply, held] of [[null, true], [{ t: "challenge" }, true], [{ t: "refused", reason: "not_taken" }, false]] as [Message | null, boolean][]) {
+    let input = false;
+    const p = new MachinePreview(ID, async (_, f) => ((f.action as Message).kind === "control" ? { t: "done" } : (input = true, reply)));
+    await p.control(true); expect(await p.click(0.5, 0.5)).toBe(false);
+    expect([input, p.held], JSON.stringify(reply)).toEqual([true, held]);
+  }
+});
+it("a refusal that comes after the person pressed Take control or let go again is of an older hold and changes nothing", async () => {
+  let answer!: (m: Message) => void;
+  const p = new MachinePreview(ID, (_, f) => (f.action as Message | undefined)?.kind === "click" ? new Promise((r) => { answer = r; }) : Promise.resolve({ t: "done" }));
+  await p.control(true);
+  const clicking = p.click(0.5, 0.5);
+  // The person lets go and takes control again while the click is on its way: a new hold, and the old click's refusal is not about it.
+  await p.control(false); await p.control(true);
+  answer({ t: "refused", reason: "not_taken" });
+  expect(await clicking).toBe(false);
+  expect(p.held).toBe(true);
+  // Closing while it waits leaves nothing to drop.
+  const closing = p.click(0.25, 0.25); await p.close(); answer({ t: "refused", reason: "not_taken" });
+  expect(await closing).toBe(false); expect([p.held, p.closed]).toEqual([false, true]);
+});
 it("a late Take control acknowledgement cannot restore a released hold", async () => {
   const answers: ((m: Message) => void)[] = [];
   const states: boolean[] = [];
@@ -89,6 +143,18 @@ it("unchanged means no blob, unavailable means an explicit error, and concurrent
   const pending = p.nextPicture(); expect(await p.nextPicture()).toBeNull(); answer({ t: "done", picture: null }); expect(await pending).toBeNull();
   const unavailable = new MachinePreview(ID, async () => ({ t: "refused", reason: "not_taken" }));
   await expect(unavailable.nextPicture()).rejects.toThrow("preview_unavailable");
+});
+it("a picture refused for want of a passkey ends the view as idle, whether a machine says it plainly or asks, and any other refusal is only unavailable", async () => {
+  // Item 108l: a machine no longer asks for a passkey on a poll, so it says `passkey_required`; one built before it asked with a challenge.
+  const cases: [Message | null, string][] = [
+    [{ t: "refused", reason: "passkey_required" }, "preview_idle"], [{ t: "challenge" }, "preview_idle"],
+    [{ t: "refused", reason: "not_taken" }, "preview_unavailable"], [{ t: "refused", reason: "level" }, "preview_unavailable"],
+    [{ t: "refused" }, "preview_unavailable"], [null, "preview_unavailable"],
+  ];
+  for (const [reply, end] of cases) {
+    const p = new MachinePreview(ID, async () => reply);
+    await expect(p.nextPicture(), JSON.stringify(reply)).rejects.toThrow(end);
+  }
 });
 
 async function setup() {
@@ -142,6 +208,26 @@ it("closes an opening that arrives after its screen was hidden", async () => {
     s.state.wait = new Promise((r) => { release = r; });
     const opening = s.remote.openPreview(5173); await settle(); s.remote.setVisible(false); release();
     expect(await opening).toBeNull(); expect(s.sent.at(-1)).toEqual({ t: "view_close", view: ID });
+  } finally { s.machines.dispose(); }
+});
+it("a Take control the person gave up behind a passkey sheet is released after the machine armed it, and that release asks for no passkey", async () => {
+  const s = await setup();
+  try {
+    const p = (await s.remote.openPreview(5173))!; s.state.challengeInput = true;
+    // The sheet stays up while the person lets go, as Face ID can outlast a press.
+    let signIn!: () => void, sheets = 0; const sheet = new Promise<void>((resolve) => { signIn = resolve; });
+    const sign = s.passkeys.get.bind(s.passkeys);
+    s.passkeys.get = async (request) => { sheets++; await sheet; return sign(request); };
+    const taking = p.control(true);
+    await vi.waitFor(() => expect(sheets).toBe(1));
+    expect(await p.control(false)).toBe(false);
+    signIn();
+    // The machine armed the hold behind the sheet, so the hold was not given: nothing is held here, and a release follows it.
+    expect(await taking).toBe(false); expect(p.held).toBe(false);
+    const inputs = s.sent.filter((m) => m.t === "view_input").map((m) => [(m.action as Message).held, m.passkey !== undefined]);
+    expect(inputs).toEqual([[true, false], [false, false], [true, true], [false, false]]);
+    // Only the opening's and Take control's passkey were asked for: neither release opened a sheet of its own.
+    expect(s.passkeys.signed.map((signed) => signed.purpose)).toEqual(["view_open", "view_input"]);
   } finally { s.machines.dispose(); }
 });
 it("names preview control in its passkey request, while passive polling and release never prompt",async()=>{
