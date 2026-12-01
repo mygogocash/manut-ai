@@ -159,11 +159,19 @@ impl HostState {
 }
 
 /// One device the page lets in: its id and the SHA-256 of its 32 token bytes, both as the relay is told them.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceEntry {
     pub id: String,
     pub token_hash: String,
+}
+
+/// The hash keys the local road's proof (`local_proof`): whoever holds it can say that device's hello to a local door on the
+/// same network. So it is a credential there, and no log line or error made from an entry may hold it.
+impl std::fmt::Debug for DeviceEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceEntry").field("id", &self.id).field("token_hash", &"<redacted>").finish()
+    }
 }
 
 enum Out {
@@ -2283,6 +2291,16 @@ mod tests {
         assert_eq!(next(&mut phone), "close 4401");
         assert!(start.elapsed() < Duration::from_secs(2));
         assert!(heard.all().is_empty());
+    }
+
+    /// The hash keys the local road's proof, so printing an entry, alone or in a list, shows the device and never the hash.
+    #[test]
+    fn a_device_entry_never_shows_its_token_hash() {
+        let hash = token(1).2;
+        let entry = DeviceEntry { id: DEVICE.into(), token_hash: hash.clone() };
+        let shown = format!("{entry:?} {:#?}", vec![entry.clone()]);
+        assert!(!shown.contains(&hash[..12]), "{shown}");
+        assert!(shown.contains(DEVICE) && shown.contains("<redacted>"), "{shown}");
     }
 
     #[test]
