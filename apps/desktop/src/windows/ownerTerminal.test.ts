@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       return { label: "secondary", role: "secondary", target: args?.target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 };
     }
     // what main reads of the window it made, and the window it gives back
-    if (command === "windows_display") return answer.held ? { target: answer.held, lifecycle: "ready", displayGeneration: 1, viewed: true } : null;
+    if (command === "windows_display") return answer.held ? { target: answer.held, lifecycle: "ready", displayGeneration: 1, viewed: true, focused: false } : null;
     if (command === "windows_close_secondary") answer.held = null;
     return null;
   },
@@ -87,7 +87,7 @@ describe("giving the second window back from the main window", () => {
   it("closes it only while the shell holds it for that very terminal, never a lane's window or another terminal's", async () => {
     const { giveBackWindowOf } = await import("./owner");
     const closes: string[] = [];
-    const view = (target: Target) => ({ target, lifecycle: "ready" as const, displayGeneration: 1, viewed: true });
+    const view = (target: Target) => ({ target, lifecycle: "ready" as const, displayGeneration: 1, viewed: true, focused: false });
     const shell = (held: ReturnType<typeof view> | null) => ({ read: async () => held, close: async () => void closes.push(JSON.stringify(held?.target)) });
     const mine: Target = { kind: "session-terminal", sessionId: "s1" };
     await giveBackWindowOf(shell(view({ kind: "lane", laneId: "s1" })), mine);
@@ -101,7 +101,7 @@ describe("giving the second window back from the main window", () => {
   it("tells a panel pane's window from a session's of the same number, and one tab's pane from another's (item 163k)", async () => {
     const { giveBackWindowOf } = await import("./owner");
     const closes: string[] = [];
-    const view = (target: Target) => ({ target, lifecycle: "ready" as const, displayGeneration: 1, viewed: true });
+    const view = (target: Target) => ({ target, lifecycle: "ready" as const, displayGeneration: 1, viewed: true, focused: false });
     const shell = (held: ReturnType<typeof view>) => ({ read: async () => held, close: async () => void closes.push(JSON.stringify(held.target)) });
     const pane: Target = { kind: "panel-pane", tabId: 3, paneId: 3 };
     await giveBackWindowOf(shell(view({ kind: "session-terminal", sessionId: "3" })), pane);

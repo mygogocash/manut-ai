@@ -2,10 +2,12 @@ import { t, type Key } from "../i18n";
 import { MenuIcon } from "../ui/MenuIcon";
 import { getDisplay, returnLaneToMain } from "./display";
 import { useDisplayState, useLaneAway, useLaneNote, type Note } from "./displayState";
+import { bringLaneForward } from "./holder";
 
 // The parts of the main window that tell and undo a lane's move to the second window (item 163g, docs/second-window.md "What a person
 // gets"): the placeholder where the lane's chat and box were, the note when it came back by itself, and the Return in its More menu.
-// Nothing here opens the window: that is the gate of item 163n, and no button, menu entry or key does it yet. What is drawn is text.
+// Nothing here opens the window: that is the gate of item 163n, and no button, menu entry or key does it yet. What is drawn is text, and
+// two buttons: Show its window (item 163l), which brings the window forward and moves nothing, and Return.
 
 const NOTES: Record<Note, Key> = {
   open_failed: "second.noteOpenFailed",
@@ -18,13 +20,17 @@ const NOTES: Record<Note, Key> = {
  *  and, with the asks' buttons held there (windows/askDisplay.ts), one card. Return brings the lane back, once; while the window is
  *  coming up or the lane is coming back it says so. */
 export function MovedLane() {
-  const { phase } = useDisplayState();
+  const { phase, laneId } = useDisplayState();
   return (
     <div className="pane ss-chat ss-moved" data-testid="session-moved" data-phase={phase}>
       <p className="ss-moved-title">{t("second.movedTitle")}</p>
       <p className="ss-moved-note" role="status">
         {phase === "opening" ? t("second.movedOpening") : phase === "returning" ? t("second.movedReturning") : t("second.movedNote")}
       </p>
+      {/* the window comes forward and nothing else moves; a window that cannot come forward is given back, which is what the person sees next */}
+      <button type="button" className="ss-restart" disabled={phase !== "secondary" || !laneId} onClick={() => laneId && void bringLaneForward(laneId)} data-testid="session-moved-show">
+        {t("second.showWindow")}
+      </button>
       <button type="button" className="ss-restart" disabled={phase === "returning"} onClick={() => void returnLaneToMain()} data-testid="session-moved-return">
         {t("second.returnHere")}
       </button>

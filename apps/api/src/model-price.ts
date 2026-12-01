@@ -138,20 +138,34 @@ const MAX_SATANG_PER_USD = 1_000_000;
 export type GatewaySettings = { satangPerUsd: number; defaultCapSatang: number };
 
 /// A Worker var holding a whole number between `min` and `max`. Unset means the
-/// documented default; anything else that is not plainly such a number answers
-/// null, so a mistyped setting ("33.90", "3,390") stops the gateway instead of
-/// quietly pricing calls at some other number.
-function wholeSetting(raw: string | undefined, fallback: number, min: number, max: number): number | null {
+/// documented default. Wrangler binds a var written in quotes as a string and
+/// one written as a bare number as that number (checked on 1 Dec 2026 with
+/// Wrangler 4.168), so both are read on purpose: a string must be plain digits
+/// and a number a safe integer. Anything else, a mistyped setting ("33.90",
+/// "3,390", 33.9, true) among them, answers null, so it stops the gateway
+/// instead of quietly pricing calls at some other number.
+function wholeSetting(raw: unknown, fallback: number, min: number, max: number): number | null {
   if (raw === undefined) return fallback;
-  if (!/^\d{1,10}$/.test(raw)) return null;
-  const value = Number(raw);
+  let value: number;
+  if (typeof raw === "string") {
+    if (!/^\d{1,10}$/.test(raw)) return null;
+    value = Number(raw);
+  } else if (typeof raw === "number" && Number.isSafeInteger(raw)) {
+    value = raw;
+  } else {
+    return null;
+  }
   return value >= min && value <= max ? value : null;
 }
 
-export function gatewaySettings(env: {
-  MODEL_SATANG_PER_USD?: string;
-  MODEL_DEFAULT_CAP_SATANG?: string;
-}): { ok: true; settings: GatewaySettings } | { ok: false; setting: string } {
+/// The owner's two settings as Wrangler hands them to the Worker: as written in `wrangler.jsonc`, a string in quotes or
+/// a bare number.
+export type GatewaySettingsEnv = {
+  MODEL_SATANG_PER_USD?: string | number;
+  MODEL_DEFAULT_CAP_SATANG?: string | number;
+};
+
+export function gatewaySettings(env: GatewaySettingsEnv): { ok: true; settings: GatewaySettings } | { ok: false; setting: string } {
   const satangPerUsd = wholeSetting(env.MODEL_SATANG_PER_USD, DEFAULT_SATANG_PER_USD, 1, MAX_SATANG_PER_USD);
   if (satangPerUsd === null) return { ok: false, setting: "MODEL_SATANG_PER_USD" };
   const defaultCapSatang = wholeSetting(env.MODEL_DEFAULT_CAP_SATANG, DEFAULT_CAP_SATANG, 0, MAX_CAP_SATANG);

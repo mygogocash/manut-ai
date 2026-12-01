@@ -30,7 +30,10 @@ Nothing here can reach a real provider until the owner acts. Until then every ca
 A var that is set but cannot be read as a plain whole number (`33.90`, `3,390`, an empty string) stops the
 gateway with 503 `not_configured` naming it, rather than pricing calls at some other number. Vars go in each
 environment's `vars` in `apps/api/wrangler.jsonc`, or `.dev.vars` for `wrangler dev`. The secret never goes in a
-file in the repository.
+file in the repository. A var may be written in quotes (`"3400"`) or as a bare number (`3400`): Wrangler hands the
+Worker a string for the first and a number for the second (checked 1 Dec 2026), and both are read the same; a bare
+number must be a whole number in range too (`33.9` stops the gateway as `"33.90"` does). The steps for dev are in
+`docs/turning-on.md`, "Turning on for Cohort A".
 
 Other calls left to the owner, none needed to start:
 

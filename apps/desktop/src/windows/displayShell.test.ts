@@ -9,7 +9,7 @@ import { displayView, shellDisplay } from "./displayShell";
 
 const lane = { kind: "lane", laneId: "lane-1" } as const;
 const made = { label: "secondary", role: "secondary", target: lane, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
-const view = { target: lane, lifecycle: "ready", displayGeneration: 2, viewed: false };
+const view = { target: lane, lifecycle: "ready", displayGeneration: 2, viewed: false, focused: false };
 
 // a block body: a mock's reset returns the mock, which a hook would call afterwards as its cleanup
 beforeEach(() => {
@@ -51,10 +51,36 @@ describe("giving the display back and reading it", () => {
   });
 });
 
+describe("bringing a window forward (item 163l)", () => {
+  it("sends the target and nothing else, and says the window came forward only for the shell's one true", async () => {
+    shell.invoke.mockResolvedValueOnce(true);
+    expect(await shellDisplay.focus(lane)).toBe(true);
+    expect(shell.invoke.mock.calls).toEqual([["windows_focus_target", { target: lane }]]);
+    // anything else that answers is not the window coming forward, whatever it looks like
+    for (const answer of [false, null, undefined, "true", 1, {}, [true]]) {
+      shell.invoke.mockResolvedValueOnce(answer);
+      expect(await shellDisplay.focus(lane), JSON.stringify(answer)).toBe(false);
+    }
+  });
+
+  it("lets a refusal of the shell through as a rejection, so the caller goes on as if nothing came forward", async () => {
+    shell.invoke.mockRejectedValue("not_available");
+    await expect(shellDisplay.focus(lane)).rejects.toBe("not_available");
+    await expect(shellDisplay.focusMain()).rejects.toBe("not_available");
+  });
+
+  it("brings main forward with no argument, so nothing the page says names the window", async () => {
+    shell.invoke.mockResolvedValue(null);
+    await shellDisplay.focusMain();
+    expect(shell.invoke.mock.calls).toEqual([["windows_focus_main"]]);
+  });
+});
+
 describe("a display is believed only when it is exactly what the shell says", () => {
-  it("reads a ready and a revoked window, frozen, with only the four facts", () => {
+  it("reads a ready and a revoked window, frozen, with only the five facts", () => {
     expect(displayView(view)).toEqual(view);
     expect(displayView({ ...view, lifecycle: "revoked", viewed: true })).toMatchObject({ lifecycle: "revoked", viewed: true });
+    expect(displayView({ ...view, focused: true })).toMatchObject({ focused: true });
     expect(Object.isFrozen(displayView(view))).toBe(true);
     expect(displayView({ ...view, owner: true })).toEqual(view);
   });
@@ -65,6 +91,8 @@ describe("a display is believed only when it is exactly what the shell says", ()
     ["a lifecycle that is neither", { ...view, lifecycle: "opening" }],
     ["a viewed that is not a boolean", { ...view, viewed: "yes" }],
     ["no viewed", { ...view, viewed: undefined }],
+    ["a focused that is not a boolean", { ...view, focused: 1 }],
+    ["no focused", { ...view, focused: undefined }],
     ["a generation of zero", { ...view, displayGeneration: 0 }],
     ["a fractional generation", { ...view, displayGeneration: 1.5 }],
     ["no target", { ...view, target: null }],

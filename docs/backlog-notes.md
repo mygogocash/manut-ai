@@ -91,6 +91,17 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 
 ## 163n
 
+- From the lead's review of 163l (1 Dec): a held Command+W that outlives the second window reaches main as repeats, each a
+  request (`app/menuClose.ts`; main's guard arms only on a keydown that is not a repeat); a link to a lane the window holds
+  raises the window and then main over it (`sessions/termLinkOpen.tsx`); `notifySessionNote` (`state/store.ts`) never asks
+  `secondaryWatching`, so a lane's bell notifies while the person watches it in the window; and both pages hear every
+  `menu-close` (a JS `listen` defaults to target `Any`), which the take still gates.
+- From the lead's review of 163o (1 Dec): the secondary's `allow-unlisten` lets a script bug there remove main's listeners
+  (Tauri's `unlisten_js` removes the id from every window, and ids come from one app-wide counter): drop it, since Tauri
+  removes a closed window's listeners itself. Its `listen` hears every app event, `threads-mcp-call` with its tool and
+  arguments and `app-snapshot` included (a listener's target `Any` matches every `emit_to`): carry those to main by a
+  Channel, not an event. Smaller: Discard is not tied to the version the person confirmed (`paneActions.ts`, rebuilt on a
+  runner retry), and opening a file in the window opens main's hidden pane at once, not at the return (`owner.ts`).
 - From the lead's review of 163k (1 Dec): a pane that comes back to main on its own (its program prints an inline
   picture, or the window stops answering) takes the keyboard (`Panel.tsx`, the focus effect keyed on `away`), so the rest
   of what the person was typing in the chat box, Enter included, runs in the shell. Take the keyboard back only when it is
