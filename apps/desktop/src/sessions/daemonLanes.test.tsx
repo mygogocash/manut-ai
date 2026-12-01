@@ -97,6 +97,16 @@ test("S3: stable native event ordinals replay saved answers and a partial turn t
   expect(t.inputs()).toEqual([]);
 });
 
+test("an ask with no choice approval-core knows is left to the adapter, never made unanswerable", async () => {
+  const asks = new DaemonLaneAsks();
+  asks.observe("s1", { ...ask, choices: [] });
+  asks.observe("s1", { ...ask, request_id: "odd-17", choices: ["later"] });
+  expect(asks.has("s1", "agent-request-17")).toBe(false);
+  expect(asks.has("s1", "odd-17")).toBe(false);
+  asks.observe("s1", ask);
+  expect(asks.has("s1", "agent-request-17")).toBe(true);
+});
+
 test("an uncertain reply is never resent by a repeated press or replay", async () => {
   const asks = new DaemonLaneAsks();
   const deliver = vi.fn(async () => { throw new Error("connection lost"); });

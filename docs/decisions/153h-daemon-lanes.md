@@ -2,6 +2,7 @@
 
 | Date | Decision | Why | By | Undo by |
 | --- | --- | --- | --- | --- |
+| 1 Dec 2026 | The page registers a kept lane's ask with approval-core only when it offers a choice approval-core knows | approval-core holds no request without an option, so registering first made such an ask one nobody could settle. Claude Code and Codex always send known choices, so today this changes nothing; such an ask keeps the adapter's own once-only answer | Claude | The early return in `DaemonLaneAsks.observe` |
 | 1 Dec 2026 | A daemon lane's start gets the same one `session.note` (the files its agent was told) as a local chat | The daemon path returned before the note, so a lane in the daemon silently lost it. The note is the app's own line, not the agent's, so a replay never repeats it | Claude | `ChatSessions::remote_note` and its call in `start_agent_fork_for_lane` |
 | 1 Dec 2026 | An input that cannot reach the daemon leaves the lane "Running without history" and emits none of that input's events | The adapter already took the input, so it expects what the agent never got; showing a started turn would be false. Nothing is retried by itself, and a later attach rebuilds from the daemon's tape, which never holds the unsent input | Claude | `remote_input`'s failure branch in `agent_chat/daemon.rs` |
 | 1 Dec 2026 | A lane attach waits up to 60 s for its reply, other requests 5 s as before | The reply follows the replay through a fresh adapter on the reading thread, and up to 16 MiB can take longer than 5 s; a timeout marks the whole connection dead | Claude | `LANE_ATTACH_WAIT` in `term_daemon/client.rs` |
@@ -64,7 +65,8 @@ Run by Claude on the owner's M5 Max (18 cores), 1 Dec 2026, with
   failed `s9_failed_auth_newer_version_and_shutdown_busy_leave_kept_session_running` on a 35 s read; it passed alone
   three times and in the whole file again, and no stand-in process was left over.
 - The whole suite, `cargo test --locked -- --skip keychain`: see the report (the keychain tests are CI's).
-- `vitest run src/sessions/daemonLanes.test.tsx`: 12 passed.
+- `vitest run src/sessions/daemonLanes.test.tsx`: 13 passed; `vitest run src/sessions src/app`: 107 files, 1468 tests passed (before the last test was added); `vitest run src/i18n src/app/resume`: 6 files, 65 passed.
+- Playwright `e2e/daemon-lanes.spec.ts`: 2 passed; `e2e/resume.spec.ts`: 3 passed, 6 skipped by the spec. `pnpm typecheck`: every package done, the desktop's exit 0.
 
 Mutation checks, each applied to a copy, run, and the file restored byte for byte (`cmp`):
 

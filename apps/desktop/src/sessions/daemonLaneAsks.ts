@@ -14,6 +14,9 @@ export class DaemonLaneAsks {
     const id = this.key(lane, event.request_id);
     if (event.event === "approval.request" && Array.isArray(event.choices)) {
       const choices = event.choices.filter((choice): choice is ApprovalChoice => choice === "deny" || choice === "once" || choice === "session");
+      // approval-core holds no request without an option, so one with no choice it knows is never registered here: it
+      // stays with the adapter's own once-only answer instead of becoming an ask nobody can settle
+      if (choices.length === 0) return;
       this.known.add(id);
       void this.store.open({ id, kind: "command", options: choices.map((choice) => ({ id: choice, label: choice, effect: choice === "deny" ? "decline" : "approve" })),
         detail: { request_id: event.request_id, title: event.title ?? "", command: event.command ?? "" } });
