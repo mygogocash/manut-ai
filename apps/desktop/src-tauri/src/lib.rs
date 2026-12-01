@@ -2309,8 +2309,13 @@ pub fn run() {
         // The app's window keeps to the app's own pages and this computer's addresses, frames included (preview.rs)
         .plugin(app_window_guard())
         .on_menu_event(|app, event| {
-            if app_menu::is_close(event.id().as_ref()) {
+            let id = event.id().as_ref();
+            if app_menu::is_close(id) {
                 let _ = app.emit(app_menu::CLOSE_EVENT, ());
+            }
+            // ⌘Q quits as the tray's Quit does, through `ExitRequested`, where the terminal helper's card may ask (item 153f)
+            if app_menu::is_quit(id) {
+                app.exit(0);
             }
         })
         // the window's close hides it while Settings › General says so (tray.rs); a main window that is really gone

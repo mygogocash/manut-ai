@@ -902,8 +902,12 @@ how many do.
 
 **Words.** `daemon.*` in all four dictionaries, in their own area files.
 
-**What was not run.** No app window was opened and no keychain, signed build or LaunchServices start was used. Command+Q and the
-tray's Quit reaching `ExitRequested` as the design assumes (**to verify**, 153j with the owner), and a quit with Keep through a real
+**What was not run.** No app window was opened and no keychain, signed build or LaunchServices start was used. The lead's review
+found that the system's Quit item sends `terminate:`, which tao turns straight into `RunEvent::Exit` with no `ExitRequested`; since
+train 18 the menu's Quit (and Command+Q) is the app's own item, which quits through `AppHandle::exit` as the tray's Quit does, so
+`ExitRequested` runs (`app_menu.rs`). The Dock's Quit still sends `terminate:` and keeps what the helper holds without asking (S9
+holds: nothing ends); asking there needs `applicationShouldTerminate:`, which tao's delegate does not have and which logout and
+shutdown reach too, so it is left for the owner's call with 153j. Command+Q reaching the card in the real app (**to verify**, 153j with the owner), and a quit with Keep through a real
 second launch that adopts, are checked only by their pure decision and by the page's specs over the mock host. The shell's side is
 tested with a real pseudo-terminal behind the same framed client as production and with the real daemon binary's existing tests; the
 page's side with real xterm and the mock host. `UPDATE_I18N_SNAPSHOT=1` was run and wrote nothing: this tree has no
