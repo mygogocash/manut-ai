@@ -551,10 +551,11 @@ machine; nothing of it runs in the client's origin. How the shell takes the wind
   label `preview-view`: no capability names it, and the shell's caller guard refuses it by name (`caller_allowed` in
   `lib.rs`), whatever a window registry says, as it refuses the outpost's. Pop-ups are denied and navigation is confined to
   the exact preview origin. The window is incognito, has no inspector, and does not take focus. An opening supplies only a
-  port. The shell builds the localhost address itself, from the live `Previews` roots and `running::lane_ports`:
-  `preview_roots` offers only previews, so a chat's or terminal's listener never qualifies, and `owns_from` answers no when
-  the look at them failed. The port is checked again once the window is built, at every navigation, and at every picture,
-  control and input; the window closes when that preview disappears. One preview window is allowed per machine; another
+  port. The shell builds the address itself, from the live `Previews` roots and `running::lane_ports` (108g built it as
+  `http://localhost:<port>/`; 108l below holds the preview's own address instead): `preview_roots` offers only previews, so
+  a chat's or terminal's listener never qualifies, and a look that failed answers no. The port is checked again once the
+  window is built, at every navigation, and at every picture, control and input; the window closes when that preview
+  disappears. One preview window is allowed per machine; another
   opening is refused as busy. A newly created window waits for its first page load instead of treating its initial blank
   address as an escape. A page that loads again runs `preview_view_close_all` (beside `preview_close_all`, in
   `TauriHost.reset`): the names of its views lived in the page's memory, and a window nobody can name would keep the machine
@@ -584,7 +585,8 @@ machine; nothing of it runs in the client's origin. How the shell takes the wind
   `view_input` and `view_close`. Payloads have exact field lists; no URL, hostname, script, title or shell choice crosses
   this boundary. The passkey binds the port or action, the device and the channel. Work is checked before a challenge,
   after asynchronous work and at every action. Views belong to one device on one channel. Looking at pictures never
-  renews the fifteen-minute Work grace; opening and control or input do. Only a held Take control reaches the native
+  renews the fifteen-minute Work grace; opening and control or input do (108l: past the grace a picture is refused and
+  never challenged, and letting go of control no longer renews it). Only a held Take control reaches the native
   window's input route, which checks its own held state too and shows a translated control title. Release stops local
   input immediately; pending input is checked again. Click coordinates are normalized to this window, and typing is at
   most 4,096 UTF-8 bytes, passed as JSON values to that webview alone, never as OS input.
@@ -842,7 +844,7 @@ channel's device id, never by anything the client says.
 | `allow`, `reply` with an answer | As today | Answer | Each one |
 | `projects` | The projects there, with their identity | Work | No |
 | `start`, `send` | A new lane in Ask mode; a message to a coding chat | Work | The first of a session, and after 15 minutes without one |
-| `view_open`, `view_input`, `view_close` | The preview as pictures, Take control | Work | As `start` |
+| `view_open`, `view_input`, `view_close` | The preview as pictures, Take control | Work | As `start`, except that a picture, letting go of control and a close never ask (108l) |
 | `move_list`, `move_out`, `move_in` | A move | Work | Each move, on each side |
 | `term_open`, `term_input`, `term_resize`, `term_close` | A terminal | Work and Terminal | Each opening |
 | `update`, `report` | Update itself; the masked report | Work and Manage | `update` only |
