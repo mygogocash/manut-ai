@@ -274,7 +274,7 @@ window cannot be made. A secondary that is destroyed, by the red button or a cra
 (`revoke_secondary`). No page calls the command. The More menu, the palette and the display state machine that moves a lane there
 (`main -> opening -> secondary`) and the first call of `bindOwnerLane`, which wants the registration the command returns, are 163g's, below.
 
-`capabilities/default.json` names `main` and `secondary` with the nine permissions it had, and `tauri.conf.json`'s `csp`, `devCsp` and
+`capabilities/default.json` named `main` and `secondary` with the nine permissions it had (163o split it: `default.json` is main's alone and `secondary.json` is the second window's, below), and `tauri.conf.json`'s `csp`, `devCsp` and
 `dangerousDisableAssetCspModification` are as they were: the new window loads the same local assets through Tauri, so it is given the same
 policy. `lib.rs`'s `app_window_guard` holds both windows to `preview::app_window_may_load`, by label (`windows::is_app_window`) and not by
 registration, so a secondary the registry has revoked is held to it as well; the outpost's window keeps its own guard.
@@ -327,7 +327,7 @@ holds no lock while the window closes and does nothing for one that is already g
 **The lane view.** The conversation is the rows main published, as text, newest at the foot (the list follows it while the person is there);
 an ask is one card: its title, the whole of what it asks (wrapped, never cut), and its choices in the words main gave them, Deny then Allow
 once, with no buttons once the ask is going or settled and a line saying which. The box is the owner's draft, typed here: the box starts with
-the draft in the first view and is never given a later view's copy of it back (main masks it), a draft intent follows a pause of 300 ms and by
+the draft in the first view and is never given a later view's copy of it back (main masks it; a draft that holds a key is locked, 163o), a draft intent follows a pause of 300 ms and by
 1.5 s of continuous typing, and Return passes on any words main does not hold before it asks for the lane back and does not return the lane when
 it could not (the window would take them with it). A window that goes before its next draft goes loses that tail and says nothing is saved
 that was not. Send is one operation however often it is pressed (it is off while one goes, and the draft in flight ends first), clears the box
@@ -406,6 +406,39 @@ since the frame is the window's own: Reload makes the frame again and asks main 
 **Not done, on purpose.** The window shows the Diff as text (the main window's review has scopes, a split layout, Viewed marks and folds); it has
 no Quick open, search or file create, rename and delete; a question's answer, Allow for the session and the running turn's agent-edit note are
 not in the wire. The words are in `second.*` (nine, in four languages) and the editor's own `files.*`.
+
+### Review follow-ups, implemented in 163o
+
+The lead's reviews of 163g and 163h left five things to fix before anything opens the second window (163n). Each has a test that fails
+without it; `docs/decisions/163o-window-review-fixes.md` has the calls, what was left and the mutants.
+
+**The secondary's grant is narrower than main's.** `capabilities/default.json` is main's alone, with the nine permissions it had, and
+`capabilities/secondary.json` grants `core:event:allow-listen` and `core:event:allow-unlisten` and nothing else. A script bug in the second
+window cannot emit an event: an event does not say who sent it, and main's handler of `threads-mcp-call` takes one as a real call from a
+program. The window's hint to main goes by command (`windows_hint`, a bridge command: the shell names the event, `windows-changed`, and sends
+it to the other window of the pair with no data, and refuses a `to` that is not that window). `lib.rs` pins both files and asks Tauri's own
+ACL, as the built app resolves it, what each window may reach; `secondary.test.ts` finds no `emit` in anything the window's page reaches.
+
+**The end of a display tells the shell until it hears.** The shell keeps its one active slot until main tells it how the operation it
+started ended, and refuses every later window while it does. While a return has begun or the binding was let go, `laneOwner.ts` tells it
+again, a poll apart, up to `END_TELLS` (3) times, as train 18 did for a terminal's end. A bind that fails part of the way lets go of its
+listener, subscriptions and timer, once.
+
+**The view's copy of a draft is for reading.** Main shows a draft with a key in it as the mask, and the box used to start from that copy
+and push the whole box back, so the key became the mask in main's draft and Send sent the mask. The window now locks its box when the first
+view's draft carries the mask (typing, a Design note and Send are off, Return works, a note says the words stay in the main window), and
+main refuses, in `check()` before any effect, a draft or a send whose words carry the mask while its own draft holds a key. Typing after a
+hidden draft needs a draft action that appends (the wire has none), so it is not offered.
+
+**A return lands on Files, and close and discard reach main.** The window opening a file sets the lane's chip to Files, as a pick in the main
+window's own pane does. The wire grows by two actions, `file-close` and `file-discard`, shaped like `file-reload`. Main closes an editor with
+nothing unsaved and refuses to close one with unsaved words; `file-discard` throws them away and closes. Main's `file-reload` drops unsaved
+words only where its buffer holds a conflict, which is where the editor offers Load from disk, so a request the window's prompt does not
+guard cannot throw an edit away.
+
+**The smaller ones.** The pane's end lets a buffer go (`releaseBuffer`): one that is only open is closed first, and one being edited or saved
+stays in main with its words. A stale list is refused as `stale_sequence`, as a stale text and a stale entry are, so the runner reads again.
+The receipt poll stops when the page's runner is disposed (it ran for 20 s after).
 
 ### Focus, keys and Close Window, implemented in 163l
 
@@ -522,6 +555,7 @@ list identical. Today that list is `core:default`, `notification:default`, `dial
 Do not add `*`, an outpost label, a `remote` origin, JavaScript window creation, shell/fs access or a
 new plugin grant. If a grant is genuinely required later, evaluate it for both app windows first.
 A second view of the same app is no reason to acquire authority the main view lacks.
+(163o narrowed the secondary's grant below main's: its own file, `listen` and `unlisten` only. The advice above is the one the narrowing keeps: it never has more than main.)
 
 Plugin capability parity is necessary but insufficient. Locked Tauri allows local custom application
 commands without an app ACL manifest, independently of plugin grants. Extend the existing

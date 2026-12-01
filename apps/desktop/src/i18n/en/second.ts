@@ -23,6 +23,7 @@ export const second = {
   "second.noteNotSaved": "Your words could not reach the main window yet. They are kept in this box.",
   "second.noteNothingToStop": "Nothing is running to stop.",
   "second.noteReturnFailed": "The lane could not be returned from here. Use Return in the main window.",
+  "second.noteLocked": "Your message so far holds a key, which this window does not show. It stays in the main window: use Return, then change or send it there.",
   "second.askChoices": "Your answer",
   "second.askPending": "Sending your answer",
   "second.askSettled": "Answered: {choice}",

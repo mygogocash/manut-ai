@@ -310,7 +310,7 @@ test("calls nothing but the window commands, whatever happens", async ({ page })
   await publish(page, { t: "end", why: "returned" });
   await expect(screenOf(page)).toHaveAttribute("data-phase", "end");
   const seen = await commands(page);
-  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "plugin:event|listen", "plugin:event|emit_to"]));
+  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_hint", "plugin:event|listen"]));
   expect(seen[0]).toBe("windows_bootstrap");
   // and it drew its own screen and not the app
   await expect(page.getByTestId("page-home")).toHaveCount(0);
@@ -357,6 +357,6 @@ test("Close Window closes the window of a terminal that has no screen yet, and o
   await menuClose(page);
   await expect.poll(async () => (await commands(page)).filter((c) => c === "windows_close_self").length).toBe(2);
   expect(await intents(page, "return")).toEqual([]);
-  // still only the window's own commands
-  expect(new Set(await commands(page))).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_menu_take", "windows_close_self", "plugin:event|listen", "plugin:event|emit_to"]));
+  // still only the window's own commands: its hints to main go by `windows_hint`, never an emit (item 163o)
+  expect(new Set(await commands(page))).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_menu_take", "windows_close_self", "plugin:event|listen", "windows_hint"]));
 });

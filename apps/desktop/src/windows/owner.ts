@@ -1,11 +1,11 @@
 import { settleApprovalOutcome } from "../chat/cards/respond";
 import { changedFiles } from "../code/changes";
-import { openBuffer } from "../code/editBuffers";
+import { openBuffer, releaseBuffer } from "../code/editBuffers";
 import { filesState, loadFiles, onFilesChange, showFile } from "../code/fileStore";
 import { laneTests } from "../code/lane";
 import { changeMark } from "../code/laneFolder";
 import { isLaneChat, laneOf, onLanesChange } from "../code/laneStore";
-import { paneView } from "../code/paneState";
+import { paneView, setPaneView } from "../code/paneState";
 import { onPreviewChange, previewRecord, readPreview } from "../code/previewStore";
 import { t } from "../i18n";
 import { getDraft, onDraftChange, setDraft } from "../app/drafts";
@@ -75,7 +75,13 @@ export function ownerPanePort(store: Store, sessions: SessionsStore, laneId: str
     },
     showFile: async (path) => {
       const d = dir();
-      if (d) await showFile(d, path, host());
+      if (!d) return;
+      // The window opened a file: the lane's chip is Files from now on, as it is when a file is picked in the main window's own pane
+      // (`pickLaneFile`), so a lane that goes back to main lands on that file with the words in its editor, and an unsaved edit is not
+      // left behind another chip (item 163o).
+      const k = key();
+      if (k) setPaneView(k, "files");
+      await showFile(d, path, host());
     },
     buffer: (file) => {
       const d = dir();
@@ -83,6 +89,8 @@ export function ownerPanePort(store: Store, sessions: SessionsStore, laneId: str
       return openBuffer(d, file, host());
     },
     canSave: () => !!host().laneFileSave,
+    // by the folder the buffer was opened for, which is the buffer's own, so a lane that has since lost its folder still lets it go
+    release: (path, flow) => releaseBuffer(flow.dir, path, flow),
     subscribe: (wake) => {
       const off = [store.subscribe(wake), sessions.subscribe(wake), onLanesChange(wake), onPreviewChange(wake), onFilesChange(wake)];
       return () => off.forEach((fn) => fn());

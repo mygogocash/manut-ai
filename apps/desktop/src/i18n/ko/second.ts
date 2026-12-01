@@ -23,6 +23,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteNotSaved": "입력한 내용을 아직 메인 창에 전달하지 못했어요. 이 입력란에는 그대로 남아 있어요.",
   "second.noteNothingToStop": "멈출 만큼 실행 중인 것이 없어요.",
   "second.noteReturnFailed": "여기서는 레인을 돌려보내지 못했어요. 메인 창의 돌려보내기를 사용해 주세요.",
+  "second.noteLocked": "작성 중인 메시지에 키가 들어 있어서 이 창에는 보이지 않아요. 메인 창에 그대로 있으니, 돌려보내기를 누른 뒤 거기서 수정하거나 보내 주세요.",
   "second.askChoices": "내 답변",
   "second.askPending": "답변을 보내는 중",
   "second.askSettled": "답변함: {choice}",

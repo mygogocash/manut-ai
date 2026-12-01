@@ -2542,6 +2542,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         windows::windows_receipt,
         windows::windows_forget,
         windows::windows_focus,
+        windows::windows_hint,
         windows::windows_open_secondary,
         windows::windows_close_secondary,
         windows::windows_display,
@@ -3058,29 +3059,79 @@ mod tests {
         assert_eq!(super::windows::SECONDARY, "secondary");
     }
 
-    /// The page's grant: one capability file, naming exactly the app's two windows, with the permissions it had before the second
-    /// window existed. A permission added for either window, a third label, a pattern, a `webviews` or `remote` key or a second
-    /// capability file fails here, so a grant for the secondary is a deliberate change of this list and not a side effect.
+    /// The page's grants: one capability file for each of the app's two windows, and nothing else. Main has exactly the nine
+    /// permissions it had before the second window existed. The secondary (item 163o) may only listen for the shell's hints: no
+    /// `emit`, since an event does not say who sent it and main's handler of `threads-mcp-call` takes one as a real call from a
+    /// program, and no window, dialog, notification, process or updater permission, which only main's own page uses. A permission
+    /// added for either window, a third label, a pattern, a `webviews` or `remote` key, one window named by both files or a third
+    /// capability file fails here, so a grant is a deliberate change of this list and not a side effect.
     #[test]
-    fn the_one_capability_names_exactly_main_and_secondary_and_keeps_its_permissions() {
+    fn two_capabilities_name_one_window_each_and_the_secondary_may_only_listen() {
         use serde_json::json;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let files: Vec<_> = std::fs::read_dir(root.join("capabilities")).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert_eq!(files, ["default.json"]);
-        let capability: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("capabilities/default.json")).unwrap()).unwrap();
-        let keys: std::collections::BTreeSet<&str> = capability.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys, std::collections::BTreeSet::from(["identifier", "permissions", "windows"]));
-        assert_eq!(capability["identifier"], "default");
-        assert_eq!(capability["windows"], json!(["main", "secondary"]));
+        let mut files: Vec<String> = std::fs::read_dir(root.join("capabilities")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        files.sort();
+        assert_eq!(files, ["default.json", "secondary.json"]);
+        let read = |file: &str| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(root.join("capabilities").join(file)).unwrap()).unwrap() };
+        for (file, identifier, window) in [("default.json", "default", "main"), ("secondary.json", "secondary", "secondary")] {
+            let capability = read(file);
+            let keys: std::collections::BTreeSet<&str> = capability.as_object().unwrap().keys().map(String::as_str).collect();
+            assert_eq!(keys, std::collections::BTreeSet::from(["identifier", "permissions", "windows"]), "{file}");
+            assert_eq!(capability["identifier"], identifier, "{file}");
+            assert_eq!(capability["windows"], json!([window]), "{file}");
+        }
         // The nine permissions the file held before item 163f, in their order: no `*`, no window creation, no shell or file system.
-        assert_eq!(capability["permissions"], json!([
+        assert_eq!(read("default.json")["permissions"], json!([
             "core:default", "notification:default", "dialog:allow-open", "process:allow-restart", "updater:default",
             "core:window:allow-set-badge-count", "core:window:allow-unminimize", "core:window:allow-show", "core:window:allow-set-focus",
         ]));
+        // The page of the second window listens for the shell's hint (`windows-changed`) and stops listening: those two commands and no more.
+        assert_eq!(read("secondary.json")["permissions"], json!(["core:event:allow-listen", "core:event:allow-unlisten"]));
         // Nothing in tauri.conf.json adds a capability of its own either.
         let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("tauri.conf.json")).unwrap()).unwrap();
         assert!(config["app"]["security"].get("capabilities").is_none());
         assert!(config["app"].get("withGlobalTauri").is_none());
+    }
+
+    /// What Tauri's own ACL makes of those files (the same resolution the built app uses, in the mock runtime), asked as a page asks
+    /// it: the secondary may listen and stop listening, and emit nothing, to anyone, and reaches no other plugin command; main is as it
+    /// was. A page that could emit could put `threads-mcp-call` on the wire, and main's handler would take it for a program's call.
+    #[test]
+    fn the_acl_lets_the_secondary_listen_and_stop_listening_and_emit_nothing() {
+        use serde_json::json;
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::webview::InvokeRequest;
+        let (app, main, _) = mock_app();
+        let secondary = tauri::WebviewWindowBuilder::new(&app, super::windows::SECONDARY, Default::default()).build().unwrap();
+        let call = |view: &tauri::WebviewWindow<tauri::test::MockRuntime>, cmd: &str, body: serde_json::Value| {
+            tauri::test::get_ipc_response(view, InvokeRequest {
+                cmd: cmd.into(), callback: CallbackFn(0), error: CallbackFn(1), url: "tauri://localhost".parse().unwrap(),
+                body: InvokeBody::Json(body), headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
+            })
+        };
+        // A call the ACL refused says so; one it let through ends however the command ends, which is not the ACL's word.
+        let refused = |result: Result<tauri::ipc::InvokeResponseBody, serde_json::Value>| result.err().is_some_and(|e| e.to_string().contains("not allowed"));
+        let listen = json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7});
+        let emit = json!({"event": "threads-mcp-call", "payload": {"id": "forged"}});
+        let emit_to = json!({"target": {"kind": "AnyLabel", "label": "main"}, "event": "threads-mcp-call", "payload": {"id": "forged"}});
+        for (command, body) in [("plugin:event|listen", listen.clone()), ("plugin:event|unlisten", json!({"event": "windows-changed", "eventId": 1}))] {
+            assert!(!refused(call(&secondary, command, body)), "the secondary may use {command}");
+        }
+        for (command, body) in [
+            ("plugin:event|emit", emit.clone()), ("plugin:event|emit_to", emit_to.clone()),
+            ("plugin:app|version", json!({})), ("plugin:window|show", json!({"label": "main"})), ("plugin:window|set_focus", json!({"label": "main"})),
+            ("plugin:window|unminimize", json!({"label": "main"})), ("plugin:window|set_badge_count", json!({"value": 1})),
+            ("plugin:webview|print", json!({})), ("plugin:path|resolve_directory", json!({})),
+            ("plugin:notification|notify", json!({})), ("plugin:dialog|open", json!({})), ("plugin:process|restart", json!({})),
+            ("plugin:updater|check", json!({})),
+        ] {
+            assert!(refused(call(&secondary, command, body)), "the secondary was let reach {command}");
+        }
+        // main keeps what it had: it emits, to itself and to another window, and reads the app's version
+        assert!(!refused(call(&main, "plugin:event|emit", emit)));
+        assert!(!refused(call(&main, "plugin:event|emit_to", json!({"target": {"kind": "AnyLabel", "label": "secondary"}, "event": "windows-changed", "payload": null}))));
+        assert!(!refused(call(&main, "plugin:event|listen", listen)));
+        assert!(call(&main, "plugin:app|version", json!({})).is_ok());
     }
 
     /// The content policies, as they were committed before the second window: the new window serves the same local assets through
@@ -3146,13 +3197,20 @@ mod tests {
         // Anything but Tauri's own refusal means the capability let the call through: a call with no arguments, or to a plugin this mock
         // does not hold, may fail after that, but not as "not allowed".
         let granted = |view, cmd: &str| call(view, cmd).map(|_| true).unwrap_or_else(|e| !e.to_string().contains("not allowed"));
-        // what the capability does grant reaches both app windows alike
-        for view in [&main, &secondary] {
-            assert!(call(view, "plugin:app|version").is_ok(), "{}", view.label());
-            for cmd in ["plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
-                "plugin:event|listen", "plugin:event|emit", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
-                assert!(granted(view, cmd), "{}: {cmd}", view.label());
-            }
+        // what main's file grants reaches main; the second window has a file of its own since item 163o and is given only what its page uses,
+        // which is to listen for the shell's hint and stop listening (`the_acl_lets_the_secondary_listen_and_stop_listening_and_emit_nothing`
+        // asks what it is refused)
+        assert!(call(&main, "plugin:app|version").is_ok());
+        for cmd in ["plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
+            "plugin:event|listen", "plugin:event|emit", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
+            assert!(granted(&main, cmd), "main: {cmd}");
+        }
+        for cmd in ["plugin:event|listen", "plugin:event|unlisten"] {
+            assert!(granted(&secondary, cmd), "secondary: {cmd}");
+        }
+        for cmd in ["plugin:app|version", "plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
+            "plugin:event|emit", "plugin:event|emit_to", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
+            assert!(refused(&secondary, cmd), "secondary: {cmd}");
         }
         // Window creation, closing and destruction, other plugins' commands and anything the file never named: refused to both.
         // A page cannot make a window, so a window of the shell's own making only ever comes from the Rust side.

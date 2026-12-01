@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
 import type { WindowBridge } from "./bridge";
-import { createIntentRunner } from "./intentRunner";
+import { createIntentRunner, type IntentRunner } from "./intentRunner";
 import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
 import { createPaneActions, type PaneActions } from "./paneActions";
 import { PaneView } from "./PaneView";
@@ -130,6 +130,7 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
         className="lane-input"
         rows={3}
         value={state.text}
+        readOnly={state.locked}
         maxLength={MAX_DRAFT_CHARS}
         aria-label={t("second.composerLabel")}
         placeholder={t("second.composerPlaceholder")}
@@ -144,12 +145,12 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
       />
       <div className="lane-box-foot">
         <p className="lane-note" role="status" data-testid="second-note">
-          {state.note ? t(BOX_NOTES[state.note]) : ""}
+          {state.note ? t(BOX_NOTES[state.note]) : state.locked ? t("second.noteLocked") : ""}
         </p>
         <button type="button" className="lane-act" disabled={state.stopping || waiting} data-testid="second-stop" onClick={() => void actions.stop()}>
           {t("second.stop")}
         </button>
-        <button type="submit" className="lane-act primary" disabled={state.sending || waiting || empty} aria-busy={state.sending} data-testid="second-send">
+        <button type="submit" className="lane-act primary" disabled={state.sending || waiting || empty || state.locked} aria-busy={state.sending} data-testid="second-send">
           {t("second.send")}
         </button>
       </div>
@@ -203,12 +204,12 @@ export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge
   const held = useSyncExternalStore(client.subscribe, client.getSnapshot, client.getSnapshot);
   // the box and the pane beside it share one runner, so the window's operation ids count up together and its requests go in their turn, and
   // a return waits for an edit of a file that main does not hold yet as well as for the words in the box
-  const [kit] = useState<{ actions: LaneActions; pane: PaneActions } | null>(() => {
+  const [kit] = useState<{ actions: LaneActions; pane: PaneActions; runner: IntentRunner } | null>(() => {
     const view = held.snapshot?.view;
     if (view?.kind !== "lane") return null;
     const runner = createIntentRunner({ client, bridge });
     const pane = createPaneActions({ client, runner });
-    return { pane, actions: createLaneActions({ client, bridge, draft: view.draft, runner, beforeReturn: () => pane.flush() }) };
+    return { pane, runner, actions: createLaneActions({ client, bridge, draft: view.draft, runner, beforeReturn: () => pane.flush() }) };
   });
   const actions = kit?.actions ?? null;
   // Close Window (⌘W) in this window is Return (item 163l): the box's words and an edit not yet in main go first, as the button's do, and
@@ -219,6 +220,8 @@ export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge
     () => () => {
       kit?.actions.dispose();
       kit?.pane.dispose();
+      // the runner is the window's, lent to both: its receipt poll ends with the page (item 163o)
+      kit?.runner.dispose();
     },
     [kit],
   );
@@ -230,4 +233,4 @@ export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge
 
 const NO_SUBSCRIPTION = () => () => {};
 const NO_STATE = (): LaneState => EMPTY;
-const EMPTY: LaneState = Object.freeze({ text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {} });
+const EMPTY: LaneState = Object.freeze({ text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {}, locked: false });
