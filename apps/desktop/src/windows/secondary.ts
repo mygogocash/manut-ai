@@ -1,12 +1,19 @@
 import { assignment, shellBridge, type Registration, type WindowBridge } from "./bridge";
+import { mountSecondary } from "./secondaryPage";
 import { createViewClient } from "./viewClient";
 
-/** A secondary window's whole start-up: a cache of what main published for the one target the shell gave this window, which 163f will
- *  mount a view on. Its imports are the view client, the shell commands and the protocol and nothing else, so it cannot build a store,
- *  a host, a runtime or a service; `secondary.test.ts` reads the import graph to keep it so. */
-export async function startSecondary(role: Registration, bridge: WindowBridge = shellBridge) {
+/** The page's one element to draw into. A page with no document, which only a unit test is, draws nothing and the client reads all the same. */
+const pageRoot = () => (typeof document === "undefined" ? null : document.getElementById("root"));
+
+/** A secondary window's whole start-up: a cache of what main published for the one target the shell gave this window, and the minimal
+ *  screens drawn over it (item 163f). The screens are drawn before the first read, so a window that has not been answered yet already
+ *  says so. Its imports are the view client, the shell commands, the protocol, the screens and their words and nothing else, so it
+ *  cannot build a store, a host, a runtime or a service; `secondary.test.ts` reads the import graph to keep it so. */
+export async function startSecondary(role: Registration, bridge: WindowBridge = shellBridge, root: HTMLElement | null = pageRoot()) {
   if (role.role !== "secondary") throw new Error("secondary_required");
   const client = createViewClient(assignment(role), bridge);
+  // The screens last as long as the page does, so nothing keeps the unmount this returns.
+  if (root) mountSecondary(root, client);
   await client.connect();
   return client;
 }
