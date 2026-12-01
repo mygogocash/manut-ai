@@ -361,10 +361,18 @@ function subscribe(listener: () => void): () => void {
   return listeners.subscribe(listener);
 }
 
+/** What a page drawn away from the app (react-dom/server, as Settings' own tests draw every page) is given: switched off, with
+ *  nothing made. Item 109's Workflows page reads the relay link too, and is drawn that way. */
+const SERVER_SNAPSHOT: RemoteSnapshot = { on: false, link: "stopped", pairing: { phase: "idle" }, phones: [], tailscale: { state: "off" } };
+
 /** The Settings page's view, kept the same object until something changes. */
 export function useRemote(): RemoteSnapshot {
-  return useSyncExternalStore(subscribe, () => {
-    if (!snapshot) remoteMac();
-    return snapshot as RemoteSnapshot;
-  });
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      if (!snapshot) remoteMac();
+      return snapshot as RemoteSnapshot;
+    },
+    () => SERVER_SNAPSHOT,
+  );
 }
