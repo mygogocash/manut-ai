@@ -16,7 +16,8 @@ tunnel service. Its answer to both is in "Roads".
 
 108c's machine side was built on 29 Nov 2026: the Work requests, their passkey, and the pure freest-machine pick. See
 "What 108c built" in part 11. 108d, the browser page, was built the same day: see "What 108d built" in part 4. The desktop
-client was completed in 108e: see "What 108e built" in part 12.
+client was completed in 108e: see "What 108e built" in part 12. 108j, the local network road, was built on 1 Dec 2026: see
+"What 108j built" in part 3.
 
 ## The promise this design keeps
 
@@ -309,6 +310,92 @@ larger moves go by Tailscale or the local road. Whether the relay's cost is acce
 (the local road, for the desktop only, then the tailnet, then the relay after 1.5 seconds), and the first to say `ready`
 carries the session.
 Every road learns its address inside the channel, never from the network.
+
+#### What 108j built (1 Dec 2026)
+
+The local road, desktop to machine, off until a person turns it on under its own sheet. The browser page has no part in it.
+
+- **The door, in the shell.** `src-tauri/src/local_door.rs` holds the switch, the address list and six commands
+  (`local_door_on`, `local_door_off`, `local_door_devices`, `local_door_status`, `local_door_send`, `local_door_close`),
+  in the one guarded handler beside the other doors'. The door is 78f's (`remote_door.rs`), started by `Door::start_local`
+  with a stricter front, so the hello, the token hash, the frames, the close codes and the idle close are the same code and
+  not a copy. Nothing is made until the page asks, and the page asks only after the person's switch and its sheet; the
+  shell is told the sheet's version and refuses to open without it.
+- **Where it binds (R9).** One listener on each private address the system lists when the road turns on, all on port
+  47101 (the tailnet door's 47100 plus one), never the wildcard and never loopback. The filter, `private_address`, takes
+  10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fd00::/8 and link-local (169.254.0.0/16 and fe80::/10), and leaves out
+  carrier-grade NAT, fc00::/8, an IPv4 address written as IPv6 and Tailscale's own two ranges (100.64.0.0/10 and
+  fd7a:115c:a1e0::/48). An IPv6 link-local address passes the filter but is not bound, since it means something only with
+  its interface's number. `Door::start_local` checks every address again before it binds any, so one public or wildcard
+  address in a list opens nothing; at most 16 addresses are used, and a change of network after turn-on is not followed (the
+  person turns the road off and on).
+- **What it answers.** Nothing but a hello. A request for another route, with a query or with an `Origin` of any kind gets
+  no answer at all, not even the 404 or 403 the tailnet door gives. Before a hello there is no pong, no close code and no
+  reason, only the end of the socket. The upgrade and the hello share one 10-second clock that starts at the accept (a
+  request that trickles in cannot hold a place), the first message after the upgrade may be 1 KiB, and the library cuts a
+  request's head off at 64 KiB. At most 8 sockets wait for a hello, and a ninth evicts the oldest. A device that says
+  nothing for three minutes is closed, and a `ping` counts as saying something.
+- **Off.** Turning the road off, the main switch off, or quitting shuts every socket the door holds outright, the ones waiting
+  for a hello and the ones half through their upgrade too, and frees the port at once. The page hears each open device's
+  stream close once.
+- **Never announced.** The shell sends no packet of its own to the network for this road: no UDP socket, no broadcast, no
+  multicast join, no Bonjour or mDNS, and no crate for them in `Cargo.toml` or `Cargo.lock`. A test reads the three sources
+  and both manifests for those words. No new crate and no new npm package was added.
+- **The desktop's side.** `local_socket.rs` dials from the shell (`local_connect`, `local_send`, `local_disconnect`) a plain
+  `ws://` socket to a private address, as a number, on port 47101, and refuses a name, a public address or another port before
+  it connects (at most 32 sockets, 2 seconds to dial). The page never opens one, so neither content policy names a local
+  address or the port, and a test reads both. `machines/localSocket.ts` shows the shell's socket as the `PhoneSocket` the relay
+  code already writes to. `machines/localRoad.ts` is the road order: every local address a machine gave and the tailnet at
+  once, the relay 1.5 seconds later or at once when the others turn the desktop away, the first road to prove K and the paired
+  host id carrying the session. Until the machine on a road has proved them, only the relay hello and the channel's hello are
+  sent to it, and a road whose machine proves another host id is dropped. A machine that has not said where its door is is reached
+  exactly as before.
+- **What a machine says of it.** The `road` message gains `local`, the addresses or null, told to a paired desktop inside the
+  channel only (never in a pairing code, never in the clear) and kept by the desktop in memory for that run of the app. `status.roads`
+  gains a `local` flag that the machines page lists beside Relay and Tailscale. A move over this road gets the tailnet door's limit.
+- **Settings.** Sharing and access, in the desktop app only and only while the main switch is on: "Reach this machine over the
+  local network", off, with its own sheet. The sheet opens with the design's sentence and has Cancel focused. The choice and its
+  consent are kept as `manut.remote.local` beside the Tailscale road's, go off with the main switch and do not come back with it,
+  and at launch resume only for a person who left the road on under the sheet as it reads now. The words are in all four
+  dictionaries (`local.*` and `machines.manage.local`).
+
+Tests (item 108j's own, each named for the rule it holds): in Rust, the filter as a table of allowed and refused addresses,
+IPv4 and IPv6; the listener factory not called while the switch is off or the sheet's version is missing; the bind refused for
+`0.0.0.0`, `::`, loopback, a public address, another port and a list with one bad address in it; every socket closed by off,
+bare, half upgraded, waiting and open; the cap of 8 and the oldest dropped; the 10-second clock counted from the accept with a
+request that trickles in; the idle close; and nothing answered before a hello, tried with every kind of message and every kind of
+refused request, read as raw bytes. A test never opens a port on the machine's real network: a loopback listener stands in for an
+interface. The three tests that bind a port again right after a door let go of it (this item's off test and switch test, and item 142's
+launch test) wait up to two seconds while another program's socket sits on it, and fail at once if anything still listens there. They failed with
+"address in use" in about half the whole-suite runs on a loaded Mac and never alone, and the holder was not caught in the act. The likely
+cause is that macOS hands ephemeral ports out in sequence, so a machine busy with other programs sweeps its whole range in seconds and
+can land on a port a test has just freed. In TypeScript, the host against a stand-in door whose every call is read (no call with the
+switch off, the sheet's consent, resume at launch, off closing what came by it, the address only inside the channel, one device's level
+the same on the relay and on the door), the road order against scripted sockets including a door that answers as another host, the
+socket's page side, the Settings section and both content policies. Playwright's `remote-settings.spec.ts` draws each state of the
+road in light and dark.
+
+Mutants, each run against the tests and restored (1 Dec 2026). Twenty on the Rust door: 19 fail its tests. They widen 172.16.0.0/12
+to 172.0.0.0/8, accept 0.0.0.0, take Tailscale's fd7a:115c:a1e0::/48 or loopback, drop the private check or the port check from
+`local_address`, bind public addresses in `bind_set`, remove the gate in `start_local`; answer a `ping`, allow an `Origin`, let the
+library's 404 and 403 through, send a close code, take a first message of any size, remove the cap of 8 or the 10-second clock of the
+upgrade; make the idle close never come, close gracefully instead of shutting the socket, open without the sheet's version, or make
+off do nothing. The 10-second clock of the upgrade survived on the first run, because the old one-byte trickle was ended by the
+library's own attack check and not by the door's clock; the trickle test now sends pieces above that check's size, and the off test
+also reads the waiting places right after the switch. One mutant still survives and is equivalent in outcome: `stop` not shutting the
+waiting sockets itself. Each waiting socket's own thread checks the switch every 10 to 50 ms and closes itself, so only the latency
+differs, and a test of that would race the tick. Eleven on the TypeScript side: 10 fail the tests (a road left registered with the host after off survived
+until a test paired a device after off and read that the shell's door heard nothing); the eleventh, `turnLocalOn` without its own check
+that the main switch is on, is equivalent, since the relay link it also needs is dropped when the main switch goes off.
+
+Not tried, and for the owner: a real second Mac on the same network; what macOS asks the first time a listener opens on a real
+address (its firewall may show a prompt, once); a Wi-Fi with client isolation, where a desktop cannot reach a machine at all; and
+the ja, ko and zh words of the sheet, which want a native reader before the road ships.
+
+Left, a limit to know: a desktop learns a machine's local addresses in the first session of each run of the app, which the relay or
+the tailnet carries, and keeps them in memory only. With the internet down at launch it cannot find the machine, which is when a
+local road would help most. Keeping the last addresses told in the machine's vault record, as `mac.tailnet` is kept, would fix that.
+That adds a field to the keychain record, so it is a call for a later item and not made here.
 
 ### 4. The browser page
 
