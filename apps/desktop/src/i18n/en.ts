@@ -67,6 +67,7 @@ import { later } from "./en/later";
 import { list } from "./en/list";
 import { live } from "./en/live";
 import { lk } from "./en/lk";
+import { local } from "./en/local";
 import { look } from "./en/look";
 import { machine } from "./en/machine";
 import { machines } from "./en/machines";
@@ -241,6 +242,7 @@ export const en = {
   ...list,
   ...live,
   ...lk,
+  ...local,
   ...look,
   ...machine,
   ...machines,

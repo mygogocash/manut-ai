@@ -114,7 +114,7 @@ test("Run as a machine registers only after consent, Cancel changes nothing, and
 
 for (const theme of ["light", "dark"] as const) {
   test(`each state of the page draws on the app's stylesheets (${theme})`, async ({ page }) => {
-    for (const state of ["off", "consent", "unavailable", "ready", "showing", "code", "finishing", "wrong", "paired", "terminal"]) {
+    for (const state of ["off", "consent", "unavailable", "ready", "showing", "code", "finishing", "wrong", "paired", "terminal", "local", "local-consent", "local-on", "local-failed"]) {
       await page.goto(`/e2e/remote.html?state=${state}&theme=${theme}`);
       await expect(page.getByTestId("remote-page")).toBeVisible();
       if (state === "showing") await expect(page.getByTestId("remote-qr")).toBeVisible();
@@ -147,6 +147,26 @@ for (const theme of ["light", "dark"] as const) {
       } else {
         await expect(page.getByTestId("remote-terminal")).toHaveCount(0);
         await expect(page.getByTestId("remote-terminal-close")).toHaveCount(0);
+      }
+      if (state.startsWith("local")) {
+        // The local-network road (item 108j) sits under the main switch in the desktop app: off until the person has read its
+        // sheet, which opens with the design's sentence and leaves the safe answer focused.
+        await expect(page.getByTestId("remote-local")).toBeVisible();
+        await expect(page.getByTestId("remote-local-switch")).toHaveAttribute("aria-checked", state === "local-on" ? "true" : "false");
+        if (state === "local-consent") {
+          const sheet = page.getByTestId("remote-local-consent");
+          await expect(sheet).toBeVisible();
+          await expect(sheet).toContainText("Anyone on this network can try to reach this machine. It answers only devices you paired. Do not turn this on over Wi-Fi your customers use.");
+          await expect(page.getByTestId("remote-local-no")).toBeFocused();
+          await expect(page.getByTestId("remote-local-yes")).toHaveText("Agree and turn on");
+        } else {
+          await expect(page.getByTestId("remote-local-consent")).toHaveCount(0);
+        }
+        if (state === "local-on") await expect(page.getByTestId("remote-local")).toContainText("192.168.1.20:47101");
+        if (state === "local-failed") await expect(page.getByTestId("remote-local")).toContainText("It did not open.");
+      } else {
+        // a browser, or a page with the main switch off, never shows the road
+        await expect(page.getByTestId("remote-local")).toHaveCount(0);
       }
       // No text under 12px, and no capitals by style, on what this page adds.
       const small = await page.evaluate(() =>

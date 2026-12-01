@@ -16,7 +16,8 @@ tunnel service. Its answer to both is in "Roads".
 
 108c's machine side was built on 29 Nov 2026: the Work requests, their passkey, and the pure freest-machine pick. See
 "What 108c built" in part 11. 108d, the browser page, was built the same day: see "What 108d built" in part 4. The desktop
-client was completed in 108e: see "What 108e built" in part 12.
+client was completed in 108e: see "What 108e built" in part 12. 108j, the local network road, was built on 1 Dec 2026: see
+"What 108j built" in part 3.
 
 ## The promise this design keeps
 
@@ -281,7 +282,7 @@ machine, a passkey made by the new device, and the device's record in the machin
 | --- | --- | --- | --- | --- |
 | Relay | The machine and the client both dial `apps/api`'s relay | Everyone, no setup | Cloudflare's Workers Paid plan and Durable Object use (78's figures), and each machine's 1 GiB a day | Addresses, times and byte counts to the relay; no content |
 | Tailscale | 78f's door behind `tailscale serve`, under the machine's `ts.net` name | A person with a tailnet; no server of ours | Nothing of ours; Tailscale's own plan | Every tailnet device can reach the door and gets nothing without a token and K |
-| Local network | A door on the machine's private addresses, desktop to machine only (108j) | A shop with a machine in the back room and no tailnet | Nothing | Every device on that network, customers' phones on shop Wi-Fi included, can reach the door and gets nothing without a token and K |
+| Local network | A door on the machine's private addresses, desktop to machine only (108j) | A shop with a machine in the back room and no tailnet | Nothing | Every device on that network, customers' phones on shop Wi-Fi included, can reach the door and gets nothing without a paired desktop's proof and K |
 
 **The local network, revisited.** 78 refused a port on the local network for two reasons. The first still holds for
 the browser page: a page over HTTPS cannot open an unencrypted socket, a local address has no certificate a browser
@@ -294,8 +295,9 @@ before the hello, a place to make the machine busy, and the fact that a machine 
 Recommendation: allow it narrowly, last, and only if the owner wants it (question 1). Desktop to machine only, never
 the browser page. Its own switch and consent sheet on each machine ("Anyone on this network can try to reach this
 machine. It answers only devices you paired. Do not turn this on over Wi-Fi your customers use."). Bound to the
-machine's private addresses only, never announced on the network (no Bonjour), the same hello, token hash, caps and
-idle close as 78f's door, and its address learned only inside the channel. Tailscale is the recommended road for
+machine's private addresses only, never announced on the network (no Bonjour), the same token hash, caps and idle close
+as 78f's door, and its address learned only inside the channel. Not the same hello: 78f's carries the token, which this
+road, with no TLS, would hand to anyone listening, so this road's carries a proof made from it ("What 108j built", below). Tailscale is the recommended road for
 speed: it is direct between two machines on the same network when it can be, and opens nothing on the shop's Wi-Fi.
 
 **The counted tunnel, revisited.** Still not built. A hosted service that hands out and counts a tunnel for each
@@ -309,6 +311,185 @@ larger moves go by Tailscale or the local road. Whether the relay's cost is acce
 (the local road, for the desktop only, then the tailnet, then the relay after 1.5 seconds), and the first to say `ready`
 carries the session.
 Every road learns its address inside the channel, never from the network.
+
+#### What 108j built (1 Dec 2026)
+
+The local road, desktop to machine, off until a person turns it on under its own sheet. The browser page has no part in it.
+
+- **The door, in the shell.** `src-tauri/src/local_door.rs` holds the switch, the address list and six commands
+  (`local_door_on`, `local_door_off`, `local_door_devices`, `local_door_status`, `local_door_send`, `local_door_close`),
+  in the one guarded handler beside the other doors'. The door is 78f's (`remote_door.rs`), started by `Door::start_local`
+  with a stricter front, so the token hash, the frames, the close codes and the idle close are the same code and not a
+  copy; only the hello is its own (below). Nothing is made until the page asks, and the page asks only after the person's
+  switch and its sheet; the shell is told the sheet's version and refuses to open without it. That version is a number
+  the page supplies, so the shell's check is a second lock against a page that skipped or outdated its sheet, not a proof
+  that a person read it: the page's own switch and sheet are what hold the person's choice.
+- **Where it binds (R9).** One listener on each private address the system lists when the road turns on, all on port
+  47101 (the tailnet door's 47100 plus one), never the wildcard and never loopback. The filter, `private_address`, takes
+  10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fd00::/8 and link-local (169.254.0.0/16 and fe80::/10), and leaves out
+  carrier-grade NAT, fc00::/8, an IPv4 address written as IPv6 and Tailscale's own two ranges (100.64.0.0/10 and
+  fd7a:115c:a1e0::/48). An IPv6 link-local address passes the filter but is not bound, since it means something only with
+  its interface's number. No address of a tunnel's interface is bound (`utun`, `ipsec`, `ppp`, `gif`, `stf`, `tun`, `tap`,
+  `wg`, or any point-to-point link, `tunnel_interface`): its private addresses belong to the network at the tunnel's other
+  end. `Door::start_local` checks every address again before it binds any, so one public or wildcard address in a list
+  opens nothing; at most 16 addresses are used, and a change of network after turn-on is not followed (the person turns
+  the road off and on).
+- **Its hello (after the lead's review, 1 Dec).** The road is a plain socket, so 78f's hello, which carries the door token,
+  would hand the token to anyone listening or posing as the machine, and the token opens this door and the relay's. So the
+  token never goes on this road. The desktop's shell says the hello itself: the device, the desktop's clock, a nonce and a
+  proof, HMAC-SHA256 keyed with the token's SHA-256 (the hash the door already holds) over the words `manut local hello
+  v1`, the machine's host id, the device, the clock and the nonce. The page hands the shell only the hash, and after the
+  hello sends no text but `ping`. The door takes no other hello (one that carries a token is refused), only within 120
+  seconds of its clock, and never a nonce it took for that device while the hello could be in time, in a record the
+  shell's switch keeps for the whole run of the app and hands each door it makes, at most 256 for each device. That makes
+  a hello played again worth nothing; it does not decide who says a hello first. The door says nothing before a hello, so
+  it has no challenge for one to answer: someone on the network who holds back the desktop's hello and says it first gets
+  a stream as that device, and so, within two minutes of a capture, does someone after the app was quit and opened again,
+  or anyone holding the token's hash, which keys the proof (the relay stores it). The channel still needs K, so they read
+  and send nothing; the cost is the desktop's local road for a while and a moment in which the machine shows it
+  connected. The fields, the checks and a test vector are in `docs/relay-protocol-v1.md`, section 4, "The local road's
+  hello". A desktop whose clock is more than two minutes from the machine's is turned away on this road and takes the
+  tailnet or the relay.
+- **What it answers.** Nothing but a hello. A request for another route, with a query or with an `Origin` of any kind gets
+  no answer at all, not even the 404 or 403 the tailnet door gives. Before a hello there is no pong, no close code and no
+  reason, only the end of the socket. The upgrade and the hello share one 10-second clock that starts at the accept (a
+  request that trickles in cannot hold a place), the first message after the upgrade may be 1 KiB, and the library cuts a
+  request's head off at 64 KiB. At most 8 sockets wait for a hello. It takes a socket only from a private address, by the
+  same filter, since a router that forwards the port or a VPN's route can carry others to it, and at most 4 waiting from
+  any one address. The relay counts an IPv6 peer by its /64 (RT-2), but on a home or shop network the /64 is the
+  network's own and every device on it shares it, so here each address is a group of its own. A ninth socket evicts the
+  oldest of the group that holds the most places, so a device with up to six addresses (an IPv4 one and several in the
+  /64) that fills all 8 and goes on opening sockets never evicts a paired desktop's one waiting socket. That takes eight
+  addresses holding one place each: a device with seven or more, opening a socket on each before the desktop says its
+  hello one round trip after its upgrade, which costs the desktop the local road and leaves it the others. A device that
+  says nothing for three minutes is closed, and a `ping` counts as saying something.
+- **What it carries, and what it holds for a peer that stops reading (after the lead's second review, 1 Dec).** A message
+  of any size crosses whole both ways: a project move's 2 MiB chunk is about 43 frames and the channel's largest message
+  65. The door's queue for a device is counted in bytes, at most four of the largest messages (about 17 MB), so no
+  message and no run of small ones finds it full while the device reads. The desktop's side goes at the door's pace: its
+  shell writes the next frame only once the last has reached the network, `local_send` answers once the socket's queue of
+  16 frames has room, and the page holds the rest, counted in bytes up to the same four messages. Past the door's bound,
+  or when what the desktop's shell wrote stands unsent for 20 seconds, the socket ends and the page hears it close, so
+  neither shell holds everything sent to a peer that reads nothing; each socket's write buffer stays capped at 384 KiB.
+  And the page holds at most 64 frames that nothing has asked for yet (before `ready`, and before a reader takes them),
+  so a stranger at a local address cannot fill it before K is proved.
+- **Off.** Turning the road off, the main switch off, or quitting shuts every socket the door holds outright, the ones waiting
+  for a hello and the ones half through their upgrade too, and frees the port at once. The page hears each open device's
+  stream close once.
+- **Never announced.** The shell sends no packet of its own to the network for this road: no UDP socket, no broadcast, no
+  multicast join, no Bonjour or mDNS, and no crate for them in `Cargo.toml` or `Cargo.lock`. A test reads the three sources
+  and both manifests for those words. No new crate and no new npm package was added.
+- **The desktop's side.** `local_socket.rs` dials from the shell (`local_connect`, `local_send`, `local_disconnect`) a plain
+  `ws://` socket to a private address, as a number, on port 47101, and refuses a name, a public address or another port before
+  it connects (at most 32 sockets, 2 seconds to dial). The page never opens one, so neither content policy names a local
+  address or the port, and a test reads both. `machines/localSocket.ts` shows the shell's socket as the `PhoneSocket` the relay
+  code already writes to. `machines/localRoad.ts` is the road order: every local address a machine gave and the tailnet at
+  once, the relay 1.5 seconds later or at once when the others turn the desktop away, the first road to prove K and the paired
+  host id carrying the session. Until the machine on a road has proved them, only that road's hello (the shell's proof on
+  this road, the relay's on the others) and the channel's hello are sent to it, and a road whose machine proves another
+  host id is dropped. A machine that has not said where its door is is reached
+  exactly as before.
+- **What a machine says of it.** The `road` message gains `local`, the addresses or null, told to a paired desktop inside the
+  channel only (never in a pairing code, never in the clear) and kept by the desktop in memory for that run of the app. A
+  desktop is a device that paired by the desktop's name (`DESKTOP_NAME`, "Mac, Manut AI"), which a phone's never is; a
+  phone hears the road with no `local` field. The name is a label the device gave, not a proof, and the most a paired
+  device gains by taking it is the address. `status.roads`
+  gains a `local` flag that the machines page lists beside Relay and Tailscale. A move over this road gets the tailnet door's limit.
+- **Settings.** Sharing and access, in the desktop app only and only while the main switch is on: "Reach this machine over the
+  local network", off, with its own sheet. The sheet opens with the design's sentence and has Cancel focused. The choice and its
+  consent are kept as `manut.remote.local` beside the Tailscale road's, go off with the main switch and do not come back with it,
+  and at launch resume only for a person who left the road on under the sheet as it reads now. The words are in all four
+  dictionaries (`local.*` and `machines.manage.local`).
+
+Tests (item 108j's own, each named for the rule it holds): in Rust, the filter as a table of allowed and refused addresses,
+IPv4 and IPv6; the listener factory not called while the switch is off or the sheet's version is missing; the bind refused for
+`0.0.0.0`, `::`, loopback, a public address, another port and a list with one bad address in it; every socket closed by off,
+bare, half upgraded, waiting and open; the cap of 8 and the oldest dropped; the 10-second clock counted from the accept with a
+request that trickles in; the idle close; and nothing answered before a hello, tried with every kind of message and every kind of
+refused request, read as raw bytes. A test never opens a port on the machine's real network: a loopback listener stands in for an
+interface. The off test and switch test ask that nothing accepts a connection on the door's port after the switch goes off, waiting up to five
+seconds for that, and item 142's launch test, whose point is the re-bind, waits up to five seconds for its bind. The bind-again checks
+failed with "address in use" in about half the whole-suite runs on a loaded Mac and never alone, and once on CI's Linux runner, and
+the holder was not caught in the act. The likely causes are a child that another test forked and has not yet exec'd, which holds a
+copy of the listener, and macOS handing ephemeral ports out in sequence, so that a machine busy with other programs sweeps its whole
+range in seconds and can land on a port a test has just freed. In TypeScript, the host against a stand-in door whose every call is read (no call with the
+switch off, the sheet's consent, resume at launch, off closing what came by it, the address only inside the channel, one device's level
+the same on the relay and on the door), the road order against scripted sockets including a door that answers as another host, the
+socket's page side, the Settings section and both content policies. Playwright's `remote-settings.spec.ts` draws each state of the
+road in light and dark.
+
+The hello's tests (1 Dec, after the lead's review). In Rust: every byte the desktop sends for a whole connection to a real
+door, read off a stand-in network and each frame unmasked, holds neither the token nor its SHA-256, as bytes, base64url,
+base64 or hex; a hello played again on another socket, one for another machine or another device, one out of time either
+way and one that carries the token are refused, and the tailnet's door still takes the relay's hello and refuses this one;
+the proof's bytes are held to a vector computed apart in Python, which the TypeScript copy is held to as well; one source
+group holds at most 4 waiting sockets and a fifth is shut unanswered, and a device with several addresses that fills all 8
+and opens 40 more never evicts a desktop's waiting socket (both counted by /64 until the second review, below, and by
+address since), while the tailnet's door, one group, still gives up its oldest; a socket
+from an address that is not private is shut before a byte is read; no tunnel's address is chosen; and a peer that stops
+reading is shut before the door or the desktop's shell holds more than its caps. In TypeScript: a whole session by the
+local road hands the shell the token's hash once, to say the hello with, and never the token; the page's socket ends on a
+hello of its own or any text but `ping`; and a phone hears the road with no `local`, while the desktop hears the addresses.
+
+Mutants, each run against the tests and restored (1 Dec 2026). Twenty on the Rust door: 19 fail its tests. They widen 172.16.0.0/12
+to 172.0.0.0/8, accept 0.0.0.0, take Tailscale's fd7a:115c:a1e0::/48 or loopback, drop the private check or the port check from
+`local_address`, bind public addresses in `bind_set`, remove the gate in `start_local`; answer a `ping`, allow an `Origin`, let the
+library's 404 and 403 through, send a close code, take a first message of any size, remove the cap of 8 or the 10-second clock of the
+upgrade; make the idle close never come, close gracefully instead of shutting the socket, open without the sheet's version, or make
+off do nothing. The 10-second clock of the upgrade survived on the first run, because the old one-byte trickle was ended by the
+library's own attack check and not by the door's clock; the trickle test now sends pieces above that check's size, and the off test
+also reads the waiting places right after the switch. One mutant still survives and is equivalent in outcome: `stop` not shutting the
+waiting sockets itself. Each waiting socket's own thread checks the switch every 10 to 50 ms and closes itself, so only the latency
+differs, and a test of that would race the tick. Eleven on the TypeScript side: 10 fail the tests (a road left registered with the host after off survived
+until a test paired a device after off and read that the shell's door heard nothing); the eleventh, `turnLocalOn` without its own check
+that the main switch is on, is equivalent, since the relay link it also needs is dropped when the main switch goes off.
+
+Fourteen more after the lead's review (1 Dec 2026), each killed by the test named for the rule. In Rust: the shell lets the
+page's text through, so its relay hello with the token goes on the wire as before the fix (the capture test); the shell's
+hello uses the proof's key as its nonce (the capture test, once it looked for the key as well as the token: before that,
+this mutant passed it); the door keeps no nonces (the replay test); no clock check; no host id in the proof; the relay's
+hello taken as a fallback on the local door; no cap for one address; an unbounded queue for a device; no write-buffer cap
+(the desktop's socket, tried by a door that stops reading); and tunnels listened on. In TypeScript: the page says the
+relay's hello on the local road and its socket lets it through; the page hands the shell the token as the key; `road.local`
+told to every device; and the door in memory forgetting its nonces.
+
+Two more with the source group (1 Dec 2026), and the capture and replay mutants above run again beside them, all five
+killed: counting the cap by address instead of by /64 (the fifth address of one /64 gets a place), and evicting the oldest
+socket instead of the oldest of the largest group (the desktop's waiting socket goes at the device's fifteenth socket after
+the pool fills). The second review, below, made counting by address the rule.
+
+After the lead's second review (1 Dec 2026). In Rust: three of the channel's largest messages' worth of frames (195) cross
+a slowed network between the desktop's shell and a real door whole and in order, page to door and door to page, every send
+taken and the socket still open; the door gives a reading device a burst of those and 2000 small messages, far past the old
+128, whole; a door that stops reading still ends the desktop's socket, now through the 20-second stall, and the send that
+waited answers false; a hello one door took is refused by the next door that shares its record, every door the switch makes
+is handed its one record, and one device's full share holds back no other device's hello; a neighbour's four silent sockets
+in the desktop's own /64 never keep the desktop out, and a device with six addresses (an IPv4 one and five in that /64)
+that fills the pool and opens 40 more never evicts it; the `Debug` of a device entry and of the vault's record shows no hash,
+nor K; and the tailnet's door gives
+the hello its wait after a slow upgrade. In TypeScript: with a real channel proved with K, a move's write carrying a 2 MiB
+chunk (43 frames) and the channel's largest message (65) reach the machine's channel whole while the shell takes one frame
+at a time, and the machine's answer with a chunk comes back whole; the page's queue takes 260 frames and ends on the 261st;
+and a socket that sends 65 frames before `ready`, or 65 after it before a reader, ends.
+
+Fifteen mutants after it, and two of the first round's run again, each killed by the test named for its rule. In Rust: the
+shell refusing a message when its queue is full, as before (the both-ways test); the shell writing without waiting for the
+network (the both-ways test); the door's queue bounded at 128 frames' worth (the both-ways test and the burst test); no end
+on a stall (the stop-reading test); the switch handing each door a new record, and each door keeping its own (the switch's
+test and the relaunch test); one share for all devices (the nonce test); counting by /64 again (the source group's test,
+the neighbour test and the many-addresses test); evicting the oldest of all (the many-addresses test); `Debug` showing the
+hash, and the vault's showing K; and the tailnet's door sharing the local door's clock. Run again beside them: the door keeping no nonces (the replay
+and relaunch tests) and the shell letting the page's text through (the capture test). In TypeScript: the page's queue
+counted as 32 frames again (its two new tests), and either of the two frame queues of `relay.ts` without its bound.
+
+Not tried, and for the owner: a real second Mac on the same network; what macOS asks the first time a listener opens on a real
+address (its firewall may show a prompt, once); a Wi-Fi with client isolation, where a desktop cannot reach a machine at all; and
+the ja, ko and zh words of the sheet, which want a native reader before the road ships.
+
+Left, a limit to know: a desktop learns a machine's local addresses in the first session of each run of the app, which the relay or
+the tailnet carries, and keeps them in memory only. With the internet down at launch it cannot find the machine, which is when a
+local road would help most. Keeping the last addresses told in the machine's vault record, as `mac.tailnet` is kept, would fix that.
+That adds a field to the keychain record, so it is a call for a later item and not made here.
 
 ### 4. The browser page
 
@@ -1068,11 +1249,18 @@ the after-loss list holds names only. [108c, 108d, 108h]
 **R9. No port on any network unless the person turned that road on for that machine.** A machine dials out to the
 relay. 78f's door listens on 127.0.0.1 only, reached through `tailscale serve`, on a port Funnel cannot use. The local
 door (108j) exists only while its own switch is on, binds only to the machine's private addresses (10.0.0.0/8,
-172.16.0.0/12, 192.168.0.0/16, fd00::/8 and link-local), on one fixed port, answers nothing but the relay protocol's hello
-within 10 seconds, holds at most 8 sockets before a hello, closes a silent device after three minutes, and is never
-announced on the network. The browser page never uses it. *Tests:* with the switch off no local door is made (a stand-in
-listener factory sees no call); the door refuses to bind to `0.0.0.0`, `::` or a public address; turning the switch off
-closes every socket; the pre-hello cap and timeout. [108j]
+172.16.0.0/12, 192.168.0.0/16, fd00::/8 and link-local, never a tunnel's), on one fixed port, answers nothing but its own
+hello within 10 seconds, holds at most 8 sockets before a hello and 4 from any one address (a home network's IPv6 /64
+is every device's on it, so it is no one peer's), evicting from the address that holds the most, takes a socket only from a
+private address, closes a silent device after three minutes, and is never announced on the network. Its hello carries a
+proof made from the device's token and never the token, which would cross the network in the clear; the door takes it
+within two minutes of its clock and never again in the app's run, even after the road is turned off and on
+(`docs/relay-protocol-v1.md`, section 4, "The local road's hello", which also says what that does not give). The browser
+page never uses it. *Tests:* with the switch off no local door is made (a stand-in listener factory sees no call); the
+door refuses to bind to `0.0.0.0`, `::` or a public address; turning the switch off closes every socket; the pre-hello cap
+and timeout; a neighbour in the desktop's /64 never keeps it out; nothing the desktop sends on the road holds the token or
+its hash; a replayed hello, one with the token and one out of time are refused, and a replay after the road is turned off
+and on too. [108j]
 
 **R10. Roads are hints; the key says who a machine is.** A client learns a machine's tailnet or local address only
 inside the channel (as 78f-2c's `road`), sends nothing but the hello before the machine proves K, and drops a road whose
@@ -1108,6 +1296,7 @@ without Take control is dropped; a clipboard sequence in a terminal's output doe
 | Who | What they could try | What answers it |
 | --- | --- | --- |
 | Someone on the same Wi-Fi, a customer | Find a machine and reach it | No port unless 108j's road is on (R9); with it on, only a hello before K, caps, private addresses, never announced (R9, R4) |
+| Someone on the same network who listens, or poses as the machine | Take a desktop's token off the local road and open the door or the relay with it; play its hello again | The token never crosses that network: the hello carries a proof bound to one machine, one device and two minutes, refused once taken, and the relay takes only the token (R9). Who delivers a hello first is not decided: one held back and said by someone else, or said by whoever holds the token's hash, costs the desktop the local road for a while and shows it connected for a moment, never the channel, which needs K |
 | Whoever runs or breaks into the relay | Read or change traffic, pair a device, replay a decision | The channel (R3); the code's secret and the typed digits (R4); challenges bound and used once (R6). It sees addresses, times and sizes |
 | Tailscale's coordination server, or another device on the tailnet | Add a device to the tailnet; open the door | A token and K (R4, R10); TLS ends in Tailscale, the channel does not |
 | A thief with a locked phone or laptop | Use its connections | The device's unlock at each act (R6); Revoke everywhere (R7) |

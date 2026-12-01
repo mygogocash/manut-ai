@@ -544,6 +544,25 @@ mod tests {
         assert!(!reaped);
         assert_eq!(Some(started), crate::running::process_start(me));
     }
+    /// The same test failed on CI's macOS runner again (run 46596137077, both attempts): an ending program is no longer
+    /// described by the kernel a moment before its wait status can be read, and the one look at that status came in
+    /// between, so the open was refused. The status is now looked for until `ENDING_WAIT`; one that never comes is still
+    /// refused.
+    #[test]
+    fn an_ending_child_whose_wait_status_comes_a_moment_late_opens_reaped() {
+        // above any pid macOS (99,998) or Linux (4,194,304) hands out, so the kernel describes nothing here
+        let missing = 99_999_999;
+        assert_eq!(crate::running::process_start(missing), None);
+        let mut looks = 0;
+        let got = started_or_ended(missing, 1234, || {
+            looks += 1;
+            looks >= 3
+        });
+        assert_eq!((got.unwrap(), looks), ((1234, true), 3));
+        let started = Instant::now();
+        assert!(started_or_ended(missing, 1234, || false).is_err());
+        assert!(started.elapsed() >= ENDING_WAIT && started.elapsed() < ENDING_WAIT + Duration::from_secs(2), "{:?}", started.elapsed());
+    }
     #[test]
     fn standard_key_pipe_has_both_ends_close_on_exec() {
         let (read, write) = std::io::pipe().unwrap();
@@ -575,16 +594,30 @@ fn spawn_clock() -> u64 {
         .unwrap_or(0)
 }
 
+/// How long a program that is ending may take, from the moment the kernel stops describing it, until its wait status can
+/// be read: a moment on an idle machine, and longer on a loaded one (CI's macOS runner, run 46596137077).
+const ENDING_WAIT: Duration = Duration::from_millis(250);
+
 /// A program's identity right after this daemon started it, and whether it is already reaped. A program can end
-/// before its start time is read, and the kernel no longer describes an ended child; only its wait status proves
-/// that. Then the time before the spawn stands for its start: its exit is recorded as any other, and it can never be
-/// signalled, being reaped. Anything else unreadable refuses the open, so a live program never gets a guessed
-/// identity that a later Stop would not match.
-fn started_or_ended(pid: u32, before: u64, ended: impl FnOnce() -> bool) -> io::Result<(u64, bool)> {
-    match crate::running::process_start(pid) {
-        Some(started) => Ok((started, false)),
-        None if ended() => Ok((before, true)),
-        None => Err(refused()),
+/// before its start time is read, and the kernel no longer describes an ending child, a moment before its wait status
+/// can be read; only that status proves it ended, so it is looked for until `ENDING_WAIT`, which only a program that
+/// ends as it starts can cost the daemon. Then the time before the spawn stands for its start: its exit is recorded as
+/// any other, and it can never be signalled, being reaped. Anything else unreadable refuses the open, so a live program
+/// never gets a guessed identity that a later Stop would not match. The child is this daemon's and not yet reaped, so no
+/// other process can hold its pid while it looks.
+fn started_or_ended(pid: u32, before: u64, mut ended: impl FnMut() -> bool) -> io::Result<(u64, bool)> {
+    let until = Instant::now() + ENDING_WAIT;
+    loop {
+        if let Some(started) = crate::running::process_start(pid) {
+            return Ok((started, false));
+        }
+        if ended() {
+            return Ok((before, true));
+        }
+        if Instant::now() >= until {
+            return Err(refused());
+        }
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 

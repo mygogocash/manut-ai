@@ -14,7 +14,8 @@ export interface MachineStatus {
   asks?: number;
   keepAwake?: boolean;
   tailscale?: "off" | "starting" | "on" | "failed";
-  roads?: { relay: boolean; tailnet: boolean };
+  /** The roads the machine has on. `local` is the local-network door (item 108j); a machine without it says nothing of it. */
+  roads?: { relay: boolean; tailnet: boolean; local?: boolean };
   lanes?: { id: string; title: string }[];
   pairing?: { phase: string; link?: string; expiresAt?: number };
 }
@@ -52,8 +53,8 @@ export function readMachine(message: Message): MachineInfo | null {
   if (s.tailscale !== undefined) { if (!["off", "starting", "on", "failed"].includes(String(s.tailscale))) return null; extra.tailscale = s.tailscale as NonNullable<MachineStatus["tailscale"]>; }
   if (s.roads !== undefined) {
     const roads = object(s.roads);
-    if (!roads || typeof roads.relay !== "boolean" || typeof roads.tailnet !== "boolean") return null;
-    extra.roads = { relay: roads.relay, tailnet: roads.tailnet };
+    if (!roads || typeof roads.relay !== "boolean" || typeof roads.tailnet !== "boolean" || roads.local !== undefined && typeof roads.local !== "boolean") return null;
+    extra.roads = { relay: roads.relay, tailnet: roads.tailnet, ...(typeof roads.local === "boolean" ? { local: roads.local } : {}) };
   }
   if (s.lanes !== undefined) {
     if (!Array.isArray(s.lanes) || s.lanes.length > 1000) return null;

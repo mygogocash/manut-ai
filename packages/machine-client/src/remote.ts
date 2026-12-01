@@ -63,6 +63,7 @@ export interface MacBackend {
   readonly vault: PhoneVault;
   readonly passkeys: Passkeys;
   pair(text: string, onStep: (step: PairStep) => void): Promise<PairResult>;
+  hasLocalRoad?(hostId: string): boolean;
   connect(mac: PairedMac): Promise<{ ok: true; link: MacLink } | { ok: false; end: SessionEnd }>;
   now(): number;
   readonly timers: Timers;
@@ -142,7 +143,7 @@ export type MacView =
       readonly link: LinkState;
       readonly down: DownWhy | null;
       /// When the Mac last confirmed what is shown, in ms; null before anything arrived.
-      readonly road?: "relay" | "tailnet" | null;
+      readonly road?: "relay" | "tailnet" | "local" | null;
       readonly confirmedAt: number | null;
       /// The view was cleared after 15 minutes without the Mac.
       readonly cleared: boolean;
@@ -282,7 +283,7 @@ export class MacRemote {
     }
     if (generation !== this.#generation || this.#disposed) return;
     this.#mac = mac;
-    if (relay !== "on" && mac && !mac.tailnet) return this.#show({ phase: "unavailable" });
+    if (relay !== "on" && mac && !mac.tailnet && !this.#backend.hasLocalRoad?.(mac.hostId)) return this.#show({ phase: "unavailable" });
     if (!mac) return this.#show({ phase: "unpaired", failed: null });
     this.#mac = mac;
     await this.#readNotify();

@@ -15,11 +15,11 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   13 (153b, 108k, 178, 179, and CI measuring a merge from its green item), train 14 (163f, the portable Codex runner, and
   file-editor.spec's older race fixed), train 15 (177, 153c, 153d and `claude-run.sh`), and trains 16 and 17 as
   one merge (108g, 163g, 153e, 153g, 163h and 153h, tests that never show a keychain dialog; train 16's CI failed on two
-  things 153h had already fixed, so train 17 carried it).
+  things 153h had already fixed, so train 17 carried it), and 108j on its own after two rounds of
+  fixes (the door token never on the wire; queues in bytes).
 - In flight: 153f, 153i and 163j in train 18: a Claude Opus helper merges them onto train 17, fixes what the lead's
   reviews found (153f: a blocker, a live shell offered as a kept one) and gates and pushes the train; the lead reviews its
-  resolutions and merges. 108j was held out of train 16 by the lead's review (the local road sent the door token in the
-  clear); a Claude Opus helper is fixing it (`docs/backlog-notes.md`, 108j). 108l, 108g's review follow-ups, is next.
+  resolutions and merges. 108l (108g's review follow-ups) and 180 (CI's run time, the owner's pick) are being built.
 - Next: 163k once 163j merges, then 163l, 163m and 163n; before 163n opens the second window, the three points under 163n
   in `docs/backlog-notes.md`. Every item gets the lead's review, a fresh read on another account, before it merges.
 - Capacity on 1 Dec: all four Codex accounts are out of credits, and the owner chose Claude accounts over a refill:
