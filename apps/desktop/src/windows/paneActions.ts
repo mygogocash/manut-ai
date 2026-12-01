@@ -520,7 +520,7 @@ export function createPaneActions(deps: PaneActionsDeps): PaneActions {
       editing = false;
       discarding = false;
       refresh();
-      void ofBuffer("file-close");
+      void ofBuffer("file-close").catch(() => {});
     },
     keepDraft() {
       discarding = false;

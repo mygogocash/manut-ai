@@ -61,7 +61,7 @@ export const KEEP_RECEIPTS = 4;
 export const END_TELLS = 3;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const same =(a: LanePresentation, b: LanePresentation) => a.items === b.items && a.title === b.title && a.draft === b.draft && a.shop === b.shop;
+const same = (a: LanePresentation, b: LanePresentation) => a.items === b.items && a.title === b.title && a.draft === b.draft && a.shop === b.shop;
 
 /** Publishes one lane to its secondary and carries out what the secondary asks of that lane, through `access`. Only a native
  *  assignment is bound, once the later window factory has registered it: no window is made here. The binding never decides an ask,
