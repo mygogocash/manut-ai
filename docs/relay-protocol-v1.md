@@ -133,7 +133,7 @@ vectors hold one example of each.
 | `pushToken` | `id`: a device id; `token`: the device's APNs token as lower-case hex, or `null` to remove it; `env`: `sandbox` or `production` (GoSpark's A7; accepted and ignored here) | `{"t":"pushToken","v":1,"id":"E621E1F8-...","token":null,"env":"sandbox"}` |
 | `hook` | `id`: a webhook address's id, base64url of 32 bytes; `kind`: `github` or `stripe`; `secret`: its signing secret, printable ASCII, 16 to 256 characters (item 109) | `{"t":"hook","v":1,"id":"q4Xc...","kind":"github","secret":"Zk3..."}` |
 | `unhook` | `id`: a webhook address's id (item 109) | `{"t":"unhook","v":1,"id":"q4Xc..."}` |
-| `taken` | `hook`: the address's id; `id`: the delivery's id, as `delivery` named them (item 109) | `{"t":"taken","v":1,"hook":"q4Xc...","id":"72d3162e-cc78-11e3-81ab-4c9367dc0958"}` |
+| `taken` | `hook`: the address's id; `id`: the delivery's id, as `delivery` named them (item 109) | `{"t":"taken","v":1,"hook":"q4Xc...","id":"9f86d081884c7d65..."}` |
 
 **From the relay to the Mac** (`RemoteRelayHostInbound`):
 
@@ -145,7 +145,7 @@ vectors hold one example of each.
 | `close` | `stream`; `reason`: one word for the log (optional, default `closed`) | `{"t":"close","v":1,"stream":4275878552,"reason":"closed"}` |
 | `error` | `code`: `device_limit`, `push_address` or `push_limit`; or, naming the address in `id` (item 109), `hooks_off`, `hook_limit`, `hook_taken` or `hook_failed` | `{"t":"error","v":1,"code":"device_limit"}` |
 | `hook` | `id`: the webhook address it now keeps (item 109) | `{"t":"hook","v":1,"id":"q4Xc..."}` |
-| `delivery` | `hook`: the address; `id`: the sender's id for the delivery; `event`: `github.pull_request.opened` or `stripe.payment_intent.succeeded`; `at`: when the API took it, in seconds (item 109) | `{"t":"delivery","v":1,"hook":"q4Xc...","id":"72d3162e-...","event":"github.pull_request.opened","at":1789003600}` |
+| `delivery` | `hook`: the address; `id`: the delivery's id, always signed content (Stripe's event id; for GitHub the hex SHA-256 of its signed body); `event`: `github.pull_request.opened` or `stripe.payment_intent.succeeded`; `at`: when the API took it, in seconds (item 109) | `{"t":"delivery","v":1,"hook":"q4Xc...","id":"9f86d081884c7d65...","event":"github.pull_request.opened","at":1789003600}` |
 | `webpush` | `id`; `endpoint`: always `null`: the relay forgot that device's push address because its push service said it is gone (item 78d) | `{"t":"webpush","v":1,"id":"E621E1F8-...","endpoint":null}` |
 
 **From a phone to the relay** (`RemoteRelayPhoneHello`), its only text message:

@@ -134,4 +134,7 @@ export const wf = {
   "wf.hook.err.gone": "This workflow's file no longer names that webhook. Look at it again.",
   "wf.hook.by.github": "A pull request opened",
   "wf.hook.by.stripe": "A payment succeeded",
+  "wf.why.withdrawn": "Its webhook address was stopped before the run began.",
+  "wf.hook.err.save": "This Mac could not keep the address. Try again.",
+  "wf.hook.mismatch": "This address was made for another webhook than the one this file names now. Stop it and make a new one.",
 };

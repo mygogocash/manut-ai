@@ -89,7 +89,8 @@ webhook"). Off unless `HOOKS_ENABLED` and `RELAY_ENABLED` are both `"1"`: while 
 does not exist answers, reading nothing. Counted per source address by `HOOK_INBOUND_LIMITER` first; a body of at most
 256 KB. The address's own object verifies GitHub's `X-Hub-Signature-256` or Stripe's `Stripe-Signature` with the address's
 secret before reading anything, refuses a stale delivery like a forged one, takes only a pull request that opened or a
-`payment_intent.succeeded`, and remembers each delivery id for three days. Answers with no body: 200 for any correctly
+`payment_intent.succeeded`, and remembers each delivery id for three days (Stripe's event id; for GitHub the SHA-256 of
+the signed body, since GitHub signs no header). Answers with no body: 200 for any correctly
 signed delivery (a ping, another event and a repeat included), 401 for a bad or missing signature, a stale delivery or
 an address nobody keeps, 400 for a signed body it cannot read, 413 for one too big, 503 when it could not be held. The
 public health answer says `hooks: "on" | "off"`.

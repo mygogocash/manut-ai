@@ -13,7 +13,7 @@ import { resetLanes } from "../code/laneStore";
 import { createWorkflows } from "./runner";
 import type { ShellFile, WorkflowsHost } from "./host";
 import { workflowSettings } from "./settings";
-import type { HookAnswer, HookRoad } from "./hooks";
+import { forgetTakenForTests, type HookAnswer, type HookRoad } from "./hooks";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const DEV = "/w/shop-site";
@@ -48,11 +48,13 @@ const text = (over: Record<string, unknown> = {}) => JSON.stringify({ ...nightly
 type Projects = Record<string, { real: string } | { why: string } | "throws">;
 
 async function setup(
-  o: { files?: ShellFile[]; agents?: { id: string; path?: string; off?: boolean }[]; on?: boolean; now?: number; lanes?: boolean | "throws"; allowed?: boolean; projects?: Projects; risky?: string } = {},
+  o: { files?: ShellFile[]; agents?: { id: string; path?: string; off?: boolean }[]; on?: boolean; now?: number; lanes?: boolean | "throws"; allowed?: boolean; projects?: Projects; risky?: string; onProject?: () => void } = {},
 ) {
   /** What each lane's start asked of the shell (`lane_worktree`'s `start`). */
   const starts: unknown[] = [];
   const storage = memory();
+  // a setup is a fresh run of the app: no delivery was taken in it yet (item 109)
+  forgetTakenForTests();
   if (o.on !== false) storage.set("manut.workflows", JSON.stringify({ on: true, skippedKept: 50 }));
   const sinks = new Map<string, (e: ChatEvent) => void>();
   const sent: string[] = [];
@@ -96,12 +98,18 @@ async function setup(
   const files = o.files ?? [{ name: "nightly.json", text: JSON.stringify(nightly) }];
   const projects: Projects = o.projects ?? { [DEV]: { real: DEV } };
   const checked: string[] = [];
+  /** item 109: the folder cannot be read while this is set */
+  let readFails = false;
   const folder: WorkflowsHost = {
     kind: "mock",
-    read: async () => ({ path: "/w/.manut/workflows", state: "ok", files, more: 0 }),
+    read: async () => {
+      if (readFails) throw new Error("the folder could not be read");
+      return { path: "/w/.manut/workflows", state: "ok", files, more: 0 };
+    },
     folder: async () => "/w/.manut/workflows",
     project: async (p: string) => {
       checked.push(p);
+      o.onProject?.();
       const a = projects[p] ?? { why: "not_repo" };
       if (a === "throws") throw new Error("an older shell");
       return a as never;
@@ -131,13 +139,14 @@ async function setup(
     await emit(sid, { event: "turn.start" });
     await emit(sid, { event: "turn.end", outcome, ...(error ? { error } : {}) });
   };
-  return { ss, store, wf, sent, inputs, started, modes, live, runs, emit, turn, settle, storage, files, allow, projects, checked, starts, at: (t: number) => (clock = t) };
+  return { ss, store, wf, sent, inputs, started, modes, live, runs, emit, turn, settle, storage, files, allow, projects, checked, starts, at: (t: number) => (clock = t), failRead: (v: boolean) => (readFails = v) };
 }
 
 beforeEach(() => {
   resetKitProjects();
   resetKitAsks();
   resetLanes();
+  forgetTakenForTests();
 });
 afterEach(() => {
   resetKitProjects();
@@ -713,6 +722,35 @@ describe("a run a webhook's delivery starts (item 109)", () => {
     expect([...off.started, ...stray.started]).toEqual([]);
   });
 
+  it("starts nothing from the last read's files when the folder cannot be read now", async () => {
+    const t = await setup({ files: hooked() });
+    bind(t);
+    t.failRead(true);
+    await t.wf.hookDesk.deliver(delivery());
+    expect(t.wf.getState().runs[0]).toMatchObject({ by: "webhook", state: "skipped", why: "unreadable" });
+    expect(t.started).toEqual([]);
+  });
+
+  it("starts nothing once the person stopped the address while its delivery waited, at the folder's read or the project's check", async () => {
+    const atRead = await setup({ files: hooked() });
+    bind(atRead);
+    const pending = atRead.wf.hookDesk.deliver(delivery());
+    // Stop this address, pressed while the folder is read
+    atRead.storage.set("manut.workflows.hooks", "{}");
+    await pending;
+    expect(atRead.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "withdrawn" });
+    expect(atRead.started).toEqual([]);
+
+    let check: (() => void) | null = null;
+    const atProject = await setup({ files: hooked(), onProject: () => check?.() });
+    bind(atProject);
+    check = () => atProject.storage.set("manut.workflows.hooks", "{}");
+    await atProject.wf.hookDesk.deliver(delivery());
+    await atProject.settle();
+    expect(atProject.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "withdrawn" });
+    expect([...atProject.started, ...atProject.starts]).toEqual([]);
+  });
+
   it("a run by a webhook in a project whose own git config names a program is skipped with the setting, as the clock's is", async () => {
     const t = await setup({ files: hooked(), risky: "core.fsmonitor" });
     bind(t);
@@ -751,6 +789,20 @@ describe("a workflow's webhook address (item 109)", () => {
     for (const value of t.storage.values()) expect(value).not.toContain(made.secret);
     expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "exists" });
     expect(r.kept).toHaveLength(1);
+  });
+
+  it("is not made when this Mac's storage does not keep it: no secret is shown and the relay is not asked", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const store = globalThis.localStorage as unknown as { setItem: (k: string, v: string) => void };
+    const write = store.setItem;
+    store.setItem = (k, v) => {
+      if (k === "manut.workflows.hooks") throw new Error("QuotaExceededError");
+      write(k, v);
+    };
+    const r = road();
+    expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "binding_save_failed" });
+    expect(r.kept).toEqual([]);
+    store.setItem = write;
   });
 
   it("is refused for a workflow not allowed or with no webhook, and forgotten when the relay does not keep it", async () => {

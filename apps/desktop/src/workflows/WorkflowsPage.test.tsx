@@ -272,7 +272,7 @@ describe("Settings › Workflows", () => {
 
     it("shows its address, never a secret it no longer holds, and says when the server lost it", () => {
       const hooks = { [ID]: { file: "pr.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
-      const kept = card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [ID] }), "pr.json");
+      const kept = card(draw({ settings: { ...WORKFLOW_DEFAULTS, on: true }, files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [ID] }), "pr.json");
       expect(words(kept)).toContain(`https://dev.manut.xyz/v1/inbound/hook/${ID}`);
       expect(words(kept)).toContain("Ready. A delivery to this address starts this workflow.");
       expect(kept).toContain('data-testid="workflow-hook-new-secret"');
@@ -288,6 +288,24 @@ describe("Settings › Workflows", () => {
       const changed = card(draw({ files: hookFiles, allowed: { ...allowedHooks, "pr.json": { ...allowedHooks["pr.json"], digest: "0".repeat(64) } }, hooks, relayHooks: [ID] }), "pr.json");
       expect(words(changed)).not.toContain("Ready.");
       expect(words(changed)).toContain("This workflow's file changed. Look at it again.");
+    });
+
+    it("says Ready only while Workflows is on, and says to replace an address made for another webhook than the file names now", () => {
+      const hooks = { [ID]: { file: "pr.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const off = card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [ID] }), "pr.json");
+      expect(words(off)).not.toContain("Ready.");
+      expect(words(off)).toContain("Turn Workflows on to run one.");
+      const on = card(draw({ settings: { ...WORKFLOW_DEFAULTS, on: true }, files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [ID] }), "pr.json");
+      expect(words(on)).toContain("Ready. A delivery to this address starts this workflow.");
+      // pay.json names Stripe's event; an address bound to it for GitHub's starts nothing, and a new secret cannot fix that
+      const other = { [ID]: { file: "pay.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const mismatch = card(draw({ settings: { ...WORKFLOW_DEFAULTS, on: true }, files: hookFiles, allowed: allowedHooks, hooks: other, relayHooks: [ID] }), "pay.json");
+      expect(words(mismatch)).toContain("This address was made for another webhook than the one this file names now. Stop it and make a new one.");
+      expect(mismatch).toContain('data-hook="other"');
+      expect(mismatch).not.toContain("workflow-hook-stripe-secret");
+      expect(mismatch).not.toContain("workflow-hook-stripe-change");
+      expect(mismatch).not.toContain("workflow-hook-new-secret");
+      expect(mismatch).toContain('data-testid="workflow-hook-stop"');
     });
 
     it("shows GitHub's secret once, with where it goes, until Done", () => {
@@ -309,6 +327,7 @@ describe("Settings › Workflows", () => {
         ["hook_limit", "This Mac has 20 webhook addresses already."], ["timeout", "No answer came from the server."],
         ["down", "The relay link is not up just now."], ["hook_failed", "The server could not keep the address."],
         ["bad_secret", "A Stripe signing secret starts with whsec_"], ["hooks_off", "does not take webhooks yet"],
+        ["binding_save_failed", "This Mac could not keep the address."],
       ] as const) {
         expect(words(card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why } } }), "pay.json"))).toContain(said);
       }

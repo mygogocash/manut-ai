@@ -136,4 +136,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.hook.err.gone": "このワークフローのファイルには、その Webhook の指定がなくなりました。もう一度確認してください。",
   "wf.hook.by.github": "プルリクエストが作成されました",
   "wf.hook.by.stripe": "支払いが成功しました",
+  "wf.why.withdrawn": "実行が始まる前に、Webhook のアドレスが停止されました。",
+  "wf.hook.err.save": "この Mac にアドレスを保存できませんでした。もう一度試してください。",
+  "wf.hook.mismatch": "このアドレスは、このファイルがいま指定しているものとは別の Webhook 用に作成されました。停止して、新しいアドレスを作成してください。",
 };

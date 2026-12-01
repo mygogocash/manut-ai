@@ -120,21 +120,32 @@ export function parseSeen(text: string | null): Record<string, number> {
   }
 }
 
+/** The ids taken in this run of the app, with when each may be forgotten, whether or not storage kept them: storage that
+ *  refuses a write must not let a delivery the relay sends again start a second run. */
+const takenHere = new Map<string, number>();
+
 /** Notes `d` as taken, unless it was taken before. Says whether it is new. Written before anything starts, so a delivery the
  *  relay sends again (its `taken` lost on the way) never starts a second run. */
 export function noteDelivery(d: Pick<HookDelivery, "hook" | "id">, now: number): boolean {
   const key = `${d.hook}:${d.id}`;
+  for (const [k, until] of takenHere) if (until <= now) takenHere.delete(k);
   const seen = parseSeen(readStorage(SEEN_KEY));
   const fresh = Object.entries(seen).filter(([, until]) => until > now);
-  if (fresh.some(([k]) => k === key)) return false;
+  if (takenHere.has(key) || fresh.some(([k]) => k === key)) return false;
+  takenHere.set(key, now + SEEN_MS);
   fresh.push([key, now + SEEN_MS]);
   const kept = fresh.sort((a, b) => b[1] - a[1]).slice(0, SEEN_MAX);
   try {
     localStorage.setItem(SEEN_KEY, JSON.stringify(Object.fromEntries(kept)));
   } catch {
-    /* no storage: the relay's own record and its `taken` still keep a delivery from starting twice in this run of the app */
+    /* no storage: the record in this run of the app still holds, and the relay's own record keeps it after a restart */
   }
   return true;
+}
+
+/** For tests: forget the ids taken in this run of the app. */
+export function forgetTakenForTests(): void {
+  takenHere.clear();
 }
 
 function base64url(bytes: Uint8Array): string {

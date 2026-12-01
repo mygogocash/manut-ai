@@ -136,4 +136,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.hook.err.gone": "이 워크플로의 파일에 그 웹훅이 더 이상 지정되어 있지 않습니다. 다시 확인하세요.",
   "wf.hook.by.github": "풀 리퀘스트 열림",
   "wf.hook.by.stripe": "결제 성공",
+  "wf.why.withdrawn": "실행이 시작되기 전에 웹훅 주소가 중지되었습니다.",
+  "wf.hook.err.save": "이 Mac에 주소를 보관하지 못했습니다. 다시 시도하세요.",
+  "wf.hook.mismatch": "이 주소는 이 파일이 지금 지정한 것과 다른 웹훅용으로 만들어졌습니다. 중지하고 새로 만드세요.",
 };

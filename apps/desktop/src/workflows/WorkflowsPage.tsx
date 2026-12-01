@@ -196,16 +196,21 @@ function HookPanel(props: {
   const busy = note !== undefined && "busy" in note;
   const address = hit ? hookAddress(origin, hit.id) : null;
   const lost = !!hit?.binding.kept && up && !(relay as readonly string[]).includes(hit.id);
-  const askSecret = kind === "stripe" && !!hit && (!hit.binding.kept || changing);
+  // the file now names another webhook than the one the address was made for: its deliveries start nothing, and no new
+  // secret repairs that, since an address checks one sender's signing
+  const other = !!hit && hit.binding.event !== wf.webhook;
+  const askSecret = kind === "stripe" && !!hit && !other && (!hit.binding.kept || changing);
   let status: string | null = null;
-  if (relay === "down") status = t("wf.hook.needsLink");
+  if (other) status = t("wf.hook.mismatch");
+  else if (relay === "down") status = t("wf.hook.needsLink");
   else if (relay === null) status = t("wf.hook.serverOff");
   else if (!hit && !allowed) status = t("wf.hook.allowFirst");
   else if (lost) status = t("wf.hook.lost");
-  // an address on a workflow not allowed as its file is now starts nothing: the card's standing line says why, not "Ready"
-  else if (hit?.binding.kept && allowed) status = t("wf.hook.ready");
+  // an address on a workflow not allowed as its file is now starts nothing: the card's standing line says why, not "Ready";
+  // and nothing runs while Workflows is off
+  else if (hit?.binding.kept && allowed) status = p.settings.on ? t("wf.hook.ready") : t("wf.off");
   return (
-    <div className="wf-hook" data-testid="workflow-hook" data-hook={hit ? (lost ? "lost" : hit.binding.kept ? "kept" : "waiting") : "none"}>
+    <div className="wf-hook" data-testid="workflow-hook" data-hook={hit ? (other ? "other" : lost ? "lost" : hit.binding.kept ? "kept" : "waiting") : "none"}>
       <div className="wf-hist-h">{t("wf.hook.title")}</div>
       <div className="wf-sub">{hookStartsWords(wf.webhook)}</div>
       {hit && address && <HookLine label={t("wf.hook.address")} value={address} testId="workflow-hook-address" onCopy={p.onCopy} />}
@@ -272,12 +277,12 @@ function HookPanel(props: {
             {t("wf.hook.make")}
           </button>
         )}
-        {hit && kind === "github" && !lost && (
+        {hit && kind === "github" && !lost && !other && (
           <button type="button" className="st-btn" disabled={!up || busy} onClick={() => p.onNewHookSecret(wf.file)} data-testid="workflow-hook-new-secret">
             {t("wf.hook.newSecret")}
           </button>
         )}
-        {hit && kind === "stripe" && hit.binding.kept && !changing && !lost && (
+        {hit && kind === "stripe" && hit.binding.kept && !changing && !lost && !other && (
           <button type="button" className="st-btn" onClick={() => setChanging(true)} data-testid="workflow-hook-stripe-change">
             {t("wf.hook.stripe.change")}
           </button>

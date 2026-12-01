@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   bindingOf,
+  forgetTakenForTests,
   hookAddress,
   hookKind,
   HOOKS_MAX,
@@ -23,6 +24,7 @@ const good = { file: "pr.json", event: "github.pull_request.opened", at: 1, kept
 
 /** This computer's storage, in memory, as the runner's tests have it. */
 beforeEach(() => {
+  forgetTakenForTests();
   const m = new Map<string, string>();
   (globalThis as { localStorage?: unknown }).localStorage = {
     getItem: (k: string) => m.get(k) ?? null,
@@ -90,6 +92,20 @@ describe("a delivery", () => {
     expect(noteDelivery({ hook: OTHER, id: "evt_1" }, now)).toBe(true);
     expect(noteDelivery({ hook: ID, id: "evt_1" }, now + SEEN_MS - 1)).toBe(false);
     expect(noteDelivery({ hook: ID, id: "evt_1" }, now + SEEN_MS + 1)).toBe(true);
+  });
+
+  it("is taken once even when storage refuses the write, for the rest of this run of the app", () => {
+    const now = Date.UTC(2026, 11, 2);
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+      removeItem: () => {},
+    };
+    expect(noteDelivery({ hook: ID, id: "evt_1" }, now)).toBe(true);
+    // the relay sends it again (its taken was lost) after the first run ended: still not new
+    expect(noteDelivery({ hook: ID, id: "evt_1" }, now + 60_000)).toBe(false);
   });
 
   it("remembers at most five hundred ids, the oldest going first", () => {

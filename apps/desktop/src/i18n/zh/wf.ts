@@ -136,4 +136,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.hook.err.gone": "这个工作流的文件里不再指定那个 Webhook。请再看一遍。",
   "wf.hook.by.github": "拉取请求已创建",
   "wf.hook.by.stripe": "付款成功",
+  "wf.why.withdrawn": "运行开始之前，它的 Webhook 地址已被停用。",
+  "wf.hook.err.save": "这台 Mac 未能保存这个地址。请重试。",
+  "wf.hook.mismatch": "这个地址是为另一个 Webhook 新建的，不是这个文件现在指定的那个。请停用它，再新建一个。",
 };

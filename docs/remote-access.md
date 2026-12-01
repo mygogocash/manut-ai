@@ -593,13 +593,14 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   body), Stripe's `Stripe-Signature` (any `v1` HMAC-SHA256 of `<t>.<body>`), each compared in constant time by
   `crypto.subtle.verify`. Missing, malformed or wrong is 401 with no body, and so is an address that does not exist, so a
   stranger cannot tell the two apart.
-- **Replays.** Each delivery's id (GitHub's `X-GitHub-Delivery`, which a redelivery keeps; Stripe's event id, which its
-  retries keep) is remembered at the address for 3 days, written before the delivery goes on, so a second copy is an
-  empty 200 that starts nothing. Freshness covers the time after: GitHub signs no time, but a pull request's `created_at`
+- **Replays.** Each delivery's id is signed content, remembered at the address for 3 days and written before the delivery
+  goes on, so a second copy is an empty 200 that starts nothing: Stripe's event id, which its retries keep, and for GitHub
+  the SHA-256 of the signed body, which a redelivery keeps. GitHub signs no header, so its `X-GitHub-Delivery` is never
+  read: a captured body sent again with a new one is the same delivery (found by CodeRabbit's review of this item). Freshness covers the time after: GitHub signs no time, but a pull request's `created_at`
   is inside the signed body, and one more than 24 hours old is refused; Stripe's signed `t` must be within 5 minutes.
   Both windows are inside the 3 days, so a replayed delivery meets either the record or the window. The relay keeps a
-  held delivery under its address and id, and the Mac writes each id as seen before it starts anything, so neither of
-  them starts a run twice either.
+  held delivery under its address and id, and the Mac writes each id as seen before it starts anything (in storage, and in
+  memory for the app's run, should storage refuse the write), so neither of them starts a run twice either.
 - **The exact workflow allowed, and nothing else.** An address belongs to one workflow file, and that is kept on the Mac
   (`manut.workflows.hooks`), never at the server. A delivery starts a run only through the `begin` that Run now and the
   clock use: Workflows on, the file exactly the text allowed (whose `webhook` names this delivery's event), its project
@@ -637,7 +638,12 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 
 **What remains.** Whoever controls the API (the relay operator, or someone with the Cloudflare account) holds every
 address's secret, so they could start a workflow that has an address, as often as one run at a time allows; that run is
-careful and asks before anything that matters, and Stop this address or Stop allowing ends it. A redelivery more than
+careful and asks before anything that matters, and Stop this address or Stop allowing ends it. Letting an address go at
+the server is best effort: an address's object that never hears its release keeps the secret until its next delivery,
+which it then refuses and forgets. A run is started at most once per delivery, never twice: a delivery the Mac noted and
+then could not start (the app closed in that moment) is not made up later, and a copy that arrived while the first was
+still being passed to the relay was answered 200, so a sender that does not retry by itself (GitHub) does not send it
+again; GitHub's own log shows the first one's failure, and Redeliver sends it again. A redelivery more than
 24 hours after a pull request opened is refused. GitHub and Stripe send from addresses all their customers share, so the
 per-source limit counts every address's deliveries from one of them together. One payment service, chosen for its
 documented signing, until the owner names the one the shops use.
