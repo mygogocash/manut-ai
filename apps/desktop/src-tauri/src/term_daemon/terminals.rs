@@ -436,8 +436,11 @@ impl Terminals {
             }
             Message::Input { id, tape } => {
                 let t = self.attached(&id, peer)?;
+                // An input that races the program's exit or its close is dropped for that program alone: nothing is written, and
+                // the app hears the exit that explains it. A refusal would have ended the whole connection, every kept lane on it
+                // included, since an error names no request (153h review).
                 if t.pty.is_none() || t.closing.is_some() {
-                    return Err(ErrorCode::Refused);
+                    return Ok(());
                 }
                 let lane = t.record.kind == SessionKind::Lane;
                 let tape = tape as usize;
@@ -449,6 +452,14 @@ impl Terminals {
                 if t.queued.saturating_add(tail.len()) > cap
                     || t.input.len() >= crate::sessions::INPUT_QUEUE
                 {
+                    if lane {
+                        // A lane whose agent has stopped reading cannot take this input. That lane alone is let go of: its queue
+                        // is emptied and nothing more of it is written (S2), and its app is told, so it shows the lane without
+                        // its history, with Stop and Resume. The connection and every other lane stay (153h review).
+                        t.detach();
+                        out.push(Delivery::new(peer, Message::Detach { id }));
+                        return Ok(());
+                    }
                     return Err(ErrorCode::Busy);
                 }
                 if !tail.is_empty() {
@@ -461,7 +472,11 @@ impl Terminals {
                 }
             }
             Message::Ack { id, bytes } => {
-                let t = self.attached(&id, peer)?;
+                // A late ack, for a session the helper has let this app go of (its 30 s wait, a takeover), is credit that no
+                // longer counts: it is dropped, never a refusal that would end the connection (153h review).
+                let Some(t) = self.live.get_mut(&id).filter(|t| t.attached == Some(peer)) else {
+                    return Ok(());
+                };
                 if bytes > t.unacked {
                     return Err(ErrorCode::InvalidRequest);
                 }

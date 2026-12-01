@@ -625,3 +625,82 @@ fn s1_pipe_storage_contains_no_agent_parser_or_policy() {
         }
     }
 }
+
+/// Lanes of their own ids, for the refusals that concern one lane alone (153h review): `open` always names the same one.
+fn open_lane(t: &mut Terminals, n: usize, script: &str) -> String {
+    let mut request = request(n, script, true);
+    request.kind = SessionKind::Lane;
+    request.label = "stand-in".into();
+    request.reconstruction = b"seed".to_vec();
+    let id = request.id.clone();
+    let out = t.command(1, Message::Open { request }, &[], Instant::now());
+    assert!(matches!(out[0].message, Message::OpenOk { .. }));
+    id
+}
+fn close_all(t: &mut Terminals, ids: &[&str]) {
+    for id in ids {
+        t.command(1, Message::Close { id: (*id).into(), signal: CloseSignal::Kill }, &[], Instant::now());
+    }
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while !t.is_empty() {
+        t.tick(Instant::now());
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+/// An error names no request, so the app fails its whole connection on one, and every kept lane with it.
+fn refused(out: &[Delivery]) -> bool {
+    out.iter().any(|d| matches!(d.message, Message::Error { .. }))
+}
+fn echoed(t: &mut Terminals, id: &str, word: &[u8]) {
+    let want = [b"got:", word].concat();
+    let mut seen = Vec::new();
+    until(t, |out| {
+        seen.extend(out.iter().filter(|d| matches!(&d.message, Message::Output { id: i, stream: Stream::Output } if i == id)).flat_map(|d| d.tail.iter().copied()));
+        seen.windows(want.len()).any(|w| w == want.as_slice())
+    });
+}
+const ECHO: &str = "while IFS= read -r line; do printf 'got:%s\\n' \"$line\"; done";
+
+#[test]
+fn a_lane_whose_input_queue_is_full_is_let_go_of_alone_and_the_connection_and_the_other_lanes_stay() {
+    let mut t = Terminals::default();
+    // an agent that never reads its standard input, and one that does
+    let full = open_lane(&mut t, 1, "exec sleep 30");
+    let other = open_lane(&mut t, 2, ECHO);
+    let mut last = Vec::new();
+    for _ in 0..=crate::sessions::INPUT_QUEUE {
+        last = input(&mut t, 1, &full, b"x\n", b"");
+        assert!(!refused(&last), "one lane's full queue ended the connection");
+    }
+    assert!(last.iter().any(|d| matches!(&d.message, Message::Detach { id } if *id == full)));
+    assert!(t.list().iter().any(|r| r.id == full && !r.attached), "that lane alone was let go of");
+    // the other lane is still this app's, and takes its input
+    assert!(!refused(&input(&mut t, 1, &other, b"hello\n", b"")));
+    echoed(&mut t, &other, b"hello");
+    close_all(&mut t, &[&full, &other]);
+}
+
+#[test]
+fn an_input_that_races_a_lanes_exit_is_dropped_for_that_lane_alone() {
+    let mut t = Terminals::default();
+    let ended = open_lane(&mut t, 1, "exit 3");
+    let other = open_lane(&mut t, 2, ECHO);
+    until(&mut t, |out| out.iter().any(|d| matches!(&d.message, Message::Exit { id, .. } if *id == ended)));
+    // the app's input was on its way when the agent ended: dropped, and the app hears the exit it already has
+    assert!(!refused(&input(&mut t, 1, &ended, b"late\n", b"")), "an input racing an exit ended the connection");
+    assert!(!refused(&input(&mut t, 1, &other, b"hello\n", b"")));
+    echoed(&mut t, &other, b"hello");
+    close_all(&mut t, &[&ended, &other]);
+}
+
+#[test]
+fn a_late_ack_for_a_lane_this_app_no_longer_holds_is_dropped() {
+    let mut t = Terminals::default();
+    let id = open_lane(&mut t, 1, "while :; do echo out; sleep 0.01; done");
+    until(&mut t, |out| !bytes(out, Stream::Output).is_empty());
+    // the helper lets the app go of it (its 30 s wait does this too), and the app's credit for the bytes it drew arrives after
+    t.command(1, Message::Detach { id: id.clone() }, &[], Instant::now());
+    assert!(!refused(&t.command(1, Message::Ack { id: id.clone(), bytes: 1 }, &[], Instant::now())));
+    close_all(&mut t, &[&id]);
+}

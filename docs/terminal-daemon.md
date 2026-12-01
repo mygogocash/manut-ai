@@ -748,6 +748,10 @@ the agent. Bytes of a logical input reaching the agent before the frame with its
 incomplete at a detach. A lane's queue holds 16 MiB (a terminal's 256 KiB). A refused frame ends the whole connection
 (an error carries no request id), so the app checks first: it refuses a logical input over 8 MiB, or an entry over
 1 MiB less 4 KiB, before anything is sent, and leaves the lane "Running without history" when an input cannot be sent.
+Since train 18 (the lead's review) what concerns one lane is no longer a refusal: an input to a lane whose queue is full
+(its agent stopped reading) lets that lane alone go (its queue emptied, the app told `detach`, so it shows the lane without
+history); an input that races the agent's exit is dropped, the exit explaining it; and a late `ack` for a session the app no
+longer holds is dropped. A detached app's input is still refused (S2).
 
 **The retention and block rules.** Standard output is kept whole from the process's start, up to 16 MiB. While no app
 is attached the daemon reads only up to that exact bound, so the agent blocks on its next write and no protocol line is
