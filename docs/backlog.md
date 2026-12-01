@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 8, ready to build 0, waiting on another item 9, waiting on the owner 13, later 6, parked 4.
+In flight 5, ready to build 0, waiting on another item 9, waiting on the owner 13, later 6, parked 4.
 
-## In flight (8)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -16,12 +16,9 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 108g | `feat/preview-pictures` | The preview from a machine as pictures, in a window with no app commands, with Take control | Opus |
 | 108j | `feat/local-road` | The local network road, desktop to machine only, off, private addresses, never announced (the owner said yes, 30 Nov) | Opus |
-| 153c | `feat/daemon-modes` | Screens and modes: lift and port Paradev's `TerminalModes` and `ControlSequenceScanner` to Rust with their tests (credited in `CREDITS.md`), a snapshot compatible with ... | Sonnet |
-| 153d | `feat/daemon-door` | The process and its door, no sessions: `--terminal-daemon` in `main.rs`, the folder, lock and socket checks, the umask bind, the path rule and fallback, the peer's user ... | Opus |
 | 153e | `feat/daemon-terminals` | Terminals in the daemon: the `kqueue` loop, a backend of `Sessions` for it, `open`, `input`, `resize`, `close`, `attach`, `detach`, `ack`, `foreground` (what `fg.rs` and ... | Opus |
 | 163g | `feat/lane-view` | Move the lane transcript and owner-held composer using the display state machine. Add scoped send/interrupt/draft actions and More/palette Return actions, with ... | Sonnet |
 | 163j | `feat/terminal-display` | Display one session terminal in secondary and move it back on failure/close, preserving its identity and supported screen state. Done when: Transfer/close/crash/ended ... | Sonnet |
-| 177 | `test/command-fuzzer` | Kit's dial, the command reader, checked by a differential fuzzer: random and grammar-built commands read by `src/code/command/` and by a real shell tokenizer, every ... | Opus |
 
 ## Ready to build (0)
 
