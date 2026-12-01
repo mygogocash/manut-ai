@@ -9,7 +9,9 @@
 //      pane back, a window that goes (the shell revokes it) brings it back by itself, and none of it starts or closes a shell;
 //   3. closing a pane that is in the window closes its shell once, because the pane was closed, and tells the window it was;
 //   4. a pane is named by its tab and its own id: the same two numbers under another tab name nothing;
-//   5. the placeholder's words are in the chosen language.
+//   5. the pane that had the keyboard takes it again when it comes back;
+//   6. the placeholder fits the slot it is in (its title and button whole in a short split, its note too where there is room, the title
+//      never cut off at the top even at the panel's least height), and its words are in the chosen language.
 // Chromium (Playwright's headless shell); nothing here ran in a Tauri window.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";

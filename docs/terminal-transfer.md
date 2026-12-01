@@ -215,9 +215,9 @@ Everything above ran over the fake shell with real xterms, and in Chromium again
 focus on open, an input method typed in the window), a screen of several MiB, sustained output at a display that cannot keep up
 (it is sent a fresh screen again and again, and never becomes the one that types while output outruns it), and main hidden.
 Those are 163n's list. Not built: main's "Open in other window" placeholder for a session terminal (while shown, it stays drawn in main
-and its keys are refused; a panel pane's slot has one since 163k, below), closing the window when the terminal goes back (the shell has
-no command for it; 163l and 163m; train 18 gave one), and the font, find and macOS line-editing keys in the window (they write settings
-or reach other owners). A copy never sends the terminal's own reports (a focus report, a cursor position): those are the owner's terminal's.
+and its keys are refused; a panel pane's slot has one since 163k, below), and the font, find and macOS line-editing keys in the window
+(they write settings or reach other owners). Closing the window when the terminal goes back is built (train 18, in the table above). A
+copy never sends the terminal's own reports (a focus report, a cursor position): those are the owner's terminal's.
 
 ## Item 163k: a bottom-panel pane in the second window
 
