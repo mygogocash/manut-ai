@@ -42,7 +42,7 @@ import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, on
 import { createSentFiles, type Prepared } from "./sentFiles";
 import { createSteerQueue } from "./steerQueue";
 import { createTerminals, loadXterm, type Adoptable, type Xterm } from "./terminals";
-import { isDaemonId, type DaemonHeld } from "./term/daemon";
+import { isDaemonId, KEPT_UNREACHABLE, type DaemonHeld } from "./term/daemon";
 import type { TermOwner } from "./termOwner";
 import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFile, EventOf, Msg } from "../lib/protocol";
 import { settleApproval } from "../chat/cards/respond";
@@ -898,6 +898,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   const startAgentChat = async (id: string, resume?: string, adoptOnly = false) => {
     const r = rec(id)!;
+    // A session saved as kept in the terminal helper (item 153h): any start of it asks the helper for its lane first, and the shell
+    // starts nothing beside a kept agent when the helper cannot be asked (153h review, blocker).
+    const kept = r.daemonKept === true;
     const proc: ChatProc = { kind: "agent" };
     procs.set(id, proc);
     if (!adoptOnly) patchRec(id, { daemonKept: undefined, historyMissing: undefined });
@@ -912,7 +915,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // workflow's Ask): named at the start (item 89), so it holds from the first turn; none, and the shell picks the careful one
       const mode = machineStarts.has(id) ? undefined : r.forkFrom ? ASK_MODE[r.agent] : r.mode && modesOf(r.agent).includes(r.mode) ? r.mode : undefined;
       // the adoption flag is named only when set, so every other start calls the host exactly as before (item 153h)
-      const tail: [fork?: boolean, adoptOnly?: boolean] = adoptOnly ? [r.forkFrom ? true : undefined, true] : r.forkFrom ? [true] : [];
+      const tail: [fork?: boolean, adoptOnly?: boolean, kept?: boolean] = kept
+        ? [r.forkFrom ? true : undefined, adoptOnly ? true : undefined, true]
+        : adoptOnly
+          ? [r.forkFrom ? true : undefined, true]
+          : r.forkFrom
+            ? [true]
+            : [];
       proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...tail);
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
@@ -935,6 +944,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       void readBranch(id);
     } catch (e) {
       if (procs.get(id) === proc) procs.delete(id);
+      // the helper that may keep this session's agent cannot be asked: nothing was started beside it, and the row waits with its
+      // flag, saying why, for a Resume that asks again
+      if (errText(e) === KEPT_UNREACHABLE) {
+        patchRec(id, { status: "exited", paused: true, daemonKept: true, historyMissing: undefined, error: tr("daemon.kept.unreachable") });
+        return;
+      }
       if (adoptOnly) {
         patchRec(id, { status: "exited", paused: true, daemonKept: undefined, historyMissing: undefined });
         return;

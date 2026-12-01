@@ -13,7 +13,7 @@ import { withoutReachNote } from "../jobs/reachList";
 import { readHelperBrief } from "../jobs/helperBrief";
 import type { DiskLevel, DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
-import { plainModes, type DaemonAdopted, type DaemonHeld, type DaemonQuit, type DaemonQuitAsk, type DaemonStatus, type DaemonStopAnswer } from "./term/daemon";
+import { KEPT_UNREACHABLE, plainModes, type DaemonAdopted, type DaemonHeld, type DaemonQuit, type DaemonQuitAsk, type DaemonStatus, type DaemonStopAnswer } from "./term/daemon";
 import { type GitView } from "../code/moved";
 import { MOCK_MOVED, MOCK_MOVED_ROOT } from "../code/mockMoved";
 import { isLaneBranch, type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type LaneSource, type ProjectBranch } from "../code/laneBranch";
@@ -262,6 +262,8 @@ export type MockGlobals = MockTurnGlobals & {
   /** A kept native lane's output, supplied only by daemon lifecycle tests; `exit`: it ended while the app was away. */
   __manutMockKeptChats?: Record<string, { events: ChatEvent[]; history_missing?: boolean; idle?: boolean; exit?: number | null }>;
   __manutMockDaemonOn?: boolean;
+  /** The helper cannot be asked although the switch is on (a refused hand-over, two failed starts). */
+  __manutMockLaneUnreachable?: boolean;
   /** e2e: Hermes is here and `omh` is not (the oh-my-hermes row reads "Hermes" and opens a Hermes chat) */
   __manutMockNoOmh?: boolean;
   /** e2e: the next file saves fail with this message */
@@ -912,8 +914,11 @@ export class MockHost implements SessionHost, BuddyHost {
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------
   private chats = new Map<number, MockChat>();
   private keptChats = new Map<number, (event: ChatEvent) => void>();
-  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean) {
+  async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean, savedKept?: boolean) {
     if (fork && (!["claude", "codex"].includes(agent) || !resume)) throw new Error("not a forkable conversation");
+    // as the shell's `try_attach_lane`: a session the page saved as kept, or comes back to, starts nothing when the helper cannot be
+    // asked (the switch off, a refused hand-over), never a second agent beside a kept one
+    if (session && (agent === "claude" || agent === "codex") && (savedKept || adoptOnly) && (!this.g.__manutMockDaemonOn || this.g.__manutMockLaneUnreachable)) throw new Error(KEPT_UNREACHABLE);
     if (fork) mode = agent === "claude" ? "default" : "ask";
     const id = ++this.next;
     this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}), ...(fork ? { fork } : {}) });

@@ -328,6 +328,44 @@ fn a_tape_keeps_a_pictures_path_and_type_but_never_its_bytes() {
     );
 }
 
+/// 153h review, blocker: a start or Resume of a session whose lane the helper keeps never runs a local agent beside it when the
+/// helper cannot be asked, and a degraded helper (item 153i), which keeps what it holds, still hands its lane back.
+#[test]
+fn a_kept_lanes_start_never_runs_a_second_agent_when_the_helper_cannot_be_reached() {
+    let home = Scratch::new("unreachable");
+    let (chats, client) = connected();
+    // the stand-in agent the helper keeps for session s8, waiting
+    spawn(&chats, &client, &home.0, "s8", "IFS= read -r init; while :; do sleep 1; done", Arc::new(Mutex::new(vec![])));
+    // The app then cannot reach the helper: the switch turned off, a refused hand-over, two failed starts. A backend with no
+    // switch saved is all of those to `get_existing`, and so is no backend at all.
+    for away in [ChatSessions::default(), {
+        let c = ChatSessions::default();
+        *c.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::new(home.0.clone()));
+        c
+    }] {
+        for (adopt_only, kept) in [(false, true), (true, false), (true, true)] {
+            let err = away
+                .start_lane_with("claude", &home.0, None, &[], None, false, None, false, Some("s8"), adopt_only, kept, |_| {})
+                .unwrap_err();
+            assert_eq!(err, KEPT_UNREACHABLE, "adopt_only {adopt_only}, kept {kept}");
+            assert_eq!(away.count(), 0, "no agent was started in the app beside the kept one");
+        }
+    }
+    assert_eq!(client.list().unwrap().iter().filter(|r| matches!(r.status, SessionState::Running {})).count(), 1);
+    // A degraded helper keeps its lane and hands it back: a Resume reaches it, as a new terminal would not
+    let degraded = crate::term_daemon::terminals::test_client_with(crate::term_daemon::messages::Health::Degraded);
+    let owner = ChatSessions::default();
+    *owner.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::connected(degraded.clone()));
+    spawn(&owner, &degraded, &home.0, "s9", "IFS= read -r init; while :; do sleep 1; done", Arc::new(Mutex::new(vec![])));
+    owner.reset();
+    let back = ChatSessions::default();
+    *back.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::connected(degraded.clone()));
+    let shown: Seen = Arc::new(Mutex::new(vec![]));
+    back.try_attach_lane("claude", &home.0, "s9", &[], false, true, collect(shown)).unwrap().unwrap();
+    back.close_all();
+    chats.close_all();
+}
+
 #[test]
 fn lane_backend_preserves_allowlist_and_permission_refusals_before_any_open() {
     let client = crate::term_daemon::terminals::test_client();
@@ -346,13 +384,13 @@ fn lane_backend_preserves_allowlist_and_permission_refusals_before_any_open() {
             ("claude", None, Some("not-a-uuid"), true),
         ] {
             assert!(chats.start_agent_fork_for_lane(agent, cwd, resume, &[], None, false, mode, fork, &mine, Some("s1"), |_|{}).is_err(), "{agent}");
-            assert!(chats.start_lane_with(agent, cwd, resume, &[], None, false, mode, fork, Some("s1"), true, |_|{}).is_err(), "{agent} adoption");
+            assert!(chats.start_lane_with(agent, cwd, resume, &[], None, false, mode, fork, Some("s1"), true, false, |_|{}).is_err(), "{agent} adoption");
         }
         let off = crate::providers::Stored { off: true, ..Default::default() };
         assert!(chats.start_agent_fork_for_lane("claude",cwd,None,&[],None,false,None,false,&off,Some("s1"),|_|{}).unwrap_err().contains("turned off"));
         assert_eq!(chats.count(),0);
         assert!(client.list().unwrap().is_empty());
-        assert!(chats.start_lane_with("claude",cwd,None,&[],None,false,None,false,Some("s1"),true,|_|{}).is_err());
+        assert!(chats.start_lane_with("claude",cwd,None,&[],None,false,None,false,Some("s1"),true,false,|_|{}).is_err());
         assert_eq!(chats.count(),0,"adopt-only never launches when the helper has no matching lane");
     }
 }
@@ -403,7 +441,7 @@ exec cat >> received
     for _ in 0..2 {
         let replayed: Seen = Arc::new(Mutex::new(vec![]));
         let attached = chats
-            .try_attach_lane("claude", &home.0, "s153", &[], true, collect(replayed.clone()))
+            .try_attach_lane("claude", &home.0, "s153", &[], true, true, collect(replayed.clone()))
             .unwrap()
             .unwrap();
         let ids: Vec<_> = cards(&replayed).iter().map(|c| s(c, "request_id")).collect();
@@ -467,9 +505,9 @@ fn a_new_start_clears_ended_or_closed_records_but_never_runs_beside_a_running_la
     assert!(!events(&ended).iter().any(|e| s(e, "event") == "session.kept" && e["history_missing"] == true));
     chats.reset();
     let blank: Seen = Arc::new(Mutex::new(vec![]));
-    assert!(chats.try_attach_lane("claude", &home.0, "s7", &[], false, collect(blank.clone())).is_none());
+    assert!(chats.try_attach_lane("claude", &home.0, "s7", &[], false, false, collect(blank.clone())).is_none());
     let shown: Seen = Arc::new(Mutex::new(vec![]));
-    chats.try_attach_lane("claude", &home.0, "s7", &[], true, collect(shown.clone())).unwrap().unwrap();
+    chats.try_attach_lane("claude", &home.0, "s7", &[], true, true, collect(shown.clone())).unwrap().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !shown.lock().unwrap().iter().any(|o| matches!(o, ChatOut::Exit(Some(4), _))) {
         assert!(Instant::now() < deadline, "the ended lane's exit was not handed back");

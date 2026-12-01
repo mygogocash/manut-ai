@@ -156,7 +156,9 @@ export interface SessionHost extends HistoryHost {
    *  `account`: as for `start`; `session`: the SESSIONS id, whose attachment folder a Claude Code chat reads without a card;
    *  `mode`: the permission mode the person picked, one of `modesOf(agent)`, which the agent starts in. None: the shell starts
    *  it in its careful mode, Ask (item 89), so no project file and no `defaultMode` of the agent's own chooses it). */
-  chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean): Promise<number>;
+  /** `kept`: the page saved this session as kept in the terminal helper (item 153h), so the shell hands its lane back and starts
+   *  nothing beside it when the helper cannot be asked, rejecting with `KEPT_UNREACHABLE`. */
+  chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean, kept?: boolean): Promise<number>;
   chatInput(id: number, input: ChatInput): Promise<void>;
   chatClose(id: number): Promise<void>;
   /** Save a file the person attached in session `session` under manut's own folder

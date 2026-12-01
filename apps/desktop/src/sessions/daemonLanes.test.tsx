@@ -182,3 +182,28 @@ test("the saved marker survives parsing and the running fallback offers Stop and
   expect(stop).not.toHaveBeenCalled();
   expect(resume).not.toHaveBeenCalled();
 });
+
+test("153h review, blocker: a kept lane's Resume starts nothing beside it when the helper cannot be asked, and says so", async () => {
+  const { t: tr } = await import("../i18n");
+  // the switch turned off: what the helper keeps runs on, and the row comes back paused with its flag
+  const off = await rig({ enabled: false });
+  expect(off.sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true });
+  await off.sessions.resume("s1");
+  await vi.waitFor(() => expect(off.sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
+  // no agent was started in the app beside the kept one
+  expect(off.calls().filter((c) => c.op === "chat.start")).toEqual([]);
+  // the switch on, but the helper cannot be asked (a refused hand-over): the page coming back keeps the row's flag too
+  const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"], __manutMockDaemonOn: true, __manutMockLaneUnreachable: true, __manutMockKeptChats: { s1: { events: lines } } };
+  const store = createStore(bridge);
+  const sessions = createSessions(new MockHost(g), () => store);
+  sessions.restore([saved]);
+  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
+  await sessions.resume("s1");
+  await new Promise<void>((done) => setTimeout(done, 0));
+  expect(sessions.getState().list[0]).toMatchObject({ paused: true, daemonKept: true });
+  expect((g.__manutSessionCalls ?? []).filter((c) => c.op === "chat.start")).toEqual([]);
+  // once the helper can be asked, the Resume hands the kept lane back
+  g.__manutMockLaneUnreachable = false;
+  await sessions.resume("s1");
+  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "running", daemonKept: true }));
+});

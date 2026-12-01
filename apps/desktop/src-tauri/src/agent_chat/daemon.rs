@@ -520,6 +520,10 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
     }
 }
 
+/// The refusal of a start for a session whose lane the helper may keep, when the helper cannot be asked: the page keeps the
+/// row paused, with its flag, and says so (`daemon.kept.unreachable`).
+pub(crate) const KEPT_UNREACHABLE: &str = "kept lane unreachable";
+
 impl ChatSessions {
     /// The daemon's records of one page session, without those this app already closed: their hang-up and kill are
     /// under way, and they hold no work a new start could duplicate.
@@ -561,6 +565,11 @@ impl ChatSessions {
         self.closed_lanes.lock().unwrap().insert(remote.record.id.clone());
     }
 
+    /// The lane the helper keeps for session `key`, handed back. `must_reach`: the page knows the helper may keep it (it saved
+    /// the session as kept, or it is coming back to it), so a helper that cannot be asked (the switch turned off, a refused
+    /// hand-over, two failed starts, a dead connection) answers [`KEPT_UNREACHABLE`] and the caller starts nothing: never a
+    /// second agent beside a kept one. A degraded helper (item 153i) is reached all the same, since it keeps what it holds.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn try_attach_lane(
         &self,
         agent: &str,
@@ -568,6 +577,7 @@ impl ChatSessions {
         key: &str,
         account_env: &[(String, String)],
         ended_too: bool,
+        must_reach: bool,
         sink: Sink,
     ) -> Option<Result<u32, String>> {
         if !matches!(agent, "claude" | "codex") {
@@ -578,7 +588,10 @@ impl ChatSessions {
             .lock()
             .unwrap()
             .as_mut()
-            .and_then(|backend| backend.get())?;
+            .and_then(|backend| backend.get_existing());
+        let Some(client) = client else {
+            return must_reach.then(|| Err(KEPT_UNREACHABLE.into()));
+        };
         let records = match self.lane_records(&client, key) {
             Ok(v) => v,
             Err(e) => return Some(Err(e)),

@@ -790,7 +790,9 @@ runs in the daemon hands that lane back, never a second agent beside it, after t
 only an adoption-only start (the page coming back) may attach one that ended, to show its exit, and it never starts a
 process. Restart and Resume clear the session's ended records and pass over lanes this app closed, which are being
 ended. On load the page tries adoption only for a session it saved as kept, only with the switch on, and otherwise
-keeps today's paused Resume. `chat_close_all` and the app's exit detach kept lanes. No daemon path, key, frame or
+keeps today's paused Resume. Since train 18 any start of a session saved as kept says so (`chat_start`'s `kept`), and when the
+helper cannot be asked (the switch off, a refused hand-over, two failed starts) the shell starts nothing (`kept lane
+unreachable`): the row stays paused with its flag and says so, and a Resume asks again. A degraded helper is reached for its lanes. `chat_close_all` and the app's exit detach kept lanes. No daemon path, key, frame or
 descriptor reaches the page.
 
 **Hand-over.** A lane's three pipe ends and all three of its retained streams move in the existing authenticated

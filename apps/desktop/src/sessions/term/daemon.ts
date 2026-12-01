@@ -6,6 +6,10 @@
 import { isObj } from "../../lib/guards";
 import type { TerminalModesSnapshot } from "./daemon-attach";
 
+/** The shell's refusal of a start for a session whose lane the terminal helper may keep, when the helper cannot be asked
+ *  (src-tauri/src/agent_chat/daemon.rs `KEPT_UNREACHABLE`, item 153h). */
+export const KEPT_UNREACHABLE = "kept lane unreachable";
+
 /** What a quit does with what the helper keeps: ask each time (the default), or keep or stop for good. */
 export type DaemonQuit = "ask" | "keep" | "stop";
 export const DAEMON_QUITS: readonly DaemonQuit[] = ["ask", "keep", "stop"];
