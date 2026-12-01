@@ -158,6 +158,29 @@ describe("the main window's Close Window", () => {
     expect(shell.invoked).toEqual(["window_close"]);
   });
 
+  // A key repeats about every 30 to 90 ms, which is slower than the guard's 60 ms for telling the menu's close for this press from the last one's:
+  // a repeat that armed the guard again would find nothing closed in the last 60 ms and let its request close the next thing.
+  it("does not take a slow repeat of a press main saw begin for a press either, whatever order its key event and its request come in", async () => {
+    await page();
+    keydown();
+    shell.requests.push("close");
+    await hint();
+    expect(shell.invoked).toEqual(["window_close"]);
+    for (let repeat = 0; repeat < 3; repeat++) {
+      await pause();
+      keydown(true);
+      shell.requests.push("close");
+      await hint();
+    }
+    for (let repeat = 0; repeat < 3; repeat++) {
+      await pause();
+      shell.requests.push("close");
+      await hint();
+      keydown(true);
+    }
+    expect(shell.invoked).toEqual(["window_close"]);
+  });
+
   it("does not take a repeat of a press main saw begin for the start of another: the press that closed something stays used up", async () => {
     await page();
     keydown();
