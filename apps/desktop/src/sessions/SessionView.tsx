@@ -292,13 +292,17 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
 function LaneSplit({ rec, chatKey, chat, slot }: { rec: SessionRec; chatKey: string; chat: Chat | undefined; slot: Element | null }) {
   const pane = usePane();
   const [drag, setDrag] = useState<number | null>(null);
+  // While the lane is in its own window (item 163g, 163h) the window holds its pane as well as its chat: the lane has one interactive
+  // display, so main's pane is not drawn and cannot edit a file or show a preview beside the window's. The edit buffers it showed stay in
+  // main (code/editBuffers.ts), and the pane is drawn again, with what was unsaved, when the lane is back.
+  const away = useLaneAway(rec.id);
   return (
     <div className="ss-lane" data-testid="session-lane">
       {/* a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes */}
       {rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} />}
       <div className="ss-lane-body">
         <ChatPane rec={rec} chatKey={chatKey} />
-        {!pane.hidden && <>
+        {!pane.hidden && !away && <>
           <PaneEdge width={drag ?? pane.width} onDrag={setDrag} />
           {/* A lane keeps its selected chip; a preview runs only in the lane's own folder. */}
           <LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} width={drag ?? pane.width} />

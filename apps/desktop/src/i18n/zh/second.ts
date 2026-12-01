@@ -38,4 +38,15 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteClosed": "该界面已关闭。泳道连同你输入的内容回到了这里。",
   "second.noteScope": "店铺或连接发生了变化，所以泳道已回到这里。",
   "second.dismiss": "关闭",
+
+  // The pane beside a lane in its own window (item 163h, src/windows/PaneView.tsx).
+  "second.panePreviewStart": "预览的启动和停止请在主界面进行。",
+  "second.paneMore": "显示更多",
+  "second.paneWaiting": "正在向主界面询问…",
+  "second.filesBack": "返回文件列表",
+  "second.fileNotKept": "你的修改暂时还没有传到主界面，目前只保留在这个编辑器里。",
+  "second.designUnsent": "已添加到下方的输入框。可以先修改，准备好后再发送。",
+  "second.paneNotRead": "暂时无法读取。请重试。",
+  "second.designHint": "备注会添加到下方的输入框，准备好后再发送。",
+  "second.designAdd": "添加到输入框",
 };

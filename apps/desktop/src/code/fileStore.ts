@@ -71,6 +71,8 @@ export function forgetFile(dir: string): void {
 export function publishFile(dir: string, file: FileView): void {
   if (filesState(dir).selected === file.path) put(dir, { file });
 }
+/** `wake` is called when any lane's file list or open file changes (the lane's window reads them again, item 163h); returns how to stop. */
+export const onFilesChange = (wake: () => void): (() => void) => listeners.subscribe(wake);
 export function useFiles(dir: string | null, mark: string, on: boolean): FilesState {
   const state = useSyncExternalStore((f) => listeners.subscribe(f), () => filesState(dir), () => filesState(dir));
   useEffect(() => { if (dir && on) void loadFiles(dir); }, [dir, mark, on]);

@@ -4,6 +4,7 @@ import type { ApprovalItem } from "../state/types";
 import { AskReceipts } from "./askReceipts";
 import type { Delivery, WindowBridge } from "./bridge";
 import { askParts, askPrint, projectLane, type AskStamper, type LanePresentation } from "./laneProjection";
+import type { PaneOwner } from "./paneOwner";
 import { decodeIntent, decodeReceipt, generationRefusal, sameTarget, startRefusal, type Generation, type Intent, type LaneTarget, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity } from "./protocol";
 
 /** What main lends the view of one lane. Every method takes the lane it is for: none falls back to the chat in view or to the
@@ -35,6 +36,10 @@ export interface LaneAccess {
    *  so the operation that carried the request ends before the return begins and does not wait for itself. A lane with no such
    *  access refuses the request with no effect. */
   requestReturn?(target: LaneTarget): void;
+  /** The pane beside the lane, for this lane (item 163h): what it shows and what the window may ask of it. Made once for a binding, and
+   *  told to stop with it. A lane with no such access has no pane: its window shows the conversation alone, and every request for a pane
+   *  or a file is refused with no effect. */
+  pane?(target: LaneTarget): PaneOwner | null;
 }
 
 /** A change of the lane's own words reaches the shell at most this often. A streaming answer changes them many times a second,
@@ -65,6 +70,16 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   let body = "";
   let busy: Promise<void> | null = null;
   let dirty = false;
+  // The pane beside the lane, and the revision of it that the shell holds: a wake with the same words and the same pane projects nothing.
+  // A pane that cannot be made is no pane: the conversation and its asks are published without it, and the lane still opens.
+  const pane = (() => {
+    try {
+      return access.pane?.(target) ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  let shownPane = -1;
   // Set when the display is being given back (quiesce): no further request is taken from the shell and no further words go out.
   let closing = false;
   // The receipt of the operation main ran last, until the shell has it. An unknown one is told once and then kept: the shell holds
@@ -99,10 +114,19 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     const lane = access.read(target);
     if (!lane) return { ok: false, reason: "not_available" };
     const asking = [...pending].sort().join("\n");
-    if (last && current && same(last, lane) && asking === showing) return { ok: true, value: undefined };
+    // Read before the page is, so a change made while it is read is seen by the next one.
+    const paneRevision = pane?.revision() ?? 0;
+    if (last && current && same(last, lane) && asking === showing && paneRevision === shownPane) return { ok: true, value: undefined };
+    // A pane that fails to say what it shows leaves the conversation as it was: an ask never waits on a pane.
+    let side: ReturnType<PaneOwner["side"]>;
+    try {
+      side = pane?.side();
+    } catch {
+      side = undefined;
+    }
     // Receipts are issued for this snapshot and kept only once the shell has it, so what a window can answer to is what it was given.
     receipts.begin();
-    const projected = projectLane({ ...assigned, sequence: (current?.identity.sequence ?? 0) + 1 }, lane, access.settle ? stamper : undefined);
+    const projected = projectLane({ ...assigned, sequence: (current?.identity.sequence ?? 0) + 1 }, lane, access.settle ? stamper : undefined, side);
     if (!projected.ok) {
       receipts.rollback();
       return projected;
@@ -123,6 +147,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     }
     last = lane;
     showing = asking;
+    shownPane = paneRevision;
     return { ok: true, value: undefined };
   }
 
@@ -171,9 +196,9 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
         case "interrupt":
           if (!(await access.interrupt(target))) return refused("not_available");
           break;
-        // An answer to an ask goes through its render receipt and the one settlement entry (163e); a question's answer, a pane, a file, a
-        // terminal and a focus arrive in their own items (163h to 163l). Until then each is refused here, with no effect, rather than
-        // reaching a path that was not built for a second window. A return is 163g's, below.
+        // An answer to an ask goes through its render receipt and the one settlement entry (163e); a question's answer, a terminal and a
+        // focus arrive in their own items (163j to 163l). Until then each is refused here, with no effect, rather than reaching a path that was
+        // not built for a second window. A return is 163g's, below, and the pane's reads and a file's edit, save and load from disk are 163h's.
         case "approval-response": {
           const ref = intent.action;
           const found = access.settle ? access.ask?.(target, ref.itemId) : null;
@@ -225,6 +250,19 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           if (!access.requestReturn) return refused("not_available");
           access.requestReturn(target);
           break;
+        // The pane beside the lane (item 163h): a read moves what the window is shown, and a file's edit, save and load from disk are
+        // carried out on the buffer main holds for it. Each is judged by the pane against the lane it was made for, and the verdict is the
+        // receipt: refused is no effect, unknown is held as any outcome nobody can know.
+        case "pane-read":
+        case "file-edit":
+        case "file-save":
+        case "file-reload": {
+          const verdict = pane ? await pane.run(intent.action) : null;
+          if (!verdict) return refused("not_available");
+          if (verdict.kind === "refused") return refused(verdict.reason);
+          if (verdict.kind === "unknown") return unsure;
+          break;
+        }
         default:
           return refused("not_available");
       }
@@ -342,6 +380,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   try {
     const unlisten = await bridge.listen(wake).catch(() => () => {});
     const unsubscribe = access.subscribe(wakeSoon);
+    const unsubscribePane = pane?.subscribe(wakeSoon);
     const timer = setInterval(wake, POLL_MS);
     await resync();
     return {
@@ -357,6 +396,8 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
         stopped = true;
         unlisten();
         unsubscribe();
+        unsubscribePane?.();
+        pane?.stop();
         clearInterval(timer);
         if (soon !== undefined) clearTimeout(soon);
         receipts.clear();
@@ -365,6 +406,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
       },
     };
   } catch (error) {
+    pane?.stop();
     release?.();
     throw error;
   }

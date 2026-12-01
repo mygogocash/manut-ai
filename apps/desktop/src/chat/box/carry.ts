@@ -26,11 +26,12 @@ import { t } from "../../i18n";
 import { changes } from "../../lib/changes";
 import type { DiffRange, RangeSide } from "../activity/diffLayout";
 import type { NoteAt } from "../activity/diffNote";
+import { cutQuote, QUOTE_MAX, quoteLines } from "./quote";
 
 export type { NoteAt };
+// the pure part of how a note quotes its selection lives in quote.ts, so the code that shows a picked element can say it without the chips
+export { cutQuote, QUOTE_MAX };
 
-/** The longest selection a note quotes, in characters; the rest is cut with a line that says how much. */
-export const QUOTE_MAX = 3_000;
 /** The most notes one message carries. */
 export const NOTES_MAX = 8;
 /** The longest a note's own words may be. */
@@ -91,17 +92,6 @@ export const refusalWords = (why: "shop" | "account" | null): string | null => (
 let seq = 0;
 const newId = () => `c${Date.now().toString(36)}${(seq += 1)}`;
 
-/** The selection as a note quotes it: line ends made plain, blank lines at either end gone, and cut at QUOTE_MAX (never inside
- *  a character made of two code units) with `more` saying how many characters were left out. */
-export function cutQuote(selection: string): { quote: string; more: number } {
-  const clean = selection.replace(/\r\n?/g, "\n").replace(/^\s*\n/, "").replace(/\n\s*$/, "").replace(/[ \t]+$/gm, "");
-  if (clean.length <= QUOTE_MAX) return { quote: clean, more: 0 };
-  let at = QUOTE_MAX;
-  const code = clean.charCodeAt(at - 1);
-  if (code >= 0xd800 && code <= 0xdbff) at -= 1;
-  return { quote: clean.slice(0, at), more: clean.length - at };
-}
-
 /** A note chip for `selection` with the person's `note` (one line, at most NOTE_MAX), or null for an empty selection. `at` is where
  *  the selection is, when it was lines of a diff. */
 export function noteChip(selection: string, note: string, scope: Scope, id: string = newId(), at?: NoteAt): NoteChip | null {
@@ -133,12 +123,7 @@ export function addCarried(list: readonly Carried[], chip: Carried): { list: Car
 
 /** A note as it goes out: its quoted lines, the cut line when it was cut, then the note. */
 export function noteBlock(c: Pick<NoteChip, "quote" | "more" | "note" | "at">): string {
-  const lines = c.quote.split("\n").map((l) => (l.trim() ? `> ${l}` : ">"));
-  // the place goes first, as a line of the quote, so a message read back (`splitSent`) keeps it with the lines it names
-  if (c.at) lines.unshift(`> ${atText(c.at)}`);
-  if (c.more > 0) lines.push(`> ${t("carry.cut", { n: c.more.toLocaleString("en-US") })}`);
-  if (c.note) lines.push(t("carry.noteLine", { note: c.note }));
-  return lines.join("\n");
+  return quoteLines(c, c.at ? atText(c.at) : undefined);
 }
 
 /** The message as it goes: each chip that may go to a chat under `scope`, in the order added, then `body`, a blank line

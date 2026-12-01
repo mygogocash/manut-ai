@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Delivery, WindowBridge } from "./bridge";
 import { bindLaneOwner, KEEP_RECEIPTS, POLL_MS, PUBLISH_MS, type LaneAccess } from "./laneOwner";
 import type { LanePresentation } from "./laneProjection";
+import type { PaneOwner, Verdict } from "./paneOwner";
 import { type Action, type Intent, type LaneTarget, type Receipt } from "./protocol";
 import type { ChatItem } from "../state/types";
 import { assignedTo, FakeShell, lane } from "./testkit";
@@ -590,5 +591,117 @@ describe("ending what main runs for the window (item 163g)", () => {
     binding.stop();
     await binding.quiesce();
     expect(t.watchers.size).toBe(0);
+  });
+});
+
+describe("the pane beside the lane (item 163h)", () => {
+  const side = { kind: "pane", pane: "tests", resourceId: "tests:00000001", offset: 0, hasMore: false, text: "No tests have run in this lane yet.", frame: null, entries: [] } as const;
+  /** A pane that says what it shows and what it was asked, with every call noted. */
+  function pane(over: Partial<PaneOwner> = {}): PaneOwner & { asked: Action[]; stopped: number; wakers: Set<() => void> } {
+    const wakers = new Set<() => void>();
+    const made = {
+      asked: [] as Action[],
+      stopped: 0,
+      wakers,
+      side: () => side,
+      revision: () => 0,
+      run(action: Action): Verdict | null {
+        made.asked.push(action);
+        return { kind: "done" };
+      },
+      subscribe: (wake: () => void) => (wakers.add(wake), () => void wakers.delete(wake)),
+      stop: () => void (made.stopped += 1),
+      ...over,
+    };
+    return made as PaneOwner & { asked: Action[]; stopped: number; wakers: Set<() => void> };
+  }
+
+  it("is published with the conversation, carried out for the lane's pane alone, and let go with the binding", async () => {
+    const t = setup();
+    const p = pane();
+    const binding = await ownerFor({ ...t.access, pane: () => p });
+    const client = await viewOf();
+    const view = client.getSnapshot().snapshot!.view;
+    expect(view.kind === "lane" && view.side).toEqual(side);
+    expect(view.kind === "lane" && view.items.length).toBe(1);
+    const read = await ask(client, { kind: "pane-read", pane: "tests", resourceId: "tests", offset: 0 });
+    expect(finalOf(read)).toEqual({ state: "accepted", reason: "completed" });
+    expect(p.asked).toEqual([{ kind: "pane-read", pane: "tests", resourceId: "tests", offset: 0 }]);
+    // an action that is not the pane's never reaches it
+    await ask(client, { kind: "draft", text: "words" });
+    expect(p.asked).toHaveLength(1);
+    expect(p.wakers.size).toBe(1);
+    binding.stop();
+    expect(p.stopped).toBe(1);
+    expect(p.wakers.size).toBe(0);
+  });
+
+  it("ends a request as the pane judged it: refused is no effect, and an outcome nobody can know is held as unknown", async () => {
+    const t = setup();
+    const verdicts: Verdict[] = [{ kind: "refused", reason: "stale_sequence" }, { kind: "unknown" }];
+    const p = pane({ run: () => verdicts.shift()! });
+    await ownerFor({ ...t.access, pane: () => p });
+    const client = await viewOf();
+    const first = await ask(client, { kind: "pane-read", pane: "diff", resourceId: "diff", offset: 0 });
+    expect(finalOf(first)).toEqual({ state: "refused", reason: "stale_sequence" });
+    const second = await ask(client, { kind: "file-reload", bufferId: "b:1", bufferVersion: 1 });
+    expect(finalOf(second)).toEqual({ state: "unknown", reason: "outcome_unknown" });
+  });
+
+  it("is refused with no effect for a lane that has no pane, whichever pane action is asked", async () => {
+    const t = setup();
+    await ownerFor(t.access);
+    const client = await viewOf();
+    expect(client.getSnapshot().snapshot!.view).not.toHaveProperty("side");
+    for (const action of [
+      { kind: "pane-read", pane: "files", resourceId: "files", offset: 0 },
+      { kind: "file-edit", bufferId: "b:1", bufferVersion: 1, offset: 0, totalBytes: 1, text: "x" },
+      { kind: "file-save", bufferId: "b:1", bufferVersion: 1, conflict: "check" },
+      { kind: "file-reload", bufferId: "b:1", bufferVersion: 1 },
+      { kind: "preview-reload", resourceId: "preview" },
+    ] as Action[]) {
+      expect(finalOf(await ask(client, action)), action.kind).toEqual({ state: "refused", reason: "not_available" });
+    }
+  });
+
+  it("never lets a pane stop the conversation: one that cannot be made, or that throws when asked what it shows, leaves the lane published without it", async () => {
+    const t = setup();
+    // cannot be made
+    await ownerFor({ ...t.access, pane: () => { throw new Error("no pane"); } });
+    let client = await viewOf();
+    expect(texts(client.getSnapshot().snapshot as never)).toEqual(["hello"]);
+    expect(client.getSnapshot().snapshot!.view).not.toHaveProperty("side");
+    // throws when asked
+    shell = new FakeShell(assignedTo(lane("lane-1")));
+    const t2 = setup();
+    await ownerFor({ ...t2.access, pane: () => pane({ side: () => { throw new Error("boom"); } }) });
+    client = await viewOf();
+    expect(texts(client.getSnapshot().snapshot as never)).toEqual(["hello"]);
+    expect(client.getSnapshot().snapshot!.view).not.toHaveProperty("side");
+    // and the conversation still moves
+    t2.change("lane-1", { items: [say("hello", "user"), say("a new row")] });
+    t2.emit();
+    await flush(PUBLISH_MS + 50);
+    await client.resync();
+    expect(texts(client.getSnapshot().snapshot as never)).toEqual(["hello", "a new row"]);
+  });
+
+  it("publishes again when the pane says what it shows has moved, and not for a wake that moved nothing", async () => {
+    const t = setup();
+    let revision = 0;
+    let shown: Record<string, unknown> = side;
+    const p = pane({ side: () => shown as never, revision: () => revision });
+    await ownerFor({ ...t.access, pane: () => p });
+    const published = () => shell.published.length;
+    const before = published();
+    await flush(POLL_MS * 2);
+    expect(published()).toBe(before);
+    shown = { ...side, text: "Finished at 09:30." };
+    revision += 1;
+    for (const wake of p.wakers) wake();
+    await flush(PUBLISH_MS + 50);
+    expect(published()).toBe(before + 1);
+    const view = shell.snapshot!.view;
+    expect(view.kind === "lane" && view.side?.kind === "pane" && view.side.text).toBe("Finished at 09:30.");
   });
 });

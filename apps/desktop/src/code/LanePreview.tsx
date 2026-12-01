@@ -10,12 +10,10 @@
 // so a test can draw it; LanePane.tsx reads the store (previewStore.ts) and hands it over.
 import { listText, t, type Key } from "../i18n";
 import { previewDisplayRun, type PreviewRecord } from "./previewStore";
-import { FRAME_SANDBOX, framePlan, type FrameHere, type NoFrame } from "./previewFrame";
+import { framePlan, type FrameHere, type NoFrame } from "./previewFrame";
 import { isLive, lastLines, NONE_WORDS, whyWords } from "./previewRun";
 import { maskSecrets, revealHidden } from "../lib/secrets";
-import { designFrameName, designQuote } from "./designMode";
-import { cutQuote } from "../chat/box/carry";
-import type { DesignPreview } from "./useDesignPreview";
+import { PageFrame, type DesignPanel } from "./designFrame";
 
 export interface LanePreviewProps {
   /** The lane's own folder, or null when the session works in the developer's own folder (no Start there). */
@@ -31,8 +29,11 @@ export interface LanePreviewProps {
   /** How many times Reload was pressed: the frame is made again at the preview's address each time. */
   reloads: number;
   onReload: () => void;
-  design?: DesignPreview;
+  design?: DesignPanel;
 }
+
+// the frame and the Design panel are one component for both windows (designFrame.tsx); it is still read from here as it was
+export { PageFrame };
 
 /** Why the page is not drawn, in words. */
 const NO_FRAME_WORDS: Readonly<Record<NoFrame, Key>> = {
@@ -41,59 +42,6 @@ const NO_FRAME_WORDS: Readonly<Record<NoFrame, Key>> = {
   unnamed: "lane.preview.noFrame.unnamed",
   own: "lane.preview.noFrame.own",
 };
-
-/** The page at the preview's own address, in a frame that fills the view, sandboxed (previewFrame.ts says what each token is for).
- *  Made again at that address on each Reload; it cannot be told to reload itself from here, since it is another origin's page. */
-export function PageFrame({ src, reloads, here, design }: { src: string; reloads: number; here: FrameHere; design?: DesignPreview }) {
-  return (
-    <>
-      {/* The pick's panel sits above the frame, not below its note, where it would be out of sight in a pane the frame fills. */}
-      {design && (
-        <div className="lp-acts">
-          <button type="button" className={design.enabled ? "btn dark" : "btn"} aria-pressed={design.enabled} onClick={design.onToggle} data-testid="lane-design-toggle">{t("lane.design.toggle")}</button>
-          <span className="mut" role="status">{design.enabled ? t("lane.design.pick") : t("lane.design.hint")}</span>
-        </div>
-      )}
-      {design?.pick && (
-        <div className="box lp-box lp-design-note" data-testid="lane-design-note">
-          <p className="mono">{design.pick.tag}{design.pick.component ? ` (${design.pick.component})` : ""}: {design.pick.text}</p>
-          <details data-testid="lane-design-sees">
-            <summary>{t("lane.design.seeWhat")}</summary>
-            <p className="mut">{t("lane.design.sees")}</p>
-            <pre className="mono" tabIndex={0}>{cutQuote(designQuote(design.pick)).quote}</pre>
-          </details>
-          <label>
-            {t("lane.design.note")}
-            <textarea autoFocus value={design.note} maxLength={500} onChange={(e) => design.onNote(e.target.value)} data-testid="lane-design-input" />
-          </label>
-          <p className="mut">{t("lane.design.unsent")}</p>
-          <div className="lp-acts">
-            <button type="button" className="btn dark" disabled={!design.note.trim()} onClick={design.onAdd} data-testid="lane-design-add">{t("lane.design.add")}</button>
-            <button type="button" className="btn" onClick={design.onCancel}>{t("lane.design.cancel")}</button>
-          </div>
-          {design.full && <p role="status">{t("lane.design.full")}</p>}
-        </div>
-      )}
-      <div className="box lp-page" data-testid="lane-preview-page">
-        <iframe
-          key={`${src}#${reloads}`}
-          className="lp-frame"
-          src={src}
-          name={designFrameName(src, here.origin)}
-          ref={design?.frame}
-          onLoad={design?.onLoad}
-          sandbox={FRAME_SANDBOX}
-          referrerPolicy="no-referrer"
-          title={t("lane.preview.frame", { url: src })}
-          data-testid="lane-preview-frame"
-        />
-      </div>
-      <p className="mut lp-frame-note" data-testid="lane-preview-frame-note">
-        {t("lane.preview.frameNote")}
-      </p>
-    </>
-  );
-}
 
 /** The command in a code line, as the board writes a command, and what its script runs: the name alone says nothing of it. */
 const Command = ({ label, script }: { label: string; script?: { name: string; text: string } }) => (

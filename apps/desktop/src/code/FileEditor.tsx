@@ -2,11 +2,10 @@ import { lazy, Suspense, useEffect, useState, useSyncExternalStore, type ReactNo
 import { t } from "../i18n";
 import type { FilesHost, FileView } from "./fileRead";
 import { FileActions, FileEditorFlow, type EditState } from "./fileEdit";
+import { openBuffer, releaseBuffer } from "./editBuffers";
 import { ReadOnlyFile } from "./LaneFiles";
-import { publishFile } from "./fileStore";
 
 const CodeMirrorFile = lazy(() => import("./CodeMirrorFile"));
-const held = new Map<string, FileEditorFlow>();
 export function fileEditError(code: string): string {
   if (code === "too_large") return t("files.editTooLarge");
   if (code === "path_refused" || code === "not_a_lane") return t("files.writeRefused");
@@ -48,15 +47,12 @@ export function FileEditorView({ state: s, running, writable, flow, children }: 
   </section>;
 }
 export function FileEditor({ dir, file, host, running, actions }: { dir: string; file: FileView; host: FilesHost; running: boolean; actions: FileActions }) {
-  const key = `${dir}\0${file.path}`;
-  const [flow] = useState(() => {
-    const flow = held.get(key) ?? new FileEditorFlow(dir, file, host, (updated) => publishFile(dir, updated));
-    held.set(key, flow);
-    return flow;
-  });
+  // The buffer is main's, held by the lane's folder and the file (editBuffers.ts), so an edit outlives this pane and is the same one the
+  // lane's second window edits.
+  const [flow] = useState(() => openBuffer(dir, file, host));
   const state = useSyncExternalStore(flow.subscribe, flow.get, flow.get);
   useEffect(() => { flow.accept(file); }, [flow, file]);
-  useEffect(() => () => { if (!flow.get().editing && !flow.get().busy) held.delete(key); }, [key, flow]);
+  useEffect(() => () => releaseBuffer(dir, file.path, flow), [dir, file.path, flow]);
   return <><div className="lf-bar">
     {host.laneFileRename && <>
       <button type="button" className="st-btn" disabled={state.editing || state.busy} onClick={() => actions.ask("rename", state.file)}>{t("files.rename")}</button>
