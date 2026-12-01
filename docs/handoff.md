@@ -12,12 +12,13 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
 `docs/briefs/README.md` lists them with their briefs. `docs/backlog.md` lists everything left.
 
 - Merged since 29 Nov: #70, 108e, 108f, 108h, 108i, 163 to 163e, 153a's spike note, a lane-scripts test fix, 163i, and train
-  13 (153b, 108k, 178, 179, and CI measuring a merge from its green item).
-- In flight: Claude helpers on 163f (`feat/second-window`), 177 (`test/command-fuzzer`: OpenAI's filter stopped Codex),
-  108j (`feat/local-road`) and 108g (`feat/preview-pictures`: two Codex accounts ran out of credits); Codex on 153c
-  (`feat/daemon-modes`) and 153d (`feat/daemon-door`). `chore/codex-runner` (the runner made portable) waits for the next
-  train. The lead reviews each and merges in trains.
-- Next: 163j once 163f merges; 153e once 153c and 153d merge.
+  13 (153b, 108k, 178, 179, and CI measuring a merge from its green item), and train 14 (163f, the portable Codex runner, and
+  file-editor.spec's older race fixed).
+- In flight: Claude helpers on other Claude accounts (`claude-run.sh`, so none spends the lead's own limit): 108g on
+  `sub2`, 163g on `sub3`, 108j on `fronk`, 163j on `info` (accounts `sub1` and `sub9` belong to an organisation that has
+  turned Claude Code off). Codex on 153e. Train 15 (177, 153c, 153d and `claude-run.sh`) is gated on this Mac and goes to
+  CI next. The lead reviews each and merges in trains.
+- Next: 163h once 163g merges; 163k once 163j merges; 153f, 153g and 153i once 153e merges.
 - CI since train 13: a push to the pilot branch is measured from the nearest green commit it holds (the merged item's or
   train's head), so a merge and its marked plan run only the docs' short jobs (`docs/decisions/2026-11-30-ci-green-trees.md`).
   Merge trains check several items with one run (lead-merge skill); a train is where items that met are fixed (train 13
