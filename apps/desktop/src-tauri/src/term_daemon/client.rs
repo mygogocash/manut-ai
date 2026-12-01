@@ -595,12 +595,13 @@ mod tests {
 
     #[test]
     fn the_replay_and_the_live_output_meet_exactly_once_even_while_the_program_prints() {
+        let _turn = crate::term_daemon::serial();
         let client = test_client();
         let a = client
             .open(
                 request(
                     1,
-                    "i=0; while :; do echo n$i; i=$((i+1)); sleep 0.002; done",
+                    "i=0; while :; do echo n$i; i=$((i+1)); sleep 0.01; done",
                     true,
                 ),
                 |_| {},
@@ -652,6 +653,7 @@ mod tests {
 
     #[test]
     fn attaching_a_program_the_helper_does_not_have_is_gone_and_does_not_fail_the_connection() {
+        let _turn = crate::term_daemon::serial();
         let client = test_client();
         let a = client.open(request(1, "read end", true), |_| {}).unwrap();
         assert_eq!(

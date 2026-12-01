@@ -25,6 +25,15 @@ pub mod scanner;
 #[cfg(test)]
 mod tests;
 
+/// The tests that run a real helper behind a framed client take turns (item 153f). Each client is two threads that wake every
+/// millisecond or two, and on CI's Mac, three cores under the whole suite, a dozen of them at once slow the credit tests of the same
+/// kind past the helper's own 30 second rule. One lock, held for a whole test, never nested: no test makes two clients.
+#[cfg(test)]
+pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub const MAX_FRAME: usize = 1024 * 1024;
 
 /// Called once before any application worker can create a process. No key is read here.

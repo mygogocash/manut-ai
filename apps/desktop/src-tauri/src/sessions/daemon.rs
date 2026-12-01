@@ -487,10 +487,22 @@ mod tests {
         use super::*;
         use crate::term_daemon::page::{adopt, stop_all, Held, StopAnswer};
 
-        fn sessions() -> Arc<Sessions> {
+        /// A page's sessions over a real helper, for the test's whole length: it holds its turn (`term_daemon::serial`).
+        struct Turn {
+            s: Arc<Sessions>,
+            _turn: std::sync::MutexGuard<'static, ()>,
+        }
+        impl std::ops::Deref for Turn {
+            type Target = Sessions;
+            fn deref(&self) -> &Sessions {
+                &self.s
+            }
+        }
+        fn sessions() -> Turn {
+            let turn = crate::term_daemon::serial();
             let s = Sessions::new();
             *s.daemon.lock().unwrap() = Some(Backend::connected(test_client()));
-            s
+            Turn { s, _turn: turn }
         }
         fn start(s: &Sessions, script: &str, sink: impl FnMut(Output) + Send + 'static) -> u32 {
             let dir = std::path::Path::new("/private/tmp");
