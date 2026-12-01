@@ -661,26 +661,22 @@ impl Door {
     }
 }
 
-/// Binds `addr` again after a door that held it has let go, for a test. This Mac gives ephemeral ports out one after another,
-/// so a machine busy with other programs' sockets sweeps its whole range in seconds, and one of those programs' client sockets
-/// can sit on a port a test has just freed; it lets go soon. So a bind refused as in use is tried again for two seconds, but
-/// only while nothing listens there: a door that kept its listener would still take a connection, and that fails at once.
+/// Binds `addr` again after a door that held it has let go, for a test, waiting up to five seconds for the port. A refused
+/// bind is not always a door that kept its listener. On a busy machine another test may have forked a child that has not yet
+/// run its exec: the child holds a copy of every descriptor of this process, a listener's too, until then. And this Mac
+/// hands ephemeral ports out one after another, so a machine busy with other programs sweeps its whole range in seconds and
+/// one of their client sockets can sit on a port a test has just freed. Both let go soon, while a door that really keeps its
+/// listener keeps it for good, so a bind that still fails after five seconds is the failure the tests look for.
 #[cfg(test)]
 pub(crate) fn rebind(addr: SocketAddr) -> std::io::Result<TcpListener> {
-    let mut refused = None;
-    for _ in 0..40 {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
         match TcpListener::bind(addr) {
             Ok(listener) => return Ok(listener),
-            Err(e) => {
-                if TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() {
-                    return Err(e);
-                }
-                refused = Some(e);
-            }
+            Err(e) if Instant::now() >= until => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
         }
-        std::thread::sleep(Duration::from_millis(50));
     }
-    Err(refused.expect("the loop ran"))
 }
 
 // ---- the app's door ---------------------------------------------------------------------------------------------------
@@ -1188,20 +1184,16 @@ mod tests {
         assert_eq!(next(&mut ws), "close 4413");
     }
 
-    /// `Door::start` on a port a test freed a moment ago, tried again while another program's socket sits on it and nothing
-    /// listens there (see `rebind`).
+    /// `Door::start` on a port a test freed a moment ago, tried again for five seconds while the bind is refused as in use (see
+    /// `rebind`).
     fn start_when_free(addr: SocketAddr) -> Result<Door, String> {
-        let mut last = Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default()));
-        for _ in 0..40 {
-            match &last {
-                Err(e) if e.contains("Address already in use") && TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_err() => {
-                    std::thread::sleep(Duration::from_millis(50));
-                    last = Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default()));
-                }
-                _ => break,
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            match Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default())) {
+                Err(e) if e.contains("Address already in use") && Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+                other => return other,
             }
         }
-        last
     }
 
     #[cfg(unix)]
