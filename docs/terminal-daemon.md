@@ -982,8 +982,9 @@ that names the count ("Restart these 3 terminals"). A press that finds another n
 
 **The machine.** Settings, Sharing and access shows a "Terminal helper" row (running and how many it keeps, on and not started,
 or degraded) only while the switch is on, and the machine's consent sheet gains one line, "Terminals and agents keep running
-while Manut AI restarts or updates", only then too (it would not be true otherwise). The consent version is not bumped for it:
-nobody who accepted the sheet sees different words while the switch is off.
+while Manut AI restarts or updates", only then too (it would not be true otherwise). The owner kept these words
+on 1 Dec 2026 and asked for the consent's version to go up with them (train 18): it is 2 on both sides
+(`run_as_machine::CONSENT_VERSION`, `MACHINE_CONSENT_VERSION`), so a person who accepted version 1 is asked again and sees it.
 
 **Once for each request id.** A lane the helper keeps waits on an ask across a restart, and the page that comes back is handed
 the ask rebuilt under the agent's own request id (S3). `lib/askTold.ts` keeps, for each channel that tells the person (`note`,

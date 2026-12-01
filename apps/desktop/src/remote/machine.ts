@@ -3,7 +3,9 @@
 import { inTauri } from "../lib/tauri";
 import { mockStatus as mockHelper, type HelperStatus } from "../terminal/helper";
 
-export const MACHINE_CONSENT_VERSION = 1;
+/** The consent sheet's version, the shell's `run_as_machine::CONSENT_VERSION`. 2: item 153i's line about terminals and agents that keep
+ *  running (the owner's words, 1 Dec 2026), so a person who accepted version 1 is asked again. */
+export const MACHINE_CONSENT_VERSION = 2;
 export type LoginItemState = "notRegistered" | "enabled" | "requiresApproval" | "notFound" | "unavailable";
 export interface MachineStatus {
   readonly on: boolean;

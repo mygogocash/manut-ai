@@ -5,7 +5,10 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-pub const CONSENT_VERSION: u32 = 1;
+/// The consent sheet's version. 2: item 153i's line, "Terminals and agents keep running while Manut AI restarts or updates."
+/// (shown while the terminal helper's switch is on; the owner's words, 1 Dec 2026), so a person who accepted version 1 is asked
+/// again and sees it.
+pub const CONSENT_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -413,6 +416,17 @@ mod tests {
         assert!(next.on());
         next.set(true, Some(CONSENT_VERSION)).unwrap();
         assert_eq!(f.writes(), ["register"]);
+    }
+
+    #[test]
+    fn a_consent_given_before_the_terminal_helpers_line_is_asked_again() {
+        // the sheet gained 153i's line, so the version went up: the earlier yes no longer turns the machine on by itself
+        let f = Fixture::new();
+        std::fs::create_dir_all(file(&f.home).parent().unwrap()).unwrap();
+        std::fs::write(file(&f.home), r#"{"on":true,"consentVersion":1}"#).unwrap();
+        assert!(!load(&file(&f.home)).enabled());
+        assert_eq!(f.machine.set(true, Some(1)), Err(Error::ConsentRequired));
+        assert!(f.writes().is_empty());
     }
 
     #[test]
