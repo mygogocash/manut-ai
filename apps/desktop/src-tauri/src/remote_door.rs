@@ -29,15 +29,30 @@
 //! and the first message after the upgrade may be `HELLO_MAX` bytes at most. It refuses any request that carries an
 //! `Origin` (a browser page never uses it), and the upgrade and the hello together have `LOCAL_AUTH_WAIT` from the accept.
 //! Switching it off shuts every socket at once rather than asking each to close.
+//!
+//! Its hello is not the relay's. On the tailnet and the relay the hello travels inside TLS; on a home or shop network it
+//! would travel in the clear, and the door token in it would open this door, and the relay's, to anyone listening or posing
+//! as this machine. So the token never crosses that network: the desktop's shell says a hello that carries a proof made
+//! with the token's SHA-256 (`local_proof`), which is the hash this door already holds, bound to this door's host id, the
+//! device, the desktop's clock and a fresh nonce (`local_hello_ok`). A hello is good within `HELLO_SKEW` of this machine's
+//! clock and once: the door keeps the nonces of the hellos it took while they could still be in time (`Nonces`). A hello
+//! that carries a token is refused here, whatever else it says. It takes a socket only from a private address, and holds at
+//! most `PEER_WAITING_MAX` waiting sockets from any one address, so one device cannot fill the pool and evict a paired
+//! desktop's socket.
+//!
+//! Neither door holds more for a peer that stops reading than its caps: a phone's queue holds `OUT_MAX` messages, and its
+//! socket's write buffer `WRITE_BUFFER_MAX` bytes (`socket_config`, which the desktop's own local socket uses too). Past
+//! either, the socket is shut and the page hears the stream close.
 use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
 
 use crate::lock::LockOrRecover;
 use std::time::{Duration, Instant};
 
+use ring::hmac;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -65,6 +80,23 @@ pub const PHONES_MAX: usize = 8;
 pub const IDLE: Duration = Duration::from_secs(180);
 /// How often a phone's thread stops reading to send what the page queued.
 const TICK: Duration = Duration::from_millis(50);
+/// The words a local hello's proof begins with, so that a proof made for anything else can never stand in for one.
+pub const LOCAL_HELLO_WORDS: &[u8] = b"manut local hello v1";
+/// How far a local hello's `ts` may be from this machine's clock, either way, in seconds.
+pub const HELLO_SKEW: u64 = 120;
+/// The most nonces the local door keeps of the hellos it took. Only a hello with a good proof is kept, so only the holder of
+/// a device's key can fill it, and a desktop says one hello for each local address it dials.
+pub const NONCES_MAX: usize = 256;
+/// The most sockets one peer address may hold before a hello on the local door, as the relay holds one source group to 4
+/// (threat model RT-2): with `UNAUTH_MAX` at 8, one device can never fill the pool, so it can never evict another's socket.
+pub const PEER_WAITING_MAX: usize = 4;
+/// Messages waiting for one phone's thread. Two of the largest messages a channel carries (4 MiB, 65 frames each) fit, so
+/// no burst the machine really sends is refused, and no more than 8 MiB waits for a phone that has stopped reading.
+pub const OUT_MAX: usize = 128;
+/// What the socket library gathers before it writes (its own default), and the most its write buffer may hold: that and
+/// four of the largest messages. Past it a send fails with `WriteBufferFull` instead of the buffer growing.
+pub const WRITE_BUFFER: usize = 128 * 1024;
+pub const WRITE_BUFFER_MAX: usize = WRITE_BUFFER + 4 * MAX_MESSAGE;
 
 /// Close codes (relay protocol, section 10).
 pub mod close {
@@ -122,10 +154,24 @@ enum Out {
 
 struct Phone {
     device: String,
-    tx: mpsc::Sender<Out>,
+    tx: mpsc::SyncSender<Out>,
     /// The page or the door closed it on purpose: the page is not told again.
     quiet: Arc<AtomicBool>,
     socket: Arc<TcpStream>,
+}
+
+/// Queues `out` for a phone's thread. A phone with `OUT_MAX` messages still waiting is not taking what it is sent, so its
+/// socket is shut rather than its queue grown: its thread then ends, and the page hears the stream close. False when the
+/// message was not queued.
+fn tell(p: &Phone, out: Out) -> bool {
+    match p.tx.try_send(out) {
+        Ok(()) => true,
+        Err(mpsc::TrySendError::Full(_)) => {
+            let _ = p.socket.shutdown(Shutdown::Both);
+            false
+        }
+        Err(mpsc::TrySendError::Disconnected(_)) => false,
+    }
 }
 
 struct Inner {
@@ -133,13 +179,38 @@ struct Inner {
     origin: String,
     devices: Mutex<HashMap<String, [u8; 32]>>,
     phones: Mutex<HashMap<u32, Phone>>,
-    unauth: Mutex<VecDeque<Arc<TcpStream>>>,
+    /// Each socket waiting for its hello, with the address it came from.
+    unauth: Mutex<VecDeque<(Arc<TcpStream>, IpAddr)>>,
+    /// The local door's record of the hellos it took (`local_hello_ok`). Locked only inside `devices`' lock.
+    nonces: Mutex<Nonces>,
+    /// Whether a socket from this address may be held at all. The local door takes private addresses only.
+    peer_ok: fn(IpAddr) -> bool,
     state: Mutex<(HostState, u64)>,
     events: Arc<dyn DoorEvents>,
     stop: AtomicBool,
     auth_wait: Duration,
     local: bool,
     idle: Duration,
+}
+
+/// The nonces of the local hellos a door took, each kept while its hello's `ts` could still be in time, so the same hello
+/// played again on another socket is refused (threat model RT-8's rule for a hello, on a road with no TLS to hide it).
+#[derive(Default)]
+struct Nonces(VecDeque<(u64, String, [u8; 32])>);
+
+impl Nonces {
+    /// Takes `nonce` for `device` at `now`, or refuses it: seen for that device while still in time, or the cache full of
+    /// hellos still in time. A full cache refuses rather than forgets one early, which would let that one be played again;
+    /// only the holder of a device's key can fill it, and it empties as its hellos age out.
+    fn take(&mut self, device: &str, nonce: [u8; 32], ts: u64, now: u64) -> bool {
+        // A hello is in time while `now <= ts + HELLO_SKEW`, so one kept until then is kept for as long as it could be played.
+        self.0.retain(|(until, _, _)| *until >= now);
+        if self.0.len() >= NONCES_MAX || self.0.iter().any(|(_, d, n)| d == device && *n == nonce) {
+            return false;
+        }
+        self.0.push_back((ts.saturating_add(HELLO_SKEW), device.to_string(), nonce));
+        true
+    }
 }
 
 /// The running door.
@@ -162,7 +233,7 @@ pub fn host_ok(id: &str) -> bool {
 }
 
 /// 32 bytes from 43 characters of base64url without padding, or None.
-fn bytes32(text: &str) -> Option<[u8; 32]> {
+pub(crate) fn bytes32(text: &str) -> Option<[u8; 32]> {
     if text.len() != 43 {
         return None;
     }
@@ -188,7 +259,77 @@ fn hello_ok(text: &str, devices: &HashMap<String, [u8; 32]>) -> Option<String> {
     same(&got, want).then(|| device.to_string())
 }
 
-fn now_secs() -> u64 {
+/// What a local hello's proof is made over (docs/relay-protocol-v1.md, "The local road's hello"): `LOCAL_HELLO_WORDS`, the
+/// door's host id, the device id, the desktop's clock in whole seconds as 8 big-endian bytes, and the 32 nonce bytes, each
+/// after its length as 4 big-endian bytes, so that no two different hellos are made over the same bytes however their
+/// fields are cut.
+pub fn local_hello_message(host: &str, device: &str, ts: u64, nonce: &[u8; 32]) -> Vec<u8> {
+    let ts = ts.to_be_bytes();
+    let fields: [&[u8]; 5] = [LOCAL_HELLO_WORDS, host.as_bytes(), device.as_bytes(), &ts, nonce];
+    let mut out = Vec::with_capacity(fields.iter().map(|f| 4 + f.len()).sum());
+    for field in fields {
+        // Every field here is far shorter than 4 GiB: the host id and the device id are checked before any proof is made.
+        out.extend_from_slice(&(field.len() as u32).to_be_bytes());
+        out.extend_from_slice(field);
+    }
+    out
+}
+
+/// A local hello's proof: HMAC-SHA256 over `local_hello_message`, keyed with the SHA-256 of the device's door token. That
+/// hash is what the door holds for the device, so the token itself is needed neither to make the proof nor to check it.
+pub fn local_proof(key: &[u8; 32], host: &str, device: &str, ts: u64, nonce: &[u8; 32]) -> [u8; 32] {
+    let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), &local_hello_message(host, device, ts, nonce));
+    let mut out = [0u8; 32];
+    out.copy_from_slice(tag.as_ref());
+    out
+}
+
+/// The hello the desktop's shell says on the local road (local_socket.rs): its device, its clock, a nonce and the proof,
+/// and no token.
+pub fn local_hello(host: &str, device: &str, key: &[u8; 32], ts: u64, nonce: &[u8; 32]) -> String {
+    let proof = local_proof(key, host, device, ts, nonce);
+    let b64 = |b: &[u8]| data_encoding::BASE64URL_NOPAD.encode(b);
+    json!({"t": "hello", "v": 1, "device": device, "ts": ts, "nonce": b64(nonce), "proof": b64(&proof)}).to_string()
+}
+
+/// The device a local hello names, when it is a proof hello for this door at `now` and nothing else: exactly the fields
+/// `t`, `v`, `device`, `ts`, `nonce` and `proof`, so a hello that carries a token, the relay's form, is refused whatever
+/// else it says; a device the door was told of; a `ts` within `HELLO_SKEW` of `now`; that device's proof over this door's
+/// `host` id, checked in constant time; and a nonce not taken for that device while it could still be in time. The nonce
+/// is taken only once the proof is good, so a hello from someone without the key never reaches the cache.
+fn local_hello_ok(text: &str, devices: &HashMap<String, [u8; 32]>, host: &str, now: u64, nonces: &mut Nonces) -> Option<String> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let fields = v.as_object()?;
+    if fields.len() != 6 {
+        return None;
+    }
+    if fields.get("t")?.as_str()? != "hello" || fields.get("v")?.as_u64()? != 1 {
+        return None;
+    }
+    let device = fields.get("device")?.as_str()?;
+    let ts = fields.get("ts")?.as_u64()?;
+    let nonce = bytes32(fields.get("nonce")?.as_str()?)?;
+    let proof = bytes32(fields.get("proof")?.as_str()?)?;
+    let key = devices.get(device)?;
+    if now.abs_diff(ts) > HELLO_SKEW {
+        return None;
+    }
+    hmac::verify(&hmac::Key::new(hmac::HMAC_SHA256, key), &local_hello_message(host, device, ts, &nonce), &proof).ok()?;
+    nonces.take(device, nonce, ts, now).then(|| device.to_string())
+}
+
+/// A socket's limits, the door's and the desktop's local socket's alike: messages of at most `max` bytes in, and a write
+/// buffer that stops at `WRITE_BUFFER_MAX`, so that a peer that stops reading makes the next send fail and the socket end,
+/// instead of the shell holding everything sent to it.
+pub fn socket_config(max: usize) -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(max))
+        .max_frame_size(Some(max))
+        .write_buffer_size(WRITE_BUFFER)
+        .max_write_buffer_size(WRITE_BUFFER_MAX)
+}
+
+pub(crate) fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -217,15 +358,23 @@ struct Unauth {
     started: Instant,
 }
 impl Unauth {
-    fn admit(inner: &Arc<Inner>, tcp: &TcpStream) -> Option<Self> {
+    /// A waiting place for `tcp`, which came from `peer`, or None when the local door refuses it: that address already
+    /// holds `PEER_WAITING_MAX` places. A full pool otherwise gives up its oldest socket for the new one, so a paired
+    /// device is never kept out by silent sockets; the per-address cap is what keeps one device from being every socket
+    /// in the pool and so evicting the rest. (The tailnet's door cannot tell its peers apart: every one arrives from
+    /// 127.0.0.1, through `tailscale serve`.)
+    fn admit(inner: &Arc<Inner>, tcp: &TcpStream, peer: IpAddr) -> Option<Self> {
         let socket = Arc::new(tcp.try_clone().ok()?);
         let mut pool = inner.unauth.lock_or_recover();
+        if inner.local && pool.iter().filter(|(_, from)| *from == peer).count() >= PEER_WAITING_MAX {
+            return None;
+        }
         if pool.len() >= UNAUTH_MAX {
-            if let Some(oldest) = pool.pop_front() {
+            if let Some((oldest, _)) = pool.pop_front() {
                 let _ = oldest.shutdown(Shutdown::Both);
             }
         }
-        pool.push_back(socket.clone());
+        pool.push_back((socket.clone(), peer));
         Some(Self { inner: inner.clone(), socket: Some(socket), started: Instant::now() })
     }
 
@@ -233,7 +382,7 @@ impl Unauth {
     fn done(&mut self) -> bool {
         let Some(socket) = self.socket.take() else { return false };
         let mut pool = self.inner.unauth.lock_or_recover();
-        let Some(index) = pool.iter().position(|s| Arc::ptr_eq(s, &socket)) else { return false };
+        let Some(index) = pool.iter().position(|(s, _)| Arc::ptr_eq(s, &socket)) else { return false };
         pool.remove(index);
         true
     }
@@ -261,7 +410,8 @@ impl Door {
             return Err("that is not the phone page's origin".into());
         }
         let listener = TcpListener::bind(addr).map_err(|e| format!("the door could not open its port: {e}"))?;
-        Self::from_listeners(vec![listener], host_id, origin, events, auth_wait, false, IDLE)
+        // Every peer of the tailnet's door is `tailscale serve` on 127.0.0.1, so there is no address to judge.
+        Self::from_listeners(vec![listener], host_id, origin, events, auth_wait, false, IDLE, |_| true)
     }
 
     /// The local network's door (item 108j, R9): one listener on each of this machine's private addresses, all on the one
@@ -273,12 +423,16 @@ impl Door {
         }
         let listeners = addrs.iter().map(TcpListener::bind).collect::<Result<Vec<_>, _>>()
             .map_err(|_| "the local door could not open its port".to_string())?;
-        Self::from_listeners(listeners, host_id, "", events, LOCAL_AUTH_WAIT, true, IDLE)
+        // A listener on a private address can still be reached from elsewhere wherever a route leads to it (a router that
+        // forwards the port, a VPN's route into the network), so each peer's own address is checked too.
+        Self::from_listeners(listeners, host_id, "", events, LOCAL_AUTH_WAIT, true, IDLE, crate::local_door::private_address)
     }
 
-    /// Whatever the listeners are, the door's behavior is the same; `local` selects the stricter front described above.
-    /// The tests call this with a loopback listener as a stand-in interface.
-    fn from_listeners(listeners: Vec<TcpListener>, host_id: &str, origin: &str, events: Arc<dyn DoorEvents>, auth_wait: Duration, local: bool, idle: Duration) -> Result<Door, String> {
+    /// Whatever the listeners are, the door's behavior is the same; `local` selects the stricter front described above,
+    /// and `peer_ok` the addresses a socket may come from. The tests call this with a loopback listener as a stand-in
+    /// interface.
+    #[allow(clippy::too_many_arguments)]
+    fn from_listeners(listeners: Vec<TcpListener>, host_id: &str, origin: &str, events: Arc<dyn DoorEvents>, auth_wait: Duration, local: bool, idle: Duration, peer_ok: fn(IpAddr) -> bool) -> Result<Door, String> {
         if !host_ok(host_id) { return Err("invalid host id".into()); }
         let addr = listeners.first().ok_or("no listener")?.local_addr().map_err(|_| "no listener address")?;
         for listener in &listeners { listener.set_nonblocking(true).map_err(|_| "listener did not start")?; }
@@ -288,6 +442,8 @@ impl Door {
             devices: Mutex::new(HashMap::new()),
             phones: Mutex::new(HashMap::new()),
             unauth: Mutex::new(VecDeque::new()),
+            nonces: Mutex::new(Nonces::default()),
+            peer_ok,
             state: Mutex::new((HostState::Available, now_secs())),
             events,
             stop: AtomicBool::new(false),
@@ -301,8 +457,14 @@ impl Door {
             match std::thread::Builder::new().name("remote-door".into()).spawn(move || {
                 while !i.stop.load(Ordering::SeqCst) {
                     match listener.accept() {
-                        Ok((s, _)) => {
-                            let Some(unauth) = Unauth::admit(&i, &s) else { continue };
+                        Ok((s, from)) => {
+                            // Refused without a word and before a waiting place is taken: a socket from an address the
+                            // door does not take, or one more from an address that already holds its share of the pool.
+                            let admitted = if (i.peer_ok)(from.ip()) { Unauth::admit(&i, &s, from.ip()) } else { None };
+                            let Some(unauth) = admitted else {
+                                let _ = s.shutdown(Shutdown::Both);
+                                continue;
+                            };
                             let i = i.clone();
                             let _ = std::thread::Builder::new().name("remote-door-phone".into()).spawn(move || serve(&i, s, unauth));
                         }
@@ -333,7 +495,7 @@ impl Door {
         for p in self.inner.phones.lock_or_recover().values() {
             let kept = next.get(&p.device);
             if kept.is_none() || kept != devices.get(&p.device) {
-                let _ = p.tx.send(Out::Close(close::REVOKED, "revoked"));
+                tell(p, Out::Close(close::REVOKED, "revoked"));
             }
         }
         *devices = next;
@@ -344,18 +506,21 @@ impl Door {
         *self.inner.state.lock_or_recover() = (state, now_secs());
         if state == HostState::Off {
             for p in self.inner.phones.lock_or_recover().values() {
-                let _ = p.tx.send(Out::Text(json!({"t": "host", "v": 1, "state": "off", "at": now_secs()}).to_string()));
-                let _ = p.tx.send(Out::Close(close::HOST_UNAVAILABLE, "off"));
+                // A phone whose queue is full is shut by the first, and the close need not be queued behind it.
+                if tell(p, Out::Text(json!({"t": "host", "v": 1, "state": "off", "at": now_secs()}).to_string())) {
+                    tell(p, Out::Close(close::HOST_UNAVAILABLE, "off"));
+                }
             }
         }
     }
 
-    /// A frame from the page to the phone on `stream`. False when there is no such phone or the frame is too large.
+    /// A frame from the page to the phone on `stream`. False when there is no such phone, the frame is too large, or the
+    /// phone has `OUT_MAX` messages waiting already, which shuts it (`tell`).
     pub fn send(&self, stream: u32, payload: Vec<u8>) -> bool {
         if payload.len() > MAX_PAYLOAD {
             return false;
         }
-        self.inner.phones.lock_or_recover().get(&stream).is_some_and(|p| p.tx.send(Out::Frame(payload)).is_ok())
+        self.inner.phones.lock_or_recover().get(&stream).is_some_and(|p| tell(p, Out::Frame(payload)))
     }
 
     /// The page closes `stream` (1000); it is not told again.
@@ -363,7 +528,7 @@ impl Door {
         let phones = self.inner.phones.lock_or_recover();
         let Some(p) = phones.get(&stream) else { return false };
         p.quiet.store(true, Ordering::SeqCst);
-        p.tx.send(Out::Close(close::NORMAL, "closed")).is_ok()
+        tell(p, Out::Close(close::NORMAL, "closed"))
     }
 
     /// Closes every phone and stops listening. The tailnet's door asks each phone to close, so it hears why; the local
@@ -375,14 +540,14 @@ impl Door {
         for listener in self.listeners.lock_or_recover().drain(..) {
             let _ = listener.join();
         }
-        for socket in self.inner.unauth.lock_or_recover().drain(..) {
+        for (socket, _) in self.inner.unauth.lock_or_recover().drain(..) {
             let _ = socket.shutdown(Shutdown::Both);
         }
         for p in self.inner.phones.lock_or_recover().values() {
             if self.inner.local {
                 let _ = p.socket.shutdown(Shutdown::Both);
             } else {
-                let _ = p.tx.send(Out::Close(close::NORMAL, "closed"));
+                tell(p, Out::Close(close::NORMAL, "closed"));
             }
         }
     }
@@ -408,7 +573,7 @@ fn new_stream(phones: &HashMap<u32, Phone>) -> u32 {
 }
 
 /// Fills `b` from the system's random source.
-fn getrandom_fill(b: &mut [u8]) -> bool {
+pub(crate) fn getrandom_fill(b: &mut [u8]) -> bool {
     use std::io::Read;
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(b)).is_ok()
 }
@@ -448,7 +613,7 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
     };
     // Before its hello a socket on the local door may send no more than a hello's worth; the full limit comes after it.
     let first = if local { HELLO_MAX } else { MAX_MESSAGE };
-    let config = WebSocketConfig::default().max_message_size(Some(first)).max_frame_size(Some(first));
+    let config = socket_config(first);
     let started = unauth.started;
     let mut handshake = accept_hdr_with_config(tcp, check, Some(config));
     let mut ws = loop {
@@ -487,15 +652,26 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
                 let _ = ws.send(Message::Text("pong".into()));
             }
             Ok(Message::Ping(_)) | Ok(Message::Pong(_)) if !local => {}
-            Ok(Message::Text(t)) => match hello_ok(t.as_str(), &inner.devices.lock_or_recover()) {
-                Some(d) => {
-                    if !unauth.done() {
-                        return;
+            Ok(Message::Text(t)) => {
+                // The tailnet's hello is the relay's, inside TLS; the local door's carries a proof and never the token.
+                let good = {
+                    let devices = inner.devices.lock_or_recover();
+                    if local {
+                        local_hello_ok(t.as_str(), &devices, &inner.host_id, now_secs(), &mut inner.nonces.lock_or_recover())
+                    } else {
+                        hello_ok(t.as_str(), &devices)
                     }
-                    break d;
+                };
+                match good {
+                    Some(d) => {
+                        if !unauth.done() {
+                            return;
+                        }
+                        break d;
+                    }
+                    None => return refuse(&mut ws),
                 }
-                None => return refuse(&mut ws),
-            },
+            }
             Ok(_) => return refuse(&mut ws),
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 std::thread::sleep(TICK.min(inner.auth_wait.saturating_sub(started.elapsed())));
@@ -518,8 +694,9 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
     }
 
     // one socket a device: a newer hello replaces the older socket, and the page hears the old stream close first
-    let (tx, rx) = mpsc::channel::<Out>();
+    let (tx, rx) = mpsc::sync_channel::<Out>(OUT_MAX);
     let quiet = Arc::new(AtomicBool::new(false));
+    let shut = socket.clone();
     let stream = {
         let mut phones = inner.phones.lock_or_recover();
         if inner.stop.load(Ordering::SeqCst) { return; }
@@ -527,7 +704,7 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
         for s in old {
             if let Some(p) = phones.remove(&s) {
                 p.quiet.store(true, Ordering::SeqCst);
-                let _ = p.tx.send(Out::Close(close::REPLACED, "replaced"));
+                tell(&p, Out::Close(close::REPLACED, "replaced"));
                 inner.events.close(s, "replaced");
             }
         }
@@ -539,6 +716,8 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
         phones.insert(s, Phone { device: device.clone(), tx, quiet: quiet.clone(), socket });
         s
     };
+    // A send the write buffer cannot take: the peer has left `WRITE_BUFFER_MAX` bytes unread, so it is not reading.
+    let full = |sent: tungstenite::Result<()>| matches!(sent, Err(tungstenite::Error::WriteBufferFull(_)));
     inner.events.open(stream, &device);
     if ws.send(Message::Text(json!({"t": "ready", "v": 1}).to_string().into())).is_err() {
         return finish(inner, stream, &quiet, "closed");
@@ -558,7 +737,10 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
             }
             Ok(Message::Text(t)) if t.as_str() == "ping" => {
                 seen = Instant::now();
-                let _ = ws.send(Message::Text("pong".into()));
+                if full(ws.send(Message::Text("pong".into()))) {
+                    let _ = shut.shutdown(Shutdown::Both);
+                    break "slow";
+                }
             }
             Ok(Message::Text(_)) => {
                 close_with(&mut ws, close::BAD_REQUEST, "bad_request");
@@ -574,19 +756,25 @@ fn serve(inner: &Arc<Inner>, tcp: TcpStream, mut unauth: Unauth) {
             Err(_) => break "closed",
         }
         let mut closing = None;
+        let mut slow = false;
         while let Ok(out) = rx.try_recv() {
-            match out {
-                Out::Frame(f) => {
-                    let _ = ws.send(Message::Binary(f.into()));
-                }
-                Out::Text(t) => {
-                    let _ = ws.send(Message::Text(t.into()));
-                }
+            let sent = match out {
+                Out::Frame(f) => ws.send(Message::Binary(f.into())),
+                Out::Text(t) => ws.send(Message::Text(t.into())),
                 Out::Close(code, why) => {
                     closing = Some((code, why));
                     break;
                 }
+            };
+            if full(sent) {
+                slow = true;
+                break;
             }
+        }
+        if slow {
+            // No close frame: there is no room to write one, and a peer that reads nothing would not read it.
+            let _ = shut.shutdown(Shutdown::Both);
+            break "slow";
         }
         let _ = ws.flush();
         if let Some((code, why)) = closing {
@@ -652,11 +840,12 @@ impl Heard {
 #[cfg(test)]
 impl Door {
     /// A local door on a loopback listener, standing in for a private interface that a test cannot bind: the tests must not
-    /// open a port on this machine's real network. Everything after the bind is the door `start_local` makes, `local` set.
+    /// open a port on this machine's real network. Everything after the bind is the door `start_local` makes, `local` set,
+    /// with loopback standing in for a private peer address too (`private_address` itself refuses loopback).
     pub(crate) fn stand_in(wait: Duration, idle: Duration) -> (Door, Arc<Heard>) {
         let heard = Arc::new(Heard::default());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let door = Door::from_listeners(vec![listener], &"A".repeat(43), "", heard.clone(), wait, true, idle).unwrap();
+        let door = Door::from_listeners(vec![listener], &"A".repeat(43), "", heard.clone(), wait, true, idle, |ip| ip.is_loopback()).unwrap();
         (door, heard)
     }
 }
@@ -868,6 +1057,27 @@ mod tests {
         (d, heard)
     }
 
+    /// The SHA-256 of `token(n)`: what the page hands the desktop's shell, and the key of a local hello's proof.
+    fn key(n: u8) -> [u8; 32] {
+        Sha256::digest(token(n).0).into()
+    }
+
+    fn nonce() -> [u8; 32] {
+        let mut n = [0u8; 32];
+        assert!(getrandom_fill(&mut n));
+        n
+    }
+
+    /// A local hello as the desktop's shell says it, for `device` with the key of `token(n)`, to this door, at `ts`, with a
+    /// nonce of its own.
+    fn proof(device: &str, n: u8, ts: u64) -> String {
+        local_hello(HOST, device, &key(n), ts, &nonce())
+    }
+
+    fn local_hi(ws: &mut Client, device: &str, n: u8) {
+        ws.send(Message::Text(proof(device, n, now_secs()).into())).unwrap();
+    }
+
     // ---- the local network's door (item 108j, R9) ----------------------------------------------------------------------
     // A test cannot bind this machine's real private address, so a stand-in door listens on loopback (`Door::stand_in`) and
     // the rules are tried on it; what keeps the door off every other address is `start_local`'s check, tried on its own.
@@ -938,18 +1148,23 @@ mod tests {
     #[test]
     fn a_local_door_answers_nothing_but_a_good_hello() {
         let good = token(1).1;
-        let padded = json!({"t": "hello", "v": 1, "device": DEVICE, "token": good, "pad": "x".repeat(HELLO_MAX)}).to_string();
+        let mut padded: Value = serde_json::from_str(&proof(DEVICE, 1, now_secs())).unwrap();
+        padded["pad"] = json!("x".repeat(HELLO_MAX));
+        let mut wrong_version: Value = serde_json::from_str(&proof(DEVICE, 1, now_secs())).unwrap();
+        wrong_version["v"] = json!(2);
         let messages = [
             ("a ping, which the tailnet's door would answer", Message::Text("ping".into())),
             ("a WebSocket ping frame", Message::Ping(vec![1, 2, 3].into())),
             ("a WebSocket pong frame", Message::Pong(vec![1].into())),
             ("binary", Message::Binary(vec![1, 2, 3].into())),
             ("words", Message::Text("hello?".into())),
-            ("a hello with no device or token", Message::Text("{\"t\":\"hello\",\"v\":1}".into())),
-            ("a hello with the wrong version", Message::Text(json!({"t": "hello", "v": 2, "device": DEVICE, "token": good}).to_string().into())),
-            ("a hello with the wrong token", Message::Text(json!({"t": "hello", "v": 1, "device": DEVICE, "token": token(9).1}).to_string().into())),
-            ("a hello of a device the door does not know", Message::Text(json!({"t": "hello", "v": 1, "device": OTHER, "token": good}).to_string().into())),
-            ("a good hello padded past what a hello needs", Message::Text(padded.into())),
+            ("a hello with no device or proof", Message::Text("{\"t\":\"hello\",\"v\":1}".into())),
+            ("a hello with the wrong version", Message::Text(wrong_version.to_string().into())),
+            // the relay's hello, with the right token: on this road the token is never taken, not even a good one
+            ("the relay's hello", Message::Text(json!({"t": "hello", "v": 1, "device": DEVICE, "token": good}).to_string().into())),
+            ("a hello whose proof was made with another key", Message::Text(proof(DEVICE, 9, now_secs()).into())),
+            ("a hello of a device the door does not know", Message::Text(proof(OTHER, 1, now_secs()).into())),
+            ("a good hello padded past what a hello needs", Message::Text(padded.to_string().into())),
             ("a large frame", Message::Binary(vec![7u8; 40_000].into())),
         ];
         for (what, message) in messages {
@@ -961,10 +1176,10 @@ mod tests {
             assert!(heard.all().is_empty(), "{what}: the page was told of a device that proved nothing");
             assert!(until(|| waiting(&d) == 0), "{what}: it still holds a waiting place");
         }
-        // the same door lets the same device in with the same hello: it is the refusal that was tested, not a broken door
+        // the same door lets the same device in with a good hello: it is the refusal that was tested, not a broken door
         let (d, heard) = local_door(Duration::from_secs(5), IDLE);
         let mut ws = dial(&d, &route(), None).unwrap();
-        hello(&mut ws, DEVICE, &good);
+        local_hi(&mut ws, DEVICE, 1);
         assert_eq!(next(&mut ws), r#"{"t":"ready","v":1}"#);
         assert!(heard.wait(1)[0].starts_with("open "));
     }
@@ -1042,7 +1257,7 @@ mod tests {
         let (d, heard) = local_door(Duration::from_secs(8), IDLE);
         // one device that is in, one upgraded and waiting for its hello, one half-way through its upgrade, one bare
         let mut inside = dial(&d, &route(), None).unwrap();
-        hello(&mut inside, DEVICE, &token(1).1);
+        local_hi(&mut inside, DEVICE, 1);
         assert!(next(&mut inside).contains("ready"));
         let mut upgraded = dial(&d, &route(), None).unwrap();
         let mut partial = TcpStream::connect(d.addr()).unwrap();
@@ -1072,39 +1287,125 @@ mod tests {
         assert!(nothing_listens(addr), "the door still accepts connections after the switch went off");
     }
 
+    /// Whether the far end of `socket` was ended (end of file or a reset) within three seconds.
+    fn ended(socket: &mut TcpStream) -> bool {
+        use std::io::Read;
+        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        match socket.read(&mut [0u8; 8]) {
+            Ok(0) => true,
+            Ok(n) => panic!("a refused socket was sent {n} bytes"),
+            Err(e) => !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+        }
+    }
+
+    /// Whether `socket` is still held open, with nothing said to it.
+    fn held_open(socket: &mut TcpStream) -> bool {
+        use std::io::Read;
+        socket.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        matches!(socket.read(&mut [0u8; 8]), Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut))
+    }
+
+    /// A connected pair of sockets on loopback: the door's end and the peer's.
+    fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (listener.accept().unwrap().0, peer)
+    }
+
+    /// The pool's own rules, with the address each socket came from set by the test: a loopback test cannot come from more
+    /// than one address, and these rules are about many. The accept loop's part, that it hands the pool each peer's real
+    /// address, is the next test's.
     #[test]
-    fn a_local_door_holds_at_most_eight_sockets_before_a_hello_and_drops_the_oldest() {
-        use std::io::{Read, Write};
-        assert_eq!(UNAUTH_MAX, 8);
+    fn a_local_door_holds_at_most_eight_sockets_before_a_hello_and_drops_the_oldest_and_four_from_any_one_address() {
+        assert_eq!((UNAUTH_MAX, PEER_WAITING_MAX), (8, 4));
         let (d, heard) = local_door(Duration::from_secs(30), IDLE);
+        let from = |n: u8| IpAddr::from([192, 168, 1, n]);
+        let mut held = Vec::new();
+        // twelve sockets from twelve addresses: the four oldest are dropped for the four newest, and eight are held
+        for n in 0..12u8 {
+            let (door_end, peer) = pair();
+            held.push((Unauth::admit(&d.inner, &door_end, from(10 + n)).expect("a place for a new address"), peer));
+            assert_eq!(waiting(&d), (n as usize + 1).min(UNAUTH_MAX));
+        }
+        for (_, peer) in &mut held[..4] {
+            assert!(ended(peer), "an evicted socket is still open");
+        }
+        for (_, peer) in &mut held[4..] {
+            assert!(held_open(peer), "a held socket was closed");
+        }
+        drop(held);
+        assert!(until(|| waiting(&d) == 0));
+        // one address that opens six: four places, and the fifth and sixth refused, with nothing taken from the four
+        let device = from(66);
+        let mut flood = Vec::new();
+        for n in 0..6 {
+            let (door_end, peer) = pair();
+            let place = Unauth::admit(&d.inner, &door_end, device);
+            assert_eq!(place.is_some(), n < PEER_WAITING_MAX, "socket {n} of one address");
+            flood.push((place, peer));
+        }
+        assert_eq!(waiting(&d), PEER_WAITING_MAX);
+        // so one device cannot evict a paired desktop's socket, however many it opens: the pool never fills for it
+        let (door_end, mut desktop) = pair();
+        let desktop_place = Unauth::admit(&d.inner, &door_end, from(20)).expect("the desktop's place");
+        for _ in 0..20 {
+            let (door_end, _peer) = pair();
+            assert!(Unauth::admit(&d.inner, &door_end, device).is_none());
+        }
+        assert!(held_open(&mut desktop), "the desktop's waiting socket was evicted");
+        assert_eq!(waiting(&d), PEER_WAITING_MAX + 1);
+        drop(desktop_place);
+        // the tailnet's door cannot tell its peers apart (all come from 127.0.0.1), so it has only the pool's own cap
+        let tailnet = door(&Arc::new(Heard::default()), AUTH_WAIT);
+        let places: Vec<_> = (0..UNAUTH_MAX).map(|_| Unauth::admit(&tailnet.inner, &pair().0, IpAddr::from([127, 0, 0, 1]))).collect();
+        assert!(places.iter().all(Option::is_some));
+        assert!(heard.all().is_empty());
+    }
+
+    #[test]
+    fn the_local_door_hands_each_peers_own_address_to_the_pool_and_refuses_a_fifth_at_once() {
+        use std::io::Write;
+        let (d, heard) = local_door(Duration::from_secs(30), IDLE);
+        // every socket here comes from 127.0.0.1, one address: four are held and each one after is shut at once, unanswered
         let mut sockets = Vec::new();
-        for n in 0..12 {
+        for n in 0..7 {
             let mut socket = TcpStream::connect(d.addr()).unwrap();
             socket.write_all(b"GET /").unwrap();
-            sockets.push(socket);
-            // a place is taken before the next is asked for, so the oldest is a known one
-            assert!(until(|| waiting(&d) == (n + 1).min(UNAUTH_MAX)), "after {} connections the door holds {}", n + 1, waiting(&d));
-            assert!(waiting(&d) <= UNAUTH_MAX);
-        }
-        // the four oldest were dropped for the four newest, and the eight newest are still held
-        for socket in &mut sockets[..4] {
-            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-            match socket.read(&mut [0u8; 8]) {
-                Ok(0) => {}
-                Ok(n) => panic!("a dropped socket was sent {n} bytes"),
-                Err(e) => assert!(!matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut), "still held: {e}"),
+            if n < PEER_WAITING_MAX {
+                assert!(until(|| waiting(&d) == n + 1), "after {} connections the door holds {}", n + 1, waiting(&d));
+            } else {
+                assert!(ended(&mut socket), "socket {n} from one address was held");
             }
+            sockets.push(socket);
         }
-        for socket in &mut sockets[4..] {
-            socket.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
-            assert!(matches!(socket.read(&mut [0u8; 8]), Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)), "a held socket was closed");
+        for socket in &mut sockets[..PEER_WAITING_MAX] {
+            assert!(held_open(socket), "a refusal took an older socket's place");
         }
-        assert_eq!(waiting(&d), UNAUTH_MAX);
+        assert_eq!(waiting(&d), PEER_WAITING_MAX);
         assert!(heard.all().is_empty());
-        // a device with a good hello is not kept out by them: it is the eight waiting that give way
-        let mut ws = dial(&d, &route(), None).unwrap();
-        hello(&mut ws, DEVICE, &token(1).1);
-        assert!(next(&mut ws).contains("ready"));
+    }
+
+    #[test]
+    fn a_local_door_shuts_a_socket_from_an_address_that_is_not_private_before_reading_a_byte() {
+        // The door start_local makes, its peer check and all, on a loopback listener: a peer at 127.0.0.1 is not on a
+        // private network of this machine's (`private_address` refuses loopback), so it is shut as it is accepted.
+        let heard = Arc::new(Heard::default());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let d = Door::from_listeners(vec![listener], HOST, "", heard.clone(), Duration::from_secs(5), true, IDLE, crate::local_door::private_address).unwrap();
+        d.set_devices(&[DeviceEntry { id: DEVICE.into(), token_hash: token(1).2 }]);
+        let mut bare = TcpStream::connect(d.addr()).unwrap();
+        assert!(ended(&mut bare));
+        // a device with a good hello gets no further: it is never upgraded
+        assert!(dial(&d, &route(), None).is_err());
+        assert_eq!(waiting(&d), 0);
+        assert!(heard.all().is_empty());
+        // and the check is `private_address` itself, which takes exactly R9's ranges (its table is in local_door.rs)
+        for ip in ["192.168.1.20", "10.0.0.5", "172.16.4.4", "169.254.9.9", "fd12::5", "fe80::1"] {
+            assert!((d.inner.peer_ok)(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["127.0.0.1", "::1", "8.8.8.8", "100.64.0.9", "fd7a:115c:a1e0::1", "2001:db8::1", "::ffff:192.168.1.20"] {
+            assert!(!(d.inner.peer_ok)(ip.parse().unwrap()), "{ip}");
+        }
     }
 
     #[test]
@@ -1155,7 +1456,7 @@ mod tests {
         // the stand-in's idle limit is short so the test is: what is tried is that it counts from the last thing said
         let (d, heard) = local_door(Duration::from_secs(5), Duration::from_millis(400));
         let mut silent = dial(&d, &route(), None).unwrap();
-        hello(&mut silent, DEVICE, &token(1).1);
+        local_hi(&mut silent, DEVICE, 1);
         assert!(next(&mut silent).contains("ready"));
         let started = Instant::now();
         assert_eq!(next(&mut silent), "close 1000");
@@ -1163,7 +1464,7 @@ mod tests {
         assert!(until(|| heard.all().last().is_some_and(|l| l.ends_with("idle"))));
         // a device that keeps pinging, as the desktop does every 30 seconds, stays
         let mut pinging = dial(&d, &route(), None).unwrap();
-        hello(&mut pinging, DEVICE, &token(1).1);
+        local_hi(&mut pinging, DEVICE, 1);
         assert!(next(&mut pinging).contains("ready"));
         let started = Instant::now();
         while started.elapsed() < Duration::from_millis(1200) {
@@ -1177,7 +1478,7 @@ mod tests {
     fn after_its_hello_a_local_device_may_send_what_the_relay_protocol_allows() {
         let (d, heard) = local_door(Duration::from_secs(5), IDLE);
         let mut ws = dial(&d, &route(), None).unwrap();
-        hello(&mut ws, DEVICE, &token(1).1);
+        local_hi(&mut ws, DEVICE, 1);
         assert!(next(&mut ws).contains("ready"));
         // the pre-hello limit is lifted: a frame of the largest size the protocol allows reaches the page
         ws.send(Message::Binary(vec![5u8; MAX_PAYLOAD].into())).unwrap();
@@ -1185,6 +1486,206 @@ mod tests {
         // and a frame past it is still refused, with the protocol's own code
         ws.send(Message::Binary(vec![5u8; MAX_PAYLOAD + 1].into())).unwrap();
         assert_eq!(next(&mut ws), "close 4413");
+    }
+
+    // ---- the local road's hello (item 108j, the fix for the token sent in the clear) -----------------------------------
+
+    /// The proof's bytes, pinned by a vector computed apart from this code (Python's `hmac`, `hashlib` and `struct`), which
+    /// the desktop's TypeScript stand-in checks too (`remote/testkit/localHello.test.ts`), and every field in it.
+    #[test]
+    fn the_local_proof_is_made_over_every_field_each_after_its_length() {
+        let (k, host, ts, n) = (key(1), "A".repeat(43), 1_800_000_000u64, [2u8; 32]);
+        assert_eq!(data_encoding::BASE64URL_NOPAD.encode(&k), "cs1uhCLEB_ttCYaQ8RMLfe1-wvf14dML2dUh8BU2N5M");
+        assert_eq!(local_hello_message(&host, DEVICE, ts, &n).len(), 159);
+        let proof = local_proof(&k, &host, DEVICE, ts, &n);
+        assert_eq!(data_encoding::HEXLOWER.encode(&proof), "36e2a5a45dbcbca11cbc04926205fb44b822b78ef1dc63161a9a9243f9aba49b");
+        // every field changes it: the key, the host, the device, the clock and the nonce
+        let mut other = n;
+        other[31] ^= 1;
+        for changed in [
+            local_proof(&key(2), &host, DEVICE, ts, &n),
+            local_proof(&k, &format!("{}B", "A".repeat(42)), DEVICE, ts, &n),
+            local_proof(&k, &host, OTHER, ts, &n),
+            local_proof(&k, &host, DEVICE, ts + 1, &n),
+            local_proof(&k, &host, DEVICE, ts, &other),
+        ] {
+            assert_ne!(changed, proof);
+        }
+        // each field after its length: the same bytes cut in another place are another message
+        assert_ne!(local_hello_message("AB", "C", ts, &n), local_hello_message("A", "BC", ts, &n));
+        let message = local_hello_message(&host, DEVICE, ts, &n);
+        assert_eq!(&message[..4], &20u32.to_be_bytes());
+        assert_eq!(&message[4..24], LOCAL_HELLO_WORDS);
+        assert_eq!(&message[24..28], &43u32.to_be_bytes());
+    }
+
+    /// What `local_hello_ok` takes and refuses, at a clock the test sets.
+    #[test]
+    fn a_local_hello_is_taken_only_in_the_proof_form_for_this_door_and_device_in_time() {
+        let devices: HashMap<String, [u8; 32]> = [(DEVICE.to_string(), key(1)), (OTHER.to_string(), key(2))].into();
+        let now = 1_800_000_000u64;
+        let check = |text: &str| local_hello_ok(text, &devices, HOST, now, &mut Nonces::default());
+        let hello = |device: &str, n: u8, ts: u64| proof(device, n, ts);
+        let edit = |text: &str, change: &dyn Fn(&mut serde_json::Map<String, Value>)| {
+            let mut v: Value = serde_json::from_str(text).unwrap();
+            change(v.as_object_mut().unwrap());
+            v.to_string()
+        };
+        assert_eq!(check(&hello(DEVICE, 1, now)).as_deref(), Some(DEVICE));
+        assert_eq!(check(&hello(OTHER, 2, now)).as_deref(), Some(OTHER));
+        // in time: up to HELLO_SKEW either way, and not a second past it
+        assert_eq!(HELLO_SKEW, 120);
+        for ts in [now - 120, now - 1, now + 1, now + 120] {
+            assert!(check(&hello(DEVICE, 1, ts)).is_some(), "ts {ts}");
+        }
+        for ts in [now - 121, now + 121, 0, u64::MAX] {
+            assert!(check(&hello(DEVICE, 1, ts)).is_none(), "ts {ts}");
+        }
+        let good = hello(DEVICE, 1, now);
+        let token = token(1).1;
+        let refused: Vec<(&str, String)> = vec![
+            ("the relay's hello, with the right token", json!({"t": "hello", "v": 1, "device": DEVICE, "token": token}).to_string()),
+            ("a good proof that carries the token too", edit(&good, &|m| { m.insert("token".into(), json!(token)); })),
+            ("a good proof with a field more", edit(&good, &|m| { m.insert("name".into(), json!("x")); })),
+            ("no proof", edit(&good, &|m| { m.remove("proof"); })),
+            ("no nonce", edit(&good, &|m| { m.remove("nonce"); })),
+            ("no clock", edit(&good, &|m| { m.remove("ts"); })),
+            ("a clock in words", edit(&good, &|m| { m.insert("ts".into(), json!(now.to_string())); })),
+            ("a clock before 1970", edit(&good, &|m| { m.insert("ts".into(), json!(-1)); })),
+            ("version 2", edit(&good, &|m| { m.insert("v".into(), json!(2)); })),
+            ("another type", edit(&good, &|m| { m.insert("t".into(), json!("ready")); })),
+            ("a nonce that is not 32 bytes", edit(&good, &|m| { m.insert("nonce".into(), json!("AAAA")); })),
+            ("a proof that is not 32 bytes", edit(&good, &|m| { m.insert("proof".into(), json!("AAAA")); })),
+            ("a proof of another device's, named as this one", edit(&hello(OTHER, 2, now), &|m| { m.insert("device".into(), json!(DEVICE)); })),
+            ("this device named, with another device's key", hello(DEVICE, 2, now)),
+            ("a device the door was not told of", hello("AAAAAAAA-0000-0000-0000-000000000000", 1, now)),
+            ("a proof for another machine", local_hello(&"B".repeat(43), DEVICE, &key(1), now, &nonce())),
+            ("a proof whose clock was changed after it was made", edit(&good, &|m| { m.insert("ts".into(), json!(now - 1)); })),
+            ("a proof whose nonce was changed after it was made", edit(&good, &|m| { m.insert("nonce".into(), json!(data_encoding::BASE64URL_NOPAD.encode(&nonce()))); })),
+            ("not JSON", "hello".into()),
+            ("a list", "[]".into()),
+        ];
+        for (what, text) in refused {
+            assert!(check(&text).is_none(), "{what} was taken");
+        }
+    }
+
+    #[test]
+    fn a_nonce_is_taken_once_for_a_device_while_its_hello_is_in_time_and_the_cache_never_forgets_one_early() {
+        let now = 1_800_000_000u64;
+        let n = nonce();
+        let mut nonces = Nonces::default();
+        assert!(nonces.take(DEVICE, n, now, now));
+        assert!(!nonces.take(DEVICE, n, now, now), "the same nonce again");
+        assert!(!nonces.take(DEVICE, n, now, now + HELLO_SKEW), "the same nonce while its hello is still in time");
+        assert!(nonces.take(OTHER, n, now, now), "the same bytes for another device are its own nonce");
+        // once its hello is out of time the nonce is let go, since the hello is refused for its clock anyway
+        assert!(nonces.take(DEVICE, nonce(), now, now + HELLO_SKEW + 1));
+        assert_eq!(nonces.0.len(), 1);
+        // full of hellos still in time: it refuses rather than forget one early, and takes again as they age out
+        let mut full = Nonces::default();
+        for _ in 0..NONCES_MAX {
+            assert!(full.take(DEVICE, nonce(), now, now));
+        }
+        let first = full.0[0].2;
+        assert!(!full.take(DEVICE, nonce(), now, now), "a full cache took one more");
+        assert!(!full.take(DEVICE, first, now, now), "and still knows the first");
+        assert!(full.take(DEVICE, nonce(), now + 10, now + HELLO_SKEW + 1));
+        assert_eq!(full.0.len(), 1);
+    }
+
+    #[test]
+    fn a_local_hello_played_again_on_another_socket_is_refused() {
+        let (d, heard) = local_door(Duration::from_secs(5), IDLE);
+        let said = proof(DEVICE, 1, now_secs());
+        let mut first = dial(&d, &route(), None).unwrap();
+        first.send(Message::Text(said.clone().into())).unwrap();
+        assert!(next(&mut first).contains("ready"));
+        // someone on the network who recorded it says it again: on a new socket, while the first is still open, and after
+        let mut again = dial(&d, &route(), None).unwrap();
+        again.send(Message::Text(said.clone().into())).unwrap();
+        assert_eq!(listen(&mut again, Duration::from_secs(3)), Reply::Silence);
+        drop(first);
+        assert!(until(|| heard.all().iter().any(|l| l.starts_with("close "))));
+        let mut later = dial(&d, &route(), None).unwrap();
+        later.send(Message::Text(said.into())).unwrap();
+        assert_eq!(listen(&mut later, Duration::from_secs(3)), Reply::Silence);
+        assert_eq!(heard.all().iter().filter(|l| l.starts_with("open ")).count(), 1, "{:?}", heard.all());
+        // the device itself, with a hello of its own, still comes in
+        let mut fresh = dial(&d, &route(), None).unwrap();
+        local_hi(&mut fresh, DEVICE, 1);
+        assert!(next(&mut fresh).contains("ready"));
+    }
+
+    #[test]
+    fn a_local_door_refuses_a_token_a_proof_for_another_host_or_device_and_a_clock_out_of_time() {
+        // Each hello is made as it is sent. The clocks are a few seconds past the window, since this door reads its own clock
+        // a moment later in whole seconds; the exact edge, 120 seconds in and 121 out, is the test before this one's.
+        let refused: [(&str, fn() -> String); 5] = [
+            ("the relay's hello, with the right token", || json!({"t": "hello", "v": 1, "device": DEVICE, "token": token(1).1}).to_string()),
+            ("a proof for another machine", || local_hello(&"B".repeat(43), DEVICE, &key(1), now_secs(), &nonce())),
+            ("a proof of another device's, named as this one", || proof(DEVICE, 2, now_secs())),
+            ("a clock past the window behind", || proof(DEVICE, 1, now_secs() - HELLO_SKEW - 5)),
+            ("a clock past the window ahead", || proof(DEVICE, 1, now_secs() + HELLO_SKEW + 5)),
+        ];
+        let (d, heard) = local_door(Duration::from_secs(5), IDLE);
+        d.set_devices(&[DeviceEntry { id: DEVICE.into(), token_hash: token(1).2 }, DeviceEntry { id: OTHER.into(), token_hash: token(2).2 }]);
+        for (what, make) in refused {
+            let mut ws = dial(&d, &route(), None).unwrap();
+            ws.send(Message::Text(make().into())).unwrap();
+            assert_eq!(listen(&mut ws, Duration::from_secs(3)), Reply::Silence, "{what}");
+        }
+        assert!(heard.all().is_empty());
+        assert!(until(|| waiting(&d) == 0));
+    }
+
+    #[test]
+    fn the_tailnet_door_still_takes_the_relays_hello_and_not_the_local_one() {
+        let heard = Arc::new(Heard::default());
+        let d = door(&heard, AUTH_WAIT);
+        let mut ws = dial(&d, &route(), Some(ORIGIN)).unwrap();
+        ws.send(Message::Text(proof(DEVICE, 1, now_secs()).into())).unwrap();
+        assert_eq!(next(&mut ws), "close 4401");
+        let mut ws = dial(&d, &route(), Some(ORIGIN)).unwrap();
+        hello(&mut ws, DEVICE, &token(1).1);
+        assert_eq!(next(&mut ws), r#"{"t":"ready","v":1}"#);
+    }
+
+    // ---- what a door holds for a peer that stops reading ---------------------------------------------------------------
+
+    #[test]
+    fn both_sockets_cap_their_write_buffer() {
+        for max in [HELLO_MAX, MAX_MESSAGE] {
+            let config = socket_config(max);
+            assert_eq!((config.max_message_size, config.max_frame_size), (Some(max), Some(max)));
+            assert_eq!(config.max_write_buffer_size, WRITE_BUFFER_MAX);
+            // the library needs room for one whole message past the buffer it gathers before writing
+            assert!(config.max_write_buffer_size >= config.write_buffer_size + MAX_MESSAGE + 14);
+        }
+    }
+
+    /// A device that says its hello and then reads nothing: the page goes on sending, and the door takes `OUT_MAX` messages
+    /// for it and no more, shuts its socket and tells the page, instead of holding everything sent.
+    #[test]
+    fn a_local_device_that_stops_reading_is_shut_before_the_door_holds_more_than_its_cap() {
+        let (d, heard) = local_door(Duration::from_secs(5), IDLE);
+        let mut ws = dial(&d, &route(), None).unwrap();
+        local_hi(&mut ws, DEVICE, 1);
+        assert!(next(&mut ws).contains("ready"));
+        let stream: u32 = heard.wait(1)[0].split(' ').nth(1).unwrap().parse().unwrap();
+        // from here the device reads nothing
+        let frame = vec![7u8; MAX_PAYLOAD];
+        let mut taken = 0usize;
+        for _ in 0..2048 {
+            if !d.send(stream, frame.clone()) {
+                break;
+            }
+            taken += frame.len();
+        }
+        assert!(taken < 32 << 20, "the door took {taken} bytes for a device that read none");
+        assert!(until(|| heard.all().iter().any(|l| l.starts_with(&format!("close {stream} ")))), "the page was not told: {:?}", heard.all());
+        assert!(!d.send(stream, frame), "a shut device takes nothing more");
+        drop(ws);
     }
 
     /// `Door::start` on a port a test freed a moment ago, tried again for five seconds while the bind is refused as in use.

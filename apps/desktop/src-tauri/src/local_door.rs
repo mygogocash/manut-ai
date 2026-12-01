@@ -6,17 +6,21 @@
 //!   is asked for; the switch going off closes every socket (`Door::stop`).
 //! - It binds only to this machine's private addresses: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fd00::/8 and link-local
 //!   (`private_address`), on the one fixed `PORT`. Never `0.0.0.0` or `::`, never loopback (that is the tailnet door's), never
-//!   a public address. `bind_set` picks the addresses from what this machine has, and `Door::start_local` checks every one
-//!   again before it binds any.
+//!   a public address, and never an address of a tunnel (`tunnel_interface`: a VPN's network is not the one this machine
+//!   sits on). `bind_set` picks the addresses from what this machine has, and `Door::start_local` checks every one again
+//!   before it binds any. It takes a socket only from a private address, and at most 4 waiting from any one.
 //! - It is never announced: no Bonjour, no mDNS, no broadcast, no packet of any kind goes out from here. The machine's
 //!   addresses are read from the system's own list (`getifaddrs`) and told to paired desktops only inside the encrypted
 //!   channel, in the `road` message (`remote/host.ts`).
-//! - It answers only the relay protocol's hello (`remote_door.rs`, which is the door itself): a socket that says anything
-//!   else, or nothing for 10 seconds, is shut without a word; at most 8 wait for a hello; a silent device is closed after
-//!   three minutes.
+//! - It answers only a hello (`remote_door.rs`, which is the door itself), and on this road the hello carries a proof made
+//!   from the device's door token and never the token, which would cross the network in the clear: a socket that says
+//!   anything else, or nothing for 10 seconds, is shut without a word; at most 8 wait for a hello; a silent device is closed
+//!   after three minutes.
 //!
 //! The page holds the switch and the consent (`remote/state.ts`, as it holds the Tailscale road's); this module is the
-//! shell's half, and refuses to open unless it is told the version of the consent sheet that the page shows.
+//! shell's half, and refuses to open unless it is told the version of the consent sheet that the page shows. That version
+//! is a number the page supplies, so the check is a second lock against a page that skipped or outdated its sheet, not a
+//! proof that a person read it: what proves the person's choice is the page's own switch and sheet.
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -77,13 +81,25 @@ pub fn bind_set(assigned: &[IpAddr]) -> Vec<SocketAddr> {
     out
 }
 
-/// The addresses of this machine's interfaces that are up, as the system lists them. Reading the list sends nothing.
+/// Whether an interface is a tunnel: macOS's `utun` (VPNs, iCloud Private Relay, Tailscale's own app), `ipsec`, `ppp`, `gif`
+/// and `stf`, Linux's `tun`, `tap` and `wg`, or a point-to-point link of any name, which is how a tunnel shows itself. Its
+/// private addresses are another network's, carried here, and that whole network may reach them; the door is for the
+/// network this machine sits on, so it never listens on one. (Tailscale's own ranges are refused by `private_address`
+/// whatever the interface.)
+pub fn tunnel_interface(name: &str, point_to_point: bool) -> bool {
+    const TUNNELS: [&str; 8] = ["utun", "ipsec", "ppp", "gif", "stf", "tun", "tap", "wg"];
+    point_to_point || TUNNELS.iter().any(|t| name.starts_with(t))
+}
+
+/// Each address of this machine's interfaces that are up, with the interface's name and whether it is point to point, as
+/// the system lists them. Reading the list sends nothing. An interface whose name is not text is left out.
 #[cfg(unix)]
-fn assigned() -> Vec<IpAddr> {
+fn interfaces() -> Vec<(String, bool, IpAddr)> {
     use std::net::Ipv4Addr;
     let mut out = Vec::new();
-    // SAFETY: `getifaddrs` fills a linked list that is read only until `freeifaddrs`, each entry's address is checked for
-    // null and for its family before it is read as that family's structure, and nothing is kept from the list afterwards.
+    // SAFETY: `getifaddrs` fills a linked list that is read only until `freeifaddrs`; each entry's name is checked for null
+    // before it is read as the NUL-terminated string the system gives, each entry's address for null and for its family
+    // before it is read as that family's structure, and nothing is kept from the list afterwards but owned copies.
     unsafe {
         let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut head) != 0 {
@@ -92,17 +108,22 @@ fn assigned() -> Vec<IpAddr> {
         let mut at = head;
         while !at.is_null() {
             let entry = &*at;
-            if !entry.ifa_addr.is_null() && entry.ifa_flags & libc::IFF_UP as u32 != 0 {
-                match (*entry.ifa_addr).sa_family as i32 {
+            let name = if entry.ifa_name.is_null() { None } else { std::ffi::CStr::from_ptr(entry.ifa_name).to_str().ok() };
+            let point_to_point = entry.ifa_flags & libc::IFF_POINTOPOINT as u32 != 0;
+            if let Some(name) = name.filter(|_| !entry.ifa_addr.is_null() && entry.ifa_flags & libc::IFF_UP as u32 != 0) {
+                let ip = match (*entry.ifa_addr).sa_family as i32 {
                     libc::AF_INET => {
                         let a = &*(entry.ifa_addr as *const libc::sockaddr_in);
-                        out.push(IpAddr::V4(Ipv4Addr::from(a.sin_addr.s_addr.to_ne_bytes())));
+                        Some(IpAddr::V4(Ipv4Addr::from(a.sin_addr.s_addr.to_ne_bytes())))
                     }
                     libc::AF_INET6 => {
                         let a = &*(entry.ifa_addr as *const libc::sockaddr_in6);
-                        out.push(IpAddr::V6(Ipv6Addr::from(a.sin6_addr.s6_addr)));
+                        Some(IpAddr::V6(Ipv6Addr::from(a.sin6_addr.s6_addr)))
                     }
-                    _ => {}
+                    _ => None,
+                };
+                if let Some(ip) = ip {
+                    out.push((name.to_string(), point_to_point, ip));
                 }
             }
             at = entry.ifa_next;
@@ -110,6 +131,12 @@ fn assigned() -> Vec<IpAddr> {
         libc::freeifaddrs(head);
     }
     out
+}
+
+/// The addresses the door may choose from: those of this machine's interfaces that are up and are not tunnels.
+#[cfg(unix)]
+fn assigned() -> Vec<IpAddr> {
+    interfaces().into_iter().filter(|(name, point_to_point, _)| !tunnel_interface(name, *point_to_point)).map(|(_, _, ip)| ip).collect()
 }
 
 #[cfg(not(unix))]
@@ -285,6 +312,33 @@ mod tests {
     }
 
     #[test]
+    fn no_tunnel_is_a_network_the_door_listens_on() {
+        for name in ["utun0", "utun12", "ipsec0", "ppp0", "gif0", "stf0", "tun0", "tap3", "wg0", "wg-home"] {
+            assert!(tunnel_interface(name, false), "{name} is a tunnel");
+        }
+        // a point-to-point link is a tunnel whatever it is called
+        assert!(tunnel_interface("en7", true));
+        for name in ["en0", "en1", "en10", "bridge100", "eth0", "enp3s0", "wlan0", "wlp2s0", "br0", "awdl0", ""] {
+            assert!(!tunnel_interface(name, false), "{name} is not a tunnel");
+        }
+    }
+
+    /// On this machine as it is: no address of a tunnel is among those the door would choose from, unless another interface
+    /// that is not a tunnel has it too.
+    #[cfg(unix)]
+    #[test]
+    fn no_address_of_this_machines_tunnels_is_chosen() {
+        let all = interfaces();
+        let chosen = assigned();
+        for (name, point_to_point, ip) in &all {
+            let elsewhere = all.iter().any(|(n, p, i)| i == ip && !tunnel_interface(n, *p));
+            if tunnel_interface(name, *point_to_point) && !elsewhere {
+                assert!(!chosen.contains(ip), "{ip} of {name}");
+            }
+        }
+    }
+
+    #[test]
     fn off_and_a_missing_consent_never_call_the_listener_factory() {
         let calls = AtomicUsize::new(0);
         let switch = Switch::default();
@@ -328,9 +382,10 @@ mod tests {
         });
         assert_eq!(told.unwrap(), vec!["192.168.1.20:47101".to_string()]);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        // three sockets of the kinds the door can hold: a bare connection, a half-sent upgrade, and a few waiting ones
+        // sockets of the kinds the door can hold: bare connections and half-sent upgrades, as many as one address may hold
+        // (every one here comes from 127.0.0.1; the door shuts a fifth from one address at once)
         let mut held: Vec<TcpStream> = Vec::new();
-        for n in 0..5 {
+        for n in 0..crate::remote_door::PEER_WAITING_MAX {
             let mut socket = TcpStream::connect(addr).unwrap();
             socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             if n % 2 == 1 {

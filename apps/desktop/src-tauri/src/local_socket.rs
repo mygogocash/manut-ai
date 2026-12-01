@@ -1,11 +1,18 @@
 //! The desktop's own side of the local road (item 108j, docs/multi-machine.md part 12): a plain socket from this Mac to
 //! another machine's local door, opened by the shell and handed to the page over a Tauri channel, so that neither content
 //! policy names anything for it (R10: the policies name only the relay and `wss://*.ts.net:47100`) and the browser page
-//! can never use it. What crosses is the relay protocol's `hello` and the channel's sealed records; the page holds the keys.
+//! can never use it. What crosses is the local door's hello and the channel's sealed records; the page holds the keys.
 //!
 //! The shell dials only what R9 lets the door listen on: a private address, as a number, on the one fixed port. It never
 //! resolves a name, never takes a port from the page, and refuses a host id that is not a host id, so a page that is led
 //! astray cannot use this to knock on anything but a local door.
+//!
+//! The socket is plain, on a network anyone may listen to or pose as the machine on, so the door token never goes on it.
+//! The page hands the shell the token's SHA-256 (the key of the door's proof, never the token), and the shell says the
+//! hello itself, first: a proof bound to the machine's host id, the device, this Mac's clock and a nonce drawn for this
+//! socket (`remote_door::local_hello`), which the door takes once. After it the page may send binary frames, the channel's
+//! sealed records, and the text `ping`; any other text is refused here, so no page can put a hello of its own, or a token,
+//! on this road.
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{Shutdown, SocketAddr, TcpStream};
@@ -13,10 +20,10 @@ use std::sync::{mpsc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tungstenite::{protocol::WebSocketConfig, HandshakeError, Message};
+use tungstenite::{HandshakeError, Message};
 
 use crate::lock::LockOrRecover;
-use crate::remote_door::{host_ok, MAX_MESSAGE, MAX_PAYLOAD};
+use crate::remote_door::{bytes32, device_ok, getrandom_fill, host_ok, local_hello, now_secs, socket_config, MAX_MESSAGE, MAX_PAYLOAD};
 
 /// How long a dial may take, the connect and the upgrade together.
 const DIAL: Duration = Duration::from_secs(2);
@@ -79,10 +86,23 @@ pub fn target(address: &str, host: &str) -> Result<(SocketAddr, String), String>
     Ok((addr, format!("ws://{named}/relay/v1/hosts/{host}/phone")))
 }
 
-/// Dials `addr` within `dial`, asks for `url`, and starts the worker that carries messages both ways: what the door says
-/// goes to `heard` as `{"t":"text","data"}`, `{"t":"binary","data"}` (base64) and, once, `{"t":"close","code"}`. Returns the
-/// socket's number. `heard` answering false means the page has gone, and the worker ends.
-fn open(registry: &'static Registry, addr: SocketAddr, url: String, dial: Duration, heard: impl Fn(Value) -> bool + Send + 'static) -> Result<u32, String> {
+/// The hello this socket says for `device` to the door of `host`, with `key` (base64url of the door token's SHA-256), at
+/// this Mac's clock and with a nonce of its own; or why there is none. A device id or a key that does not read is refused
+/// before anything is dialled.
+pub fn hello_for(host: &str, device: &str, key: &str) -> Result<String, String> {
+    let key = bytes32(key).filter(|_| device_ok(device) && host_ok(host)).ok_or("invalid local road")?;
+    let mut nonce = [0u8; 32];
+    if !getrandom_fill(&mut nonce) {
+        return Err("local road unavailable".into());
+    }
+    Ok(local_hello(host, device, &key, now_secs(), &nonce))
+}
+
+/// Dials `addr` within `dial`, asks for `url`, says `hello` before anything else, and starts the worker that carries
+/// messages both ways: what the door says goes to `heard` as `{"t":"text","data"}`, `{"t":"binary","data"}` (base64) and,
+/// once, `{"t":"close","code"}`. Returns the socket's number. `heard` answering false means the page has gone, and the
+/// worker ends.
+fn open(registry: &'static Registry, addr: SocketAddr, url: String, hello: String, dial: Duration, heard: impl Fn(Value) -> bool + Send + 'static) -> Result<u32, String> {
     const GONE: &str = "local road unavailable";
     let id = registry.lock_or_recover().reserve()?;
     let reservation = Reservation { registry, id };
@@ -91,7 +111,9 @@ fn open(registry: &'static Registry, addr: SocketAddr, url: String, dial: Durati
     let socket = tcp.try_clone().map_err(|_| GONE)?;
     let _ = tcp.set_nodelay(true);
     tcp.set_nonblocking(true).map_err(|_| GONE)?;
-    let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
+    // The door's own limits, the write buffer's cap among them: a door that stops reading ends this socket (1006) once the
+    // library holds `WRITE_BUFFER_MAX` bytes for it, instead of the shell holding everything the page sends.
+    let config = socket_config(MAX_MESSAGE);
     let mut handshake = tungstenite::client::client_with_config(url, tcp, Some(config));
     let mut ws = loop {
         if started.elapsed() >= dial {
@@ -107,6 +129,8 @@ fn open(registry: &'static Registry, addr: SocketAddr, url: String, dial: Durati
         }
     };
     let (tx, rx) = mpsc::sync_channel::<Message>(QUEUE_MAX);
+    // The hello is queued before the page is given the socket's number, so it is the first message the door reads.
+    tx.try_send(Message::Text(hello.into())).map_err(|_| GONE)?;
     registry.lock_or_recover().entries.insert(id, Some(Connection { socket, tx }));
     std::thread::Builder::new()
         .name("local-client".into())
@@ -158,8 +182,10 @@ fn open(registry: &'static Registry, addr: SocketAddr, url: String, dial: Durati
     Ok(id)
 }
 
-/// A message for the door on `socket`: text as it is, or binary as standard base64. False when there is no such socket, the
-/// message is too large or its queue is full.
+/// A message for the door on `socket`: binary as standard base64, or the text `ping`. False when there is no such socket,
+/// the message is too large, its queue is full, or it is any other text: the shell has said the hello, and after it the
+/// relay protocol has no text from a device but the keepalive, so a page that tries to send a hello, a token or anything
+/// else in words is refused here and nothing goes out.
 fn send_in(registry: &Registry, socket: u32, data: String, binary: bool) -> bool {
     let message = if binary {
         if data.len() > MAX_MESSAGE * 2 {
@@ -171,7 +197,7 @@ fn send_in(registry: &Registry, socket: u32, data: String, binary: bool) -> bool
         }
         Message::Binary(bytes.into())
     } else {
-        if data.len() > MAX_MESSAGE {
+        if data != "ping" {
             return false;
         }
         Message::Text(data.into())
@@ -186,12 +212,15 @@ fn disconnect_in(registry: &Registry, socket: u32) {
     }
 }
 
-/// Opens a socket to the local door at `address` of the machine `host`. The address and the host are the page's, and are
-/// checked here as the door checks what it is asked: a private address on the one port, and a host id that is one.
+/// Opens a socket to the local door at `address` of the machine `host`, for `device`, whose hello the shell says with `key`
+/// (base64url of the door token's SHA-256: the page never hands the shell the token for this road). All four are the
+/// page's, and are checked here as the door checks what it is asked: a private address on the one port, a host id and a
+/// device id that are ones, and a key of 32 bytes.
 #[tauri::command]
-pub async fn local_connect(address: String, host: String, on_event: tauri::ipc::Channel<Value>) -> Result<u32, String> {
+pub async fn local_connect(address: String, host: String, device: String, key: String, on_event: tauri::ipc::Channel<Value>) -> Result<u32, String> {
     let (addr, url) = target(&address, &host)?;
-    tauri::async_runtime::spawn_blocking(move || open(&SOCKETS, addr, url, DIAL, move |event| on_event.send(event).is_ok()))
+    let hello = hello_for(&host, &device, &key)?;
+    tauri::async_runtime::spawn_blocking(move || open(&SOCKETS, addr, url, hello, DIAL, move |event| on_event.send(event).is_ok()))
         .await
         .map_err(|_| "local road unavailable".to_string())?
 }
@@ -293,35 +322,38 @@ mod tests {
         }
     }
 
-    fn token() -> (String, String) {
+    /// The device's door token as the page holds it, and what the page hands the shell for this road: base64url of the
+    /// token's SHA-256, which is also the hash the door is told.
+    fn token() -> ([u8; 32], String) {
         let t = [1u8; 32];
         let hash: [u8; 32] = Sha256::digest(t).into();
-        (data_encoding::BASE64URL_NOPAD.encode(&t), data_encoding::BASE64URL_NOPAD.encode(&hash))
+        (t, data_encoding::BASE64URL_NOPAD.encode(&hash))
     }
 
     fn door_with_device() -> (Door, Arc<Heard>, String) {
         let (door, heard) = Door::stand_in(Duration::from_secs(5), Duration::from_secs(60));
-        let (token, hash) = token();
-        door.set_devices(&[DeviceEntry { id: DEVICE.into(), token_hash: hash }]);
-        (door, heard, token)
+        let (_, key) = token();
+        door.set_devices(&[DeviceEntry { id: DEVICE.into(), token_hash: key.clone() }]);
+        (door, heard, key)
     }
 
     fn url(door: &Door) -> String {
         format!("ws://{}/relay/v1/hosts/{HOST}/phone", door.addr())
     }
 
-    fn hello(token: &str) -> String {
-        json!({"t": "hello", "v": 1, "device": DEVICE, "token": token}).to_string()
+    /// The hello the shell says for `DEVICE` with `key`, as `local_connect` makes it.
+    fn hello(key: &str) -> String {
+        hello_for(HOST, DEVICE, key).unwrap()
     }
 
     #[test]
     fn a_socket_says_hello_to_the_door_and_carries_frames_both_ways_and_the_close() {
         let reg = registry();
-        let (door, heard, token) = door_with_device();
+        let (door, heard, key) = door_with_device();
         let page = Page::default();
-        let id = open(reg, door.addr(), url(&door), DIAL, page.heard()).unwrap();
+        // the shell says the hello itself: the page sends nothing before the door's `ready`
+        let id = open(reg, door.addr(), url(&door), hello(&key), DIAL, page.heard()).unwrap();
         assert_eq!(held(reg), 1);
-        assert!(send_in(reg, id, hello(&token), false));
         let events = page.wait(1);
         assert_eq!(events[0]["t"], "text");
         assert_eq!(serde_json::from_str::<Value>(events[0]["data"].as_str().unwrap()).unwrap(), json!({"t": "ready", "v": 1}));
@@ -339,27 +371,75 @@ mod tests {
         assert_eq!(events[2], json!({"t": "close", "code": 1000}));
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(page.wait(3).len(), 3, "the close is told once");
-        assert!(!send_in(reg, id, "late".into(), false), "a closed socket takes nothing");
+        assert!(!send_in(reg, id, "ping".into(), false), "a closed socket takes nothing");
         assert_eq!(held(reg), 0, "and its place is free");
     }
 
     #[test]
     fn a_message_too_large_or_not_base64_is_not_sent_and_an_unknown_socket_takes_nothing() {
         let reg = registry();
-        assert!(!send_in(reg, u32::MAX, "x".into(), false));
+        assert!(!send_in(reg, u32::MAX, "ping".into(), false));
         assert!(!send_in(reg, u32::MAX, "x".into(), true));
-        assert!(!send_in(reg, 1, "x".repeat(MAX_MESSAGE + 1), false));
         assert!(!send_in(reg, 1, "!!not base64!!".into(), true));
         assert!(!send_in(reg, 1, data_encoding::BASE64.encode(&vec![0u8; MAX_PAYLOAD + 1]), true));
     }
 
     #[test]
+    fn the_page_may_send_frames_and_ping_and_no_other_text() {
+        let reg = registry();
+        let (door, _heard, key) = door_with_device();
+        let page = Page::default();
+        let id = open(reg, door.addr(), url(&door), hello(&key), DIAL, page.heard()).unwrap();
+        page.wait(1);
+        let (raw, _) = token();
+        let refused = [
+            // the relay's hello, which carries the token: the page's own hello on this road is the shell's to say
+            json!({"t": "hello", "v": 1, "device": DEVICE, "token": data_encoding::BASE64URL_NOPAD.encode(&raw)}).to_string(),
+            // a proof hello of the page's making is refused too: only the shell says one, once, first
+            hello(&key),
+            "pong".into(),
+            "ping ".into(),
+            "".into(),
+            "x".repeat(MAX_MESSAGE + 1),
+        ];
+        for text in refused {
+            assert!(!send_in(reg, id, text.clone(), false), "the shell took {text:.40}");
+        }
+        assert!(send_in(reg, id, "ping".into(), false));
+        assert!(send_in(reg, id, data_encoding::BASE64.encode(b"sealed record"), true));
+        // the refusals did not end it: the door answers the ping
+        assert!(page.wait(2).iter().any(|e| e == &json!({"t": "text", "data": "pong"})));
+    }
+
+    #[test]
+    fn a_hello_is_made_only_for_a_device_id_a_host_id_and_a_key_that_read() {
+        let (_, key) = token();
+        let hello = hello_for(HOST, DEVICE, &key).unwrap();
+        let said: Value = serde_json::from_str(&hello).unwrap();
+        let mut fields: Vec<&str> = said.as_object().unwrap().keys().map(String::as_str).collect();
+        fields.sort_unstable();
+        assert_eq!(fields, ["device", "nonce", "proof", "t", "ts", "v"], "no token, and nothing else");
+        // each hello has a nonce of its own, so that the door takes each once
+        assert_ne!(said["nonce"], serde_json::from_str::<Value>(&hello_for(HOST, DEVICE, &key).unwrap()).unwrap()["nonce"]);
+        assert!(said["ts"].as_u64().unwrap().abs_diff(now_secs()) <= 2);
+        for (host, device, key) in [
+            ("short", DEVICE, key.as_str()),
+            (HOST, "e621e1f8-c36c-495a-93fc-0c247a3e6e5f", key.as_str()),
+            (HOST, "", key.as_str()),
+            (HOST, DEVICE, "short"),
+            (HOST, DEVICE, ""),
+            (HOST, DEVICE, &key[..42]),
+        ] {
+            assert!(hello_for(host, device, key).is_err(), "{host} {device} {key}");
+        }
+    }
+
+    #[test]
     fn letting_go_closes_the_socket_at_once_and_frees_its_place() {
         let reg = registry();
-        let (door, heard, token) = door_with_device();
+        let (door, heard, key) = door_with_device();
         let page = Page::default();
-        let id = open(reg, door.addr(), url(&door), DIAL, page.heard()).unwrap();
-        assert!(send_in(reg, id, hello(&token), false));
+        let id = open(reg, door.addr(), url(&door), hello(&key), DIAL, page.heard()).unwrap();
         page.wait(1);
         disconnect_in(reg, id);
         // the door sees its device go
@@ -379,7 +459,7 @@ mod tests {
         let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = gone.local_addr().unwrap();
         drop(gone);
-        assert!(open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), DIAL, |_| true).is_err());
+        assert!(open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), hello(&token().1), DIAL, |_| true).is_err());
         assert_eq!(held(reg), 0);
     }
 
@@ -390,7 +470,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let started = Instant::now();
-        let result = open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), Duration::from_millis(300), |_| true);
+        let result = open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), hello(&token().1), Duration::from_millis(300), |_| true);
         assert!(result.is_err());
         assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
         assert_eq!(held(reg), 0);
@@ -400,13 +480,173 @@ mod tests {
     #[test]
     fn a_door_that_turns_a_device_away_ends_the_socket_without_a_word() {
         let reg = registry();
-        let (door, _heard, _token) = door_with_device();
+        let (door, _heard, key) = door_with_device();
         let page = Page::default();
-        let id = open(reg, door.addr(), url(&door), DIAL, page.heard()).unwrap();
         // a device the door does not know: the local door says nothing, and the socket just ends
-        let stranger = json!({"t": "hello", "v": 1, "device": "11111111-2222-3333-4444-555555555555", "token": token().0}).to_string();
-        assert!(send_in(reg, id, stranger, false));
+        let stranger = hello_for(HOST, "11111111-2222-3333-4444-555555555555", &key).unwrap();
+        open(reg, door.addr(), url(&door), stranger, DIAL, page.heard()).unwrap();
         let events = page.wait(1);
         assert_eq!(events, vec![json!({"t": "close", "code": 1006})], "no text, no close code from the door");
+    }
+
+    /// The network between this Mac and a machine's door, as someone on the same Wi-Fi sees it: every byte is carried both
+    /// ways, and a copy is kept of every byte this Mac sent.
+    fn wire(door: SocketAddr) -> (SocketAddr, Arc<Mutex<Vec<u8>>>, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        let carrying = std::thread::spawn(move || {
+            let (desktop, _) = listener.accept().unwrap();
+            let machine = TcpStream::connect(door).unwrap();
+            let (mut back, mut to_desktop) = (machine.try_clone().unwrap(), desktop.try_clone().unwrap());
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut back, &mut to_desktop);
+                let _ = to_desktop.shutdown(Shutdown::Both);
+            });
+            let (mut from_desktop, mut to_machine) = (desktop, machine);
+            let mut chunk = [0u8; 16 * 1024];
+            loop {
+                match from_desktop.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        kept.lock().unwrap().extend_from_slice(&chunk[..n]);
+                        if to_machine.write_all(&chunk[..n]).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            let _ = to_machine.shutdown(Shutdown::Both);
+        });
+        (addr, seen, carrying)
+    }
+
+    /// What a client's bytes say: the request's head, then each WebSocket frame's payload unmasked, as the door reads it. A
+    /// client masks every frame, so a token sent in one would not show in the bytes themselves; this reads every frame and
+    /// fails on any byte it cannot account for.
+    fn read_wire(bytes: &[u8]) -> (Vec<u8>, Vec<(u8, Vec<u8>)>) {
+        let head = bytes.windows(4).position(|w| w == b"\r\n\r\n").expect("an upgrade request") + 4;
+        let mut rest = &bytes[head..];
+        let mut frames = Vec::new();
+        while !rest.is_empty() {
+            assert!(rest.len() >= 2, "a frame cut short");
+            let opcode = rest[0] & 0x0f;
+            let (len, mut at) = match rest[1] & 0x7f {
+                126 => (u16::from_be_bytes([rest[2], rest[3]]) as usize, 4),
+                127 => (u64::from_be_bytes(rest[2..10].try_into().unwrap()) as usize, 10),
+                n => (n as usize, 2),
+            };
+            assert!(rest[1] & 0x80 != 0, "a client frame that is not masked");
+            let mask = [rest[at], rest[at + 1], rest[at + 2], rest[at + 3]];
+            at += 4;
+            assert!(rest.len() >= at + len, "a frame cut short");
+            frames.push((opcode, rest[at..at + len].iter().enumerate().map(|(i, b)| b ^ mask[i % 4]).collect()));
+            rest = &rest[at + len..];
+        }
+        (bytes[..head].to_vec(), frames)
+    }
+
+    fn holds(hay: &[u8], needle: &[u8]) -> bool {
+        hay.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// The blocker this fix is for: on the local road the door token used to go in the hello, in the clear, on a network
+    /// anyone can listen to. Everything this Mac sends for a whole connection (the upgrade, the hello, the page's frames and
+    /// keepalives, a page that tries to send the token itself, and the close) is read here as the network would carry it,
+    /// and none of it holds the token, as bytes or as base64url, base64 or hex. The door on the other side is the real one,
+    /// and lets the device in, so what was read is a connection that worked.
+    #[test]
+    fn nothing_this_mac_sends_on_the_local_road_holds_the_door_token() {
+        let reg = registry();
+        let (door, heard, key) = door_with_device();
+        let (via, seen, carrying) = wire(door.addr());
+        let page = Page::default();
+        let url = format!("ws://{via}/relay/v1/hosts/{HOST}/phone");
+        let id = open(reg, via, url, hello(&key), DIAL, page.heard()).unwrap();
+        assert_eq!(page.wait(1)[0], json!({"t": "text", "data": "{\"t\":\"ready\",\"v\":1}"}), "the door took the shell's hello");
+        let (raw, _) = token();
+        let forms = [
+            raw.to_vec(),
+            data_encoding::BASE64URL_NOPAD.encode(&raw).into_bytes(),
+            data_encoding::BASE64.encode(&raw).into_bytes(),
+            data_encoding::BASE64_NOPAD.encode(&raw).into_bytes(),
+            data_encoding::HEXLOWER.encode(&raw).into_bytes(),
+            data_encoding::HEXUPPER.encode(&raw).into_bytes(),
+        ];
+        // the page's side of a session: records both ways, a keepalive, and a page that tries to say the old hello
+        assert!(send_in(reg, id, data_encoding::BASE64.encode(b"sealed record one"), true));
+        let stream: u32 = heard.wait(1)[0].split(' ').nth(1).unwrap().parse().unwrap();
+        assert!(door.send(stream, b"sealed answer".to_vec()));
+        assert!(send_in(reg, id, "ping".into(), false));
+        let old = json!({"t": "hello", "v": 1, "device": DEVICE, "token": data_encoding::BASE64URL_NOPAD.encode(&raw)}).to_string();
+        assert!(!send_in(reg, id, old, false), "the shell refused the page's own hello");
+        assert!(send_in(reg, id, data_encoding::BASE64.encode(b"sealed record two"), true));
+        assert!(page.wait(3).iter().any(|e| e == &json!({"t": "text", "data": "pong"})));
+        assert!(heard.wait(3).iter().any(|l| l.ends_with("sealed record two")));
+        disconnect_in(reg, id);
+        carrying.join().unwrap();
+        let bytes = seen.lock().unwrap().clone();
+        let (head, frames) = read_wire(&bytes);
+        // what was read is the whole connection: the hello first, the two records and the ping in order, then the end
+        let texts: Vec<String> = frames.iter().filter(|(op, _)| *op == 1).map(|(_, p)| String::from_utf8(p.clone()).unwrap()).collect();
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        let said: Value = serde_json::from_str(&texts[0]).unwrap();
+        assert_eq!((said["t"].as_str(), said.get("token")), (Some("hello"), None));
+        assert!(said["proof"].is_string());
+        assert_eq!(texts[1], "ping");
+        assert_eq!(frames.iter().filter(|(op, _)| *op == 2).map(|(_, p)| p.clone()).collect::<Vec<_>>(), [b"sealed record one".to_vec(), b"sealed record two".to_vec()]);
+        for form in &forms {
+            assert!(!holds(&bytes, form), "the bytes on the wire hold the token");
+            assert!(!holds(&head, form), "the upgrade request holds the token");
+            for (_, payload) in &frames {
+                assert!(!holds(payload, form), "a message on the wire holds the token: {:?}", String::from_utf8_lossy(payload));
+            }
+        }
+    }
+
+    impl Page {
+        fn closed(&self) -> bool {
+            self.0.lock().unwrap().iter().any(|e| e["t"] == "close")
+        }
+    }
+
+    /// A door that stops reading must not make the shell hold whatever the page goes on sending: once the library's write
+    /// buffer holds `WRITE_BUFFER_MAX` bytes the socket ends (1006), and the page is told. What the shell took before that
+    /// is the queue, the write buffer and what the two machines' network buffers hold, and far less than what was offered.
+    #[test]
+    fn a_door_that_stops_reading_ends_the_socket_before_the_shell_holds_more_than_its_cap() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (done, finished) = mpsc::channel::<()>();
+        let door = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(tcp).unwrap();
+            let _hello = ws.read().unwrap();
+            ws.send(Message::Text(r#"{"t":"ready","v":1}"#.into())).unwrap();
+            // from here it reads nothing, and holds the socket open until the test is done
+            let _ = finished.recv();
+        });
+        let reg = registry();
+        let page = Page::default();
+        let id = open(reg, addr, format!("ws://{addr}/relay/v1/hosts/{HOST}/phone"), hello(&token().1), DIAL, page.heard()).unwrap();
+        page.wait(1);
+        let frame = data_encoding::BASE64.encode(&vec![9u8; MAX_PAYLOAD]);
+        let (mut taken, mut offered) = (0usize, 0usize);
+        let started = Instant::now();
+        while !page.closed() && offered < 128 << 20 && started.elapsed() < Duration::from_secs(30) {
+            offered += MAX_PAYLOAD;
+            if send_in(reg, id, frame.clone(), true) {
+                taken += MAX_PAYLOAD;
+            } else {
+                // a full queue: the worker takes the next ones within a tick, while the door's socket has room
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        assert!(page.wait(2).contains(&json!({"t": "close", "code": 1006})), "still open after the shell took {taken} bytes for a door that read none");
+        assert!(taken < 32 << 20, "the shell took {taken} bytes for a door that read none");
+        done.send(()).unwrap();
+        door.join().unwrap();
     }
 }
