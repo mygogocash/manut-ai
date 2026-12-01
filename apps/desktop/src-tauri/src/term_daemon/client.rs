@@ -1050,6 +1050,53 @@ mod tests {
         client.close(&lane.id);
     }
 
+    /// Train 18 review, end to end through the real read loop: a lane whose queue cannot take an input is let go of alone, and the
+    /// connection and every other lane on it stay; the list after the inputs comes back (an error would come before it and end the
+    /// connection). Whether the input's later frames reach the helper before the app hears the detach is a race here, so the
+    /// helper's own tests pin those frames: `lanes_tests::the_frames_of_an_input_after_its_lane_was_let_go_of_are_dropped_for_that_lane_alone`.
+    #[test]
+    fn one_lanes_full_queue_in_the_middle_of_an_input_never_ends_the_connection() {
+        let _turn = crate::term_daemon::serial();
+        let client = test_client();
+        let lane = |n: usize, script: &str| {
+            let mut lane = request(n, script, true);
+            lane.kind = SessionKind::Lane;
+            lane.label = "stand-in".into();
+            lane.reconstruction = b"seed".to_vec();
+            lane
+        };
+        // an agent that reads nothing, and one that answers each line
+        let full = client.open_lane(lane(1, "exec sleep 30"), |_| {}).unwrap();
+        let heard = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let into = heard.clone();
+        let other = client
+            .open_lane(lane(2, "while IFS= read -r line; do printf 'got:%s\\n' \"$line\"; done"), move |out| {
+                if let LaneOut::Data(Stream::Output, bytes) = out {
+                    into.lock().unwrap().extend(bytes);
+                }
+            })
+            .unwrap();
+        // the stalled agent's pipe fills and the rest of that input waits in the helper's queue, behind which every later input
+        // waits too, until the queue holds as many as it takes
+        client.lane_input(&full.id, &vec![b'x'; LANE_PART], b"").unwrap();
+        for _ in 1..crate::sessions::INPUT_QUEUE {
+            client.lane_input(&full.id, b"x\n", b"").unwrap();
+        }
+        // an input of several frames that the queue cannot take: the app may hear the detach before it sends them all
+        let _ = client.lane_input(&full.id, &vec![b'y'; 3 * LANE_PART], b"entry");
+        let listed = client.list().expect("one lane's full queue ended the connection");
+        assert!(client.alive());
+        assert!(listed.iter().any(|r| r.id == full.id && !r.attached), "the stalled lane's queue never filled");
+        client.lane_input(&other.id, b"hello\n", b"").unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while !String::from_utf8_lossy(&heard.lock().unwrap()).contains("got:hello") {
+            assert!(Instant::now() < until, "the other lane no longer answered");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        client.close(&full.id);
+        client.close(&other.id);
+    }
+
     #[test]
     fn attaching_a_program_the_helper_does_not_have_is_gone_and_does_not_fail_the_connection() {
         let _turn = crate::term_daemon::serial();

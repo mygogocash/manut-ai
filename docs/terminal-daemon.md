@@ -751,7 +751,17 @@ incomplete at a detach. A lane's queue holds 16 MiB (a terminal's 256 KiB). A re
 Since train 18 (the lead's review) what concerns one lane is no longer a refusal: an input to a lane whose queue is full
 (its agent stopped reading) lets that lane alone go (its queue emptied, the app told `detach`, so it shows the lane without
 history); an input that races the agent's exit is dropped, the exit explaining it; and a late `ack` for a session the app no
-longer holds is dropped. A detached app's input is still refused (S2).
+longer holds is dropped. In its second round train 18 drops every other frame the app sends without waiting for an answer
+when it concerns one program alone: an input, a resize or a detach for a program the app does not hold (the helper let it go,
+another app took it, it is gone), the frames of an input after the one that let its lane go included, whatever their number,
+and an input a terminal's full queue cannot take, which a terminal in the app refuses too (`Sessions::write`). Nothing of such a
+frame is queued or written, so S1 and S2 hold as before: input reaches a program only from the app attached to it, and nothing
+is written while none is. None ends the connection, whose end left every kept terminal ended on the page and every kept lane
+without history until the next launch, since the app does not reconnect during a run (153e's rule, kept). S9 holds as before:
+what such a frame concerns is told by the detach, exit or close the helper sends anyway, and nothing ends a program. What still
+ends the connection is a refusal of a request the app waits for (`open` past the session cap or a start the system refuses,
+`attach` of a program that is gone or closing, which the app checks first, `shutdown` while a program runs) and a frame no
+correct app sends (an entry longer than its frame, an entry for a terminal, credit beyond what was sent).
 
 **The retention and block rules.** Standard output is kept whole from the process's start, up to 16 MiB. While no app
 is attached the daemon reads only up to that exact bound, so the agent blocks on its next write and no protocol line is
@@ -859,9 +869,9 @@ bytes, the JSON (`Adopted`, with the decoded modes, which 153c's `attachFromDaem
 512 KiB screen is not a JSON array of numbers. The replay counts as sent and unacknowledged at the helper, and it reaches the page in
 this answer and not on its output channel, so the shell returns its credit once, for exactly those bytes. The page buffers the
 program's output and its end until the replay is drawn, because both can reach it before the answer does (`adoptKept`). A program that
-had ended is its tombstone: its last screen, then its exit. The answer says whether the program still ran, because the helper
-refuses a size for an ended one and the client fails its connection on a refusal it cannot attribute: the page sends an ended
-program no size, and `Sessions::resize` of an ended terminal does nothing.
+had ended is its tombstone: its last screen, then its exit. The answer says whether the program still ran, so the page sends an
+ended program no size, and `Sessions::resize` of an ended terminal does nothing. (The helper refused such a size, which ended the
+connection, until train 18; it now drops it.)
 
 **The page.** `reset()` calls the same three commands as before, and `session_close_all` now spares the helper's terminals, so a
 reloaded page ends nothing the helper keeps. The resume snapshot saves `daemon` for a terminal row that runs and that the helper

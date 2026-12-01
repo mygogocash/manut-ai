@@ -1427,8 +1427,8 @@ impl Sessions {
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         if let Some(remote) = self.remote_session(id) {
-            // an ended program has no terminal to resize, and the helper refuses it (a refusal that nothing can attribute to this
-            // request fails the whole connection): the page's size changes after the end are told nothing
+            // an ended program has no terminal to resize: the page's size changes after the end are told nothing (the helper drops
+            // a resize for a program that cannot take one, as it drops any frame for one program alone; train 18 review)
             if remote.exited.load(Ordering::SeqCst) {
                 return Ok(());
             }

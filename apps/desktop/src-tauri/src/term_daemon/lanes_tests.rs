@@ -115,8 +115,10 @@ fn s2_lane_detach_preserves_ask_and_writes_zero_bytes_to_standin_until_attached(
             .any(|b| b == b"request-id-153h\n")
     });
     t.command(1, Message::Detach { id: id.clone() }, &[], Instant::now());
+    // input from the app that let go of it is dropped for this lane alone: no refusal, which would end the connection (train 18
+    // review), and, as the stand-in's file and the replays below show, nothing written and no entry kept
     let out = input(&mut t, 1, &id, b"forbidden\n", b"forbidden");
-    assert!(matches!(out[0].message, Message::Error { .. }));
+    assert!(out.is_empty());
     tick_for(&mut t, Duration::from_millis(180));
     assert!(!received.exists(), "detached stdin received bytes");
     for _ in 0..2 {
@@ -675,6 +677,37 @@ fn a_lane_whose_input_queue_is_full_is_let_go_of_alone_and_the_connection_and_th
     }
     assert!(last.iter().any(|d| matches!(&d.message, Message::Detach { id } if *id == full)));
     assert!(t.list().iter().any(|r| r.id == full && !r.attached), "that lane alone was let go of");
+    // the other lane is still this app's, and takes its input
+    assert!(!refused(&input(&mut t, 1, &other, b"hello\n", b"")));
+    echoed(&mut t, &other, b"hello");
+    close_all(&mut t, &[&full, &other]);
+}
+
+/// Train 18 review: one input is several frames, which the app sends without waiting for an answer, so the frames after the one
+/// that let its lane go reach a lane that is no longer this app's. Each is dropped for that lane alone, the frame with the input's
+/// entry included, and none is a refusal, which would end the connection and every kept lane on it, whatever the frame count.
+#[test]
+fn the_frames_of_an_input_after_its_lane_was_let_go_of_are_dropped_for_that_lane_alone() {
+    let mut t = Terminals::default();
+    let full = open_lane(&mut t, 1, "exec sleep 30");
+    let other = open_lane(&mut t, 2, ECHO);
+    // the agent reads nothing, and its queue fills to the last input it can hold
+    for _ in 0..crate::sessions::INPUT_QUEUE {
+        assert!(!refused(&input(&mut t, 1, &full, b"x\n", b"")));
+    }
+    // the next input's first frame does not fit: the lane is let go of, and the input's other frames are already on their way
+    let part = vec![b'y'; 64 * 1024];
+    let first = input(&mut t, 1, &full, &part, b"");
+    assert!(first.iter().any(|d| matches!(&d.message, Message::Detach { id } if *id == full)));
+    for frame in 1..16 {
+        assert!(!refused(&input(&mut t, 1, &full, &part, b"")), "frame {frame} after the detach ended the connection");
+    }
+    assert!(!refused(&input(&mut t, 1, &full, b"y\n", b"cut-entry")), "the frame with the input's entry ended the connection");
+    assert!(t.list().iter().any(|r| r.id == full && !r.attached), "that lane alone was let go of");
+    // nothing of the cut input is kept for a replay
+    let snapshot = t.snapshot().unwrap();
+    let at = snapshot.manifest.sessions.iter().position(|s| s.session.id == full).unwrap();
+    assert!(!snapshot.reconstruction[at].windows(9).any(|w| w == b"cut-entry"));
     // the other lane is still this app's, and takes its input
     assert!(!refused(&input(&mut t, 1, &other, b"hello\n", b"")));
     echoed(&mut t, &other, b"hello");

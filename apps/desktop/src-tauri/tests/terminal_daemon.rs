@@ -1314,7 +1314,13 @@ fn s2_real_pty_detach_wait_attach_shows_one_ask_and_accepts_only_attached_app_in
         Message::Input { id: record.id.clone(), tape: 0 },
         b"bad\n",
     );
-    assert!(matches!(read(&mut app), Message::Error { .. }));
+    // Dropped for this terminal alone (train 18 review): no refusal, which would end the connection, so the next answer the app
+    // reads is its list's. The other app's replay below shows that nothing reached the program.
+    write(&mut app, Message::List {}, &[]);
+    match read(&mut app) {
+        Message::ListReply { sessions } => assert!(!sessions[0].attached),
+        other => panic!("input from an app that let go of it was answered: {}", other.name()),
+    }
     std::thread::sleep(Duration::from_millis(200));
     let mut next = client(&temp.0);
     write(
