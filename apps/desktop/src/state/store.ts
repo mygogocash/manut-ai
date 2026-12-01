@@ -23,6 +23,7 @@ import {
 import { noteAsk } from "../chat/cards/askNote";
 import { settleApproval } from "../chat/cards/respond";
 import { askDisplay } from "../windows/askDisplay";
+import { bringChatForward, secondaryWatching } from "../windows/holder";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { parseResume, RESUME_KEY } from "../app/resume";
 import type { BridgeEvent, Msg } from "../lib/protocol";
@@ -119,6 +120,8 @@ export function getStore(): Store {
 
 /** True while the person sees chat `key`: the window has focus and shows that bot's chat or that session. */
 function watchingChat(state: AppState, key: string): boolean {
+  // The lane is in the second window and the person is in that window: they are looking at it, as at a chat in view here (item 163l)
+  if (secondaryWatching(key)) return true;
   if (!windowWatched()) return false;
   if (isSessionChat(key)) return state.ui.view === "session" && sessionKeyOf?.(state.ui.session) === key;
   return state.ui.view === "chat" && state.selectedBot === key;
@@ -222,6 +225,9 @@ export async function approveFromNotification(store: Pick<Store, "getState" | "a
     if (error === null) return;
     noteAsk(requestId, error);
   }
+  // A lane the second window holds has its card there: that window comes forward and main is neither raised nor moved. When it cannot
+  // (no lane is there, or its window is gone), main comes forward on the card as it always did (item 163l).
+  if (askDisplay(bot) === "elsewhere" && (await bringChatForward(bot))) return;
   await bringToFront();
   await store.actions.jumpToAsk(bot, item?.id ?? `approval-${requestId}`);
 }

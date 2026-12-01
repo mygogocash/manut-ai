@@ -35,7 +35,7 @@ test.use({
 });
 
 type Intent = { kind: "intent"; operationId: number; seen: { sequence: number }; action: { kind: string; data?: string; generation?: number; columns?: number; rows?: number } };
-type Stand = Window & { __publish(view: object): void; __commands: string[]; __intents: Intent[]; __failReads: boolean };
+type Stand = Window & { __publish(view: object): void; __commands: string[]; __intents: Intent[]; __failReads: boolean; __request: boolean; __menuHint(): void };
 
 /** The desktop shell stood in the page, as the window of a terminal sees it. */
 async function shell(page: Page) {
@@ -47,6 +47,10 @@ async function shell(page: Page) {
     w.__failReads = false;
     const callbacks: Record<number, (event: object) => void> = {};
     const listeners: ((event: object) => void)[] = [];
+    // the menu's Close Window (item 163l): the shell's hint to this window, and the one request it keeps for it, taken once
+    const menuListeners: ((event: object) => void)[] = [];
+    w.__request = false;
+    w.__menuHint = () => menuListeners.forEach((listener) => listener({ event: "menu-close", id: 2, payload: null }));
     let n = 0;
     let sequence = 0;
     let current: object | null = null;
@@ -76,8 +80,14 @@ async function shell(page: Page) {
             w.__intents.push(input);
             return { kind: "receipt", operationId: input.operationId, identity: input.seen, state: "pending", reason: "queued" };
           }
+          case "windows_menu_take": {
+            const asked = w.__request;
+            w.__request = false;
+            return asked ? "close" : null;
+          }
           case "plugin:event|listen":
             if (args.event === "windows-changed" && args.handler) listeners.push(callbacks[args.handler]);
+            if (args.event === "menu-close" && args.handler) menuListeners.push(callbacks[args.handler]);
             return args.handler ?? null;
           default:
             return null;
@@ -304,4 +314,49 @@ test("calls nothing but the window commands, whatever happens", async ({ page })
   expect(seen[0]).toBe("windows_bootstrap");
   // and it drew its own screen and not the app
   await expect(page.getByTestId("page-home")).toHaveCount(0);
+});
+
+// item 163l: Close Window (⌘W) in a terminal's window is Return while there is a terminal to give back, and closes the window when there
+// is not, and the program is never closed or signalled by either
+const menuClose = (page: Page, asked = true) =>
+  page.evaluate((request) => {
+    const w = window as unknown as Stand;
+    w.__request = request;
+    w.__menuHint();
+  }, asked);
+
+test("Close Window is the terminal's Return, once, for the request the shell handed over, and does nothing for a hint with none", async ({ page }) => {
+  await opened(page, "ready", 3);
+  await menuClose(page, false);
+  await page.waitForTimeout(200);
+  expect(await intents(page, "return")).toEqual([]);
+  await menuClose(page);
+  await expect.poll(async () => (await intents(page, "return")).length).toBe(1);
+  // a held key repeats the hint: the request was taken once, so the second finds none
+  await menuClose(page, false);
+  await page.waitForTimeout(200);
+  expect(await intents(page, "return")).toHaveLength(1);
+  // the window asked main for the terminal back and nothing else: it closed nothing and typed nothing
+  expect((await commands(page)).filter((c) => c === "windows_close_self")).toEqual([]);
+  expect(await intents(page, "terminal-input")).toEqual([]);
+});
+
+test("Close Window closes the window of a terminal that has no screen yet, and one whose display has ended, and gives nothing back", async ({ page }) => {
+  await shell(page);
+  await page.goto("/");
+  await expect(screenOf(page)).toHaveAttribute("data-screen", "loading");
+  await menuClose(page);
+  await expect.poll(async () => (await commands(page)).filter((c) => c === "windows_close_self").length).toBe(1);
+  expect(await intents(page, "return")).toEqual([]);
+  // the display ended (the terminal went back): its Return button is gone, and the window still closes for the key
+  await publish(page, { t: "frames", frames: [snapshot(3, "done")] });
+  await publish(page, live(3));
+  await expect(screenOf(page)).toHaveAttribute("data-phase", "live");
+  await publish(page, { t: "end", why: "returned" });
+  await expect(screenOf(page)).toHaveAttribute("data-phase", "end");
+  await menuClose(page);
+  await expect.poll(async () => (await commands(page)).filter((c) => c === "windows_close_self").length).toBe(2);
+  expect(await intents(page, "return")).toEqual([]);
+  // still only the window's own commands
+  expect(new Set(await commands(page))).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_menu_take", "windows_close_self", "plugin:event|listen", "plugin:event|emit_to"]));
 });
