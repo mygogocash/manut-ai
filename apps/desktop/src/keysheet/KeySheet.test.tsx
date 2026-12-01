@@ -46,8 +46,9 @@ describe("the key sheet", () => {
     const rows = html.split('data-testid="keysheet-row"').slice(1);
     const withChange = rows.filter((r) => r.includes('data-testid="keysheet-change"'));
     expect(withChange).toHaveLength(count(html, 'data-testid="keysheet-change"'));
-    // one for each action keys.ts registers (the lane keys of item 167a and the sheet's own among them)
-    expect(withChange.length).toBe(KEY_ACTIONS.length);
+    // one for each action keys.ts registers (the lane keys of item 167a and the sheet's own among them), but Open in its own window,
+    // which is listed only while the second window's switch is on (item 163n), and it is off
+    expect(withChange.length).toBe(KEY_ACTIONS.length - 1);
     expect(html).toContain('aria-label="Change the keys for “Show or hide Details”"');
     // a fixed key: listed, with nothing to press
     const card = rows.find((r) => r.includes("1 · 2 · 3"))!;

@@ -37,6 +37,9 @@ export interface PaletteCtx {
   lanes?: { codeMode: boolean; current: string | null; rows: readonly LaneRow[]; open(id: string): void };
   /** The lane that is open in its own window brought back here, while there is one (item 163g); null when none is away. */
   laneAway?: { back(): void } | null;
+  /** The lane in view, offered in its own window while the switch in Settings › Under the hood › Developer is on and the lane is here
+   *  (item 163n); null otherwise, which it always is with the switch off. */
+  laneWindow?: { open(): void } | null;
   openPage(page: MenuPage): void;
   /** History with `query` in its search box and the focus there */
   openHistory(query: string): void;
@@ -186,6 +189,12 @@ export const ACTIONS: ActionDef[] = [
     id: "lane-return",
     elsewhere: "lane-return",
     offer: (c) => (c.laneAway ? [{ id: "do:lane-return", label: t("second.returnHere"), icon: "arrow-left", run: () => c.laneAway!.back() }] : []),
+  },
+  {
+    // the lane in view, opened in its own window: the same call as its More menu's and its header's (windows/openInWindow.ts)
+    id: "lane-window",
+    elsewhere: "openLaneInItsWindow(laneId)",
+    offer: (c) => (c.laneWindow ? [{ id: "do:lane-window", label: t("second.openHere"), icon: "box-arrow-out", keyAction: "open-window", run: () => c.laneWindow!.open() }] : []),
   },
   {
     id: "lane-switcher",

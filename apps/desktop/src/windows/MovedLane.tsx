@@ -1,13 +1,17 @@
 import { t, type Key } from "../i18n";
+import { Icon } from "../ui/icons";
 import { MenuIcon } from "../ui/MenuIcon";
 import { getDisplay, returnLaneToMain } from "./display";
 import { useDisplayState, useLaneAway, useLaneNote, type Note } from "./displayState";
 import { bringLaneForward } from "./holder";
+import { openLaneInItsWindow } from "./openInWindow";
+import { useSecondWindowOn } from "./secondWindowSetting";
 
-// The parts of the main window that tell and undo a lane's move to the second window (item 163g, docs/second-window.md "What a person
-// gets"): the placeholder where the lane's chat and box were, the note when it came back by itself, and the Return in its More menu.
-// Nothing here opens the window: that is the gate of item 163n, and no button, menu entry or key does it yet. What is drawn is text, and
-// two buttons: Show its window (item 163l), which brings the window forward and moves nothing, and Return.
+// The parts of the main window that open, tell and undo a lane's move to the second window (item 163g, docs/second-window.md "What a
+// person gets"): Open in its own window, in the lane's More menu and its header (item 163n), the placeholder where the lane's chat and box
+// were, the note when it came back by itself, and the Return in its More menu. Open is drawn only while the switch in Settings › Under the
+// hood › Developer is on (secondWindowSetting.ts), which it is not by default, so nothing a person sees changes until the owner turns it on.
+// The placeholder has two buttons: Show its window (item 163l), which brings the window forward and moves nothing, and Return.
 
 const NOTES: Record<Note, Key> = {
   open_failed: "second.noteOpenFailed",
@@ -50,6 +54,32 @@ export function LaneDisplayNote({ laneId }: { laneId: string }) {
         {t("second.dismiss")}
       </button>
     </div>
+  );
+}
+
+/** Open in its own window (item 163n): the lane's More menu entry (`menu`) or its header's button. Drawn only while the switch is on and
+ *  the lane is here (while it is away its placeholder and Return are), so with the switch off the menu and the header are as they were. */
+export function OpenLaneAction({ laneId, menu = false, done }: { laneId: string; menu?: boolean; done?: () => void }) {
+  const on = useSecondWindowOn();
+  const away = useLaneAway(laneId);
+  if (!on || away) return null;
+  const words = t("second.openHere");
+  return (
+    <button
+      type="button"
+      role={menu ? "menuitem" : undefined}
+      className={menu ? "row-mi" : "ss-toggle"}
+      aria-label={menu ? undefined : words}
+      title={menu ? undefined : words}
+      onClick={() => {
+        done?.();
+        void openLaneInItsWindow(laneId);
+      }}
+      data-testid={menu ? "lane-open-window" : "session-open-window"}
+    >
+      {menu ? <MenuIcon name="box-arrow-out" /> : <Icon name="box-arrow-out" />}
+      {menu && words}
+    </button>
   );
 }
 

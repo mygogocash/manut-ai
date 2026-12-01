@@ -11,8 +11,9 @@
 // reason (the person's own request, the window closed or crashed or stopped answering, the terminal removed, its state refused a
 // fresh copy), is the binding's `finish`: the keys and the size go back to the main window and the program goes on as it was.
 //
-// No page calls this yet. The entry that asks (a row's menu, the palette) and shows `words` to the person is 163n's, with the rest of
-// what enables the second window for a person.
+// The entry that asks is a terminal's own menu, Open in its own window, and the key the person set for it (item 163n,
+// windows/openInWindow.ts), which shows `words` to the person; both are there only while the switch in Settings › Under the hood ›
+// Developer is on (secondWindowSetting.ts), which it is not by default.
 import type { TermOwner } from "../sessions/termOwner";
 import type { Registration } from "./bridge";
 import { sameTarget, type Target, type TerminalTarget } from "./protocol";
@@ -50,6 +51,10 @@ export interface TerminalMover {
   show(target: TerminalTarget): Promise<Shown>;
   /** Takes the terminal back to the main window; nothing when none is shown. */
   back(): Promise<void>;
+  /** Gives the one second window up for a lane the person is opening there (item 163n, windows/openInWindow.ts): a terminal shown there
+   *  comes back as it does to make room for another terminal, with main not brought forward (the window about to be made takes the
+   *  keyboard), and a window this mover still holds, one saying why its terminal went back, is given back so the shell can make the next. */
+  yieldWindow(): Promise<void>;
 }
 
 export function createTerminalMover(deps: MoveDeps): TerminalMover {
@@ -180,5 +185,9 @@ export function createTerminalMover(deps: MoveDeps): TerminalMover {
     },
     show,
     back,
+    async yieldWindow() {
+      if (at() === "secondary") await goBack(true);
+      await giveWindowBack();
+    },
   };
 }

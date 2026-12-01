@@ -12,7 +12,7 @@ import { chordFromEvent, defaultKeys, keysText, KEY_ACTIONS, resetKeys, sameChor
 import { Row } from "./DevRow";
 import { onKeysFocus, takeKeysFocus } from "./keysFocus";
 import { useKeys } from "../app/keyHints";
-import { ACTION_WORDS } from "../app/keyList";
+import { ACTION_WORDS, listedKeyActions } from "../app/keyList";
 
 
 
@@ -35,7 +35,7 @@ export function KeysRowsView(p: KeysRowsViewProps) {
   const changed = KEY_ACTIONS.filter((a) => !same(p.keys[a], p.defaults[a]));
   return (
     <>
-      {KEY_ACTIONS.map((a) => {
+      {listedKeyActions().map((a) => {
         const waiting = p.recording === a;
         return (
           <Row key={a} title={t(ACTION_WORDS[a])}>

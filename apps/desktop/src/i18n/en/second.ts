@@ -35,6 +35,8 @@ export const second = {
   "second.movedReturning": "Bringing this lane back",
   "second.returnHere": "Bring this lane back to this window",
   "second.showWindow": "Show its window",
+  // Open in its own window (item 163n): a lane's More menu and header, the palette, a terminal's menu.
+  "second.openHere": "Open in its own window",
   "second.noteOpenFailed": "This lane could not be opened in its own window, so it stays here.",
   "second.noteNotReady": "The new window did not come up, so the lane is back here.",
   "second.noteClosed": "The window was closed. The lane is back here, with what you typed.",

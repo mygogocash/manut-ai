@@ -30,7 +30,8 @@ describe("the sheet lists every key", () => {
     const groups = sheetGroups(defaultKeys(true), true);
     expect(groups.map((g) => g.group)).toEqual([...KEY_GROUPS]);
     const settable = rowsOf(groups).filter((r) => r.action);
-    expect(settable.map((r) => r.action).sort((a, b) => String(a).localeCompare(String(b)))).toEqual([...KEY_ACTIONS].sort((a, b) => a.localeCompare(b)));
+    // every action but Open in its own window, which is listed only while the second window's switch is on (item 163n), and it is off
+    expect(settable.map((r) => r.action).sort((a, b) => String(a).localeCompare(String(b)))).toEqual([...KEY_ACTIONS].filter((a) => a !== "open-window").sort((a, b) => a.localeCompare(b)));
     for (const g of groups) for (const r of g.rows) if (r.action) expect(GROUP_OF[r.action], r.id).toBe(g.group);
     const row = (a: string) => settable.find((r) => r.action === a)!;
     expect(row("search").keys).toEqual(["⌘K"]);

@@ -12,6 +12,9 @@ export const dev = {
   "dev.originBad.has_credentials": "Leave out the user name and password.",
   "dev.save": "Save",
   "dev.restart": "Restart to apply",
+  // the second window's switch in Settings › Under the hood › Developer (item 163n), off by default
+  "dev.secondWindow": "Lanes and terminals in their own window",
+  "dev.secondWindowHint": "Off until its checks on this Mac are done. When on, a lane's More menu and header, the palette and a terminal's menu offer Open in its own window, and Keyboard lets you set a key for it.",
   "dev.restartHint": "The app picks its runtime when it starts. Restarting stops the terminals and coding sessions it runs.",
   "dev.signInTitle": "Sign-in",
   "dev.signInHint": "Until the app can ask Apple itself, paste an identity token and the nonce it was made with.",

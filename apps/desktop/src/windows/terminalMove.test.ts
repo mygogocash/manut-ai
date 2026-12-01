@@ -166,6 +166,31 @@ describe("a terminal that can move", () => {
     expect(h.opened).toEqual([target("a"), target("b"), target("b")]);
   });
 
+  // Item 163n: a lane the person opens in its own window takes the one window, so the mover gives it up first (windows/openInWindow.ts).
+  it("gives the window up for a lane: a terminal shown there comes back without main brought forward, and a window still held is given back", async () => {
+    const h = rig(["a", "b"]);
+    // nothing shown and no window held: nothing to give up
+    await h.mover.yieldWindow();
+    expect(h.closed).toEqual([]);
+    await h.mover.show(session("a"));
+    await until(() => h.displays[0].getSnapshot().kind === "live", "a's window");
+    await h.mover.yieldWindow();
+    expect(h.mover.placement()).toBe("main");
+    expect(h.closed).toEqual([target("a")]);
+    // the window about to be made for the lane takes the keyboard, not main
+    expect(h.mains.count).toBe(0);
+    // the window's own Return leaves it open, saying the terminal is back: it is given back too
+    await h.mover.show(session("b"));
+    await until(() => h.displays[1].getSnapshot().kind === "live", "b's window");
+    h.displays[1].giveBack();
+    await until(() => h.mover.placement() === "main", "b to come back");
+    await h.mover.yieldWindow();
+    expect(h.closed).toEqual([target("a"), target("b")]);
+    // neither program was started or closed by any of it
+    expect(h.r("a").pty.closes).toEqual([]);
+    expect(h.r("b").pty.closes).toEqual([]);
+  });
+
   it("brings main forward when the person asks for the terminal back or the window's own Return does, and when nothing asked it does not", async () => {
     const h = rig(["a", "b"]);
     await h.mover.show(session("a"));

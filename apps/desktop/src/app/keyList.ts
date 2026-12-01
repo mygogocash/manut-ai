@@ -8,6 +8,7 @@
 import { t, type Key } from "../i18n";
 import { matches } from "../palette/filter";
 import { chordText, KEY_ACTIONS, type KeyAction, type Keys } from "./keys";
+import { secondWindowOn } from "../windows/secondWindowSetting";
 
 /** Each settable action's words, as the fixed list's are (`key.*`). They are here, not in Settings' Keyboard rows, so that the
  *  search over Settings (src/settings/search) reads them without loading a page. */
@@ -36,7 +37,14 @@ export const ACTION_WORDS: Record<KeyAction, Key> = {
   "pane-tests": "key.paneTests",
   "terminal-split-right": "key.panelSplitRight",
   "terminal-split-down": "key.panelSplitDown",
+  "open-window": "key.openWindow",
 };
+
+/** The settable actions a person is shown, in Settings' Keyboard rows, its search and the key sheet: every one, except Open in its own
+ *  window while the second window's switch is off (item 163n), so with it off those lists are as they were. */
+export function listedKeyActions(): readonly KeyAction[] {
+  return secondWindowOn() ? KEY_ACTIONS : KEY_ACTIONS.filter((a) => a !== "open-window");
+}
 
 export type KeyGroup = "go" | "chat" | "panels" | "terminals" | "help";
 
@@ -78,6 +86,7 @@ export const GROUP_OF: Record<KeyAction, KeyGroup> = {
   "new-session": "terminals",
   "session-next": "terminals",
   "session-prev": "terminals",
+  "open-window": "panels",
   "key-sheet": "help",
 };
 
@@ -136,7 +145,7 @@ export interface SheetGroup {
  *  or the default) and then the fixed ones. A search keeps the rows whose words or keys hold every word typed, and a group with no
  *  row left is left out. */
 export function sheetGroups(keys: Keys, mac: boolean, query = ""): SheetGroup[] {
-  const settable = KEY_ACTIONS.map((a): [KeyGroup, SheetRow] => [GROUP_OF[a], { id: `key:${a}`, label: t(ACTION_WORDS[a]), keys: keys[a].map((c) => chordText(c, mac)), action: a }]);
+  const settable = listedKeyActions().map((a): [KeyGroup, SheetRow] => [GROUP_OF[a], { id: `key:${a}`, label: t(ACTION_WORDS[a]), keys: keys[a].map((c) => chordText(c, mac)), action: a }]);
   const fixed = [membersKey(mac), ...fixedKeys(mac)].map((k): [KeyGroup, SheetRow] => [k.group, { id: `fixed:${k.what}`, label: t(k.what), keys: [k.keys] }]);
   const all = [...settable, ...fixed];
   return KEY_GROUPS.map((group) => ({

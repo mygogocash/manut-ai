@@ -39,6 +39,10 @@ import { laneRowsFrom, openLane, useLaneStores } from "../code/Lanes";
 import { openLaneSwitcher } from "../code/switcherState";
 import { currentRow } from "../sidebar/menu";
 import { returnLaneToMain } from "../windows/display";
+import { openLaneInItsWindow } from "../windows/openInWindow";
+import { useSecondWindowOn } from "../windows/secondWindowSetting";
+import { isLaneChat } from "../code/laneStore";
+import { getSessions } from "../sessions/sessions";
 import { useDisplayState } from "../windows/displayState";
 
 const LIST_ID = "palette-list";
@@ -180,6 +184,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const laneStores = useLaneStores();
   const places = usePlaces();
   const away = useDisplayState().away;
+  const windowOn = useSecondWindowOn();
   const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
   const editor = useEditorChoice(getHost());
   const { jobs } = useJobList();
@@ -212,6 +217,8 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       lanes: { codeMode: currentRow(s.ui, s.selectedBot) === "code", current: s.ui.view === "session" ? s.ui.session : null, rows: laneRowsFrom(laneStores, () => true), open: openLane },
       // the lane that is open in its own window, while there is one: the same Return as its More menu's (item 163g)
       laneAway: away ? { back: () => void returnLaneToMain() } : null,
+      // the lane in view, opened in its own window, only while the switch is on and no lane is away (item 163n)
+      laneWindow: windowOn && !away && s.ui.view === "session" && s.ui.session && isLaneChat(getSessions().chatKey(s.ui.session)) ? { open: () => void openLaneInItsWindow(s.ui.session!) } : null,
       openPage: (page) => s.openPage(page),
       openHistory: (q) => s.openPage("history", { find: true, query: q }),
       openSettings: (page) => s.openSettings(page),
@@ -241,7 +248,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       : [];
     return buildGroups(ctx, query, chats);
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts, away]);
+  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts, away, windowOn]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 

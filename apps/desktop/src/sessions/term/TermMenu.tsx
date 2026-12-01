@@ -2,7 +2,9 @@
 // one: Copy, Paste, Select all, Find, Clear, Reset, Split right, Split down, each with its key. A terminal asks for it
 // (menu-event.ts); this is mounted once and loads the terminal code it acts with only when an item is picked.
 // Paste goes through the page's paste guard (the multi-line confirm); Reset puts the terminal's own state back (modes,
-// colours, the screen) and sends nothing to the program; Split starts a new Shell as ⌘D does.
+// colours, the screen) and sends nothing to the program; Split starts a new Shell as ⌘D does. Open in its own window (item 163n) moves
+// the terminal's screen and keys to the second window, its program untouched, and is there only while the switch in Settings › Under the
+// hood › Developer is on (windows/secondWindowSetting.ts), which it is not by default.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { MenuIcon } from "../../ui/MenuIcon";
 import type { IconName } from "../../ui/icons";
@@ -15,8 +17,9 @@ import { getTermPanel } from "../../terminal/state";
 import { MAX_PANES, panesOf } from "../../terminal/layout";
 import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
 import { getTerminalSelectionForCopy } from "./engine-copy";
+import { useSecondWindowOn } from "../../windows/secondWindowSetting";
 
-type ItemKey = "copy" | "paste" | "selectAll" | "find" | "clear" | "reset" | "splitRight" | "splitDown";
+type ItemKey = "copy" | "paste" | "selectAll" | "find" | "clear" | "reset" | "splitRight" | "splitDown" | "openWindow";
 
 /** Each entry's icon of the set (item 122: every menu led by an icon). */
 export const TERM_MENU_ICON: Record<ItemKey, IconName> = {
@@ -28,6 +31,7 @@ export const TERM_MENU_ICON: Record<ItemKey, IconName> = {
   reset: "rotate-ccw",
   splitRight: "columns-2",
   splitDown: "rows-2",
+  openWindow: "box-arrow-out",
 };
 
 /** The key shown beside an item on this platform ("" for none). */
@@ -41,6 +45,8 @@ function termMenuShortcut(k: ItemKey, onMac: boolean): string {
     reset: ["", ""],
     splitRight: ["⌘D", "Ctrl+Shift+D"],
     splitDown: ["⌘⇧D", "Alt+Shift+D"],
+    // the key is the person's own to set (keys.ts `open-window`), and has none until they do
+    openWindow: ["", ""],
   };
   return keys[k][onMac ? 0 : 1];
 }
@@ -70,6 +76,13 @@ async function changed(term: TermMenuRequest["term"]): Promise<void> {
   historyChanged(term);
 }
 
+/** Opens the terminal the menu was asked for in its own window (item 163n), loading the window's code only now. */
+async function openWindow(host: Element): Promise<void> {
+  const { openTerminalInItsWindow, terminalTargetAt } = await import("../../windows/openInWindow");
+  const target = terminalTargetAt(host);
+  if (target) await openTerminalInItsWindow(target);
+}
+
 async function split(host: Element, dir: "right" | "down"): Promise<void> {
   const to = splitTarget(host);
   if (!to) return;
@@ -88,6 +101,7 @@ export function TermMenu() {
   // another view or session came to the front (a shortcut pressed while the menu had the keyboard): the menu goes,
   // so it never acts on a terminal the person no longer sees
   const ui = useStore().ui;
+  const windowOn = useSecondWindowOn();
   const where = `${ui.view}:${ui.session ?? ""}`;
   useEffect(() => setReq(null), [where]);
   const ref = useRef<HTMLDivElement>(null);
@@ -178,6 +192,8 @@ export function TermMenu() {
           { key: "splitDown" as const, label: "tmenu.splitDown" as Key, run: () => void split(host, "down"), disabled: full },
         ]
       : []),
+    // a TERMINALS session's terminal or a bottom-panel pane, while the switch is on
+    ...(to && windowOn ? [{ key: "openWindow" as const, label: "second.openHere" as Key, run: () => void openWindow(host), gap: true }] : []),
   ];
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
     const list = [...(ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])];
