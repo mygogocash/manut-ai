@@ -13,7 +13,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -119,6 +119,14 @@ fn page_ready(loaded: bool, current: Option<&Url>, expected: &Url) -> Result<boo
     if current.is_some_and(|url| navigation_allowed(url, expected)) { return Ok(loaded); }
     if !loaded && current.is_none_or(|url| url.as_str() == "about:blank") { return Ok(false); }
     Err(())
+}
+
+/// Whether the window may download what a page offers: never, said by name. With no hook at all wry cancels every download
+/// today (the outpost relies on that), but this window shows a page from a remote machine's preview to its viewer, and a file
+/// that page offers must not land on this machine's disk because a later wry changed its default. The answer is read for a
+/// request only; a finished download has nothing left to refuse.
+fn download_allowed(_: &DownloadEvent<'_>) -> bool {
+    false
 }
 
 /// How old the newest look at a window's preview may be for the navigation hook to go on believing it.
@@ -340,6 +348,7 @@ impl Views {
             .incognito(true).devtools(false)
             .on_navigation(navigation_hook(expected, standing.clone()))
             .on_new_window(|_, _| NewWindowResponse::Deny)
+            .on_download(|_, event| download_allowed(&event))
             .on_page_load(move |_, payload| page_loaded(&ready, &waiting_since, payload.event(), payload.url(), &load_origin))
             .build();
         // The look after the window was built is the newest one the window's first navigations will be held to.
@@ -992,6 +1001,17 @@ mod tests {
         assert_eq!(fit(&Broken, png(MAX_BYTES + 1)).err().as_deref(), Some("bad_picture"));
         let mut invalid = png(32); invalid.width = 0;
         assert_eq!(fit(&Broken, invalid).err().as_deref(), Some("bad_picture"));
+    }
+    #[test]
+    fn the_window_refuses_every_download_by_name() {
+        let url: Url = "http://127.0.0.1:5173/report.zip".parse().unwrap();
+        let mut destination = std::path::PathBuf::from("/tmp/manut-never-written");
+        assert!(!download_allowed(&DownloadEvent::Requested { url: url.clone(), destination: &mut destination }));
+        assert!(!download_allowed(&DownloadEvent::Finished { url, path: None, success: true }));
+        // The window is given the hook (no builder can be asked, so the source is read, as for the snapshot's calls below), with
+        // its needle written in pieces so that this test's own text cannot be what it finds.
+        let source = include_str!("preview_view.rs");
+        assert!(source.contains(concat!(".on_download(|_, event| ", "download_allowed(&event))")));
     }
     #[test]
     fn native_snapshot_source_has_no_screen_capture_or_permission_request() {
