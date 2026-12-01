@@ -10,10 +10,16 @@ import browserControlSource from "../../api/src/browser-control.ts?raw";
 import routineSetupSource from "../../api/src/routine-setup.ts?raw";
 import routineStoreSource from "../../api/src/routine-store.ts?raw";
 import routinesSource from "../../api/src/routines.ts?raw";
+// The API's rules for owner messages on LINE, read as text for the same reason: the practice world and the console keep a
+// copy of them (src/api/ownerLine.ts), which must say what the API's own rules say.
+import ownerLineRulesSource from "../../api/src/owner-line-rules.ts?raw";
+import ownerLineStoreSource from "../../api/src/owner-line-store.ts?raw";
 import { templates as packageTemplates } from "../../../packages/shop-templates/src/index";
+import * as ownerLineRules from "../src/api/ownerLine";
 import { apiList } from "./apiAuditLog";
 import {
   createFakeApi, DEMO_DELETION_TOKENS, DEMO_TOKENS, lineSignature, PRACTICE_CHANNEL_SECRET, PRACTICE_OWNER_CODES,
+  PRACTICE_OWNER_LINE_SECRET,
 } from "../src/api/fake";
 
 function tokenOf(url: string): string {
@@ -1864,7 +1870,7 @@ describe("the fake's sample audit log, for what the API added this week", () => 
     const first = createFakeApi({ now: () => NOW, storage });
     await first.listShops();
     const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
-    expect(world.version).toBe(14);
+    expect(world.version).toBe(15);
     saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, version: 9, audit: [] }));
     const api = createFakeApi({ now: () => NOW, storage });
     const log = (await api.listAudit(BAAN_MALI, { limit: 200 })).entries;
@@ -2140,7 +2146,7 @@ describe("the fake's vault, kept as the API keeps it", () => {
     expect((await reloaded.listOutposts(BAAN_MALI)).map((one) => one.id)).toEqual([MAC]);
     reloaded.reset();
     expect((await reloaded.listSignIns(BAAN_MALI)).map((one) => one.id)).toEqual([SHOPEE, CARRIER]);
-    // Version 11 is a world saved with no vault; one that says it is version 14 but lacks the vault is read as the half it holds.
+    // Version 11 is a world saved with no vault; one that says it is version 15 but lacks the vault is read as the half it holds.
     for (const change of [{ version: 11, vault: undefined }, { vault: undefined }]) {
       const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
       saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, ...change }));
@@ -2516,7 +2522,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
     reloaded.reset();
     expect((await reloaded.getRoutines(BAAN_MALI)).routines).toHaveLength(6);
     expect((await reloaded.getRoutines(BAAN_MALI)).team.paused).toBe(false);
-    // Version 12 is a world saved with no routines; one that says it is version 14 but lacks them is read as the half it holds.
+    // Version 12 is a world saved with no routines; one that says it is version 15 but lacks them is read as the half it holds.
     for (const change of [{ version: 12, routines: undefined }, { routines: undefined }]) {
       const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
       saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, ...change }));
@@ -2773,16 +2779,16 @@ describe("the fake's routines, kept as the API keeps them", () => {
     expect(Object.keys(stored).sort()).toEqual(["action", "asksFirst", "createdAt", "id", "member", "name", "paused", "timeZone", "trigger"]);
   });
 
-  it("is saved as version 14, and a world saved before it, at version 13, is replaced by the sample", async () => {
+  it("is saved as version 15, and a world saved before it, at version 13, is replaced by the sample", async () => {
     const { saved, storage } = kept();
     const first = createFakeApi({ now: () => NOW, storage });
     await first.createRoutine(NEW);
-    expect((JSON.parse(saved.get("manut.pilot.fake.v1")!) as { version: number }).version).toBe(14);
+    expect((JSON.parse(saved.get("manut.pilot.fake.v1")!) as { version: number }).version).toBe(15);
     const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
     saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, version: 13 }));
     const replaced = createFakeApi({ now: () => NOW, storage });
     expect((await replaced.getRoutines(BAAN_MALI)).routines.map((routine) => routine.id)).toEqual([MORNING, GROWTH, REPLIES, POST, BOOKS, STOCK]);
-    expect((JSON.parse(saved.get("manut.pilot.fake.v1")!) as { version: number }).version).toBe(14);
+    expect((JSON.parse(saved.get("manut.pilot.fake.v1")!) as { version: number }).version).toBe(15);
   });
 
   it("copies the trigger it is given, so changing what the caller holds changes nothing kept", async () => {
@@ -2831,5 +2837,193 @@ describe("the fake's routines, kept as the API keeps them", () => {
 
     expect(/export const MAX_ROUTINES = (\d+);/.exec(routineStoreSource)?.[1]).toBe(String(MAX_ROUTINES));
     expect(routineStoreSource).toContain('if (state.routines.length >= MAX_ROUTINES) return refuse(409, "full");');
+  });
+});
+
+describe("owner messages on LINE in practice mode", () => {
+  const NOW = Date.parse("2026-11-23T03:00:00Z"); // 10:00 in Bangkok
+  const DAO = `U${"d".repeat(32)}`;
+  let counter = 0;
+
+  /// What Manut AI's practice account receives when `userId` writes `text` in its chat.
+  async function says(api: ReturnType<typeof createFakeApi>, userId: string, text: string, secret = PRACTICE_OWNER_LINE_SECRET) {
+    const body = JSON.stringify({ destination: "Umanutpractice", events: [{ type: "message", webhookEventId: `ev${counter++}`,
+      replyToken: "practice", source: { type: "user", userId }, message: { type: "text", id: "1", text } }] });
+    await api.deliverOwnerLineWebhook(body, await lineSignature(secret, body));
+  }
+
+  const linkedAt = async (api: ReturnType<typeof createFakeApi>, tenant: string) =>
+    (await api.listShops()).find((shop) => shop.tenant === tenant)?.ownerLinkedAt;
+
+  it("links the owner who sends a code, once, and never shows the console who that is", async () => {
+    const api = createFakeApi({ now: () => NOW });
+    expect(await api.getOwnerLine()).toMatchObject({ enabled: true, account: { basicId: "@manutai" } });
+    const { code, expiresAt } = await api.createOwnerLinkCode("shop_sabaitea");
+    expect(code).toMatch(/^[0-9]{8}$/);
+    expect(Date.parse(expiresAt) - NOW).toBe(30 * 60 * 1000);
+
+    await says(api, DAO, `${code.slice(0, 4)} ${code.slice(4)}`);
+    expect(await linkedAt(api, "shop_sabaitea")).toBe("2026-11-23T03:00:00.000Z");
+    expect(JSON.stringify(await api.listShops())).not.toContain(DAO);
+    expect((await api.exportShop("shop_sabaitea")).pilot).toMatchObject({ shop: { ownerLineUserId: DAO } });
+
+    // Used once: anyone else sending it links nobody.
+    await says(api, `U${"9".repeat(32)}`, code);
+    expect((await api.exportShop("shop_sabaitea")).pilot).toMatchObject({ shop: { ownerLineUserId: DAO } });
+
+    expect(await api.unlinkOwnerLine("shop_sabaitea")).toEqual({ unlinked: true });
+    expect(await linkedAt(api, "shop_sabaitea")).toBeUndefined();
+    expect(await api.unlinkOwnerLine("shop_sabaitea")).toEqual({ unlinked: false });
+  });
+
+  it("refuses a delivery it cannot verify, and takes no code from a user past five wrong ones", async () => {
+    const api = createFakeApi({ now: () => NOW });
+    const { code } = await api.createOwnerLinkCode("shop_sabaitea");
+    await expect(says(api, DAO, code, "another-secret")).rejects.toMatchObject({ status: 401 });
+    for (let i = 0; i < 5; i++) await says(api, DAO, code === `0000000${i}` ? "99999999" : `0000000${i}`);
+    await says(api, DAO, code);
+    expect(await linkedAt(api, "shop_sabaitea")).toBeUndefined();
+    // A newer code retires the older one.
+    const newer = await api.createOwnerLinkCode("shop_sabaitea");
+    await says(api, `U${"8".repeat(32)}`, code);
+    expect(await linkedAt(api, "shop_sabaitea")).toBeUndefined();
+    await says(api, `U${"8".repeat(32)}`, newer.code);
+    expect(await linkedAt(api, "shop_sabaitea")).toBeDefined();
+  });
+
+  it("sends a card for each reply proposed for a linked owner, and retries one that failed", async () => {
+    const api = createFakeApi({ now: () => NOW });
+    const cards = async () => new Map((await api.listActions("shop_baanmali")).map((a) => [a.actionId, a.ownerCard]));
+    const seeded = await cards();
+    expect(seeded.get("act_ploy")).toMatchObject({ state: "sent" });
+    expect(seeded.get("act_nok")).toMatchObject({ state: "failed", reason: "provider_429" });
+    expect(seeded.get("act_tracking")).toMatchObject({ state: "unknown" });
+
+    expect(await api.retryOwnerCard("shop_baanmali", "act_nok")).toMatchObject({ state: "sent", attempts: 2,
+      sentAt: "2026-11-23T03:00:00.000Z" });
+    expect(await api.retryOwnerCard("shop_baanmali", "act_ploy")).toEqual(seeded.get("act_ploy"));
+    await expect(api.retryOwnerCard("shop_baanmali", "act_mai")).rejects.toMatchObject({ status: 409,
+      code: "reply_not_waiting" });
+    await expect(api.retryOwnerCard("shop_baanmali", "nope")).rejects.toMatchObject({ status: 404, code: "reply_not_found" });
+
+    const [message] = (await api.listMessages("shop_baanmali")).filter((m) => !m.replyActionId);
+    const proposed = await api.proposeReply({ tenant: "shop_baanmali", messageId: message!.id, text: "ได้ค่ะ" });
+    expect((await cards()).get(proposed.actionId)).toEqual({ state: "sent", attempts: 1,
+      lastTriedAt: "2026-11-23T03:00:00.000Z", sentAt: "2026-11-23T03:00:00.000Z" });
+    await expect(api.retryOwnerCard("shop_sabaitea", "act_nok")).rejects.toMatchObject({ status: 409,
+      code: "owner_not_linked" });
+  });
+
+  it("does nothing for owners while owner messages are off", async () => {
+    const api = createFakeApi({ now: () => NOW, ownerLineEnabled: false });
+    expect((await api.getOwnerLine()).enabled).toBe(false);
+    await expect(api.createOwnerLinkCode("shop_sabaitea")).rejects.toMatchObject({ status: 403, code: "feature_disabled" });
+    await expect(api.retryOwnerCard("shop_baanmali", "act_nok")).rejects.toMatchObject({ status: 403,
+      code: "feature_disabled" });
+    await expect(says(api, DAO, "12345678")).rejects.toMatchObject({ status: 404 });
+    const [message] = (await api.listMessages("shop_baanmali")).filter((m) => !m.replyActionId);
+    const proposed = await api.proposeReply({ tenant: "shop_baanmali", messageId: message!.id, text: "ได้ค่ะ" });
+    expect((await api.listActions("shop_baanmali")).find((a) => a.actionId === proposed.actionId)?.ownerCard).toBeUndefined();
+  });
+
+  it("keeps the API's own numbers for codes, guesses and a card's claim, and reads a code as the API does", () => {
+    // Each constant as the API's source writes it, a product of whole numbers, worked out here rather than evaluated.
+    const apiNumber = (source: string, name: string) => {
+      const written = new RegExp(`export const ${name} = ([0-9 *]+);`).exec(source)?.[1];
+      expect(written, `${name} in the API's source`).toBeDefined();
+      return written!.split("*").reduce((product, factor) => product * Number(factor.trim()), 1);
+    };
+    for (const name of ["LINK_CODE_DIGITS", "LINK_CODE_TTL_MS", "GUESS_LIMIT", "GUESS_WINDOW_MS"] as const) {
+      expect(ownerLineRules[name], name).toBe(apiNumber(ownerLineRulesSource, name));
+    }
+    expect(ownerLineRules.CLAIM_LEASE_MS).toBe(apiNumber(ownerLineStoreSource, "CLAIM_LEASE_MS"));
+    // The same reading of a message as a code: Thai and full-width digits as digits, spaces and hyphens dropped, nothing else.
+    for (const line of [
+      "return text.replace(/[๐-๙０-９]/g, (digit) => {",
+      "return String(code >= 0xff10 ? code - 0xff10 : code - 0x0e50);",
+      'const plain = asciiDigits(text).replace(/[\\s-]/g, "");',
+      "return new RegExp(`^[0-9]{${LINK_CODE_DIGITS}}$`).test(plain) ? plain : null;",
+    ]) {
+      expect(ownerLineRulesSource).toContain(line);
+    }
+    expect(ownerLineRules.linkCodeAttempt("๑๒๓๔ ５６７８")).toBe("12345678");
+    expect(ownerLineRules.linkCodeAttempt("1234-5678 ok")).toBeNull();
+  });
+
+  it("replaces a practice world saved before owner messages on LINE, whether it is a version behind or only lacks them", async () => {
+    // Version 14 is the last world with no link codes and no wrong guesses; one that says it is version 15 but lacks either is
+    // replaced too, rather than read without them.
+    for (const change of [{ version: 14 }, { linkCodes: undefined }, { guesses: undefined }]) {
+      const saved = new Map<string, string>();
+      const storage = { getItem: (key: string) => saved.get(key) ?? null,
+        setItem: (key: string, value: string) => void saved.set(key, value), removeItem: (key: string) => void saved.delete(key) };
+      const first = createFakeApi({ now: () => NOW, storage });
+      await first.unlinkOwnerLine("shop_baanmali");
+      expect(await linkedAt(first, "shop_baanmali")).toBeUndefined();
+      const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
+      saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, ...change }));
+      const api = createFakeApi({ now: () => NOW, storage });
+      // The world was read as a fresh one: Fon is linked on LINE again.
+      expect(await linkedAt(api, "shop_baanmali")).toBeDefined();
+    }
+  });
+
+  it("logs a code, a link and an unlink as the API does, and never the code or who the owner is on LINE", async () => {
+    const api = createFakeApi({ now: () => NOW });
+    const { code } = await api.createOwnerLinkCode("shop_sabaitea");
+    await says(api, DAO, code);
+    // The same owner again, and an unlink with nobody linked, change nothing and log nothing.
+    await says(api, DAO, code);
+    await api.unlinkOwnerLine("shop_sabaitea");
+    await api.unlinkOwnerLine("shop_sabaitea");
+    const log = (await api.listAudit("shop_sabaitea", { limit: 200 })).entries;
+    expect(log.filter((entry) => entry.action.startsWith("owner_line."))
+      .map(({ actor, action, subject, outcome }) => ({ actor, action, subject, outcome }))).toEqual([
+      { actor: { kind: "operator", email: null }, action: "owner_line.unlinked", subject: {}, outcome: "ok" },
+      { actor: { kind: "owner" }, action: "owner_line.linked", subject: {}, outcome: "ok" },
+      { actor: { kind: "operator", email: null }, action: "owner_line.code_issued", subject: {}, outcome: "ok" },
+    ]);
+    expect(JSON.stringify(log)).not.toContain(DAO);
+    expect(JSON.stringify(log)).not.toContain(code);
+    // Baan Mali's sample log tells how Fon was linked, so the console's words for both show in practice.
+    expect((await api.listAudit("shop_baanmali", { limit: 200 })).entries.map((entry) => entry.action))
+      .toEqual(expect.arrayContaining(["owner_line.code_issued", "owner_line.linked"]));
+  });
+
+  it("keeps cards per owner link as the API does: an unlink hides the old ones, and a new owner gets each waiting card once", async () => {
+    const api = createFakeApi({ now: () => NOW });
+    const waitingCards = async () => (await api.listActions("shop_baanmali"))
+      .filter((action) => action.state === "proposed").map((action) => action.ownerCard);
+    expect((await waitingCards()).length).toBeGreaterThan(0);
+    await api.unlinkOwnerLine("shop_baanmali");
+    expect((await api.listActions("shop_baanmali")).filter((action) => action.ownerCard !== undefined)).toEqual([]);
+    const { code } = await api.createOwnerLinkCode("shop_baanmali");
+    await says(api, DAO, code);
+    const cards = await waitingCards();
+    expect(cards.every((card) => card?.state === "sent")).toBe(true);
+    // The same owner sending the code again changes nothing, and sends nothing more; asking for a card already sent to
+    // them answers it as it stands.
+    const attempts = cards.map((card) => card!.attempts);
+    await says(api, DAO, code);
+    expect((await waitingCards()).map((card) => card!.attempts)).toEqual(attempts);
+    const nok = (await api.listActions("shop_baanmali")).find((action) => action.actionId === "act_nok")!.ownerCard;
+    expect(nok).toMatchObject({ state: "sent" });
+    expect(await api.retryOwnerCard("shop_baanmali", "act_nok")).toEqual(nok);
+  });
+
+  it("forgets a deleted shop's code, and sets Manut AI's account without ever answering its secrets", async () => {
+    const api = createFakeApi({ now: () => NOW });
+    const { code } = await api.createOwnerLinkCode("shop_sabaitea");
+    await api.deleteShop({ tenant: "shop_sabaitea", confirmName: "Sabai Tea" });
+    await says(api, DAO, code);
+    await expect(api.listShops()).resolves.toHaveLength(1);
+
+    const set = await api.setOwnerLineAccount({ channelId: "2000000999", botUserId: `U${"e".repeat(32)}`,
+      channelSecret: "practice-new-secret", channelAccessToken: "practice-new-token", basicId: "@manutnew" });
+    expect(set).toMatchObject({ channelId: "2000000999", basicId: "@manutnew" });
+    expect(JSON.stringify([set, await api.getOwnerLine()])).not.toMatch(/practice-new-(secret|token)/);
+    await expect(says(api, DAO, "12345678")).rejects.toMatchObject({ status: 401 });
+    await expect(api.setOwnerLineAccount({ channelId: "1", botUserId: "bot", channelSecret: "s",
+      channelAccessToken: "t" })).rejects.toMatchObject({ status: 400, code: "invalid_request" });
   });
 });
