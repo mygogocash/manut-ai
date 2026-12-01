@@ -6,38 +6,33 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 5, ready to build 0, waiting on another item 9, waiting on the owner 13, later 6, parked 4.
+In flight 4, ready to build 1, waiting on another item 4, waiting on the owner 13, later 6, parked 4.
 
-## In flight (5)
+## In flight (4)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 108g | `feat/preview-pictures` | The preview from a machine as pictures, in a window with no app commands, with Take control | Opus |
 | 108j | `feat/local-road` | The local network road, desktop to machine only, off, private addresses, never announced (the owner said yes, 30 Nov) | Opus |
-| 153e | `feat/daemon-terminals` | Terminals in the daemon: the `kqueue` loop, a backend of `Sessions` for it, `open`, `input`, `resize`, `close`, `attach`, `detach`, `ack`, `foreground` (what `fg.rs` and ... | Opus |
-| 163g | `feat/lane-view` | Move the lane transcript and owner-held composer using the display state machine. Add scoped send/interrupt/draft actions and More/palette Return actions, with ... | Sonnet |
+| 153f | `feat/daemon-page` | The page: `reset()` adopts kept terminals (`chat_close_all` stays until 153h), the resume snapshot's daemon ids, the session the page does not know, the quit card (Ask ... | Sonnet |
+| 153i | `feat/daemon-health` | Health and the machine: the trust probe and `health` in `hello-ack`, the degraded card, `machine_status`'s helper field, 108a's consent line, the notify rules once for ... | Sonnet |
 | 163j | `feat/terminal-display` | Display one session terminal in secondary and move it back on failure/close, preserving its identity and supported screen state. Done when: Transfer/close/crash/ended ... | Sonnet |
 
-## Ready to build (0)
+## Ready to build (1)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
+| 108l | The preview window, hardened after the lead's review of 108g: the port gate holds the preview's own address, not only its port; reading a picture, letting go and closing ... | Sonnet |
 
-## Waiting on another item (9)
+## Waiting on another item (4)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 153f | The page: `reset()` adopts kept terminals (`chat_close_all` stays until 153h), the resume snapshot's daemon ids, the session the page does not know, the quit card (Ask ... | 153e | Sonnet |
-| 153g | The hand-over across an update: `prepare_handover` and `takeover`, the successor started by the new app, the manifest, `SCM_RIGHTS` in batches of 64, adoption by pid and ... | 153e | Opus |
-| 153h | Lanes in the daemon: the pipes kind, the retention and block rules, the replay through a fresh adapter that writes nothing, the ask rebuilt once, Resume as the fallback ... | 153g | Opus |
-| 153i | Health and the machine: the trust probe and `health` in `hello-ack`, the degraded card, `machine_status`'s helper field, 108a's consent line, the notify rules once for ... | 153e | Sonnet |
-| 163h | Adapt the lane pane's existing read/write paths to the explicit lane target; keep file edit buffers/conflicts in main and preview Design isolated. Done when ... | 163g | Sonnet |
 | 163k | Apply the same terminal transport to bottom-panel shells in `terminal/terms.ts` and layout placeholders in `terminal/state.ts`. No new terminal backend. Done when: Panel ... | 163j | Sonnet |
-| 163l | Target native focus/menu/key delivery in the registry, `app_menu.rs`, `menuClose.ts` and the existing notification/deep-link callers. Done when: Focused-target mocks and ... | 163h, 163j, 163k | Sonnet |
+| 163l | Target native focus/menu/key delivery in the registry, `app_menu.rs`, `menuClose.ts` and the existing notification/deep-link callers. Done when: Focused-target mocks and ... | 163j, 163k | Sonnet |
 | 163m | Implement main hide/quit, owner-loss/reload and shop/runtime-switch lifecycle handling, preserving tray/outpost shutdown and owner-held buffers. No window restore. Done ... | 163l | Opus |
 | 163n | Final native/security/accessibility pass, packaged CSP checks, documentation/credits and release enablement after the lead's review. No new capability or scope. Done ... | 163m | Opus |
 
@@ -49,7 +44,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 102l-4 | Real answers: the owner's Anthropic key, cap and rate, in dev first | the owner |
 | 111e | Left of the old 111: native iPhone and Android apps (Live Activities and swipes need one) or the installed web app kept, Windows on ARM, a code-signing certificate for ... | the owner |
 | 141b | Signing apart from the build (the sixth read's M3, its first fix): the release and the nightly build with `tauri build --no-sign` and no secret, then one job on a fresh ... | the first signed release |
-| 153j | Hardening and the owner's check: the code requirement on a peer's audit token on signed builds (`SecCode`), the keychain's access list (no longer a gate: the owner, 30 ... | a signed build, 153g |
+| 153j | Hardening and the owner's check: the code requirement on a peer's audit token on signed builds (`SecCode`), the keychain's access list (no longer a gate: the owner, 30 ... | a signed build |
 | 180 | Which loop to make faster (the owner's "100x" of 29 Nov): the edit-and-test loop (only the tests a change touches, locally and in CI), CI's 12 to 14 minutes (the desktop ... | the owner |
 | 181 | Release signing: make the GitHub Environments `release` and `nightly` and move the signing secrets (item 141's steps in `docs/releasing.md`), and say whether a stable ... | the owner |
 | 182 | Merge pull request #1 (`pilot/week-1`) into `main` when happy, which turns on Dependabot, the weekly CodeQL scan and the Deploy dev and Release desktop buttons; then the ... | the owner |

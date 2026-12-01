@@ -9,10 +9,9 @@ changed (what was left, why the first one stopped). Remove an item's briefs once
 Codex helpers run with `.claude/skills/lead-merge/scripts/codex-run.sh`, Claude helpers on another signed-in Claude account
 with `claude-run.sh` beside it, each with its brief on standard input.
 
-| Item | Branch | Brief | State (1 Dec 2026, morning) |
+| Item | Branch | Brief | State (1 Dec 2026, noon) |
 | --- | --- | --- | --- |
-| 153e, terminals in the daemon | `feat/daemon-terminals` | `153e-codex.md` | Codex, from train 15's head |
-| 108j, the local network road | `feat/local-road` | `108j-codex.md`, then `108j-sonnet-continue.md` | Codex ran out of credits, a Claude helper hit its limit; a Claude Sonnet helper on another account finishing it |
-| 108g, the preview as pictures | `feat/preview-pictures` | `108g-codex.md`, then `108g-sonnet-continue.md` | The same as 108j |
-| 163g, the lane in the second window | `feat/lane-view` | `163g-sonnet.md` | A Claude Sonnet helper on another account, from train 14's head |
-| 163j, a terminal in the second window | `feat/terminal-display` | `163j-sonnet.md` | A Claude Sonnet helper on another account, from train 14's head |
+| 108j, the local network road | `feat/local-road` | `108j-codex.md`, `108j-sonnet-continue.md`, then `108j-opus-fix.md` and `108j-opus-fix-continue.md` | Held out of train 16 by the lead's review (the door token in the clear on the local road); a Claude Opus helper fixing it |
+| 153f, the page adopts kept terminals | `feat/daemon-page` | `153f-codex.md`, then `153f-sonnet.md` | Finished by a Claude Sonnet helper, CI green; the lead's review found a blocker (a live shell offered as kept); fixed in train 18 |
+| 153i, health and the machine | `feat/daemon-health` | `153i-sonnet.md` | Finished by a Claude Sonnet helper, CI green; in train 18 |
+| 163j, a terminal in the second window | `feat/terminal-display` | `163j-sonnet.md` | Finished by a Claude Sonnet helper, CI green; in train 18 |
