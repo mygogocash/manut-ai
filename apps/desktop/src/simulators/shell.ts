@@ -8,7 +8,7 @@
 // caps (`validateRaster`).
 //
 // In a plain browser (dev, e2e) with `window.__manutSimulators` set, that object stands in for the shell.
-import { PREVIEW_MAX_BYTES, SIM_ID, readSimListing, validateRaster, type SimDevice, type SimListing, type SimPlatform, type SimPower, type SimTool } from "@manut/machine-client";
+import { PREVIEW_MAX_BYTES, SIM_ID, readSimListing, simTypable, validateRaster, type SimDevice, type SimListing, type SimPlatform, type SimPower, type SimTool } from "@manut/machine-client";
 import { fromBase64Url } from "@manut/remote-channel";
 import { inTauri } from "../lib/tauri";
 
@@ -54,10 +54,9 @@ export function readPicture(raw: unknown): SimPicture {
   return { bytes, width: r.width as number, height: r.height as number };
 }
 
-/** What an Android device can be given to type from here: printable ASCII, as simulators.rs `text_ok` takes. */
-export function typable(text: string): boolean {
-  return text.length > 0 && new TextEncoder().encode(text).length <= 4096 && /^[\x20-\x7e]+$/.test(text);
-}
+/** What an Android device can be given to type from here: printable ASCII, as simulators.rs `text_ok` takes (shared with
+ *  every client as `simTypable`). */
+export const typable = simTypable;
 
 /** The fixed word a shell refusal carries, or `not_taken` for anything else. */
 export function refusal(error: unknown): string {

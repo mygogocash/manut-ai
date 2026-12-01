@@ -4,7 +4,7 @@
 // simulator. Erasing one is done on the machine itself, so it is not offered here.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { type MachinePreview, type MacRemote, type SimDevice, type SimListing, simTakesInput } from "@manut/machine-client";
+import { type MachinePreview, type MacRemote, type SimDevice, type SimListing, simTakesInput, simTypable } from "@manut/machine-client";
 import { OWNER_CARD, OWNER_TAP as TAP } from "../../ui/owner";
 import type { MacStrings } from "../strings";
 import { PreviewScreen } from "./Preview";
@@ -61,7 +61,8 @@ export function MachineSimulatorsPanel({ m, remote }: { m: MacStrings; remote: M
     {preview && !preview.preview.closed ? <>
       <p style={{ margin: 0, fontWeight: 600 }}>{preview.device.name}</p>
       {!simTakesInput(preview.device.id) && <p className="hint" style={{ margin: 0 }}>{m.sims.screenOnly}</p>}
-      <PreviewScreen m={m} preview={preview.preview} close={close} controls={simTakesInput(preview.device.id)} closeLabel={m.sims.closeScreen} />
+      <PreviewScreen m={m} preview={preview.preview} close={close} controls={simTakesInput(preview.device.id)} closeLabel={m.sims.closeScreen}
+        typable={{ accepts: simTypable, note: m.sims.ascii }} />
     </> : <>
       <div><button type="button" className="btn" style={TAP} aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? m.sims.close : m.sims.open}</button></div>
       {open && <div style={COLUMN}>

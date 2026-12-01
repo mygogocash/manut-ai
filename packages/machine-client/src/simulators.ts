@@ -44,3 +44,10 @@ export function readSimListing(raw: unknown): SimListing {
 export function simTakesInput(id: string): boolean {
   return id.startsWith("android:");
 }
+
+/** What an Android device can be given to type from here: printable ASCII of at most 4,096 bytes, as the shell takes
+ *  (`text_ok`). `input text` types with the virtual keyboard's key map, which has no key for a Thai letter or an emoji, so
+ *  a client says so before sending rather than leave the machine to refuse it without a word. */
+export function simTypable(text: string): boolean {
+  return text.length > 0 && text.length <= 4096 && /^[\x20-\x7e]+$/.test(text);
+}

@@ -8,8 +8,13 @@ const COLUMN: CSSProperties = { display: "flex", flexDirection: "column", gap: 8
 
 /** Only the current raster has an object address, released on replacement, close, hiding and unmount. Without `controls`
  *  (an iPhone simulator's screen, item 110, whose machine takes no tap or typing) it offers no Take control and no typing. */
-export function PreviewScreen({ m, preview, close, controls = true, closeLabel }: { m: MacStrings; preview: MachinePreview; close: () => void; controls?: boolean; closeLabel?: string }) {
+export function PreviewScreen({ m, preview, close, controls = true, closeLabel, typable }: {
+  m: MacStrings; preview: MachinePreview; close: () => void; controls?: boolean; closeLabel?: string;
+  /** What the machine can type, checked before sending, with the words that say why not (an Android device, item 110). */
+  typable?: { accepts: (text: string) => boolean; note: string };
+}) {
   const [url, setUrl] = useState<string | null>(null), [held, setHeld] = useState(false), [failed, setFailed] = useState<false | "unavailable" | "idle">(false), [text, setText] = useState("");
+  const [textNote, setTextNote] = useState<string | null>(null);
   const holdPointer = useRef<number | null>(null), holdKey = useRef<string | null>(null);
   const screenLease = useRef<{ preview: MachinePreview; turn: number } | null>(null);
   const failedRef = useRef(false);
@@ -74,9 +79,14 @@ export function PreviewScreen({ m, preview, close, controls = true, closeLabel }
     </div>
     {controls && <>
       <p className="hint" role="status">{held ? m.preview.held : m.preview.hold}</p>
-      <form style={COLUMN} onSubmit={(e) => { e.preventDefault(); if (held) void preview.text(text).then((ok) => { if (ok) setText(""); }); }}>
-        <div className="field"><label htmlFor={textId}>{m.preview.text}</label><input id={textId} className="input" value={text} maxLength={4096} onChange={(e) => setText(e.target.value)} /></div>
+      <form style={COLUMN} onSubmit={(e) => {
+        e.preventDefault();
+        if (typable && !typable.accepts(text)) { setTextNote(typable.note); return; }
+        if (held) void preview.text(text).then((ok) => { if (ok) setText(""); });
+      }}>
+        <div className="field"><label htmlFor={textId}>{m.preview.text}</label><input id={textId} className="input" value={text} maxLength={4096} onChange={(e) => { setText(e.target.value); setTextNote(null); }} /></div>
         <div><button type="submit" className="btn" style={TAP} disabled={!held || !text || failed !== false}>{m.preview.send}</button></div>
+        {textNote && <p role="alert" style={{ margin: 0 }}>{textNote}</p>}
       </form>
     </>}
   </div>;

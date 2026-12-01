@@ -87,6 +87,12 @@ it("offers Take control and typing on an Android device's screen", async () => {
   expect(await screen.findByRole("button", { name: m.preview.take })).toBeTruthy();
   expect(screen.getByLabelText(m.preview.text)).toBeTruthy();
   expect(screen.queryByText(m.sims.screenOnly)).toBeNull();
+  // Thai cannot be typed into the device, so the phone says so and sends nothing, rather than leave the machine to refuse it.
+  const text = vi.spyOn(s.preview, "text");
+  fireEvent.change(screen.getByLabelText(m.preview.text), { target: { value: "สวัสดี" } });
+  fireEvent.submit(screen.getByLabelText(m.preview.text).closest("form")!);
+  expect(await screen.findByText(m.sims.ascii)).toBeTruthy();
+  expect(text).not.toHaveBeenCalled();
 });
 
 it("says plainly when the machine has no simulators, or did not list them", async () => {

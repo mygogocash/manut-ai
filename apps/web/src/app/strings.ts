@@ -234,6 +234,7 @@ export const simWords = {
   "show": "Show screen",
   "closeScreen": "Close screen",
   "screenOnly": "An iPhone simulator shows its screen only. Taps and typing work on an Android device.",
+  "ascii": "Only English letters, digits and punctuation can be typed into an Android device from here.",
   "openFailed": "The simulator's screen could not open. Check that it is on, then try again."
 };
 

@@ -7,7 +7,7 @@ import { Machines } from "../src/machines";
 import { MachinePreview } from "../src/preview";
 import type { MacBackend } from "../src/remote";
 import type { MacLink, Message } from "../src/session";
-import { SIM_ID, readSimDevice, readSimListing, simTakesInput } from "../src/simulators";
+import { SIM_ID, readSimDevice, readSimListing, simTakesInput, simTypable } from "../src/simulators";
 import { memoryVault } from "../src/vault";
 import { ManualClock, StandInPasskeys, settle } from "./kit";
 
@@ -36,6 +36,11 @@ describe("reading a listing", () => {
     for (const bad of ["ios:all", "android:-no-window", "android:x y", "ios:", ""]) expect(SIM_ID.test(bad), bad).toBe(false);
     expect(simTakesInput(PIXEL)).toBe(true);
     expect(simTakesInput(IPHONE)).toBe(false);
+  });
+
+  it("says before sending what an Android device can be given to type", () => {
+    expect(simTypable("hello world 100%sure ~")).toBe(true);
+    for (const bad of ["", "สวัสดี", "café", "smile \u{1F600}", "tab\t", "a".repeat(4097)]) expect(simTypable(bad), bad).toBe(false);
   });
 });
 
