@@ -339,7 +339,8 @@ impl Views {
         // action by whether a hook exists: with one it says Download whatever the hook will answer, and never asks the
         // navigation hook, so a page's `<a download href="http://192.168.1.1/">`, or a Take control click on one, would make
         // WebKit request an address outside the origin gate. With none it says Cancel before any request is made, and
-        // installs no download delegate, so nothing can be written to this machine's disk. A test reads this file for it.
+        // installs no download delegate, so no code here or in wry picks a place on this machine's disk for a file. A test
+        // reads this file for it.
         let result = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(target))
             .title(title).inner_size(WIDTH as f64, HEIGHT as f64).max_inner_size(2048.0, 1536.0).focused(false).visible(true)
             .incognito(true).devtools(false)
