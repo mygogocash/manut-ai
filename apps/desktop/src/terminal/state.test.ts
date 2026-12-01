@@ -228,3 +228,84 @@ describe("a pane open in the second window", () => {
     expect(pressed).toHaveBeenCalledTimes(2);
   });
 });
+
+// Who takes the keyboard when a pane comes back from the second window (item 163p, the lead's review of 163k): a pane that returns on its own
+// (its program printed an inline picture, or the window stopped answering) must not take it from what the person is typing in, since the rest
+// of their words, Enter included, would run in the shell. `PaneBody` gives the keyboard to the focused pane when the panel's `focus` counter
+// moves, and `setPaneAway(null)` moves it only for the cases below, so these read that counter.
+describe("the keyboard when a pane comes back from the second window", () => {
+  const body = { id: "body" };
+  /** The page as it is when the keyboard is on `active`: an element is in the panel when `closest` finds its test id. Stubbed after the tab
+   *  is made, since opening the panel reads the page's active element with `instanceof HTMLElement`, which this environment has not. */
+  const keyboardOn = (active: unknown) => vi.stubGlobal("document", { body, activeElement: active });
+  const inPanel = { closest: (selector: string) => (selector === '[data-testid="termpanel"]' ? {} : null) };
+  const chatBox = { closest: () => null };
+  /** One tab with its one pane (1, 1) in the second window; the panel's `focus` counter as it stands then. */
+  const away = () => {
+    addTerminalTab();
+    expect(setPaneAway({ tabId: 1, paneId: 1 })).toBe(true);
+    return getTermPanel().focus;
+  };
+
+  it("takes the keyboard when nothing in the page has it, as when its own terminal left the page with it", () => {
+    const before = away();
+    keyboardOn(body);
+    setPaneAway(null);
+    expect(getTermPanel().focus).toBe(before + 1);
+    // a page that reports no element at all has it free as well
+    setPaneAway({ tabId: 1, paneId: 1 });
+    keyboardOn(null);
+    const again = getTermPanel().focus;
+    setPaneAway(null);
+    expect(getTermPanel().focus).toBe(again + 1);
+  });
+
+  it("takes the keyboard from inside the panel, which is where the person already is", () => {
+    const before = away();
+    keyboardOn(inPanel);
+    setPaneAway(null);
+    expect(getTermPanel().focus).toBe(before + 1);
+  });
+
+  it("leaves the keyboard where it is when the person is typing anywhere else, so the rest of their words do not reach the shell", () => {
+    const before = away();
+    keyboardOn(chatBox);
+    expect(setPaneAway(null)).toBe(true);
+    // the pane is back in its slot, and the counter that hands the keyboard to a pane did not move
+    expect(getTermPanel().tabs[0].panes[0].away).toBeUndefined();
+    expect(getTermPanel().focus).toBe(before);
+  });
+
+  it("takes the keyboard for the person's press of the placeholder's button, wherever it was, since they asked for the pane", () => {
+    const before = away();
+    keyboardOn(chatBox);
+    // the mover answers a press by putting the pane back before it returns, as windows/panePlacement.ts does
+    const off = onPaneReturn(() => void setPaneAway(null));
+    returnPane();
+    off();
+    expect(getTermPanel().tabs[0].panes[0].away).toBeUndefined();
+    expect(getTermPanel().focus).toBe(before + 1);
+  });
+
+  it("does not let a press that brought nothing back give the keyboard to a later return nobody asked for", () => {
+    const before = away();
+    keyboardOn(chatBox);
+    // a press the mover did nothing for (it was already on its way back, or the window was gone)
+    const off = onPaneReturn(() => undefined);
+    returnPane();
+    off();
+    expect(setPaneAway(null)).toBe(true);
+    expect(getTermPanel().focus).toBe(before);
+  });
+
+  it("gives the keyboard to nobody when another pane takes the window's place, since the window about to open takes it", () => {
+    addTerminalTab();
+    addTerminalTab();
+    setPaneAway({ tabId: 1, paneId: 1 });
+    const before = getTermPanel().focus;
+    keyboardOn(body);
+    // naming the other pane sends the first back and is not a return
+    expect(setPaneAway({ tabId: 2, paneId: 2 })).toBe(true);
+    expect(getTermPanel().focus).toBe(before);
+  });
+});

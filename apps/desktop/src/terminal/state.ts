@@ -190,11 +190,28 @@ export function paneIn(tabId: number, paneId: number): TermPane | null {
   return state.tabs.find((t) => t.key === tabId)?.panes.find((p) => p.id === paneId) ?? null;
 }
 
+/** True while the placeholder's button is being handled (`returnPane`): a pane that comes back during it was asked for by the person. */
+let pressing = false;
+
+/** Whether the keyboard is where a pane that has come back may take it from: on the page body (nothing has it, as when the pane's own
+ *  terminal left the page with it) or inside the panel. Anywhere else the person is typing in something, the chat box or a field, and a pane
+ *  that came back by itself must not take it from them (item 163p). A page with no document has no one to take it from. */
+function keyboardIsFree(): boolean {
+  if (typeof document === "undefined") return true;
+  const active = document.activeElement;
+  return !active || active === document.body || !!active.closest?.('[data-testid="termpanel"]');
+}
+
 /** The one pane shown in the second window, or none (item 163k). Its slot stays in its tab's layout, so it is the same place it comes back to
  *  and what is split, closed or moved around it moves the placeholder with it; `PaneBody` draws the placeholder in the slot and the
  *  pane's terminal and shell are left as they were. There is one second window, so naming a pane puts any other back. A pane that the
- *  tab named does not hold is no change. True when something changed. The keyboard goes back to a pane that had it by `PaneBody`, which
- *  gives it to the focused pane whenever its terminal is mounted again. */
+ *  tab named does not hold is no change. True when something changed.
+ *
+ *  A pane that comes back takes the keyboard only when the person asked for it (they pressed the placeholder's button) or when nothing else
+ *  has it (`keyboardIsFree`), and it takes it the way a pick does, by moving the panel's `focus` counter, which `PaneBody` hands to the
+ *  focused pane. A return nobody asked for (the program printed an inline picture, or the window stopped answering) moves nothing: the person
+ *  may be typing in the chat box, and the rest of their words, Enter included, would run in the shell. Naming another pane is not a return:
+ *  the window about to open takes the keyboard. */
 export function setPaneAway(at: PaneAddress | null): boolean {
   if (at && !paneIn(at.tabId, at.paneId)) return false;
   let changed = false;
@@ -213,7 +230,7 @@ export function setPaneAway(at: PaneAddress | null): boolean {
     return { ...tab, panes };
   });
   if (!changed) return false;
-  set({ tabs });
+  set({ tabs, ...(!at && (pressing || keyboardIsFree()) ? { focus: state.focus + 1 } : {}) });
   return true;
 }
 
@@ -226,7 +243,17 @@ export function onPaneReturn(handler: () => void): () => void {
     if (bringBack === handler) bringBack = null;
   };
 }
-export const returnPane = (): void => bringBack?.();
+/** The person pressed the placeholder's button. The mover answers by putting the pane back before `bringBack` returns (`goBack` moves to
+ *  `returning` before its first await, and the placement follows it at once), so the press only has to be known to `setPaneAway` while the
+ *  handler runs, and a press that brings nothing back leaves nothing behind for the next return to read. */
+export function returnPane(): void {
+  pressing = true;
+  try {
+    bringBack?.();
+  } finally {
+    pressing = false;
+  }
+}
 
 function putTab(tab: TermTab, patch: Partial<TermPanelState> = {}): void {
   set({ tabs: state.tabs.map((t) => (t.key === tab.key ? mirror(tab) : t)), ...patch });
