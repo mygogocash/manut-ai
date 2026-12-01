@@ -824,8 +824,12 @@ const CONFIRMATION_REVISION = 1;
 /// or declining.
 const CONFIRMATION_KIND = "command";
 
+/// Every deletion record's key starts with this. A confirmation's key starts `pilot-deletion-confirmation:`, which it
+/// does not match, so listing it reads the records alone (`confirmedDeletions`).
+const PILOT_DELETION_PREFIX = "pilot-deletion:";
+
 function pilotDeletionKey(tenant: string): string {
-  return `pilot-deletion:${enc(tenant)}`;
+  return `${PILOT_DELETION_PREFIX}${enc(tenant)}`;
 }
 
 function pilotDeletionConfirmationKey(tenant: string, id: string): string {
@@ -860,8 +864,14 @@ export function confirmationOpen(record: ApprovalRecord, now: number): boolean {
 /// else the one the record points at.
 export type StoredDeletion = { deletion: PilotDeletionRecord | null; confirmation: ApprovalRecord | null };
 
+/// A shop whose owner said yes to deleting it, as its deletion record keeps it after the shop is gone: the name the record
+/// kept, when the owner said yes (approval-core's decision time), and when the deletion finished, once the record says
+/// so. The pilot gate leaves such a shop out from that yes and names it instead (pilot-gate.ts).
+export type ConfirmedDeletion = { tenant: string; name: string; confirmedAt: string; deletedAt?: string };
+
 /// `/pilot-deletions` on AuthObject:
 /// - `GET ?tenant=`: the shop's deletion record and its current confirmation;
+/// - `GET /confirmed`: every deletion an owner said yes to, finished or not, for the pilot gate;
 /// - `GET /confirmation?tenant=&id=`: the record and one confirmation, for the owner's link;
 /// - `POST`: write the record, for a shop that never went live;
 /// - `POST /open`: open the owner's confirmation, or answer the one already open;
@@ -877,6 +887,8 @@ export async function pilotDeletionRoute(storage: DurableObjectStorage, request:
   const url = new URL(request.url);
   const tenant = url.searchParams.get("tenant") ?? "";
   if (request.method === "GET") {
+    // The one read that names no shop: the gate asks for every shop that has left it, finished or not.
+    if (url.pathname === "/pilot-deletions/confirmed") return json({ confirmed: await confirmedDeletions(storage) });
     if (!bounded(tenant)) return json({ error: "invalid_request" }, 400);
     if (url.pathname === "/pilot-deletions") return json(await readDeletionState(storage, tenant, null));
     if (url.pathname === "/pilot-deletions/confirmation") {
@@ -928,6 +940,34 @@ async function withdrawConfirmation(storage: DurableObjectStorage, tenant: strin
     return { outcome: approvedDeletion(stored) ? "approved" : "withdrawn" };
   });
   return json(answer);
+}
+
+/// Every deletion an owner said yes to, finished or not, for the pilot gate (pilot.ts, `readGate`). The records outlive the
+/// shops, so a shop whose deletion finished at once is still here, and that is the usual case: the yes runs the wipe. A
+/// record with no confirmation is an operator's deletion of a shop that never went live: nobody was asked, and such a shop
+/// had no trial, so it was never counted. A confirmation that waits, was declined or was withdrawn is no yes. The
+/// confirmations are read STORAGE_BATCH at a time, the most one read can name.
+async function confirmedDeletions(storage: DurableObjectStorage): Promise<ConfirmedDeletion[]> {
+  const records = await storage.list<PilotDeletionRecord>({ prefix: PILOT_DELETION_PREFIX });
+  const asked = [...records.values()].flatMap((record) => record.confirmationId
+    ? [{ record, key: pilotDeletionConfirmationKey(record.tenant, record.confirmationId) }]
+    : []);
+  const confirmed: ConfirmedDeletion[] = [];
+  for (let i = 0; i < asked.length; i += STORAGE_BATCH) {
+    const batch = asked.slice(i, i + STORAGE_BATCH);
+    const confirmations = await storage.get<ApprovalRecord>(batch.map((one) => one.key));
+    for (const { record, key } of batch) {
+      const confirmation = confirmations.get(key);
+      if (confirmation?.status !== "decided" || !approvedDeletion(confirmation)) continue;
+      confirmed.push({
+        tenant: record.tenant,
+        name: record.name,
+        confirmedAt: new Date(confirmation.decision.decidedAt).toISOString(),
+        ...(record.deletedAt ? { deletedAt: record.deletedAt } : {}),
+      });
+    }
+  }
+  return confirmed;
 }
 
 async function readDeletionState(storage: DurableObjectStorage, tenant: string, id: string | null): Promise<StoredDeletion> {

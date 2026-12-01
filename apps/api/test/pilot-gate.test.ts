@@ -53,7 +53,7 @@ describe("the gate's rules", () => {
     expect(ACTIVE_WINDOW_DAYS).toBe(7);
     expect(PAID_THRESHOLD_PERCENT).toBe(25);
     expect(ACTIVE_THRESHOLD_PERCENT).toBe(50);
-    expect(pilotGate([], at(START)).rules).toEqual({ trialDays: 14, priceSatang: 49900, activeWindowDays: 7 });
+    expect(pilotGate([], at(START), []).rules).toEqual({ trialDays: 14, priceSatang: 49900, activeWindowDays: 7 });
   });
 
   it("counts trial days on Bangkok's calendar, turning at midnight there and not at midnight UTC", () => {
@@ -166,7 +166,7 @@ describe("the cohort's two percentages", () => {
     const operators = [ended("a", true, true), ended("b", false, false)];
     // Paid and active long past day 14, and still left out: nobody chose it for the pilot.
     const selfServe = { ...ended("own", true, true), selfServe: true };
-    const gate = pilotGate([...operators, selfServe], now);
+    const gate = pilotGate([...operators, selfServe], now, []);
     expect(gate.shops.map((shop) => [shop.tenant, shop.selfServe, shop.inCohort])).toEqual([
       ["pilot:a", undefined, true],
       ["pilot:b", undefined, true],
@@ -176,17 +176,17 @@ describe("the cohort's two percentages", () => {
     expect(gate.cohort.paid).toEqual({ count: 1, percent: 50, thresholdPercent: 25, met: true });
     expect(gate.cohort.active).toEqual({ count: 1, percent: 50, thresholdPercent: 50, met: true });
     // Added by an operator, it counts as any other shop does.
-    const added = pilotGate([...operators, { ...selfServe, addedToCohort: true }], now);
+    const added = pilotGate([...operators, { ...selfServe, addedToCohort: true }], now, []);
     expect(added.shops[2]).toMatchObject({ selfServe: true, inCohort: true });
     expect(added.cohort.counted).toBe(3);
     expect(added.cohort.paid.count).toBe(2);
     // A self-serve shop alone is not enough data, however well it does.
-    expect(pilotGate([selfServe], now).cohort.status).toBe("not_enough_data");
+    expect(pilotGate([selfServe], now, []).cohort.status).toBe("not_enough_data");
   });
 
   it("counts only shops whose day 14 has passed", () => {
     const gate = pilotGate([...notCounted, ended("a", true, true), ended("b", false, true), ended("c", false, false),
-      ended("d", false, false)], now);
+      ended("d", false, false)], now, []);
     expect(gate.shops.map((shop) => [shop.tenant, shop.day, shop.trialEnded])).toEqual([
       ["pilot:mid", 10, false],
       ["pilot:day-14", 14, false],
@@ -208,14 +208,14 @@ describe("the cohort's two percentages", () => {
 
   it("is below the line when either share is under its line", () => {
     const shops = [ended("a", true, true), ended("b", false, true), ended("c", false, false), ended("d", false, false)];
-    expect(pilotGate([...shops, ended("e", false, false)], now).cohort).toEqual({
+    expect(pilotGate([...shops, ended("e", false, false)], now, []).cohort).toEqual({
       counted: 5,
       paid: { count: 1, percent: 20, thresholdPercent: 25, met: false },
       active: { count: 2, percent: 40, thresholdPercent: 50, met: false },
       status: "below_line",
     });
     // Paid meets its line, active does not.
-    expect(pilotGate([...shops, ended("e", true, false)], now).cohort).toMatchObject({
+    expect(pilotGate([...shops, ended("e", true, false)], now, []).cohort).toMatchObject({
       paid: { count: 2, percent: 40, met: true },
       active: { count: 2, percent: 40, met: false },
       status: "below_line",
@@ -224,20 +224,45 @@ describe("the cohort's two percentages", () => {
 
   it("rounds a share down to a whole percent, so it never shows a line it has not reached", () => {
     const shops = Array.from({ length: 200 }, (_, index) => ended(`s${index}`, false, index < 99));
-    expect(pilotGate(shops, now).cohort.active).toEqual({ count: 99, percent: 49, thresholdPercent: 50, met: false });
+    expect(pilotGate(shops, now, []).cohort.active).toEqual({ count: 99, percent: 49, thresholdPercent: 50, met: false });
     shops[150] = ended("s150", false, true);
-    expect(pilotGate(shops, now).cohort.active).toEqual({ count: 100, percent: 50, thresholdPercent: 50, met: true });
+    expect(pilotGate(shops, now, []).cohort.active).toEqual({ count: 100, percent: 50, thresholdPercent: 50, met: true });
   });
 
   it("has not enough data until some shop's day 14 has passed", () => {
     const empty = { count: 0, percent: null, met: false };
-    expect(pilotGate(notCounted, now).cohort).toEqual({
+    expect(pilotGate(notCounted, now, []).cohort).toEqual({
       counted: 0,
       paid: { ...empty, thresholdPercent: 25 },
       active: { ...empty, thresholdPercent: 50 },
       status: "not_enough_data",
     });
-    expect(pilotGate([], now).cohort.status).toBe("not_enough_data");
+    expect(pilotGate([], now, []).cohort.status).toBe("not_enough_data");
+  });
+
+  it("leaves a shop out from its owner's yes to deleting it, and names it with why, oldest yes first", () => {
+    // Ten shops past day 14, two of them paid: 20%, under the line. Then two that never paid leave: one still being
+    // deleted, whose records are still read, and one whose deletion finished, which the registry no longer lists.
+    const stayed = [ended("a", true, true), ended("b", true, true),
+      ...["c", "d", "e", "f", "g", "h"].map((name) => ended(name, false, false))];
+    const leaving = ended("x", false, false);
+    expect(pilotGate([...stayed, leaving, ended("y", false, false)], now, []).cohort.paid)
+      .toEqual({ count: 2, percent: 20, thresholdPercent: 25, met: false });
+
+    const gate = pilotGate([...stayed, leaving], now, [
+      { tenant: "pilot:x", name: "x", confirmedAt: "2027-01-05T03:00:00.000Z" },
+      { tenant: "pilot:y", name: "y", confirmedAt: "2027-01-02T03:00:00.000Z", deletedAt: "2027-01-02T03:00:05.000Z" },
+    ]);
+    expect(gate.shops.map((shop) => shop.tenant)).toEqual(stayed.map((shop) => shop.tenant));
+    // The paid share now meets its line only because two shops left, which is why the gate names them.
+    expect(gate.cohort.counted).toBe(8);
+    expect(gate.cohort.paid).toEqual({ count: 2, percent: 25, thresholdPercent: 25, met: true });
+    expect(gate.leftOut).toEqual([
+      { tenant: "pilot:y", name: "y", reason: "deletion_confirmed", confirmedAt: "2027-01-02T03:00:00.000Z",
+        deletedAt: "2027-01-02T03:00:05.000Z" },
+      { tenant: "pilot:x", name: "x", reason: "deletion_confirmed", confirmedAt: "2027-01-05T03:00:00.000Z" },
+    ]);
+    expect(pilotGate([...stayed, leaving], now, []).leftOut).toEqual([]);
   });
 });
 
@@ -293,13 +318,51 @@ function vaultUnreachable(): Env {
   return { ...bindings, CRED: wrapped };
 }
 
-/// A public request with its own source address, so the link routes' rate limit never trips across tests.
-async function call(path: string, init: RequestInit = {}): Promise<Response> {
+/// The Worker's environment with one kind of call to one namespace answering 500 the next `times` times, as when an
+/// object cannot be reached part way through a deletion. Every other call reaches the real objects.
+function failingCalls(binding: "TENANT" | "AUTH", method: string, path: string, times: number): Env {
+  let left = times;
+  const namespace = bindings[binding];
+  const wrapped = {
+    idFromName: (name: string) => namespace.idFromName(name),
+    get: (id: DurableObjectId) => {
+      const stub = namespace.get(id);
+      return {
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = new Request(input, init);
+          if (request.method === method && new URL(request.url).pathname === path && left > 0) {
+            left--;
+            return Response.json({ error: "fixture_call_failed" }, { status: 500 });
+          }
+          return stub.fetch(request);
+        },
+      };
+    },
+  } as unknown as DurableObjectNamespace;
+  return { ...bindings, [binding]: wrapped };
+}
+
+/// The Worker's environment with one shop's own object answering 500 to everything, as when its records cannot be read.
+function unreadableShop(tenant: string): Env {
+  const namespace = bindings.TENANT;
+  const shop = namespace.idFromName(`t:${tenant}`);
+  const wrapped = {
+    idFromName: (name: string) => namespace.idFromName(name),
+    get: (id: DurableObjectId) => id.equals(shop)
+      ? { fetch: async () => Response.json({ error: "fixture_shop_unreadable" }, { status: 500 }) }
+      : namespace.get(id),
+  } as unknown as DurableObjectNamespace;
+  return { ...bindings, TENANT: wrapped };
+}
+
+/// A public request with its own source address, so the link routes' rate limit never trips across tests, against the
+/// Worker's environment or one with a call failing (`failingCalls`).
+async function call(path: string, init: RequestInit = {}, target: Env = bindings): Promise<Response> {
   const request = new Request(`https://api.manut.test${path}`, init);
   // A /64 of its own: the ingress limits count a whole IPv6 /64 as one source.
   request.headers.set("cf-connecting-ip", `2001:db8:${crypto.randomUUID().replaceAll("-", "").slice(0, 8).match(/.{4}/g)!.join(":")}::1`);
   const context = createExecutionContext();
-  const response = await worker.fetch(request, bindings, context);
+  const response = await worker.fetch(request, target, context);
   await waitOnExecutionContext(context);
   return response;
 }
@@ -369,6 +432,29 @@ async function readGate(): Promise<PilotGate> {
 
 async function gateRow(tenant: string) {
   return (await readGate()).shops.find((shop) => shop.tenant === tenant);
+}
+
+/// The operator's request to delete a shop by its name: a live shop's owner is asked through a link (202), and a shop
+/// that never went live is deleted at once (200).
+async function askToDelete(tenant: string, confirmName: string) {
+  return admin<{ confirmUrl: string; deletedAt?: string }>("POST", "/v1/admin/pilot/deletions", { tenant, confirmName });
+}
+
+const deletionToken = (confirmUrl: string) => confirmUrl.split("/delete/")[1]!;
+
+/// The owner's answer through their deletion link, against the Worker's environment or one with a call failing.
+async function decideDeletion(token: string, approve: boolean, target: Env = bindings) {
+  const response = await call(`/v1/pilot/deletions/${token}/decision`, { method: "POST",
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ approve }) }, target);
+  return { status: response.status, body: (await response.json()) as { state: string; decidedAt?: string } };
+}
+
+/// The shop's row on the operator's list, which keeps a shop whose deletion stopped part way.
+async function listedShop(tenant: string) {
+  const listed = await admin<{ shops: { tenant: string; deleting?: { shopRecord: boolean } }[] }>("GET",
+    "/v1/admin/pilot/shops");
+  expect(listed.status).toBe(200);
+  return listed.body.shops.find((shop) => shop.tenant === tenant);
 }
 
 describe("a shop's trial start", () => {
@@ -562,6 +648,89 @@ describe("GET /v1/admin/pilot/gate", () => {
       await state.storage.put(Object.fromEntries(saved));
     });
     expect((await gateRow(tenant))?.trialStartedAt).toEqual(expect.any(String));
+  });
+});
+
+describe("the gate and a shop's deletion", () => {
+  // Earlier tests' shops are still in the registry, and their deletions in AuthObject: each test checks its own shop by
+  // tenant and the cohort by how much it moved.
+  it("leaves a shop out from its owner's yes, while its wipe is stopped short of its records and after it finishes", async () => {
+    const tenant = await newShop("Sabai Tea");
+    await connectLine(tenant); // live, so deleting it asks its owner
+    const start = await startedDaysAgo(tenant, 15); // day 16
+    await ownerDecided(tenant, start + 12 * DAY_MS); // day 13: active on day 14
+
+    // Asked and not yet answered, it still counts: nothing is deleted, and its owner may say no.
+    const asked = await askToDelete(tenant, "Sabai Tea");
+    expect(asked.status).toBe(202);
+    const waiting = await readGate();
+    expect(waiting.shops.find((shop) => shop.tenant === tenant)).toMatchObject({ trialEnded: true, activeOnDay14: "yes" });
+    expect(waiting.leftOut.some((shop) => shop.tenant === tenant)).toBe(false);
+    // A counted shop whose records cannot be read fails the gate rather than leave the cohort.
+    expect(await adminWith(unreadableShop(tenant), "GET", "/v1/admin/pilot/gate"))
+      .toEqual({ status: 503, body: { error: "gate_unavailable" } });
+
+    // The owner's yes runs the wipe, which stops before the shop's own object: its records are all still there, and the
+    // list shows it as deleting.
+    const decided = await decideDeletion(deletionToken(asked.body.confirmUrl), true,
+      failingCalls("TENANT", "POST", "/tenant-wipe", 1));
+    expect(decided.body).toMatchObject({ state: "deleting", decidedAt: expect.any(String) });
+    expect((await shopRecord(tenant)).trialStartedAt).toBe(new Date(start).toISOString());
+    expect((await listedShop(tenant))?.deleting).toEqual({ shopRecord: true });
+    const stopped = await readGate();
+    expect(stopped.shops.some((shop) => shop.tenant === tenant)).toBe(false);
+    expect(stopped.cohort.counted).toBe(waiting.cohort.counted - 1);
+    expect(stopped.cohort.active.count).toBe(waiting.cohort.active.count - 1);
+    expect(stopped.leftOut.find((shop) => shop.tenant === tenant)).toEqual({ tenant, name: "Sabai Tea",
+      reason: "deletion_confirmed", confirmedAt: decided.body.decidedAt });
+    // Once left out, its records are not read at all, so a wipe that left them unreadable cannot fail the gate.
+    expect((await adminWith(unreadableShop(tenant), "GET", "/v1/admin/pilot/gate")).status).toBe(200);
+
+    // The operator's same request finishes it. It stays left out and named, now with when the deletion finished.
+    const finished = await askToDelete(tenant, "Sabai Tea");
+    expect(finished.status).toBe(200);
+    const done = await readGate();
+    expect(done.shops.some((shop) => shop.tenant === tenant)).toBe(false);
+    expect(done.cohort.counted).toBe(stopped.cohort.counted);
+    expect(done.leftOut.find((shop) => shop.tenant === tenant)).toEqual({ tenant, name: "Sabai Tea",
+      reason: "deletion_confirmed", confirmedAt: decided.body.decidedAt, deletedAt: finished.body.deletedAt });
+  });
+
+  it("names a shop whose wipe stopped after its own records went, which it used to drop without a word", async () => {
+    const tenant = await newShop("Khao Man Gai Lek");
+    await connectLine(tenant);
+    await startedDaysAgo(tenant, 15);
+    const asked = await askToDelete(tenant, "Khao Man Gai Lek");
+    // Only taking the shop off the operator's list is left: its own records are gone, and the list still shows it.
+    const decided = await decideDeletion(deletionToken(asked.body.confirmUrl), true,
+      failingCalls("AUTH", "DELETE", "/pilot-shops", 1));
+    expect(decided.status).toBe(200);
+    expect((await listedShop(tenant))?.deleting).toEqual({ shopRecord: false });
+    const gate = await readGate();
+    expect(gate.shops.some((shop) => shop.tenant === tenant)).toBe(false);
+    expect(gate.leftOut.find((shop) => shop.tenant === tenant)).toEqual({ tenant, name: "Khao Man Gai Lek",
+      reason: "deletion_confirmed", confirmedAt: decided.body.decidedAt });
+  });
+
+  it("keeps counting a shop whose owner said no, and leaves alone one that never went live", async () => {
+    const kept = await newShop("Baan Mali");
+    await connectLine(kept);
+    await startedDaysAgo(kept, 15);
+    const asked = await askToDelete(kept, "Baan Mali");
+    expect((await decideDeletion(deletionToken(asked.body.confirmUrl), false)).body.state).toBe("declined");
+    // Never connected and never consented: the operator deletes it alone, nobody said yes, and it never counted.
+    const neverLive = await newShop("Kanom Jeen");
+    expect((await askToDelete(neverLive, "Kanom Jeen")).status).toBe(200);
+
+    const gate = await readGate();
+    expect(gate.shops.find((shop) => shop.tenant === kept)).toMatchObject({ trialEnded: true });
+    expect(gate.shops.some((shop) => shop.tenant === neverLive)).toBe(false);
+    expect(gate.leftOut.some((shop) => shop.tenant === kept || shop.tenant === neverLive)).toBe(false);
+  });
+
+  it("answers 503 rather than count a shop whose owner may have said yes", async () => {
+    expect(await adminWith(failingCalls("AUTH", "GET", "/pilot-deletions/confirmed", 1), "GET", "/v1/admin/pilot/gate"))
+      .toEqual({ status: 503, body: { error: "gate_unavailable" } });
   });
 });
 
