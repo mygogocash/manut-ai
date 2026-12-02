@@ -2,12 +2,13 @@ import { DurableObject } from "cloudflare:workers";
 import { verifyStripeSignature } from "./connectors/stripe";
 import { keyTag, openSecret, sealSecret, type SealedSecret } from "./cred-crypto";
 import { HOOK_INDEX_NAME } from "./hook-index";
-import { DELIVERY_ID, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
+import { DELIVERY_ID, HOOK_ASK, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_NOT_KEPT, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
 import { RELAY_DIGEST } from "./relay";
 import { type ResealCount, resealStore, type ResealStore, sameSeal } from "./reseal";
 
 /// One webhook address (item 109, hooks.ts), named `hook:<id>`. It keeps only these: `claim` (which Mac the address
-/// belongs to, by host id, its kind and its secret, sealed, and the secret before it until the Mac confirms the new one),
+/// belongs to, by host id, its kind and its secret, sealed, the secret before it until the Mac confirms the new one, and
+/// the version of the Mac's ask that gave it; see `Claim`),
 /// which only that Mac's relay object writes, over the Mac's authenticated socket; `indexedAt`, when it last wrote itself
 /// into the index of addresses (item 109a); `seen:<delivery id>`, the senders' own ids it took, each for SEEN_MS;
 /// `seenCount`, how many of those it holds; `takenInHour`, how many it took in this clock hour (item 109b); and
@@ -35,10 +36,19 @@ import { type ResealCount, resealStore, type ResealStore, sameSeal } from "./res
 
 /// `before` is the secret the address had before its Mac gave it a new one (item 109b, the reviewers' case 3(d)), kept
 /// sealed beside it until the Mac confirms that it holds the new one (`confirm`) or a delivery signed with the new one
-/// comes. The Mac shows a new GitHub secret only once the relay's answer reached it in time, so a new secret whose answer
-/// was lost is one nobody holds, while GitHub still signs with the one before; deliveries signed with that one are taken
-/// meanwhile, so the card's Ready stays true.
-type Claim = { id: string; host: string; kind: HookKind; sealed: SealedSecret; before?: SealedSecret; at: number };
+/// comes. The Mac shows a new GitHub secret only once the relay's answer reached it in time, and confirms it only once its
+/// page showed it, so a new secret whose answer was lost, or came while no page could show it, is one nobody holds, while
+/// GitHub still signs with the one before; deliveries signed with that one are taken meanwhile, so the card's Ready stays
+/// true.
+///
+/// `fresh` marks a secret that replaced another and that nothing has shown its sender holds yet (item 109b): set by every
+/// claim but an address's first, and gone with `before` at the confirm or the first delivery signed with it. A fresh secret
+/// with no `before` beside it (the one it replaced opened under no configured key) is one the sender may not sign with,
+/// so the address tells its relay object, as it tells a seal that does not open, and the Mac's card goes on asking for a
+/// secret (`unshown`). `ask` is the version the Mac's `hook` named (hooks.ts HOOK_ASK), which its `confirm` must name.
+type Claim = {
+  id: string; host: string; kind: HookKind; sealed: SealedSecret; before?: SealedSecret; fresh?: true; ask?: string; at: number;
+};
 /// What storage may hold under `claim`. Item 109's first code kept the secret itself, with no seal (see `isSealedClaim`).
 type StoredClaim = Omit<Claim, "sealed" | "before"> & { sealed?: unknown; before?: unknown; secret?: unknown };
 /// A clock hour (hours since 1970) and how many deliveries the address took in it (item 109b).
@@ -211,12 +221,19 @@ function claimResealStore(storage: DurableObjectStorage): ResealStore<SealRecord
   };
 }
 
-/// The seal a new secret keeps beside it (item 109b): the one kept already, which its sender held last for certain, else
-/// the secret being replaced; and only one a configured key opens (`open`, their tags), since one no key opens could check
-/// nothing. A secret given after one whose answer was lost replaces that one, never the one before it.
+/// The seal a new secret keeps beside it (item 109b): the last its sender held for certain, which is the one kept already
+/// while the secret being replaced is still fresh, else that secret; and only one a configured key opens (`open`, their
+/// tags), since one no key opens could check nothing. A secret nothing showed its sender holds is never kept, so a secret
+/// given after one whose answer was lost replaces that one, never the one before it.
 function keptBefore(held: Claim, open: ReadonlySet<string>): SealedSecret | undefined {
-  if (held.before && open.has(held.before.keyTag)) return held.before;
-  return open.has(held.sealed.keyTag) ? held.sealed : undefined;
+  const last = held.fresh ? held.before : held.sealed;
+  return last !== undefined && open.has(last.keyTag) ? last : undefined;
+}
+
+/// Whether the claim's secret is fresh with no secret before it kept (item 109b): its sender may well sign with neither, so
+/// the Mac's card asks for a secret, as for a seal that does not open.
+function unshown(claim: Claim): boolean {
+  return claim.fresh === true && claim.before === undefined;
 }
 
 /// Whether a check found the delivery signed with the secret it was given: every answer but 401 comes after the
@@ -300,17 +317,23 @@ export class HookObject extends DurableObject {
     // count are storage's alone. The re-seal comes before the relay and the index (item 109b): retiring the previous key
     // waits on it, and either of those may be slow.
     const count = await this.reseal();
-    if (due) await this.dailyCheck(claim, count, now);
+    if (!due) return;
+    // Read again: the re-seal may have written the claim under the new key, and the daily check's guards compare seals with
+    // the claim as it is stored now (CodeRabbit on #161). One let go meanwhile is not checked.
+    const held = await this.ctx.storage.get<StoredClaim>("claim");
+    if (held && isSealedClaim(held)) await this.dailyCheck(held, count, now);
   }
 
   /// The daily check's calls out (items 109a and 109b). The relay object of the address's Mac says whether it still keeps
   /// the address: an address whose release never arrived (the relay forgot the Mac, or the release failed) is forgotten
   /// within a day, so none wakes daily for ever or stays in the index (threat model RT-1). It hears too whether the seal
-  /// opens, so the Mac's card asks for the secret again while it does not. A relay that does not answer leaves the
-  /// address as it is, to ask again the next day. Then the address writes itself into the index of addresses again.
+  /// opens, so the Mac's card asks for the secret again while it does not, or while the secret is one nobody may hold
+  /// (`unshown`). A relay that does not answer leaves the address as it is, to ask again the next day. Then the address
+  /// writes itself into the index of addresses again.
   private async dailyCheck(claim: Claim, count: ResealCount | null, now: number): Promise<void> {
     // With no key to seal under, the vault cannot say whether the seal opens, so the relay is told what it was told last.
-    const heard = await this.tellRelay(claim, count === null ? null : count.unreadable.includes("sealed"), true);
+    const asks = count === null ? null : count.unreadable.includes("sealed") || unshown(claim);
+    const heard = await this.tellRelay(claim, asks, true);
     if (heard === "gone") return this.forgetIfStill(claim);
     await this.reindex(claim.id, now);
   }
@@ -369,8 +392,13 @@ export class HookObject extends DurableObject {
 
   /// The operator's re-seal reaching this address through the index (hooks-reseal.ts, item 109a), with `{ id }`, the id the
   /// index holds for it: the secret sealed again under the current key now, not at the daily check, and that check set
-  /// again should it have been lost. Answers `{ held: true }` with the vault's counts, by seal, the unreadable ones as a
-  /// number: a count is all the operator needs, and nothing here names the Mac. 503 when the vault has no usable key.
+  /// again should it have been lost. Answers `{ held: true }` with the counts, by seal: what the re-seal did (`resealed`,
+  /// `current`), and, from the claim as it is stored once it is done, how many seals still need the previous key
+  /// (`remaining`) and how many no configured key opens (`unreadable`), which need no key that is set. Both come from
+  /// storage then, not from what the re-seal found as it began (item 109b, CodeRabbit on #161): a new secret written while
+  /// it worked can move a seal from one slot to the other, and a count taken from both could cancel a seal that still
+  /// needs the previous key. A count is all the operator needs, and nothing here names the Mac. 503 when the vault has no
+  /// usable key.
   ///
   /// An address that holds no claim takes itself out of the index and answers `{ held: false }` (item 109b). The walk used
   /// to take such an id out itself, after its whole page had answered, which could remove a claim written meanwhile (the
@@ -394,8 +422,16 @@ export class HookObject extends DurableObject {
     await this.alarmBy(Date.now() + CLAIM_CHECK_MS);
     const count = await this.reseal();
     if (count === null) return Response.json({ error: "vault_not_configured" }, { status: 503 });
-    const { resealed, current, unreadable, remaining } = count;
-    return Response.json({ held: true, resealed, current, unreadable: unreadable.length, remaining });
+    const tags = await this.openTags();
+    const now = await keyTag(this.hookEnv.CRED_KEY ?? "").catch(() => null);
+    let remaining = 0;
+    let unreadable = 0;
+    for (const record of await claimResealStore(this.ctx.storage).live()) {
+      if (record.sealed.keyTag === now) continue;
+      if (tags.has(record.sealed.keyTag)) remaining++;
+      else unreadable++;
+    }
+    return Response.json({ held: true, resealed: count.resealed, current: count.current, unreadable, remaining });
   }
 
   /// Whether `id` is this address's own, so the walk's id can never take another address out of the index.
@@ -410,24 +446,29 @@ export class HookObject extends DurableObject {
   /// the answer is 503 (the Mac hears `hook_failed`). The address's first claim writes it into the index of addresses
   /// before the claim is kept; a later one does not write there (item 109a), and the daily check (`reindex`) puts back
   /// one the index lost. A new secret of the same kind keeps the one before it beside it (`before`, item 109b) until the
-  /// Mac confirms the new one. A claim during which the address was let go is not written (`forgets`, item 109b).
+  /// Mac confirms the new one, under the version its `hook` named (`ask`, optional for a Mac that names none). A claim
+  /// during which the address was let go is not written (`forgets`, item 109b).
   private async claim(request: Request): Promise<Response> {
-    const body = (await request.json().catch(() => null)) as Partial<Record<keyof StoredClaim, unknown>> | null;
-    if (body === null || typeof body !== "object" || typeof body.id !== "string" || !HOOK_ID.test(body.id) ||
-        typeof body.host !== "string" || !RELAY_DIGEST.test(body.host) || typeof body.kind !== "string" ||
-        !HOOK_KINDS.has(body.kind) || typeof body.secret !== "string" || !HOOK_SECRET.test(body.secret)) {
-      return empty(400);
-    }
+    // Counted, and the releases noted, before the body is read (item 109b): reading it lets other requests in, and a
+    // release that comes then let the address go after this claim was asked.
+    const forgets = this.forgets;
     this.claimsOut++;
     try {
-      return await this.claimAs(body.id, body.host, body.kind as HookKind, body.secret);
+      const body = (await request.json().catch(() => null)) as Partial<Record<keyof StoredClaim, unknown>> | null;
+      if (body === null || typeof body !== "object" || typeof body.id !== "string" || !HOOK_ID.test(body.id) ||
+          typeof body.host !== "string" || !RELAY_DIGEST.test(body.host) || typeof body.kind !== "string" ||
+          !HOOK_KINDS.has(body.kind) || typeof body.secret !== "string" || !HOOK_SECRET.test(body.secret) ||
+          (body.ask !== undefined && (typeof body.ask !== "string" || !HOOK_ASK.test(body.ask)))) {
+        return empty(400);
+      }
+      return await this.claimAs(forgets, body.id, body.host, body.kind as HookKind, body.secret, body.ask);
     } finally {
       this.claimsOut--;
     }
   }
 
-  private async claimAs(id: string, host: string, kind: HookKind, secret: string): Promise<Response> {
-    const forgets = this.forgets;
+  private async claimAs(forgets: number, id: string, host: string, kind: HookKind, secret: string, ask: string | undefined):
+    Promise<Response> {
     let sealed: SealedSecret;
     try {
       sealed = await sealSecret(secret, this.hookEnv.CRED_KEY ?? "");
@@ -456,7 +497,10 @@ export class HookObject extends DurableObject {
     if (this.forgets !== forgets) return empty(503);
     if (held && (held.host !== host || held.id !== id)) return empty(409);
     const before = held && isSealedClaim(held) && held.kind === kind ? keptBefore(held, open) : undefined;
-    const claim = { id, host, kind, sealed, ...(before ? { before } : {}), at: Math.floor(now / 1000) } satisfies Claim;
+    const claim = {
+      id, host, kind, sealed, ...(before ? { before } : {}), ...(held ? { fresh: true as const } : {}), ...(ask ? { ask } : {}),
+      at: Math.floor(now / 1000),
+    } satisfies Claim;
     await this.ctx.storage.put(first ? { claim, [INDEXED_AT]: now } : { claim });
     return empty(200);
   }
@@ -471,16 +515,24 @@ export class HookObject extends DurableObject {
     return tags;
   }
 
-  /// The Mac holds the secret it gave last (item 109b): its relay object passes on the Mac's `confirm`, sent once the
-  /// answer to its `hook` reached it in time, so the secret before it is no longer taken. 404 for an address that holds no
-  /// claim, 409 for another Mac's.
+  /// The Mac holds the secret its `hook` `ask` gave (item 109b): its relay object passes on the Mac's `confirm`, sent once
+  /// its page showed the secret, so the secret is no longer fresh and the one before it is no longer taken. 200 once the
+  /// claim holds that secret settled; 404 for an address that holds no claim; 409 for another Mac's, or when the claim now
+  /// holds another secret, which its own `confirm` settles. A settled secret's seal is new, so the relay object takes the
+  /// 200 as saying it opens, and so does `sealTold` here.
   private async confirm(request: Request): Promise<Response> {
-    const body = (await request.json().catch(() => null)) as { host?: unknown } | null;
-    if (typeof body?.host !== "string" || !RELAY_DIGEST.test(body.host)) return empty(400);
+    const body = (await request.json().catch(() => null)) as { host?: unknown; ask?: unknown } | null;
+    if (typeof body?.host !== "string" || !RELAY_DIGEST.test(body.host) || typeof body.ask !== "string" ||
+        !HOOK_ASK.test(body.ask)) {
+      return empty(400);
+    }
     const held = await this.ctx.storage.get<StoredClaim>("claim");
     if (!held || !isSealedClaim(held)) return empty(404);
-    if (held.host !== body.host) return empty(409);
-    if (held.before !== undefined) await this.ctx.storage.put("claim", withoutBefore(held));
+    if (held.host !== body.host || held.ask !== body.ask) return empty(409);
+    if (held.before !== undefined || held.fresh) {
+      await this.ctx.storage.put("claim", settled(held));
+      await this.ctx.storage.delete(SEAL_TOLD);
+    }
     return empty(200);
   }
 
@@ -533,11 +585,13 @@ export class HookObject extends DurableObject {
     if (now && isSealedClaim(now) && sameSeal(now.sealed, claim.sealed)) await this.forget();
   }
 
-  /// Tells the Mac's relay object whether the address's seal opens (item 109b), so the Mac's card asks for the secret again
-  /// while it does not, and hears whether it still keeps the address: `listed`, `gone` (404: the Mac no longer keeps it),
-  /// or `unknown` (no answer, or webhooks off there). It calls only when what the relay was last told (`sealTold`)
-  /// differs, or `always` (the daily check, which asks whether the address is kept as well); `unreadable` null tells it
-  /// what it was told last.
+  /// Tells the Mac's relay object whether the address's card should ask for a secret (item 109b): its seal opens under no
+  /// configured key, or its secret is one nobody may hold (`unshown`). It hears back whether the relay still keeps the
+  /// address: `listed`, `gone` (410, the relay's own word that the Mac no longer keeps it), or `unknown` (no answer, 503
+  /// while webhooks are off there, or any other answer, such as the 404 a relay object answers for a path it does not
+  /// know, which one still running code from before `/hook-check` gives: it says nothing of the address, so it never lets
+  /// one go). It calls only when what the relay was last told (`sealTold`) differs, or `always` (the daily check, which
+  /// asks whether the address is kept as well); `unreadable` null tells it what it was told last.
   private async tellRelay(claim: Claim, unreadable: boolean | null, always = false): Promise<"listed" | "gone" | "unknown"> {
     const told = (await this.ctx.storage.get<boolean>(SEAL_TOLD)) === true;
     const now = unreadable ?? told;
@@ -554,7 +608,7 @@ export class HookObject extends DurableObject {
     } catch {
       return "unknown";
     }
-    if (status === 404) return "gone";
+    if (status === HOOK_NOT_KEPT) return "gone";
     if (status !== 200) return "unknown";
     // Kept only for the claim it was about: one written meanwhile is told at its own first delivery or daily check.
     const held = await this.ctx.storage.get<StoredClaim>("claim");
@@ -595,8 +649,10 @@ export class HookObject extends DurableObject {
       }
       return empty(503);
     }
-    // A seal that opens again (a key put back) is told too, so the card stops asking.
-    if ((await this.tellRelay(claim, false)) === "gone") {
+    // A seal that opens again (a key put back) is told too, so the card stops asking; but not while the secret is one
+    // nobody may hold (`unshown`): the card goes on asking until the Mac confirms it, or a delivery signed with it comes,
+    // which the next delivery tells.
+    if ((await this.tellRelay(claim, unshown(claim))) === "gone") {
       await this.forgetIfStill(claim);
       return empty(401);
     }
@@ -611,8 +667,8 @@ export class HookObject extends DurableObject {
   }
 
   /// Checks one delivery with the address's open secret, or with the one before it while that is kept (`previous`), and
-  /// hands it to the Mac's relay object. A delivery signed with the secret now shows that its sender holds it, so the one
-  /// before it is no longer kept (item 109b).
+  /// hands it to the Mac's relay object. A delivery signed with the secret now shows that its sender holds it, so the
+  /// secret is settled: no longer fresh, and the one before it no longer kept (item 109b).
   private async take(claim: Claim, secret: string, previous: string | null, request: Request): Promise<Response> {
     const env = this.hookEnv;
     const raw = await request.arrayBuffer();
@@ -622,7 +678,7 @@ export class HookObject extends DurableObject {
       : checkStripe(key, raw, request.headers, now);
     let checked = await check(secret);
     if (signedWith(checked)) {
-      if (claim.before) await this.dropBefore(claim);
+      if (claim.before !== undefined || claim.fresh) await this.settle(claim);
     } else if (previous !== null) {
       checked = await check(previous);
     }
@@ -650,10 +706,10 @@ export class HookObject extends DurableObject {
     } catch {
       answer = null;
     }
-    if (answer?.status === 404) {
-      // The Mac no longer keeps this address, and its release never arrived: it is forgotten now, and from now on
-      // answers as an address nobody keeps.
-      await this.forget();
+    if (answer?.status === HOOK_NOT_KEPT) {
+      // The Mac no longer keeps this address, and its release never arrived: it is forgotten now, and from now on answers
+      // as an address nobody keeps; unless its Mac kept it again with a new secret while the relay was asked (item 109b).
+      await this.forgetIfStill(claim);
       return empty(401);
     }
     if (!answer?.ok) {
@@ -664,11 +720,12 @@ export class HookObject extends DurableObject {
     return empty(200);
   }
 
-  /// No longer keeps the secret before the one now (item 109b), if the claim still holds `claim`'s.
-  private async dropBefore(claim: Claim): Promise<void> {
+  /// Settles the secret now (item 109b), if the claim still holds `claim`'s: no longer fresh, and the one before it no longer
+  /// kept.
+  private async settle(claim: Claim): Promise<void> {
     const held = await this.ctx.storage.get<StoredClaim>("claim");
-    if (held && isSealedClaim(held) && held.before && sameSeal(held.sealed, claim.sealed)) {
-      await this.ctx.storage.put("claim", withoutBefore(held));
+    if (held && isSealedClaim(held) && (held.before !== undefined || held.fresh) && sameSeal(held.sealed, claim.sealed)) {
+      await this.ctx.storage.put("claim", settled(held));
     }
   }
 
@@ -687,8 +744,8 @@ export class HookObject extends DurableObject {
   }
 }
 
-/// A claim without the secret before its own.
-function withoutBefore(claim: Claim): Claim {
-  const { before: _before, ...rest } = claim;
+/// A claim whose secret is settled: not fresh, and without the secret before its own.
+function settled(claim: Claim): Claim {
+  const { before: _before, fresh: _fresh, ...rest } = claim;
   return rest;
 }

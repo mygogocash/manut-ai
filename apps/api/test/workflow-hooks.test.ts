@@ -107,9 +107,15 @@ function newAddress(): string {
   return base64url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-async function keepHook(mac: Socket, id: string, kind = "github", secret = kind === "github" ? SECRET : STRIPE_SECRET) {
-  mac.send({ t: "hook", v: 1, id, kind, secret });
+async function keepHook(mac: Socket, id: string, kind = "github", secret = kind === "github" ? SECRET : STRIPE_SECRET,
+  ask?: string) {
+  mac.send({ t: "hook", v: 1, id, kind, secret, ...(ask ? { ask } : {}) });
   return (await mac.next()) as Message;
+}
+
+/// A version for one `hook` (item 109b), as the Mac makes it: 16 random bytes.
+function newAsk(): string {
+  return base64url(crypto.getRandomValues(new Uint8Array(16)));
 }
 
 /// A Mac with one address of `kind` kept for it.
@@ -502,10 +508,12 @@ describe("a delivery starts only what its address is for", () => {
     expect(await keepHook(mac, extra)).toEqual({ t: "error", v: 1, code: "hook_limit", id: extra });
     expect(await storedIn(hookStub(extra))).toEqual({});
     const renewed = "a-new-secret-for-the-same-address-0123";
-    expect(await keepHook(mac, ids[0]!, "github", renewed)).toEqual({ t: "hook", v: 1, id: ids[0] });
+    const ask = newAsk();
+    expect(await keepHook(mac, ids[0]!, "github", renewed, ask)).toEqual({ t: "hook", v: 1, id: ids[0], ask });
     // the secret before works until the Mac confirms it holds the new one (item 109b)
-    mac.send({ t: "confirm", v: 1, id: ids[0] });
-    await vi.waitFor(async () => expect((await claimOf(ids[0]!)).before).toBeUndefined());
+    mac.send({ t: "confirm", v: 1, id: ids[0], ask });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id: ids[0], ask });
+    expect((await claimOf(ids[0]!)).before).toBeUndefined();
     await bare(await deliverGitHub(ids[0]!, pullRequest()), 401);
     await bare(await deliverGitHub(ids[0]!, pullRequest(), { secret: renewed }), 200);
   });
@@ -515,6 +523,8 @@ describe("a delivery starts only what its address is for", () => {
       { t: "hook", v: 1, id: "short", kind: "github", secret: SECRET },
       { t: "hook", v: 1, id: newAddress(), kind: "gitlab", secret: SECRET },
       { t: "hook", v: 1, id: newAddress(), kind: "github", secret: "too short" },
+      { t: "hook", v: 1, id: newAddress(), kind: "github", secret: SECRET, ask: "not a version" },
+      { t: "confirm", v: 1, id: newAddress() },
       { t: "unhook", v: 1, id: 7 },
       { t: "taken", v: 1, hook: newAddress(), id: "has space" },
     ]) {
@@ -1279,6 +1289,21 @@ function indexStandIn(id: string, around: (request: Request, real: DurableObject
   });
 }
 
+/// Has address `id`'s object reach its Mac's relay object through `around`, which is handed each request and the real
+/// relay's stub, so a test can stand in for a relay running other code, or hold an answer.
+function relayStandIn(id: string, around: (request: Request, real: DurableObjectStub) => Promise<Response>): Promise<void> {
+  return runInDurableObject(hookStub(id), (instance) => {
+    const object = instance as unknown as { env: Record<string, unknown> };
+    object.env = {
+      ...object.env,
+      RELAY: {
+        idFromName: (name: string) => bindings.RELAY.idFromName(name),
+        get: (target: DurableObjectId) => ({ fetch: (request: Request) => around(request, bindings.RELAY.get(target)) }),
+      },
+    };
+  });
+}
+
 /// A claim asked of address `id`'s object directly, as a relay object asks one.
 function claimAt(id: string, host: string, secret = SECRET, kind = "github"): Promise<Response> {
   return hookStub(id).fetch(new Request("https://hook/claim", {
@@ -1443,15 +1468,21 @@ describe("a claim the relay gave up on leaves the address as the Mac knows it (i
       // the address's object wrote the new secret; its answer never reached the relay
       throw new Error("lost");
     });
-    expect(await keepHook(mac, id, "github", lost)).toEqual({ t: "error", v: 1, code: "hook_failed", id });
+    const [lostAsk, newerAsk] = [newAsk(), newAsk()];
+    expect(await keepHook(mac, id, "github", lost, lostAsk)).toEqual({ t: "error", v: 1, code: "hook_failed", id, ask: lostAsk });
     // The Mac showed nothing, so GitHub still signs with the secret before: taken, and the card's Ready holds.
     await bare(await deliverGitHub(id, pullRequest()), 200);
     expect(((await mac.next()) as Message).t).toBe("delivery");
     // The person tries again: this one is kept and shown, and the Mac confirms it holds it.
-    expect(await keepHook(mac, id, "github", newer)).toEqual({ t: "hook", v: 1, id });
+    expect(await keepHook(mac, id, "github", newer, newerAsk)).toEqual({ t: "hook", v: 1, id, ask: newerAsk });
     expect((await claimOf(id)).before).toEqual(expect.objectContaining({ keyTag: await keyTag(VAULT_KEY) }));
-    mac.send({ t: "confirm", v: 1, id });
-    await vi.waitFor(async () => expect((await claimOf(id)).before).toBeUndefined());
+    // a confirm that names another ask than the claim's settles nothing, and the Mac hears that it is done all the same
+    mac.send({ t: "confirm", v: 1, id, ask: lostAsk });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask: lostAsk });
+    expect((await claimOf(id)).before).toBeDefined();
+    mac.send({ t: "confirm", v: 1, id, ask: newerAsk });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask: newerAsk });
+    expect((await claimOf(id)).before).toBeUndefined();
     await bare(await deliverGitHub(id, pullRequest()), 401);
     await bare(await deliverGitHub(id, pullRequest(), { secret: lost }), 401);
     await bare(await deliverGitHub(id, pullRequest(), { secret: newer }), 200);
@@ -1490,11 +1521,50 @@ describe("a claim the relay gave up on leaves the address as the Mac knows it (i
       asked.push(`${request.method} ${new URL(request.url).pathname}`);
       return real.fetch(request);
     });
-    mac.send({ t: "confirm", v: 1, id: newAddress() });
-    mac.send({ t: "confirm", v: 1, id });
-    await vi.waitFor(() => expect(asked).toEqual(["POST /confirm"]));
-    mac.send({ t: "confirm", v: 1, id: "short" });
+    const [stranger, ask] = [newAddress(), newAsk()];
+    // one the Mac does not keep has nothing to confirm: no object is asked, and the Mac hears it is done
+    mac.send({ t: "confirm", v: 1, id: stranger, ask });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id: stranger, ask });
+    mac.send({ t: "confirm", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+    expect(asked).toEqual(["POST /confirm"]);
+    mac.send({ t: "confirm", v: 1, id: "short", ask });
     await mac.closed;
+  });
+
+  it("acknowledges no confirm the address's object did not answer, so the Mac sends it again at its next ready", async () => {
+    const { host, mac, id } = await macWithHook();
+    const ask = newAsk();
+    expect(await keepHook(mac, id, "github", "a-new-secret-whose-confirm-is-lost-0123", ask)).toEqual({ t: "hook", v: 1, id, ask });
+    await standIn(host, async (request, real) => {
+      if (new URL(request.url).pathname === "/confirm") throw new Error("not reached");
+      return real.fetch(request);
+    });
+    mac.send({ t: "confirm", v: 1, id, ask });
+    // the next thing the Mac hears is the answer to its next hook, not a `confirmed`
+    const other = newAddress();
+    expect(await keepHook(mac, other)).toEqual({ t: "hook", v: 1, id: other });
+    expect((await claimOf(id)).before).toBeDefined();
+  });
+
+  it("counts a confirm that reaches an address's object against the hour's hooksPerHour (item 109b)", async () => {
+    const original = RelayObject.hooksPerHour;
+    RelayObject.hooksPerHour = 2;
+    try {
+      // the address's first claim is the hour's first ask
+      const { mac, id } = await macWithHook();
+      const ask = newAsk();
+      mac.send({ t: "confirm", v: 1, id, ask });
+      // the second: the object answered it, so the Mac hears it is done
+      expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+      const other = newAddress();
+      expect(await keepHook(mac, other)).toEqual({ t: "error", v: 1, code: "hook_failed", id: other });
+      // past the hour's allowance a confirm is not passed on, nor acknowledged: the Mac sends it again later
+      mac.send({ t: "confirm", v: 1, id, ask });
+      expect(await keepHook(mac, other)).toEqual({ t: "error", v: 1, code: "hook_failed", id: other });
+    } finally {
+      RelayObject.hooksPerHour = original;
+    }
   });
 
   it("seals the secret before again at a rotation too, and counts it in the walk", async () => {
@@ -1601,12 +1671,52 @@ describe("the Mac hears when its address's secret cannot be opened (item 109b)",
     expect(await keepHook(mac, other)).toEqual({ t: "hook", v: 1, id: other });
     const back = await connectMac(host);
     expect(back.ready).toMatchObject({ hooks: [id, other], unreadable: [id] });
-    // the person pastes Stripe's secret again: sealed under the current key, the mark goes, and Stripe's retry is taken
-    expect(await keepHook(back.mac, id, "stripe")).toEqual({ t: "hook", v: 1, id });
+    // the person pastes Stripe's secret again: sealed under the current key, the mark goes once the Mac confirms it, and
+    // Stripe's retry is taken
+    const ask = newAsk();
+    expect(await keepHook(back.mac, id, "stripe", STRIPE_SECRET, ask)).toEqual({ t: "hook", v: 1, id, ask });
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "stripe", unreadable: true }, [other]: { kind: "github" } });
+    back.mac.send({ t: "confirm", v: 1, id, ask });
+    expect(await back.mac.next()).toEqual({ t: "unreadable", v: 1, ids: [] });
+    expect(await back.mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
     expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "stripe" }, [other]: { kind: "github" } });
     await bare(await deliverStripe(id, paid.body), 200);
     expect(((await back.mac.next()) as Message).id).toBe(paid.event);
     expect((await connectMac(host)).ready.unreadable).toBeUndefined();
+  });
+
+  it("goes on asking for a secret while the new one nobody confirmed is the only one kept, so a late answer never turns it Ready (item 109b)", async () => {
+    const { host, mac, id } = await macWithHook();
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: undefined });
+    await bare(await deliverGitHub(id, pullRequest()), 503);
+    expect(await mac.next()).toEqual({ t: "unreadable", v: 1, ids: [id] });
+    // A new secret is kept, and its answer came after the Mac stopped waiting: nobody was shown it, so the Mac confirms
+    // nothing. The secret before opens under no key, so none is kept beside the new one.
+    const late = "a-new-secret-whose-answer-came-late-0123";
+    const ask = newAsk();
+    expect(await keepHook(mac, id, "github", late, ask)).toEqual({ t: "hook", v: 1, id, ask });
+    expect((await claimOf(id)).before).toBeUndefined();
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "github", unreadable: true } });
+    // GitHub still signs with the secret before: refused, and the card is not told it is well
+    await bare(await deliverGitHub(id, pullRequest()), 401);
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("indexedAt", Date.now() - CLAIM_CHECK_MS));
+    expect(await runDurableObjectAlarm(hookStub(id))).toBe(true);
+    const back = await connectMac(host);
+    expect(back.ready).toMatchObject({ hooks: [id], unreadable: [id] });
+    // a delivery signed with the new secret shows its sender holds it: settled, and the card is told at the next one
+    await bare(await deliverGitHub(id, pullRequest(), { secret: late }), 200);
+    expect(((await back.mac.next()) as Message).t).toBe("delivery");
+    await bare(await deliverGitHub(id, pullRequest(), { secret: late }), 200);
+    expect(await back.mac.next()).toEqual({ t: "unreadable", v: 1, ids: [] });
+  });
+
+  it("keeps no secret nobody confirmed beside a newer one, so a second late answer goes on asking too (item 109b)", async () => {
+    const { mac, id } = await macWithHook();
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: undefined });
+    expect(await keepHook(mac, id, "github", "a-first-new-secret-nobody-was-shown-0123", newAsk())).toMatchObject({ t: "hook" });
+    expect(await keepHook(mac, id, "github", "a-second-new-secret-nobody-was-shown-0123", newAsk())).toMatchObject({ t: "hook" });
+    const claim = await claimOf(id);
+    expect([claim.fresh, claim.before]).toEqual([true, undefined]);
   });
 
   it("is told when a key put back opens it again", async () => {
@@ -1671,5 +1781,130 @@ describe("the third read's nits (item 109b)", () => {
       answered.open();
     }
     expect(await alarm).toBe(true);
+  });
+});
+
+describe("the relay's own word that its Mac no longer keeps an address (item 109b)", () => {
+  beforeEach(emptyIndex);
+
+  it("is 410, at a daily check and at a delivery; the 404 a relay running older code answers for a path it does not know lets nothing go", async () => {
+    const { id } = await macWithHook();
+    // a relay object still running code from before `/hook-check` (or `/hook-delivery`) answers what its catch-all answers
+    await relayStandIn(id, async () => Response.json({ error: "not_found" }, { status: 404 }));
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("indexedAt", Date.now() - CLAIM_CHECK_MS));
+    expect(await runDurableObjectAlarm(hookStub(id))).toBe(true);
+    expect((await claimOf(id)).id).toBe(id);
+    expect(await indexed()).toEqual([id]);
+    // not taken, so its sender tries again, and the address stays
+    await bare(await deliverGitHub(id, pullRequest()), 503);
+    expect((await claimOf(id)).id).toBe(id);
+    // the relay's own word lets it go
+    await relayStandIn(id, async () => new Response(null, { status: 410 }));
+    await bare(await deliverGitHub(id, pullRequest()), 401);
+    expect(await storedIn(hookStub(id))).toEqual({});
+  });
+
+  it("is what the relay object answers for an address its Mac does not keep, and it answers 404 only for a path it does not know", async () => {
+    const { host, id } = await macWithHook();
+    const ask = (path: string, body: unknown) => relayStub(host.hostID).fetch(new Request(`https://relay${path}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    }));
+    const stranger = newAddress();
+    await bare(await ask("/hook-check", { hook: stranger, unreadable: false }), 410);
+    await bare(await ask("/hook-delivery", { hook: stranger, id: "evt_1", event: "github.pull_request.opened", at: 1 }), 410);
+    await bare(await ask("/hook-check", { hook: id, unreadable: false }), 200);
+    expect((await ask("/hook-checks", { hook: id, unreadable: false })).status).toBe(404);
+  });
+
+  it("lets an address go at a delivery its relay no longer keeps, but not a new secret its Mac gave it while the relay was asked", async () => {
+    const { host, id } = await macWithHook();
+    const reached = gate();
+    const answered = gate();
+    await relayStandIn(id, async (request, real) => {
+      if (new URL(request.url).pathname !== "/hook-delivery") return real.fetch(request);
+      reached.open();
+      await answered.wait;
+      return new Response(null, { status: 410 });
+    });
+    const delivery = deliverGitHub(id, pullRequest());
+    await reached.wait;
+    const renewed = "a-new-secret-given-while-the-relay-was-asked-0123";
+    expect((await claimAt(id, host.hostID, renewed)).status).toBe(200);
+    answered.open();
+    // its body was made while another request was in the object, so only its status is read
+    expect((await delivery).status).toBe(401);
+    expect(await openSecret((await claimOf(id)).sealed, VAULT_KEY)).toBe(renewed);
+  });
+});
+
+describe("what the fourth read left (item 109b)", () => {
+  beforeEach(emptyIndex);
+
+  it("does not write a claim whose release came while its body was still being read", async () => {
+    const host = await freshHost();
+    const id = newAddress();
+    const sent = gate();
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        await sent.wait;
+        controller.enqueue(encoder.encode(JSON.stringify({ id, host: host.hostID, kind: "github", secret: SECRET })));
+        controller.close();
+      },
+    });
+    const claim = hookStub(id).fetch(new Request("https://hook/claim", {
+      method: "PUT", headers: { "content-type": "application/json" }, body,
+    }));
+    try {
+      // counted as out from its start, before its body is read
+      await vi.waitFor(async () =>
+        expect(await runInDurableObject(hookStub(id), (instance) => (instance as unknown as { claimsOut: number }).claimsOut)).toBe(1));
+      const release = await hookStub(id).fetch(new Request("https://hook/claim", {
+        method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ host: host.hostID }),
+      }));
+      expect(release.status).toBe(200);
+    } finally {
+      sent.open();
+    }
+    await bare(await claim, 503);
+    expect(await storedIn(hookStub(id))).toEqual({});
+  });
+
+  it("lets go at a daily check that seals its secret again an address its relay no longer keeps (CodeRabbit on #161)", async () => {
+    const { host, id } = await macWithHook();
+    await runInDurableObject(relayStub(host.hostID), (_instance, state) => state.storage.put("hooks", {}));
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("indexedAt", Date.now() - CLAIM_CHECK_MS));
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: VAULT_KEY });
+    expect(await runDurableObjectAlarm(hookStub(id))).toBe(true);
+    expect(await storedIn(hookStub(id))).toEqual({});
+    expect(await indexed()).toEqual([]);
+  });
+
+  it("adds up the seals that need the previous key and those no key opens apart, never one from the other (CodeRabbit on #161)", async () => {
+    const id = newAddress();
+    await indexStub().fetch(new Request("https://hook-index/addresses", {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [id] }),
+    }));
+    // an address whose secret before needs the previous key while the secret now opens under none
+    const page = await walkPage({
+      idFromName: (name: string) => bindings.HOOK.idFromName(name),
+      get: () => ({ fetch: async () => Response.json({ held: true, resealed: 0, current: 0, unreadable: 1, remaining: 1 }) }),
+    } as unknown as DurableObjectNamespace);
+    expect(page).toMatchObject({ addresses: 1, unreadable: 1, remaining: 1 });
+  });
+
+  it("answers the walk from its claim as stored once re-sealed, counting the seals no key opens apart from those that need the previous key", async () => {
+    const { mac, id } = await macWithHook();
+    expect(await keepHook(mac, id, "github", "a-new-secret-not-yet-confirmed-0123", newAsk())).toMatchObject({ t: "hook" });
+    // the secret before under a key no setting holds; the one now under the previous key, which the re-seal moves
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: undefined });
+    const answer = await hookStub(id).fetch(new Request("https://hook/reseal", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }),
+    }));
+    expect(await answer.json()).toEqual({ held: true, resealed: 0, current: 0, unreadable: 2, remaining: 0 });
+    await setSwitches(hookStub(id), { CRED_KEY_PREVIOUS: VAULT_KEY });
+    const again = await hookStub(id).fetch(new Request("https://hook/reseal", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }),
+    }));
+    expect(await again.json()).toEqual({ held: true, resealed: 2, current: 0, unreadable: 0, remaining: 0 });
   });
 });

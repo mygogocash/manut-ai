@@ -39,7 +39,8 @@ export type HooksResealEnv = {
 /// on after, or null when this was the last page.
 type Walked = { addresses: number; resealed: number; current: number; unreadable: number; remaining: number; next: string | null };
 
-/// One address's answer to `/reseal`, as hook-object.ts gives it.
+/// One address's answer to `/reseal`, as hook-object.ts gives it: `remaining` and `unreadable` count apart, from the claim as
+/// stored once its re-seal was done.
 type Answer = { held: false } | { held: true; resealed: number; current: number; unreadable: number; remaining: number };
 
 function json(data: unknown, status = 200): Response {
@@ -109,8 +110,9 @@ export async function hooksResealRoute(request: Request, url: URL, env: HooksRes
     walked.resealed += answer.resealed;
     walked.current += answer.current;
     walked.unreadable += answer.unreadable;
-    // The vault's count of what still carries another key's seal includes a seal no key opens, which needs no key set.
-    walked.remaining += Math.max(0, answer.remaining - answer.unreadable);
+    // Apart already, each from the claim as stored once its re-seal was done (hook-object.ts `resealNow`, item 109b), so
+    // one is never taken from the other.
+    walked.remaining += answer.remaining;
   }
   const { next: _next, ...counts } = walked;
   await appendAudit(env, HOOKS_AUDIT_TENANT, { actor: { kind: "operator", email: await operatorIdentity(ctx) },
