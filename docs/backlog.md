@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 14, ready to build 30, waiting on another item 11, waiting on the owner 34, later 14, parked 4.
+In flight 14, ready to build 31, waiting on another item 14, waiting on the owner 34, later 14, parked 4.
 
 ## In flight (14)
 
@@ -29,7 +29,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 241 | `feat/iphone-push` | Push to the iPhone app through APNs (the owner, 3 Dec): first whether a Worker reaches APNs, which speaks HTTP/2 only; then the relay's APNs client (a token JWT from the ... | Opus |
 | 245 | `fix/panel-max-flake` | `e2e/panel-max.spec.ts`'s "restore-slide double-click whose second press lands on bare header background maximises 10 of 10" failed twice on 203's push run (46929000141 ... | Sonnet |
 
-## Ready to build (30)
+## Ready to build (31)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -65,11 +65,14 @@ Everything each depends on is done, and nothing waits on the owner.
 | 280 | An editor chosen for one project (`docs/backlog-notes.md:23-24`, `docs/t3code-parity.md:125`): Settings › Developer › Editor holds one choice for all projects ... | Sonnet |
 | 281 | The look's leftovers (`docs/design-audit.md:15`, `:82`, `:94`, `:146`; `docs/motion.md:75`): the 196 font sizes of 10 to 11.5px in 31 stylesheets raised or retired, with ... | Sonnet |
 | 282 | Lane review, Viewed and project-command words in ko, ja and zh (`docs/code-editor.md:1534`; rows 145, 146, 167h): the English copies left in those dictionaries ... | Sonnet |
+| 295 | Three flaky Rust tests on CI's macOS runner (the 3 Dec reports of 204, 207, 209 and 241; `docs/handoff.md`, "Known flaky tests") ... | Sonnet |
 
-## Waiting on another item (11)
+## Waiting on another item (14)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
+| 109c | What 109b's reviews left in webhooks (`docs/decisions/109b-hooks-left.md`, the rows on what is left for row 109c): a confirm the Mac has not heard `confirmed` for lives ... | 109b | Opus |
+| 205a | What 205 left in masking (`docs/decisions/205-mask-in-rust.md`): key blocks with `\r\n` line ends, which both the package and the core show unmasked today (with the ... | 205 | Opus |
 | 213 | Adopt, do not reset: chats (item 207): a page that loads takes up the chats the app's process still runs instead of stopping them (`chat_close_all` in `reset()`). The ... | 212 | Opus |
 | 214 | Adopt, do not reset: terminals the page started (item 207): `session_close_all` on load gives way to an adoption, with a ring of each terminal's output and its modes ... | 213 | Sonnet |
 | 216 | Asks in the core (item 207): each agent ask (`approval.request`, `clarify.request`) is opened as an approval-core record in the core when its adapter emits it, decided ... | 213, 215 | Opus |
@@ -81,6 +84,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 273 | Richer workflows (`docs/code-editor.md:3310-3311`): steps that branch, wait or ask the person, and a run on another project's lane settings (a level per workflow, which ... | 271 | Opus |
 | 274 | Webhooks without the relay, and late redelivery (row 109, "Left"): a webhook-only mode, and a delivery more than a day after a pull request opened. Size M | 109b, 192 | Opus |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
+| 296 | A release rehearsal before the next desktop release, for Tauri 2.13 (item 204, #177's "Needs the lead"): its bundler adds a pacman target to `"all"` and fetches a ... | 204 | Sonnet |
 
 ## Waiting on the owner (34)
 
