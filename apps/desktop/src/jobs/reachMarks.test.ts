@@ -77,7 +77,7 @@ describe("Buddy's note (item 102l-3)", () => {
   });
 
   it("counts its length in characters as the API does, so a note of characters that take two units is not refused for the units they take", () => {
-    const fill = (chars: number, filler: string) => `${BUDDY_NOTE_HEAD}\n${filler.repeat(chars - [...BUDDY_NOTE_HEAD].length - [...BUDDY_NOTE_END].length - 2)}\n${BUDDY_NOTE_END}`;
+    const fill = (chars: number, filler: string) => `${BUDDY_NOTE_HEAD}\n${filler.repeat(chars - Array.from(BUDDY_NOTE_HEAD).length - Array.from(BUDDY_NOTE_END).length - 2)}\n${BUDDY_NOTE_END}`;
     for (const filler of ["x", ASTRAL]) {
       expect([...fill(BUDDY_NOTE_MAX, filler)]).toHaveLength(BUDDY_NOTE_MAX);
       expect(isBuddyNote(fill(BUDDY_NOTE_MAX, filler)), filler).toBe(true);

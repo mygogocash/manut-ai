@@ -264,7 +264,7 @@ export class MockShellHost implements ShellHost {
           setTimeout(() => s.exit(Number(quit[1] ?? 0)), 10);
           return;
         }
-        const body = line === "pwd" ? [s.cwd] : line === "git log --oneline" ? GIT_LOG : line === "pnpm test" ? TEST_RUN : line ? [`${line}`] : [];
+        const body = line === "pwd" ? [s.cwd] : line === "git log --oneline" ? GIT_LOG : line === "pnpm test" ? TEST_RUN : line ? [line] : [];
         s.out(`\r\n${body.map((l) => `${l}\r\n`).join("")}${this.prompt(s.cwd)}`);
       } else if (ch === "\x04" && !s.line) {
         // Ctrl+D at an empty prompt: the shell logs out

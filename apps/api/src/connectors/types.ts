@@ -40,7 +40,7 @@ export class ConnectorError extends Error {
     | "scope_escape";
   readonly retryAfter?: number | undefined;
 
-  constructor(code: ConnectorError["code"], message: string, retryAfter?: number | undefined) {
+  constructor(code: ConnectorError["code"], message: string, retryAfter?: number) {
     super(message);
     this.code = code;
     this.retryAfter = retryAfter;

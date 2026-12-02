@@ -14,7 +14,7 @@ import { HttpHost } from "./host";
 import { HttpRuntime } from "./index";
 import { decodeFact, decodeFacts, decodeSource } from "./memory";
 import { ApiSession } from "./session";
-import { fakeApi, keptPlain, learned, memoryCacheStore, memoryVault, ORIGIN, serveShop, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, useMicrotaskCrypto, type FakeApi, type ServedShops } from "./testkit";
+import { fakeApi, keptPlain, learned, memoryCacheStore, memoryVault, ORIGIN, serveShop, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, useMicrotaskCrypto, type FakeApi } from "./testkit";
 
 const NOW = T0 + 600_000;
 const OWNER_A = shopToken(SHOP_A.id, "owner");

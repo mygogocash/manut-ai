@@ -1051,7 +1051,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         try {
           results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
         } catch (e) {
-          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }));
+          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
         }
       }
       const sent = toWire(promptText(text, results), skillNames.get(bot) ?? []);
@@ -1587,7 +1587,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         try {
           results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
         } catch (e) {
-          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }));
+          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
         }
       }
       const sent = promptText(text, results);

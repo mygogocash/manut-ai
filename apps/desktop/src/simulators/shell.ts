@@ -96,7 +96,7 @@ export function simulatorShell(): SimulatorShell | null {
     try {
       return await (await import("@tauri-apps/api/core")).invoke<T>(command, args);
     } catch (error) {
-      throw new Error(refusal(error));
+      throw new Error(refusal(error), { cause: error });
     }
   };
   return {

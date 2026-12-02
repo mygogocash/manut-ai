@@ -75,7 +75,7 @@ describe("Settings › Sharing and access", () => {
     const html = view({}, { consenting: true });
     expect(html).toContain('data-testid="remote-consent"');
     const text = words(html);
-    for (const key of CONSENT_POINTS) expect(text).toContain(DICT.en[key].replace(/'/g, "'"));
+    for (const key of CONSENT_POINTS) expect(text).toContain(DICT.en[key]);
     expect(DICT.en["rm.consent.operator"]).toMatch(/^\[Owner to write: .*\]$/);
     for (const l of LANGS) {
       expect(DICT[l]["rm.consent.operator"], l).toMatch(/^\[.*\]$/);

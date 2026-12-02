@@ -9,6 +9,7 @@ import type { TaskHost } from "../tasks/host";
 import type { TaskItem } from "../tasks/types";
 import { ChatPullView } from "../sessions/SessionView";
 import { t } from "../i18n";
+import { withoutTags } from "../testkit/html";
 
 // the chat's own branch: a lane's, or the one its folder had when it was read
 const WHERE = { cwd: "/code/site", root: "/code/site", home: "/home/you", branch: "fix/qr" };
@@ -168,7 +169,7 @@ describe("where the link shows", () => {
     await noteChatPull(host(), "agent:s1", end(), WHERE);
     const html = renderToString(<ChatPullView pull={chatPullOf("agent:s1")} onOpen={() => {}} />);
     expect(html).toContain('data-testid="session-pull"');
-    expect(html.replace(/<[^>]*>/g, "")).toContain(t("lane.pr", { n: 41, state: t("tasks.st.open") }));
+    expect(withoutTags(html)).toContain(t("lane.pr", { n: 41, state: t("tasks.st.open") }));
     expect(renderToString(<ChatPullView pull={null} onOpen={() => {}} />)).toBe("");
   });
 });

@@ -271,10 +271,6 @@ export class HookObject extends DurableObject {
   /// removal (`resealNow`, `forget`) and a claim's addition cannot cross on the way and leave a held claim out of it.
   private indexTurn: Promise<unknown> = Promise.resolve();
 
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
-    super(ctx, env);
-  }
-
   private get hookEnv(): HookEnv {
     return this.env as unknown as HookEnv;
   }

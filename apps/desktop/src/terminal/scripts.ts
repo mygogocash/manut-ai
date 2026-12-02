@@ -92,7 +92,7 @@ function scriptFolder(s: TerminalScript, focused = focusedScriptFolder()): strin
 export async function saveScript(value: TerminalScript): Promise<void> {
   const s = readScript(value);
   if (!s) throw new Error(t("scripts.invalid"));
-  try { await getShellHost().checkScript(s.commands, s.mode); } catch (e) { throw new Error(scriptError(e)); }
+  try { await getShellHost().checkScript(s.commands, s.mode); } catch (e) { throw new Error(scriptError(e), { cause: e }); }
   await loadScriptFolders();
   scriptFolder(s);
   const list = getScripts();

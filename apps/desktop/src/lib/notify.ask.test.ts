@@ -87,7 +87,6 @@ async function settled() {
 /** Waits until `n` notifications have gone to the system. */
 const shown = (n: number) => vi.waitFor(() => expect(h.sent).toHaveLength(n), { timeout: 4000, interval: 5 });
 
-const PATH = "/v1/approvals/action-1/decision";
 const press = async (actionId: string, id: unknown) => {
   await h.listener!({ actionId, inputValue: null, notification: { id } });
   await settled();

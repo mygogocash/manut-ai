@@ -1671,7 +1671,9 @@ export class TaskObject extends DurableObject {
     const parsed = await readJsonBody<{ type?: unknown }>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
     const { raw, value: envelope } = parsed;
-    const spec = typeof envelope.type === "string" ? COMMANDS[envelope.type] : undefined;
+    // Only a string names a command, so the type is read once and the label stored with the change below is a string too.
+    const type = typeof envelope.type === "string" ? envelope.type : "";
+    const spec = type ? COMMANDS[type] : undefined;
     if (!spec) return Response.json({ error: "unknown_command" }, { status: 400 });
     const idempotencyKey = request.headers.get("idempotency-key");
     if (!idempotencyKey) return Response.json({ error: "idempotency_key_required" }, { status: 400 });
@@ -1719,7 +1721,7 @@ export class TaskObject extends DurableObject {
       stored,
       { ...stored, state: spec.to, updatedAt: new Date().toISOString() },
       stamps,
-      `command:${envelope.type}`,
+      `command:${type}`,
     );
     await this.storeIdem(idempotencyKey, hash, 200, doc);
     return Response.json(doc);
@@ -2408,7 +2410,7 @@ export class TaskObject extends DurableObject {
 
   /// The ids `pruneExpired` noted that the shop's lookup has not yet taken.
   private async lookupGone(): Promise<string[]> {
-    const noted = await this.ctx.storage.get<unknown>(LOOKUP_GONE);
+    const noted = await this.ctx.storage.get(LOOKUP_GONE);
     return Array.isArray(noted) ? noted.filter(isReportableRequestId) : [];
   }
 

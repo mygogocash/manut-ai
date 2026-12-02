@@ -267,11 +267,11 @@ describe("a display of the terminal", () => {
     const h = setup();
     const port = h.begin();
     h.bind(port, 7);
-    let addon: ImageAddon | null = null;
+    const made: ImageAddon[] = [];
     class Probe extends ImageAddon {
       constructor(o?: ConstructorParameters<typeof ImageAddon>[0]) {
         super(o);
-        addon = this;
+        made.push(this);
       }
     }
     attachImages(h.term, Probe, false, () => h.owner.pictureAdded());
@@ -283,7 +283,7 @@ describe("a display of the terminal", () => {
     const generation = h.owner.generation;
     expect(h.owner.active).toBe("presentation");
     // a picture arrives: the display's copy has no add-on and would drift, so its generation ends
-    (addon as unknown as { _storage: { addImage(i: { width: number; height: number }, o: object): number } })._storage.addImage({ width: 14, height: 28 }, { scrolling: true, layer: "top", zIndex: 0, cursorPos: "vt340" });
+    (made.at(-1) as unknown as { _storage: { addImage(i: { width: number; height: number }, o: object): number } })._storage.addImage({ width: 14, height: 28 }, { scrolling: true, layer: "top", zIndex: 0, cursorPos: "vt340" });
     expect(h.owner.generation).toBeGreaterThan(generation);
     expect(h.owner.needsSnapshot).toBe(true);
     expect(h.owner.active).toBeNull();

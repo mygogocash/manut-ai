@@ -282,18 +282,18 @@ describe("a terminal the window can keep showing", () => {
     // the image add-on reads window.ImageBitmap when it drops a picture; the window's client adds and removes its listeners
     vi.stubGlobal("window", Object.assign(Object.create(globalThis), { addEventListener: () => undefined, removeEventListener: () => undefined }));
     const r = rig();
-    let addon: ImageAddon | null = null;
+    const made: ImageAddon[] = [];
     class Probe extends ImageAddon {
       constructor(o?: ConstructorParameters<typeof ImageAddon>[0]) {
         super(o);
-        addon = this;
+        made.push(this);
       }
     }
     attachImages(r.canonical, Probe, false, () => r.owner.pictureAdded());
     await r.port.output("text");
     await r.bind();
     await r.live();
-    (addon as unknown as { _storage: { addImage(i: { width: number; height: number }, o: object): number } })._storage.addImage({ width: 14, height: 28 }, { scrolling: true, layer: "top", zIndex: 0, cursorPos: "vt340" });
+    (made.at(-1) as unknown as { _storage: { addImage(i: { width: number; height: number }, o: object): number } })._storage.addImage({ width: 14, height: 28 }, { scrolling: true, layer: "top", zIndex: 0, cursorPos: "vt340" });
     await until(() => r.ends.length === 1, "the display to end");
     expect(r.ends).toEqual([["refused", "images"]]);
     expect(r.owner.active).toBe("main");
