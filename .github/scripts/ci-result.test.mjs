@@ -1,0 +1,112 @@
+// Tests for ci.yml's `result` job (item 194), run by `node --test` (the root `pnpm test` does, and CI's script-test step).
+// It is the one check the "Protect main" ruleset requires, so a pull request into main merges, by hand or by GitHub's
+// auto-merge, only once it is green. It must therefore wait for every other job, run even when the run is cancelled,
+// and pass only when each job passed or was skipped. This reads the job out of ci.yml and runs its own script against
+// stand-in results.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const ci = readFileSync(join(here, "..", "workflows", "ci.yml"), "utf8");
+
+/** A job's key at the `jobs:` map's indent, as YAML and GitHub read one: a letter or _ first, then letters, digits, - or
+ *  _, plain or quoted, with nothing after its colon but spaces or a comment. A narrower pattern (lower case and hyphens
+ *  only) let a job written `lint_docs:`, `Lint:`, `lint: # x` or `lint: ` go unseen (the lead's review of #145). */
+const JOB_KEY = /^ {2}(["']?)([A-Za-z_][A-Za-z0-9_-]*)\1:[ \t]*(?:#.*)?$/gm;
+
+/** The `jobs:` map's text: from its line to the next key at the top level, or the end. */
+function jobsSection(text) {
+  const at = text.indexOf("\njobs:\n");
+  assert.notEqual(at, -1, "the workflow has a jobs map");
+  const body = text.slice(at + "\njobs:\n".length);
+  const end = body.search(/^[^\s#]/m);
+  return end === -1 ? body : body.slice(0, end);
+}
+
+/** Every job's id in a workflow's text, in the file's order. */
+const jobIdsOf = (text) => [...jobsSection(text).matchAll(JOB_KEY)].map((m) => m[2]);
+
+const jobsText = jobsSection(ci);
+const jobIds = jobIdsOf(ci);
+const others = jobIds.filter((id) => id !== "result");
+
+/** The `result` job's text, up to the next job or the end of the jobs map. */
+function resultJob() {
+  const starts = [...jobsText.matchAll(JOB_KEY)].map((m) => ({ id: m[2], at: m.index }));
+  const i = starts.findIndex((each) => each.id === "result");
+  assert.notEqual(i, -1, "ci.yml has a result job");
+  return jobsText.slice(starts[i].at, starts[i + 1]?.at ?? jobsText.length);
+}
+
+/** The script the job's step gives to `node -e`, between its quotes. */
+function script() {
+  const m = resultJob().match(/node -e '\n([\s\S]*?)\n\s*'\n/);
+  assert.ok(m, "the result job's step runs a node -e script");
+  return m[1];
+}
+
+/** Runs the job's script with `needs` as GitHub gives it (each job's result), as a run into main or any other, and says how
+ *  it ended. */
+function run(needs, intoMain = false) {
+  return spawnSync(process.execPath, ["-e", script()], { env: { ...process.env, RESULTS: JSON.stringify(needs), EVERY_JOB: String(intoMain) }, encoding: "utf8" });
+}
+const each = (result) => Object.fromEntries(others.map((id) => [id, { result, outputs: {} }]));
+
+describe("ci.yml's result job, the check main requires (item 194)", () => {
+  it("is named CI result only on a pull request into main, runs always, comes last and waits for every other job", () => {
+    const job = resultJob();
+    // "CI result", the check main requires, only on a pull request's run into main; any other run's is another name
+    assert.match(job, /^ {4}name: \$\{\{ github\.event_name == 'pull_request' && github\.base_ref == 'main' && 'CI result' \|\| 'CI result \(not main\)' \}\}$/m);
+    // always(), not !cancelled(): a cancelled run must fail this check, since a ruleset reads a skipped check as passed
+    assert.match(job, /^ {4}if: \$\{\{ always\(\) \}\}$/m);
+    const needs = job.match(/^ {4}needs: \[(.*)\]$/m);
+    assert.ok(needs, "the result job says what it needs");
+    assert.deepEqual(needs[1].split(",").map((s) => s.trim()).sort(), [...others].sort());
+    assert.equal(jobIds.at(-1), "result");
+    assert.ok(others.length >= 10, `ci.yml's jobs were read (${others.join(", ")})`);
+  });
+
+  it("passes when every job passed or was skipped, a skipped matrix job among them", () => {
+    assert.equal(run(each("success")).status, 0);
+    assert.equal(run({ ...each("success"), rust: { result: "skipped", outputs: {} }, e2e: { result: "skipped", outputs: {} } }).status, 0);
+    assert.equal(run({ ...each("skipped"), changes: { result: "success", outputs: {} } }).status, 0);
+  });
+
+  it("fails when any job failed or was cancelled, and names it", () => {
+    for (const result of ["failure", "cancelled"]) {
+      const out = run({ ...each("success"), "e2e-summary": { result, outputs: {} } });
+      assert.equal(out.status, 1, result);
+      assert.match(out.stdout, new RegExp(`::error::e2e-summary ${result}`));
+    }
+    const two = run({ ...each("success"), changes: { result: "failure", outputs: {} }, rust: { result: "cancelled", outputs: {} } });
+    assert.equal(two.status, 1);
+    assert.match(two.stdout, /::error::changes failure, rust cancelled/);
+  });
+
+  it("into main, where every job runs, fails on a skipped job too, as on a cancel that skipped the Playwright summary", () => {
+    // the run named "CI result" (a pull request into main) is the run that sets EVERY_JOB
+    assert.match(resultJob(), /^ {10}EVERY_JOB: \$\{\{ github\.event_name == 'pull_request' && github\.base_ref == 'main' \}\}$/m);
+    assert.equal(run(each("success"), true).status, 0);
+    const skipped = run({ ...each("success"), "e2e-summary": { result: "skipped", outputs: {} } }, true);
+    assert.equal(skipped.status, 1);
+    assert.match(skipped.stdout, /::error::e2e-summary skipped/);
+    // elsewhere a skipped job could not see the change, and passes
+    assert.equal(run({ ...each("success"), "e2e-summary": { result: "skipped", outputs: {} } }, false).status, 0);
+  });
+
+  it("sees a job however its key is written, so a job left out of needs cannot hide", () => {
+    const job = "\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit 1\n";
+    for (const [line, id] of [["  lint_docs:", "lint_docs"], ["  Lint:", "Lint"], ["  lint: # x", "lint"], ["  lint: ", "lint"], ['  "lint":', "lint"], ["  'lint':", "lint"]]) {
+      const ids = jobIdsOf(`${ci.trimEnd()}\n\n${line}${job}`);
+      assert.ok(ids.includes(id), JSON.stringify(line));
+      // the result job's needs do not name it, so the needs check above would fail on such a file
+      assert.notDeepEqual(ids.filter((each) => each !== "result").sort(), [...others].sort(), JSON.stringify(line));
+    }
+    // a key deeper in a job, a key with a value on its line, and the next top-level key are not jobs
+    assert.deepEqual(jobIdsOf("on: push\njobs:\n  a:\n    name: x\n    steps:\n      - run: y\n  b: # c\n  c: d\nenv:\n  e:\n"), ["a", "b"]);
+  });
+});

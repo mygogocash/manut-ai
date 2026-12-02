@@ -234,7 +234,7 @@ jobs:
       # desktop's config and the lead-merge skill's scripts, so they run where a change to any of them does. The script
       # Paradev runs in each new workspace (.paradev/setup.sh) is here too: no rule in changed-areas.mjs names .paradev/,
       # so a change there runs every job, this one included.
-      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs .paradev/setup.test.mjs
+      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/ci-result.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs .paradev/setup.test.mjs
 
   packages:
     name: Package tests
@@ -486,3 +486,42 @@ jobs:
           path: ${{ runner.temp }}/timings.json
           if-no-files-found: ignore
           retention-days: 30
+
+  result:
+    # One check for the whole run (item 194), the one the "Protect main" ruleset requires: a pull request into main
+    # merges, by hand or by GitHub's auto-merge, only once this is green. The jobs above are skipped when a change cannot
+    # reach them (.github/scripts/changed-areas.mjs), and a skipped matrix job reports under its name's template, not
+    # its name, so no list of them could be required: the rule would wait forever. This one runs after all of them,
+    # always, a cancelled run included, so a cancelled run fails it rather than skipping it (a ruleset reads a skipped
+    # check as passed). It fails when any of them failed or was cancelled; a skipped job counts as passed, as in
+    # ci-wait.sh, since it could not see the change. .github/scripts/ci-result.test.mjs runs its script and holds its
+    # `needs` to every other job here.
+    # Only a pull request's run into main is named "CI result", the name main's ruleset requires; every other run's is
+    # "CI result (not main)". A push run measures what changed, and a run into another branch may leave its jobs to the
+    # push run, so neither may stand for main's full run. GitHub starts no run when a pull request's base changes, so a
+    # pull request moved to main has no "CI result" until a push, or closing and reopening it, runs it into main: it
+    # waits, and never passes on an older check (CodeRabbit's second review of #145).
+    name: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'CI result' || 'CI result (not main)' }}
+    needs: [changes, typecheck, api, web, web-phones, desktop, packages, rust, e2e, e2e-summary]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job that ran passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          # Into main every job runs (changed-areas.mjs), so there a skipped job fails it too: a cancel arriving after
+          # the shards passed skips the Playwright summary, whose report check must not be lost (CodeRabbit's third
+          # review of #145). The same condition as the job's name: this is the run named "CI result".
+          EVERY_JOB: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
+        run: |
+          node -e '
+            const jobs = Object.entries(JSON.parse(process.env.RESULTS));
+            const passed = process.env.EVERY_JOB === "true" ? ["success"] : ["success", "skipped"];
+            for (const [job, { result }] of jobs) console.log(`${job}: ${result}`);
+            const bad = jobs.filter(([, { result }]) => !passed.includes(result));
+            if (bad.length) {
+              console.log(`::error::${bad.map(([job, { result }]) => `${job} ${result}`).join(", ")}`);
+              process.exit(1);
+            }
+          '
