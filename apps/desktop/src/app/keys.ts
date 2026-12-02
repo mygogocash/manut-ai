@@ -14,10 +14,10 @@
 // Pure but for the small store at the end, so a test reads every rule without a DOM.
 import { changes } from "../lib/changes";
 
-export type KeyAction = "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "lane-switcher" | "nav-back" | "nav-forward" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "terminal-split-right" | "terminal-split-down";
+export type KeyAction = "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "lane-switcher" | "nav-back" | "nav-forward" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "terminal-split-right" | "terminal-split-down" | "open-window";
 
 /** In the order Settings lists them. */
-export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "lane-switcher", "nav-back", "nav-forward", "sidebar", "graph", "terminal", "pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down", "quick-open"];
+export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "lane-switcher", "nav-back", "nav-forward", "sidebar", "graph", "terminal", "pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down", "quick-open", "open-window"];
 
 export interface Chord {
   readonly meta: boolean;
@@ -99,6 +99,10 @@ export function defaultKeys(mac: boolean): Keys {
     // History through pages and lanes, as Paradev's NAVIGATE_BACK and NAVIGATE_FORWARD. A terminal keeps its pane keys.
     "nav-back": [chord("BracketLeft", m)],
     "nav-forward": [chord("BracketRight", m)],
+    // Open in its own window (item 163n): the lane in view, or the terminal that has the keyboard. No key by default on any system
+    // (docs/second-window.md: "no new default detach shortcut to collide with lane keys"); the person sets one, and it acts, and its
+    // row is listed, only while the second window's switch is on (windows/secondWindowSetting.ts).
+    "open-window": [],
   };
 }
 

@@ -35,6 +35,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.movedReturning": "このレーンを戻しています",
   "second.returnHere": "このレーンをこのウインドウに戻す",
   "second.showWindow": "そのウインドウを表示する",
+  "second.openHere": "専用のウインドウで開く",
   "second.noteOpenFailed": "このレーンを専用のウインドウで開けなかったため、ここに残っています。",
   "second.noteNotReady": "新しいウインドウが開かなかったため、レーンはここに戻りました。",
   "second.noteClosed": "ウインドウが閉じられました。入力した内容とともに、レーンはここに戻りました。",

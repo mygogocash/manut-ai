@@ -338,8 +338,22 @@ pub struct Snap {
     busy: AtomicBool,
     /// Where what a press took is handed over: the channel main's page gave `snapshot_listen`. Never an app event (item 163p): an event
     /// reaches every window whose page listens for its name, and the second window may listen, while a snapshot holds the words of whatever
-    /// window was in front. None until the page listens, and a press then is read and dropped, as an event nobody heard always was.
-    page: Mutex<Option<Channel<Taken>>>,
+    /// window was in front. None until the page listens; a press then is kept for it (item 163n, `Handover`).
+    page: Mutex<Handover>,
+}
+
+/// How long what a press took is kept for a page that does not listen yet (item 163n). A page of main that starts again (a reload, a
+/// crash WebKit loads again) or the app's first page listens within a few seconds of loading, and this leaves room for a slow load on
+/// a busy Mac; a snapshot older than this is not what the person is waiting for any more, and a press since then has replaced it.
+pub const KEEP_UNHEARD: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The page's channel, and what a press took while there was none (item 163n): the newest only, with when it was taken, kept for the
+/// next page that listens. Before, a press while main's page was loading again was dropped, and one handed on the channel of a page that
+/// had gone went into the new page, which never made it.
+#[derive(Default)]
+struct Handover {
+    channel: Option<Channel<Taken>>,
+    unheard: Option<(Taken, std::time::Instant)>,
 }
 
 impl Snap {
@@ -347,7 +361,7 @@ impl Snap {
     /// holds.
     pub fn start(home: Option<PathBuf>, hot: Box<dyn Hotkeys>, here: bool) -> Snap {
         let setting = home.as_deref().map(load).unwrap_or_default();
-        let snap = Snap { home, hot, here, inner: Mutex::new(Inner { setting: Setting::default(), status: Status::Off, why: None, registered: None }), busy: AtomicBool::new(false), page: Mutex::new(None) };
+        let snap = Snap { home, hot, here, inner: Mutex::new(Inner { setting: Setting::default(), status: Status::Off, why: None, registered: None }), busy: AtomicBool::new(false), page: Mutex::new(Handover::default()) };
         snap.apply(setting);
         snap
     }
@@ -426,17 +440,47 @@ impl Snap {
         self.busy.store(false, Ordering::SeqCst);
     }
 
-    /// Main's page listens on `channel` from now on, in place of any it gave before (a reloaded page gives a new one).
+    /// Main's page listens on `channel` from now on, in place of any it gave before (a reloaded page gives a new one). What a press took
+    /// while no page listened is handed to it first, when it is not older than `KEEP_UNHEARD` (item 163n).
     pub fn listen(&self, channel: Channel<Taken>) {
+        self.listen_at(channel, std::time::Instant::now());
+    }
+
+    fn listen_at(&self, channel: Channel<Taken>, now: std::time::Instant) {
+        let Ok(mut held) = self.page.lock() else { return };
+        if let Some((taken, at)) = held.unheard.take() {
+            if now.saturating_duration_since(at) <= KEEP_UNHEARD {
+                let _ = channel.send(taken);
+            }
+        }
+        held.channel = Some(channel);
+    }
+
+    /// Main's page started again (item 163n: `windows_bootstrap`, which each page of main asks first, once): the channel the page before
+    /// it gave went with it, though the window holds a page, so nothing more is handed on it, and a press until the new page listens is
+    /// kept for that page.
+    pub fn page_gone(&self) {
         if let Ok(mut held) = self.page.lock() {
-            *held = Some(channel);
+            held.channel = None;
         }
     }
 
-    /// Hands what a press took to the page that listens: false when none does or the one that did is gone, and the snapshot is dropped.
+    /// Hands what a press took to the page that listens: true when it was handed over. With no page listening, or one whose channel
+    /// cannot be sent on (its page is gone), it is kept for the next page that listens, the newest press only (item 163n), and false.
     pub fn hand_over(&self, taken: Taken) -> bool {
-        let Ok(held) = self.page.lock() else { return false };
-        held.as_ref().is_some_and(|channel| channel.send(taken).is_ok())
+        self.hand_over_at(taken, std::time::Instant::now())
+    }
+
+    fn hand_over_at(&self, taken: Taken, now: std::time::Instant) -> bool {
+        let Ok(mut held) = self.page.lock() else { return false };
+        if let Some(channel) = held.channel.as_ref() {
+            if channel.send(taken.clone()).is_ok() {
+                return true;
+            }
+            held.channel = None;
+        }
+        held.unheard = Some((taken, now));
+        false
     }
 }
 
@@ -1027,7 +1071,8 @@ mod tests {
     }
 
     /// What a press took reaches main's page on the channel it gave, as one message in the names the page reads, and nowhere else; with no
-    /// page listening it is dropped, and a page that has gone is no page (item 163p: it was an app event, which every window may hear).
+    /// page listening it is kept for the next page that does (item 163n), and a page that has gone is no page (item 163p: it was an app
+    /// event, which every window may hear).
     #[test]
     fn what_a_press_took_reaches_the_page_on_its_channel_and_nowhere_else() {
         use std::sync::atomic::AtomicBool;
@@ -1035,7 +1080,7 @@ mod tests {
         use tauri::ipc::InvokeResponseBody;
         let snap = Snap::start(None, Box::new(Nowhere), true);
         let taken = || take(&Stand::new(), false);
-        assert!(!snap.hand_over(taken()), "no page is listening: the snapshot is dropped");
+        assert!(!snap.hand_over(Taken::Nothing { why: "noFront" }), "no page is listening: kept for the next that does");
         let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
         let down = Arc::new(AtomicBool::new(false));
         let (sink, gone) = (heard.clone(), down.clone());
@@ -1050,11 +1095,12 @@ mod tests {
         assert!(snap.hand_over(taken()));
         {
             let heard = heard.lock().unwrap();
-            assert_eq!(heard.len(), 1, "what was dropped before the page listened is not replayed");
-            assert_eq!(heard[0]["kind"], "snapshot");
-            assert_eq!(heard[0]["app"], "TextEdit");
+            assert_eq!(heard.len(), 2, "what was kept is handed over first, once the page listens");
+            assert_eq!(heard[0], serde_json::json!({"kind": "nothing", "why": "noFront"}));
+            assert_eq!(heard[1]["kind"], "snapshot");
+            assert_eq!(heard[1]["app"], "TextEdit");
         }
-        // a page that listens again takes over, and the first hears nothing more
+        // a page that listens again takes over, and the first hears nothing more: nothing was kept, so nothing is handed again
         let second: Arc<Mutex<Vec<Value>>> = Arc::default();
         let sink = second.clone();
         snap.listen(Channel::new(move |body| {
@@ -1063,12 +1109,59 @@ mod tests {
             Ok(())
         }));
         assert!(snap.hand_over(Taken::Nothing { why: "locked" }));
-        assert_eq!((heard.lock().unwrap().len(), second.lock().unwrap().len()), (1, 1));
+        assert_eq!((heard.lock().unwrap().len(), second.lock().unwrap().len()), (2, 1));
         assert_eq!(second.lock().unwrap()[0], serde_json::json!({"kind": "nothing", "why": "locked"}));
         // a channel whose page has gone is not a page
         down.store(true, Ordering::SeqCst);
         snap.listen(Channel::new(|_| Err(tauri::Error::WebviewNotFound)));
         assert!(!snap.hand_over(taken()));
+    }
+
+    /// Main's page starts again (item 163n, the lead's review of 163p). The channel the page before it gave is let go, since what is sent
+    /// on it goes into the new page, which never made it; a press until the new page listens is kept, the newest only, and handed to that
+    /// page as it listens, once; one older than `KEEP_UNHEARD` is not handed over.
+    #[test]
+    fn a_press_while_mains_page_loads_again_reaches_the_new_page_when_it_listens() {
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+        use tauri::ipc::InvokeResponseBody;
+        let heard_on = || {
+            let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+            let sink = heard.clone();
+            let channel = Channel::new(move |body| {
+                let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
+                sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
+                Ok(())
+            });
+            (channel, heard)
+        };
+        let snap = Snap::start(None, Box::new(Nowhere), true);
+        let (old, old_heard) = heard_on();
+        snap.listen(old);
+        snap.page_gone();
+        let pressed = Instant::now();
+        assert!(!snap.hand_over_at(Taken::Nothing { why: "locked" }, pressed));
+        assert!(!snap.hand_over_at(take(&Stand::new(), false), pressed), "the newest press replaces the one kept");
+        assert!(old_heard.lock().unwrap().is_empty(), "nothing goes into the page that is gone");
+        let (new, new_heard) = heard_on();
+        snap.listen_at(new, pressed + KEEP_UNHEARD);
+        {
+            let heard = new_heard.lock().unwrap();
+            assert_eq!(heard.len(), 1);
+            assert_eq!(heard[0]["kind"], "snapshot");
+        }
+        // handed over once: a page that listens after it is not handed it again
+        let (again, again_heard) = heard_on();
+        snap.listen(again);
+        assert!(again_heard.lock().unwrap().is_empty());
+        // older than the bound when the page listens: not handed over
+        snap.page_gone();
+        assert!(!snap.hand_over_at(Taken::Nothing { why: "locked" }, pressed));
+        let (late, late_heard) = heard_on();
+        snap.listen_at(late, pressed + KEEP_UNHEARD + Duration::from_millis(1));
+        assert!(late_heard.lock().unwrap().is_empty());
+        assert!(snap.hand_over(Taken::Nothing { why: "noFront" }), "the late page is the page now");
+        assert_eq!(late_heard.lock().unwrap().len(), 1);
     }
 
     /// The key's side holds no emitter: nothing that listens for an event name, in any window, can hear a snapshot. The module's own source

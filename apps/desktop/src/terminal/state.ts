@@ -194,12 +194,15 @@ export function paneIn(tabId: number, paneId: number): TermPane | null {
 let pressing = false;
 
 /** Whether the keyboard is where a pane that has come back may take it from: on the page body (nothing has it, as when the pane's own
- *  terminal left the page with it) or inside the panel. Anywhere else the person is typing in something, the chat box or a field, and a pane
- *  that came back by itself must not take it from them (item 163p). A page with no document has no one to take it from. */
+ *  terminal left the page with it) or in a panel terminal's own textarea, which is xterm's (`xterm-helper-textarea`). Anywhere else the person
+ *  is typing in something, and a pane that came back by itself must not take it from them (item 163p): the chat box, a field, and also the
+ *  panel's own fields, its find bar and a script's fields, which are inside the panel but are not a terminal (item 163n, the lead's review of
+ *  163p: a search being typed there would have lost its keys to the shell). A page with no document has no one to take it from. */
 function keyboardIsFree(): boolean {
   if (typeof document === "undefined") return true;
   const active = document.activeElement;
-  return !active || active === document.body || !!active.closest?.('[data-testid="termpanel"]');
+  if (!active || active === document.body) return true;
+  return !!active.matches?.("textarea.xterm-helper-textarea") && !!active.closest?.('[data-testid="termpanel"]');
 }
 
 /** The one pane shown in the second window, or none (item 163k). Its slot stays in its tab's layout, so it is the same place it comes back to

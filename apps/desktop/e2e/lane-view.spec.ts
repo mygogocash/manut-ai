@@ -206,6 +206,74 @@ test("breaks the line on Shift+Enter and sends nothing for it, nor for words tha
   expect(await kinds(page, "send")).toEqual([]);
 });
 
+// Item 163n: what a screen reader is given, read off the accessibility tree Chromium builds (VoiceOver on a Mac is the checklist's): one
+// heading, the conversation as a labelled list, the ask's choices as a labelled group of named buttons, the box by its name, and the notes
+// as polite statuses that are said without moving the person.
+test("gives a screen reader a heading, a labelled conversation and box, named buttons and polite notes", async ({ page }) => {
+  await open(page, lane([text("a1", "first words"), ask(), text("a2", "last words")], { title: "Add a PromptPay QR" }));
+  await expect(page.getByRole("heading", { level: 1, name: "Add a PromptPay QR" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Conversation" }).getByRole("listitem")).toHaveCount(3);
+  await expect(page.getByRole("group", { name: "Your answer" }).getByRole("button")).toHaveText(["Deny", "Allow once"]);
+  await expect(page.getByRole("textbox", { name: "Message to this lane's agent" })).toBeVisible();
+  for (const name of ["Send", "Stop", "Return to the main window"]) await expect(page.getByRole("button", { name })).toBeVisible();
+  // the note under the box is a status, so what it says is read out when it changes, and nothing takes the keyboard
+  await expect(page.getByTestId("second-note")).toHaveAttribute("role", "status");
+  await input(page).focus();
+  await expect(input(page)).toBeFocused();
+});
+
+// Item 163n: Reduce Motion. Nothing in the second window moves, whether or not the person asked for less motion: its stylesheets hold no
+// animation or transition, and the conversation follows its newest row by moving straight there, never by a smooth scroll.
+for (const reducedMotion of ["reduce", "no-preference"] as const) {
+  test(`moves nothing in the window, with Reduce Motion ${reducedMotion === "reduce" ? "on" : "off"}, as rows arrive and the box is used`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await open(page);
+    await publish(page, lane(Array.from({ length: 60 }, (_, n) => text(`r${n}`, `row ${n} `.repeat(12)))));
+    await expect(page.getByTestId("second-transcript").locator("> li")).toHaveCount(60);
+    await input(page).fill("words");
+    await page.getByTestId("second-transcript").hover();
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+    const moving = await page.evaluate(() =>
+      [...document.querySelectorAll("#root *")].filter((el) => {
+        const s = getComputedStyle(el);
+        return s.animationName !== "none" || s.transitionDuration.split(",").some((d) => parseFloat(d) > 0) || s.scrollBehavior === "smooth";
+      }).map((el) => el.className),
+    );
+    expect(moving).toEqual([]);
+  });
+}
+
+// Item 163n: an input method in the lane view's box. The Enter that commits a composition (Japanese, Chinese, Korean) is the input method's,
+// as WebKit reports it: with `isComposing` set while a composition runs, and as keyCode 229 for the key that ends it, before the words are
+// in. Neither sends; the person's own Enter after it sends the committed words, once. A real input method on a Mac is for the checklist.
+test("lets an input method's Enter commit its words and sends nothing for it; the next Enter sends them once", async ({ page }) => {
+  await open(page);
+  // the words are in the box when the input method's Enter comes, so an Enter that were taken would send them
+  await input(page).fill("ร้านค้า 日本語");
+  await input(page).click();
+  await page.evaluate(() => {
+    const box = document.querySelector<HTMLTextAreaElement>('[data-testid="second-input"]')!;
+    const enter = (init: KeyboardEventInit, keyCode = 13) => {
+      const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", code: "Enter", ...init });
+      Object.defineProperty(e, "keyCode", { value: keyCode });
+      box.dispatchEvent(e);
+    };
+    box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    // the candidate is chosen with Enter while the composition runs
+    enter({ isComposing: true });
+    // and WebKit's own report of the key that ends it, before its words are in
+    enter({}, 229);
+    box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "日本語" }));
+  });
+  await page.waitForTimeout(800);
+  await expect(input(page)).toHaveValue("ร้านค้า 日本語");
+  expect(await kinds(page, "send")).toEqual([]);
+  await input(page).press("Enter");
+  await expect(input(page)).toHaveValue("", { timeout: 10_000 });
+  const sends = await kinds(page, "send");
+  expect(sends.map((s) => s.action)).toEqual([{ kind: "send", text: "ร้านค้า 日本語" }]);
+});
+
 test("keeps the words and says it was not sent when main refuses it, and sends again only when the person presses Send again", async ({ page }) => {
   await open(page);
   await outcome(page, "refused");

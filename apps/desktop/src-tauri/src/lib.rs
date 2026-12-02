@@ -3006,6 +3006,102 @@ mod tests {
         assert_eq!(call("plugin:__TAURI_CHANNEL__|fetch", "http://localhost:5173/").unwrap_err(), serde_json::json!("missing channel id header"));
     }
 
+    /// Item 163n's frame IPC probe: the second window, asked as a page asks, against Tauri's own ACL as the built app resolves it (the
+    /// app's capabilities, in the mock runtime) and behind the app's own caller guard (`app_invoke`), with a registration of the shell's.
+    /// Its own page reaches the bridge, exactly the twelve commands below, and may listen for the shell's hints, and nothing else of the
+    /// app or of any plugin. A page framed in it (the Design pane's preview, a page a link took that frame to) or a page of another
+    /// site in it reaches no command and no plugin, the bridge and `listen` included, and nothing runs. Once the registry has let the window
+    /// go, its own page reaches no bridge command either.
+    #[test]
+    fn frame_ipc_probe_the_second_windows_frames_reach_nothing_and_its_own_page_only_the_bridge() {
+        use serde_json::json;
+        use tauri::{ipc::{CallbackFn, InvokeBody}, webview::InvokeRequest, Manager};
+        let ran = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let noted = ran.clone();
+        let app = tauri::test::mock_builder()
+            .manage(super::windows::Windows::default())
+            .invoke_handler(move |invoke| super::app_invoke(invoke, |invoke| {
+                noted.lock().unwrap().push(invoke.message.command().to_string());
+                invoke.resolver.resolve("ran");
+                true
+            }))
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        app.state::<super::windows::Windows>().0.lock().unwrap().register_secondary(super::windows::Target::Lane { lane_id: "lane-a".into() }).unwrap();
+        let secondary = tauri::WebviewWindowBuilder::new(&app, super::windows::SECONDARY, Default::default()).build().unwrap();
+        let call = |cmd: &str, origin: &str, body: serde_json::Value| {
+            tauri::test::get_ipc_response(&secondary, InvokeRequest {
+                cmd: cmd.into(), callback: CallbackFn(0), error: CallbackFn(1), url: origin.parse().unwrap(),
+                body: InvokeBody::Json(body), headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
+            })
+        };
+        // a refusal by the ACL or by the caller guard; anything else let the call through, however the command then ended
+        let refused = |result: Result<tauri::ipc::InvokeResponseBody, serde_json::Value>| result.err().is_some_and(|e| e.to_string().contains("not allowed"));
+        // What the window's own page may call, written out here and not read from `BRIDGE_COMMANDS`, so a command added there is a
+        // deliberate change of this list too.
+        let mut reaches = vec!["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_receipt", "windows_focus", "windows_hint",
+            "windows_publish", "windows_drain", "windows_complete", "windows_forget", "windows_menu_take", "windows_close_self"];
+        reaches.sort();
+        let mut bridge = super::windows::BRIDGE_COMMANDS.to_vec();
+        bridge.sort();
+        assert_eq!(bridge, reaches);
+        let listen = ("plugin:event|listen", json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7}));
+        // every plugin a page could name: the core ones `core:default` would grant, and the ones main's own file grants
+        let plugins = [
+            ("plugin:event|emit", json!({"event": "threads-mcp-call", "payload": {"id": "forged"}})),
+            ("plugin:event|emit_to", json!({"target": {"kind": "AnyLabel", "label": "main"}, "event": "windows-changed", "payload": null})),
+            ("plugin:event|unlisten", json!({"event": "windows-changed", "eventId": 1})),
+            ("plugin:app|version", json!({})), ("plugin:app|name", json!({})), ("plugin:app|app_hide", json!({})),
+            ("plugin:window|show", json!({"label": "main"})), ("plugin:window|set_focus", json!({"label": "main"})),
+            ("plugin:window|unminimize", json!({"label": "main"})), ("plugin:window|set_badge_count", json!({"value": 1})),
+            ("plugin:window|set_title", json!({"label": "main", "value": "x"})), ("plugin:window|close", json!({"label": "main"})),
+            ("plugin:window|destroy", json!({"label": "main"})), ("plugin:window|create", json!({})),
+            ("plugin:webview|create_webview_window", json!({})), ("plugin:webview|print", json!({})), ("plugin:webview|webview_close", json!({})),
+            ("plugin:path|resolve_directory", json!({})), ("plugin:menu|new", json!({})), ("plugin:tray|new", json!({})),
+            ("plugin:image|new", json!({})), ("plugin:resources|close", json!({})),
+            ("plugin:notification|notify", json!({})), ("plugin:dialog|open", json!({})), ("plugin:process|restart", json!({})),
+            ("plugin:process|exit", json!({})), ("plugin:updater|check", json!({})), ("plugin:opener|open_url", json!({"url": "https://example.com/"})),
+        ];
+        let names = command_names();
+        assert!(names.len() >= 90, "{}", names.len());
+        // Its own page: the bridge runs, `listen` is let through, and every other command and plugin is refused, whatever the body claims.
+        let own = "tauri://localhost";
+        for name in &names {
+            let result = call(name, own, json!({"label": "main", "owner": true}));
+            if reaches.contains(&name.as_str()) {
+                assert!(result.is_ok(), "own page: {name}");
+            } else {
+                assert_eq!(result.unwrap_err(), json!("not allowed"), "own page: {name}");
+            }
+        }
+        assert!(!refused(call(listen.0, own, listen.1.clone())), "its own page listens for the shell's hints");
+        for (cmd, body) in &plugins {
+            assert!(refused(call(cmd, own, body.clone())), "own page: {cmd}");
+        }
+        let mut seen = ran.lock().unwrap().clone();
+        seen.sort();
+        assert_eq!(seen, reaches);
+        // A frame in it, or another site's page: nothing at all, and nothing runs.
+        for origin in ["http://localhost:5173/", "https://localhost:3000/", "http://127.0.0.1:8080/", "http://[::1]:5173/", "https://example.com/"] {
+            for name in &names {
+                assert!(refused(call(name, origin, json!({}))), "{name} from {origin}");
+            }
+            for (cmd, body) in plugins.iter().chain(std::iter::once(&listen)) {
+                assert!(refused(call(cmd, origin, body.clone())), "{cmd} from {origin}");
+            }
+        }
+        assert_eq!(ran.lock().unwrap().len(), reaches.len(), "a refused call ran a command");
+        // Tauri lets a page with the key fetch a channel's data without asking the ACL, so only the key keeps a frame from it, as in main.
+        assert_eq!(call("plugin:__TAURI_CHANNEL__|fetch", "http://localhost:5173/", json!({})).unwrap_err(), json!("missing channel id header"));
+        // Let go by the registry (returned, closed, or its owner gone): its own page reaches no bridge command. A capability names a label,
+        // so the ACL still lets it listen; the shell closes the window, and a hint carries nothing.
+        app.state::<super::windows::Windows>().0.lock().unwrap().revoke_secondary();
+        for name in &reaches {
+            assert_eq!(call(name, own, json!({})).unwrap_err(), json!("not allowed"), "revoked: {name}");
+        }
+        assert_eq!(ran.lock().unwrap().len(), reaches.len());
+    }
+
     #[test]
     fn the_app_window_guard_cancels_another_site_in_both_app_windows_and_leaves_the_outpost_to_its_own() {
         use tauri::plugin::Plugin;
@@ -3035,8 +3131,9 @@ mod tests {
     fn run_installs_the_guard_the_hook_and_the_command_and_builds_main_through_the_one_builder() {
         // main's to call: the caller guard gives a registered secondary only the bridge, and none of these is on it (item 163g adds the
         // two that give the display back and read it, and item 163l the two that bring a window forward)
-        // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen"] {
+        // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
+        // review of 163n the one that hands it dictation's words on one
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }

@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DICT, LANGS, setLang, type Key } from "../i18n";
 import { displayState } from "./displayState";
-import { LaneDisplayNote, MovedLane, ReturnLaneAction } from "./MovedLane";
+import { LaneDisplayNote, MovedLane, OpenLaneAction, ReturnLaneAction } from "./MovedLane";
+import { forgetSecondWindowSetting, setSecondWindowOn } from "./secondWindowSetting";
 
 const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
 const reset = () => displayState.set({ phase: "main", laneId: null, away: false, note: null, focused: false });
@@ -109,5 +110,39 @@ describe("the More menu's Return", () => {
     // and none once it is back
     reset();
     expect(renderToStaticMarkup(<ReturnLaneAction laneId="lane-1" done={() => {}} />)).toBe("");
+  });
+});
+
+// Item 163n: the entry that opens the lane in its own window, in its More menu and its header, is drawn only while the second window's
+// switch is on, which it is not by default, and never while the lane is already away (its placeholder and Return are there then).
+describe("Open in its own window", () => {
+  afterEach(() => {
+    setSecondWindowOn(false);
+    forgetSecondWindowSetting();
+  });
+
+  it("is not drawn while the switch is off, in the menu or the header, so the lane's menu and header are as they were", () => {
+    forgetSecondWindowSetting();
+    expect(renderToStaticMarkup(<OpenLaneAction laneId="lane-1" menu done={() => {}} />)).toBe("");
+    expect(renderToStaticMarkup(<OpenLaneAction laneId="lane-1" />)).toBe("");
+  });
+
+  it("is a menu item, and a header button with a spoken name, once the switch is on, and is gone while the lane is away", () => {
+    setSecondWindowOn(true);
+    const item = renderToStaticMarkup(<OpenLaneAction laneId="lane-1" menu done={() => {}} />);
+    expect(item).toContain('role="menuitem"');
+    expect(item).toContain('data-testid="lane-open-window"');
+    expect(item).toContain("Open in its own window");
+    const button = renderToStaticMarkup(<OpenLaneAction laneId="lane-1" />);
+    expect(button).toContain('aria-label="Open in its own window"');
+    expect(button).toContain('data-testid="session-open-window"');
+    displayState.set({ phase: "secondary", laneId: "lane-1", away: true });
+    expect(renderToStaticMarkup(<OpenLaneAction laneId="lane-1" menu done={() => {}} />)).toBe("");
+    // another lane is still offered: opening it gives the first back
+    expect(renderToStaticMarkup(<OpenLaneAction laneId="lane-2" menu done={() => {}} />)).toContain("lane-open-window");
+  });
+
+  it("has its words in all four languages", () => {
+    for (const l of LANGS) expect(DICT[l]["second.openHere" as Key], l).toBeTruthy();
   });
 });

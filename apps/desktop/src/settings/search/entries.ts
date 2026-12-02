@@ -11,8 +11,8 @@
 // Only rows that a page draws as it opens belong here. A row that comes with a state (a switch turned on, a sign-in made, a file
 // read) would be counted and not shown, so it is left out; `coverage.test.tsx` holds this file to what the pages draw.
 import type { Key } from "../../i18n";
-import { ACTION_WORDS, fixedKeys, membersKey } from "../../app/keyList";
-import { isMacHere, KEY_ACTIONS } from "../../app/keys";
+import { ACTION_WORDS, fixedKeys, listedKeyActions, membersKey } from "../../app/keyList";
+import { isMacHere } from "../../app/keys";
 import { isAppStore } from "../../appStore";
 import { isNightlyBuild } from "../../sidebar/updateChannel";
 
@@ -49,7 +49,7 @@ const direct = () => !isAppStore();
  *  ones, each by the words the list writes (`keyList.ts`, which the key sheet reads too). */
 function keyboardRows(): Entry[] {
   const m = isMacHere();
-  return [membersKey(m).what, ...KEY_ACTIONS.map((a) => ACTION_WORDS[a]), ...fixedKeys(m).map((k) => k.what)].map((title) => ({ group: "set.keyboard", title }));
+  return [membersKey(m).what, ...listedKeyActions().map((a) => ACTION_WORDS[a]), ...fixedKeys(m).map((k) => k.what)].map((title) => ({ group: "set.keyboard", title }));
 }
 
 /** Every page of Settings with an App page's entry in `pages.ts`, in the order of Settings' list: `entries.test.ts` holds the ids,
@@ -213,6 +213,8 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
       ...under("dev.signInTitle", ["dev.mail.email", "dev.mail.hint"]),
       { group: "editor.title", title: "editor.title" },
       ...under("make.title", ["make.name", "make.nameHint"], ["make.owner", "make.ownerHint"]),
+      // the second window's switch (item 163n), off by default
+      ...under("dev.secondWindow", ["dev.secondWindow", "dev.secondWindowHint"]),
     ],
   },
   report: {

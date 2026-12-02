@@ -29,6 +29,11 @@ export const FAST_MS = 250;
 export const RETURN_WAIT_MS = 5_000;
 /** How long the note of an unrequested return is said. */
 export const NOTE_MS = 8_000;
+/** How long, at most, a switch of shop keeps waiting for an operation a return gave up while it may still be running (item 163n, the lead's
+ *  review of 163m). The refusal says "Try again in a moment": every press within this time is refused while the operation runs, and once it
+ *  ends, or this time is over, the switch goes ahead. A call that never answers must not hold the person's switch for good, and nothing
+ *  reaches the other shop either way (the scope was read before the operation began, and its late outcome is told to nobody). */
+export const SWITCH_HOLD_MS = 30_000;
 
 type OpenResult =
   | { readonly ok: true }
@@ -42,6 +47,8 @@ export interface DisplayBinding {
   quiesce(): Promise<void>;
   abandon(): Promise<void>;
   stop(): void;
+  /** The operation main is still carrying out for the window, which settles when it ends; null when none runs (item 163n). */
+  lingering?(): Promise<void> | null;
 }
 
 interface DisplayDeps {
@@ -52,6 +59,8 @@ interface DisplayDeps {
   bind(made: Registration, hooks: { requestReturn(): void }): Promise<DisplayBinding>;
   /** Hears the shell's hints that the windows changed. Returns how to stop. */
   listen(wake: () => void): Promise<() => void>;
+  /** A clock in milliseconds that never goes back (`performance.now` by default): the waits here are timed on it, so the system clock
+   *  set back or forward (a time zone, a network time correction) neither lengthens nor shortens them (the lead's review of 163n). */
   now?(): number;
 }
 
@@ -73,8 +82,9 @@ export interface Display {
   /** Before main's shop changes by the person's own switch (item 163m, docs/second-window.md "Runtime changes, sign-out or shop
    *  switch"): the lane in the window comes back to main first, under the shop it was moved under, with the words its window passed on.
    *  True when nothing the window asked for is left running, so the switch may go on; false when an operation was still running when the
-   *  wait for it ended (it was given up as unknown, and the lane is main's all the same), so the switch should wait for it. True at once
-   *  with nothing in the window. */
+   *  wait for it ended (it was given up as unknown, and the lane is main's all the same), so the switch should wait for it. A later press
+   *  is refused too while that operation is still running, for at most `SWITCH_HOLD_MS` from when it was given up (item 163n). True at once
+   *  with nothing in the window and nothing given up still running. */
   beforeScopeChange(): Promise<boolean>;
   /** Stops saying why the lane came back. */
   dismissNote(): void;
@@ -92,13 +102,16 @@ const within = (work: Promise<unknown>, ms: number) =>
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export function createDisplay(deps: DisplayDeps, store: DisplayStore = displayState): Display {
-  const now = deps.now ?? Date.now;
+  // monotonic: `Date.now` set back an hour would hold a switch of shop for an hour, and set forward would end the hold at once
+  const now = deps.now ?? (() => performance.now());
   let binding: DisplayBinding | null = null;
   let opening: Promise<OpenResult> | null = null;
   // a return under way, and whether what main ran for the window ended within the wait (item 163m)
   let returning: Promise<boolean> | null = null;
   let stopWatching: (() => void) | null = null;
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
+  // An operation a return gave up that may still be running, and until when a switch of shop waits for it (item 163n): cleared when it ends.
+  let lingering: { readonly until: number } | null = null;
 
   const clearNote = () => {
     clearTimeout(noteTimer);
@@ -251,7 +264,19 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       // An operation that has not ended by then is never cancelled, but the shell would keep its one slot for it, and refuse every later
       // window, until it ends, which a call that never answers never does (item 163m): it is given up as unknown, which the shell lets go
       // of when the display is given back below.
-      if (held && !ended) await held.abandon().catch(() => {});
+      if (held && !ended) {
+        await held.abandon().catch(() => {});
+        // It may still be running, and a switch of shop waits for it a while (`SWITCH_HOLD_MS`), so the "Try again in a moment" it is refused
+        // with stays true for more than one press.
+        const late = held.lingering?.() ?? null;
+        if (late) {
+          const hold = { until: now() + SWITCH_HOLD_MS };
+          lingering = hold;
+          void late.finally(() => {
+            if (lingering === hold) lingering = null;
+          });
+        }
+      }
       // 2. the window loses its right to anything, and closes: the old display is revoked before the new one is granted
       await close();
       // 3. the lane's ask buttons and its box are main's again, with the draft the window left in the owner's store
@@ -282,8 +307,12 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     open,
     giveBack,
     // The person's own switch of shop (item 163m): the lane comes back first, with the note that says why, and the switch learns whether
-    // anything the window asked for was still running.
-    beforeScopeChange: () => returnLane("scope"),
+    // anything the window asked for was still running: an operation the return gave up holds the switch while it runs, for at most
+    // `SWITCH_HOLD_MS` (item 163n).
+    beforeScopeChange: async () => {
+      const ended = await returnLane("scope");
+      return ended && !(lingering && now() < lingering.until);
+    },
     dismissNote() {
       clearNote();
       if (store.get().phase === "main") store.set({ laneId: null, note: null });

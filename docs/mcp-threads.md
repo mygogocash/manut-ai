@@ -198,6 +198,12 @@ shell's error strings for a refused call hold none of the call's arguments. [103
    answers with `invoke("threads_mcp_reply", {call, text, error})`. `list_chats` is answered at once once the program is let in.
 5. The shell writes the reply to the waiting connection; the relay answers the program. A connection closed first (M11) makes
    the shell send the page the news that the call is gone, with its id, on the same channel (it was `threads-mcp-gone`).
+6. Main's page starts again (a reload, or a crash WebKit loads again) while a card waits (item 163n): the channel goes with the
+   old page, and every call handed on it is answered at once and never handed again. A call whose own card was shown is told
+   "Manut AI's window started again before the person's answer came back, so it is not known whether this was done. Check, for
+   example with read_chat, before you try it again.": the old page may have sent the message before its answer could come back,
+   and "Nothing was done" would have a program that tries again send it twice. A let-in card lost so is "not ready", with
+   "Nothing was done", since the program's own call was never handed to any page.
 
 ## Phases and slices
 

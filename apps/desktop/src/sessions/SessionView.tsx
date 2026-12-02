@@ -75,7 +75,7 @@ import { ForkLaneAction } from "./ForkLaneAction";
 import { AgentContinue, ContinueLines, useLaneWait } from "./ContinueMenu";
 import { usePlace } from "../palette/places";
 import { useLaneAway } from "../windows/displayState";
-import { LaneDisplayNote, MovedLane } from "../windows/MovedLane";
+import { LaneDisplayNote, MovedLane, OpenLaneAction } from "../windows/MovedLane";
 
 const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.running", exited: "ss.ended", failed: "ss.couldNotStart" };
 
@@ -1015,6 +1015,8 @@ export function SessionView() {
         {(showRight || lane) && (
           <div className="head-right ss-head-right" data-testid="head-right">
             {lane && showChat && <ForkLaneAction id={rec.id} />}
+            {/* only while the switch is on and the lane is here (item 163n) */}
+            {lane && showChat && <OpenLaneAction laneId={rec.id} />}
             {lane && showChat && <PaneToggle />}
             {canToggle && !rec.forkFrom && (
               <button

@@ -35,6 +35,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.movedReturning": "正在把此泳道带回来",
   "second.returnHere": "把此泳道带回此界面",
   "second.showWindow": "显示该界面",
+  "second.openHere": "在独立界面中打开",
   "second.noteOpenFailed": "无法在单独的界面中打开此泳道，所以它仍留在这里。",
   "second.noteNotReady": "新界面没有出现，所以泳道已回到这里。",
   "second.noteClosed": "该界面已关闭。泳道连同你输入的内容回到了这里。",

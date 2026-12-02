@@ -51,6 +51,7 @@ import { openLane } from "../code/Lanes";
 import { menuLaneIds } from "../sidebar/laneGroups";
 import { menuLanesNow } from "../sidebar/MenuLanes";
 import { isLaneChat } from "../code/laneStore";
+import { secondWindowOn } from "../windows/secondWindowSetting";
 import { setPaneView, togglePane } from "../code/paneState";
 import { cancelLaneSwitcher, laneSwitcherNow, onLaneSwitcherKey, onLaneSwitcherRelease, openLaneSwitcher } from "../code/switcherState";
 
@@ -62,7 +63,7 @@ export function shortcutFor(
   e: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean; keyCode?: number },
   mac: boolean,
   keys: Keys = currentKeys(mac),
-): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "lane-switcher" } | null {
+): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "lane-switcher" | "open-window" } | null {
   if (composing(e)) return null;
   const hit = (a: KeyAction) => keys[a].some((c) => matches(c, e));
   // the bottom terminal panel first: its key is taken before a terminal sees it (onTerminalKey)
@@ -91,6 +92,8 @@ export function shortcutFor(
   if (hit("nav-forward")) return { kind: "navigation", step: 1 };
   if (keys["lane-switcher"].some((c) => matches(c, e) || (!c.shift && matches({ ...c, shift: true }, e)))) return { kind: "lane-switcher" };
   if (hit("quick-open")) return { kind: "quick-open" };
+  // the newest action, with no key by default (item 163n), so any key the person already gave another action stays theirs
+  if (hit("open-window")) return { kind: "open-window" };
   if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return { kind: "stop" };
   return null;
 }
@@ -212,6 +215,19 @@ export function onShortcutKey(e: KeyboardEvent): void {
     e.preventDefault();
     if (hit.kind === "pane") togglePane();
     else setPaneView(key, hit.kind === "pane-diff" ? "diff" : hit.kind === "pane-preview" ? "preview" : "tests");
+    return;
+  }
+  if (hit.kind === "open-window") {
+    // Open in its own window (item 163n): the person's own key, which acts only while the second window's switch is on, for the terminal
+    // that has the keyboard, else the lane in view. The window's code is loaded only now.
+    if (e.defaultPrevented || e.repeat || !secondWindowOn()) return;
+    const s = getStore().getState();
+    const ss = getSessions();
+    const lane = s.ui.view === "session" && s.ui.session && isLaneChat(ss.chatKey(s.ui.session)) ? s.ui.session : null;
+    // read with `closest` alone (openInWindow.ts `terminalTargetAt`), so a target that is no element names no terminal
+    const focused = (e.target as Element | null) ?? null;
+    e.preventDefault();
+    void import("../windows/openInWindow").then((m) => m.openFromKey(focused, lane));
     return;
   }
   if (hit.kind === "quick-open") {

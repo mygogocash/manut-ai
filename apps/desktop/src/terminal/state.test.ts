@@ -238,8 +238,14 @@ describe("the keyboard when a pane comes back from the second window", () => {
   /** The page as it is when the keyboard is on `active`: an element is in the panel when `closest` finds its test id. Stubbed after the tab
    *  is made, since opening the panel reads the page's active element with `instanceof HTMLElement`, which this environment has not. */
   const keyboardOn = (active: unknown) => vi.stubGlobal("document", { body, activeElement: active });
-  const inPanel = { closest: (selector: string) => (selector === '[data-testid="termpanel"]' ? {} : null) };
-  const chatBox = { closest: () => null };
+  /** An element of the page: `tag` is what `matches` answers for (`textarea.xterm-helper-textarea` for a terminal's own), and whether it is
+   *  inside the panel is what `closest` finds for the panel's test id. */
+  const element = (selector: string | null, panel: boolean) => ({
+    matches: (s: string) => s === selector,
+    closest: (s: string) => (panel && s === '[data-testid="termpanel"]' ? {} : null),
+  });
+  const inPanel = element("textarea.xterm-helper-textarea", true);
+  const chatBox = element(null, false);
   /** One tab with its one pane (1, 1) in the second window; the panel's `focus` counter as it stands then. */
   const away = () => {
     addTerminalTab();
@@ -260,11 +266,23 @@ describe("the keyboard when a pane comes back from the second window", () => {
     expect(getTermPanel().focus).toBe(again + 1);
   });
 
-  it("takes the keyboard from inside the panel, which is where the person already is", () => {
+  it("takes the keyboard from a panel terminal's own textarea, which is where the person already is", () => {
     const before = away();
     keyboardOn(inPanel);
     setPaneAway(null);
     expect(getTermPanel().focus).toBe(before + 1);
+  });
+
+  // Item 163n (the lead's review of 163p): the panel holds fields that are not a terminal, and a search typed in its find bar or a script's
+  // name typed in its form would lose the rest of its keys to the shell, Enter included.
+  it("leaves the keyboard in the panel's own fields, its find bar and a script's fields, which are not a terminal", () => {
+    for (const field of [element("input", true), element("textarea", true), element("textarea.xterm-helper-textarea", false)]) {
+      const before = away();
+      keyboardOn(field);
+      expect(setPaneAway(null)).toBe(true);
+      expect(getTermPanel().focus).toBe(before);
+      vi.unstubAllGlobals();
+    }
   });
 
   it("leaves the keyboard where it is when the person is typing anywhere else, so the rest of their words do not reach the shell", () => {

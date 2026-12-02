@@ -435,3 +435,51 @@ describe("what a window's entry can reach", () => {
     expect(edges(join(SRC, "windows/bootstrap.ts"))).toEqual({ static: ["../lib/tauri", "./bridge"], dynamic: ["./main", "./secondary"] });
   });
 });
+
+// Item 163n, the packaged content policies. A release build serves the app's page to both windows under tauri.conf.json's `csp`, which
+// refuses code made from a string ('wasm-unsafe-eval' only) and any address but the app's own for scripts, images and fonts, so a construct
+// it refuses would leave the second window blank or broken in a release build alone, where no test runs. Read from the source of every
+// module the window can reach, with its comments left out, and from its stylesheets. The header each window is given in a built app is
+// docs/second-window-checks.md's to see (7.1).
+describe("what the packaged content policy would refuse in the second window", () => {
+  const config = JSON.parse(readFileSync(resolve(SRC, "..", "src-tauri", "tauri.conf.json"), "utf8")) as { app: { security: { csp: Record<string, string> } } };
+  const printer = ts.createPrinter({ removeComments: true });
+  const codeOf = (file: string) => {
+    const path = resolve(SRC, file);
+    return printer.printFile(ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true, path.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
+  };
+
+  it("is a policy that allows no code from a string and no other site's script, style, image or font", () => {
+    const csp = config.app.security.csp;
+    expect(csp["script-src"]).toBe("'self' 'wasm-unsafe-eval'");
+    for (const directive of ["img-src", "font-src", "style-src", "worker-src"]) expect(csp[directive], directive).not.toMatch(/https?:|\*/);
+  });
+
+  it("is used nowhere in the window's code: no code from a string, no markup written as text, no request but the shell's", () => {
+    const { files } = reach("windows/secondary.ts");
+    const code = files.filter((f) => !f.startsWith("i18n/"));
+    expect(code.length).toBeGreaterThan(30);
+    const refused: [RegExp, string][] = [
+      [/\beval\s*\(/, "eval"],
+      [/\bnew\s+Function\s*\(/, "new Function"],
+      [/\bset(?:Timeout|Interval)\s*\(\s*["'`]/, "a timer made from a string"],
+      [/dangerouslySetInnerHTML|\.(?:inner|outer)HTML\s*=|insertAdjacentHTML|document\.write/, "markup written as text"],
+      [/\bfetch\s*\(|new\s+(?:XMLHttpRequest|WebSocket|EventSource)\b/, "a request of its own"],
+      [/["'`]javascript:/i, "a javascript: address"],
+      // a host named after the scheme (a bare "http://" prefix, as previewFrame.ts reads one, names no site)
+      [/["'`]https?:\/\/(?!localhost\b|127\.0\.0\.1\b|\[::1\])[\w-]/, "another site's address"],
+    ];
+    const found = code.flatMap((file) => refused.filter(([pattern]) => pattern.test(codeOf(file))).map(([, what]) => `${file}: ${what}`));
+    expect(found).toEqual([]);
+  });
+
+  it("loads no stylesheet, font or image from another site", () => {
+    const { styles } = reach("windows/secondary.ts");
+    expect(styles.length).toBeGreaterThan(0);
+    for (const sheet of styles) {
+      const text = readFileSync(resolve(SRC, sheet), "utf8");
+      expect(text, sheet).not.toMatch(/url\(\s*["']?(?:https?:)?\/\//i);
+      expect(text, sheet).not.toMatch(/@import\s+(?:url\()?\s*["']?(?:https?:)?\/\//i);
+    }
+  });
+});

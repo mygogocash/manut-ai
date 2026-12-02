@@ -14,6 +14,8 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.originBad.has_credentials": "사용자 이름과 비밀번호는 빼 주세요.",
   "dev.save": "저장",
   "dev.restart": "다시 시작해서 적용",
+  "dev.secondWindow": "레인과 터미널을 별도의 창에서",
+  "dev.secondWindowHint": "이 Mac에서 확인을 마칠 때까지 꺼져 있습니다. 켜면 레인의 더보기 메뉴와 머리글, 팔레트, 터미널 메뉴에 '별도의 창에서 열기'가 나타나고, 키보드에서 키를 정할 수 있습니다.",
   "dev.restartHint": "앱은 시작할 때 런타임을 정해요. 다시 시작하면 앱에서 실행 중인 터미널과 코딩 세션이 멈춰요.",
   "dev.signInTitle": "로그인",
   "dev.signInHint": "앱이 직접 Apple에 물어볼 수 있을 때까지는 ID 토큰과 그 토큰을 만들 때 쓴 nonce를 붙여 넣으세요.",

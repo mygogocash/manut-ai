@@ -58,6 +58,7 @@ export const key: Record<keyof typeof en, string> = {
   "key.navBack": "뒤로 가기",
   "key.navForward": "앞으로 가기",
   "key.laneSwitcher": "레인 전환",
+  "key.openWindow": "별도의 창에서 열기",
   "key.quickOpen": "레인 파일 빠르게 열기",
   "key.reserved.scripts": "{keys} runs a terminal script.",
 };

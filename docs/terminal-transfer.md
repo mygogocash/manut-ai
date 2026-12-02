@@ -150,7 +150,9 @@ connected; explain a refusal in words. Item 163j, below, does each.
 
 A session terminal can be carried to the fixed second window and taken back, with its program untouched. It is **not enabled for a
 person**: nothing in the app calls it, and the entry that does (a row's menu, the palette) and shows the person the words below is
-163n's. `ownerTerminalMover()` (`windows/owner.ts`) is the one handle: `show(sessionId)` and `back()`.
+163n's. `ownerTerminalMover()` (`windows/owner.ts`) is the one handle: `show(sessionId)` and `back()`. (Since 163n the entry is a
+terminal's own menu, Open in its own window, and the key the person sets, through `windows/openInWindow.ts`, which says the words in
+the main window; both wait on a switch that is off by default, Settings › Under the hood › Developer.)
 
 ### The pieces
 
@@ -223,7 +225,8 @@ copy never sends the terminal's own reports (a focus report, a cursor position):
 
 A pane of the bottom panel is carried by the same mover, binding and display as a session terminal: nothing in the window or on the wire
 knows which of the two it shows. What changed is who owns the pane's shell and how the pane is named. Like 163j's it is **not enabled for
-a person**: only tests and specs call `ownerTerminalMover()`, and the entry that does is 163n's. No terminal backend is new, and the shell
+a person**: only tests and specs call `ownerTerminalMover()`, and the entry that does is 163n's (the same terminal menu entry and key,
+behind the same switch, off by default). No terminal backend is new, and the shell
 (`windows.rs`) already took a `panel-pane` target; it gained one test.
 
 | What | Where | Rule |

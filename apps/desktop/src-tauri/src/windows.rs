@@ -783,6 +783,24 @@ impl Registry {
             }
         }
     }
+    /// Whether the registration `made` is still the secondary's own, as a ready window, under the owner that runs now (item 163n): not
+    /// revoked, not replaced by a later one, and not made by a page of main that has since started again. An open asks this once its
+    /// window exists, since a page of main that starts again while the window is being made ends the registration and, finding no
+    /// window yet, closes none.
+    fn still_made(&self, made: &Registration) -> Result<()> {
+        if self.main.owner_epoch != made.owner_epoch {
+            return Err(Refusal::StaleOwner);
+        }
+        match &self.secondary {
+            Some(s)
+                if s.registration.lifecycle == Lifecycle::Ready
+                    && s.registration.display_generation == made.display_generation =>
+            {
+                Ok(())
+            }
+            _ => Err(Refusal::StaleDisplay),
+        }
+    }
     // This is a native registration seam for 163f, not a page command or a window constructor.
     pub(crate) fn register_secondary(&mut self, target: Target) -> Result<Registration> {
         target.validate()?;
@@ -1163,6 +1181,13 @@ pub async fn windows_bootstrap<R: Runtime>(
     let (registration, restarted) = state.lock()?.owner_start(webview.label())?;
     if restarted {
         close_window(&app);
+        // Item 163n: the channels the page before it gave are gone with it, though the webview still holds a page, and a message sent
+        // on one now would go into the new page, which never made it. A program's call handed over on one is answered as not shown
+        // at once (not after the program's ten minutes), and a snapshot pressed before the new page listens is kept for it.
+        crate::threads_mcp::page_restarted();
+        if let Some(snap) = app.try_state::<crate::computer::snap::Snap>() {
+            snap.page_gone();
+        }
     }
     Ok(registration)
 }
@@ -1284,21 +1309,47 @@ pub fn is_app_window(label: &str) -> bool {
 /// size or script of a page's choosing ever makes a window. The registration comes first, so the new page's own
 /// `windows_bootstrap` finds its role and target; a window that could not be made revokes it, so nothing stays assigned to a
 /// window that is not there. No lock is held while the window is made, since the first events of a window run on the main thread
-/// and may reach the registry. No page calls this yet: the display that moves a lane here is 163g's.
+/// and may reach the registry. Main's display (163g) and its terminal mover (163j) reach it through `windows_open_secondary`.
 pub(crate) fn open_secondary<R: Runtime>(
     app: &AppHandle<R>,
     windows: &Windows,
     caller: &str,
     target: Target,
 ) -> Result<Registration> {
+    open_secondary_with(app, windows, caller, target, || {
+        crate::design_mode::secondary_window(app, true).map(drop)
+    })
+}
+
+/// `open_secondary`, with what makes the window passed in, so a test can start a page of main again while the window is being made.
+fn open_secondary_with<R: Runtime>(
+    app: &AppHandle<R>,
+    windows: &Windows,
+    caller: &str,
+    target: Target,
+    make: impl FnOnce() -> tauri::Result<()>,
+) -> Result<Registration> {
     let registration = {
         let mut registry = windows.lock()?;
         registry.owner(caller)?;
         registry.register_secondary(target)?
     };
-    if crate::design_mode::secondary_window(app, true).is_err() {
-        windows.lock()?.revoke_secondary();
+    if make().is_err() {
+        // only the registration made here: a later one, a new page of main's own, is not this open's to take back
+        let mut registry = windows.lock()?;
+        if registry.still_made(&registration).is_ok() {
+            registry.revoke_secondary();
+        }
         return Err(Refusal::NotAvailable);
+    }
+    // Item 163n: an open the page of main sent just before it reloaded. The new page's bootstrap ended this registration while the
+    // window was being made, and found no window to close yet, so the window would come up blank, revoked and answering nothing, and
+    // stay until the person closed it. It is closed here, after the check and with no lock held (the guard is the statement's own),
+    // and the open is refused; the page that asked is gone, and the new page makes its own window.
+    let current = windows.lock()?.still_made(&registration);
+    if let Err(why) = current {
+        close_window(app);
+        return Err(why);
     }
     Ok(registration)
 }
@@ -3079,5 +3130,322 @@ mod tests {
         assert!(events.contains(
             "} else if window.label() == crate::MAIN {\n        main_gone(window.app_handle());"
         ));
+    }
+
+    // ---- item 163n: the second window's final pass ----
+
+    /// An open the page of main sent just before it reloaded (the lead's review of 163m). The new page's bootstrap ends the registration
+    /// while the window is still being made and finds no window to close; the open then finds, once its window exists, that its
+    /// registration is over, closes that window and is refused, so no blank, revoked window is left for the person to close. A make
+    /// that fails takes back only its own registration, never a later one of the new page's.
+    #[test]
+    fn an_open_overtaken_by_a_new_page_of_main_while_its_window_is_made_closes_that_window_and_is_refused(
+    ) {
+        // the registry's own check: what an open made is its own until it is revoked, replaced, or its owner's page starts again
+        let mut r = Registry::default();
+        r.owner_start(crate::MAIN).unwrap();
+        let made = r.register_secondary(target()).unwrap();
+        assert_eq!(r.still_made(&made), Ok(()));
+        r.revoke_secondary();
+        assert_eq!(r.still_made(&made), Err(Refusal::StaleDisplay));
+        let next = r.register_secondary(target()).unwrap();
+        assert_eq!(
+            r.still_made(&made),
+            Err(Refusal::StaleDisplay),
+            "a later registration is not the one made"
+        );
+        assert_eq!(r.still_made(&next), Ok(()));
+        r.owner_start(crate::MAIN).unwrap();
+        assert_eq!(r.still_made(&next), Err(Refusal::StaleOwner));
+
+        // the race itself, in the app: while the window is made the page of main loads again, and its bootstrap closes no window, since
+        // none exists yet
+        let (app, _) = app_with_the_command();
+        tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        let handle = app.handle();
+        windows.lock().unwrap().owner_start(crate::MAIN).unwrap();
+        let overtaken = open_secondary_with(handle, &windows, crate::MAIN, target(), || {
+            let (_, restarted) = windows.lock().unwrap().owner_start(crate::MAIN).unwrap();
+            assert!(restarted);
+            assert!(handle.get_webview_window(SECONDARY).is_none());
+            crate::design_mode::secondary_window(handle, true).map(drop)
+        });
+        assert_eq!(overtaken.unwrap_err(), Refusal::StaleOwner);
+        assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
+        // A make that fails after the new page has registered a window of its own leaves that registration alone.
+        let failed = open_secondary_with(handle, &windows, crate::MAIN, target(), || {
+            windows.lock().unwrap().owner_start(crate::MAIN).unwrap();
+            windows.lock().unwrap().register_secondary(target()).unwrap();
+            Err(tauri::Error::WebviewNotFound)
+        });
+        assert_eq!(failed.unwrap_err(), Refusal::NotAvailable);
+        assert!(
+            windows.lock().unwrap().is_secondary(SECONDARY),
+            "the new page's registration stays"
+        );
+        // A mock runtime carries out no close, so the wiring is read from the source: the window is closed after the check, which
+        // follows its making, with no lock held (the guard is a temporary of the statement that checks), and the real builder is
+        // what `open_secondary` passes. The real close is for a built app (docs/second-window-checks.md).
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("fn open_secondary_with").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let make = body.find("if make().is_err()").unwrap();
+        let check = body
+            .find("let current = windows.lock()?.still_made(&registration);")
+            .unwrap();
+        let close = body.find("close_window(app);").unwrap();
+        assert!(make < check && check < close);
+        let open = &source[source.find("pub(crate) fn open_secondary<").unwrap()..];
+        let open = &open[..open.find("\n}\n").unwrap()];
+        assert!(open.contains("crate::design_mode::secondary_window(app, true)"));
+    }
+
+    /// The shell's side of a busy terminal while main is hidden (item 163n's bounds): main publishes page after page and the window's
+    /// page reads none of them, as a stalled page would. The shell keeps one snapshot, the newest, and never a queue of them; each is held
+    /// to the snapshot's byte limit; the mailbox and the receipts do not grow; and when the window reads at last it is given the newest
+    /// page and no backlog. What a window that does not read costs the shell is one page, however much main publishes.
+    #[test]
+    fn a_window_that_never_reads_costs_the_shell_one_page_however_much_main_publishes() {
+        let (mut r, i) = terminal_registry();
+        let page = "x".repeat(limit("terminalBatchBytes"));
+        let published = |n: u64, data: &str| {
+            let mut seen = i.clone();
+            seen.sequence = n;
+            json!({"kind":"snapshot", "identity":seen, "view":{"kind":"terminal", "offset":0, "totalBytes":data.len(), "data":data, "columns":80, "rows":24}})
+        };
+        // 1,000 pages of 32 KiB: 32 MiB through the shell
+        for n in 2..=1_001u64 {
+            r.publish(crate::MAIN, published(n, &page)).unwrap();
+            let s = r.secondary.as_ref().unwrap();
+            assert_eq!(s.snapshot.as_ref().unwrap().identity.sequence, n);
+            assert!(
+                serde_json::to_vec(s.snapshot.as_ref().unwrap()).unwrap().len()
+                    <= limit("snapshotBytes")
+            );
+        }
+        let s = r.secondary.as_ref().unwrap();
+        assert!(s.queue.is_empty() && s.entries.is_empty() && s.active.is_none());
+        assert_eq!((s.queued_bytes, s.retained_bytes), (0, 0));
+        assert!(!s.viewed, "the window never read");
+        // a page over the limit is refused, and an older or repeated one too, and neither replaces the page held
+        let over = "x".repeat(limit("terminalBatchBytes") + 1);
+        assert_eq!(
+            r.publish(crate::MAIN, published(1_002, &over)),
+            Err(Refusal::TooLarge)
+        );
+        assert_eq!(
+            r.publish(crate::MAIN, published(1_001, &page)),
+            Err(Refusal::StaleSequence)
+        );
+        assert_eq!(
+            r.publish(crate::MAIN, published(500, &page)),
+            Err(Refusal::StaleSequence)
+        );
+        // the window reads at last: the newest page, once, and nothing older is left to give it
+        let mut seen = i.clone();
+        seen.sequence = 1_001;
+        let read = r.snapshot(SECONDARY, &seen).unwrap();
+        assert_eq!(read.identity.sequence, 1_001);
+        assert_eq!(
+            r.secondary.as_ref().unwrap().snapshot.as_ref().unwrap().identity.sequence,
+            1_001
+        );
+    }
+
+    /// The new owner's start drops the channels main's page before it gave (item 163n): the door's and the snapshot's, after the window
+    /// the page before it made is closed. A mock runtime cannot load a page again, so the wiring is read from the source; what each
+    /// module does with it is tested there (`threads_mcp`, `computer::snap`).
+    #[test]
+    fn a_page_of_main_that_starts_again_lets_go_of_the_channels_the_page_before_it_gave() {
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("pub async fn windows_bootstrap").unwrap()
+            ..source.find("fn close_window").unwrap()];
+        let restarted = body.find("if restarted {").unwrap();
+        let closed = body.find("close_window(&app);").unwrap();
+        let door = body.find("crate::threads_mcp::page_restarted();").unwrap();
+        let snap = body.find("snap.page_gone();").unwrap();
+        assert!(restarted < closed && closed < door && door < snap);
+        // only a page that starts after another: the app's first page gave no channel before it asked who it is
+        assert_eq!(body.matches("page_restarted()").count(), 1);
+        assert_eq!(body.matches("page_gone()").count(), 1);
+    }
+
+    /// The event of each emit in `code`: the first argument of `emit`, `emit_str`, `emit_filter` and `emit_str_filter`, the second of
+    /// `emit_to` and `emit_str_to`. What the two pins below read a source with.
+    fn events(code: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for (needle, index) in [(".emit(", 0), (".emit_str(", 0), (".emit_filter(", 0), (".emit_str_filter(", 0), (".emit_to(", 1), (".emit_str_to(", 1)] {
+            let mut from = 0;
+            while let Some(at) = code[from..].find(needle) {
+                let start = from + at + needle.len();
+                out.push(argument(&code[start..], index));
+                from = start;
+            }
+        }
+        out
+    }
+
+    fn argument(args: &str, index: usize) -> String {
+        let (mut depth, mut n, mut begin, mut quoted, mut escaped) = (0usize, 0usize, 0usize, false, false);
+        for (i, c) in args.char_indices() {
+            if quoted {
+                (quoted, escaped) = (escaped || c != '"', !escaped && c == '\\');
+                continue;
+            }
+            match c {
+                '"' => quoted = true,
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth > 0 => depth -= 1,
+                ',' | ')' if depth == 0 => {
+                    if n == index {
+                        return args[begin..i].trim().to_string();
+                    }
+                    n += 1;
+                    begin = i + 1;
+                }
+                _ => {}
+            }
+        }
+        panic!("an emit's arguments could not be read: {}", &args[..args.len().min(80)]);
+    }
+
+    /// Every Rust file under `dir`.
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Item 163n: every app event the shell emits, by file and by the event as the source names it, and what it carries. A page's listener
+    /// whose target is Any hears every emit, `emit_to` another window included (locked tauri 2.12.7, src/event/listener.rs:360,
+    /// `match_any_or_filter`), and the ACL cannot narrow `listen` by name: so the second window's page, which may listen for the shell's two
+    /// hints, could hear any of these if a script there asked for it by name (its own source asks for two, `secondary.test.ts`). None is
+    /// read anywhere as a command, an answer or an approval, and no page can emit one. A new emit fails here until it is classed: one that
+    /// carries a person's words, a program's call or another window's content goes on a channel main's page makes instead, as the door's
+    /// calls and the snapshot have since item 163p, and dictation's words since the lead's review of 163n (`voice.rs`, which emits nothing
+    /// now). Tauri's own window events are not the shell's source and are not here (main's `dragDropEnabled` is false, so no dropped path
+    /// is one of them); the plugins' emits are the next pin's.
+    #[test]
+    fn every_app_event_the_shell_emits_is_known_and_classed() {
+        // (file, the event as its emit names it, what it carries)
+        let classed: [(&str, &str, &str); 9] = [
+            ("disk.rs", "EVENT", "data: the home volume's free bytes, where it is mounted and a level (`disk-level`)"),
+            ("lib.rs", "\"session-fg\"", "data: a terminal session's number and the agent program in front in it, such as `claude`"),
+            ("term_daemon/page.rs", "\"daemon-quit-ask\"", "data: how many terminals and agents the helper keeps running"),
+            ("term_link.rs", "\"term-link\"", "data: the terminal id a `manut://` link named, sent to main"),
+            ("tray.rs", "HIDDEN_EVENT", "nothing (`window-hidden`)"),
+            ("windows.rs", "\"windows-changed\"", "nothing: the other window's hint to read again"),
+            ("windows.rs", "\"windows-changed\"", "nothing: main's hint that its second window was destroyed"),
+            ("windows/focus.rs", "MENU_HINT", "nothing (`menu-close`): the request itself is taken once by command"),
+            ("windows/focus.rs", "CHANGED_HINT", "nothing (`windows-changed`): the second window's focus changed"),
+        ];
+        assert_eq!(crate::disk::EVENT, "disk-level");
+        assert_eq!(crate::tray::HIDDEN_EVENT, "window-hidden");
+        assert_eq!(focus::MENU_HINT, "menu-close");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        let (mut found, mut emitting) = (Vec::new(), Vec::new());
+        for path in files {
+            let file = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+            // a file of tests alone (`#[cfg(test)] mod tests;`) emits nothing the app does
+            if file.ends_with("tests.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let code = source.split("#[cfg(test)]\nmod ").next().unwrap();
+            // a glob import of tauri would bring its emitter in without naming it
+            assert!(!code.contains("tauri::*") && !code.contains("tauri::{*"), "{file}");
+            // emitting on the app, a window or a webview needs Tauri's `Emitter` in scope, by name; agent_chat's `st.emit` is its own
+            // `Step::emit`, which only collects a chat's events for its channel
+            if !code.contains("Emitter") {
+                continue;
+            }
+            emitting.push(file.clone());
+            for event in events(code) {
+                found.push((file.clone(), event));
+            }
+        }
+        emitting.sort();
+        assert_eq!(emitting, ["disk.rs", "lib.rs", "term_daemon/page.rs", "term_link.rs", "tray.rs", "windows.rs", "windows/focus.rs"]);
+        found.sort();
+        let mut expected: Vec<(String, String)> = classed.iter().map(|(file, event, _)| (file.to_string(), event.to_string())).collect();
+        expected.sort();
+        assert_eq!(found, expected);
+    }
+
+    /// Item 163n, the lead's review of it: the pin above reads the shell's own source, and a plugin's emits are not there. Every Tauri plugin
+    /// the app is built with (`Cargo.toml`) is listed here with the version `Cargo.lock` holds and the app events its source emits at that
+    /// version, so a new plugin or a new version of one fails here until its source is read again. Wherever Cargo has a plugin's source
+    /// (it unpacks every crate it builds into its registry, so on any computer that built this test, every plugin built for its system),
+    /// the events are read from it as well, with the same reader as the shell's. One plugin emits: the deep-link plugin broadcasts every
+    /// URL opened with the app's scheme, whole, as `deep-link://new-url`, before the app reads it (an `app.emit` in its `on_event` on macOS,
+    /// and in `handle_cli_arguments`, which the single-instance plugin calls, on Windows and Linux; neither takes a target or an option), so
+    /// the second window's page could hear it by name. It cannot be aimed at main, and is a condition on turning the second window's switch
+    /// on (`docs/decisions/163n-window-final.md`).
+    #[test]
+    fn every_plugin_the_app_is_built_with_is_known_with_the_app_events_it_emits() {
+        // (crate, the version Cargo.lock holds, the events its source emits as each emit names them)
+        let known: [(&str, &str, &[&str]); 8] = [
+            ("tauri-plugin-deep-link", "2.6.3", &["\"deep-link://new-url\""]),
+            ("tauri-plugin-dialog", "2.8.4", &[]),
+            ("tauri-plugin-global-shortcut", "2.4.1", &[]),
+            ("tauri-plugin-notification", "2.8.1", &[]),
+            ("tauri-plugin-opener", "2.7.3", &[]),
+            ("tauri-plugin-process", "2.4.0", &[]),
+            // emits nothing itself: on Windows and Linux it hands a second launch's link to the deep-link plugin, which broadcasts it
+            ("tauri-plugin-single-instance", "2.5.5", &[]),
+            ("tauri-plugin-updater", "2.14.1", &[]),
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        let mut built: Vec<&str> = manifest
+            .lines()
+            .filter_map(|l| l.split_once(" = ").map(|(name, _)| name.trim()))
+            .filter(|name| name.starts_with("tauri-plugin-"))
+            .collect();
+        built.sort();
+        built.dedup();
+        assert_eq!(built, known.iter().map(|k| k.0).collect::<Vec<_>>(), "a plugin was added or taken away: read its source for app events");
+        let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+        let locked = |name: &str| {
+            let head = format!("name = \"{name}\"\nversion = \"");
+            let rest = &lock[lock.find(&head).unwrap_or_else(|| panic!("{name} is not in Cargo.lock")) + head.len()..];
+            rest[..rest.find('"').unwrap()].to_string()
+        };
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".cargo"));
+        let registries: Vec<std::path::PathBuf> =
+            std::fs::read_dir(cargo_home.join("registry").join("src")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        let mut read = Vec::new();
+        for (name, version, emits) in known {
+            assert_eq!(locked(name), version, "{name} is at another version now: read its source for app events again, then change this list");
+            let Some(source) = registries.iter().map(|r| r.join(format!("{name}-{version}")).join("src")).find(|p| p.is_dir()) else { continue };
+            let mut files = Vec::new();
+            walk(&source, &mut files);
+            let mut found: Vec<String> = files
+                .iter()
+                .flat_map(|file| {
+                    // what runs, without the comments that describe an event by name
+                    let code: String = std::fs::read_to_string(file).unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+                    events(&code)
+                })
+                .collect();
+            found.sort();
+            found.dedup();
+            assert_eq!(found, emits.iter().map(|e| e.to_string()).collect::<Vec<_>>(), "{name} {version}");
+            read.push(name);
+        }
+        // the deep-link plugin is built on every system, so its source is always there to read; were it not found, nothing was read
+        assert!(read.contains(&"tauri-plugin-deep-link"), "no plugin's source was found under {}: set CARGO_HOME", cargo_home.display());
     }
 }

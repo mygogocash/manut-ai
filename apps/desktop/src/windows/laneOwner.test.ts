@@ -925,4 +925,75 @@ describe("what main publishes and runs when an answer is lost or never comes (it
     expect(complete).toHaveBeenCalledTimes(2);
     expect(t.calls).toHaveLength(1);
   });
+
+  // Item 163n, the lead's review of 163m: the flag that drops a late outcome was set before any telling succeeded, so when the shell took none
+  // of them it still held the operation as started, and the late outcome, the one thing that could free its slot, was dropped.
+  it("tells a given-up operation's own outcome when it ends, when the shell took none of the tellings that gave it up", async () => {
+    let finish!: (sent: boolean) => void;
+    const t = setup({ sendResult: () => new Promise<boolean>((resolve) => (finish = resolve)) });
+    const inner = shell.bridgeFor("main");
+    const complete = vi.fn(inner.complete);
+    const binding = await ownerFor(t.access, { ...inner, complete });
+    const client = await viewOf();
+    const sending = intentFor(client, { kind: "send", text: "never answered in time" });
+    await client.send(sending);
+    await flush();
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "never answered in time" }]);
+    void binding.quiesce();
+    // the shell takes none of the tellings
+    shell.failNext.set("complete", END_TELLS);
+    const giving = binding.abandon();
+    await flush(POLL_MS * END_TELLS);
+    await giving;
+    expect(complete).toHaveBeenCalledTimes(END_TELLS);
+    expect(finalOf(sending.operationId)).toBeUndefined();
+    binding.stop();
+    // the send ends after all: its outcome is told, once, and the shell's slot is free; it is never run again
+    finish(true);
+    await flush(POLL_MS * 5);
+    expect(finalOf(sending.operationId)).toEqual({ state: "accepted", reason: "completed" });
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it("says which operation main is still carrying out for the window, which settles when it ends, so a switch of shop can wait for it", async () => {
+    let finish!: (sent: boolean) => void;
+    const t = setup({ sendResult: () => new Promise<boolean>((resolve) => (finish = resolve)) });
+    const binding = await ownerFor(t.access);
+    const client = await viewOf();
+    expect(binding.lingering()).toBeNull();
+    await client.send(intentFor(client, { kind: "send", text: "slow" }));
+    await flush();
+    const running = binding.lingering();
+    expect(running).toBeInstanceOf(Promise);
+    let ended = false;
+    void running!.then(() => (ended = true));
+    await flush(POLL_MS);
+    expect(ended).toBe(false);
+    finish(true);
+    await flush();
+    expect(ended).toBe(true);
+    expect(binding.lingering()).toBeNull();
+    binding.stop();
+  });
+
+  it("gives up nothing when the operation ends while the giving up is being told", async () => {
+    let finish!: (sent: boolean) => void;
+    const t = setup({ sendResult: () => new Promise<boolean>((resolve) => (finish = resolve)) });
+    const inner = shell.bridgeFor("main");
+    const complete = vi.fn(inner.complete);
+    const binding = await ownerFor(t.access, { ...inner, complete });
+    const client = await viewOf();
+    const sending = intentFor(client, { kind: "send", text: "ends during the giving up" });
+    await client.send(sending);
+    await flush();
+    void binding.quiesce();
+    shell.failNext.set("complete", 1);
+    const giving = binding.abandon();
+    // the first telling was refused; the send ends before the next one
+    finish(true);
+    await flush(POLL_MS * 3);
+    await giving;
+    expect(finalOf(sending.operationId)).toEqual({ state: "accepted", reason: "completed" });
+    binding.stop();
+  });
 });

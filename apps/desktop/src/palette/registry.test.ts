@@ -139,6 +139,17 @@ describe("an action that needs a place that is not open is not listed", () => {
     expect(calls).toEqual(["newLane()", "toggleMic()", "toggleMode()", "pauseAsk()", "setRuntime(connected)"]);
   });
 
+  it("offers Open in its own window for the lane in view only while the switch lets it, with the key the person set (item 163n)", () => {
+    expect(doRows(ctx()).map((r) => r.id)).not.toContain("do:lane-window");
+    expect(doRows(ctx({ laneWindow: null })).map((r) => r.id)).not.toContain("do:lane-window");
+    const row = doRows(ctx({ laneWindow: { open: spy("openWindow") } })).find((r) => r.id === "do:lane-window")!;
+    expect(row.label).toBe("Open in its own window");
+    // the key is the person's own: none by default, so no new default key collides with a lane's (docs/second-window.md)
+    expect(row.keyAction).toBe("open-window");
+    row.run();
+    expect(calls).toContain("openWindow()");
+  });
+
   it("offers Return for a lane open in its own window only while there is one, and presses the same call as its More menu's (item 163g)", () => {
     expect(doRows(ctx()).map((r) => r.id)).not.toContain("do:lane-return");
     expect(doRows(ctx({ laneAway: null })).map((r) => r.id)).not.toContain("do:lane-return");

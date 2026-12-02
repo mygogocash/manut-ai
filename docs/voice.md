@@ -98,7 +98,11 @@ show the first time the microphone or voice mode is pressed, never at launch.
 
 - No recording: no audio file is written and nothing records. The tap's buffers go to the recognizer in memory and are
   gone. `voice::tests::keeps_no_recording_and_logs_nothing` holds `voice.rs` to that: no file API, no `AVAudioFile`,
-  no recorder, no print or log, and the words go to the page in one event only.
+  no recorder, no print or log, and the words go to the page in one place only: the channel the page made for that
+  recognition and gave `voice_listen`, with its end on the same channel. Never an app event (item 163n, the lead's
+  review): an event reaches every window whose page listens for its name, the second window's included, and only main's
+  page may call `voice_listen` (`voice::tests::the_words_go_on_the_channel_of_the_page_that_listens_and_never_as_an_app_event`,
+  `engine.test.ts`).
 - No log of the audio or the words heard: the shell sends the words only to the page; an error goes as its kind
   (`failed:<domain>:<code>`), never its message. The page's voice code writes no console line
   (`voice.test.ts`, "logs nothing").
@@ -111,8 +115,12 @@ show the first time the microphone or voice mode is pressed, never at launch.
 ## What tests cover
 
 - Rust (`voice.rs`): the two languages and nothing else, the two permission orders (speech's and the microphone's
-  differ), on the Mac when it can and on Apple's servers only after a yes, the refusals in the person's order, the event
-  shapes, the plists as Tauri's parser reads them, the Mac's own list read without asking, and no recording or log.
+  differ), on the Mac when it can and on Apple's servers only after a yes, the refusals in the person's order, the
+  shapes of what goes on the page's channel and that nothing there emits an app event, the plists as Tauri's parser reads
+  them, the Mac's own list read without asking, and no recording or log.
+- `engine.test.ts`: the page makes a channel for each recognition and gives it to `voice_listen`, listens for no app
+  event, keeps what comes before the shell's answer, takes only its own recognition's words, and hears nothing after the
+  end, a cancel or a refusal.
 - `release-desktop.test.mjs`: the entitlement for both builds and nothing else, and the two usage lines.
 - `voice.test.ts`, `mic.test.ts`, `mode.test.ts`: the choices and where they are kept, the yes before Apple, the words
   after what was typed, the microphone's start, stop, typing and refusals, voice mode step by step (the pause, the turn,
