@@ -89,5 +89,28 @@ class BoardNow(unittest.TestCase):
                 self.assertEqual(gb.board_now(), {K(A): (READY, "Todo")})
 
 
+class WorkingBranch(unittest.TestCase):
+    """alpha is the working branch since the owner's word of 2 Dec 2026, and pilot/week-1 is frozen: an issue links the
+    docs on alpha, tells a builder to start from alpha and merge it, and counts a branch's own commits from it."""
+
+    def test_the_docs_are_linked_on_alpha(self):
+        self.assertEqual(gb.WORKING, "alpha")
+        self.assertEqual(gb.BLOB, f"https://github.com/{gb.REPO}/blob/alpha")
+
+    def test_a_builder_starts_from_alpha_and_merges_it_never_pilot(self):
+        started = gb.how_to({"id": "196", "branch": "chore/one-pr-per-ticket"}, "started", "")
+        ready = gb.how_to({"id": "196"}, "ready", "")
+        self.assertIn("merge `origin/alpha` into it", started)
+        self.assertIn("From the newest `alpha`: `.claude/skills/lead-merge/scripts/start-item.sh 196", ready)
+        self.assertIn("merge `origin/alpha`, push", ready)
+        self.assertNotIn("pilot", started + ready)
+
+    def test_a_branch_s_own_commits_are_counted_from_alpha(self):
+        answer = mock.Mock(returncode=0, stdout="")
+        with mock.patch.object(gb, "_commits", {}), mock.patch.object(gb.subprocess, "run", return_value=answer) as run:
+            self.assertEqual(gb.commits_on("feat/x"), [])
+        self.assertIn("origin/alpha..origin/feat/x", run.call_args_list[-1].args[0])
+
+
 if __name__ == "__main__":
     unittest.main()
