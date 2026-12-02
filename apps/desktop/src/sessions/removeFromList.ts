@@ -15,7 +15,10 @@
 // - Storage refuses the list and then refuses to take the choices back. They are held in memory (`stranded`), the folder stays on the
 //   list, its header says that its removal could not be put right (`setFolderStuck`), and removing it again first puts them back and then
 //   removes it, or says so again when storage still refuses. They are lost only if the app closes first, since the storage that refused
-//   them would refuse a note of them too.
+//   them would refuse a note of them too. What goes back is only what the removal took, and not a choice the person has set, reset or
+//   cleared for the folder since (`touchedFields` in lib/sourceControl.ts, which the setters fill). A choice another window of the app
+//   changed in the same storage is seen only as what it left there: a choice it set wins, and one it cleared that the removal had left
+//   stays cleared, but one it reset that the removal had forgotten leaves nothing to tell it from a forgotten one, and comes back.
 // - The app stops between the writes (killed, or the power lost), which a later session cannot put right. The only record of the choices
 //   would be one written before the first write, to the same storage, and read when the app starts: a second thing to keep whole, and to
 //   keep from overwriting what the person set since, for a stop that cuts one short call in two and costs a few choices the person can set
