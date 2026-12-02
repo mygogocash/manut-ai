@@ -36,7 +36,8 @@ export const ADDRESS_DAILY_CODES = 30;
 /// month and at most 100 in a UTC day, and whose Pro plan, $20 a month, sends 50,000 with no daily limit
 /// (docs/sign-in-options.md). So the sending domain is never used for more than three hundred a day, whoever asks; but
 /// on the free plan Resend refuses every code past its hundredth of a UTC day while this cap still lets it be asked for,
-/// and the route still answers that it went out. Which plan, and whether this cap should follow it, is the owner's
+/// and the route still answers that it went out. Which plan is the owner's. docs/turning-on.md has this cap lowered to
+/// fifty or fewer before sign-in is turned on with the free one, since one UTC day can hold two Bangkok days' codes
 /// (docs/decisions/2026-12-02-resend-email.md).
 export const SOURCE_DAILY_CODES = 20;
 export const ALL_DAILY_CODES = 300;
