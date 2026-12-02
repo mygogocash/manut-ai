@@ -19,7 +19,7 @@ in **dev** (`manut-api-dev`, https://dev.manut.xyz) from the owner's inputs alon
 config lines below from this page: `.github/scripts/check-dev-deploys.test.mjs` passes them through the dev deploy check,
 and `apps/api/scripts/one-origin-contract.mjs` starts a Worker with them and asks it for a sign-in code. Staging and
 production take the same steps in their own blocks and with `--env staging` or `--env prod`; the owner approves each of
-those deploys.
+those deploys, and email sign-in there needs a Resend account of its own ("Email sign-in (E1)", below).
 
 Where each input goes:
 
@@ -42,11 +42,17 @@ domain the owner controls, for Resend to send from; and the sender's address on 
 
 **The plan is Resend's free plan, and the API's cap on codes already fits it** (the owner, 2 Dec 2026). The free plan sends
 at most 100 emails a UTC day and 3,000 a month, and `ALL_DAILY_CODES` in `apps/api/src/email-code.ts` is 50 codes a day in
-all, so nothing needs changing before step 4 turns sign-in on. The API's day is Bangkok's, and one UTC day holds seventeen
-hours of one Bangkok day and seven of the next, so two Bangkok days' codes can land in one UTC day: 50 and 50 are the 100
-the free plan sends, which is why 50 is the most that fits. A month of 31 days touches 32 Bangkok days, at most 1,600
-codes, inside the 3,000. That holds while the Resend account sends and receives nothing else: whatever else it sends, and
-every email it receives, comes out of the same 100 and 3,000.
+all. The API's day is Bangkok's, and one UTC day holds seventeen hours of one Bangkok day and seven of the next, so two
+Bangkok days' codes can land in one UTC day: 50 and 50 are the 100 the free plan sends, which is why 50 is the most that
+fits. A month of 31 days touches 32 Bangkok days, at most 1,600 codes, inside the 3,000. So nothing needs changing before
+step 4 turns sign-in on, on two conditions:
+
+- The account sends and receives nothing else: whatever else it sends, and every email it receives, comes out of the same
+  100 and 3,000.
+- One environment sends through it. Each environment counts its own codes, in its own auth object, while the 100 and
+  3,000 are the account's, so one free-plan account serves one environment (dev, for the pilot). Staging and production,
+  when the owner turns them on, each need a Resend account of their own, free or Pro: on a shared free account two
+  environments can each send their 50 in one UTC day, past the 100, and each still answers that its code went out.
 
 The API answers that a code went out whether or not Resend sends it, so the cap is what keeps that true. Past it, an ask is
 refused out loud (503 `codes_paused`, which the web pages and the desktop show as a failure) until midnight in Bangkok,
@@ -227,7 +233,7 @@ waits on the review any more: each waits only for what its row below needs from 
 
 | What | The switch | What it needs from the owner | Details |
 | --- | --- | --- | --- |
-| Sign-in by a code sent by email (the API, the desktop's Settings › Developer, the web's join page) | var `EMAIL_SIGN_IN` set to `"on"`, the secret `RESEND_API_KEY`, and vars `EMAIL_FROM_ADDRESS` and `EMAIL_FROM_NAME` | Chosen as the pilot's sign-in by the owner on 1 Dec 2026, sent through Resend since 2 Dec 2026. A yes; a Resend account, on the free plan (the owner's choice of 2 Dec 2026, which the API's cap of 50 codes a day fits; Pro would need the cap raised first, "Email sign-in (E1)" above), and a domain verified in it, with the sender's address and name, and a key with sending access only; the Thai words for the email. Steps for dev: "Turning on for Cohort A", above | `docs/sign-in-options.md`; `docs/pilot-api.md`, "Signing in by email"; `docs/decisions/2026-12-02-resend-email.md` |
+| Sign-in by a code sent by email (the API, the desktop's Settings › Developer, the web's join page) | var `EMAIL_SIGN_IN` set to `"on"`, the secret `RESEND_API_KEY`, and vars `EMAIL_FROM_ADDRESS` and `EMAIL_FROM_NAME` | Chosen as the pilot's sign-in by the owner on 1 Dec 2026, sent through Resend since 2 Dec 2026. A yes; a Resend account for each environment that sends, on the free plan (the owner's choice of 2 Dec 2026, which the API's cap of 50 codes a day fits for one environment; moving to Pro later is the plan first, then the cap, "Email sign-in (E1)" above), and a domain verified in it, with the sender's address and name, and a key with sending access only; the Thai words for the email. Steps for dev: "Turning on for Cohort A", above | `docs/sign-in-options.md`; `docs/pilot-api.md`, "Signing in by email"; `docs/decisions/2026-12-02-resend-email.md` |
 | Sign in with Apple | var `APPLE_CLIENT_ID`; for revoking a deleted account's Apple token (item 124) also vars `APPLE_TEAM_ID` and `APPLE_KEY_ID` and the secret `APPLE_PRIVATE_KEY` (a Sign in with Apple key's `.p8`), and the app's sign-in must send Apple's `authorizationCode` with the identity token | The owner's Apple Developer account (the owner has one, the business's, an organization, 25 Nov 2026): the app's identifier and a Services ID for Sign in with Apple, and the Mac app signed by that team. Before it is turned on, Apple's sign-ins (`apple:`) must be refused on the lifted routes as email's are (`REFUSED_PERSON` in `apps/api/src/index.ts`), with the lifted routes' own tests moved off Apple tenants: anyone with an Apple ID could otherwise use them | `docs/sign-in-options.md`; `docs/pilot-api.md`, "What a person's own sign-in reaches" and "Deleting your own account" |
 | Self-serve onboarding (a person makes their own shop) | var `SELF_SERVE_SHOPS` set to `"on"` | Who may sign up; whether self-serve shops are their own cohort, and their price; the Thai words; whether 20 new shops a day, all accounts together, is right (`SELF_SERVE_MAKES_PER_DAY`); and someone to count each new shop in (the console's Count it) before its team does any work. Sign-in must be on first | `docs/several-shops.md`; `docs/pilot-api.md` |
 | Google Sheets for Ton's books | secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` | A Google Cloud project of the owner's: the Sheets API on; the consent screen named Manut AI and published out of Testing (in Testing, refresh tokens end after 7 days); a Web client whose one redirect is `https://<API host>/v1/google/callback` | `docs/connectors.md`, 4b |

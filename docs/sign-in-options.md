@@ -46,8 +46,9 @@ all (three hundred as built on 24 Nov 2026, lowered on 2 Dec 2026): `POST /v1/au
 "Signing in by email"). Both answer `email_not_configured` in every environment today. Turning it on needs:
 
 - the owner's yes;
-- a Resend account, on the free plan the owner chose on 2 Dec 2026: at most 100 emails a UTC day and 3,000 a month, which
-  the API's fifty codes a day fits (Pro, if it is wanted later, needs the cap raised first);
+- a Resend account for each environment that sends, on the free plan the owner chose on 2 Dec 2026: at most 100 emails a
+  UTC day and 3,000 a month, which one environment's fifty codes a day fits (to move to Pro later, change the plan first,
+  then raise the cap: `docs/turning-on.md`, "Email sign-in (E1)");
 - a domain the owner controls, verified in Resend, and the sender's address on it and name, which owners see.
 
 Then the environment gets the secret `RESEND_API_KEY`, a key with sending access only, the sender's address and name, and
