@@ -113,9 +113,16 @@ export type AskNote =
   /// Typing reached a phone simulator and did not finish, so some of it may have arrived (item 110): look before sending
   /// it again.
   | "uncertain"
-  /// A view or a phone simulator is in use on the machine now (item 110a): another phone has control of it, this connection
-  /// already has its screen open, or it is busy with another press. Try again in a moment.
+  /// A view or a phone simulator is in use on the machine now (item 110a): another phone has control of it, or it is busy
+  /// with another press or a Start or Shut down. Try again in a moment.
   | "in_use"
+  /// The machine has that screen open for this connection already, or is still opening it (item 110a). While it is shown
+  /// here it stays open, since each picture read renews it, so the person closes it first; one this connection no longer
+  /// shows, the machine closes once nobody has looked at it for 15 seconds (its `VIEW_LEASE_MS`), so the person tries again
+  /// in a few seconds (item 110b; CodeRabbit on #183).
+  | "already_open"
+  /// The machine shows one preview at a time, whatever its port and whoever opened it, and one is open now (item 110b).
+  | "one_preview"
   /// The text has more `%s` than one typing into a phone simulator takes (item 110a): send it in shorter parts.
   | "too_long";
 
@@ -171,9 +178,9 @@ type Paired = Extract<MacView, { phase: "paired" }>;
 
 const IDLE: AskState = { busy: null, note: null, confirm: null };
 
-/// The requests whose `busy` is a view or a simulator in use (item 110a), where any other request's is too many answers
-/// waiting for a passkey.
-const IN_USE: ReadonlySet<string> = new Set(["view_open", "view_input", "sim_power"]);
+/// The requests whose `busy` is a view or a simulator in use (item 110a), where an opening's is a view this connection has
+/// already (item 110b) and any other request's is too many answers waiting for a passkey.
+const IN_USE: ReadonlySet<string> = new Set(["view_input", "sim_power"]);
 
 /// The Mac's refusal reasons (serve.ts, and every `DecisionChallenges.verify` refusal), as what the phone says. `request` is
 /// the name of the request refused, when the caller knows it.
@@ -193,9 +200,15 @@ export function noteFor(reason: unknown, request?: string): AskNote {
     case "needs_update":
       return "needs_update";
     case "busy":
-      // A view or a simulator the machine says is busy: another phone holds its control, this connection has its screen open
-      // already, or it is doing another press (item 110a). Said as such, never as answers waiting, which it is not.
+      // An opening the machine calls busy is of a view this connection has open or opening already (item 110a): said so
+      // (item 110b), not as one in use, whose words are for another phone's control. A machine built before item 110b says
+      // the same of this alone, since it answered its one preview window as `not_taken`.
+      if (request === "view_open") return "already_open";
+      // A view or a simulator the machine says is busy: another phone holds its control, or it is doing another press or
+      // act (item 110a). Said as such, never as answers waiting, which it is not.
       return request !== undefined && IN_USE.has(request) ? "in_use" : "busy";
+    case "one_preview":
+      return "one_preview";
     case "too_long":
       return "too_long";
     case "expired":
@@ -231,12 +244,14 @@ export class MacRemote {
   #previewGeneration = 0;
   /** The simulators' listing on its way, which whatever asks for one meanwhile shares (item 110a's review). The card reads
    *  one every five seconds, again each time it is opened, and after each Start or Shut down, and one takes tens of seconds
-   *  when Android consoles are slow: each would otherwise be one more `simctl` and `adb` run on the machine, and take one
-   *  more of the four places a session has beside the machine's line (desktop host.ts `BESIDE_AT_ONCE`). It is kept with the
-   *  link it went on, and with how many of this phone's Starts and Shut downs had been answered when it was asked
-   *  (`#simActs`): one asked after a newer act is asked again, so a read after the act is never given a listing that may have
-   *  looked before it. A listing asked before the act can still be answered after the act's answer; the web card, which
-   *  numbers its listings and its acts' answers, never shows such a one (web `Simulators.tsx`). */
+   *  when Android consoles are slow: each would otherwise take one more of the four places a session has beside the
+   *  machine's line (desktop host.ts `BESIDE_AT_ONCE`), though the machine runs one listing at a time for a session (desktop
+   *  serve.ts `#simList`, item 110b). It is kept with the link it went on, and with how many of this phone's Starts and Shut
+   *  downs had been answered when it was asked (`#simActs`): one asked after a newer act is asked again, so a read after the
+   *  act is never given a listing that may have looked before it. The machine may answer that one from its own listing on
+   *  its way, with each device an act of this connection ended on while it looked said busy. A listing asked before the act
+   *  can still be answered after the act's answer; the web card, which numbers its listings and its acts' answers, never
+   *  shows such a one (web `Simulators.tsx`). */
   #listing: { link: MacLink; acts: number; answer: Promise<SimListing | null> } | null = null;
   #simActs = 0;
   readonly #terminals = new Map<string, MachineTerminal>();

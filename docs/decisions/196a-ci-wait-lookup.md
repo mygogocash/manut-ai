@@ -1,0 +1,8 @@
+# 196a: `ci-wait.sh` finds a run GitHub has not indexed yet
+
+| Date | Decision | Why | By |
+| --- | --- | --- | --- |
+| 2 Dec 2026 | When the filtered lookup (`gh run list` by workflow, branch and commit) finds no run, `ci-wait.sh` reads the newest 50 runs unfiltered (`actions/runs`) and matches the workflow's file, the branch, the commit and the events that count itself; the filtered lookup stays first. | On 2 Dec GitHub's listings filtered by branch or by commit left out runs for minutes on a busy queue: 99d's green push run (46923994373) and 203's queued push run, and the other lead session's queued runs, while the unfiltered listing had them. `finish-item.sh` then said "no CI run yet" and merged nothing, three times. | Claude Opus, the lead (the helper's plan; its session could not edit `.claude/`) |
+| 2 Dec 2026 | The branch and the commit reach jq through the environment (`env.CI_WAIT_BRANCH`, `env.CI_WAIT_HEAD`), never pasted into its program. | A branch name may hold a quote, which would change the program (the reason `pr_plain_branch` exists in 196). | Claude Opus, the lead |
+| 2 Dec 2026 | 40 looks half a poll apart (ten minutes) before giving up, and the message says it looked in both listings. | Five minutes was not enough on 2 Dec. | Claude Opus, the lead |
+| 2 Dec 2026 | Tests in `.github/scripts/lead-merge.test.mjs`: a run only the unfiltered listing has is found; another branch's, commit's, workflow's or a pull request's run there is never taken. Five mutants, each failing a test: no fallback, no branch match, no commit match, no workflow match, no event filter. | The lookup's whole point is to take the right run and no other. | Claude Opus, the lead |
