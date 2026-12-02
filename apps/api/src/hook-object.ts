@@ -260,6 +260,10 @@ export class HookObject extends DurableObject {
   /// 429 too. No id is ever forgotten early to make room, so every copy of a delivery that was taken still meets its
   /// record, and the one refused started nothing: a delivery still starts at most one run.
   static maxSeen = 10_000;
+  /// The time a delivery is checked and counted at, static so a test can hold it: one that fills an hour's allowance must
+  /// see a single clock hour throughout, which a real clock turning between its deliveries would not give (CodeRabbit on
+  /// #161).
+  static clock: () => number = () => Date.now();
 
   /// How many claims are between their start and their write (item 109b). An address whose first claim is still out holds
   /// no claim yet, so the operator's walk must not take it for one that holds none (`resealNow`). It goes with the
@@ -701,21 +705,34 @@ export class HookObject extends DurableObject {
   private async take(claim: Claim, secret: string, previous: string | null, request: Request): Promise<Response> {
     const env = this.hookEnv;
     const raw = await request.arrayBuffer();
-    const now = Date.now();
+    const now = HookObject.clock();
     const check = (key: string) => claim.kind === "github"
       ? checkGitHub(key, raw, request.headers, now)
       : checkStripe(key, raw, request.headers, now);
     let checked = await check(secret);
-    // The seal of the secret the delivery was signed with, which the claim must still keep when it is taken.
+    // The secret the delivery was signed with, and the seal it was opened from, which the claim must still keep when the
+    // delivery is taken.
+    let signed = secret;
     let matched: SealedSecret = claim.sealed;
     if (signedWith(checked)) {
       if (claim.before !== undefined || claim.fresh) await this.settle(claim);
     } else if (previous !== null && claim.before !== undefined) {
       checked = await check(previous);
+      signed = previous;
       matched = claim.before;
     }
     if ("answer" in checked) return empty(checked.answer);
     const seen = `seen:${checked.delivery}`;
+    const kept = await this.keeps(matched, signed);
+    if (kept !== "kept") {
+      // A copy of a delivery taken is a repeat, whatever became of the secret it was signed with since. Otherwise an
+      // address let go meanwhile answers as one nobody keeps, and a secret no longer kept 503 rather than 401: the sender
+      // signed with what the address held when the delivery came.
+      if ((await this.ctx.storage.get(seen)) !== undefined) return empty(200);
+      return empty(kept === "gone" ? 401 : 503);
+    }
+    // Only storage is awaited from the claim's last read in `keeps` to the write below, so a copy taken meanwhile is
+    // found, and the id is written against the claim as it was read there.
     if ((await this.ctx.storage.get(seen)) !== undefined) return empty(200);
     const count = (await this.ctx.storage.get<number>(SEEN_COUNT)) ?? 0;
     if (count >= HookObject.maxSeen) return empty(429);
@@ -723,14 +740,6 @@ export class HookObject extends DurableObject {
     const spent = await this.ctx.storage.get<HourCount>(TAKEN_IN_HOUR);
     const taken = spent?.hour === hour ? spent.count : 0;
     if (taken >= HookObject.perHour) return empty(429);
-    // The claim as it is now must still keep the secret this delivery was signed with (CodeRabbit on #161): opening the
-    // secrets and checking the signature let other requests in, and a confirm meanwhile drops the secret before, as a new
-    // secret replaces one nobody confirmed. Only storage is awaited from this read to the write below. An address let go
-    // answers as one nobody keeps; a secret no longer kept is answered 503, so the sender's retry is checked against the
-    // claim as it is then, and a re-seal meanwhile, which changes how a secret is sealed and not the secret, takes it.
-    const live = await this.ctx.storage.get<StoredClaim>("claim");
-    if (!live || !isSealedClaim(live)) return empty(401);
-    if (![live.sealed, live.before].some((seal) => seal !== undefined && sameSeal(seal, matched))) return empty(503);
     // Written before anything outside storage is awaited, so a second copy arriving meanwhile finds it, and in one write
     // with the counts.
     await this.ctx.storage.put({ [seen]: now + SEEN_MS, [SEEN_COUNT]: count + 1, [TAKEN_IN_HOUR]: { hour, count: taken + 1 } satisfies HourCount });
@@ -777,6 +786,30 @@ export class HookObject extends DurableObject {
     if (held && isSealedClaim(held) && (held.before !== undefined || held.fresh) && sameSeal(held.sealed, claim.sealed)) {
       await this.ctx.storage.put("claim", settled(held));
     }
+  }
+
+  /// Whether the claim as it is now still keeps `secret`, which `seal` held when a delivery was checked with it: "gone"
+  /// when the address was let go meanwhile, "dropped" when the claim no longer keeps that secret (CodeRabbit on #161).
+  /// Opening the secrets and checking the signature let other requests in. A confirm or a new secret meanwhile drops a
+  /// secret; a re-seal (the operator's walk, the daily check, or another delivery mending a seal under the previous key)
+  /// seals the same secret again, and only opening the claim's seals tells the two apart. So a seal that changed is
+  /// opened, and the claim read again: the secret is kept if the claim still holds the seal it was found under. A claim
+  /// that changes under every try is taken as one that dropped it. "kept" comes straight after a read of the claim, with
+  /// nothing awaited after it.
+  private async keeps(seal: SealedSecret, secret: string): Promise<"kept" | "gone" | "dropped"> {
+    const env = this.hookEnv;
+    let held = seal;
+    for (let tries = 0; tries < 3; tries++) {
+      const live = await this.ctx.storage.get<StoredClaim>("claim");
+      if (!live || !isSealedClaim(live)) return "gone";
+      const seals = [live.sealed, live.before].filter((kept): kept is SealedSecret => kept !== undefined);
+      if (seals.some((kept) => sameSeal(kept, held))) return "kept";
+      const opened = await Promise.all(seals.map((kept) => openSecret(kept, env.CRED_KEY ?? "", env.CRED_KEY_PREVIOUS).catch(() => null)));
+      const found = seals[opened.indexOf(secret)];
+      if (found === undefined) return "dropped";
+      held = found;
+    }
+    return "dropped";
   }
 
   /// Forgets one id this delivery wrote a moment ago (`mine`, its mark in `holders`), with its counts, in one write, so a

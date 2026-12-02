@@ -1273,14 +1273,6 @@ function gate(): { wait: Promise<void>; open: () => void } {
   return { wait, open };
 }
 
-/// Waits out the clock hour when less than `margin` of it is left, so a test that fills an hour's allowance runs within one
-/// hour (CodeRabbit on #161): the address counts by the clock hour it reads at each delivery, and one that turned between
-/// the deliveries would take the one the test expects refused.
-async function withinOneHour(margin = 30_000): Promise<void> {
-  const left = 3_600_000 - (Date.now() % 3_600_000);
-  if (left < margin) await sleep(left + 50);
-}
-
 function sleep(ms: number): Promise<null> {
   return new Promise((resolve) => setTimeout(() => resolve(null), ms));
 }
@@ -1640,9 +1632,13 @@ describe("what a free host id can leave behind is bounded (item 109b, threat mod
   });
 
   it("takes at most perHour deliveries in a clock hour, and the next hour takes Stripe's retry of one refused", async () => {
-    await withinOneHour();
     const original = HookObject.perHour;
+    const clock = HookObject.clock;
     HookObject.perHour = 2;
+    // The address's clock is held, so every delivery is counted in one clock hour however the real one turns meanwhile
+    // (CodeRabbit on #161); Stripe's signatures, made by the real one, stay well within their five minutes of it.
+    const held = Date.now();
+    HookObject.clock = () => held;
     try {
       const { mac, id } = await macWithHook("stripe");
       const [a, b, c] = [payment(), payment(), payment()];
@@ -1654,19 +1650,23 @@ describe("what a free host id can leave behind is bounded (item 109b, threat mod
       // a copy of one taken is still a repeat, and the refused one is remembered nowhere
       await bare(await deliverStripe(id, a.body), 200);
       expect(Object.keys(await storedIn(hookStub(id))).filter((key) => key.startsWith("seen:"))).toHaveLength(2);
-      const hour = Math.floor(Date.now() / 3_600_000);
+      const hour = Math.floor(held / 3_600_000);
       await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("takenInHour", { hour: hour - 1, count: 2 }));
       await bare(await deliverStripe(id, c.body), 200);
       expect(((await mac.next()) as Message).id).toBe(c.event);
     } finally {
       HookObject.perHour = original;
+      HookObject.clock = clock;
     }
   });
 
   it("gives back the hour's room for a delivery the relay did not take", async () => {
-    await withinOneHour();
     const original = HookObject.perHour;
+    const clock = HookObject.clock;
     HookObject.perHour = 1;
+    // held, so both deliveries are counted in one clock hour (CodeRabbit on #161)
+    const held = Date.now();
+    HookObject.clock = () => held;
     try {
       const { host, mac, id } = await macWithHook("stripe");
       const paid = payment();
@@ -1677,6 +1677,7 @@ describe("what a free host id can leave behind is bounded (item 109b, threat mod
       expect(((await mac.next()) as Message).id).toBe(paid.event);
     } finally {
       HookObject.perHour = original;
+      HookObject.clock = clock;
     }
   });
 
@@ -2095,5 +2096,72 @@ describe("what CodeRabbit's fourth review of #161 left (item 109b)", () => {
     expect((await delivery).status).toBe(503);
     expect(Object.keys(await storedIn(hookStub(id))).filter((key) => key.startsWith("seen:"))).toEqual([]);
     await bare(await deliverGitHub(id, pullRequest()), 401);
+  });
+
+  it("takes a delivery whose secret was sealed again under the new key while the delivery was being checked", async () => {
+    const { mac, id } = await macWithHook();
+    // the operator's rotation: the new key in CRED_KEY, the old one moved to CRED_KEY_PREVIOUS
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: VAULT_KEY });
+    expect((await claimOf(id)).sealed.keyTag).toBe(await keyTag(VAULT_KEY));
+    // held where the delivery tells its relay the seal opens: after it read the claim, before it checks the signature
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("sealTold", true));
+    let reached = false;
+    const answered = gate();
+    await relayStandIn(id, async (request, real) => {
+      if (new URL(request.url).pathname !== "/hook-check") return real.fetch(request);
+      reached = true;
+      await answered.wait;
+      return new Response(null, { status: 200 });
+    });
+    const delivery = deliverGitHub(id, pullRequest());
+    await vi.waitFor(() => expect(reached).toBe(true));
+    try {
+      // The operator's walk reaches the address meanwhile and seals the same secret again under the new key. GitHub
+      // sends nothing again by itself, so a delivery refused for that would be lost (CodeRabbit on #161). Its body was made
+      // while another request was in the object, so only its status is read.
+      const walked = await hookStub(id).fetch(new Request("https://hook/reseal", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }),
+      }));
+      expect(walked.status).toBe(200);
+      expect((await claimOf(id)).sealed.keyTag).toBe(await keyTag(NEW_KEY));
+    } finally {
+      answered.open();
+    }
+    expect((await delivery).status).toBe(200);
+    expect(((await mac.next()) as Message).t).toBe("delivery");
+    expect(Object.keys(await storedIn(hookStub(id))).filter((key) => key.startsWith("seen:"))).toHaveLength(1);
+  });
+
+  it("answers a copy of a delivery taken as a repeat, though a confirm dropped its secret while the copy was checked", async () => {
+    const { mac, id } = await macWithHook();
+    const ask = newAsk();
+    const renewed = "a-new-secret-confirmed-while-a-copy-is-checked";
+    expect(await keepHook(mac, id, "github", renewed, ask)).toEqual({ t: "hook", v: 1, id, ask });
+    // taken once, signed with the secret before, which GitHub holds until the person pastes the new one
+    const sent = pullRequest();
+    await bare(await deliverGitHub(id, sent), 200);
+    expect(((await mac.next()) as Message).t).toBe("delivery");
+    // GitHub's copy of it is held where it tells the relay the seal opens, and the confirm drops that secret meanwhile
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("sealTold", true));
+    let reached = false;
+    const answered = gate();
+    await relayStandIn(id, async (request, real) => {
+      if (new URL(request.url).pathname !== "/hook-check") return real.fetch(request);
+      reached = true;
+      await answered.wait;
+      return new Response(null, { status: 200 });
+    });
+    const copy = deliverGitHub(id, sent);
+    await vi.waitFor(() => expect(reached).toBe(true));
+    try {
+      mac.send({ t: "confirm", v: 1, id, ask });
+      expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+    } finally {
+      answered.open();
+    }
+    // A repeat, answered as one rather than refused for its sender to send again, and nothing taken twice. Its body was
+    // made while another request was in the object, so only its status is read.
+    expect((await copy).status).toBe(200);
+    expect((await storedIn(hookStub(id))).seenCount).toBe(1);
   });
 });
