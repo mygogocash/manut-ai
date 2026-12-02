@@ -30,8 +30,11 @@ export const HOOK_ID = /^[A-Za-z0-9_-]{43}$/;
 export const DELIVERY_ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** At most this many addresses: the relay keeps no more for one Mac. */
 export const HOOKS_MAX = 20;
-/** How long a delivery's id is remembered here: as long as the API remembers it, which is longer than it holds one. */
-export const SEEN_MS = 3 * 86_400_000;
+/**
+ * How long a delivery's id is remembered here: as long as the API remembers it (four days, past Stripe's three days of
+ * retries, item 109a), which is longer than it holds one.
+ */
+export const SEEN_MS = 4 * 86_400_000;
 /** At most this many ids remembered; the oldest go first. */
 const SEEN_MAX = 500;
 

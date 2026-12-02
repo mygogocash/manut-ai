@@ -422,7 +422,7 @@ describe("a delivery is taken once", () => {
     expect(((await mac.next()) as Message).id).toBe(next.event);
   });
 
-  it("remembers an id for three days, longer than either freshness window, and then forgets it", async () => {
+  it("remembers an id for four days, longer than either freshness window with the clock's slack, and then forgets it", async () => {
     expect(SEEN_MS).toBeGreaterThan(GITHUB_FRESH_MS + AHEAD_MS);
     expect(SEEN_MS).toBeGreaterThan(STRIPE_FRESH_MS + AHEAD_MS);
     expect(SEEN_MS).toBeGreaterThan(SIGNATURE_TOLERANCE_SECONDS * 1000);
@@ -651,28 +651,76 @@ describe("an address's secret is kept sealed with the vault's key (item 109a)", 
     }
   });
 
-  it("opens under the previous key after a rotation, and is sealed again under the new one at its daily check", async () => {
+  it("opens under the previous key after a rotation, and is sealed again under the new one at that very delivery", async () => {
     const { mac, id } = await macWithHook();
-    // an address that holds a claim wakes at least once a day
-    const alarm = await runInDurableObject(hookStub(id), (_instance, state) => state.storage.getAlarm());
-    expect(alarm).not.toBeNull();
-    expect(alarm!).toBeLessThanOrEqual(Date.now() + CLAIM_CHECK_MS);
     // the operator's rotation: the new key in CRED_KEY, the old one moved to CRED_KEY_PREVIOUS
     await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: VAULT_KEY });
     const first = pullRequest();
     await bare(await deliverGitHub(id, first), 200);
     expect(((await mac.next()) as Message).id).toBe(await idOf(first));
-    expect((await claimOf(id)).sealed.keyTag).toBe(await keyTag(VAULT_KEY));
-    expect(await runDurableObjectAlarm(hookStub(id))).toBe(true);
+    // not left for the daily check (item 109a)
     const sealed = (await claimOf(id)).sealed;
     expect(sealed.keyTag).toBe(await keyTag(NEW_KEY));
     expect(await openSecret(sealed, NEW_KEY)).toBe(SECRET);
-    expect(await runInDurableObject(hookStub(id), (_instance, state) => state.storage.getAlarm())).toBeLessThanOrEqual(Date.now() + CLAIM_CHECK_MS);
     // the previous key retired: the address still opens its secret
     await setSwitches(hookStub(id), { CRED_KEY_PREVIOUS: undefined });
     const second = pullRequest();
     await bare(await deliverGitHub(id, second), 200);
     expect(((await mac.next()) as Message).id).toBe(await idOf(second));
+  });
+
+  it("is sealed again under the new key at its daily check when nothing is delivered", async () => {
+    const { id } = await macWithHook();
+    // an address that holds a claim wakes at least once a day
+    const alarm = await runInDurableObject(hookStub(id), (_instance, state) => state.storage.getAlarm());
+    expect(alarm).not.toBeNull();
+    expect(alarm!).toBeLessThanOrEqual(Date.now() + CLAIM_CHECK_MS);
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: VAULT_KEY });
+    expect(await runDurableObjectAlarm(hookStub(id))).toBe(true);
+    const sealed = (await claimOf(id)).sealed;
+    expect(sealed.keyTag).toBe(await keyTag(NEW_KEY));
+    expect(await openSecret(sealed, NEW_KEY)).toBe(SECRET);
+    expect(await runInDurableObject(hookStub(id), (_instance, state) => state.storage.getAlarm())).toBeLessThanOrEqual(Date.now() + CLAIM_CHECK_MS);
+  });
+
+  it("opens under the previous key while the current setting is missing or not a key, and keeps that seal", async () => {
+    const { mac, id } = await macWithHook();
+    for (const current of [undefined, "not-a-key"]) {
+      await setSwitches(hookStub(id), { CRED_KEY: current, CRED_KEY_PREVIOUS: VAULT_KEY });
+      const body = pullRequest();
+      await bare(await deliverGitHub(id, body), 200);
+      expect(((await mac.next()) as Message).id).toBe(await idOf(body));
+      // nothing to seal it under, so it stays as it was
+      expect((await claimOf(id)).sealed.keyTag).toBe(await keyTag(VAULT_KEY));
+    }
+  });
+
+  it("keeps the secret it held when a new one's daily check cannot be set", async () => {
+    const { mac, id } = await macWithHook();
+    const before = (await claimOf(id)).sealed;
+    await runInDurableObject(hookStub(id), (_instance, state) => {
+      Object.defineProperty(state.storage, "getAlarm", { configurable: true, value: () => Promise.reject(new Error("storage")) });
+    });
+    try {
+      expect(await keepHook(mac, id, "github", "a-new-secret-whose-check-fails-0123456789")).toEqual({ t: "error", v: 1, code: "hook_failed", id });
+    } finally {
+      await runInDurableObject(hookStub(id), (_instance, state) => void delete (state.storage as unknown as Record<string, unknown>).getAlarm);
+    }
+    expect((await claimOf(id)).sealed).toEqual(before);
+    // GitHub still signs with the secret the Mac never replaced
+    const body = pullRequest();
+    await bare(await deliverGitHub(id, body), 200);
+    expect(((await mac.next()) as Message).id).toBe(await idOf(body));
+  });
+
+  it("sets its daily check again at a delivery, should it have been lost", async () => {
+    const { mac, id } = await macWithHook();
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.deleteAlarm());
+    await bare(await deliverGitHub(id, pullRequest()), 200);
+    await mac.next();
+    const alarm = await runInDurableObject(hookStub(id), (_instance, state) => state.storage.getAlarm());
+    expect(alarm).not.toBeNull();
+    expect(alarm!).toBeLessThanOrEqual(Date.now() + CLAIM_CHECK_MS);
   });
 
   it("answers 503 and keeps its claim while no configured key opens the seal, and a new secret mends it", async () => {
@@ -822,7 +870,23 @@ describe("the relay lists an address before it claims it (item 109a)", () => {
 });
 
 describe("a Stripe event is fresh by its own signed time (item 109a)", () => {
-  it("is refused when made more than a day ago, or ahead of the clock, however freshly it is signed", async () => {
+  it("is taken when Stripe retries it by itself up to three days after it was made, and once only", async () => {
+    // Stripe retries an event this side failed to take for up to three days (its docs, "Retry behavior")
+    expect(STRIPE_FRESH_MS).toBeGreaterThanOrEqual(3 * 86_400_000);
+    const { mac, id } = await macWithHook("stripe");
+    const now = Math.floor(Date.now() / 1000);
+    // its last retry, signed afresh, of an event made three days ago
+    const late = payment(undefined, undefined, now - 3 * 86_400 + 60);
+    await bare(await deliverStripe(id, late.body), 200);
+    expect(((await mac.next()) as Message).id).toBe(late.event);
+    await bare(await deliverStripe(id, late.body), 200);
+    const next = payment();
+    await bare(await deliverStripe(id, next.body), 200);
+    // the copy sent nothing before it
+    expect(((await mac.next()) as Message).id).toBe(next.event);
+  });
+
+  it("is refused when made longer ago than Stripe retries by itself, or ahead of the clock, however freshly it is signed", async () => {
     const { mac, id } = await macWithHook("stripe");
     const now = Math.floor(Date.now() / 1000);
     // Stripe's own resend of an old event, signed now: from its Dashboard up to 15 days on

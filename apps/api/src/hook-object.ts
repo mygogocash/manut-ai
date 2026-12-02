@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyStripeSignature } from "./connectors/stripe";
-import { openSecret, sealSecret, type SealedSecret } from "./cred-crypto";
+import { keyTag, openSecret, sealSecret, type SealedSecret } from "./cred-crypto";
 import { DELIVERY_ID, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
 import { RELAY_DIGEST } from "./relay";
 import { resealStore, type ResealStore } from "./reseal";
@@ -11,8 +11,9 @@ import { resealStore, type ResealStore } from "./reseal";
 /// of those it holds.
 ///
 /// The secret is sealed with the vault's key (`CRED_KEY`, cred-crypto.ts), as a shop's LINE secrets are, and opened only
-/// to check a delivery, so storage alone never shows it (item 109a). Within CLAIM_CHECK_MS of a rotation of that key it is
-/// sealed again under the new one (`alarm`), so the previous key can be retired.
+/// to check a delivery, so storage alone never shows it (item 109a). After a rotation of that key it is sealed again under
+/// the new one at the address's next delivery, or at the latest at its daily check (`alarm`), so the previous key can be
+/// retired.
 ///
 /// A delivery is checked in this order, and nothing of its body is trusted, or even parsed, before its signature holds:
 /// the signature, with the address's secret, compared in constant time; the event (a ping and every event the address
@@ -32,17 +33,22 @@ type Claim = { id: string; host: string; kind: HookKind; sealed: SealedSecret; a
 type StoredClaim = Omit<Claim, "sealed"> & { sealed?: unknown; secret?: unknown };
 
 const DAY_MS = 86_400_000;
-/// How long a delivery's id is remembered: longer than either freshness window below, and than Stripe's retries, so a
-/// replayed delivery always meets either its record or the window.
-export const SEEN_MS = 3 * DAY_MS;
+const HOUR_MS = 60 * 60_000;
+/// How long a delivery's id is remembered: longer than either freshness window below with the clock's slack, so a copy
+/// that passes a window always meets the record of the first. Four days, since Stripe's window is three and an hour
+/// (item 109a).
+export const SEEN_MS = 4 * DAY_MS;
 /// GitHub signs no time. A pull request's `created_at` is inside the signed body and is when it opened, which for
-/// `opened` is seconds before the delivery: one more than a day old is a replay (or a redelivery after the hold).
+/// `opened` is seconds before the delivery: one more than a day old is a replay (or a redelivery after the hold). GitHub
+/// never retries by itself, so nothing is gained by a longer window.
 export const GITHUB_FRESH_MS = DAY_MS;
 /// Stripe signs each attempt afresh, its own resends included (from its Dashboard up to 15 days after the event, from its
 /// CLI up to 30), so the signature's time says nothing of the event's age. The event's `created`, inside the signed body,
-/// does: one made more than a day ago is refused, as a stale pull request is, so a resend after its id is forgotten never
-/// starts a second run (item 109a).
-export const STRIPE_FRESH_MS = DAY_MS;
+/// does (item 109a). Stripe retries an event by itself for up to three days, and only after this side failed to take it
+/// (an outage, a seal no key opens, an address at its cap), so the window covers that whole span with an hour to spare:
+/// a payment refused that long is taken at a retry once this side is well again. A resend after it, which could come
+/// after its id is forgotten, is refused, so it never starts a second run.
+export const STRIPE_FRESH_MS = 3 * DAY_MS + HOUR_MS;
 /// How far ahead of this clock a signed time may be.
 export const AHEAD_MS = 5 * 60_000;
 /// How often an address that holds a claim wakes to seal its secret again, should the vault's key have rotated: the
@@ -50,7 +56,7 @@ export const AHEAD_MS = 5 * 60_000;
 export const CLAIM_CHECK_MS = DAY_MS;
 /// The ids are swept no oftener than this, so a busy address does not list its records at every expiry. An id kept a
 /// little past its time only refuses a copy of a delivery that every freshness window above refuses already.
-export const SWEEP_GAP_MS = 60 * 60_000;
+export const SWEEP_GAP_MS = HOUR_MS;
 
 const GITHUB_SIGNATURE = /^sha256=([0-9a-fA-F]{64})$/;
 const SEEN_COUNT = "seenCount";
@@ -173,11 +179,12 @@ function claimResealStore(storage: DurableObjectStorage): ResealStore<Claim> {
 export class HookObject extends DurableObject {
   /// At most this many ids remembered at once by one address (item 109a), static so tests can shorten it. A host id needs
   /// no account (threat model RT-1), so anyone can own an address with a secret they chose and sign unique deliveries to
-  /// it; without a bound its records would grow with every one. Each id lives SEEN_MS, so this is about 333 a day, far more
+  /// it; without a bound its records would grow with every one. Each id lives SEEN_MS, so this is about 250 a day, more
   /// than one run at a time can use. Past it a new delivery is answered 429 and remembered nowhere. No id is ever
-  /// forgotten early to make room, so every copy of a delivery that was taken still meets its record, and the one refused,
-  /// which started nothing, is taken when its sender tries again (Stripe by itself, GitHub by Redeliver): a delivery still
-  /// starts at most one run.
+  /// forgotten early to make room, so every copy of a delivery that was taken still meets its record, and the one refused
+  /// started nothing: a delivery still starts at most one run. The refused one is taken only if its sender tries again
+  /// while it is still fresh and the address has room again (Stripe tries by itself for up to three days, GitHub only
+  /// when its Redeliver is pressed), so an address kept full longer than that loses it.
   static maxSeen = 1_000;
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
@@ -269,14 +276,21 @@ export class HookObject extends DurableObject {
     } catch {
       return empty(503);
     }
+    const now = Date.now();
+    // Before the claim is written, so a failure leaves the claim held before exactly as it was, its secret included, and
+    // the Mac hears `hook_failed` (item 109a): the address's daily check. It does no harm if the write then does not
+    // happen, since the check finds nothing to do.
+    try {
+      await this.alarmBy(now + CLAIM_CHECK_MS);
+    } catch {
+      return empty(503);
+    }
     // Sealing let other requests in, so what is held is read only now: from here to the write only storage is awaited.
     const held = await this.ctx.storage.get<StoredClaim>("claim");
     if (held && (held.host !== body.host || held.id !== body.id)) return empty(409);
-    const now = Date.now();
     await this.ctx.storage.put("claim", {
       id: body.id, host: body.host, kind: body.kind as HookKind, sealed, at: Math.floor(now / 1000),
     } satisfies Claim);
-    await this.alarmBy(now + CLAIM_CHECK_MS);
     return empty(200);
   }
 
@@ -320,6 +334,16 @@ export class HookObject extends DurableObject {
       // put back opens it), and the sender tries again.
       return empty(503);
     }
+    const answer = await this.take(claim, secret, request);
+    // A seal that opened only under the previous key is sealed again under the current one now (item 109a), so every
+    // address that hears anything after a rotation is mended at once, not only at its daily check.
+    if (claim.sealed.keyTag !== (await keyTag(env.CRED_KEY ?? "").catch(() => null))) await this.reseal();
+    return answer;
+  }
+
+  /// Checks one delivery with the address's open secret and hands it to the Mac's relay object.
+  private async take(claim: Claim, secret: string, request: Request): Promise<Response> {
+    const env = this.hookEnv;
     const raw = await request.arrayBuffer();
     const now = Date.now();
     const checked = claim.kind === "github"
@@ -333,7 +357,8 @@ export class HookObject extends DurableObject {
     // Written before anything outside storage is awaited, so a second copy arriving meanwhile finds it, and in one write
     // with the count.
     await this.ctx.storage.put({ [seen]: now + SEEN_MS, [SEEN_COUNT]: count + 1 });
-    await this.alarmBy(now + SEEN_MS);
+    // The daily check, not the id's own time, so a delivery also mends a check that was lost (item 109a).
+    await this.alarmBy(now + CLAIM_CHECK_MS);
     let answer: Response | null = null;
     try {
       answer = await env.RELAY.get(env.RELAY.idFromName(`relay:${claim.host}`)).fetch(new Request("https://relay/hook-delivery", {
