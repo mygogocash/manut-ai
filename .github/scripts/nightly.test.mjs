@@ -284,8 +284,8 @@ describe("Nightly desktop: when it runs and what it may do", () => {
     assert.deepEqual([...on.matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]).sort(), ["schedule", "workflow_dispatch"]);
   });
 
-  it("builds pilot/week-1 and nothing else", () => {
-    assert.match(code, /BRANCH: pilot\/week-1/);
+  it("builds alpha, the early-access branch, and nothing else (item 195)", () => {
+    assert.match(code, /\n {2}BRANCH: alpha\n/);
     assert.match(code, /ref: \$\{\{ needs\.decide\.outputs\.sha \}\}/);
     assert.doesNotMatch(code, /ref: (main|\$\{\{ github\.ref)/);
   });
