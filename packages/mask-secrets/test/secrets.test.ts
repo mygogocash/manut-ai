@@ -28,12 +28,12 @@ describe("maskSecrets (the one masker; patterns in secrets.json)", () => {
     expect(maskSecrets("x-api-key=k1 api_key=k2 secret=s")).toBe("x-api-key=•••• api_key=•••• secret=••••");
   });
 
-  it("runs the shared table (secrets.cases.json, also run by tasks.rs and the bridge)", () => {
+  it("runs the shared table (secrets.cases.json, also run by mask.rs and the bridge)", () => {
     expect(table.cases.length).toBeGreaterThan(120);
     for (const [text, want] of table.cases.map(texts)) expect(maskSecrets(text), text).toBe(want);
   });
 
-  it("runs the shared command table: what an approval shows (secrets.cases.json `command`, also run by tasks.rs)", () => {
+  it("runs the shared command table: what an approval shows (secrets.cases.json `command`, also run by mask.rs)", () => {
     expect(table.command.length).toBeGreaterThan(25);
     for (const [text, want, notes] of table.command.map(texts)) {
       const shown = showCommand(text);

@@ -1,7 +1,7 @@
 // manut's one masker for token-like text (`ghp_…`, `glpat-…`, `sk-…`, `xoxb-…`, `AKIA…`, `token=…`, and since item 113 private key
 // blocks, provider-prefixed keys, JSON web tokens, credentials in HTTP headers, `password:` in YAML and JSON, the password of
 // `scheme://user:pass@host`, quoted `KEY="…"` and `--password value`). The patterns live in secrets.json beside this file, which
-// the desktop shell (tasks.rs mask_secrets, mask_command) reads too, so every surface masks the same strings the same way: what a
+// the desktop shell (mask.rs mask_secrets, mask_command) reads too, so every surface masks the same strings the same way: what a
 // phone is shown, a skill bundle before it is published, the keys counted in Kit's changes, and on the API what Buddy's chat
 // sends a model and keeps (apps/api/src/chat.ts). It is a package (item 102l-1) so the desktop and the API's Worker share this
 // one file, and neither reaches into the other's source.
