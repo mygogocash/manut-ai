@@ -105,4 +105,4 @@ it says "not on yet" wherever the API has the sign-in off, which is every enviro
 - C2 https://www.cloudflare.com/en-ca/rates/ and https://developers.cloudflare.com/changelog/product/email-service/index.md
 - R1 https://resend.com/docs/knowledge-base/what-is-resend-pricing (read 2 Dec 2026)
 - R2 https://resend.com/docs/knowledge-base/account-quotas-and-limits (read 2 Dec 2026): the free plan's 100 a day is a UTC
-  day, and paid plans have no daily quota
+  day, paid plans have no daily quota, and sent and received emails both count towards the quotas

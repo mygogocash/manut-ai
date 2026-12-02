@@ -45,8 +45,8 @@ at most 100 emails a UTC day and 3,000 a month, and `ALL_DAILY_CODES` in `apps/a
 all, so nothing needs changing before step 4 turns sign-in on. The API's day is Bangkok's, and one UTC day holds seventeen
 hours of one Bangkok day and seven of the next, so two Bangkok days' codes can land in one UTC day: 50 and 50 are the 100
 the free plan sends, which is why 50 is the most that fits. A month of 31 days touches 32 Bangkok days, at most 1,600
-codes, inside the 3,000. That holds while the Resend account sends nothing else: whatever else it sends comes out of the
-same 100 and 3,000.
+codes, inside the 3,000. That holds while the Resend account sends and receives nothing else: whatever else it sends, and
+every email it receives, comes out of the same 100 and 3,000.
 
 The API answers that a code went out whether or not Resend sends it, so the cap is what keeps that true. Past it, an ask is
 refused out loud (503 `codes_paused`, which the web pages and the desktop show as a failure) until midnight in Bangkok,
@@ -91,7 +91,7 @@ and why:
 - `E_RESEND_INVALID`: Resend refused a field of the email, most often the sender's address.
 - `E_RESEND_RATE_LIMITED`: more than Resend's 10 requests a second, or the plan's emails for the day or the month are
   used up. The free plan's day ends at midnight UTC, 07:00 in Bangkok. At the API's cap of 50 codes a day, the plan's day
-  and month are used up only by something else sent from the account.
+  and month are used up only by something else the account sends or receives.
 - `E_RESEND_UNAVAILABLE`: Resend's own failure. Ask again later.
 - `E_RESEND_UNREACHABLE`: no answer from Resend within ten seconds.
 
