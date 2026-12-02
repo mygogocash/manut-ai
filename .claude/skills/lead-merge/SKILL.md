@@ -153,9 +153,11 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    so a merge and its marked plan run only the docs' two short jobs instead of checking the item again.
 4. Delete each merged item's branch on GitHub, with the numbers `finish-item.sh` printed:
    `.claude/skills/lead-merge/scripts/delete-merged.sh <number>...` waits for GitHub to show each pull request merged
-   (the push carried its head into its base) and only then deletes its branch. It keeps a branch that moved since, and
-   never deletes `main`, a `pilot/` or a `cloud/` branch. The item's issue is closed by `github-backlog.py` from the
-   plan (step 3), since GitHub closes an issue from `Closes #N` only for a pull request into `main`.
+   (the push carried its head into its base) and only then deletes its branch. Usually GitHub has already: the
+   repository deletes a merged pull request's branch itself (`delete_branch_on_merge`; #131's went three seconds after
+   its merge), and the script counts a branch already gone, or gone meanwhile, as done. It keeps a branch that moved
+   since, and never deletes `main`, a `pilot/` or a `cloud/` branch. The item's issue is closed by `github-backlog.py`
+   from the plan (step 3), since GitHub closes an issue from `Closes #N` only for a pull request into `main`.
 5. Start the next item.
 
 ## 4. Low-risk work merges itself (item 130)

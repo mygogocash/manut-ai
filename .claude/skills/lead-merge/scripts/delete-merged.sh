@@ -1,10 +1,14 @@
 #!/bin/bash
-# Deletes a merged item's branch on GitHub, once GitHub shows its pull request merged.
+# Deletes a merged item's branch on GitHub, once GitHub shows its pull request merged, unless GitHub already has.
 # Usage: delete-merged.sh <pull request number>...
 #
 # Why: GitHub marks an item's pull request merged when the lead's push of pilot/week-1 carries its head into its base
 # (finish-item.sh says how), and deleting the branch of an open pull request closes it unmerged. So finish-item.sh keeps
 # the item's branch on GitHub, and this deletes it after the push: run it with the numbers finish-item.sh printed.
+# Usually GitHub has done it already: the repository deletes a merged pull request's branch itself
+# (delete_branch_on_merge; #131's went three seconds after its merge, docs/decisions/2026-12-02-owner-answers.md). So a
+# branch already gone, or gone between this script's read and its own deletion, counts as done, and this deletes the
+# branch only when GitHub has not (that setting can be turned off).
 #
 # For each number it reads the pull request through GitHub's REST API, up to ITEM_PR_TRIES times (20 by default,
 # ITEM_PR_POLL seconds apart, 3 by default) until GitHub shows it merged. It deletes the branch only when the pull
@@ -44,14 +48,19 @@ for n in "$@"; do
   pr_plain_branch "$branch" || { echo "#$n's branch $branch is not a plain name: nothing deleted"; code=1; continue; }
   now=$(git -C "$repo" ls-remote origin "refs/heads/$branch") || { echo "could not read $branch on GitHub: it is kept"; code=1; continue; }
   now=$(printf '%s' "$now" | cut -f1)
-  if [ -z "$now" ]; then echo "#$n's branch $branch is already gone"; continue; fi
+  if [ -z "$now" ]; then echo "#$n shows merged, and its branch $branch is already gone"; continue; fi
   if [ "$now" != "$sha" ]; then
     echo "$branch moved after #$n merged (it is at ${now:0:7}, ${sha:0:7} merged): it is kept, since its newer commits are in no merge"
     code=1; continue
   fi
-  if git -C "$repo" push -q origin --delete "$branch"; then
+  if err=$(git -C "$repo" push -q origin --delete "$branch" 2>&1); then
     echo "deleted $branch, #$n's branch, on GitHub; #$n shows merged"
+  elif now=$(git -C "$repo" ls-remote origin "refs/heads/$branch") && [ -z "$now" ]; then
+    # GitHub deletes a merged pull request's branch a few seconds after the merge, so it can go between the read above
+    # and this push, which then fails for a branch that is no longer there. That is the deletion this was for.
+    echo "#$n shows merged, and its branch $branch is gone: GitHub deleted it meanwhile"
   else
+    printf '%s\n' "$err" >&2
     echo "could not delete $branch on GitHub: it is kept"; code=1
   fi
 done

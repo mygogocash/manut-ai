@@ -362,7 +362,7 @@ describe("delete-merged.sh", () => {
     const remove = (...numbers) =>
       run(join(scripts, "delete-merged.sh"), numbers, { env: { ...env, PATH: `${gh}:${process.env.PATH}`, ITEM_PR_TRIES: "3" } });
     const onGitHub = (branch = "feat/x") => git(env, repo, "ls-remote", "origin", `refs/heads/${branch}`);
-    return { head, gh, remove, onGitHub, calls: () => ghCalls(gh) };
+    return { home, origin, env, repo, head, gh, remove, onGitHub, calls: () => ghCalls(gh) };
   }
 
   it("deletes the branch once GitHub shows the pull request merged, reading again until it does", () => {
@@ -374,6 +374,36 @@ describe("delete-merged.sh", () => {
     assert.match(out, /deleted feat\/x, #41's branch, on GitHub; #41 shows merged/);
     assert.equal(w.onGitHub(), "");
     assert.equal(w.calls().length, 2);
+  });
+
+  it("counts a branch GitHub deleted itself as done, whether before its read or during its own deletion", () => {
+    // The repository deletes a merged pull request's branch itself (delete_branch_on_merge; #131's went three seconds
+    // after its merge), so after the lead's push this usually finds the branch gone.
+    const before = world("del-gone");
+    setPull(before.gh, 41, pullState({ sha: before.head }));
+    git(before.env, before.repo, "push", "-q", "origin", "--delete", "feat/x");
+    const b = before.remove("41");
+    assert.equal(b.status, 0, b.out);
+    assert.match(b.out, /#41 shows merged, and its branch feat\/x is already gone/);
+    // GitHub can also delete it between this script's read of origin and its own deletion, which then fails: a stand-in
+    // git deletes the branch at origin just before passing that push on to git itself.
+    const during = world("del-race");
+    setPull(during.gh, 41, pullState({ sha: during.head }));
+    const realGit = execFileSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const shim = join(during.home, "git-shim");
+    mkdirSync(shim);
+    writeFileSync(join(shim, "git"), [
+      "#!/bin/bash",
+      `case "$*" in *"push -q origin --delete feat/x") "${realGit}" --git-dir "${during.origin}" update-ref -d refs/heads/feat/x ;; esac`,
+      `exec "${realGit}" "$@"`,
+      "",
+    ].join("\n"));
+    chmodSync(join(shim, "git"), 0o755);
+    const d = run(join(scripts, "delete-merged.sh"), ["41"], { env: { ...during.env, PATH: `${shim}:${during.gh}:${process.env.PATH}`, ITEM_PR_TRIES: "3" } });
+    assert.equal(d.status, 0, d.out);
+    assert.match(d.out, /#41 shows merged, and its branch feat\/x is gone: GitHub deleted it meanwhile/);
+    assert.doesNotMatch(d.out, /could not delete/);
+    assert.equal(during.onGitHub(), "");
   });
 
   it("keeps the branch of a pull request GitHub has not shown merged, or that was closed unmerged", () => {
