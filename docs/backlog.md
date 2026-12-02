@@ -6,33 +6,34 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 8, ready to build 4, waiting on another item 3, waiting on the owner 16, later 5, parked 4.
+In flight 11, ready to build 2, waiting on another item 3, waiting on the owner 16, later 5, parked 4.
 
-## In flight (8)
+## In flight (11)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 99d | `fix/keys-review-2` | What 99c's reviews left (#151): ⌥ alone on a Mac for a single action too (Details on ⌥E stops é being typed in fields); forgetting the worktree choices that make the app ... | Sonnet |
 | 109b | `fix/hooks-review-2` | What 109a's reviews left, before 192 turns webhooks on (#149, `docs/decisions/109a-hooks-review.md`): the rotation walk racing a claim; a re-key whose claim times out ... | Opus |
+| 110b | `fix/sims-review-2` | What 110a's reviews left (#154, `docs/decisions/110a-sims-review.md`): the Mac's one preview window answering a second port's opening as `busy`, which reaches the phone ... | Opus |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 | 195 | `ci/alpha` | Alpha: CI, the nightly build, the dev deploy and Dependabot move from pilot to alpha (the owner's decision of 2 Dec: `main` is production, `alpha` replaces ... | Opus |
 | 202 | `fix/codeql-product` | GitHub's code scanning alerts in product code and scripts (the owner, 2 Dec: "please review all security warning from github and solve all of that"): CodeQL's 14 open ... | Opus |
 | 203 | `fix/scanning-in-tests` | GitHub's secret and code scanning alerts in tests (the owner, 2 Dec): the four secret scanning alerts, Stripe webhook signing secrets that are test fixtures (synthetic ... | Sonnet |
 | 204 | `fix/dependabot-alerts` | GitHub's Dependabot alerts (the owner, 2 Dec): `ws` below 8.23.0 in `pnpm-lock.yaml` (high, #9: memory exhaustion through unbounded automatic pong replies) raised to a ... | Sonnet |
 | 205 | `fix/mask-in-rust` | Secret masking in the desktop's Rust core (the owner, 2 Dec: "ok", to the lead's advice on moving parts to Rust): `packages/mask-secrets` (404 lines) ported to Rust and ... | Opus |
+| 207 | `docs/session-core-rust` | A design study for the session core in Rust (the owner, 2 Dec): what moving `sessions.ts`, `runtime/http/host.ts` and the store's session ownership into the core would ... | Opus |
+| 209 | `chore/bun-measure` | Bun where it is faster and safe (the owner, 2 Dec): Bun installed on the Mac, then measured against pnpm and Node on this repository (a cold and a warm install, the test ... | Sonnet |
+| 211 | `fix/oxlint-clean` | oxlint clean (the owner, 2 Dec: "please maximize Bun, oxlint, orbstack for our project"; split from 208 so it can start before the CI changes of 195 and 201): `pnpm ... | Sonnet |
 
-## Ready to build (4)
+## Ready to build (2)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 110b | What 110a's reviews left (#154, `docs/decisions/110a-sims-review.md`): the Mac's one preview window answering a second port's opening as `busy`, which reaches the phone ... | Opus |
+| 196a | `ci-wait.sh` finds a run GitHub has not indexed yet (2 Dec): 99d's push run (46923994373, green) stayed missing for over five minutes from GitHub's run listings filtered ... | Sonnet |
 | 197 | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | Sonnet |
-| 207 | A design study for the session core in Rust (the owner, 2 Dec): what moving `sessions.ts`, `runtime/http/host.ts` and the store's session ownership into the core would ... | Opus |
-| 209 | Bun where it is faster and safe (the owner, 2 Dec): Bun installed on the Mac, then measured against pnpm and Node on this repository (a cold and a warm install, the test ... | Sonnet |
 
 ## Waiting on another item (3)
 
