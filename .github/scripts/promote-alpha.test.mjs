@@ -33,7 +33,7 @@ echo "$*" >> "$GH_LOG"
 case "$1 $2" in
   "api repos/o/r/git/ref/heads/alpha") echo "$ALPHA_NOW" ;;
   "api repos/o/r/compare/main...$GREEN") echo "$AHEAD" ;;
-  "api repos/o/r/rules/branches/main") echo "$RULE" ;;
+  "api repos/o/r/rules/branches/main") echo "$RULES" ;;
   "api repos/o/r/pulls?state=open&base=main&head=o:alpha") echo "$OPEN_PR" ;;
   "api -X") echo "$NEW_PR" ;;
   "pr merge") ;;
@@ -43,15 +43,16 @@ esac
 chmodSync(gh, 0o755);
 
 const GREEN = "a".repeat(40);
-const RULE = JSON.stringify({ strict_required_status_checks_policy: false, required_status_checks: [{ context: "CI result", integration_id: 15368 }] });
+const ciResult = (strict = false) => ({ strict_required_status_checks_policy: strict, required_status_checks: [{ context: "CI result", integration_id: 15368 }] });
+const RULES = JSON.stringify([ciResult()]);
 /** Runs the script as the step would (bash -e) in one scenario, and returns its exit, output and the gh calls made. */
-function promote({ token = "t", alphaNow = GREEN, ahead = "3", rule = RULE, openPr = "", newPr = "8" } = {}) {
+function promote({ token = "t", alphaNow = GREEN, ahead = "3", rules = RULES, openPr = "", newPr = "8" } = {}) {
   const log = join(scratch, `log-${Math.random().toString(36).slice(2)}`);
   writeFileSync(log, "");
   const out = spawnSync("bash", ["-e", "-c", script()], {
     encoding: "utf8",
     env: { ...process.env, PATH: `${scratch}:${process.env.PATH}`, GH_LOG: log, GH_TOKEN: token, REPO: "o/r", GREEN,
-      ALPHA_NOW: alphaNow, AHEAD: ahead, RULE: rule, OPEN_PR: openPr, NEW_PR: newPr },
+      ALPHA_NOW: alphaNow, AHEAD: ahead, RULES: rules, OPEN_PR: openPr, NEW_PR: newPr },
   });
   const calls = readFileSync(log, "utf8").split("\n").filter(Boolean);
   return { status: out.status, stdout: out.stdout, calls };
@@ -82,7 +83,7 @@ describe("promote-alpha.yml (item 200)", () => {
   });
 
   it("only turns on auto-merge when the release pull request is open already", () => {
-    const { status, calls } = promote({ openPr: "7" });
+    const { status, calls } = promote({ openPr: "7 false" });
     assert.equal(status, 0);
     assert.ok(!did(calls, "api -X POST"), "no second pull request");
     assert.ok(calls.includes("pr merge 7 --repo o/r --auto --merge"), calls.join("\n"));
@@ -105,13 +106,24 @@ describe("promote-alpha.yml (item 200)", () => {
     assert.notEqual(tokenless.status, 0);
     assert.match(tokenless.stdout, /::error::PROMOTE_TOKEN is not set .*Contents, Pull requests and Workflows read and write/);
     assert.deepEqual(tokenless.calls, []);
-    const ruleless = promote({ rule: "" });
+    const ruleless = promote({ rules: "[]" });
     assert.notEqual(ruleless.status, 0);
     assert.match(ruleless.stdout, /::error::main's ruleset does not require "CI result"/);
     assert.ok(untouched(ruleless.calls), ruleless.calls.join("\n"));
-    const strict = promote({ rule: JSON.stringify({ strict_required_status_checks_policy: true, required_status_checks: [{ context: "CI result" }] }) });
-    assert.notEqual(strict.status, 0);
-    assert.match(strict.stdout, /::error::main's "CI result" rule wants the branch up to date/);
-    assert.ok(untouched(strict.calls), strict.calls.join("\n"));
+    // any strict rule on main, for CI result or another check, in any ruleset, holds every later release (CodeRabbit on #194)
+    const lint = { strict_required_status_checks_policy: true, required_status_checks: [{ context: "lint" }] };
+    for (const rules of [[ciResult(true)], [ciResult(), lint], [ciResult(), ciResult(true)]]) {
+      const strict = promote({ rules: JSON.stringify(rules) });
+      assert.notEqual(strict.status, 0, JSON.stringify(rules));
+      assert.match(strict.stdout, /::error::a rule on main wants the branch up to date/);
+      assert.ok(untouched(strict.calls), strict.calls.join("\n"));
+    }
+  });
+
+  it("leaves a release pull request turned back into a draft alone: that is how a person holds a release", () => {
+    const { status, stdout, calls } = promote({ openPr: "7 true" });
+    assert.equal(status, 0);
+    assert.match(stdout, /Release pull request #7 is a draft, so it is held/);
+    assert.ok(!did(calls, "pr merge") && !did(calls, "api -X POST"), calls.join("\n"));
   });
 });

@@ -16,6 +16,9 @@
 # "Troubleshooting required status checks": "they do not satisfy a required status check in a branch ruleset"). That was
 # CodeRabbit's finding on #194.
 #
+# To hold a release, turn its pull request back into a draft: the workflow leaves a draft alone, where turning auto-merge
+# off would only last until the next green alpha turned it on again. Mark it ready for review to let it go.
+#
 # It runs from main: GitHub runs a workflow_run workflow from the default branch, so it acts only once a release has
 # carried it there. Nothing deploys from main today. CI and CodeQL run there, desktop releases come from desktop-v* tags,
 # and the dev deploy is started by hand, so a promotion ships no build. A workflow that deployed from main would make
@@ -68,16 +71,25 @@ jobs:
             echo "main already holds alpha at $GREEN."
             exit 0
           fi
-          rule=$(gh api "repos/$REPO/rules/branches/main" --jq '[.[] | select(.type == "required_status_checks") | .parameters | select(any(.required_status_checks[]; .context == "CI result"))] | first // empty')
-          if [ -z "$rule" ]; then
+          # Every rule that requires checks on main, from every active ruleset, read together.
+          rules=$(gh api "repos/$REPO/rules/branches/main" --jq '[.[] | select(.type == "required_status_checks") | .parameters]')
+          if [ "$(jq '[.[].required_status_checks[]? | select(.context == "CI result")] | length > 0' <<<"$rules")" != "true" ]; then
             echo "::error::main's ruleset does not require \"CI result\", so auto-merge would not wait for CI. Nothing was promoted."
             exit 1
           fi
-          if [ "$(jq -r '.strict_required_status_checks_policy // false' <<<"$rule")" = "true" ]; then
-            echo "::error::main's \"CI result\" rule wants the branch up to date with main, which alpha never is after a release. Nothing was promoted."
+          # Any strict one, for "CI result" or another check, wants the branch up to date with main, which alpha never is
+          # after a release: every later promotion would wait for ever.
+          if [ "$(jq '[.[] | select(.strict_required_status_checks_policy == true)] | length > 0' <<<"$rules")" = "true" ]; then
+            echo "::error::a rule on main wants the branch up to date with main, which alpha never is after a release. Nothing was promoted."
             exit 1
           fi
-          pr=$(gh api "repos/$REPO/pulls?state=open&base=main&head=${REPO%%/*}:alpha" --jq '.[0].number // empty')
+          open=$(gh api "repos/$REPO/pulls?state=open&base=main&head=${REPO%%/*}:alpha" --jq '.[0] | select(. != null) | "\(.number) \(.draft)"')
+          pr=${open%% *}
+          # A release pull request turned back into a draft is held: auto-merge is left off until a person marks it ready.
+          if [ -n "$open" ] && [ "${open##* }" = "true" ]; then
+            echo "Release pull request #$pr is a draft, so it is held; mark it ready for review to let it merge."
+            exit 0
+          fi
           if [ -z "$pr" ]; then
             pr=$(gh api -X POST "repos/$REPO/pulls" -f title="Release: alpha into main" -f head=alpha -f base=main \
               -f body="Opened by Promote alpha (item 200) after CI passed on alpha at $GREEN. It merges by itself, as a merge commit, once its own CI run passes: main requires \"CI result\"." \
