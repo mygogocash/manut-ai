@@ -321,12 +321,13 @@ describe("ci.yml and this script agree", () => {
     assert.doesNotMatch(ci, /\n {2}queue: max/);
   });
 
-  it("ties every job but the first to an area this script answers, and hands every area on", () => {
+  it("ties every job but the first and the last (the run's result, item 194) to an area this script answers, and hands every area on", () => {
     const jobs = ci.slice(ci.indexOf("\njobs:\n") + "\njobs:\n".length).split(/\n(?= {2}[a-z][a-z0-9-]*:\n)/)
       .map((text) => ({ name: /^ {2}([a-z][a-z0-9-]*):/.exec(text)[1], text: `\n${text}` }));
-    assert.deepEqual(jobs.map((job) => job.name), ["changes", "typecheck", "api", "web", "web-phones", "desktop", "packages", "rust", "e2e", "e2e-summary"]);
+    assert.deepEqual(jobs.map((job) => job.name), ["changes", "typecheck", "api", "web", "web-phones", "desktop", "packages", "rust", "e2e", "e2e-summary", "result"]);
     const used = new Set();
-    for (const job of jobs.slice(1)) {
+    // the last job sums up the run and reads no area: it always runs, and ci-result.test.mjs holds it to every job here
+    for (const job of jobs.slice(1, -1)) {
       const area = /needs\.changes\.outputs\.([a-z0-9]+) == 'true'/.exec(job.text)?.[1];
       assert.ok(area && AREAS.includes(area), `${job.name} reads an area`);
       assert.match(job.text, /\n {4}needs: (changes|\[changes, e2e\])\n/, `${job.name} waits for the first job`);
