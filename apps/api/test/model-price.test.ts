@@ -156,6 +156,17 @@ describe("the owner's settings", () => {
     });
   });
 
+  it("reads dev's cap of 350000 satang as the owner's $100 a month at the default rate (item 102l-4)", () => {
+    // wrangler.jsonc's dev block sets MODEL_DEFAULT_CAP_SATANG to "350000" and leaves the rate unset (scripts/one-origin-contract.mjs
+    // pins both), so the $100 holds only while the default rate is 3500 satang a dollar. If that default moves, this fails, and the
+    // cap is worked out again instead of quietly meaning some other number of dollars.
+    expect(DEFAULT_SATANG_PER_USD).toBe(3_500);
+    expect(gatewaySettings({ MODEL_DEFAULT_CAP_SATANG: "350000" })).toEqual({
+      ok: true,
+      settings: { satangPerUsd: 3_500, defaultCapSatang: 100 * 3_500 },
+    });
+  });
+
   it("reads a var written as a bare number, as Wrangler binds it, the same as one in quotes", () => {
     // `"MODEL_SATANG_PER_USD": 3400` in wrangler.jsonc reaches the Worker as the number 3400, not the string.
     expect(gatewaySettings({ MODEL_SATANG_PER_USD: 3_400, MODEL_DEFAULT_CAP_SATANG: 20_000 })).toEqual({
