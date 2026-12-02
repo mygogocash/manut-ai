@@ -97,7 +97,9 @@ list names only.
   Your brief gives the issue number (the item's GitHub issue, whose title starts with its `[id]`); with none, pass `-`
   and say so in your report rather than guessing one. The title is that issue's; the body file, written in
   `mktemp -d`, says what is done, what is left and what needs the owner. A later push updates the same pull request;
-  run the script again and it prints the one you have.
+  run the script again and it prints the one you have. CodeRabbit reviews a pull request once, when asked, so after each
+  later push of fixes to it, ask again:
+  `gh api -X POST repos/mygogocash/manut-ai/issues/<number>/comments -f body='@coderabbitai review'`.
 - Wait for the push's CI run: `.claude/skills/lead-merge/scripts/ci-wait.sh <your branch>` prints each job and exits 0
   only when green. A red job is yours: read it (`gh run view <id> --log-failed`), fix it, push, and wait again. Say in
   your report the run's id and that it is green.

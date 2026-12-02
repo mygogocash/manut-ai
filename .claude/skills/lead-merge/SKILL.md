@@ -106,12 +106,17 @@ Read its report for what it did NOT do or could not check, then:
    match with 1 ticket". Each plan item (each GitHub issue the backlog sync keeps, `[id]` in its title) merges through
    its own pull request into `alpha`, linked to its issue, on its own green CI run. No item's branch merges without its
    pull request, and items are never sent together. The working branch is named once, in `scripts/item-pr.sh`, which
-   stops every script that reads it if it ever names `main` or a `pilot/` branch. For one item:
+   stops every script that reads it if it ever names `main` or a `pilot/` branch, by any name (`refs/heads/main` too).
+   It also holds the one rule for an item's branch that `start-item.sh`, `open-pr.sh`, `finish-item.sh`,
+   `auto-merge.sh` and `delete-merged.sh` share: never `main`, `alpha` or a `pilot/` branch, by any name, and a plain
+   name. `start-item.sh`, which makes the branch, refuses a `cloud/` name too, as the night build reads those. For one
+   item:
 
    - The helper merges the lead's branch in, pushes, and opens its pull request from its worktree (the `helper` skill):
      `open-pr.sh <branch> <issue number or -> <title> <body file>` opens a draft through the REST API, with
      `Closes #N` in its body, and comments `@coderabbitai review`, since CodeRabbit does not review a draft on its own
      (nor did it any pull request into `pilot/week-1`). With one already open it prints that one and opens none.
+     CodeRabbit reviews a pull request once, so the helper asks again after each later push of fixes.
    - CI runs on the push and CodeRabbit reviews; the lead reads both, as in steps 1 and 3.
    - `finish-item.sh` merges only through that one pull request, marking it ready first if it is a draft (section 3).
    - The marks and the push (section 3): GitHub marks the pull request merged once the push carries its head into its
@@ -138,7 +143,9 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    the branch's head on GitHub, and the branch to have exactly one open pull request, into `alpha`, with its head
    at that commit (read through the REST API before the wait and again just before the merge; with none, it says how to
    open one); waits for CI's run of exactly that commit and refuses unless it is green; marks a draft pull request ready
-   (`gh pr ready`) only after every check has passed; merges that commit `--no-ff`, checks the merged tree is the checked
+   (`gh pr ready`) only after every check has passed, and since that call to GitHub can take a while, checks the pull
+   request, the item's head and the lead's worktree again after it (a refusal then leaves the pull request ready but
+   unmerged, and says so); merges that commit `--no-ff`, checks the merged tree is the checked
    one, and removes the worktree and the local branch. A push while it waits, a lead's branch that moved, or a pull
    request closed, moved or retargeted meanwhile refuses the merge. The lead's worktree must be on its own branch, never
    `main` or a detached head, and is checked again right before the merge: still on that branch and clean (item 173).
@@ -153,9 +160,11 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    what it waits on and by area, on the organization's project "Manut AI backlog"; `--dry-run` first if unsure; it reads the
    board once and edits only what differs, since every session shares the owner's hourly GraphQL limit, and
    `github_backlog_test.py` beside it tests that). Commit, then push:
-   `git push origin HEAD:alpha` from the lead's worktree. A run on `alpha` is never cancelled by the next push: one
-   runs, the newest waits, and a run already waiting is replaced by a newer one, so quick merges are all covered by the
-   runs that finish (each measures from the last green commit). Since 30 Nov 2026 a push to the working branch is
+   `git push origin HEAD:alpha` from the lead's worktree. Until row 195 changes `ci.yml`, that push starts no CI run
+   (`gh workflow run ci.yml --ref alpha` starts one), and a newer run on `alpha` cancels the one in progress. Row 195
+   gives `alpha` what `main` and the `pilot/` branches have: a run on every push, never cancelled by the next (one runs,
+   the newest waits, and a run already waiting is replaced by a newer one), so quick merges are all covered by the runs
+   that finish, each measured from the last green commit. Since 30 Nov 2026 a push to the working branch is
    measured from the merged item's green head when that leaves fewer files (`.github/scripts/changed-areas.mjs`),
    so a merge and its marked plan run only the docs' two short jobs instead of checking the item again.
 4. Delete each merged item's branch on GitHub, with the numbers `finish-item.sh` printed:
@@ -163,7 +172,10 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    (the push carried its head into its base) and only then deletes its branch. Usually GitHub has already: the
    repository deletes a merged pull request's branch itself (`delete_branch_on_merge`; #131's went three seconds after
    its merge, and #143's once alpha was pushed), and the script counts a branch already gone, or gone meanwhile, as
-   done. It keeps a branch that moved since, and never deletes `main`, `alpha`, a `pilot/` or a `cloud/` branch. The
+   done. It deletes only the branch of a pull request the account the scripts act as opened (`gh api user`; `open-pr.sh`
+   opens with it), and keeps another person's or a bot's, which `CLAUDE.md` leaves to the owner. It deletes with the
+   merged head as its lease (`--force-with-lease=<ref>:<sha>`), so a branch that moved since, even during the deletion,
+   is kept, and it never deletes `main`, `alpha`, a `pilot/` or a `cloud/` branch, by any name. The
    item's issue is closed by `github-backlog.py` from the plan (step 3), since GitHub closes an issue from `Closes #N`
    only for a pull request into `main`.
 5. Start the next item.
@@ -201,7 +213,8 @@ Which to use:
 has a `Co-Authored-By` line, the LEAD's copy of the classifier (never the branch's) answers `low`, the item's branch has
 its one open pull request into `alpha` at the head (read before CI's wait), and `ci-wait.sh` reports a green run of the
 exact head. It then runs `finish-item.sh --ci`, pushes the lead's branch to `alpha` (a fast-forward) and
-runs `delete-merged.sh` for the pull request; `--no-push` leaves the push, and the branch, for when the lead has marked
+runs `delete-merged.sh` for the pull request `finish-item.sh` says it merged through (read after CI's wait, so a pull
+request replaced meanwhile is not mistaken for it); `--no-push` leaves the push, and the branch, for when the lead has marked
 the plan and handoff. `--dry-run` prints the classifier's decision and stops, with no read of the pull request, no wait
 for CI and no merge.
 
