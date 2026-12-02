@@ -83,6 +83,9 @@ github.com/organizations/mygogocash/settings/personal-access-token-requests firs
 Say "token in". The organisation switch "Allow GitHub Actions to create and approve pull requests" is no longer
 needed.
 
+To hold a release once promotion is automatic, turn its pull request back into a draft (the workflow leaves drafts
+alone; turning auto-merge off would be armed again by the next green alpha), and mark it ready to let it go.
+
 ## 6. CodeQL dismissal requests
 
 github.com/mygogocash/manut-ai/security/code-scanning: the repository delegates dismissals, so each false positive
