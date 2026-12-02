@@ -5,4 +5,8 @@ src-tauri/target/
 # beside them (src-tauri/gen/apple) is kept: its Info.plist, entitlements and icon set are the iOS app's own source,
 # and its own .gitignore leaves out what Xcode builds.
 src-tauri/gen/schemas/
+# The vault plugin's build: the copy of Tauri's Swift API its build script writes, and Swift's own build folders.
+src-tauri/vault/.tauri/
+.build/
+.swiftpm/
 *.tsbuildinfo

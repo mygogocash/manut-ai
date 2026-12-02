@@ -15,8 +15,11 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+# The Keychain item of paired Macs and the privacy cover (vault/, a Swift plugin).
+tauri-plugin-manut-vault = { path = "vault" }
 
 [features]
-# The spike build's one extra command (src/lib.rs, `spike_report`): it prints the spike page's results to standard output
-# for scripts/ios-sim.mjs to read. Only that script turns it on, and never for a build that is installed by a person.
+# The spike build's one extra command (src/lib.rs, `spike_report`): it prints the spike page's results to standard output,
+# which reaches the Simulator's log, for scripts/ios-sim.mjs to read. Only that script turns it on, and never for a build
+# that is installed by a person.
 spike = []
