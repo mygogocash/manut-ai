@@ -1,0 +1,499 @@
+# The session core in Rust: a design study (item 207)
+
+The study for plan item 207 (`docs/plan.md`, issue #168), written on 2 Dec 2026 for the lead and the owner. The owner noted
+that many AI tools move their engines to Rust, OpenAI's Codex CLI among them (`codex-rs`), and agreed to study it for
+Manut AI. Nothing in the product changes with this document. Its calls are rows in
+`docs/decisions/207-session-core-rust.md`; the moves it proposes are plan rows 212 to 223 at the end, for the lead to add;
+"What was checked, and what was not" closes it. A claim that could not be checked here is marked **to verify**.
+
+## In short
+
+- **The question is who owns a session, not which language it is written in.** The Rust core already starts every agent,
+  runs the adapter that reads its protocol, and holds each adapter's waiting requests (`agent_chat/`, `acp_chat.rs`).
+  What the page owns is everything else a session is: the list, each chat's timeline and turn, the cards of asks waiting,
+  the held messages, the work at a turn's end, and the only `Channel` an agent's events reach. Because only that page can
+  hear an agent, a page that loads stops every agent the last one started (`reset()`, the first thing
+  `windows/main.tsx` does), and a reload mid-turn loses the turn and its ask.
+- **Recommendation: move ownership into the core one domain at a time, cheapest first.** A session core in the app's own
+  process (`src-tauri/src/session_core/`), not in the terminal daemon, which stays item 153's byte hub. The page becomes
+  a view: it folds the core's journal into what it draws and sends commands. It keeps its reducer, its cards, Kit's dial
+  for now, and every screen.
+- **The first move is small: adopt, do not reset.** A page that loads takes up the chats the app's process still runs,
+  through the replay protocol item 153h built for kept lanes, instead of stopping them. That alone keeps an agent, its turn
+  and its ask through a reload or a crash of the page.
+- **Asks still settle once, through one rule set.** The core holds each agent ask as an approval-core record, settles it
+  once, and only then tells the agent, as kept lanes already do in the page (`sessions/daemonLaneAsks.ts`).
+  `packages/approval-core` stays TypeScript for the web app and the API; a Rust port of its 321 lines of rules and the
+  package itself run one exported case file, as item 205 does for `mask-secrets`.
+- **Reuse.** This repository already holds most of the parts: 153h's replay markers and its rule that a replay runs no
+  automation, `DaemonLaneAsks`'s decide-then-deliver, 163's receipts, the daemon's ring and modes, and `running.rs`'s
+  memory counters. T3 Code's server (MIT) gives the design of the journal: an event store read after a sequence, receipts
+  for commands and an outbox of effects. From `codex-rs` (Apache-2.0, its licence and notice read) little code is worth
+  taking: the way its app server keeps a pending approval for a client that goes away and puts it to the next one, and
+  `ts-rs` for writing the protocol's types once. Its process handling repeats what the core already does, and its Seatbelt
+  profiles belong to a separate, later sandbox item (row 223).
+- **Measure before and after** (row 212): a reload mid-turn, memory, start time, and a phone's session with the window
+  hidden, plus how often the page reloads or crashes at all.
+- **Not worth it if** the numbers show the page seldom reloads or crashes and a hidden page keeps serving the phone well,
+  or if the adapters cannot keep their state through an adoption. The first moves (212 to 216) are worth having even
+  then; the rest should wait for the numbers.
+
+## Why now, and what Codex's move says
+
+The owner's note of 2 Dec 2026: many AI tools move their engines to Rust, OpenAI's Codex CLI among them, which moved from
+TypeScript to `codex-rs`. What `codex-rs` is, as read here at `1396b2e0` (section 3): a workspace of 175 crates around one
+engine (`core`, whose `ThreadManager` holds many conversations at once) that calls the model, runs and sandboxes its tools,
+records each session as a JSONL file and asks for approvals; every client is a view of it, the terminal UI in the same
+process and the IDE extension and other apps over `app-server`, a JSON-RPC front end whose types are written once in Rust
+and exported to TypeScript.
+
+Two things in that shape matter here. The engine owns the session and the clients only show it, which is this study's
+proposal. And a pending approval outlives a client that goes away and is put to the next one that connects, which is what
+a reload needs. One thing does not carry over: Codex is the agent, so its rewrite was an agent loop in Rust. Manut AI hosts
+other people's agents, never runs their tools itself, and already does that hosting in Rust. The move worth making here is
+the ownership, not a rewrite.
+
+## 1. What the page owns today that is engine, not view
+
+### What the core already owns
+
+- **Every agent's process.** Chats run on pipes (`ChatSessions::spawn`, `agent_chat/live.rs:654-718`: a reader, an
+  adapter and a writer thread each), terminals on a pseudo-terminal (`Sessions::spawn_cmd`, `sessions.rs:1176-1230`),
+  DeepSeek Harness one process a message (`dsh_chat.rs`), the ACP agents through `acp_chat.rs`. Codex runs as its own
+  `app-server` (`chat_args`, `sessions.rs:186-201`).
+- **Every agent's protocol.** The adapters (`agent_chat/claude.rs`, `codex.rs`, `pi.rs`, `acp_chat.rs`) turn the agent's
+  lines into the chat's events (`approval.request`, `turn.end` and the rest) and hold its waiting requests in memory:
+  `claude.rs:565`, `codex.rs:600-613`, `acp_chat.rs:1299` and `1333`, `pi.rs:607-644`. An answer from the page
+  (`chat_input`, `lib.rs:994`) takes the request out and writes the reply to the agent (`live.rs:868-884`).
+- **What outlives a quit**, behind a switch that is off by default (`term_daemon/settings.rs:43-47`): kept terminals, and
+  Claude Code and Codex chats as kept lanes. The daemon keeps a lane's output (16 MiB) and the app rebuilds its adapter
+  from it on the next launch, emitting each ask still waiting once, marked as a replay (`agent_chat/daemon.rs:336-372`).
+- The window registry and its receipts (`windows.rs`, item 163c), the doors' transport (`remote_door.rs`,
+  `local_door.rs`), the files as a turn left them (`turn_files.rs`) and attachments (`session_files.rs`).
+
+What the core does not keep is a chat's events. `deliver` hands each one straight to the `Channel` the page passed to
+`chat_start` (`live.rs:101-110`, `lib.rs:964-988`), nothing is buffered beyond one read's merged text, and a send that
+fails is ignored (`let _ = on_event.send(...)`, `lib.rs:980`). The core holds state with `Mutex` maps in `tauri::State`
+(`Shell`, `lib.rs:115-124`) and plain threads; tokio is not a direct dependency (it is in `Cargo.lock` through Tauri).
+
+### What the page owns
+
+| What | Where (lines) | On a reload or a crash of the page today |
+| --- | --- | --- |
+| The session list and each session's record: agent, folder, account, mode, model, the agent's conversation id, lane, status | `sessions/sessions.ts` (`createSessions`, 3,092), kept as one snapshot in localStorage (`app/resume.ts` 314, `app/resumeBoot.ts` 168) | Comes back from the snapshot. A Claude Code or Codex chat that was running starts again with `--resume`; the others come back paused with Resume |
+| The listener of each agent's events | the `Channel` made in `chatStart` (`sessions/host.tauri.ts:66-73`) | Gone with the page. So the new page stops every chat and terminal the last one started before anything is drawn (`windows/main.tsx:35-36`, `host.tauri.ts:32-38`; `chat_close_all`, `lib.rs:1992-1994`; `ChatSessions::reset`, `live.rs:918-923`) |
+| Each chat's timeline and turn: messages, steps, tool cards, diffs, plans, the turn's state | `state/createStore.ts` (1,673), `state/reducer.ts` (915) | Only the last 40 messages of the newest 20 chats come back, each cut at 4,000 characters (`resume.ts`); steps, cards, diffs and plans are lost |
+| Asks waiting for the person | `ApprovalItem`s in the store, and the guard that lets one answer through (`chat/cards/respond.ts`, item 163e) | The agent that asked was stopped, so its ask goes with its turn. Nothing asks again, and the resumed conversation has no turn running |
+| Asks the app raises itself | seven `InMemoryApprovalStore`s: `jobs/helperAsks.ts`, `jobs/reachAsks.ts`, `code/reviewAsk.ts`, `runtime/artifactAsks.ts`, `runtime/skillInstallAsks.ts`, `threadsMcp/asks.ts`, `sessions/daemonLaneAsks.ts` | Lost |
+| Kit's dial, which answers some asks with no person | `kitAsk` (`sessions.ts:534`), `code/kitAsks.ts` and the command reader in `code/command/`, about 4,000 lines on `@manut/member-grants` | Runs only while a page listens |
+| Held messages (the steer queue): sent one per turn as each turn ends | `sessions/steerQueue.ts` (142) | Come back in the chat's box, unsent ("a held message ... lives only in memory", `resumeBoot.ts`) |
+| The work at a turn's end: the row's "finished" mark and the notification, the title, the branch, a lane's test runs, a pull request the chat opened, the files as the turn left them for Rewind, helper lanes, Kit's reach, a workflow's next step | `handleAgentEvent` (`sessions.ts:637-896`), `sessions/rewind.ts`, `jobs/helperRuns.ts`, `jobs/reachChats.ts`, `src/workflows/` | A turn that ends while no page listens does none of it |
+| Keeping the Mac awake while agents work | the page sends `power_busy` edges (`power.rs:1-3`) | An edge lost in a reload leaves the assertion until it lingers out, or lets the Mac sleep through a turn |
+| The second window's owner | main's page drains the window's intents and publishes its views (`windows/bridge.ts`, `windows.rs`); "One store, owned by main" (`docs/second-window.md:62-83`) | Main's new start moves the owner epoch: queued work is refused `stale_owner`, started work becomes unknown, and the window closes (`windows.rs:748-785`, item 163m) |
+| A paired phone's host | `remote/serve.ts` (997) and `remote/host.ts` (926), reading the store (`remote/fromStore.ts`); the doors carry only sealed frames, to the page (`remote_door.rs`) | Every phone's stream ends. Row 206 moves the host |
+| The connected runtime (Buddy's team on the API) | `runtime/http/host.ts` (1,533): a read every minute and a feed socket per shop | Nothing durable: its asks wait on the API and settle there through approval-core, and the new page reads them again |
+
+Also lost in a reload, by 163's account: the words typed in a box since its last saved draft (at most 1.5 s), a file's
+unsaved edits (`code/editBuffers.ts`), and a press made after the reload began but before the new page started (163m,
+163n).
+
+### What a hidden window does today
+
+Closing the window hides it by default (Settings, General, "When the window closes"; `tray.rs:1-6`, `tray.rs:78-86`), and
+the page keeps running, so everything above keeps working, on WebKit's terms for a hidden page: no animation frame, and
+timers held to a coarse beat (163n's row "Bounds with main hidden"). How often those timers run in a built app is a check
+for a person that has not been made (`docs/second-window-checks.md`, 5.2). The phone's host, the connected runtime's
+minute read and the work at a turn's end all run on them. With that setting off, the close quits the app; then only the
+daemon's kept lanes and terminals go on, and nothing is answered until the app is back (item 153's promise,
+`docs/terminal-daemon.md:10-15`).
+
+### When the page reloads in a built app
+
+- Switching the runtime between Practice and Connected reloads it on purpose (`restartApp`, `runtime/link.ts:116-121`),
+  and Settings says beside the button that this stops the terminals and coding sessions.
+- WebKit's content process can end (memory pressure, a crash). wry 0.57.1, the version in `Cargo.lock`, calls a handler
+  for that only when one is set (`wkwebview/navigation.rs:121-129`), and this app sets one only for the outpost's browser
+  (`outpost/browser.rs:421`). What the main window does then, a blank page or a fresh load, is **to verify** (the second
+  window's checks crash a page on purpose, 5.7).
+- A development reload, and Command+R if a release build answers it (**to verify**).
+
+How often any of these happens to a person is not known. Row 212 counts it, and that count decides how far past the first
+moves this is worth going.
+
+## 2. The shape of a Rust session core
+
+### Where it lives
+
+In the app's own process, as a module beside `agent_chat` (`src-tauri/src/session_core/`):
+
+1. That process already holds every agent and its adapter. Moving ownership there adds no process, socket or handover.
+2. It outlives everything the page does: a reload, an ended content process, a hidden window.
+3. It keeps item 153's rule that the daemon reads no agent message (rule S1; `term_daemon/lanes_tests.rs:614-631` fails if
+   the daemon's storage names `agent_chat`, `approval_core` or an agent's request), so a daemon that outlives an update
+   never reads anything with old code. A core in the daemon would break that rule, and its state would need a handover
+   that moves more than descriptors and bytes.
+4. It keeps the owner's answer of 30 Nov to 153: while the app is closed nothing is allowed, approved or answered. The
+   core ends with the app; what outlives the app is still only the daemon's bytes, taken up again as today.
+
+Not chosen:
+
+- **A sibling process of the same binary** (`manut --session-core`, on the daemon's frames, proof, door and client). It
+  would let sessions and phones work with the app quit, which is a new promise only the owner can make, and it reopens the
+  update problem 153 avoided. Left as an open question below.
+- **Today's TypeScript engine moved out of the page without Rust**: a Bun or Node process beside the app, as Paradev's
+  `host-service` and T3 Code's server are (`docs/paradev-parity.md:235-237`), or a hidden webview kept only for the
+  engine. Either keeps the code as it is. But a sidecar is a second runtime to ship and sign and a third place where
+  state lives, a hidden webview has the timer problem above and still ends with WebKit's content process, and neither
+  holds the agents, which the core already does.
+- **The whole store ported to Rust at once**, which 163 ruled out for the second window ("Those options add another owner
+  or a large rewrite", `docs/second-window.md:79-81`). That still holds: this design moves one domain per ticket, each
+  with one owner, and leaves the view's reducer where it is.
+
+### How this answers 163's rules
+
+163 said the window registry's records are "transport records, not domain state: Rust cannot decide an ask, send an agent
+message or reconstruct an application owner from them" (`docs/second-window.md:92-94`; 163c's row of 29 Nov). Those rules
+keep a second owner from growing beside main. Here each ticket makes the core the one owner of its domain and takes that
+domain from the page in the same change, so two stores of the same thing never exist. The core records the person's
+answer and settles it once; it does not answer for the person. Kit's dial, the one thing that does, stays in the page
+until its own cases are shared (row 222).
+
+### What moves, and where
+
+| Today in the page | In the core | Row |
+| --- | --- | --- |
+| Every chat stopped on load (`reset()`); the page's `Channel` as the only listener | `session_core::live`: a chat's listener can be replaced, a bounded record of what it sent, `chat_list` and `chat_adopt` | 213 |
+| Every terminal the page started stopped on load | the same for pseudo-terminals, with the ring and modes the daemon already has (153c) | 214 |
+| approval-core's rules exist only in TypeScript | `session_core::asks`: the rules in Rust, passing the package's own exported cases | 215 |
+| An agent's ask is a card, and a request in its adapter's map | each ask an approval-core record in the core, settled once and then delivered; the `power_busy` edges and the end-of-turn notification from the core | 216 |
+| A chat's events live only in the store; the resume snapshot keeps 40 messages | `session_core::journal`: every event with its sequence, in memory and on disk; subscriptions by cursor | 217 |
+| The session list in `sessions.ts` and `manut.resume` | `session_core::table`: the records on disk, and the restore at start | 218 |
+| Held messages, the Rewind snapshot's trigger, the work at a turn's end | the steer queue and the trigger in the core; an outbox of the page's effects | 219 |
+| Main owns the second window's sessions | windows read the core | 220 |
+| The phone's host reads the store | the phone's host reads the core | 221 |
+| Kit's dial | its cases shared; a port only if the numbers ask for one | 222 |
+
+### What stays in the page
+
+- Everything drawn: React, the timeline's fold for display (`state/reducer.ts`), the cards, the composer and its
+  drafts, navigation, xterm, Settings and the four dictionaries.
+- The 163e guard in `respond.ts`, which "decides nothing" and only keeps a second request from being made while the
+  first is on its way. It then calls the core instead of `chat_input`.
+- Kit's dial until row 222, answering through the core like any other surface.
+- The work at a turn's end that only adds to the view (a title, the branch, a lane's test lines, a pull request's link),
+  taken from the core's outbox by one page, never on a replay.
+- The connected runtime (`runtime/http/`): what it shows already lives on the API, and a phone reaches shop asks through
+  the web app.
+- The asks the app raises itself (helper lanes, Kit's reach, reviews, skill installs, artifacts, the threads MCP) stay with
+  their features. While they do, a reload loses them as today and a phone does not see them.
+
+### The protocol between them
+
+Commands, through `invoke`, each with an id the page makes:
+
+- `core_hello() -> { protocol, started, cursor, sessions }`: `started` changes when the app's process starts again, so a
+  page knows whether the processes it remembers are the same ones; `sessions` is each session's summary (its status, its
+  open asks with their revisions, its turn).
+- `core_subscribe({ after }, on_event: Channel) -> { subscription, from }`, once for each window: every event after
+  cursor `after`, in order, each as `{ cursor, session, seq, event, replay }`. When `after` is older than what the core
+  keeps in memory it reads the session's journal on disk, and when that does not reach back either, the session's summary
+  comes with `history_missing`, which the page already shows for a kept lane ("Running without history", with Stop and
+  Resume).
+- Session commands: `core_start`, `core_send`, `core_steer`, `core_interrupt`, `core_answer`, `core_mode`, `core_model`,
+  `core_effort`, `core_rewind`, `core_stop` and `core_close`. Each takes a `command_id` and returns a receipt: accepted
+  (with the cursor of the first event it caused), refused (with a code), or unknown. The same `command_id` sent again gets
+  the same receipt and changes nothing, so a page that reloads in the middle of a press asks for its receipt instead of
+  pressing twice. That is the shape of 163's receipts and of T3 Code's command receipts.
+- Hints are events with no payload, as 163's `windows-changed` already is. Data never goes through a global event.
+- Each command reads its caller from the webview Tauri hands it, as `windows.rs` does for 163, so a second window can act
+  only on the sessions it shows, whatever its message says.
+
+**Why a channel and a cursor, and why the core must hear a page load.** Tauri 2.12.7, the version in `Cargo.lock`,
+delivers a channel's message by running its callback id in the webview that made it (`ipc/channel.rs`, `channel_on`).
+After a reload the new page has no such callback: a small message is lost in silence, and a large one is dropped with the
+comment "the webview was closed (or replaced by a new one with the same label), so nothing would ever fetch this data".
+Either way the send returns `Ok`. Delivery is exact only if the core drops a webview's subscriptions when that webview
+starts loading a page (`Builder::on_page_load` and `PageLoadEvent::Started`, which the core already uses for previews,
+`preview_view.rs:531`), and every page subscribes with the cursor it has, so whatever went into the void is sent again.
+Global events (`emit`) would reach every window, carry whole states and miss what happened while a page was loading,
+which is why 163 refused them for the second window.
+
+**One definition of the types.** The protocol's types are written once, in Rust with serde, and the page's TypeScript
+types are generated from them, with `ts-rs` as a development dependency as codex-rs does, or with `schemars`, which is
+already in `Cargo.lock` through Tauri, and a CI check that the generated file is current. Golden journals, recorded
+by the core's tests with a stand-in agent, are what the browser specs' mock host (`sessions/host.mock.ts`, 2,541 lines)
+plays back, so the mock and the core cannot drift apart unnoticed.
+
+### What `windows/bridge.ts` and the ask paths become
+
+- A second window subscribes to the core for the sessions it shows and sends session commands to the core itself. What
+  it draws is the core's journal folded by its own copy of the view's reducer, so it is still "a view of the owner"; the
+  owner is now the core. Main's drain and publish stay for what only main has: the window's place, focus, Close Window
+  and the pane's layout.
+- `chat/cards/settleOnce.test.ts` (from line 327) fails when anything under `windows/` names an approval store,
+  approval-core, `chat_input` or `approval.respond`. That rule stays, with `core_answer` added to the names, so a window
+  answers only through `respond.ts`.
+- Every surface that answers an ask (the card, Home, a notification, a phone, a window, Kit's dial) still goes through
+  `settleApprovalOutcome` (`respond.ts:215`), which calls `core_answer` instead of `chat_input`. The core settles once
+  and every view hears `approval.resolved` with who decided.
+
+### How asks settle once, with one rule set
+
+1. The core's store keeps approval-core's contract (`packages/approval-core/src/store.ts`: open, revise, withdraw,
+   decide, get, standing), each read and write one step under the session's lock. That is the contract's own rule: "an
+   `await` between the read and the write would let two decisions both read `pending` and both settle"
+   (`in-memory-store.ts`).
+2. An agent's ask is opened as kept lanes open it today (`sessions/daemonLaneAsks.ts`): kind `command`, its choices as
+   options (`deny` declines, `once` and `session` approve), a question as one `answer` option; withdrawn when the agent
+   takes it back, answers it some other way, or ends.
+3. Decide, then deliver. Only a decision the rules accept reaches the agent's input, and a delivery that fails stays
+   decided and is never sent again (the rule of `DaemonLaneAsks.settle`: "an uncertain reply must never be automatically
+   retried"); the card says it was not delivered.
+4. One rule set. approval-core stays TypeScript and unchanged for the web app and the API. A script exports its contract
+   suite (`test/store-contract.ts`, 747 lines) and its model check (`test/model-check.test.ts`) as one case file in the
+   package (`test/cases.json`: each step and the result it must give). Vitest runs the TypeScript store against it, `cargo
+   test` runs the core's, and a mutant of each side must fail its own run. Item 205 does the same for secret masking with
+   `packages/mask-secrets/test/secrets.cases.json`. No JavaScript engine runs in the core.
+5. What approval-core leaves out stays where it is. It has no "approve always" effect, on purpose (`types.ts`), so Always
+   allow and Allow for the session approve this one request, and the rule they leave behind is the agent's own (its
+   session permission) or Kit's kept rule, as today.
+6. The page keeps approval-core for reading only: `requestStanding` for a card's "changed, look again" and `mayDecide`
+   for the buttons a role sees.
+
+## 3. Reuse first
+
+### Already in this repository
+
+- **Kept lanes (153h)** built the protocol this design generalises: a replay marked `replay: true` with an ordinal per
+  process (`daemon_event`), `session.kept` and `session.live` around it, and the page's rule that a replay "rebuilds state
+  only. In particular, it never runs Kit's dial, helper/reach requests, a title run, a watcher, a notification or a queued
+  message" (`sessions.ts:659-661`). Row 213 uses all of it unchanged.
+- **`DaemonLaneAsks`** (41 lines): an agent's ask as an approval-core record, decide-then-deliver, and a failed delivery
+  that stays decided. Row 216 is this, in the core.
+- **163's receipts and generations** (`windows.rs`, `windows/protocol.ts`): ids for intents, a ledger that answers the same
+  id the same way, and an epoch that tells a new owner from an old one.
+- **The daemon's ring and modes** (153c, from Paradev's `TerminalModes` and `ControlSequenceScanner`): what row 214 needs to
+  draw a terminal again after a reload.
+- **`running.rs`'s counters** (item 154): a process tree's physical footprint on macOS
+  (`proc_pid_rusage`, `ri_phys_footprint`, `running.rs:985`), which row 212 reads for the memory measure.
+
+### codex-rs (Apache-2.0)
+
+Read at `1396b2e0e72648cb63530dd2e968ee8dd8508da3`, the newest commit touching `codex-rs` on 2 Dec 2026, through GitHub's
+contents API only: nothing was cloned, built or run. **Licence:** Apache-2.0 (`LICENSE`; `codex-rs/Cargo.toml:188`, which
+every candidate crate inherits). The repository's `NOTICE` names code derived from Ratatui under MIT, with Ratatui's
+copyright lines, and `codex-rs/vendor/bubblewrap/` is under the GNU LGPL v2 and is not a candidate. A project that copies
+Apache-2.0 files keeps the licence text with them, marks each file it changes, and carries the `NOTICE`.
+
+Codex already runs here as a client of that code: the core starts it as its own `app-server` and speaks its JSON-RPC
+(`chat_args`, `sessions.rs:186-201`; `agent_chat/codex.rs`, 1,704 lines).
+
+Worth taking, all of it small:
+
+1. **How a pending approval outlives its client** (the design, and a few dozen lines if copied).
+   `app-server/src/outgoing_message.rs` gives each request to a client an integer id and a one-shot reply;
+   `take_connection_callback` (line 800) refuses an answer from a connection the request was not sent to and removes the
+   request on the first answer, so a second answer finds nothing. When a client goes (`connection_closed`, line 425) its
+   pending approvals stay, and a client that connects again is sent them once more (`replay_requests_to_connection`, line
+   634; `app-server/README.md:17`). That is rows 213 and 216's behaviour for a page that reloads. Codex does not replay the
+   notifications a client missed (its README asks the client to read everything again, line 136); the journal's cursor
+   (row 217) goes further.
+2. **The protocol's types written once.** codex-rs derives its TypeScript from its Rust types with `ts-rs` (version 11,
+   `Cargo.toml:579`; `app-server-protocol/src/export.rs` writes the types and a JSON Schema). ts-rs is MIT
+   (`Aleph-Alpha/ts-rs`, 12.0.0 its newest release) and not in this app's `Cargo.lock`. As a development dependency it
+   would write the page's types while `cargo test` runs and never ship in the app; what it builds is **to verify** with
+   `cargo tree` when row 217 is built.
+3. **The decision words, for the mapping only.** `ReviewDecision` (`protocol/src/protocol.rs:4647`: approved, approved for
+   the session, denied, abort, timed out) and the app server's accept, accept for the session, decline and cancel
+   (`app-server/src/bespoke_event_handling.rs:2052-2067`) map onto this app's `once`, `session`, `deny` and a Stop. The
+   Codex adapter already maps them, so nothing is copied.
+
+Read and not taken:
+
+- **`utils/pty`** (codex-utils-pty, about 126 KB): pseudo-terminal and pipe spawning with process-group kills, on tokio,
+  built on `portable-pty` 0.9, the crate this app already uses. The core already gives every chat its own process group so
+  a close stops what it started (`live.rs:125`) and supervises it with tested code; taking this would replace working code
+  with the same thing on another runtime.
+- **`rollout/src/recorder.rs`** (78 KB): a session as a JSONL file, with resume and listing, on `codex-state` and sqlx.
+  Row 217's journal is an append-only file per session with a sequence, a few hundred lines of its own; the recorder's file
+  naming and flushing are worth reading when it is built.
+- **`execpolicy` and `execpolicy-rules`**: prefix rules that allow, ask or refuse a command, with Starlark in the first.
+  Kit's dial already reads commands more closely (the command reader in `code/command/`, with fuzz tests and a zsh
+  oracle). If the dial ever moves (row 222) its own cases come first, and these are a reference.
+- **`sandboxing/src/seatbelt.rs`** and its four `.sbpl` profiles (about 53 KB together): `sandbox-exec` with a policy of
+  read only, workspace write or full access. It is the sandbox Codex puts on its own commands, which it already does when
+  it runs here. A profile of this app's own around a lane's agent is another question, for row 223. The crate needs
+  `codex-protocol`, `codex-utils-pty` and `codex-network-proxy`, so only the file and its profiles would be copied.
+- **The engine and its front end** (`core`, its `ThreadManager`, the `app-server` crates), **`protocol` as a dependency**
+  (ICU crates, gix-url, schemars and an HTTP client come with it) and **the MCP crates** (`codex-mcp`, `rmcp-client`, tied
+  to Codex's sign-in): they are Codex's own agent loop and model client.
+
+### T3 Code (MIT)
+
+T3 Code's server, read at `758f73a7103c0efda3e9a4a333bde0c7a7119cce` (`pingdotgg/t3code`, MIT, read through GitHub's
+API on 2 Dec 2026), is the closest design to the one proposed here: its web page is a view of a server that owns the
+agents. `apps/server/src/orchestration-v2/EventStore.ts` appends events and reads them back after a sequence, for one
+thread or all, by the command that caused them, with the latest sequence; `EffectOutbox.ts` keeps the work events lead to
+apart from the events themselves, including `provider-runtime.continue` with a count of processes lost and a cause that
+tells an agent's own exit from a server restart; `CommandReceiptStore.ts` keeps one receipt for each command id
+(`insertIfAbsent`: accepted or rejected, with the sequence the command led to). It is TypeScript on
+Effect and SQLite, so it lifts as a design, not as code: the journal's read after a cursor (row 217), the receipts (rows
+213 and 216) and the outbox that runs each effect once and never on a replay (row 219).
+
+### Orca, Paradev, GoSpark and Oh My Hermes
+
+- **GoSpark** (ours): its `ThreadRuntime` and provider events are already ported as `packages/agent-events` (a pure reducer
+  that rebuilds a timeline from a log), and its decision binding is in approval-core. Neither is used by the desktop's
+  sessions today; the journal's events stay the bridge's (`lib/protocol.ts`), so nothing of GoSpark is needed here.
+- **Orca** (MIT, `stablyai/orca`, read at `4eb988cba10d7835ef9af19c6db1dc76b1c483cc`): approval-core already carries its
+  settle-once lesson (`transitions.ts`: its decision gate "could settle one twice"). It is an Electron app whose agents run
+  in its main process and a Node daemon (`src/main/daemon/`, with `sessions/`, `providers/`, `permissions/` and
+  `history/`): the same split as this design, in TypeScript, so nothing lifts as code. Its daemon's rules for who may
+  touch a socket's name (`src/main/daemon/AGENTS.md`) are worth reading before any second process of ours gets a socket.
+- **Paradev** (MIT): `host-service`, a Node server with SQLite beside its renderer, is the same split again
+  (`docs/paradev-parity.md:235-237`); its `pty-daemon` was read for 153.
+- **Oh My Hermes** (MIT): the desktop's own start. Its bridge protocol (`lib/protocol.ts`) is what the journal carries.
+
+## 4. The order of moves
+
+Each move is one ticket that ships alone, with the switch it needs, and each begins by pinning today's behaviour with
+tests that still pass after it (or that it changes on purpose, saying so). The numbers are row 212's, taken before the
+first move and again after each.
+
+| Row | The move | Pins first | Measure after |
+| --- | --- | --- | --- |
+| 212 | Measures, and nothing moved | (none) | The baseline below |
+| 213 | Adopt, do not reset: chats | A reload stops every chat (the `reset` tests, `e2e/window-bootstrap.spec.ts`); a kept lane's replay shows one card and only a press answers (`e2e/daemon-lanes.spec.ts`) | A reload mid-turn: the same process, the turn goes on, the ask shows once |
+| 214 | Adopt, do not reset: terminals | What `session_close_all` stops today, and the daemon's attach tests | A terminal redrawn after a reload, its program still running |
+| 215 | approval-core's rules in Rust, one case file | The package's own suite, unchanged | Both suites green on the one file; a mutant of each side fails |
+| 216 | Asks in the core | 163e's guard (`settleOnce.test.ts`), the phone's Allow, Kit's answers, the kept lane's replay | An ask answered from the card, the phone and a window settles once; a reload mid-ask keeps it |
+| 217 | The journal | The resume snapshot's tests, the replay rule (`sessions.ts:659`) | A reload mid-turn draws the whole chat; memory of the core and of the page |
+| 218 | The session list in the core | `app/resume.test.ts`, `restore` in `sessions.ts` | Start time to the list and to each continuing chat |
+| 219 | Turn-end work in the core | The steer queue's tests, Rewind's, a workflow's next step | A turn that ends during a reload: its held message goes, its Rewind point exists, its title comes once |
+| 220 | The second window reads the core | 163's window tests and specs | A main reload no longer closes the window |
+| 221 | The phone's host reads the core | Row 206's tests | A phone's list, open and Allow with the window hidden for an hour |
+| 222 | Kit's dial: its cases shared | `code/command` and `kitAsks` tests | How many asks a phone sees that the dial would have answered |
+| 223 | A Seatbelt profile around a lane's agent: a study and a spike, apart from the moves above | (none; a switch that stays off) | What Claude Code and Codex can still do inside it |
+
+What row 212 measures, on a built app, with the same steps before and after each move:
+
+- **A reload mid-turn.** Start a Claude Code chat on a stand-in task that waits on an ask, reload the page (Settings'
+  runtime switch is the reload a person can make), and record: is it the same process (its pid and start time), does the
+  turn go on, does the ask show once and settle once, do held messages go, and how long until the chat can be used.
+- **Memory.** The physical footprint of the app's process, of main's WebKit content process and of the daemon, read by
+  `running.rs`'s counters: idle; with 5 chats; with 20 chats of 2,000 events each. A journal in the core moves memory from
+  the content process to the app's process; the sum should not grow by more than the journal's bound.
+- **Start time.** From the process's start to the first paint, to the session list drawn, and to each continuing chat's
+  first event; cold (after a login) and warm.
+- **A phone with the window closed.** Closing the window hides it by default, so: with the window hidden for 1, 15 and 60
+  minutes, the time a phone's list, open, catch-up and Allow take over the local road (a stand-in phone on this Mac, item
+  108's machine client), beside the second window's check 5.2 (how often a hidden page's timers run).
+- **How often the page loads again in a launch**, counted on this computer only (main's `PageLoadEvent::Started` after the
+  first), and shown in Settings' Report a problem.
+
+These numbers need the built app. Helpers do not open the app's window on the owner's Mac (the helper's rules), so row 212
+builds the counters and the stand-ins, and the owner runs the steps, or lets a helper run them on the Paradev Mac.
+
+## 5. Risks, and what would make the move not worth it
+
+- **The page seldom reloads.** If row 212 counts almost no reloads or ended content processes in a week of the owner's
+  use, and the hidden window serves the phone well, then the moves after 216 buy little for their size. Rows 212 to 216
+  are still worth it: the switch of runtime stops nobody's work, an ask settles once wherever it is answered, and the
+  phone's host (206) has something to read with no page.
+- **An adapter's state.** Row 213 keeps the live adapter, so nothing is rebuilt; but 153h's question, what each adapter
+  holds that its lines do not say (a model, a mode, an effort picked by the person), returns for row 218's restart at
+  start. An adapter that cannot be rebuilt keeps today's Resume.
+- **Two folds.** The page folds the journal into the timeline, and the core folds it into each session's summary (status,
+  open asks, turn) for the phone, the sidebar's marks and the dial. If they disagree a row says "needs you" with no card.
+  The golden journals run through both, and a test compares their summaries.
+- **Two rule sets.** approval-core in TypeScript and in Rust could drift. The one case file and a mutant on each side are
+  what stop it. The gap is a change to the package that never reaches the cases, so the package's own rule
+  (`store.ts`: `test/store-contract.ts` "is the suite every implementation must pass") gains a check in CI that the
+  exported file is current.
+- **The mock host.** The browser specs run on `sessions/host.mock.ts` (2,541 lines), not on the core; every protocol change
+  is made twice. Golden journals shrink that, but do not remove it.
+- **Memory on 8 GB Macs.** A journal per session in the app's process must be bounded (an amount per session and in all,
+  with the rest on disk) and masked before it is written (item 205's Rust masking), or a long session grows the process
+  the person cannot reload.
+- **Rust's cost to the team.** Most features are written in the page, and each moved domain is Rust that helpers build
+  with `cargo test` on a busy 8 GB Mac. Moving only ownership (the process, the journal, the asks, the list) and leaving
+  the views keeps that small: of the page's 180,889 lines outside tests, the moves touch the session engine
+  (`sessions.ts`'s 3,092 and what it calls to own things), not the screens.
+- **The second window and the phone change twice.** 163 and 206 are built on main as owner; rows 220 and 221 change them
+  again. Doing 206 after 216 and 217 would build it once.
+- **A bug in the core costs more than a bug in the page.** A reload clears the page's state today; a bug in the core needs
+  the app restarted, with every chat in it. The core is written to go on past a lock a panicking thread left behind (as
+  `preview_view.rs` already reads one) and past one chat's failure, and what it writes to disk carries a version the next
+  release reads, as 153's records do, since an update restarts the app.
+- **What is not a reason.** Speed: the page's TypeScript is not the slow part, and the agents' own turns are. Codex's move
+  does not argue for a rewrite here either: Codex is the agent and runs its own tools, while Manut AI hosts other agents and
+  its Rust core already holds them. What carries over is the split between an engine and its views.
+
+## Open questions for the owner
+
+1. **Sessions with the app quit.** Should agents and a phone keep working while the app is quit, which needs a session
+   process that outlives it? *Recommend:* no, keep 153's promise that nothing is answered while the app is closed; the
+   daemon's kept lanes already keep the work running.
+2. **Kit's dial with no page.** While no page listens (during a reload, or after rows 216 and 221 with the window hidden
+   and the page slowed), should asks the dial would answer wait for the person? *Recommend:* yes; a person asked more is
+   safe, and row 222's numbers say whether to port the dial.
+3. **How far to go.** *Recommend:* build rows 212 to 216, then decide on 217 onward from row 212's numbers.
+
+## Proposed plan rows
+
+For the lead to add to `docs/plan.md`, in its table's form. Each is one helper's ticket with its own tests.
+
+| Order | Work | Waits on | Model |
+| --- | --- | --- | --- |
+| next | 212. Measures before the session core moves (item 207, `docs/session-core-rust.md`): counters kept on this computer only and shown in Report a problem, for how often main's page loads again in a launch and for start time (the first paint, the session list drawn, each continuing chat's first event); a stand-in agent that waits on an ask, and a stand-in phone on the local road; and steps for the owner (or a helper on the Paradev Mac, with the owner's go) to record on a built app a reload mid-turn (the same process or not, the turn, the ask, held messages, the time to a usable chat), memory (the app's process, main's content process and the daemon, through `running.rs`'s counters, idle and with 5 and 20 chats) and a phone's list, open and Allow with the window closed (hidden) for 1, 15 and 60 minutes. The numbers go in the study | | Sonnet |
+| next | 213. Adopt, do not reset: chats (item 207): a page that loads takes up the chats the app's process still runs instead of stopping them (`chat_close_all` in `reset()`). The core keeps what each chat sent, bounded as a kept lane is (16 MiB), lets a new page's `Channel` replace the old one (`chat_list`, `chat_adopt`), drops a webview's listeners on `PageLoadEvent::Started`, and replays through 153h's markers (`replay`, an ordinal, `session.kept` and `session.live`), so a replay runs no dial, watcher, title or notification; past the bound the chat says Running without history, with Stop and Resume. Kept lanes and every other start behave as today, and Settings' line beside the runtime switch changes. A Rust test with a stand-in agent reloads mid-turn and mid-ask; a browser spec reloads with a turn and an ask (one card, only a press answers) | 212 | Opus |
+| next | 214. Adopt, do not reset: terminals the page started (item 207): `session_close_all` on load gives way to an adoption, with a ring of each terminal's output and its modes kept in the app (153c's `TerminalModes` and scanner, as the daemon keeps them), so a reload redraws a terminal whose program kept running. Rust tests on the ring and the adoption; a browser spec reloads with a terminal running | 213 | Sonnet |
+| next | 215. approval-core's rules in Rust, with one case file (item 207): a script exports `packages/approval-core`'s contract suite (`test/store-contract.ts`) and model check (`test/model-check.test.ts`) as `test/cases.json`; vitest runs the package against it; `src-tauri/src/session_core/asks.rs` ports the rules (`transitions.ts`, `standing.ts`, `roles.ts`, `binding.ts`) and passes the same file under `cargo test`, with a mutant on each side that fails; CI fails when the file is not current. Nothing uses the Rust store yet, and the package is unchanged for the web app and the API, as 205 did for `mask-secrets` | | Opus |
+| next | 216. Asks in the core (item 207): each agent ask (`approval.request`, `clarify.request`) is opened as an approval-core record in the core when its adapter emits it, decided there once, and only then delivered (`DaemonLaneAsks`'s rule: a failed delivery stays decided). `respond.ts` calls `core_answer` (a command id, the request, the option, the revision seen, who) instead of `chat_input`, so the card, Home, a notification, the phone, a window and Kit's dial all reach one store; an adopting page gets each open ask once; the `power_busy` edges and the end-of-turn notification come from the core. 163e's tests and `settleOnce.test.ts` stay, with `core_answer` among the names a window may not use | 213, 215 | Opus |
+| later | 217. The journal (item 207): every event of a session kept by the core with its sequence and a cursor across sessions, bounded in memory and written to a file of its own per session (0600, masked by 205's Rust masking, with a version), read by a window through `core_subscribe` after the cursor it has. The page folds the journal into the timeline, so a reload or a restart draws the whole chat rather than the snapshot's last 40 messages. The protocol's types are written once in Rust and generated for the page (`ts-rs` as codex-rs does, or `schemars`), and golden journals are what the mock host plays. Built once row 212's numbers say it is worth it | 205, 213 | Opus |
+| later | 218. The session list in the core (item 207): the records `sessions.ts` keeps (agent, folder, account, mode, model, conversation id, lane, status, the kept flag) held and saved by the core, which restores them at start and starts the chats that continue before the page draws; `manut.resume` keeps only the view (the chat shown, the panel, drafts); `sessions.ts` reads the list and sends commands | 217 | Opus |
+| later | 219. A turn's end in the core (item 207): the steer queue (held messages sent one per turn), the trigger of a turn's Rewind point (`turn_files.rs` is Rust already) and the row's end marks move to the core; the page's effects (a title, the branch, a lane's test runs, a pull request's link, helper lanes, Kit's reach, a workflow's next step) are taken from an outbox in the core, each once, by one page, never on a replay | 216, 217, 218 | Opus |
+| later | 220. The second window reads the core (item 207): a window subscribes to the core for the sessions it shows and sends their commands to it; main's drain and publish stay for the window's place, focus and layout; a main reload no longer closes the window. 163's tests and specs move with it | 217 | Opus |
+| later | 221. The phone's host reads the core (items 206 and 207): list, open and catch-up from the core's summaries and journal (the cursor is the journal's), Allow and answers through `core_answer` after the passkey check, so a phone works through a reload and with the window closed; best built as part of 206 once 216 and 217 are in | 206, 216, 217 | Opus |
+| later | 222. Kit's dial, its cases shared (item 207): the dial's decisions from `code/kitAsks.ts` and the command reader's tests (`code/command/`) exported as one case file, so a port could be checked; whether to move the dial into the core is decided by row 212's count of asks a phone saw that the dial would have answered | 216 | Sonnet |
+| later | 223. A Seatbelt profile around a lane's agent (item 207; a study and a spike behind a switch that stays off): codex-rs's `sandboxing/src/seatbelt.rs` and its `.sbpl` profiles (Apache-2.0, read at `1396b2e0`; its licence, `NOTICE` and changed-file marks carried, credited in `CREDITS.md`) as the base of a profile that lets a lane's agent write only in its lane and its own folders, measured against what Claude Code and Codex need (their own sandboxes, the keychain, the network, git); the owner decides whether to go on. Beside row 210's containers | | Opus |
+
+## What was checked, and what was not
+
+Checked, on 2 Dec 2026, in this worktree (made from `alpha` at `79607d69`), by reading:
+
+- The page: `sessions/sessions.ts` (its head, its outline, and the event handler at lines 577 to 906),
+  `sessions/host.ts`, `sessions/host.tauri.ts`, `sessions/sessionTypes.ts`, `sessions/daemonLaneAsks.ts`,
+  `sessions/steerQueue.ts`'s head, `windows/main.tsx`, `windows/bridge.ts`, `app/resume.ts`, `app/resumeBoot.ts`,
+  `app/hidden.ts`, `state/createStore.ts`'s head, `state/reducer.ts`'s approval cases, `chat/cards/respond.ts`,
+  `chat/cards/settleOnce.test.ts`'s window rule, `code/kitAsks.ts`'s head and `code/command.ts`, the heads of
+  `runtime/http/host.ts`, `runtime/http/session.ts` and `runtime/index.ts`, `runtime/link.ts`'s `restartApp`, the heads of
+  `remote/host.ts`, `remote/serve.ts` and `remote/fromStore.ts`, and `e2e/daemon-lanes.spec.ts`. Line counts by `wc -l`.
+- The core: a reader's map of `sessions.rs`, `agent_chat/`, `acp_chat.rs`, `term_daemon/`, `windows.rs`, the doors and
+  `lib.rs`, with the lines this study leans on read again here: `chat_start` (`lib.rs:964-988`), `deliver` and `reset`
+  (`agent_chat/live.rs`), the kept lane's replay (`agent_chat/daemon.rs:336-372`), `tray.rs`, `power.rs`'s head, the
+  process groups, `Cargo.toml` and `Cargo.lock` (tauri 2.12.7, wry 0.57.1, tokio only through Tauri, `schemars` in the tree,
+  no `ts-rs`).
+- Tauri 2.12.7's `ipc/channel.rs` (`channel_on`) and `Builder::on_page_load`, and wry 0.57.1's handler for an ended content
+  process, in the local cargo registry. (Context7 could not be used in this session.)
+- `packages/approval-core` (all of `src`, and its tests' names and sizes), `packages/agent-events`' heads, `CREDITS.md`.
+- The docs: `docs/second-window.md`'s owner, transport and reload sections and 163's decisions (through a reader, with
+  163c's row of 29 Nov and 163m's of 2 Dec read here), `docs/second-window-checks.md` 5.2, `docs/terminal-daemon.md`'s
+  promise, lanes, phases and the owner's answers, `docs/paradev-parity.md` and `docs/t3code-parity.md`.
+- `openai/codex` at `1396b2e0e72648cb63530dd2e968ee8dd8508da3`, through GitHub's contents API only, by a reader (77
+  calls): `LICENSE`, `NOTICE`, the workspace's manifest, about 25 crates' manifests or listings, and the files section 3
+  names. T3 Code at `758f73a7` (the server's listing and the heads of `EventStore.ts`, `EffectOutbox.ts` and
+  `CommandReceiptStore.ts`), Orca at `4eb988cb`
+  (its listings and `src/main/daemon/AGENTS.md`), and ts-rs's licence and newest release, the same way.
+
+Not checked:
+
+- Nothing was run: no app, no window, no measure. Every number section 4 names is still to be taken (row 212).
+- What a release build does when main's content process ends, and whether it answers Command+R (**to verify**).
+- How often a hidden page's timers run in a built app (the second window's check 5.2).
+- What each adapter holds that its lines do not say (a model, a mode, an effort): row 213 keeps the live adapter, so this
+  matters first for row 218's restart.
+- In codex-rs: the timeouts and output caps of `utils/pty`; what happens to an ordinary approval with no client attached;
+  who calls `replay_requests_to_connection`; `bwrap/build.rs`, `third_party/` and the licences of its git-pinned
+  dependencies; `core/src/unified_exec/` and `codex-state`. Its 175 crates were not all described.
+- What `ts-rs` brings into the build (`cargo tree`), and T3 Code's and Orca's code beyond the files named.
