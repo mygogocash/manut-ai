@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { ReviewCommentsView } from "./PullReviewPane";
 import type { PullComments } from "./pullReview";
+import { withoutComments } from "../testkit/html";
 
 const c = (id: string, body: string) => ({ id, body, author: "noi", created: 1, url: "", kind: "comment" as const, state: "" });
 const data: PullComments = { threads: [
@@ -14,7 +15,7 @@ describe("the read-only threads", () => {
   it("puts open threads first with their replies, and folds resolved ones", () => {
     const html = draw();
     expect(html.indexOf('data-thread="open"')).toBeLessThan(html.indexOf('data-thread="resolved"'));
-    expect(html.replace(/<!--.*?-->/g, "")).toContain("cart.ts:L12");
+    expect(withoutComments(html)).toContain("cart.ts:L12");
     expect(html).toContain("Check the total");
     expect(html).toContain("And the tax");
     expect(html).not.toContain("Fixed already");
