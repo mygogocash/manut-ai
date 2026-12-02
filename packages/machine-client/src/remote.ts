@@ -116,8 +116,10 @@ export type AskNote =
   /// A view or a phone simulator is in use on the machine now (item 110a): another phone has control of it, or it is busy
   /// with another press or a Start or Shut down. Try again in a moment.
   | "in_use"
-  /// The machine has that screen open for this connection already, or is still opening it (item 110a). It closes a screen
-  /// nobody looks at within 15 seconds (its `VIEW_LEASE_MS`), so try again in a few seconds (item 110b).
+  /// The machine has that screen open for this connection already, or is still opening it (item 110a). While it is shown
+  /// here it stays open, since each picture read renews it, so the person closes it first; one this connection no longer
+  /// shows, the machine closes once nobody has looked at it for 15 seconds (its `VIEW_LEASE_MS`), so the person tries again
+  /// in a few seconds (item 110b; CodeRabbit on #183).
   | "already_open"
   /// The machine shows one preview at a time, whatever its port and whoever opened it, and one is open now (item 110b).
   | "one_preview"

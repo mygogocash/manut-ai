@@ -798,7 +798,7 @@ export const en: AppStrings = {
       not_taken: "Your Mac could not do it. Look on your Mac.",
       uncertain: "It may have typed part of that. Look at the picture before sending it again.",
       in_use: "Another phone has control of that, or your Mac is busy with it. Try again in a moment.",
-      already_open: "Your Mac already has that screen open for this phone. Try again in a few seconds.",
+      already_open: "Your Mac already has that screen open for this phone. Close it first. If you cannot see it here, try again in a few seconds.",
       one_preview: "Your Mac can show only one preview at a time, and one is open now. Try again once it is closed.",
       too_long: "That has too many %s to type in one go. Send it in parts.",
       no_turn: "Nothing is running in this chat now.",

@@ -164,7 +164,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.note.not_taken": "The machine did not take it.",
   "machines.note.uncertain": "可能只输入了一部分。再次发送前请先看一下屏幕。",
   "machines.note.in_use": "另一台设备正在控制它，或者机器正忙于处理它。请稍后再试。",
-  "machines.note.already_open": "机器已经为这台 Mac 打开了那个画面。请过几秒再试。",
+  "machines.note.already_open": "机器已经为这台 Mac 打开了那个画面。请先关闭它。如果这里看不到它，请过几秒再试。",
   "machines.note.one_preview": "机器一次只能显示一个预览，现在已有一个打开。请在它关闭后再试。",
   "machines.note.too_long": "%s 太多，无法一次输入。请分几次发送。",
   "machines.note.no_turn": "Nothing is running to stop.",
