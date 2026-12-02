@@ -24,7 +24,8 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   window), 163l (focus, menus and keys for the second window), 163o (the second window's review follow-ups), and train 20 (108m, three network points the
   reviews left; 153l, the daemon's startup under load), 153m (the daemon opens a program that ends at once), 163m (the second window's lifecycle), and train 21 (163p, the second window's remaining review
   points; 108n, 108m's probe tests isolated; gated on this Mac for macOS Rust when CI's macOS runners never started)), and 163n (the second window's final pass: its
-  opening behind `manut.secondWindow`, off; the owner turns it on after `docs/second-window-checks.md`, item 191), the owner's #134 to #136 on GitHub (sign-in codes through Resend, Stripe's payment links, off), and train 22 (pull requests #129 to #131 and Dependabot's #71 and #72: 99's Shortcuts page and source control for one project, 109's threads started by a webhook, off, and 110's phone simulators; the webhook limiter moved off the namespace ids Stripe's had taken, to 2026112365 to 68; 163n's window spec reads Settings › Shortcuts; macOS Rust gated on this Mac while CI's macOS runners waited).
+  opening behind `manut.secondWindow`, off; the owner turns it on after `docs/second-window-checks.md`, item 191), the owner's #134 to #136 on GitHub (sign-in codes through Resend, Stripe's payment links, off), and train 22 (pull requests #129 to #131 and Dependabot's #71 and #72: 99's Shortcuts page and source control for one project, 109's threads started by a webhook, off, and 110's phone simulators; the webhook limiter moved off the namespace ids Stripe's had taken, to 2026112365 to 68; 163n's window spec reads Settings › Shortcuts; macOS Rust gated on this Mac while CI's macOS runners waited), and pilot into `main` again (182, pull request #142, at the owner's word,
+  after main's #69 and #132 were merged into pilot; `docs/decisions/2026-12-02-owner-answers.md`).
 - In flight: 186 (the owner's deletion rules, on `docs/deletion-rules-options`). The lead's, since 09:55 UTC on 2 Dec:
   99c (`fix/keys-review`, Sonnet on sub2), 109a (`fix/hooks-review`, Opus on sub2) and 110a (`fix/sims-review`, Opus on
   sub4), the points the lead's reviews of train 22 left (none a blocker; 109a comes before webhooks are turned on; 110a
@@ -34,7 +35,7 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   the owner's hourly GraphQL limit, which every session shares.
 - Next: everything else waits on the owner (`docs/backlog.md`, "Waiting on the owner"): 191 (turn on the
   second window after its checks), 192 (turn on threads started by a webhook), 193 (phone simulators checked on a real
-  Mac), 181 (release signing, which frees 141b and 153j), 182 (pilot into `main`), and the rest; and the
+  Mac), 181 (release signing, which frees 141b and 153j), and the rest; and the
   owner's call on CI's macOS runners (helper branches without macOS Rust, trains and pilot keeping it).
 - Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
   helpers run with `claude-run.sh` on `sub2` and `sub4`, never on Fronk's account (`~/.claude-fronk`; the owner, 1 Dec).
