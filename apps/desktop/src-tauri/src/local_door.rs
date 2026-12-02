@@ -98,17 +98,20 @@ pub fn tunnel_interface(name: &str, point_to_point: bool) -> bool {
 fn interfaces() -> Vec<(String, bool, IpAddr)> {
     use std::net::Ipv4Addr;
     let mut out = Vec::new();
-    // SAFETY: `getifaddrs` fills a linked list that is read only until `freeifaddrs`; each entry's name is checked for null
-    // before it is read as the NUL-terminated string the system gives, each entry's address for null and for its family
-    // before it is read as that family's structure, and nothing is kept from the list afterwards but owned copies.
+    // SAFETY: `getifaddrs` fills a linked list that is read only until `freeifaddrs`; the walk holds each link as a `NonNull`,
+    // so a null link ends it and is never read (item 202: the check was the loop's condition, which CodeQL's
+    // rust/access-invalid-pointer did not see, so it took the null `head` starts as for a pointer read); each entry's name is
+    // checked for null before it is read as the NUL-terminated string the system gives, each entry's address for null and
+    // for its family before it is read as that family's structure, and nothing is kept from the list afterwards but owned
+    // copies.
     unsafe {
         let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut head) != 0 {
             return out;
         }
-        let mut at = head;
-        while !at.is_null() {
-            let entry = &*at;
+        let mut at = std::ptr::NonNull::new(head);
+        while let Some(link) = at {
+            let entry = link.as_ref();
             let name = if entry.ifa_name.is_null() { None } else { std::ffi::CStr::from_ptr(entry.ifa_name).to_str().ok() };
             let point_to_point = entry.ifa_flags & libc::IFF_POINTOPOINT as u32 != 0;
             if let Some(name) = name.filter(|_| !entry.ifa_addr.is_null() && entry.ifa_flags & libc::IFF_UP as u32 != 0) {
@@ -127,7 +130,7 @@ fn interfaces() -> Vec<(String, bool, IpAddr)> {
                     out.push((name.to_string(), point_to_point, ip));
                 }
             }
-            at = entry.ifa_next;
+            at = std::ptr::NonNull::new(entry.ifa_next);
         }
         libc::freeifaddrs(head);
     }
@@ -326,6 +329,16 @@ mod tests {
         for name in ["en0", "en1", "en10", "bridge100", "eth0", "enp3s0", "wlan0", "wlp2s0", "br0", "awdl0", ""] {
             assert!(!tunnel_interface(name, false), "{name} is not a tunnel");
         }
+    }
+
+    /// The walk goes down the whole list the system gives (item 202, the walk over `NonNull` links): it finds the loopback
+    /// address every machine the tests run on has up. The list starts with a link-layer entry on macOS and on Linux, which
+    /// gives no address, so a walk that stopped at its first link would find nothing.
+    #[cfg(unix)]
+    #[test]
+    fn the_walk_reads_the_whole_list_and_finds_the_loopback_address() {
+        let all = interfaces();
+        assert!(all.iter().any(|(_, _, ip)| *ip == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)), "{all:?}");
     }
 
     /// On this machine as it is: no address of a tunnel is among those the door would choose from, unless another interface
