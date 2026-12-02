@@ -12,12 +12,12 @@
 #     loosened classifier), answers `low` for the lead's branch against the item's head, given the message file (it reads
 #     the `Risk: refactor` trailer there);
 #   - the item's head is on GitHub, and ci-wait.sh reports a green run of exactly that commit;
-#   - the item's branch has exactly one open pull request, into the base item-pr.sh names (pilot/week-1), with its head
+#   - the item's branch has exactly one open pull request, into the working branch item-pr.sh names (alpha), with its head
 #     at that commit: one pull request per ticket (the owner, 2 Dec 2026). finish-item.sh requires the same before it
 #     merges, so this works only with the pull request open; it reads it before CI's wait too, so a missing one is said
 #     at once.
 # Then finish-item.sh --ci merges that commit and removes the item's worktree (marking a draft pull request ready
-# first), and the lead's branch is pushed to pilot/week-1 (a fast-forward, never forced). GitHub then marks the pull
+# first), and the lead's branch is pushed to alpha (a fast-forward, never forced). GitHub then marks the pull
 # request merged, and delete-merged.sh deletes the item's branch on GitHub once it shows so. A `low` answer never skips
 # CI: the green run is always required.
 #
@@ -43,14 +43,14 @@ here=$(cd "$(dirname "$0")" && pwd)
 refuse() { echo "auto-merge refused: $*"; exit 1; }
 # The lead's worktree, named each time (finish-item.sh says why), and handed on to finish-item.sh in the environment.
 lead=${LEAD_WORKTREE:-}
-[ -n "$lead" ] && [ -d "$lead" ] || refuse "set LEAD_WORKTREE to the lead's worktree, the one that pushes HEAD:pilot/week-1"
+[ -n "$lead" ] && [ -d "$lead" ] || refuse "set LEAD_WORKTREE to the lead's worktree, the one that pushes HEAD:$pr_base"
 
 [ -d "$wt" ] || refuse "no worktree at $wt"
 [ -f "$msg" ] || refuse "no merge message file at $msg"
 branch=$(git -C "$wt" branch --show-current)
 lead_branch=$(git -C "$lead" branch --show-current)
 [ -n "$branch" ] || refuse "the item's worktree is not on a branch"
-case "$branch" in main|pilot/*) refuse "$branch is not an item branch" ;; esac
+case "$branch" in main|pilot/*|"$pr_base") refuse "$branch is not an item branch" ;; esac
 pr_plain_branch "$branch" || refuse "$branch is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes)"
 # As finish-item.sh: the merge lands on the lead's checked-out branch, so never main and never a detached head (item 173).
 [ -n "$lead_branch" ] || refuse "the lead's worktree is not on a branch (a detached head)"
@@ -76,14 +76,14 @@ pr_require "$branch" "$head" || refuse "no pull request finish-item.sh would mer
 "$here/finish-item.sh" --ci "$wt" "$msg" || refuse "finish-item.sh did not merge"
 
 if [ $push -eq 1 ]; then
-  # HEAD is what goes to pilot/week-1, so it must still be the branch that took the merge.
+  # HEAD is what goes to the working branch, so it must still be the branch that took the merge.
   [ "$(git -C "$lead" branch --show-current)" = "$lead_branch" ] || { echo "the merge is done on $lead_branch, but the lead's worktree has left it: nothing pushed"; exit 1; }
-  git -C "$lead" push origin HEAD:pilot/week-1 || { echo "the merge is done here, but the push to pilot/week-1 failed: push it yourself"; exit 1; }
-  echo "pushed $lead_branch to pilot/week-1"
+  git -C "$lead" push origin "HEAD:$pr_base" || { echo "the merge is done here, but the push to $pr_base failed: push it yourself"; exit 1; }
+  echo "pushed $lead_branch to $pr_base"
   # GitHub marks the pull request merged now that its head is in its base, and its branch goes only once it shows so.
   # The merge and the push are done either way, so a branch left for later is said, not counted a failure.
   "$here/delete-merged.sh" "$pr_number" || echo "the branch $branch stays on GitHub for now: once #$pr_number shows merged, run $here/delete-merged.sh $pr_number"
 else
-  echo "merged; not pushed (--no-push): mark the plan and handoff, then: git -C $lead push origin HEAD:pilot/week-1"
+  echo "merged; not pushed (--no-push): mark the plan and handoff, then: git -C $lead push origin HEAD:$pr_base"
   echo "then, once #$pr_number shows merged, delete its branch on GitHub: $here/delete-merged.sh $pr_number"
 fi

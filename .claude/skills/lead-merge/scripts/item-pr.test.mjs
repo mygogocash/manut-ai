@@ -40,7 +40,7 @@ const run = (script, args, options) => {
 };
 
 describe("open-pr.sh", () => {
-  /** A worktree whose origin is a local bare repository holding pilot/week-1 and the pushed branch feat/x. */
+  /** A worktree whose origin is a local bare repository holding alpha and the pushed branch feat/x. */
   function world(name) {
     const home = join(scratch, name);
     mkdirSync(home, { recursive: true });
@@ -50,7 +50,7 @@ describe("open-pr.sh", () => {
     const work = join(home, "work");
     git(env, home, "clone", "-q", origin, work);
     commit(env, work, "base.txt", "base\n");
-    git(env, work, "push", "-q", "origin", "HEAD:refs/heads/pilot/week-1");
+    git(env, work, "push", "-q", "origin", "HEAD:refs/heads/alpha");
     git(env, work, "checkout", "-q", "-b", "feat/x");
     const head = commit(env, work, "item.txt", "item\n");
     git(env, work, "push", "-q", "-u", "origin", "feat/x");
@@ -62,9 +62,9 @@ describe("open-pr.sh", () => {
   }
   const LIST = `repos/${REPO}/pulls?head=mygogocash:feat/x&state=open&per_page=100`;
 
-  it("refuses main and a pilot branch as the branch, before asking GitHub anything", () => {
+  it("refuses main, alpha and a pilot branch as the branch, before asking GitHub anything", () => {
     const w = world("open-main");
-    for (const branch of ["main", "pilot/week-1", "pilot/week-2"]) {
+    for (const branch of ["main", "alpha", "pilot/week-1", "pilot/week-2"]) {
       const { status, out } = w.open(branch, "34", "[71] Lane diff", w.body);
       assert.equal(status, 1, out);
       assert.match(out, new RegExp(`open-pr refused: ${branch} is not an item branch: nothing opened`));
@@ -98,19 +98,22 @@ describe("open-pr.sh", () => {
     const { status, out } = w.open("feat/x", "34", "[71] Lane diff", w.body);
     assert.equal(status, 0, out);
     assert.match(out, /feat\/x already has an open pull request, so none was opened/);
-    assert.match(out, /#12 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/12 \(into pilot\/week-1, a draft\)/);
+    assert.match(out, /#12 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/12 \(into alpha, a draft\)/);
     assert.deepEqual(w.calls().map((c) => c.slice(0, 2)), [["api", LIST]]);
-    // One into another base is printed too, and named as one finish-item.sh will not merge through.
-    const m = world("open-exists-main");
-    setOpen(m.gh, [pullRequest({ number: 13, base: "main", sha: m.head })]);
-    const into = m.open("feat/x", "34", "[71] Lane diff", m.body);
-    assert.equal(into.status, 1);
-    assert.match(into.out, /#13 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/13 \(into main\)/);
-    assert.match(into.out, /finish-item\.sh merges an item only through exactly one open pull request into pilot\/week-1/);
-    assert.equal(m.calls().length, 1);
+    // One into another base is printed too, and named as one finish-item.sh will not merge through: main, which takes
+    // alpha only through the owner's release pull request, and pilot/week-1, frozen since 2 Dec 2026.
+    for (const base of ["main", "pilot/week-1"]) {
+      const m = world(`open-exists-${base.replace("/", "-")}`);
+      setOpen(m.gh, [pullRequest({ number: 13, base, sha: m.head })]);
+      const into = m.open("feat/x", "34", "[71] Lane diff", m.body);
+      assert.equal(into.status, 1);
+      assert.match(into.out, new RegExp(`#13 https://github\\.com/mygogocash/manut-ai/pull/13 \\(into ${base}\\)`));
+      assert.match(into.out, /finish-item\.sh merges an item only through exactly one open pull request into alpha/);
+      assert.equal(m.calls().length, 1);
+    }
   });
 
-  it("opens a draft into pilot/week-1 through REST, with the body and its Closes line, then asks CodeRabbit", () => {
+  it("opens a draft into alpha through REST, with the body and its Closes line, then asks CodeRabbit", () => {
     const w = world("open-new");
     const { status, out } = w.open("feat/x", "34", "[71] Lane diff", w.body);
     assert.equal(status, 0, out);
@@ -119,13 +122,13 @@ describe("open-pr.sh", () => {
     assert.deepEqual(calls[0].slice(0, 2), ["api", LIST]);
     assert.deepEqual(calls[1].slice(0, 4), ["api", "-X", "POST", `repos/${REPO}/pulls`]);
     assert.deepEqual(fields(calls[1]), {
-      title: "[71] Lane diff", head: "feat/x", base: "pilot/week-1", draft: "true",
+      title: "[71] Lane diff", head: "feat/x", base: "alpha", draft: "true",
       body: "Lane diff: what is done and what is left.\n\nNeeds the owner: nothing.\n\nCloses #34",
     });
     assert.deepEqual(calls[2], ["api", "-X", "POST", `repos/${REPO}/issues/41/comments`, "-f", "body=@coderabbitai review", "--silent"]);
     // REST only: never gh pr create, never GraphQL.
     assert.ok(!calls.some((c) => c[0] === "pr" || c.includes("graphql")));
-    assert.match(out, /opened #41, a draft from feat\/x into pilot\/week-1 for #34\n/);
+    assert.match(out, /opened #41, a draft from feat\/x into alpha for #34\n/);
     assert.match(out, /asked CodeRabbit to review it\n#41 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/41\n$/);
   });
 
@@ -134,7 +137,7 @@ describe("open-pr.sh", () => {
     const { status, out } = w.open("feat/x", "-", "Lead merge: one pull request per ticket", w.body);
     assert.equal(status, 0, out);
     assert.equal(fields(w.calls()[1]).body, "Lane diff: what is done and what is left.\n\nNeeds the owner: nothing.");
-    assert.match(out, /opened #41, a draft from feat\/x into pilot\/week-1\n/);
+    assert.match(out, /opened #41, a draft from feat\/x into alpha\n/);
   });
 
   it("says so when GitHub refuses the pull request or the request to CodeRabbit", () => {
@@ -166,11 +169,11 @@ describe("finish-item.sh and the item's pull request", () => {
     const repo = join(home, "Developer", "manut-ai");
     git(env, home, "clone", "-q", origin, repo);
     commit(env, repo, "base.txt", "base\n");
-    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/pilot/week-1");
+    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
     const lead = join(home, ".t3", "worktrees", "manut-ai", "t3-lead");
-    git(env, repo, "worktree", "add", "-q", "-b", "feat/continue-pilot-week-1", lead, "HEAD");
+    git(env, repo, "worktree", "add", "-q", "-b", "feat/continue-alpha", lead, "HEAD");
     const item = join(home, ".t3", "worktrees", "manut-ai", "cc-item1-x");
-    git(env, repo, "worktree", "add", "-q", "-b", "feat/x", item, "feat/continue-pilot-week-1");
+    git(env, repo, "worktree", "add", "-q", "-b", "feat/x", item, "feat/continue-alpha");
     const head = commit(env, item, "item.txt", "item\n");
     git(env, item, "push", "-q", "-u", "origin", "feat/x");
     const gh = standInGh(join(home, "gh"), { lead });
@@ -214,13 +217,26 @@ exit "\${WAIT_VERDICT:-0}"
     untouched(w, before);
   });
 
-  it("refuses a pull request into main", () => {
-    const w = world("fin-main", { base: "main" });
+  it("refuses a pull request into main or into pilot/week-1, frozen since 2 Dec 2026", () => {
+    for (const base of ["main", "pilot/week-1"]) {
+      const w = world(`fin-into-${base.replace("/", "-")}`, { base });
+      const before = w.leadHead();
+      const { status, out } = w.finish({}, "--ci");
+      assert.equal(status, 1);
+      assert.match(out, new RegExp(`#41 \\(https://github\\.com/mygogocash/manut-ai/pull/41\\) goes into ${base}, not alpha`));
+      assert.deepEqual(w.steps(), ["read"]);
+      untouched(w, before);
+    }
+  });
+
+  it("never takes alpha, the working branch, as an item's branch", () => {
+    const w = world("fin-alpha-branch");
+    git(w.env, w.item, "checkout", "-q", "-b", "alpha");
     const before = w.leadHead();
     const { status, out } = w.finish({}, "--ci");
     assert.equal(status, 1);
-    assert.match(out, /#41 \(https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/41\) goes into main, not pilot\/week-1/);
-    assert.deepEqual(w.steps(), ["read"]);
+    assert.match(out, /alpha is not an item branch: nothing merged or removed/);
+    assert.deepEqual(w.steps(), []);
     untouched(w, before);
   });
 
@@ -250,7 +266,7 @@ exit "\${WAIT_VERDICT:-0}"
     const { status, out } = w.finish({}, "--ci");
     assert.equal(status, 1);
     assert.match(out, /feat\/x has 2 open pull requests, and one ticket merges through one/);
-    assert.match(out, /#41 into pilot\/week-1: .*\n {2}#42 into main: /);
+    assert.match(out, /#41 into alpha: .*\n {2}#42 into main: /);
     untouched(w, before);
   });
 
@@ -266,8 +282,10 @@ exit "\${WAIT_VERDICT:-0}"
     assert.equal(git(w.env, w.lead, "rev-parse", "HEAD^2"), w.head);
     assert.match(out, /through #41\n/);
     assert.ok(!existsSync(w.item));
-    // GitHub marks #41 merged once the lead's push carries its head into pilot/week-1, so its branch stays until then.
+    // GitHub marks #41 merged once the lead's push carries its head into alpha, so its branch stays until then.
     assert.notEqual(w.onGitHub(), "");
+    // The lead pushes the working branch, alpha, never the frozen pilot/week-1.
+    assert.match(out, /\nnext: mark the plan and the handoff, commit, then: git -C \S+ push origin HEAD:alpha\n/);
     assert.match(out, /delete-merged\.sh 41\n$/);
   });
 
@@ -344,7 +362,7 @@ exit "\${WAIT_VERDICT:-0}"
 });
 
 describe("delete-merged.sh", () => {
-  /** The clone where the script expects it, its origin a local bare repository holding pilot/week-1 and feat/x. */
+  /** The clone where the script expects it, its origin a local bare repository holding alpha and feat/x. */
   function world(name) {
     const home = join(scratch, name);
     mkdirSync(home, { recursive: true });
@@ -354,7 +372,7 @@ describe("delete-merged.sh", () => {
     const repo = join(home, "Developer", "manut-ai");
     git(env, home, "clone", "-q", origin, repo);
     commit(env, repo, "base.txt", "base\n");
-    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/pilot/week-1");
+    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
     git(env, repo, "checkout", "-q", "-b", "feat/x");
     const head = commit(env, repo, "item.txt", "item\n");
     git(env, repo, "push", "-q", "origin", "feat/x");
@@ -423,23 +441,46 @@ describe("delete-merged.sh", () => {
     assert.notEqual(closed.onGitHub(), "");
   });
 
-  it("keeps a branch that moved after the merge, and never deletes main, a pilot or cloud branch, or another base's", () => {
+  it("keeps a branch that moved after the merge, and never deletes main, alpha, a pilot or cloud branch, or another base's", () => {
     const w = world("del-guards");
     setPull(w.gh, 41, pullState({ sha: "e".repeat(40) }));
     const moved = w.remove("41");
     assert.equal(moved.status, 1);
     assert.match(moved.out, /feat\/x moved after #41 merged .*: it is kept/);
-    const cases = { 42: { branch: "pilot/week-1" }, 43: { branch: "cloud/night" }, 44: { branch: "main" }, 45: { base: "main" }, 46: { from: "someone/fork" } };
+    const cases = { 42: { branch: "pilot/week-1" }, 43: { branch: "cloud/night" }, 44: { branch: "main" }, 45: { base: "main" }, 46: { from: "someone/fork" }, 47: { branch: "alpha" } };
     for (const [n, s] of Object.entries(cases)) setPull(w.gh, n, pullState({ sha: w.head, ...s }));
-    const { status, out } = w.remove("42", "43", "44", "45", "46", "x");
+    const { status, out } = w.remove("42", "43", "44", "45", "46", "47", "x");
     assert.equal(status, 1);
     assert.match(out, /#42's branch is pilot\/week-1, which is never deleted here/);
     assert.match(out, /#43's branch is cloud\/night, which is never deleted here/);
     assert.match(out, /#44's branch is main, which is never deleted here/);
-    assert.match(out, /#45 went into main, not pilot\/week-1: only an item's branch is deleted here/);
+    assert.match(out, /#45 went into main, not alpha: only an item's branch is deleted here/);
     assert.match(out, /#46's branch is in someone\/fork, not mygogocash\/manut-ai: nothing deleted/);
+    assert.match(out, /#47's branch is alpha, which is never deleted here/);
     assert.match(out, /x is not a pull request number: nothing deleted/);
     assert.notEqual(w.onGitHub(), "");
-    assert.notEqual(w.onGitHub("pilot/week-1"), "");
+    assert.notEqual(w.onGitHub("alpha"), "");
+  });
+});
+
+describe("item-pr.sh's working branch", () => {
+  it("is never main or a pilot branch: open-pr.sh and finish-item.sh stop before anything else if it says either", () => {
+    const named = readFileSync(join(scripts, "item-pr.sh"), "utf8");
+    assert.equal(named.split("\npr_base=alpha\n").length, 2);
+    for (const base of ["main", "pilot/week-1"]) {
+      const dir = mkdtempSync(join(scratch, "base-"));
+      for (const f of ["open-pr.sh", "finish-item.sh"]) copyFileSync(join(scripts, f), join(dir, f));
+      writeFileSync(join(dir, "item-pr.sh"), named.replace("\npr_base=alpha\n", `\npr_base=${base}\n`));
+      const gh = standInGh(join(dir, "gh"));
+      const env = { ...gitEnv(dir), PATH: `${gh}:${process.env.PATH}`, LEAD_WORKTREE: dir };
+      const body = join(dir, "body.md");
+      writeFileSync(body, "What is done, what is left, what needs the owner.\n");
+      for (const [script, args] of [["open-pr.sh", ["feat/x", "-", "A title", body]], ["finish-item.sh", ["--ci", dir, body]]]) {
+        const { status, out } = run(join(dir, script), args, { cwd: dir, env });
+        assert.equal(status, 1, out);
+        assert.equal(out, `item-pr.sh names ${base} as the working branch, which is never main or a pilot/ branch: nothing done\n`);
+      }
+      assert.deepEqual(ghCalls(gh), []);
+    }
   });
 });

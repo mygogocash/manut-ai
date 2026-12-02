@@ -1,5 +1,5 @@
-# Sourced by open-pr.sh, finish-item.sh, auto-merge.sh and delete-merged.sh, never run alone: where an item's pull
-# request goes, and how a branch's pull requests are read.
+# Sourced by start-item.sh, open-pr.sh, finish-item.sh, auto-merge.sh, auto-merge-dependabot.sh and delete-merged.sh,
+# never run alone: the working branch, where an item's pull request goes, and how a branch's pull requests are read.
 #
 # The owner, 2 Dec 2026: "next time we should not put as big PR when done 1 pr should match with 1 ticket". Each plan
 # item (each GitHub issue the backlog sync keeps, with the item's [id] in its title) merges through its own pull request,
@@ -8,11 +8,16 @@
 # Every call here is GitHub's REST API (gh api), never GraphQL: every session and script shares the owner's hourly
 # GraphQL limit, which ran out on 2 Dec 2026.
 
-# The repository, and the base every item's pull request targets. The base is named here and nowhere else: the owner has
-# not yet said whether these pull requests go into pilot/week-1 or main, and this is the line to change when they do.
-# The lead's own branch is pushed to pilot/week-1 either way.
+# The repository, and the working branch: where a helper's worktree starts, the base of every item's pull request, and
+# where the lead pushes each merge. The lead's scripts name it here and nowhere else. The owner, 2 Dec 2026: main is
+# production, and alpha replaces pilot/week-1 as the one working branch; each ticket's pull request merges into alpha on
+# green CI, and alpha goes to main through a release pull request when the owner decides. pilot/week-1 is frozen at
+# 2e330d38, where alpha started.
 pr_repo=mygogocash/manut-ai
-pr_base=pilot/week-1
+pr_base=alpha
+# Never main, which takes alpha only through the owner's release pull request, and never a pilot/ branch, which is
+# frozen: every script that sources this stops here, before anything else, if the line above says either.
+case "$pr_base" in main|pilot/*) echo "item-pr.sh names $pr_base as the working branch, which is never main or a pilot/ branch: nothing done"; exit 1 ;; esac
 
 # The account that sees the organisation, as ci-wait.sh reads it; without it, gh's own login. Call it in the script
 # itself, never inside $( ), so the token it exports reaches every later gh.

@@ -52,7 +52,7 @@ for _ in $(seq 1 "$tries"); do
   sleep $((poll / 2))
 done
 if [ -z "$id" ]; then
-  echo "no CI run of ${head:0:7} on $branch yet. CI runs on pushes to main, pilot/, cloud/, feat/, fix/,"
+  echo "no CI run of ${head:0:7} on $branch yet. CI runs on pushes to main, alpha, pilot/, cloud/, feat/, fix/,"
   echo "refactor/, test/, docs/, ci/ and chore/ branches; for another branch start one: gh workflow run ci.yml --ref $branch"
   exit 2
 fi

@@ -2,19 +2,22 @@
 # Deletes a merged item's branch on GitHub, once GitHub shows its pull request merged, unless GitHub already has.
 # Usage: delete-merged.sh <pull request number>...
 #
-# Why: GitHub marks an item's pull request merged when the lead's push of pilot/week-1 carries its head into its base
+# Why: GitHub marks an item's pull request merged when the lead's push of alpha carries its head into its base
 # (finish-item.sh says how), and deleting the branch of an open pull request closes it unmerged. So finish-item.sh keeps
 # the item's branch on GitHub, and this deletes it after the push: run it with the numbers finish-item.sh printed.
-# Usually GitHub has done it already: the repository deletes a merged pull request's branch itself
+# The lead saw both on 2 Dec 2026 with #143: finish-item.sh, which then deleted the branch before the push, had GitHub
+# close the pull request unmerged; once the branch was restored, the pull request reopened and alpha pushed, GitHub
+# marked it merged and deleted the branch itself.
+# That last step is the usual end: the repository deletes a merged pull request's branch itself
 # (delete_branch_on_merge; #131's went three seconds after its merge, docs/decisions/2026-12-02-owner-answers.md). So a
 # branch already gone, or gone between this script's read and its own deletion, counts as done, and this deletes the
 # branch only when GitHub has not (that setting can be turned off).
 #
 # For each number it reads the pull request through GitHub's REST API, up to ITEM_PR_TRIES times (20 by default,
 # ITEM_PR_POLL seconds apart, 3 by default) until GitHub shows it merged. It deletes the branch only when the pull
-# request was merged into the base item-pr.sh names, from a branch of this repository that is not main, a pilot/ branch
-# or a cloud/ branch (the night build reads those), and the branch is still at the head that merged. Anything else keeps
-# the branch and says why. It never forces.
+# request was merged into the working branch item-pr.sh names (alpha), from a branch of this repository that is not
+# main, alpha, a pilot/ branch or a cloud/ branch (the night build reads those), and the branch is still at the head
+# that merged. Anything else keeps the branch and says why. It never forces.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=item-pr.sh
@@ -38,13 +41,13 @@ for n in "$@"; do
     if [ "$state" = "closed" ]; then
       echo "#$n was closed without merging: its branch $branch is kept"
     else
-      echo "#$n is not merged on GitHub yet: its branch $branch is kept. Push pilot/week-1 with the merge first, then run this again; deleting the branch before would close #$n unmerged"
+      echo "#$n is not merged on GitHub yet: its branch $branch is kept. Push $pr_base with the merge first, then run this again; deleting the branch before would close #$n unmerged"
     fi
     code=1; continue
   fi
   if [ "$from" != "$pr_repo" ]; then echo "#$n's branch is in $from, not $pr_repo: nothing deleted"; code=1; continue; fi
   if [ "$base" != "$pr_base" ]; then echo "#$n went into $base, not $pr_base: only an item's branch is deleted here, so nothing is"; code=1; continue; fi
-  case "$branch" in main|pilot/*|cloud/*) echo "#$n's branch is $branch, which is never deleted here"; code=1; continue ;; esac
+  case "$branch" in main|pilot/*|cloud/*|"$pr_base") echo "#$n's branch is $branch, which is never deleted here"; code=1; continue ;; esac
   pr_plain_branch "$branch" || { echo "#$n's branch $branch is not a plain name: nothing deleted"; code=1; continue; }
   now=$(git -C "$repo" ls-remote origin "refs/heads/$branch") || { echo "could not read $branch on GitHub: it is kept"; code=1; continue; }
   now=$(printf '%s' "$now" | cut -f1)

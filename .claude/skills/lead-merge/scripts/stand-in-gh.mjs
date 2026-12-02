@@ -63,12 +63,12 @@ export function standInGh(dir, { lead } = {}) {
 }
 
 /** An open pull request as GitHub's REST API lists it, with only the fields the scripts read. */
-export const pullRequest = ({ number = 41, base = "pilot/week-1", branch = "feat/x", sha, draft = false, from = REPO } = {}) => ({
+export const pullRequest = ({ number = 41, base = "alpha", branch = "feat/x", sha, draft = false, from = REPO } = {}) => ({
   number, draft, html_url: `https://github.com/${REPO}/pull/${number}`, base: { ref: base }, head: { ref: branch, sha, repo: { full_name: from } },
 });
 
 /** One pull request as GitHub's REST API reads it, with the fields delete-merged.sh reads: merged by default. */
-export const pullState = ({ merged = true, open = false, base = "pilot/week-1", branch = "feat/x", sha, from = REPO } = {}) => ({
+export const pullState = ({ merged = true, open = false, base = "alpha", branch = "feat/x", sha, from = REPO } = {}) => ({
   merged, state: open ? "open" : "closed", base: { ref: base }, head: { ref: branch, sha, repo: { full_name: from } },
 });
 

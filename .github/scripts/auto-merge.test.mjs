@@ -59,11 +59,11 @@ describe("auto-merge.sh", () => {
     copyFileSync(classifier, join(repo, ".github", "scripts", "merge-risk.mjs"));
     git(env, repo, "add", "-A");
     git(env, repo, "commit", "-q", "-m", "classifier");
-    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/pilot/week-1");
+    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
     const lead = join(home, ".t3", "worktrees", "manut-ai", "t3-0c461873-e8dd6bc2489b4766");
-    git(env, repo, "worktree", "add", "-q", "-b", "feat/continue-pilot-week-1", lead, "HEAD");
+    git(env, repo, "worktree", "add", "-q", "-b", "feat/continue-alpha", lead, "HEAD");
     const item = join(home, ".t3", "worktrees", "manut-ai", "cc-item9-x");
-    git(env, repo, "worktree", "add", "-q", "-b", "feat/x", item, "feat/continue-pilot-week-1");
+    git(env, repo, "worktree", "add", "-q", "-b", "feat/x", item, "feat/continue-alpha");
     const head = commitFiles(env, item, itemFiles, "item");
     git(env, item, "push", "-q", "-u", "origin", "feat/x");
     if (itemBranchFirst) commitFiles(env, lead, { "lead.txt": "moved\n" }, "lead moved");
@@ -84,9 +84,9 @@ describe("auto-merge.sh", () => {
     };
     const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8") : "");
     const leadHead = () => git(env, lead, "rev-parse", "HEAD");
-    const pilot = () => git(env, repo, "ls-remote", "origin", "refs/heads/pilot/week-1").split("\t")[0];
+    const alpha = () => git(env, repo, "ls-remote", "origin", "refs/heads/alpha").split("\t")[0];
     const onGitHub = () => git(env, repo, "ls-remote", "origin", "refs/heads/feat/x");
-    return { env, repo, lead, item, head, gh, merge, asked, leadHead, pilot, msg, onGitHub };
+    return { env, repo, lead, item, head, gh, merge, asked, leadHead, alpha, msg, onGitHub };
   }
 
   it("merges a documentation change on a green run of the exact head, pushes the lead's branch, and clears the item", () => {
@@ -95,10 +95,10 @@ describe("auto-merge.sh", () => {
     const { status, out } = w.merge();
     assert.equal(status, 0, out);
     assert.match(out, /^low\n/);
-    assert.match(out, /pushed feat\/continue-pilot-week-1 to pilot\/week-1/);
+    assert.match(out, /pushed feat\/continue-alpha to alpha/);
     assert.equal(git(w.env, w.lead, "rev-parse", "HEAD^2"), w.head);
     assert.equal(git(w.env, w.lead, "rev-parse", "HEAD^1"), before);
-    assert.equal(w.pilot(), w.leadHead());
+    assert.equal(w.alpha(), w.leadHead());
     assert.ok(!existsSync(w.item));
     // ci-wait ran for the exact head: once here, once inside finish-item --ci.
     assert.equal(w.asked(), `feat/x ${w.head}\nfeat/x ${w.head}\n`);
@@ -111,26 +111,26 @@ describe("auto-merge.sh", () => {
     const w = world("no-pr", { "docs/a.md": "two\n" });
     setOpen(w.gh, []);
     const before = w.leadHead();
-    const pilotBefore = w.pilot();
+    const alphaBefore = w.alpha();
     const { status, out } = w.merge();
     assert.equal(status, 1);
     assert.match(out, /feat\/x has no open pull request/);
     assert.match(out, /auto-merge refused: no pull request finish-item\.sh would merge feat\/x through/);
     assert.equal(w.asked(), "");
     assert.equal(w.leadHead(), before);
-    assert.equal(w.pilot(), pilotBefore);
+    assert.equal(w.alpha(), alphaBefore);
     assert.ok(existsSync(w.item));
   });
 
   it("never skips CI: a low change with a red run merges nothing and pushes nothing", () => {
     const w = world("docs-red", { "docs/a.md": "two\n" });
     const before = w.leadHead();
-    const pilotBefore = w.pilot();
+    const alphaBefore = w.alpha();
     const { status, out } = w.merge({ WAIT_VERDICT: "1" });
     assert.equal(status, 1);
     assert.match(out, /auto-merge refused: CI is not green on/);
     assert.equal(w.leadHead(), before);
-    assert.equal(w.pilot(), pilotBefore);
+    assert.equal(w.alpha(), alphaBefore);
     assert.ok(existsSync(w.item));
   });
 
@@ -150,7 +150,7 @@ describe("auto-merge.sh", () => {
     const w = world("refactor", { "src/a.ts": "export const a = 2;\n" }, { message: MESSAGE });
     const { status, out } = w.merge();
     assert.equal(status, 0, out);
-    assert.equal(w.pilot(), w.leadHead());
+    assert.equal(w.alpha(), w.leadHead());
   });
 
   it("refuses a minor bump's neighbour: a major bump is review, a minor one low", () => {
@@ -195,12 +195,12 @@ describe("auto-merge.sh", () => {
 
   it("with --no-push merges and leaves the lead's branch for the lead", () => {
     const w = world("nopush", { "docs/a.md": "two\n" });
-    const pilotBefore = w.pilot();
+    const alphaBefore = w.alpha();
     const { status, out } = w.merge({}, "--no-push");
     assert.equal(status, 0, out);
     assert.match(out, /not pushed \(--no-push\)/);
-    assert.equal(w.pilot(), pilotBefore);
-    assert.notEqual(w.leadHead(), pilotBefore);
+    assert.equal(w.alpha(), alphaBefore);
+    assert.notEqual(w.leadHead(), alphaBefore);
     // Not pushed, so #41 is still open on GitHub and its branch stays, for delete-merged.sh after the lead's push.
     assert.match(out, /delete-merged\.sh 41\n$/);
     assert.notEqual(w.onGitHub(), "");
@@ -216,13 +216,16 @@ describe("auto-merge.sh", () => {
     assert.equal(bare.asked(), "");
   });
 
-  it("refuses an item worktree with uncommitted files, and a branch that is main or a pilot branch", () => {
+  it("refuses an item worktree with uncommitted files, and a branch that is main, alpha or a pilot branch", () => {
     const w = world("dirty", { "docs/a.md": "two\n" });
     writeFileSync(join(w.item, "stray.txt"), "x");
     assert.match(w.merge().out, /uncommitted files/);
     const p = world("pilot-branch", { "docs/a.md": "two\n" });
     git(p.env, p.item, "checkout", "-q", "-b", "pilot/other");
     assert.match(p.merge().out, /pilot\/other is not an item branch/);
+    const a = world("alpha-branch", { "docs/a.md": "two\n" });
+    git(a.env, a.item, "checkout", "-q", "-b", "alpha");
+    assert.match(a.merge().out, /auto-merge refused: alpha is not an item branch/);
   });
 
   it("refuses a head that was never pushed: its pull request's head is not the commit that would merge", () => {
@@ -238,7 +241,7 @@ describe("auto-merge.sh", () => {
   it("refuses a lead worktree on main or a detached head: no classifier read, no CI asked, nothing merged", () => {
     const m = world("lead-on-main", { "docs/a.md": "two\n" });
     const main = git(m.env, m.repo, "rev-parse", "main");
-    const pilotBefore = m.pilot();
+    const alphaBefore = m.alpha();
     git(m.env, m.lead, "checkout", "-q", "--ignore-other-worktrees", "main");
     const onMain = m.merge();
     assert.equal(onMain.status, 1);
@@ -247,13 +250,13 @@ describe("auto-merge.sh", () => {
     const d = world("lead-detached", { "docs/a.md": "two\n" });
     git(d.env, d.lead, "checkout", "-q", "--detach");
     const before = d.leadHead();
-    const detachedPilot = d.pilot();
+    const detachedAlpha = d.alpha();
     const detached = d.merge();
     assert.equal(detached.status, 1);
     assert.match(detached.out, /auto-merge refused: the lead's worktree is not on a branch \(a detached head\)/);
     assert.equal(d.leadHead(), before);
-    assert.equal(m.pilot(), pilotBefore);
-    assert.equal(d.pilot(), detachedPilot);
+    assert.equal(m.alpha(), alphaBefore);
+    assert.equal(d.alpha(), detachedAlpha);
     for (const w of [m, d]) {
       assert.equal(w.asked(), "");
       assert.ok(existsSync(w.item));
@@ -301,7 +304,7 @@ jq -r "$(jqarg "$@")" < "$f"
 describe("auto-merge-dependabot.sh", () => {
   const job = (name, conclusion) => ({ name, status: "completed", conclusion, startedAt: "2026-11-26T09:00:00Z", completedAt: "2026-11-26T09:05:00Z" });
 
-  /** An origin with pilot/week-1, a clone and a lead worktree holding the classifier, and a pull request per entry of
+  /** An origin with alpha, a clone and a lead worktree holding the classifier, and a pull request per entry of
    *  `prs`: a branch dependabot/... and refs/pull/N/head at one commit, with its run recorded as `run`
    *  (undefined for none, "success", "failure", or "running"). */
   function world(name, prs) {
@@ -317,16 +320,16 @@ describe("auto-merge-dependabot.sh", () => {
     copyFileSync(classifier, join(repo, ".github", "scripts", "merge-risk.mjs"));
     git(env, repo, "add", "-A");
     git(env, repo, "commit", "-q", "-m", "classifier");
-    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/pilot/week-1");
+    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
     const lead = join(home, ".t3", "worktrees", "manut-ai", "t3-0c461873-e8dd6bc2489b4766");
-    git(env, repo, "worktree", "add", "-q", "-b", "feat/continue-pilot-week-1", lead, "HEAD");
+    git(env, repo, "worktree", "add", "-q", "-b", "feat/continue-alpha", lead, "HEAD");
     const bin = fakeGh(join(home, "bin"));
     const list = [];
     prs.forEach((pr, i) => {
       const number = i + 1;
       const branch = `dependabot/npm/${pr.name}`;
       const work = join(home, `work-${number}`);
-      git(env, home, "clone", "-q", "-b", "pilot/week-1", origin, work);
+      git(env, home, "clone", "-q", "-b", "alpha", origin, work);
       const sha = commitFiles(env, work, pr.files, pr.name);
       git(env, work, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
       git(env, work, "push", "-q", "origin", `HEAD:refs/pull/${number}/head`);
@@ -345,7 +348,7 @@ describe("auto-merge-dependabot.sh", () => {
     writeFileSync(join(bin, "prs.json"), JSON.stringify(list));
     const scriptDir = join(home, "scripts");
     mkdirSync(scriptDir);
-    for (const f of ["auto-merge-dependabot.sh", "ci-wait.sh"]) copyFileSync(join(scripts, f), join(scriptDir, f));
+    for (const f of ["auto-merge-dependabot.sh", "ci-wait.sh", "item-pr.sh"]) copyFileSync(join(scripts, f), join(scriptDir, f));
     const calls = () => (existsSync(join(bin, "calls")) ? readFileSync(join(bin, "calls"), "utf8") : "");
     const run = (extra = {}, ...args) => {
       const out = spawnSync("bash", [join(scriptDir, "auto-merge-dependabot.sh"), ...args], {
@@ -490,11 +493,11 @@ describe("auto-merge-dependabot.sh", () => {
     assert.equal(w.calls(), "");
   });
 
-  it("says so when there is nothing to do, and reads only Dependabot's pull requests into pilot/week-1", () => {
+  it("says so when there is nothing to do, and reads only Dependabot's pull requests into alpha", () => {
     const w = world("dep-none", []);
     const { status, out } = w.run();
     assert.equal(status, 0);
-    assert.match(out, /no open Dependabot pull requests into pilot\/week-1/);
-    assert.match(w.calls(), /pr list --repo mygogocash\/manut-ai --base pilot\/week-1 --author app\/dependabot --state open/);
+    assert.match(out, /no open Dependabot pull requests into alpha/);
+    assert.match(w.calls(), /pr list --repo mygogocash\/manut-ai --base alpha --author app\/dependabot --state open/);
   });
 });

@@ -12,18 +12,19 @@
 #
 # Either way the lead's branch must already be in the item's branch, so the merged tree is exactly the tree that was
 # checked, and the script refuses otherwise. It does not push the lead's branch: mark the plan and the handoff first,
-# then push both commits together (git push origin HEAD:pilot/week-1 from the lead's worktree), so CI runs once.
+# then push both commits together (git push origin HEAD:alpha from the lead's worktree), so CI runs once. alpha is the
+# working branch, named in item-pr.sh (the owner, 2 Dec 2026; pilot/week-1 before it is frozen).
 #
 # The item's pull request (the owner, 2 Dec 2026: one pull request per ticket, never a merge train). Either way it
-# merges only an item whose branch has exactly one open pull request, into the base item-pr.sh names (pilot/week-1),
+# merges only an item whose branch has exactly one open pull request, into the working branch item-pr.sh names (alpha),
 # with its head at the commit that merges, and refuses otherwise, saying how to open one (open-pr.sh). It reads that
 # through GitHub's REST API with --ci before CI's wait, so a missing one is said at once, and both ways again just before
 # the merge (after the gate's own push GitHub may take a few seconds to show it). A draft is marked ready for review
 # (gh pr ready: GraphQL, as REST cannot) only after every check has passed, just before the merge. The pull request is
-# not merged on GitHub: the lead's push of pilot/week-1 with the marks carries its head into its base, and GitHub then
-# marks it merged, as GitHub's own command-line merge instructions rely on. So the item's branch stays on GitHub until
-# then, since deleting the branch of an open pull request closes it unmerged, and delete-merged.sh deletes it once
-# GitHub shows the pull request merged.
+# not merged on GitHub: the lead's push of alpha with the marks carries its head into its base, and GitHub then marks it
+# merged, as GitHub's own command-line merge instructions rely on. So the item's branch stays on GitHub until then, since
+# deleting the branch of an open pull request closes it unmerged (#143, 2 Dec 2026, when this script still deleted it
+# before the push), and delete-merged.sh deletes it once GitHub shows the pull request merged.
 #
 # It never merges to main, never forces, and removes only this item's own worktree and local branch, which the merge
 # now holds.
@@ -40,7 +41,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 # here; since then each lead session works in a worktree of its own (a Paradev workspace, say), and a default such as
 # "the folder this runs from" would merge into whatever branch that folder had checked out.
 lead=${LEAD_WORKTREE:-}
-[ -n "$lead" ] && [ -d "$lead" ] || { echo "set LEAD_WORKTREE to the lead's worktree, the one that pushes HEAD:pilot/week-1"; exit 1; }
+[ -n "$lead" ] && [ -d "$lead" ] || { echo "set LEAD_WORKTREE to the lead's worktree, the one that pushes HEAD:$pr_base"; exit 1; }
 repo="$HOME/Developer/manut-ai"
 # This script ends by removing the item's worktree and branch, so it takes only a helper's worktree that start-item.sh
 # made, and never the lead's own: two lead sessions once shared one Paradev worktree, and removing it would have taken
@@ -53,10 +54,10 @@ case "$(cd "$wt" && pwd -P)" in
 esac
 branch=$(git -C "$wt" branch --show-current)
 lead_branch=$(git -C "$lead" branch --show-current)
-# The branch is deleted on GitHub at the end, so it must be an item's own, never main or a pilot branch (the sixth
-# security read, 27 Nov 2026, L6; auto-merge.sh has the same guard).
+# The branch is deleted at the end (here, and on GitHub by delete-merged.sh), so it must be an item's own: never main,
+# the working branch or a pilot branch (the sixth security read, 27 Nov 2026, L6; auto-merge.sh has the same guard).
 [ -n "$branch" ] || { echo "the item's worktree is not on a branch: nothing merged or removed"; exit 1; }
-case "$branch" in main|pilot/*) echo "$branch is not an item branch: nothing merged or removed"; exit 1 ;; esac
+case "$branch" in main|pilot/*|"$pr_base") echo "$branch is not an item branch: nothing merged or removed"; exit 1 ;; esac
 # Its name goes into the pull request's lookup as it is (item-pr.sh).
 pr_plain_branch "$branch" || { echo "$branch is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes): nothing merged or removed"; exit 1; }
 # The merge lands on whatever the lead's worktree has checked out, so that must be the lead's own branch: never main,
@@ -112,5 +113,5 @@ git -C "$repo" branch -q -D "$branch"
 # The branch stays on GitHub: deleting the branch of an open pull request closes it unmerged, and GitHub marks the pull
 # request merged only once the lead's push carries its head into its base. delete-merged.sh deletes it after that.
 echo "removed the worktree and the local branch $branch; its commits are in the merge, and the branch stays on GitHub until #$pr_number shows merged"
-echo "next: mark the plan and the handoff, commit, then: git -C $lead push origin HEAD:pilot/week-1"
+echo "next: mark the plan and the handoff, commit, then: git -C $lead push origin HEAD:$pr_base"
 echo "then, once #$pr_number shows merged, delete its branch on GitHub: $here/delete-merged.sh $pr_number"

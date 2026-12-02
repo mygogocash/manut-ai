@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opens an item's pull request: a draft from its branch into the base item-pr.sh names (pilot/week-1), linked to its
+# Opens an item's pull request: a draft from its branch into the working branch item-pr.sh names (alpha), linked to its
 # issue, and asks CodeRabbit to review it.
 # Usage: open-pr.sh <branch> <issue number or -> <title> <body file>
 #   Run it in the item's worktree once the branch is pushed. <issue number> is the item's GitHub issue, the one whose
@@ -9,11 +9,12 @@
 # Why: the owner, 2 Dec 2026, "1 pr should match with 1 ticket". Each plan item merges through its own pull request,
 # and finish-item.sh merges nothing without one.
 #
-# It refuses main and pilot/* as the branch, and a branch that is not on GitHub. When the branch already has an open
-# pull request it prints that one and opens none, and exits 1 if finish-item.sh could not merge through it (more than
-# one, or not into the base). Otherwise it opens a draft through GitHub's REST API, never gh pr create (every session and
-# script shares the owner's hourly GraphQL limit, which ran out on 2 Dec 2026), comments `@coderabbitai review` on it
-# (CodeRabbit skips pull requests into pilot/week-1 until it is asked), and prints the pull request's number and
+# It refuses main, alpha and pilot/* as the branch, and a branch that is not on GitHub; it never opens one into main or a
+# pilot/ branch, as item-pr.sh stops it first if it names either. When the branch already has an open pull request it
+# prints that one and opens none, and exits 1 if finish-item.sh could not merge through it (more than one, or into
+# another base, such as pilot/week-1 or main). Otherwise it opens a draft through GitHub's REST API, never gh pr create
+# (every session and script shares the owner's hourly GraphQL limit, which ran out on 2 Dec 2026), comments
+# `@coderabbitai review` on it (CodeRabbit does not review a draft on its own), and prints the pull request's number and
 # address. It never marks a pull request ready, merges, closes or edits one: the lead does that, through finish-item.sh.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,7 +24,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 branch=$1 issue=$2 title=$3 body_file=$4
 refuse() { echo "open-pr refused: $*: nothing opened"; exit 1; }
 
-case "$branch" in main|pilot/*) refuse "$branch is not an item branch" ;; esac
+case "$branch" in main|pilot/*|"$pr_base") refuse "$branch is not an item branch" ;; esac
 pr_plain_branch "$branch" || refuse "$branch is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes)"
 case "$issue" in -) ;; ''|*[!0-9]*|0*) refuse "the issue is its number (34, not #34), or - for none" ;; esac
 [ -n "$title" ] || refuse "the title is empty"
@@ -49,8 +50,8 @@ fi
 
 if [ "$issue" != "-" ]; then
   # GitHub acts on "Closes" (it links the pull request to the issue, and closes the issue when the pull request merges)
-  # only for a pull request into the default branch, main. Into pilot/week-1 the line is still a reference the issue
-  # lists, and github-backlog.py closes the issue when the lead marks the plan's row done.
+  # only for a pull request into the default branch, main. Into alpha the line is still a reference the issue lists,
+  # and github-backlog.py closes the issue when the lead marks the plan's row done.
   body=$(printf '%s\n\nCloses #%s' "$body" "$issue")
 fi
 created=$(gh api -X POST "repos/$pr_repo/pulls" -f title="$title" -f head="$branch" -f base="$pr_base" -f body="$body" \
@@ -58,7 +59,8 @@ created=$(gh api -X POST "repos/$pr_repo/pulls" -f title="$title" -f head="$bran
 IFS=$'\t' read -r number url <<< "$created"
 case "$number" in ''|*[!0-9]*) echo "GitHub's answer has no pull request number: look on GitHub before running this again"; exit 1 ;; esac
 echo "opened #$number, a draft from $branch into $pr_base$([ "$issue" != "-" ] && printf ' for #%s' "$issue")"
-# CodeRabbit reviews a pull request into pilot/week-1 only when asked, and the lead reads its review as a reviewer's.
+# CodeRabbit reviews a draft only when asked, as it did every pull request into pilot/week-1; the lead reads its review
+# as a reviewer's.
 if ! gh api -X POST "repos/$pr_repo/issues/$number/comments" -f body="@coderabbitai review" --silent; then
   echo "could not ask CodeRabbit; ask it by hand: gh api -X POST repos/$pr_repo/issues/$number/comments -f body='@coderabbitai review'"
   echo "#$number $url"

@@ -128,17 +128,17 @@ describe("finish-item.sh --ci", () => {
     const repo = join(home, "Developer", "manut-ai");
     git(env, home, "clone", "-q", origin, repo);
     commit(env, repo, "base.txt", "base\n");
-    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/pilot/week-1");
+    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
     const lead = join(home, ".t3", "worktrees", "manut-ai", "t3-0c461873-e8dd6bc2489b4766");
-    git(env, repo, "worktree", "add", "-q", "-b", "feat/continue-pilot-week-1", lead, "HEAD");
+    git(env, repo, "worktree", "add", "-q", "-b", "feat/continue-alpha", lead, "HEAD");
     const item = join(home, ".t3", "worktrees", "manut-ai", "cc-item1-x");
-    git(env, repo, "worktree", "add", "-q", "-b", "feat/x", item, "feat/continue-pilot-week-1");
+    git(env, repo, "worktree", "add", "-q", "-b", "feat/x", item, "feat/continue-alpha");
     const head = commit(env, item, "item.txt", "item\n");
     git(env, item, "push", "-q", "-u", "origin", "feat/x");
     const bin = join(home, "scripts");
     mkdirSync(bin);
     for (const f of ["finish-item.sh", "item-pr.sh"]) copyFileSync(join(scripts, f), join(bin, f));
-    // The item's one open pull request, into pilot/week-1 at its head, as a stand-in gh answers it (item-pr.test.mjs
+    // The item's one open pull request, into alpha at its head, as a stand-in gh answers it (item-pr.test.mjs
     // tests what finish-item.sh does without one).
     const gh = standInGh(join(home, "gh"));
     setOpen(gh, [pullRequest({ sha: head })]);
@@ -212,7 +212,7 @@ exit "\${WAIT_VERDICT:-0}"
     commit(w.env, w.lead, "lead.txt", "lead moved\n");
     const { status, out } = w.finish({}, "--ci");
     assert.equal(status, 1);
-    assert.match(out, /merge feat\/continue-pilot-week-1 into feat\/x, push, and let CI \(or the gate\) check it again first/);
+    assert.match(out, /merge feat\/continue-alpha into feat\/x, push, and let CI \(or the gate\) check it again first/);
     assert.equal(w.asked(), "");
   });
 
@@ -244,7 +244,7 @@ exit "\${WAIT_VERDICT:-0}"
   it("never merges or deletes main or a pilot branch, even from a helper's worktree", () => {
     const w = world("pilot-branch");
     const other = join(dirname(w.item), "cc-item2-y");
-    git(w.env, w.repo, "worktree", "add", "-q", "-b", "pilot/week-2", other, "feat/continue-pilot-week-1");
+    git(w.env, w.repo, "worktree", "add", "-q", "-b", "pilot/week-2", other, "feat/continue-alpha");
     commit(w.env, other, "p.txt", "p\n");
     git(w.env, other, "push", "-q", "-u", "origin", "pilot/week-2");
     const before = w.leadHead();
@@ -281,11 +281,11 @@ exit "\${WAIT_VERDICT:-0}"
 
   it("checks the lead's worktree again right before merging: still on its branch and clean after CI's wait", () => {
     const s = world("lead-switched");
-    const branchBefore = git(s.env, s.lead, "rev-parse", "feat/continue-pilot-week-1");
+    const branchBefore = git(s.env, s.lead, "rev-parse", "feat/continue-alpha");
     const switched = s.finish({ WAIT_SWITCHES: "1" }, "--ci");
     assert.equal(switched.status, 1);
-    assert.match(switched.out, /the lead's worktree is no longer on feat\/continue-pilot-week-1: nothing merged/);
-    assert.equal(git(s.env, s.lead, "rev-parse", "feat/continue-pilot-week-1"), branchBefore);
+    assert.match(switched.out, /the lead's worktree is no longer on feat\/continue-alpha: nothing merged/);
+    assert.equal(git(s.env, s.lead, "rev-parse", "feat/continue-alpha"), branchBefore);
     assert.equal(s.leadHead(), branchBefore);
     assert.ok(existsSync(s.item));
     const d = world("lead-dirtied");
@@ -301,7 +301,7 @@ exit "\${WAIT_VERDICT:-0}"
     const w = world("shared");
     // A worktree a lead session works in, elsewhere than ~/.t3/worktrees/manut-ai/cc-item…, on a branch GitHub has.
     const shared = join(dirname(w.repo), "..", ".paradev", "worktrees", "manut-ai", "continue-session");
-    git(w.env, w.repo, "worktree", "add", "-q", "-b", "feat/shared", shared, "feat/continue-pilot-week-1");
+    git(w.env, w.repo, "worktree", "add", "-q", "-b", "feat/shared", shared, "feat/continue-alpha");
     commit(w.env, shared, "shared.txt", "shared\n");
     git(w.env, shared, "push", "-q", "-u", "origin", "feat/shared");
     const before = w.leadHead();
@@ -312,5 +312,33 @@ exit "\${WAIT_VERDICT:-0}"
     assert.ok(existsSync(shared));
     assert.notEqual(git(w.env, w.repo, "ls-remote", "origin", "refs/heads/feat/shared"), "");
     assert.equal(w.leadHead(), before);
+  });
+});
+
+describe("start-item.sh", () => {
+  it("starts an item's worktree from alpha on GitHub, never from the frozen pilot/week-1", () => {
+    const home = join(scratch, "start-home");
+    mkdirSync(home, { recursive: true });
+    const env = gitEnv(home);
+    const origin = join(home, "origin.git");
+    git(env, home, "init", "-q", "--bare", origin);
+    const repo = join(home, "Developer", "manut-ai");
+    git(env, home, "clone", "-q", origin, repo);
+    const frozen = commit(env, repo, "base.txt", "pilot\n");
+    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/pilot/week-1");
+    const alpha = commit(env, repo, "base.txt", "alpha\n");
+    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
+    // A stand-in pnpm: installing the dependencies is not what is tested here.
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "pnpm"), "#!/bin/bash\nexit 0\n");
+    chmodSync(join(bin, "pnpm"), 0o755);
+    const out = execFileSync("bash", [join(scripts, "start-item.sh"), "196", "x", "chore/x"],
+      { env: { ...env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" }).trim();
+    const wt = join(home, ".t3", "worktrees", "manut-ai", "cc-item196-x");
+    assert.equal(out, wt);
+    assert.notEqual(alpha, frozen);
+    assert.equal(git(env, wt, "rev-parse", "HEAD"), alpha);
+    assert.equal(git(env, wt, "branch", "--show-current"), "chore/x");
   });
 });
