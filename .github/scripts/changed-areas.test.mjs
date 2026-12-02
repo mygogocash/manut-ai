@@ -287,6 +287,22 @@ describe("a pull request", () => {
     assert.deepEqual(on((await decide(run, {}, github().api)).areas), every);
   });
 
+  // The event's file goes into an address on GitHub's API only as the two commits' names, so nothing else in it can
+  // change what is asked for (CodeQL #12, item 202).
+  it("takes from the event's file only a commit's own name for each end, and otherwise asks GitHub nothing", async () => {
+    for (const [head, base] of [["../../../user", BASE], [HEAD, `${BASE}?per_page=1`], [`${HEAD}/x`, BASE], [HEAD.toUpperCase(), BASE], ["b".repeat(39), BASE], [7, BASE], [HEAD, undefined]]) {
+      const { api, asked } = github();
+      const { areas, why } = await decide(run, pr({ sha: head, ref: "spike/x", repo: { full_name: REPO } }, { sha: base, repo: { full_name: REPO } }), api);
+      assert.deepEqual(on(areas), every, `${head} ${base}`);
+      assert.deepEqual(asked, [], `${head} ${base}`);
+      assert.match(why, /the pull request's commits could not be read/);
+    }
+    // a repository that names its commits with SHA-256 is read as before
+    const { api, asked } = github({ changed: files("apps/web/src/App.tsx") });
+    assert.deepEqual(on((await decide(run, pr({ sha: "b".repeat(64), ref: "spike/x", repo: { full_name: REPO } }, { sha: "a".repeat(64), repo: { full_name: REPO } }), api)).areas), ["api", "phones", "typecheck", "web"]);
+    assert.deepEqual(asked, [`/repos/${REPO}/compare/${"a".repeat(64)}...${"b".repeat(64)}`]);
+  });
+
   // main's ruleset requires this run's CI result (item 194). Left to the push run, a run that skipped everything would pass
   // the rule whatever the push run did (GitHub reads a pull request's test merge commit first: CodeRabbit on #145). Measured
   // from main's commit, an area already failing on main would count as passed (the lead's review, 2 Dec 2026).

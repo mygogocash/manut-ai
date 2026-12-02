@@ -95,6 +95,9 @@ export function areasOf(paths) {
   return need;
 }
 
+/** A commit's own name: 40 hexadecimal characters, or 64 in a repository that names its commits with SHA-256. */
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /** GitHub answers a comparison with 300 files at most; at this many the list may be cut short, so everything runs. */
 export const MOST_FILES = 100;
 
@@ -122,7 +125,10 @@ export async function decide(run, payload, api) {
     let from = "the last commit CI passed on";
     if (run.event === "pull_request") {
       const pr = payload?.pull_request;
-      if (!pr?.head?.sha || !pr?.base?.sha) return all("the pull request's commits could not be read");
+      // The event's file is the runner's copy of GitHub's own payload, and the two commits are all of it that go into an
+      // address on GitHub's API, so each is taken only as a commit's name: anything else there would reach the request
+      // as it stands (CodeQL #12, item 202).
+      if (!COMMIT.test(pr?.head?.sha ?? "") || !COMMIT.test(pr?.base?.sha ?? "")) return all("the pull request's commits could not be read");
       // A pull request into main runs every job. main's ruleset requires this run's CI result (item 194), so the run
       // must stand on its own. It can't be left to the push run of its branch: GitHub reads the checks of a pull
       // request's test merge commit before its head's, so a run that skipped every job here would pass the rule
