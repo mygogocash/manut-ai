@@ -17,8 +17,9 @@ Nothing here changes the plan. The rows proposed at the end are for the lead to 
   `docs/motion.md`, `docs/sounds.md`, `docs/voice.md` and `docs/design-audit.md`. `docs/model-gateway.md`,
   `docs/cloud-routine.md` and `docs/gortex.md` promise nothing of the desktop app.
 - **States.** Each one was checked in the code by a search for the feature's command, page, setting, words or test, and
-  the file is named. The code is alpha as this branch started from it (`e4e9dbaa`, 3 Dec); the rows alpha gained later
-  that day (195 merged; 220 and 240 to 245 added) are counted as the plan now has them.
+  the file is named. The code is alpha as this branch started from it (`e4e9dbaa`, 3 Dec), and the line numbers were
+  checked again against alpha's `20822654` when it was merged in; the rows alpha gained that day (195 merged; 220 and
+  240 to 245 added) are counted as the plan now has them.
 - **Paths.** A path is under `apps/desktop/` unless it starts with `docs/`, `apps/`, `packages/`, `.github/` or is a root
   file such as `README.md`.
 - **Not read: the design canvas** (https://claude.ai/artifact/Qd8PtNKK48ji7cFU4SpTsG). It is a claude.ai artifact that
@@ -88,7 +89,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` and `
 - `docs/plan.md:109` (row 33) says the first run's connected path asks for an email and its code; the first run has no
   sign-in (`src/onboarding/Onboarding.tsx:8-9`, the Welcome's "Signing in comes later"), `docs/sign-in-options.md:65-67`
   agrees with the code, and the email screen is drawn only by `src/settings/DeveloperPage.tsx`.
-- `docs/backlog.md:94` lists 102l-3's checks as left, which row 102l-5 fixed (`docs/plan.md:224`). The backlog is
+- `docs/backlog.md:97` lists 102l-3's checks as left, which row 102l-5 fixed (`docs/plan.md:224`). The backlog is
   written from the plan by a script, so the plan row's words are where to fix it.
 - `docs/releasing.md:71`, `:79` and `:178` have the nightly build `pilot/week-1`; since row 195 (merged 3 Dec) it builds
   alpha (`.github/workflows/nightly-desktop.yml`, `BRANCH: alpha`).
@@ -186,7 +187,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` and `
 | Sounds | done | row 131, `docs/sounds.md` | `src/sound/` | 131 |  |
 | Subagents under their parent | done | `docs/paradev-parity.md:132` | `src/chat/parts/Timeline.tsx` | none |  |
 | Suggest in the review draft fills a pull request's words | done | `docs/code-editor.md:1252` | `src/code/Review.tsx`; `src/sessions/titleWords.ts` | 96, 117 |  |
-| Suggested next message in grey, Tab takes it, off by default | done | `docs/code-editor.md:1263` | `src/lib/suggest.ts` SUGGEST_KEY; `src/chat/parts/Composer.tsx`:579; `src/sessions/sessions.ts`:522; `src/settings/Settings.slot.tsx`:677 | 76 |  |
+| Suggested next message in grey, Tab takes it, off by default | done | `docs/code-editor.md:1263` | `src/lib/suggest.ts` SUGGEST_KEY; `src/chat/parts/Composer.tsx`:579; `src/sessions/sessions.ts`:522; `src/settings/Settings.slot.tsx`:679 | 76 |  |
 | Tell Kit what to change: the lane's composer with Add context, agent, model, approval level and Send | done | `docs/code-editor.md:26` | `src/sessions/SessionView.tsx`; `src/chat/box/AgentBox.tsx`; `src/chat/box/ApprovalMenu.tsx` | 80 |  |
 | The chat reads like the board | done | row 85f | `src/chat/` | 85f |  |
 | The chat reads like the board: serif answer at 17px, no bubble | done | `docs/design-audit.md:37-38` | `src/theme/tokens.css` (`--font-read`, `--thread-w` 696px), `src/theme/fonts.css` | 85f |  |
@@ -641,7 +642,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` and `
 | Try another way from here: fork a lane | done | `docs/code-editor.md:1833` | `src/sessions/ForkLaneAction.tsx`; `src-tauri/src/lane_helper.rs` fork:249; `src-tauri/src/agent_chat/live.rs`:292,388,458 | 157 |  |
 | Undo for six seconds after a row mark, Cmd+Z | done | `docs/code-editor.md:1078` | `src/sidebar/rows.ts` UNDO_MS undoRows; `src/sessions/CloseToasts.tsx`:54 (row-undo-toast) | 94 |  |
 | What opens in the lane: Open a terminal, Open Details, the palette, every shortcut | done | `docs/code-editor.md:677` | `src/code/LaneOpens.tsx` (:66) | 167g, 167d |  |
-| Working group under Recent, off by default | done | `docs/code-editor.md:1087` | `src/sidebar/inbox.ts` INBOX_DEFAULTS; `src/settings/Settings.slot.tsx`:686-706; `src/i18n/en/inbox.ts` inbox.working | 94 |  |
+| Working group under Recent, off by default | done | `docs/code-editor.md:1087` | `src/sidebar/inbox.ts` INBOX_DEFAULTS; `src/settings/Settings.slot.tsx`:688-708; `src/i18n/en/inbox.ts` inbox.working | 94 |  |
 | Working: the pill names the real step, with the time | done | `docs/code-editor.md:67` | `src/code/Lanes.tsx`; `src/chat/activity/Activity.slot.tsx`; `src/code/lane.ts` (laneStatus:160) | 167b |  |
 
 ### Settings and keys
@@ -673,7 +674,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` and `
 | A finish sounds once | done | `docs/sounds.md:23-25` | `src/lib/sounds.ts` (`SoundBoard`) | 131 |  |
 | A narrow lane puts the pane under the chat | done | `docs/keys.md:75` | `src/code/lanepane.css` (container 820px) | 167f |  |
 | A search field over Settings that finds rows on every page | done | `docs/paradev-ux.md:313-314` | `src/settings/search/entries.ts`, `src/settings/search/SearchField.tsx`, `e2e/settings-search.spec.ts` | 167i |  |
-| A settle tick when a chat or lane is put away with Done for now | done | `docs/sounds.md:13` | `src/sidebar/rows.ts:428` (`playSettle`), `src/sound/index.ts` | 131 |  |
+| A settle tick when a chat or lane is put away with Done for now | done | `docs/sounds.md:13` | `src/sidebar/rows.ts:430` (`playSettle`), `src/sound/index.ts` | 131 |  |
 | ACP registry list under Your agents, with search and Add | done | `docs/code-editor.md:1001` | `src/settings/agents/RegistryList.tsx`; `src-tauri/src/acp_registry.rs` | 101c |  |
 | Add asks the shell for the same card as a hand-added agent; one writer of custom-agents.json | done | `docs/code-editor.md:1025` | `src-tauri/src/custom_agents.rs` (bot_refusal:340); `src-tauri/src/acp_registry.rs` | 101c |  |
 | Agent credit lines are taken out of a merge's message | done | `docs/code-editor.md:268` | `src-tauri/src/credits.rs` | 75 |  |
@@ -961,7 +962,7 @@ and then from 246, since 240 to 245 were taken on alpha on 3 Dec.
 | next | 231. Signing in where an owner looks for it (`docs/sign-in-options.md:59-89`, plan row 33): the email code screen of Settings › Developer (`src/settings/EmailSignIn.tsx`) also on the first run's Welcome, which says today that signing in comes later (`src/onboarding/Onboarding.tsx:8-9`), and in Settings › General, with Practice and Connected named in an owner's words; `apps/desktop/README.md:43-44`'s "do not ship this build to an owner" settled with it. Size S | 230 | Sonnet |
 | next | 232. A shop's consent to cloud work on the desktop (`docs/turning-on.md:173`, `docs/pilot-api.md:3001-3002`): Settings › Shop reads `GET /v1/consent/cloud` and changes it with `PUT`, for the owner only, in the owner's words; today the owner can give it only on an approval link (`apps/web/src/api/client.ts:183`) and withdraw it nowhere. Size S | the owner's words | Opus |
 | next | 233. Project files the other coding agents read, held to asks as Claude Code's are (`docs/code-editor.md:2676-2689`): a project's servers, hooks, rules or allow lists in Codex (a project the person trusted still starts its MCP servers and hooks, and no switch leaves that layer out), Qwen Code (`.qwen/settings.json`), Kimi Code, Copilot CLI, Cline, Cursor (`.cursor/cli.json`, hooks and MCP file), Antigravity (hooks, MCP and project pages), Grok (a project's own allow rules) and DeepSeek Harness, and a person's own agent. For each: read the agent's own documentation, then guard the file, start the agent with the switch that leaves it out, or refuse the project. Size L, one slice per agent | 184 to try each with a real sign-in | Opus |
-| next | 234. The asking rules' remaining holes (`docs/code-editor.md:469`, `:542`, `:982`, `:990`, `:2146`, `:2568`, `:2630`, `:3381`): everyday reads (cat, ls, git's, gh's, docker's, kubectl's, terraform's and helm's) moved from deny-lists onto per-program option allow-lists, "the next read's first target" (`docs/handoff.md:363-364`); a push read by what the person's git settings make it send; git-annex's keys that name a program or an address; OpenCode 2.3.0's Code Mode execute and its own schedules held to asks; ACP MCP cases that cannot be told apart statically refused; asks that still name no path given one; Grok's chat taking only arguments agent stdio accepts; and Kit's dial reading Grok's tool name, so a safe Grok step can go alone. Size M, two slices |  | Opus |
+| next | 234. The asking rules' remaining holes (`docs/code-editor.md:469`, `:542`, `:982`, `:990`, `:2146`, `:2568`, `:2630`, `:3381`): everyday reads (cat, ls, git's, gh's, docker's, kubectl's, terraform's and helm's) moved from deny-lists onto per-program option allow-lists, "the next read's first target" (`docs/handoff.md:368-369`); a push read by what the person's git settings make it send; git-annex's keys that name a program or an address; OpenCode 2.3.0's Code Mode execute and its own schedules held to asks; ACP MCP cases that cannot be told apart statically refused; asks that still name no path given one; Grok's chat taking only arguments agent stdio accepts; and Kit's dial reading Grok's tool name, so a safe Grok step can go alone. Size M, two slices |  | Opus |
 | next | 235. Workflows' two safety holes (`docs/code-editor.md:3304-3306`): the workflow allowance kept where only the app writes it (the shell's own file or the keychain), not in the app's web storage; and the project's real path checked again after git makes the lane, so a folder swapped for a link in between is refused. Size S |  | Opus |
 | next | 236. The documents brought up to the code, as "Where documents disagree" lists them: `README.md`, `apps/desktop/README.md`, `docs/t3code-parity.md`'s "Today" column, `docs/paradev-parity.md`'s rows that promise more than their rows built, `docs/paradev-ux.md:193-194`, `docs/motion.md:75`, `docs/design-audit.md:15`, `docs/releasing.md`'s nightly branch, `docs/remote-access.md:38-41` and the `docs/code-editor.md` lines named there; and, for the lead, the words of plan rows 18, 33 and 102l-5 behind `docs/backlog.md`. Size S |  | Haiku |
 | next | 237. The design canvas against this list: the lead, or a helper given the canvas, reads each board and adds as rows what it draws that no document promises, with this document's tables as the checklist. Size S |  | Opus |
