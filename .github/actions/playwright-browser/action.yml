@@ -7,7 +7,7 @@
 #
 # The key is the browser and the runner's image, whose packages change with it; a run on another image restores the
 # newest cache of the same browser, and apt fetches only the difference. A run can restore its own branch's caches and
-# the default branch's, so only pushes to main and the pilot branches save one, as for the Rust cache: a cache saved by
+# the default branch's, so only pushes to main, alpha and the pilot branches save one, as for the Rust cache: a cache saved by
 # each helper's branch would serve that branch alone and crowd the repository's 10 GB. A helper's branch restores
 # main's, or downloads as before.
 name: Install a Playwright browser
@@ -58,7 +58,7 @@ runs:
     - name: Keep the packages for the next run
       if: >-
         steps.restore.outputs.cache-hit != 'true' && github.event_name == 'push' &&
-        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/pilot/'))
+        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/alpha' || startsWith(github.ref, 'refs/heads/pilot/'))
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/apt-archives

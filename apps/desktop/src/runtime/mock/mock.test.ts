@@ -2,7 +2,7 @@
 // settle once. The last test runs the real store on it, which is the claim this whole seam exists for: the app
 // starts and can be used with no bridge, no Hermes and no other process.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BridgeError, BridgeEvent } from "../../lib/protocol";
+import type { BridgeEvent } from "../../lib/protocol";
 import { createStore, selectAsks, selectSidebarBots } from "../../state/store";
 import { MockHost, MockRuntime } from "./index";
 import { BOT_SEED } from "./seed";

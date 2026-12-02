@@ -9,12 +9,13 @@ import { ICONS } from "./icons";
 import { CHOICE_ICON, RowMenu, SNOOZE_ICON, rowChoices } from "../sidebar/RowMenu";
 import { ROW_ACTION_ICON, rowMenuItems, termMenuItems } from "../sessions/SessionsSection";
 import { TERM_MENU_ICON } from "../sessions/term/TermMenu";
+import { withoutTags } from "../testkit/html";
 
 /** Each menu entry of `html` (a menuitem button), as [its lead's markup, its words]. */
 const entries = (html: string) =>
   [...html.matchAll(/<button[^>]*role="menuitem"[^>]*>([^]*?)<\/button>/g)].map(([, inner]) => {
     const lead = /^<span class="mi-ic" aria-hidden="true">([^]*?)<\/span>/.exec(inner);
-    return { lead: lead?.[1] ?? null, words: inner.replace(/<[^>]+>/g, "").trim() };
+    return { lead: lead?.[1] ?? null, words: withoutTags(inner).trim() };
   });
 
 describe("a menu entry's lead", () => {

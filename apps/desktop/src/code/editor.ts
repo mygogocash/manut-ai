@@ -134,7 +134,7 @@ export async function openFolderInEditor(host: EditorHost, folder: string, pref:
   try {
     await host.openInEditor(folder, choice.id);
   } catch (e) {
-    throw new Error(editorWhy(e));
+    throw new Error(editorWhy(e), { cause: e });
   }
 }
 
@@ -149,6 +149,6 @@ export async function openFileInEditor(host: EditorHost, folder: string, at: Edi
   try {
     await host.openInEditor(folder, choice.id, at);
   } catch (e) {
-    throw new Error(editorWhy(e));
+    throw new Error(editorWhy(e), { cause: e });
   }
 }

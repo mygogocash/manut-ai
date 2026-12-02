@@ -190,7 +190,7 @@ describe("a phone's level (item 108b)", () => {
     const persist = h.keyring.setLevel;
     h.keyring.setLevel = async (deviceId, grant) => { await held; await persist(deviceId, grant); };
     const shown: string[] = [];
-    const unsubscribe = h.remote.subscribe((s) => shown.push((s.phones[0]?.pendingGrant ?? s.phones[0]?.grant)!.level));
+    const unsubscribe = h.remote.subscribe((s) => shown.push((s.phones[0]!.pendingGrant ?? s.phones[0]!.grant).level));
     const widening = h.remote.setLevel(id, "answer");
     await settle(1);
     expect(shown.at(-1)).toBe("answer");

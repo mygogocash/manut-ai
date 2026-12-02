@@ -338,8 +338,9 @@ test("a terminal in a mode the snapshot cannot restore (mouse tracking) is not p
 // terminal keeps drops a pending wrap and a display made from the terminal before it would differ from it after. The owner asks for
 // that when it copies the screen (`capture`) and lets go when the display goes (`close`); asking for it makes a parked one again.
 test("a terminal a display in another window may be reading is not parked, and parks again once the display goes", async ({ page }) => {
-  const owner = (sid: string) => `(window.__manutSessions.terminalOwner(${JSON.stringify(sid)}))`;
-  const call = <T>(sid: string, fn: string) => page.evaluate(`(async () => { const o = ${owner(sid)}; return await o.${fn}; })()`) as Promise<T>;
+  // the terminal's id goes into the page as an argument, so no code is built out of it
+  const call = <T>(sid: string, method: "capture" | "close") =>
+    page.evaluate(async ([id, name]) => (window as any).__manutSessions.terminalOwner(id)[name](), [sid, method] as [string, "capture" | "close"]) as Promise<T>;
   await openApp(page);
   const a = await tagged(page);
   await tagged(page);
@@ -350,13 +351,13 @@ test("a terminal a display in another window may be reading is not parked, and p
   await expect.poll(() => parkedCount(page)).toBe(1);
   expect(await hasXterm(page, a)).toBe(false);
   // a display is asked for: the terminal is made again for it, and held
-  expect((await call<{ supported: boolean; reason?: string }>(a, "capture()")).supported).toBe(true);
+  expect((await call<{ supported: boolean; reason?: string }>(a, "capture")).supported).toBe(true);
   expect(await hasXterm(page, a)).toBe(true);
   await page.waitForTimeout(1500);
   expect(await parkedCount(page)).toBe(0);
   expect(await hasXterm(page, a)).toBe(true);
   // the display goes: it is the page's again, hidden and quiet, and parks as any such terminal does
-  await call<void>(a, "close()");
+  await call<void>(a, "close");
   await expect.poll(() => parkedCount(page)).toBe(1);
   expect(await hasXterm(page, a)).toBe(false);
 });
