@@ -37,7 +37,10 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   accounts allow (the owner, 3 Dec: "as we have a lot of claude account please maximize all of it"): sub2, sub4, sub20
   and `it` (another organisation the owner asked to use); sub1 and sub9 are off for Claude Code; never Fronk's. A
   helper stopped by one account's five-hour limit resumes on another, since every account's `projects` links to
-  `~/.claude/projects`. In flight: 202, 204 (every open GitHub security alert), 205, 207, 209, 197, 208 (#178), 196a (#180), 110b, 109b (#161), 102l-4, 220, 240 and 241. Each merges alone on green CI with no
+  `~/.claude/projects`. sub4 reached its weekly limit on the night of 2 to 3 Dec (it resets 6 Dec, 5am Bangkok). In
+  flight: 202 (#175) and 204 (#177), every open GitHub security alert, both re-merged with alpha by the lead and in CI;
+  205 (#197), 197 (#179), 208 (#178), 109b (#161), 240 (#195) and 241 (#193), each green on its own head but needing
+  alpha merged in first, since alpha has since changed files it also changed. Each merges alone on green CI with no
   blocker in its review; nothing of Claude's merges into `main`. The other lead session's tickets (195, 201, 200) are all in.
 - `pilot/week-1` is read-only since 3 Dec ("Freeze pilot", ruleset 28602524; `docs/decisions/2026-12-03-pilot-frozen.md`).
   Until the first release, retarget any Dependabot pull request into pilot to `alpha`.
@@ -53,7 +56,10 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   99c's reviews left; #148, item 195, CI on alpha (from 3 Dec a push to alpha runs CI); #173, item 203, the secret and CodeQL alerts in tests; #191, item 201, macOS Rust only where it gates (item
   branches no longer wait for macOS runners); #194, item 200, alpha promoted to `main` on every green run (live once on `main`
   with the owner's token); #182, item 211, oxlint clean
-  and the helper skill running `pnpm lint` before a push. Since 3 Dec a pull request may merge without a second CI run
+  and the helper skill running `pnpm lint` before a push. On 3 Dec: #189, item 102l-4 (Buddy's real answers in dev,
+  capped at $100 a month, live once the owner's key is in and dev is deployed); #183, item 110b; #176, item 207 (the
+  session core study, rows 212 to 224); #192, item 209 (Bun measured, pnpm kept); #196, item 220 (desktop coverage, rows
+  230 to 294); #180, item 196a (`ci-wait.sh` also searches the unfiltered run listing). Since 3 Dec a pull request may merge without a second CI run
   when alpha moved only in files it does not touch (`docs/decisions/2026-12-03-disjoint-merges.md`).
 - Next: 197 (`CI result` failing when an area is true but its job was skipped), after 195; 110b. Everything else waits on the
   owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
