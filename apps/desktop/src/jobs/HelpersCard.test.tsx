@@ -10,6 +10,7 @@ import type { AgentInfo } from "../sessions/agents";
 import { helperRows, resolveAgent, type HelpersAsk } from "./helperAsks";
 import { HelpersCardView, refusedWords, rowAgentWords } from "./HelpersCard";
 import { HelpersToggle } from "./HelpersSwitch";
+import { withoutTags } from "../testkit/html";
 
 afterEach(() => setLang("en"));
 
@@ -39,7 +40,7 @@ const ask = (over: Partial<HelpersAsk> = {}): HelpersAsk => ({
   ...over,
 });
 const draw = (el: ReturnType<typeof createElement>) => renderToString(el).replace(/<!-- -->/g, "");
-const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 
 describe("the card's rows (helperRows)", () => {
   it("runs a helper on the lead's agent unless it names another, and says the model it starts on", () => {
