@@ -1678,6 +1678,11 @@ body.split-dragging .xterm {
 .tg-empty.gone {
   color: var(--needs);
 }
+/* a removal that could not be put right (sessions/removeFromList.ts): the same colour, and the line wraps, since it says what to do */
+.tg-empty.stuck {
+  color: var(--needs);
+  white-space: normal;
+}
 /* the first row of a group scrolls into view with its folder header */
 .tg > .tg-h + .ss-row {
   scroll-margin-top: 56px;

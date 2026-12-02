@@ -72,9 +72,8 @@ export const key = {
   "key.changedTag": "Changed",
   "key.pressAdd": "Press the extra key. Esc cancels.",
   "key.reserved.pane": "{keys} is a terminal pane key that stays as it is.",
-  // what a refusal says to hold (a family on macOS takes ⌘ or ⌃ only: ⌥ alone types a character there, 99c)
-  "key.mods.mac": "⌘, ⌃ or ⌥",
-  "key.mods.macFamily": "⌘ or ⌃",
+  // what a refusal says to hold (every action on macOS takes ⌘ or ⌃ only: ⌥ alone types a character there, 99c for the families, 99d)
+  "key.mods.mac": "⌘ or ⌃",
   "key.mods.other": "Ctrl or Alt",
   "key.reserved.types": "{keys} types a character on a Mac. Hold ⌘ or ⌃ as well.",
   "key.familyHintMac": "Choose what to hold. It needs ⌘ or ⌃, since ⌥ alone types a character on a Mac. The numbers 1 to 9 stay as they are.",
