@@ -9,6 +9,7 @@ import { type PhoneSocket, TestPhone } from "../../desktop/src/remote/testkit/ph
 import { MachineTerminals } from "../../desktop/src/remote/terminals";
 import { MachineViews } from "../../desktop/src/remote/views";
 import type { MachineSimulators } from "../../desktop/src/remote/simulators";
+import { newGitHubSecret, newHookId, type HookDelivery, type HookDesk } from "../../desktop/src/workflows/hooks";
 
 /// The Mac's side of reaching it from a phone (item 78b, apps/desktop/src/remote/), run against the REAL relay object in
 /// workerd: the Mac is the desktop's own RemoteMac, with a keyring in memory and chats a test controls, and the phone is
@@ -91,7 +92,7 @@ const toB64Url = (bytes: Uint8Array) => {
 };
 
 /// A Mac on the real relay, switched on and through its hello.
-async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews, simulators?: MachineSimulators) {
+async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews, simulators?: MachineSimulators, hooks?: HookDesk) {
   const keyring = memoryKeyring();
   const chats = new FakeChats();
   const remote = new RemoteMac({
@@ -104,6 +105,7 @@ async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals,
     ...(terminals ? { terminals } : {}),
     ...(views ? { views } : {}),
     ...(simulators ? { simulators } : {}),
+    ...(hooks ? { hooks } : {}),
     now: () => Date.now(),
   });
   await remote.turnOn();
@@ -413,5 +415,49 @@ describe("the Mac and a phone through the real relay", () => {
     // At `ready` the relay still listed the phone, and the Mac revoked it: its token no longer opens the door.
     await vi.waitFor(async () => expect(await dialAs(remote.hostId!, phone.deviceId!, token)).toBe(4401), { timeout: 5_000 });
     remote.turnOff();
+  });
+});
+
+describe("a webhook address made on the Mac, through the real relay and the real address object (item 109)", () => {
+  it("is kept with the Mac's own secret, takes a signed delivery, and the Mac hears only its address, id, event and time", async () => {
+    const id = newHookId();
+    const secret = newGitHubSecret();
+    const delivered: HookDelivery[] = [];
+    const listed: (readonly string[] | null)[] = [];
+    const desk: HookDesk = { wanted: () => new Set([id]), deliver: async (d) => void delivered.push(d), listed: (ids) => void listed.push(ids) };
+    const carried: Carried[] = [];
+    const { remote } = await macOnRelay(carried, undefined, undefined, undefined, desk);
+    // the test configuration turns webhooks on, so the relay's ready lists this Mac's addresses: none yet
+    await vi.waitFor(() => expect(listed).toEqual([[]]), { timeout: 5_000 });
+    expect(await remote.keepHook(id, "github", secret)).toBe("kept");
+
+    const body = JSON.stringify({ action: "opened", number: 3, pull_request: { created_at: new Date().toISOString(), title: "TITLE-SENTINEL", body: "BODY-SENTINEL" } });
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const signature = toHex(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body))));
+    const post = (sig: string) => SELF.fetch(`https://relay.test/v1/inbound/hook/${id}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-github-event": "pull_request", "x-github-delivery": "e2e-delivery-1", "x-hub-signature-256": sig, "cf-connecting-ip": source() },
+      body,
+    });
+    expect((await post(`sha256=${"0".repeat(64)}`)).status).toBe(401);
+    expect((await post(`sha256=${signature}`)).status).toBe(200);
+    await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 5_000 });
+    // GitHub signs the body and not its headers, so the delivery's id is the SHA-256 of the signed body
+    const bodyId = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))));
+    expect(delivered[0]).toEqual({ hook: id, id: bodyId, event: "github.pull_request.opened", at: expect.any(Number) });
+    // the Mac said it took it, so the relay sends it no more
+    const sentTexts = () => carried.flatMap((c) => (c.side === "mac" && c.way === "sent" && typeof c.data === "string" ? [c.data] : []));
+    await vi.waitFor(() => expect(sentTexts().some((text) => text.includes('"t":"taken"'))).toBe(true), { timeout: 5_000 });
+    // a redelivery, or the same body replayed with any X-GitHub-Delivery, is taken at the door and never reaches the Mac
+    expect((await post(`sha256=${signature}`)).status).toBe(200);
+    remote.turnOff();
+    expect(delivered).toHaveLength(1);
+    // nothing of the delivery's words crossed the relay, and the secret crossed once: in the Mac's own `hook`, to the relay
+    for (const { data } of carried) {
+      const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+      for (const word of ["TITLE-SENTINEL", "BODY-SENTINEL"]) expect(contains(bytes, new TextEncoder().encode(word)), word).toBe(false);
+    }
+    const withSecret = carried.filter(({ data }) => contains(typeof data === "string" ? new TextEncoder().encode(data) : data, new TextEncoder().encode(secret)));
+    expect(withSecret.map((c) => [c.side, c.way])).toEqual([["mac", "sent"]]);
   });
 });

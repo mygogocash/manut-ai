@@ -47,6 +47,17 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onStopAfter={noop}
       onAllow={noop}
       onDisallow={noop}
+      hooks={{}}
+      relayHooks="down"
+      origin="https://dev.manut.xyz"
+      hookNotes={{}}
+      onMakeHook={noop}
+      onNewHookSecret={noop}
+      onStripeSecret={noop}
+      onStopHook={noop}
+      onHookNoteDone={noop}
+      onCopy={noop}
+      onOpenSharing={noop}
       {...over}
     />,
   );
@@ -219,5 +230,132 @@ describe("Settings › Workflows", () => {
     expect(whenWords({ ...wf.workflow, schedule: { kind: "weekly", weekdays: [5, 1], at: "09:00" } } as never, NOW)).toBe("Every Monday and Friday at 09:00");
     expect(whenWords({ ...wf.workflow, schedule: { kind: "monthly", day: "last", at: "08:00" } } as never, NOW)).toBe("On the last day of each month at 08:00");
     expect(whenWords({ ...wf.workflow, schedule: undefined } as never, NOW)).toBe("Runs when you press Run now");
+  });
+
+  describe("a workflow started by a webhook (item 109)", () => {
+    const ID = "A".repeat(42) + "w";
+    const prHook = { ...nightly, name: "Review new pull requests", webhook: "github.pull_request.opened" };
+    const payHook = { ...nightly, name: "Thank a payer", webhook: "stripe.payment_intent.succeeded" };
+    const hookFiles = readFolder([
+      { name: "pr.json", text: JSON.stringify(prHook) },
+      { name: "pay.json", text: JSON.stringify(payHook) },
+      { name: "nightly.json", text: JSON.stringify(nightly) },
+    ]);
+    const digestOf = (file: string) => (hookFiles.find((f) => f.file === file) as { workflow: { digest: string } }).workflow.digest;
+    const allowedHooks = {
+      "pr.json": { digest: digestOf("pr.json"), project: nightly.project, at: 1 },
+      "pay.json": { digest: digestOf("pay.json"), project: nightly.project, at: 1 },
+    };
+    const card = (html: string, file: string) => html.split('data-testid="workflow"').find((part) => part.includes(`data-file="${file}"`)) ?? "";
+
+    it("says what starts it under Steps and project, and a workflow with no webhook has no address at all", () => {
+      const html = draw({ files: hookFiles, allowed: allowedHooks });
+      expect(words(card(html, "pr.json"))).toContain("Starts when a pull request opens on GitHub.");
+      expect(card(html, "pr.json")).toMatch(/data-testid="workflow-steps"[\s\S]*data-testid="workflow-trigger"/);
+      expect(words(card(html, "pay.json"))).toContain("Starts when a payment succeeds on Stripe.");
+      expect(card(html, "nightly.json")).not.toContain("workflow-hook");
+    });
+
+    it("can be given an address only once it is allowed, while the relay link is up and the server takes addresses", () => {
+      const pr = (over: Partial<WorkflowsViewProps>) => card(draw({ files: hookFiles, ...over }), "pr.json");
+      expect(words(pr({ allowed: allowedHooks }))).toContain("turn on Reach this Mac from your phone in Sharing and access first");
+      expect(pr({ allowed: allowedHooks })).toContain('data-testid="workflow-hook-sharing"');
+      expect(pr({ allowed: allowedHooks })).toMatch(/disabled=""[^>]*data-testid="workflow-hook-make"/);
+      expect(words(pr({ allowed: allowedHooks, relayHooks: null }))).toContain("This app's server does not take webhooks yet.");
+      expect(words(pr({ relayHooks: [] }))).toContain("Allow this workflow first.");
+      expect(pr({ relayHooks: [] })).toMatch(/disabled=""[^>]*data-testid="workflow-hook-make"/);
+      const ready = pr({ allowed: allowedHooks, relayHooks: [] });
+      expect(words(ready)).toContain("It checks each delivery with the secret and keeps only its kind, its id and when it came");
+      expect(ready).not.toMatch(/disabled=""[^>]*data-testid="workflow-hook-make"/);
+      expect(ready).toContain('data-testid="workflow-hook-make"');
+    });
+
+    it("shows its address, never a secret it no longer holds, and says when the server lost it", () => {
+      const hooks = { [ID]: { file: "pr.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const kept = card(draw({ settings: { ...WORKFLOW_DEFAULTS, on: true }, files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [ID] }), "pr.json");
+      expect(words(kept)).toContain(`https://dev.manut.xyz/v1/inbound/hook/${ID}`);
+      expect(words(kept)).toContain("Ready. A delivery to this address starts this workflow.");
+      expect(kept).toContain('data-testid="workflow-hook-new-secret"');
+      expect(kept).toContain('data-testid="workflow-hook-stop"');
+      expect(kept).not.toContain("workflow-hook-secret");
+      expect(kept).not.toContain('data-testid="workflow-hook-make"');
+      const lost = card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [] }), "pr.json");
+      expect(words(lost)).toContain("This address no longer works at the server. Stop it and make a new one.");
+      expect(lost).toContain('data-hook="lost"');
+      // a stopped switch or another computer still lets it be stopped
+      expect(card(draw({ files: hookFiles, hooks, relayHooks: "down" }), "pr.json")).toContain('data-testid="workflow-hook-stop"');
+      // a file changed since it was allowed is not "Ready": its standing line says why a delivery starts nothing
+      const changed = card(draw({ files: hookFiles, allowed: { ...allowedHooks, "pr.json": { ...allowedHooks["pr.json"], digest: "0".repeat(64) } }, hooks, relayHooks: [ID] }), "pr.json");
+      expect(words(changed)).not.toContain("Ready.");
+      expect(words(changed)).toContain("This workflow's file changed. Look at it again.");
+    });
+
+    it("says Ready only while Workflows is on, and says to replace an address made for another webhook than the file names now", () => {
+      const hooks = { [ID]: { file: "pr.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const off = card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [ID] }), "pr.json");
+      expect(words(off)).not.toContain("Ready.");
+      expect(words(off)).toContain("Turn Workflows on to run one.");
+      const on = card(draw({ settings: { ...WORKFLOW_DEFAULTS, on: true }, files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [ID] }), "pr.json");
+      expect(words(on)).toContain("Ready. A delivery to this address starts this workflow.");
+      // pay.json names Stripe's event; an address bound to it for GitHub's starts nothing, and a new secret cannot fix that
+      const other = { [ID]: { file: "pay.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const mismatch = card(draw({ settings: { ...WORKFLOW_DEFAULTS, on: true }, files: hookFiles, allowed: allowedHooks, hooks: other, relayHooks: [ID] }), "pay.json");
+      expect(words(mismatch)).toContain("This address was made for another webhook than the one this file names now. Stop it and make a new one.");
+      expect(mismatch).toContain('data-hook="other"');
+      expect(mismatch).not.toContain("workflow-hook-stripe-secret");
+      expect(mismatch).not.toContain("workflow-hook-stripe-change");
+      expect(mismatch).not.toContain("workflow-hook-new-secret");
+      expect(mismatch).toContain('data-testid="workflow-hook-stop"');
+    });
+
+    it("shows GitHub's secret once, with where it goes, until Done", () => {
+      const hooks = { [ID]: { file: "pr.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const secret = "s3cretMadeForThisTestOnly0123456789abcdefg";
+      const html = card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [ID], hookNotes: { "pr.json": { secret } } }), "pr.json");
+      expect(words(html)).toContain(secret);
+      expect(words(html)).toContain("choose application/json, and pick only Pull requests. The secret is not shown again.");
+      expect(html).toContain('data-testid="workflow-hook-done"');
+    });
+
+    it("asks for Stripe's signing secret until the relay keeps it, and says why a press did not work", () => {
+      const hooks = { [ID]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: false } };
+      const html = card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [] }), "pay.json");
+      expect(html).toMatch(/type="password"[^>]*data-testid="workflow-hook-stripe-secret"/);
+      expect(html).toMatch(/disabled=""[^>]*data-testid="workflow-hook-stripe-save"/);
+      expect(words(html)).toContain("paste the signing secret Stripe shows");
+      for (const [why, said] of [
+        ["hook_limit", "This Mac has 20 webhook addresses already."], ["timeout", "No answer came from the server."],
+        ["down", "The relay link is not up just now."], ["hook_failed", "The server could not keep the address."],
+        ["bad_secret", "A Stripe signing secret starts with whsec_"], ["hooks_off", "does not take webhooks yet"],
+        ["binding_save_failed", "This Mac could not keep the address."],
+      ] as const) {
+        expect(words(card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why } } }), "pay.json"))).toContain(said);
+      }
+    });
+
+    it("lists an address whose workflow is gone, so it can still be stopped", () => {
+      const hooks = { [ID]: { file: "gone.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const text = words(draw({ files: hookFiles, hooks, relayHooks: [ID] }));
+      expect(text).toContain("Webhook addresses with no workflow");
+      expect(text).toContain("gone.json");
+      expect(draw({ files: hookFiles, hooks })).toContain('data-testid="workflow-hook-orphan-stop"');
+    });
+
+    it("says in the history which event started a run, or was kept as skipped", () => {
+      pinComputerZone("Asia/Bangkok");
+      expect(runLine(run({ by: "webhook", event: "github.pull_request.opened" }))).toContain("A pull request opened · Done · step 2 of 2");
+      expect(runLine(run({ by: "webhook", event: "stripe.payment_intent.succeeded", state: "skipped", why: "busy" }))).toContain("A payment succeeded · Skipped · Its last run was still going.");
+      expect(runLine(run({ by: "webhook", event: "github.pull_request.opened", state: "skipped", why: "event" }))).toContain("Its file does not start on that webhook now.");
+    });
+
+    it("has its words in every language", () => {
+      const hooks = { [ID]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: false } };
+      for (const l of LANGS) {
+        setLang(l);
+        const html = draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why: "timeout" } } });
+        expect(words(html)).not.toMatch(/wf\.hook\./);
+        expect(words(html)).toContain(t("wf.hook.starts.github"));
+      }
+    });
   });
 });

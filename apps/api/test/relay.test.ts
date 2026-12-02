@@ -297,7 +297,7 @@ describe("relay routes", () => {
       expect(body.relay).toBe(said);
       // No push key is set here, so none is offered (relay-push.test.ts has the key's own cases).
       expect(body.webPush).toBeNull();
-      expect(Object.keys(body).sort()).toEqual(["families", "ok", "relay", "service", "webPush"]);
+      expect(Object.keys(body).sort()).toEqual(["families", "hooks", "ok", "relay", "service", "webPush"]);
       expect(fixture.forwarded).toEqual([]);
     }
   });
@@ -458,7 +458,7 @@ describe("relay host socket", () => {
 
   it("sends a challenge, then ready after a valid hello", async () => {
     const socket = await openHost(HOST);
-    expect(await authenticate(socket, await vectorHost())).toEqual({ t: "ready", v: 1, devices: [] });
+    expect(await authenticate(socket, await vectorHost())).toEqual({ t: "ready", v: 1, devices: [], hooks: [] });
     socket.ws.close(1000);
   });
 
@@ -495,7 +495,7 @@ describe("relay host socket", () => {
     const first = await openHost(HOST);
     const recorded = await hello(host, await challengeOf(first));
     first.send(recorded);
-    expect(await first.next()).toEqual({ t: "ready", v: 1, devices: [] });
+    expect(await first.next()).toEqual({ t: "ready", v: 1, devices: [], hooks: [] });
     // Each socket has its own nonce, so neither that hello nor the vectors' recorded one opens another.
     for (const replayed of [recorded, vectors.messages.hostOutbound[0]!]) {
       const socket = await openHost(HOST);
@@ -516,7 +516,7 @@ describe("relay host socket", () => {
       // This socket authenticates in time, then outlives its own deadline while alarms run.
       RelayObject.authTimeoutMs = 300;
       authed = await openHost(host.hostID);
-      expect(await authenticate(authed, host)).toEqual({ t: "ready", v: 1, devices: [] });
+      expect(await authenticate(authed, host)).toEqual({ t: "ready", v: 1, devices: [], hooks: [] });
       await pause(400);
       await runDurableObjectAlarm(stub);
       RelayObject.authTimeoutMs = 20;
@@ -588,7 +588,7 @@ describe("relay host socket", () => {
     first.send({ t: "status", v: 1, state: "available", at: 1 });
     await vi.waitFor(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 1 }));
     second.send(await hello(host, nonce));
-    expect(await second.next()).toEqual({ t: "ready", v: 1, devices: [] });
+    expect(await second.next()).toEqual({ t: "ready", v: 1, devices: [], hooks: [] });
     expect((await first.closed).code).toBe(CLOSE.replaced);
     second.send({ t: "status", v: 1, state: "paused", at: 2 });
     await vi.waitFor(async () => expect((await stored(host.hostID)).status).toEqual({ state: "paused", at: 2 }));
@@ -612,7 +612,7 @@ describe("relay host socket", () => {
     await vi.waitFor(async () => expect(Object.keys((await stored(host.hostID)).devices ?? {})).toEqual(registered));
     expect((await stored(host.hostID)).devices?.[ids[0]!]).toEqual({ tokenHash: replacement });
     // The next hello is told the registered ids, never their hashes.
-    expect(await authenticate(await openHost(host.hostID), host)).toEqual({ t: "ready", v: 1, devices: registered });
+    expect(await authenticate(await openHost(host.hostID), host)).toEqual({ t: "ready", v: 1, devices: registered, hooks: [] });
   });
 
   it("device registers or replaces a token hash; revoke deletes the device and ignores an unknown id", async () => {
@@ -671,7 +671,7 @@ describe("relay host socket", () => {
     expect(sockets).toHaveLength(16);
     await expectAnswer(await upgrade(host.hostID, "socket", `${randomGroup()}::1`), "rate_limited");
     // Only unauthenticated sockets count: once one proves itself, its group may open another.
-    expect(await authenticate(sockets[0]!, host)).toEqual({ t: "ready", v: 1, devices: [] });
+    expect(await authenticate(sockets[0]!, host)).toEqual({ t: "ready", v: 1, devices: [], hooks: [] });
     const reopened = await upgrade(host.hostID, "socket", `${group}::6`);
     expect(reopened.status).toBe(101);
     reopened.webSocket!.accept();
@@ -701,7 +701,7 @@ describe("relay host socket", () => {
     expect(await socket.next()).toBe("pong");
     socket.send("pong");
     socket.send(await hello(host, nonce));
-    expect(await socket.next()).toEqual({ t: "ready", v: 1, devices: [] });
+    expect(await socket.next()).toEqual({ t: "ready", v: 1, devices: [], hooks: [] });
   });
 
   it("after ready it ignores what it does not know, and closes with 4400 on what it cannot read", async () => {
@@ -792,7 +792,7 @@ describe("relay host socket", () => {
     const nonce = await challengeOf(socket);
     await evictDurableObject(stub);
     socket.send(await hello(host, nonce));
-    expect(await socket.next()).toEqual({ t: "ready", v: 1, devices: [] });
+    expect(await socket.next()).toEqual({ t: "ready", v: 1, devices: [], hooks: [] });
     await evictDurableObject(stub);
     socket.send({ t: "status", v: 1, state: "available", at: 3 });
     await vi.waitFor(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 3 }));
@@ -1148,7 +1148,7 @@ describe("relay phone socket", () => {
     const first = await hostWithDevices(host);
     const { phone } = await connectPhone(first, host.hostID);
     const second = await openHost(host.hostID);
-    expect(await authenticate(second, host)).toEqual({ t: "ready", v: 1, devices: [VECTOR_DEVICE.device] });
+    expect(await authenticate(second, host)).toEqual({ t: "ready", v: 1, devices: [VECTOR_DEVICE.device], hooks: [] });
     expect((await first.closed).code).toBe(CLOSE.replaced);
     expect((await phone.closed).code).toBe(CLOSE.replaced);
     // The phone comes back through the new socket, which never heard of the old stream.

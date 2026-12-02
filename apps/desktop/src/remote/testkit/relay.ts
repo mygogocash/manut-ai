@@ -115,6 +115,11 @@ export class FakeRelay {
    *  must end that phone's sessions whatever the relay does. */
   hostile = false;
   presence: string | null = null;
+  /** Item 109: the webhook addresses this relay keeps for the Mac, listed at `ready`; null while it takes none (as the real
+   *  relay does while HOOKS_ENABLED is off), which is how it starts. */
+  hooks: string[] | null = null;
+  /** Item 109: whether a `hook` is answered at all, for the card's wait running out. */
+  answerHooks = true;
   #mac: MacEnd | null = null;
   #phones = new Set<PhoneEnd>();
   #nextStream = 7;
@@ -187,7 +192,7 @@ export class FakeRelay {
       this.#mac?.shut(4409, "replaced");
       socket.authed = true;
       this.#mac = socket;
-      socket.deliver(JSON.stringify({ t: "ready", v: 1, devices: [...this.devices.keys()] }));
+      socket.deliver(JSON.stringify({ t: "ready", v: 1, devices: [...this.devices.keys()], ...(this.hooks ? { hooks: [...this.hooks] } : {}) }));
       return;
     }
     if (typeof data === "string") {
@@ -206,6 +211,12 @@ export class FakeRelay {
         this.presence = message.state;
       } else if (message.t === "close" && typeof message.stream === "number") {
         for (const phone of this.#phones) if (phone.stream === message.stream) phone.shut(1000, "closed");
+      } else if (message.t === "hook" && typeof message.id === "string" && this.answerHooks) {
+        if (this.hooks === null) return socket.deliver(JSON.stringify({ t: "error", v: 1, code: "hooks_off", id: message.id }));
+        if (!this.hooks.includes(message.id)) this.hooks.push(message.id);
+        socket.deliver(JSON.stringify({ t: "hook", v: 1, id: message.id }));
+      } else if (message.t === "unhook" && typeof message.id === "string" && this.hooks) {
+        this.hooks = this.hooks.filter((id) => id !== message.id);
       }
       return;
     }

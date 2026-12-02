@@ -7,6 +7,7 @@ type LimitedEnv = Env & {
   AUTH_CODE_LIMITER?: RateLimit;
   AUTH_SESSION_LIMITER?: RateLimit;
   LINEAR_INBOUND_LIMITER?: RateLimit;
+  HOOK_INBOUND_LIMITER?: RateLimit;
   LINE_INBOUND_LIMITER?: RateLimit;
   OUTPOST_LIMITER?: RateLimit;
   SELF_SERVE_SHOP_LIMITER?: RateLimit;
@@ -22,6 +23,8 @@ const routes = [
   ["/v1/auth/refresh", "POST", "AUTH_SESSION_LIMITER"],
   ["/v1/auth/session", "DELETE", "AUTH_SESSION_LIMITER"],
   ["/v1/inbound/linear", "POST", "LINEAR_INBOUND_LIMITER"],
+  // A webhook delivery (item 109, hooks.ts) counts before a switch, its body or its address's object is read.
+  [`/v1/inbound/hook/${"A".repeat(43)}`, "POST", "HOOK_INBOUND_LIMITER"],
   // Manut AI's own LINE webhook (owner-line.ts) shares the shops' LINE limit.
   ["/v1/inbound/owner-line", "POST", "LINE_INBOUND_LIMITER"],
   // The outposts' own routes (browser-control.ts) take a bearer credential, so each is limited before the credential
@@ -53,8 +56,8 @@ function fixture(limit: (key: string) => Promise<boolean> = async () => true) {
   } } as RateLimit;
   const target: LimitedEnv = { ...bindings,
     AUTH_EXCHANGE_LIMITER: limiter, AUTH_CODE_LIMITER: limiter, AUTH_SESSION_LIMITER: limiter, LINEAR_INBOUND_LIMITER: limiter,
-    LINE_INBOUND_LIMITER: limiter, OUTPOST_LIMITER: limiter, SELF_SERVE_SHOP_LIMITER: limiter, CHAT_LIMITER: limiter,
-    STRIPE_INBOUND_LIMITER: limiter,
+    HOOK_INBOUND_LIMITER: limiter, LINE_INBOUND_LIMITER: limiter, OUTPOST_LIMITER: limiter, SELF_SERVE_SHOP_LIMITER: limiter,
+    CHAT_LIMITER: limiter, STRIPE_INBOUND_LIMITER: limiter,
     AUTH: { idFromName: (name: string) => bindings.AUTH.idFromName(name),
       get: () => ({ fetch: async () => { calls++; return Response.json({ fixture: true }); } }),
     } as unknown as DurableObjectNamespace,
@@ -153,7 +156,8 @@ describe("public ingress rate limits", () => {
 
   it.each([
     ["AUTH_EXCHANGE_LIMITER", 10], ["AUTH_CODE_LIMITER", 10], ["AUTH_SESSION_LIMITER", 60], ["LINEAR_INBOUND_LIMITER", 300],
-    ["OUTPOST_LIMITER", 300], ["SELF_SERVE_SHOP_LIMITER", 10], ["CHAT_LIMITER", 60], ["STRIPE_INBOUND_LIMITER", 300],
+    ["HOOK_INBOUND_LIMITER", 300], ["OUTPOST_LIMITER", 300], ["SELF_SERVE_SHOP_LIMITER", 10], ["CHAT_LIMITER", 60],
+    ["STRIPE_INBOUND_LIMITER", 300],
   ] as const)("uses the real workerd %s binding at its configured boundary", async (binding, limit) => {
     const actual = bindings[binding];
     expect(actual).toBeDefined();
@@ -161,7 +165,8 @@ describe("public ingress rate limits", () => {
     counter.target[binding] = actual!;
     const path = ({ AUTH_EXCHANGE_LIMITER: "/v1/auth/exchange", AUTH_CODE_LIMITER: "/v1/auth/email/code",
       AUTH_SESSION_LIMITER: "/v1/auth/refresh",
-      LINEAR_INBOUND_LIMITER: "/v1/inbound/linear", OUTPOST_LIMITER: "/v1/outposts/heartbeat",
+      LINEAR_INBOUND_LIMITER: "/v1/inbound/linear", HOOK_INBOUND_LIMITER: `/v1/inbound/hook/${"A".repeat(43)}`,
+      OUTPOST_LIMITER: "/v1/outposts/heartbeat",
       SELF_SERVE_SHOP_LIMITER: "/v1/shops/new", CHAT_LIMITER: "/v1/chat/messages",
       STRIPE_INBOUND_LIMITER: "/v1/inbound/stripe" } as const)[binding];
     // Fills one /64's real bucket to the limit, each request from another address inside it, and sends one more from

@@ -3132,8 +3132,10 @@ turns it on.
 `steps` (1 to 20, each 1 to 4,000 characters) are needed. `schedule` is a routine's trigger from `@manut/routine-rules`: `daily`,
 `weekly` with `weekdays` (0 is Sunday) or `monthly` with `day` (1 to 28, or `"last"`), each with `at` (24-hour `HH:MM`); without
 one the workflow runs only on Run now. `timeZone` is an IANA name; without one the time is this computer's. `version` may be left
-out or be 1. Any other field is refused by name. JSON and not T3 Code's TypeScript workflows: a file of data runs no code of its
-own, and the app's other files are JSON (decisions, 25 Nov 2026).
+out or be 1. `webhook` (item 109) is `"github.pull_request.opened"` or `"stripe.payment_intent.succeeded"`: the event whose
+delivery may start the workflow, through an address made on its card (below). Any other field is refused by name. JSON and not
+T3 Code's TypeScript workflows: a file of data runs no code of its own, and the app's other files are JSON (decisions, 25 Nov
+2026).
 
 **Reading it.** The shell (`src-tauri/src/workflows.rs`, `workflows_read`) lists the folder's `.json` files in name order, at most
 100, each with its text or why it did not read it: a name that is not plain, a link (never read through one, nor a folder that is
@@ -3209,6 +3211,20 @@ is there and chose to act on that project, so git runs with their settings and t
   stopped. The mark (`SessionRec.workflow`) is saved with the session, so a lane that comes back after a restart stays careful. The
   lane's box shows that level and says why instead of the dial; the chat says it as the lane starts; the page says it under the
   switch.
+
+**Started by a webhook (item 109).** A workflow whose file names a `webhook` says under Steps and project what starts it ("Starts
+when a pull request opens on GitHub"), so allowing it allows that too. Once it is allowed, and while Settings › Sharing and access
+› Reach this Mac from your phone is on, its card offers Make a webhook address: an address at the API (`/v1/inbound/hook/<id>`,
+naming no Mac and holding no secret), with a secret the app makes and shows once for GitHub, or the signing secret pasted from
+Stripe. A delivery to it is checked at the API (its signature, its freshness, its id never seen before), held there for up to a
+day while the Mac is away, and handed to the Mac with nothing of its own but its event, id and time. The run then starts through
+`begin` as `by: "webhook"`: only while the file is exactly the text allowed and names that event, as nobody's press (item 114),
+careful, one at a time (a delivery while it runs is kept as skipped, "Its last run was still going"), and the steps it sends are
+the allowed ones, never a word of the delivery. Stop this address forgets it at the API; pressed while a delivery is still
+being started (the folder's read, the project's check, the lane's own branch read and folder), it starts no lane, and the run
+is kept as skipped ("Its webhook address was stopped before the run began."), while a run whose agent has started goes on
+until it ends, Stop after this step, or its lane closes. The design and its safety rules are
+`docs/remote-access.md`, "Threads started by a webhook (item 109)".
 
 **When it runs by itself.** Only while the app is open, the Mac is awake and Workflows is on: no service is installed and nothing
 wakes the Mac (Settings › General's "Keep the computer awake while agents work" applies to a workflow's lane as to any lane). The

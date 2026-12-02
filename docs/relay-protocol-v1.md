@@ -22,6 +22,10 @@
 > - **The local road (item 108j).** A paired desktop may reach a machine over the local network, on a plain socket with
 >   no TLS. Its hello carries a proof made from the device's token and never the token: section 4, "The local road's
 >   hello". The relay and the tailnet's door are unchanged and refuse that hello.
+> - **Webhook addresses (item 109).** While `HOOKS_ENABLED` is on as well as `RELAY_ENABLED`, the Mac may ask its relay
+>   to keep webhook addresses (`hook`, `unhook`), `ready` lists them, and the relay hands the Mac a delivery it held
+>   (`delivery`) until the Mac says `taken`. An address's secret goes to the address's own object, never into the relay
+>   object's storage. Sections 4, 5 and 14 say how; `docs/remote-access.md`, "Threads started by a webhook", has the rest.
 
 **Date:** 11 Nov 2026 · **Version:** 1 · **Task:** A4a in [`phase1-track-a-remote-2026-11-09.md`](plans/phase1-track-a-remote-2026-11-09.md)
 **Status:** Partly built. The Worker side is built (A4b, A4c); the Mac side arrives in A5a and
@@ -127,16 +131,21 @@ vectors hold one example of each.
 | `push` | `kind`: `decision`, `finished` or `failed`; `devices`: the device ids to wake, at most 8 (optional, default every device with a push address) | `{"t":"push","v":1,"kind":"decision","devices":["E621E1F8-..."]}` |
 | `webpush` | `id`: a device id; `endpoint`: that device's push address, an https URL on a known push service, or `null` to remove it (item 78d) | `{"t":"webpush","v":1,"id":"E621E1F8-...","endpoint":"https://web.push.apple.com/QGuQ..."}` |
 | `pushToken` | `id`: a device id; `token`: the device's APNs token as lower-case hex, or `null` to remove it; `env`: `sandbox` or `production` (GoSpark's A7; accepted and ignored here) | `{"t":"pushToken","v":1,"id":"E621E1F8-...","token":null,"env":"sandbox"}` |
+| `hook` | `id`: a webhook address's id, base64url of 32 bytes; `kind`: `github` or `stripe`; `secret`: its signing secret, printable ASCII, 16 to 256 characters (item 109) | `{"t":"hook","v":1,"id":"q4Xc...","kind":"github","secret":"Zk3..."}` |
+| `unhook` | `id`: a webhook address's id (item 109) | `{"t":"unhook","v":1,"id":"q4Xc..."}` |
+| `taken` | `hook`: the address's id; `id`: the delivery's id, as `delivery` named them (item 109) | `{"t":"taken","v":1,"hook":"q4Xc...","id":"9f86d081884c7d65..."}` |
 
 **From the relay to the Mac** (`RemoteRelayHostInbound`):
 
 | `t` | Fields | Example |
 | --- | --- | --- |
 | `challenge` | `nonce` | `{"t":"challenge","v":1,"nonce":"J0Zk..."}` |
-| `ready` | `devices`: the registered device ids, never their hashes (optional, default none) | `{"t":"ready","v":1,"devices":["E621E1F8-..."]}` |
+| `ready` | `devices`: the registered device ids, never their hashes (optional, default none); `hooks`: the ids of the webhook addresses it keeps for this Mac, present only while it takes addresses (item 109) | `{"t":"ready","v":1,"devices":["E621E1F8-..."],"hooks":["q4Xc..."]}` |
 | `open` | `stream`; `device`: the device that opened it | `{"t":"open","v":1,"stream":4275878552,"device":"E621E1F8-..."}` |
 | `close` | `stream`; `reason`: one word for the log (optional, default `closed`) | `{"t":"close","v":1,"stream":4275878552,"reason":"closed"}` |
-| `error` | `code`: `device_limit`, `push_address` or `push_limit` | `{"t":"error","v":1,"code":"device_limit"}` |
+| `error` | `code`: `device_limit`, `push_address` or `push_limit`; or, naming the address in `id` (item 109), `hooks_off`, `hook_limit`, `hook_taken` or `hook_failed` | `{"t":"error","v":1,"code":"device_limit"}` |
+| `hook` | `id`: the webhook address it now keeps (item 109) | `{"t":"hook","v":1,"id":"q4Xc..."}` |
+| `delivery` | `hook`: the address; `id`: the delivery's id, always signed content (Stripe's event id; for GitHub the hex SHA-256 of its signed body); `event`: `github.pull_request.opened` or `stripe.payment_intent.succeeded`; `at`: when the API took it, in seconds (item 109) | `{"t":"delivery","v":1,"hook":"q4Xc...","id":"9f86d081884c7d65...","event":"github.pull_request.opened","at":1789003600}` |
 | `webpush` | `id`; `endpoint`: always `null`: the relay forgot that device's push address because its push service said it is gone (item 78d) | `{"t":"webpush","v":1,"id":"E621E1F8-...","endpoint":null}` |
 
 **From a phone to the relay** (`RemoteRelayPhoneHello`), its only text message:
@@ -275,6 +284,17 @@ The rules:
   push service that answers 404 or 410 has that address forgotten, if it is still the device's, and
   the Mac hears `webpush` for that device with `endpoint: null`. Any other answer keeps the address.
 - `pushToken` is GoSpark's APNs message; this relay accepts it and does nothing with it.
+- `hook` (item 109) keeps a webhook address for this Mac: the relay hands the id, kind and secret to the address's own
+  object (`hook:<id>`), which takes them only for this host id, and keeps the id and kind under `hooks`; it answers `hook`
+  with the id. While `HOOKS_ENABLED` is off it answers `error` `hooks_off`; past 20 addresses `hook_limit`; for an address
+  another Mac holds `hook_taken`; when the address's object could not be asked `hook_failed`; each names the id. The
+  same id again with a new secret replaces the secret. A malformed `hook` closes the socket with 4400.
+- `unhook` lets an address go: it leaves `hooks`, every delivery held for it is dropped, and its object forgets the Mac
+  and the secret. An id the Mac does not keep is ignored. Right after `ready`, the Mac sends `unhook` for each listed
+  address it no longer keeps, as it revokes devices.
+- A delivery the address's object checked is kept as `held:<address>:<delivery id>` for 24 hours, at most 10 for an
+  address (the oldest go first), and sent as `delivery` at once while the Mac's socket is up, and again after each
+  `ready`, oldest first, until the Mac sends `taken` for it. While webhooks are off nothing is held or sent.
 
 ## 6. A phone's socket
 
@@ -434,7 +454,9 @@ printed or logged phone `hello`, show the token as `redacted` (RT-4).
 The relay object keeps only what the threat model's section 6 lists: `hostKey`, `devices` (each
 with its token hash, and since item 78d its push address, `webPush`), `status`, `lastHostSeen`,
 `usage:<YYYY-MM-DD>` and, since item 78d, `pushes` (the clock hour and how many `push` messages it
-sent on in it). It never stores a raw token, a nonce, a signature, a byte of a session or a push's
+sent on in it); since item 109, `hooks` (each webhook address's id and kind, never its secret) and `held:<address>:<id>`
+(a delivery's address, id, event and time, never a word of it). An address's secret and the delivery ids it took are its
+own object's (`apps/api/src/hook-object.ts`), which forgets them when the Mac lets the address go. It never stores a raw token, a nonce, a signature, a byte of a session or a push's
 signed token, which lives only in the isolate's memory. It logs no push address.
 
 Besides storage, each socket carries an attachment that lives only as long as the socket. While a

@@ -18,7 +18,8 @@ import { SAMPLES, turnOnBlocks, withTurnOn } from "./turn-on-lines.mjs";
 //   4. every environment, and the test Worker's own config, binds the same ingress limiters, and no limiter's namespace id is
 //      used twice in any of them (item 143);
 //   5. turning on (docs/turning-on.md, "Turning on for Cohort A"): the committed dev block keeps email sign-in off, and the
-//      dev lines that page gives, added with nothing else, give a Worker that sends a sign-in code through Resend.
+//      dev lines that page gives, added with nothing else, give a Worker that sends a sign-in code through Resend;
+//   6. no environment sets HOOKS_ENABLED, so webhook addresses stay switched off until the owner turns them on (item 109).
 // Nothing leaves this machine: Worker fetches to the internet are refused, but for part 5's one email, which this
 // script answers as Resend's API would; Miniflare's cf.json download is off, the only env file but part 5's made-up
 // secrets is an empty one, and no Cloudflare or Resend account is used. It is not evidence of a deployed Worker.
@@ -70,6 +71,15 @@ for (const env of [undefined, "dev", "staging", "prod"]) {
   }
   checked++;
 }
+// 6. Webhook addresses (item 109, src/hooks.ts) ship switched off: no environment of the deployed config sets HOOKS_ENABLED,
+// dev included, so every /v1/inbound/hook/<id> answers what a path that does not exist answers until the owner turns them on.
+// Turning them on is then a change to this check too, which the owner makes.
+for (const env of [undefined, "dev", "staging", "prod"]) {
+  const api = unstable_readConfig({ config: "wrangler.jsonc", env }, { hideWarnings: true });
+  assert.equal(api.vars?.HOOKS_ENABLED, undefined, `${env ?? "top level"}: HOOKS_ENABLED stays unset until the owner turns webhooks on`);
+  checked++;
+}
+
 // The owner's choice of host for dev (docs/decisions.md): the API Worker owns dev.manut.xyz as its custom domain.
 const dev = unstable_readConfig({ config: "wrangler.jsonc", env: "dev" }, { hideWarnings: true });
 assert.deepEqual(dev.routes, [{ pattern: "dev.manut.xyz", custom_domain: true }], "dev serves on dev.manut.xyz");

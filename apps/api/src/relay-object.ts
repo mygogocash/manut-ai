@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { base64UrlDecode } from "./auth";
+import { DELIVERY_ID, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
 import { RELAY_DIGEST, base64url, relayEnabled, verifyHostHello } from "./relay";
 import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./web-push";
 
@@ -18,6 +19,13 @@ import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./w
 /// address on a known push service, or takes it away, and its `push` wakes the devices it names with
 /// a Web Push that carries nothing (web-push.ts), at most `pushesPerHour` times an hour. A push
 /// service that says the address is gone (404, 410) makes the relay forget it and tell the Mac.
+///
+/// Webhook addresses (item 109, hooks.ts, hook-object.ts), only while `HOOKS_ENABLED` is on as well: the Mac's `hook`
+/// gives one of its addresses its kind and secret, which go to the address's own object (`hook:<id>`) and never into this
+/// one's storage; here `hooks` keeps each address's id and kind. The address's object checks a delivery and hands this one
+/// its id, event and time, kept as `held:<address>:<delivery id>` for `holdMs` (at most MAX_HELD_PER_HOOK for each
+/// address) and sent to the Mac as `delivery` while its socket is up and again after every `ready`, until the Mac says
+/// `taken`. `unhook` lets an address go, here and in its object. Forgetting the Mac lets every address of it go.
 
 type Presence = "available" | "paused" | "sleeping" | "off";
 
@@ -50,6 +58,10 @@ type Devices = Record<string, { tokenHash: string; pushToken?: string; pushEnv?:
 type Pushes = { hour: number; count: number };
 type Status = { state: Presence; at: number };
 type Usage = { day: string; stored: number; unflushed: number };
+/// The Mac's webhook addresses by id (item 109): the kind only. The secret is the address's object's.
+type Hooks = Record<string, { kind: HookKind }>;
+/// One delivery held for the Mac: which address, the sender's id for it, its event, and when the API took it (seconds).
+type Held = { hook: string; id: string; event: string; at: number };
 
 /// Close codes, under their Swift names in `RemoteRelayCloseCode`, plus the normal close.
 const CLOSE = {
@@ -87,8 +99,15 @@ const PRESENCE: ReadonlySet<string> = new Set<Presence>(["available", "paused", 
 /// What a `push` may say woke the phone (spec section 4). The push carries none of it: the phone hears no content.
 const PUSH_KINDS: ReadonlySet<string> = new Set(["decision", "finished", "failed"]);
 const HOUR_MS = 60 * 60_000;
+/// Item 109: at most this many webhook addresses for one Mac, and this many deliveries held for each, the oldest going
+/// first. Since nothing from a delivery reaches a run, the newest one says all the Mac needs to hear.
+const MAX_HOOKS = 20;
+const MAX_HELD_PER_HOOK = 10;
+const HOOK_EVENT_NAMES: ReadonlySet<string> = new Set(Object.values(HOOK_EVENTS));
+/// Storage deletes at most 128 keys a call.
+const DELETE_BATCH = 128;
 
-type RelayEnv = { RELAY_ENABLED?: string } & WebPushEnv;
+type RelayEnv = { RELAY_ENABLED?: string; HOOKS_ENABLED?: string; HOOK?: DurableObjectNamespace } & WebPushEnv;
 
 function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
@@ -129,6 +148,8 @@ export class RelayObject extends DurableObject {
   /// The most `push` messages one Mac may have sent on in a clock hour (item 78d). The Mac sends at most one an ask and
   /// waits two minutes between two (apps/desktop/src/remote/host.ts), so an honest Mac never reaches it.
   static pushesPerHour = 30;
+  /// How long a webhook delivery waits for the Mac (item 109): a day, from when the API took it.
+  static holdMs = DAY_MS;
 
   /// Today's byte count: what storage holds, and what arrived since it was written. It goes with
   /// the instance, so the count is approximate by design (section 9).
@@ -147,6 +168,9 @@ export class RelayObject extends DurableObject {
   override async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === "/host" || pathname === "/phone") return this.accept(request, pathname === "/host" ? "host" : "phone");
+    // Only a webhook address's own object asks this (hook-object.ts): the Worker hands an object nothing but `/host` and
+    // `/phone` upgrades (relay.ts).
+    if (pathname === "/hook-delivery" && request.method === "POST") return this.holdDelivery(request);
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 
@@ -224,7 +248,11 @@ export class RelayObject extends DurableObject {
     if (hostOpen) await this.ctx.storage.put("lastHostSeen", Math.floor(now / 1000));
     await this.flushUsage();
     await this.pruneUsage(now);
+    await this.heldNow(now);
     if (!hostOpen && (await this.forgotten(now))) {
+      // Its webhook addresses go with it: their objects forget the Mac and the secret. One that does not hear it
+      // forgets them at its next delivery, which this object, holding nothing, refuses.
+      await this.releaseHooks(Object.keys((await this.ctx.storage.get<Hooks>("hooks")) ?? {}));
       await this.ctx.storage.deleteAll();
       this.usage = null;
       return;
@@ -405,7 +433,13 @@ export class RelayObject extends DurableObject {
     ws.serializeAttachment({ role: "host", authed: true, deadline: pending.deadline } satisfies Attachment);
     await this.ctx.storage.put({ hostKey: key, lastHostSeen: nowSeconds() });
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
-    ws.send(JSON.stringify({ t: "ready", v: 1, devices: Object.keys(devices) }));
+    // Item 109: while webhooks are on, `ready` lists the Mac's addresses (no list says this relay keeps none now), and
+    // every delivery still held follows it, oldest first, for the Mac to take.
+    const hooksOn = hooksEnabled(this.relayEnv);
+    const hooks = hooksOn ? Object.keys((await this.ctx.storage.get<Hooks>("hooks")) ?? {}) : null;
+    const held = hooksOn ? await this.heldNow(Date.now()) : [];
+    ws.send(JSON.stringify({ t: "ready", v: 1, devices: Object.keys(devices), ...(hooks ? { hooks } : {}) }));
+    for (const delivery of held) ws.send(JSON.stringify({ t: "delivery", v: 1, ...delivery }));
     await this.alarmBy(Date.now() + SWEEP_MS);
   }
 
@@ -427,6 +461,12 @@ export class RelayObject extends DurableObject {
         return this.setWebPush(ws, message);
       case "push":
         return this.push(ws, message);
+      case "hook":
+        return this.keepHook(ws, message);
+      case "unhook":
+        return this.dropHook(ws, message);
+      case "taken":
+        return this.takeDelivery(ws, message);
       default:
         // `pushToken` (GoSpark's APNs token) is accepted and does nothing: this relay pushes by Web Push alone.
         return;
@@ -549,6 +589,154 @@ export class RelayObject extends DurableObject {
     if (count >= RelayObject.pushesPerHour) return false;
     await this.ctx.storage.put("pushes", { hour, count: count + 1 } satisfies Pushes);
     return true;
+  }
+
+  /// This Mac's host id, from the key its hello proved: what an address's object is told it belongs to.
+  private async hostId(): Promise<string | null> {
+    const key = await this.ctx.storage.get<string>("hostKey");
+    if (key === undefined) return null;
+    try {
+      return base64url(await crypto.subtle.digest("SHA-256", base64UrlDecode(key)));
+    } catch {
+      return null;
+    }
+  }
+
+  private hookStub(id: string): DurableObjectStub | null {
+    const namespace = this.relayEnv.HOOK;
+    return namespace ? namespace.get(namespace.idFromName(`hook:${id}`)) : null;
+  }
+
+  /// Tells the Mac why an address was not kept, naming it.
+  private hookError(ws: WebSocket, id: string, code: string): void {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "error", v: 1, code, id }));
+  }
+
+  /// Item 109: the Mac keeps webhook address `id`, of `kind`, with `secret`: a new address, or a new secret for one it
+  /// keeps. The secret goes to the address's own object, which takes it only for this Mac; this object keeps the id and
+  /// the kind. The Mac hears `hook` with the id once it is kept, or `error` with the id and why: `hooks_off` while
+  /// webhooks are off, `hook_limit` past MAX_HOOKS, `hook_taken` for an address another Mac holds, `hook_failed` when the
+  /// address's object could not be asked.
+  private async keepHook(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
+    const { id, kind, secret } = message;
+    if (typeof id !== "string" || !HOOK_ID.test(id) || typeof kind !== "string" || !HOOK_KINDS.has(kind) ||
+        typeof secret !== "string" || !HOOK_SECRET.test(secret)) {
+      return ws.close(CLOSE.badRequest, "bad_request");
+    }
+    if (!hooksEnabled(this.relayEnv)) return this.hookError(ws, id, "hooks_off");
+    const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+    if (!Object.hasOwn(hooks, id) && Object.keys(hooks).length >= MAX_HOOKS) return this.hookError(ws, id, "hook_limit");
+    const host = await this.hostId();
+    const stub = this.hookStub(id);
+    if (host === null || stub === null) return this.hookError(ws, id, "hook_failed");
+    let status = 0;
+    try {
+      status = (await stub.fetch(new Request("https://hook/claim", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, host, kind, secret }),
+      }))).status;
+    } catch {
+      status = 0;
+    }
+    if (status === 409) return this.hookError(ws, id, "hook_taken");
+    if (status !== 200) return this.hookError(ws, id, "hook_failed");
+    // Read again: another `hook` may have been kept while the claim was out, and the limit holds for both.
+    const now = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+    if (!Object.hasOwn(now, id) && Object.keys(now).length >= MAX_HOOKS) {
+      await this.releaseHooks([id], host);
+      return this.hookError(ws, id, "hook_limit");
+    }
+    now[id] = { kind: kind as HookKind };
+    await this.ctx.storage.put("hooks", now);
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "hook", v: 1, id }));
+  }
+
+  /// Item 109: the Mac stopped address `id`. It goes from here with every delivery held for it, and its object forgets
+  /// the Mac and the secret. An id this Mac does not keep is ignored, as `revoke` ignores one.
+  private async dropHook(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
+    const { id } = message;
+    if (typeof id !== "string" || !HOOK_ID.test(id)) return ws.close(CLOSE.badRequest, "bad_request");
+    const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+    if (!Object.hasOwn(hooks, id)) return;
+    delete hooks[id];
+    await this.ctx.storage.put("hooks", hooks);
+    await this.deleteKeys([...(await this.ctx.storage.list({ prefix: `held:${id}:` })).keys()]);
+    await this.releaseHooks([id]);
+  }
+
+  /// Item 109: the Mac took a delivery (it started the workflow's run, or kept it as skipped), so it is not sent again.
+  private async takeDelivery(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
+    const { hook, id } = message;
+    if (typeof hook !== "string" || !HOOK_ID.test(hook) || typeof id !== "string" || !DELIVERY_ID.test(id)) {
+      return ws.close(CLOSE.badRequest, "bad_request");
+    }
+    await this.ctx.storage.delete(`held:${hook}:${id}`);
+  }
+
+  /// Asks each address's object to forget this Mac. A failure is left: that object forgets at its next delivery, which
+  /// this object refuses for an address it does not keep.
+  private async releaseHooks(ids: readonly string[], known?: string): Promise<void> {
+    if (ids.length === 0) return;
+    const host = known ?? (await this.hostId());
+    if (host === null) return;
+    await Promise.all(ids.map(async (id) => {
+      try {
+        await this.hookStub(id)?.fetch(new Request("https://hook/claim", {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ host }),
+        }));
+      } catch {
+        // Left for the object to notice.
+      }
+    }));
+  }
+
+  /// Item 109: an address's object passes on a delivery it checked. It is held for the Mac, under its address and id
+  /// (one Stripe event sent to two addresses is two deliveries), and sent at once while the Mac's socket is up. 404 says
+  /// the Mac no longer keeps the address; 503 that webhooks are off.
+  private async holdDelivery(request: Request): Promise<Response> {
+    if (!hooksEnabled(this.relayEnv)) return new Response(null, { status: 503 });
+    const body = (await request.json().catch(() => null)) as Partial<Record<keyof Held, unknown>> | null;
+    if (body === null || typeof body !== "object" || typeof body.hook !== "string" || !HOOK_ID.test(body.hook) ||
+        typeof body.id !== "string" || !DELIVERY_ID.test(body.id) || typeof body.event !== "string" ||
+        !HOOK_EVENT_NAMES.has(body.event) || typeof body.at !== "number" || !Number.isSafeInteger(body.at)) {
+      return new Response(null, { status: 400 });
+    }
+    const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+    const kept = Object.hasOwn(hooks, body.hook) ? hooks[body.hook] : undefined;
+    if (kept === undefined) return new Response(null, { status: 404 });
+    if (HOOK_EVENTS[kept.kind] !== body.event) return new Response(null, { status: 400 });
+    const held: Held = { hook: body.hook, id: body.id, event: body.event, at: body.at };
+    const key = `held:${held.hook}:${held.id}`;
+    if ((await this.ctx.storage.get(key)) !== undefined) return new Response(null, { status: 200 });
+    const others = await this.ctx.storage.list<Held>({ prefix: `held:${held.hook}:` });
+    if (others.size >= MAX_HELD_PER_HOOK) {
+      const oldest = [...others].sort(([, a], [, b]) => a.at - b.at).slice(0, others.size - MAX_HELD_PER_HOOK + 1);
+      await this.deleteKeys(oldest.map(([stale]) => stale));
+    }
+    await this.ctx.storage.put(key, held);
+    this.tellHost({ t: "delivery", v: 1, ...held });
+    await this.alarmBy(Date.now() + SWEEP_MS);
+    return new Response(null, { status: 200 });
+  }
+
+  /// Every delivery still held, oldest first; those held longer than `holdMs` are deleted on the way.
+  private async heldNow(now: number): Promise<Held[]> {
+    const listed = await this.ctx.storage.list<Held>({ prefix: "held:" });
+    const stale: string[] = [];
+    const fresh: Held[] = [];
+    for (const [key, held] of listed) {
+      if (held.at * 1000 <= now - RelayObject.holdMs) stale.push(key);
+      else fresh.push(held);
+    }
+    await this.deleteKeys(stale);
+    return fresh.sort((a, b) => a.at - b.at);
+  }
+
+  private async deleteKeys(keys: readonly string[]): Promise<void> {
+    for (let i = 0; i < keys.length; i += DELETE_BATCH) await this.ctx.storage.delete(keys.slice(i, i + DELETE_BATCH));
   }
 
   /// Records the Mac's presence. The Mac never sends `offline`, the relay's word for no Mac socket.

@@ -23,6 +23,11 @@
 // the store changes and an ask opened that no paired phone has a session to see, the relay is asked to wake the phones
 // with an address (at most once an ask, never twice within two minutes). Unpair forgets the address, and the relay's
 // `revoke` deletes it there.
+//
+// Webhook addresses (item 109, workflows/hooks.ts) ride the relay's link: at every `ready` the relay lists the addresses it
+// keeps, and one the workflows no longer keep is let go (`unhook`), as Unpair revokes a phone the relay still lists. Each
+// delivery is handed to the workflows one at a time, in the order the relay sent them, and the relay hears `taken` once the
+// workflows started its run or kept it as skipped. The card asks the relay to keep an address through `hookRoad`.
 import {
   type Channel,
   type MacSessionHandshake,
@@ -50,6 +55,10 @@ import type { MachineMoves } from "./moves";
 import type { MachineWork } from "./work";
 import type { MachineManagement } from "./manage";
 import { machineText } from "./manage";
+import type { HookAnswer, HookDelivery, HookDesk, HookKind, HookRoad } from "../workflows/hooks";
+
+/** How long the card waits for the relay to answer a `hook` before saying no answer came. */
+export const HOOK_ANSWER_MS = 15_000;
 
 export interface RemoteMacDeps {
   readonly keyring: Keyring;
@@ -77,6 +86,9 @@ export interface RemoteMacDeps {
   readonly localDoor?: DoorShell<string[]>;
   /** Where each phone's push address is kept (item 78d, push.ts); in memory when absent. */
   readonly pushes?: PushStore;
+  /** The workflows' side of webhook addresses (item 109, workflows/runner.ts `hookDesk`); absent: deliveries are taken and
+   *  start nothing. */
+  readonly hooks?: HookDesk;
 }
 
 /** The local-network road (item 108j), as Settings shows it: off; starting; on at the private addresses the door listens
@@ -98,6 +110,9 @@ export interface RemoteSnapshot {
   readonly tailscale: TailscaleRoad;
   /** Absent in a snapshot made before 108j, which reads as off. */
   readonly local?: LocalRoad;
+  /** Item 109: the webhook addresses the relay keeps for this Mac, as its last `ready` listed them while the link is up; null
+   *  while the relay takes none (webhooks are off at the server); absent while the link is not up. */
+  readonly hooks?: readonly string[] | null;
 }
 
 const encoder = new TextEncoder();
@@ -159,6 +174,14 @@ export class RemoteMac {
   /** Bumped by each turn on or off, so work that awaited across one stops there. */
   #generation = 0;
   #statusTimer: unknown = null;
+  /** Item 109: the relay's own link, for webhook addresses, which only it carries. */
+  #relay: RelayLink | null = null;
+  /** The relay's last list of addresses while its link is up (see RemoteSnapshot `hooks`). */
+  #hooks: readonly string[] | null | undefined = undefined;
+  /** The card's `hook` waiting for the relay's answer, by address. */
+  readonly #hookWaits = new Map<string, (answer: HookAnswer) => void>();
+  /** Deliveries are handed to the workflows one at a time. */
+  #deliveries: Promise<void> = Promise.resolve();
 
   constructor(deps: RemoteMacDeps) {
     this.#deps = deps;
@@ -197,7 +220,71 @@ export class RemoteMac {
       phones: (this.#vault?.phones() ?? []).map((p) => ({ ...p, connected: connected.has(p.id), push: p.id in book })),
       tailscale: this.#tailscale,
       local: this.#local,
+      ...(this.#hooks !== undefined ? { hooks: this.#hooks } : {}),
     };
+  }
+
+  /** Item 109: asks the relay to keep webhook address `id` with `secret`, and answers what it said. Only while the relay's link
+   *  is up and the relay takes addresses. */
+  keepHook(id: string, kind: HookKind, secret: string): Promise<HookAnswer> {
+    const relay = this.#relay;
+    if (!relay?.isReady || this.#hooks === undefined) return Promise.resolve("down");
+    if (this.#hooks === null) return Promise.resolve("hooks_off");
+    return new Promise((resolve) => {
+      // a second ask for the same address ends the first's wait
+      this.#hookWaits.get(id)?.("timeout");
+      let timer: unknown = null;
+      const finish = (answer: HookAnswer) => {
+        if (this.#hookWaits.get(id) !== finish) return;
+        this.#hookWaits.delete(id);
+        if (timer !== null) this.#timers.clear(timer);
+        resolve(answer);
+      };
+      this.#hookWaits.set(id, finish);
+      timer = this.#timers.set(() => finish("timeout"), HOOK_ANSWER_MS);
+      if (!relay.keepHook(id, kind, secret)) finish("down");
+    });
+  }
+
+  /** Item 109: lets webhook address `id` go at the relay now while its link is up; otherwise its next `ready` does. */
+  dropHook(id: string): void {
+    this.#relay?.dropHook(id);
+  }
+
+  /** The road the Workflows card asks the relay through (item 109). */
+  hookRoad(): HookRoad {
+    return { keep: (id, kind, secret) => this.keepHook(id, kind, secret), drop: (id) => this.dropHook(id) };
+  }
+
+  /** The relay's list at a `ready`: an address the workflows no longer keep is let go there, then the workflows hear the list. */
+  #onHooks(ids: readonly string[] | null): void {
+    this.#hooks = ids;
+    const desk = this.#deps.hooks;
+    if (ids && desk) {
+      const wanted = desk.wanted();
+      for (const id of ids) if (!wanted.has(id)) this.#relay?.dropHook(id);
+    }
+    desk?.listed(ids);
+    this.#changed();
+  }
+
+  /** One delivery: handed to the workflows after the ones before it, and `taken` once they are done with it, started or
+   *  skipped. A delivery the workflows could not handle is taken all the same: it was noted before anything started, so
+   *  sending it again would start nothing. */
+  #onDelivery(relay: RelayLink, delivery: HookDelivery): void {
+    const desk = this.#deps.hooks;
+    this.#deliveries = this.#deliveries.then(async () => {
+      try {
+        await desk?.deliver(delivery);
+      } catch {
+        // kept as taken: see above
+      }
+      relay.taken(delivery.hook, delivery.id);
+    });
+  }
+
+  #endHookWaits(): void {
+    for (const finish of [...this.#hookWaits.values()]) finish("down");
   }
 
   subscribe(listener: (snapshot: RemoteSnapshot) => void): () => void {
@@ -257,24 +344,31 @@ export class RemoteMac {
       onFrame: (stream, payload) => this.#onFrame(stream, payload),
       onClose: (stream) => this.#onClose(stream),
     });
-    link.setRoad(
-      "relay",
-      new RelayLink({
-        url,
-        identity,
-        connect: this.#deps.connect,
-        probe: this.#deps.probe,
-        timers: this.#timers,
-        events: {
-          ...link.eventsFor("relay"),
-          onState: (state) => {
-            this.#linkState = state;
-            this.#changed();
-          },
-          onPushGone: (device) => this.#pushGone(device),
+    const relay: RelayLink = new RelayLink({
+      url,
+      identity,
+      connect: this.#deps.connect,
+      probe: this.#deps.probe,
+      timers: this.#timers,
+      events: {
+        ...link.eventsFor("relay"),
+        onState: (state) => {
+          this.#linkState = state;
+          // the relay's list of addresses holds only while its link is up
+          if (state !== "ready") {
+            this.#hooks = undefined;
+            this.#endHookWaits();
+          }
+          this.#changed();
         },
-      }),
-    );
+        onPushGone: (device) => this.#pushGone(device),
+        onHooks: (ids) => this.#onHooks(ids),
+        onDelivery: (delivery) => this.#onDelivery(relay, delivery),
+        onHookAnswer: (id, answer) => this.#hookWaits.get(id)?.(answer),
+      },
+    });
+    link.setRoad("relay", relay);
+    this.#relay = relay;
     this.#link = link;
     this.#rpOrigin = rp.origin;
     for (const [id, hash] of vault.tokenHashes()) link.allowDevice(id, hash);
@@ -381,6 +475,9 @@ export class RemoteMac {
     this.#challenges = new DecisionChallenges();
     const link = this.#link;
     this.#link = null;
+    this.#relay = null;
+    this.#hooks = undefined;
+    this.#endHookWaits();
     if (link) {
       // The relay turns phones away with "off" rather than "offline" while the socket closes.
       link.setPresence("off", Math.floor(this.#deps.now() / 1000));

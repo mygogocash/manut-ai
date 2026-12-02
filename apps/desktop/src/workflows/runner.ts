@@ -21,6 +21,12 @@
 // own git config first, as the automatic pull does (src-tauri/src/lane.rs `make_with`, `unattended`), and makes nothing while it
 // names a program git would run or another address to fetch from: the run is kept as skipped (`config`, the setting as its
 // detail) and the card says it. Run now is the person's own press, and its lane is made as one they start from the chat box.
+//
+// Item 109: a webhook's delivery (hooks.ts) starts a run through the same `begin`, as `by: "webhook"`: nobody pressed anything,
+// so its lane is made as the app's own doing, and only while the file is exactly the text allowed and names that delivery's
+// event as its `webhook`. Nothing of the delivery reaches the agent: the steps sent are the allowed ones. A delivery is taken at
+// most once (`noteDelivery` before anything starts), and one that comes while the workflow runs is kept as skipped, "Its last
+// run was still going", as a time that comes then is.
 import { readStorage as read } from "../lib/storage";
 import { useSyncExternalStore } from "react";
 import { chatAgents, offeredAgents, type AgentId } from "../sessions/agents";
@@ -33,6 +39,25 @@ import { readAllowances, saveAllowances, standingOf, type Allowances } from "./a
 import { detailOf, keepRuns, parseRuns, settleLeftovers, type BlockWhy, type EndWhy, type RunRec, type RunState } from "./history";
 import { setWorkflowSettings, workflowSettings } from "./settings";
 import { getWorkflowsHost, readProjectCheck, type FolderState, type ProjectCheck, type ProjectWhy, type WorkflowsHost } from "./host";
+import {
+  bindingOf,
+  hookKind,
+  HOOKS_MAX,
+  markListed,
+  newGitHubSecret,
+  newHookId,
+  noteDelivery,
+  provideHookDesk,
+  readHookBindings,
+  saveHookBindings,
+  stripeSecretOk,
+  type HookAnswer,
+  type HookBindings,
+  type HookDelivery,
+  type HookDesk,
+  type HookEvent,
+  type HookRoad,
+} from "./hooks";
 
 /** What a run needs of the sessions store: the very calls a person's own lane goes through. */
 type WorkflowSessions = Pick<SessionsStore, "getState" | "subscribe" | "loadAgents" | "startWorkflowLane" | "send" | "chatKey" | "onChatEvent">;
@@ -62,6 +87,8 @@ export interface WorkflowsState {
   allowed: Allowances;
   /** why the last run asked for did not start, by workflow file, whichever way it was asked for; cleared when one starts */
   refused: Record<string, RunRefusal>;
+  /** item 109: which webhook address starts which workflow file (hooks.ts) */
+  hooks: HookBindings;
 }
 
 /** Why a run did not start. `off`, `running` and `unreadable` are Run now's own; the rest are kept in the history too. */
@@ -70,6 +97,13 @@ export type RunRefusal = "off" | "running" | "unreadable" | BlockWhy;
 /** Why Allow did not record an allowance: the file is not the text the page showed, or its project is not one a run may start
  *  in. */
 export type AllowRefusal = "changed" | ProjectWhy;
+
+/** Why the card could not make or change a webhook address (item 109): the relay's answer, or the page's own reason. */
+export type HookRefusal = Exclude<HookAnswer, "kept"> | "not_allowed" | "no_webhook" | "exists" | "bad_secret" | "gone" | "binding_save_failed";
+
+/** What making an address, or a new secret for one, came to. `secret` is GitHub's, to show once; a Stripe address has none
+ *  yet, and waits for the person to paste Stripe's. */
+export type HookMade = { ok: true; id: string; secret: string | null } | { ok: false; why: HookRefusal };
 
 const RUNS_KEY = "manut.workflows.runs";
 const CLOCK_KEY = "manut.workflows.clock";
@@ -104,6 +138,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     live: {},
     allowed: readAllowances(),
     refused: {},
+    hooks: readHookBindings(),
   };
   let seq = 0;
   const set = (patch: Partial<WorkflowsState>) => {
@@ -141,15 +176,18 @@ export function createWorkflows(deps: WorkflowDeps) {
     return next;
   };
 
-  /** Read the folder again. A file that cannot be read is listed with why, and nothing is written there. */
-  const refresh = async () => {
+  /** Read the folder again. A file that cannot be read is listed with why, and nothing is written there. Says whether the
+   *  folder was read: when it was not, the files listed are the last read's. */
+  const refresh = async (): Promise<boolean> => {
     try {
       const f = await host.read();
       const files = readFolder(f.files);
       noteSeen(files);
-      set({ folder: { path: f.path, state: f.state, more: f.more }, files, allowed: readAllowances() });
+      set({ folder: { path: f.path, state: f.state, more: f.more }, files, allowed: readAllowances(), hooks: readHookBindings() });
+      return true;
     } catch {
       set({ folder: { ...state.folder, state: "unreadable" } });
+      return false;
     }
   };
 
@@ -190,25 +228,29 @@ export function createWorkflows(deps: WorkflowDeps) {
     set({ refused });
   };
 
-  /** A run of `wf` that did not start, kept as skipped with why and said on its card. */
-  const skip = (wf: Workflow, by: RunRec["by"], why: BlockWhy, due?: number): RunRefusal => {
-    addRun({ id: newId(), file: wf.file, name: wf.name, by, at: due ?? now(), ...(due !== undefined ? { due } : {}), steps: wf.steps.length, reached: 0, state: "skipped", why });
+  /** A run of `wf` that did not start, kept as skipped with why and said on its card. `event`: the webhook's (item 109). */
+  const skip = (wf: Workflow, by: RunRec["by"], why: BlockWhy | "off", due?: number, event?: HookEvent): RunRefusal => {
+    addRun({ id: newId(), file: wf.file, name: wf.name, by, at: due ?? now(), ...(due !== undefined ? { due } : {}), ...(event ? { event } : {}), steps: wf.steps.length, reached: 0, state: "skipped", why });
     setRefused(wf.file, why);
     return why;
   };
 
-  /** Start a run of `wf`: its lane, with step 1 as the first message. `wf` is the file as read just now. */
-  const begin = async (wf: Workflow, by: RunRec["by"], due?: number): Promise<RunRefusal | null> => {
+  /** Start a run of `wf`: its lane, with step 1 as the first message. `wf` is the file as read just now. `event`: the webhook
+   *  whose delivery started it (item 109), kept with the run. `still`: whether its address is still kept, asked again after
+   *  each wait, so an address stopped while its delivery waited starts no lane. */
+  const begin = async (wf: Workflow, by: RunRec["by"], due?: number, event?: HookEvent, still?: () => boolean): Promise<RunRefusal | null> => {
     if (!workflowSettings().on) return "off";
+    const tag = event ? { event } : {};
     if (state.live[wf.file]) {
-      // one run of a workflow at a time: a time that comes while the last run still goes is skipped, and says so
-      if (by === "schedule") addRun({ id: newId(), file: wf.file, name: wf.name, by, at: due ?? now(), ...(due !== undefined ? { due } : {}), steps: wf.steps.length, reached: 0, state: "skipped", why: "busy" });
+      // one run of a workflow at a time: a time or a webhook's delivery that comes while the last run still goes is skipped, and
+      // says so; a person's press is told on the card instead
+      if (by !== "person") addRun({ id: newId(), file: wf.file, name: wf.name, by, at: due ?? now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "skipped", why: "busy" });
       return "running";
     }
     // only the exact text the person allowed: the allowances are read again here, so a record that cannot be read allows nothing
     const allowances = readAllowances();
     const standing = standingOf(wf, allowances);
-    if (standing !== "allowed") return skip(wf, by, standing, due);
+    if (standing !== "allowed") return skip(wf, by, standing, due, event);
     const allowedProject = allowances[wf.file].project;
     const id = newId();
     // the run holds its place before anything is awaited, so a second press or time meanwhile is "running", never a second run
@@ -229,16 +271,26 @@ export function createWorkflows(deps: WorkflowDeps) {
     }
     if (block || !("real" in project) || state.live[wf.file]?.run !== id) {
       free();
-      return skip(wf, by, block ?? "unchecked", due);
+      return skip(wf, by, block ?? "unchecked", due, event);
+    }
+    if (still && !still()) {
+      free();
+      return skip(wf, by, "withdrawn", due, event);
     }
     setRefused(wf.file, null);
-    addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), steps: wf.steps.length, reached: 0, state: "running" });
+    addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running" });
     const ss = deps.sessions();
     if (ss.getState().agents === null) await ss.loadAgents().catch(() => undefined);
     // the agent must be one a person could start a lane with now: installed, on in Settings › Providers, and a chat here
     if (!chatAgents(offeredAgents(ss.getState().agents ?? []), []).some((a) => a.id === wf.agent)) {
       endRun(id, "failed", "agent");
       return null;
+    }
+    // the agents may have been read just now: the address may have been stopped meanwhile
+    if (still && !still()) {
+      endRun(id, "skipped", "withdrawn");
+      setRefused(wf.file, "withdrawn");
+      return "withdrawn";
     }
     const made = (sid: string) => {
       const l = state.live[wf.file];
@@ -252,8 +304,13 @@ export function createWorkflows(deps: WorkflowDeps) {
       // way a run starts (the clock, and whatever starts one later) makes its lane as the app's own doing, so the shell reads
       // the repository's own config first and makes nothing while it names a program or another address
       const unattended = by !== "person";
-      const started = await ss.startWorkflowLane({ agent: wf.agent as AgentId, cwd: project.real, workflow: wf.name, first: wf.steps[0], unattended, made });
-      if (started === "no_lane") {
+      // a webhook's run (item 109) is asked again inside the lane's own start, after its branch is read and before its agent
+      const started = await ss.startWorkflowLane({ agent: wf.agent as AgentId, cwd: project.real, workflow: wf.name, first: wf.steps[0], unattended, made, ...(still ? { still } : {}) });
+      if (started === "withdrawn") {
+        endRun(id, "skipped", "withdrawn");
+        setRefused(wf.file, "withdrawn");
+        refusal = "withdrawn";
+      } else if (started === "no_lane") {
         endRun(id, "skipped", "no_lane");
         setRefused(wf.file, "no_lane");
         refusal = "no_lane";
@@ -312,6 +369,57 @@ export function createWorkflows(deps: WorkflowDeps) {
       else if (r.status === "exited") endRun(l.run, "failed", "ended", r.error);
       else if (r.view === "terminal") endRun(l.run, "stopped", "interrupted");
     }
+  };
+
+  // ---- webhooks (item 109) -------------------------------------------------------------------
+
+  const saveHooks = (bindings: HookBindings) => {
+    saveHookBindings(bindings);
+    // read back, so the page never shows an address the storage did not keep
+    set({ hooks: readHookBindings() });
+  };
+
+  /** One delivery the relay held for this Mac. It starts the workflow its address is bound to only through `begin`, as nobody's
+   *  press; every way it does not start is kept as skipped with why. Resolves once it is one or the other, so the relay can be
+   *  told it was taken. */
+  const deliver = async (d: HookDelivery): Promise<void> => {
+    const binding = readHookBindings()[d.hook];
+    // an address this Mac no longer keeps starts nothing; the relay lets it go at its next ready
+    if (!binding) return;
+    // taken at most once: noted before anything starts, so a delivery the relay sends again never starts a second run
+    if (!noteDelivery(d, now())) return;
+    // the folder as it is now: a read that failed leaves the last read's files listed, which are not what the file says now
+    const read = await refresh();
+    const wf = read ? workflowOf(binding.file) : null;
+    if (!wf) {
+      addRun({ id: newId(), file: binding.file, name: binding.file, by: "webhook", event: d.event, at: now(), steps: 0, reached: 0, state: "skipped", why: "unreadable" });
+      return;
+    }
+    // the person may have stopped the address while the folder was read, and may still while the run is being started
+    const still = () => readHookBindings()[d.hook]?.file === binding.file;
+    if (!still()) {
+      skip(wf, "webhook", "withdrawn", undefined, d.event);
+      return;
+    }
+    if (!workflowSettings().on) {
+      skip(wf, "webhook", "off", undefined, d.event);
+      return;
+    }
+    // the allowed file must name this very event: a file that dropped or changed its webhook is not started by the old one
+    if (wf.webhook !== d.event || binding.event !== d.event) {
+      skip(wf, "webhook", "event", undefined, d.event);
+      return;
+    }
+    await begin(wf, "webhook", undefined, d.event, still);
+  };
+
+  const hookDesk: HookDesk = {
+    wanted: () => new Set(Object.keys(readHookBindings())),
+    deliver,
+    listed(ids) {
+      // an address the relay lists is kept there, whether or not its answer reached the page
+      if (ids && markListed(ids)) set({ hooks: readHookBindings() });
+    },
   };
 
   // ---- the clock ----------------------------------------------------------------------------
@@ -409,6 +517,64 @@ export function createWorkflows(deps: WorkflowDeps) {
         for (const [file, l] of Object.entries(state.live)) setLive(file, { ...l, stopAfter: l.stopAfter ?? "off" });
       }
     },
+    /** The relay link's side of webhooks (item 109, remote/host.ts). */
+    hookDesk,
+    /** "Make a webhook address" on an allowed workflow's card, for the event its file names. GitHub's address is kept by the relay
+     *  with a secret made here, which the page shows once; a Stripe address waits for the secret Stripe makes. The binding is
+     *  saved before the relay is asked, so a `ready` meanwhile does not let the new address go. */
+    async makeHook(file: string, road: HookRoad): Promise<HookMade> {
+      await refresh();
+      const wf = workflowOf(file);
+      if (!wf?.webhook) return { ok: false, why: "no_webhook" };
+      if (standingOf(wf, readAllowances()) !== "allowed") return { ok: false, why: "not_allowed" };
+      const bindings = readHookBindings();
+      if (bindingOf(bindings, file)) return { ok: false, why: "exists" };
+      if (Object.keys(bindings).length >= HOOKS_MAX) return { ok: false, why: "hook_limit" };
+      const id = newHookId();
+      const event = wf.webhook;
+      saveHooks({ ...bindings, [id]: { file, event, at: now(), kept: false } });
+      // storage may refuse the write (full, or none): an address this Mac did not keep would start nothing, so none is made
+      if (readHookBindings()[id]?.file !== file) return { ok: false, why: "binding_save_failed" };
+      if (hookKind(event) === "stripe") return { ok: true, id, secret: null };
+      const secret = newGitHubSecret();
+      const answer = await road.keep(id, "github", secret);
+      const after = readHookBindings();
+      if (answer !== "kept") {
+        delete after[id];
+        saveHooks(after);
+        return { ok: false, why: answer };
+      }
+      if (after[id]) saveHooks({ ...after, [id]: { ...after[id], kept: true } });
+      return { ok: true, id, secret };
+    },
+    /** A GitHub address's new secret, made here and shown once: the old one stops working at the server as soon as it is kept. */
+    async newHookSecret(file: string, road: HookRoad): Promise<HookMade> {
+      const hit = bindingOf(readHookBindings(), file);
+      if (!hit || hookKind(hit.binding.event) !== "github") return { ok: false, why: "gone" };
+      const secret = newGitHubSecret();
+      const answer = await road.keep(hit.id, "github", secret);
+      if (answer !== "kept") return { ok: false, why: answer };
+      return { ok: true, id: hit.id, secret };
+    },
+    /** The signing secret the person pasted from Stripe, for the Stripe address bound to `file`. */
+    async keepStripeSecret(file: string, secret: string, road: HookRoad): Promise<HookRefusal | null> {
+      const hit = bindingOf(readHookBindings(), file);
+      if (!hit || hookKind(hit.binding.event) !== "stripe") return "gone";
+      if (!stripeSecretOk(secret)) return "bad_secret";
+      const answer = await road.keep(hit.id, "stripe", secret);
+      if (answer !== "kept") return answer;
+      const after = readHookBindings();
+      if (after[hit.id]) saveHooks({ ...after, [hit.id]: { ...after[hit.id], kept: true } });
+      return null;
+    },
+    /** "Stop this address": forgotten here at once, and at the server now while the relay link is up, else at its next ready. */
+    stopHook(id: string, road: HookRoad) {
+      const bindings = readHookBindings();
+      if (!bindings[id]) return;
+      delete bindings[id];
+      saveHooks(bindings);
+      road.drop(id);
+    },
     /** Settings › Workflows' "Skipped runs kept": the history is bounded again at once. */
     setSkippedKept(n: number) {
       setWorkflowSettings({ skippedKept: n });
@@ -436,7 +602,12 @@ export type WorkflowsStore = ReturnType<typeof createWorkflows>;
 let singleton: WorkflowsStore | null = null;
 /** The app's one workflows store, on the app's sessions and store. */
 export function getWorkflows(): WorkflowsStore {
-  return (singleton ??= createWorkflows({ sessions: getSessions, store: getStore }));
+  if (!singleton) {
+    singleton = createWorkflows({ sessions: getSessions, store: getStore });
+    // the relay link's deliveries come to this store (item 109, hooks.ts `appHookDesk`)
+    provideHookDesk(singleton.hookDesk);
+  }
+  return singleton;
 }
 
 /** Called once as the app opens (App.tsx): the clock runs from then until the app closes. */

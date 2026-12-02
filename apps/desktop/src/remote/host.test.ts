@@ -7,6 +7,8 @@ import { settle } from "./testkit/clock";
 import { PLAIN } from "./testkit/chats";
 import { macHarness, pairPhone, turnOn, waitFor } from "./testkit/harness";
 import type { DoorShell } from "./door";
+import { HOOK_ANSWER_MS } from "./host";
+import type { HookDelivery, HookDesk } from "../workflows/hooks";
 
 describe("switched off", () => {
   it("opens no socket and makes no key until the switch is turned on", async () => {
@@ -451,5 +453,87 @@ describe("the pairing code and the Tailscale road (item 78f-2d)", () => {
     view = h.remote.snapshot().pairing;
     if (view.phase !== "showing") throw new Error(view.phase);
     expect(readPairingLink(view.link).tailnet).toBe("mac.tail1234.ts.net");
+  });
+});
+
+describe("webhook addresses (item 109)", () => {
+  const A = "A".repeat(42) + "w";
+  const B = "B".repeat(42) + "g";
+  const C = "C".repeat(42) + "Q";
+  const SECRET = "test-only-hook-secret-0123456789";
+  const PR = "github.pull_request.opened" as const;
+  function desk(wanted: string[], deliver: (d: HookDelivery) => Promise<void> = async () => {}) {
+    const listed: (readonly string[] | null)[] = [];
+    const d: HookDesk = { wanted: () => new Set(wanted), deliver, listed: (ids) => void listed.push(ids) };
+    return { desk: d, listed };
+  }
+
+  it("lets go at each ready an address the workflows no longer keep, and hears the relay's answer to the card's keep", async () => {
+    const { desk: hooks, listed } = desk([A]);
+    const h = macHarness({ hooks });
+    h.relay.hooks = [A, B];
+    await turnOn(h);
+    await waitFor(() => listed.length > 0);
+    expect(listed).toEqual([[A, B]]);
+    expect(h.relay.sent("unhook")).toEqual([{ t: "unhook", v: 1, id: B }]);
+    expect(h.remote.snapshot().hooks).toEqual([A, B]);
+    expect(await h.remote.keepHook(C, "github", SECRET)).toBe("kept");
+    expect(h.relay.sent("hook")).toEqual([{ t: "hook", v: 1, id: C, kind: "github", secret: SECRET }]);
+    // the road the card asks through is the same
+    h.remote.hookRoad().drop(C);
+    await waitFor(() => h.relay.sent("unhook").length === 2);
+    expect(h.relay.sent("unhook").at(-1)).toEqual({ t: "unhook", v: 1, id: C });
+  });
+
+  it("answers down while switched off, hooks_off while the relay takes none, and timeout when no answer comes", async () => {
+    const h = macHarness({ hooks: desk([]).desk });
+    expect(await h.remote.keepHook(A, "github", SECRET)).toBe("down");
+    await turnOn(h);
+    expect(h.remote.snapshot().hooks).toBeNull();
+    expect(await h.remote.keepHook(A, "github", SECRET)).toBe("hooks_off");
+    expect(h.relay.sent("hook")).toEqual([]);
+    const quiet = macHarness({ hooks: desk([]).desk });
+    quiet.relay.hooks = [];
+    quiet.relay.answerHooks = false;
+    await turnOn(quiet);
+    const waiting = quiet.remote.keepHook(A, "github", SECRET);
+    await settle();
+    quiet.clock.advance(HOOK_ANSWER_MS);
+    expect(await waiting).toBe("timeout");
+    // the switch going off ends a wait at once, and the relay's list is no longer said
+    const ending = quiet.remote.keepHook(B, "github", SECRET);
+    quiet.remote.turnOff();
+    expect(await ending).toBe("down");
+    expect(quiet.remote.snapshot().hooks).toBeUndefined();
+  });
+
+  it("hands deliveries to the workflows one at a time, in the relay's order, and says taken after each is handled", async () => {
+    const order: string[] = [];
+    let release: (() => void) | null = null;
+    const { desk: hooks } = desk([A], async (d) => {
+      order.push(`start ${d.id}`);
+      if (d.id === "d-1") await new Promise<void>((resolve) => (release = resolve));
+      order.push(`end ${d.id}`);
+    });
+    const h = macHarness({ hooks });
+    h.relay.hooks = [A];
+    await turnOn(h);
+    h.relay.tellMac({ t: "delivery", v: 1, hook: A, id: "d-1", event: PR, at: 1 });
+    h.relay.tellMac({ t: "delivery", v: 1, hook: A, id: "d-2", event: PR, at: 2 });
+    await settle();
+    expect(order).toEqual(["start d-1"]);
+    expect(h.relay.sent("taken")).toEqual([]);
+    release!();
+    await waitFor(() => h.relay.sent("taken").length === 2);
+    expect(order).toEqual(["start d-1", "end d-1", "start d-2", "end d-2"]);
+    expect(h.relay.sent("taken")).toEqual([{ t: "taken", v: 1, hook: A, id: "d-1" }, { t: "taken", v: 1, hook: A, id: "d-2" }]);
+  });
+
+  it("takes a delivery the workflows could not handle, so the relay does not send it again", async () => {
+    const h = macHarness({ hooks: desk([A], async () => { throw new Error("the folder could not be read"); }).desk });
+    h.relay.hooks = [A];
+    await turnOn(h);
+    h.relay.tellMac({ t: "delivery", v: 1, hook: A, id: "d-1", event: PR, at: 1 });
+    await waitFor(() => h.relay.sent("taken").length === 1);
   });
 });

@@ -35,6 +35,17 @@
 >   shows the device connected, as first delivery does (the same section). So the hash is kept as the token is: nothing
 >   logs it (the `Debug` of `DeviceEntry` in `remote_door.rs` and of the vault's `Device` in `remote_keys.rs`, which
 >   leaves out K too, shows neither), and Unpair revokes it with the token.
+> - **Webhook addresses (item 109, 2 Dec 2026).** A new power and a new secret at the API, built switched off
+>   (`HOOKS_ENABLED`, with `RELAY_ENABLED`): an address (`/v1/inbound/hook/<id>`) whose delivery starts one workflow the
+>   person allowed, on the Mac, in its careful lane (`docs/remote-access.md`, "Threads started by a webhook"). The address
+>   names no Mac, so RT-2's unpublished host id holds; it is no credential. Its signing secret is kept by the address's own
+>   Durable Object (`HookObject`, `hook:<id>`), written only by that Mac's relay object over its authenticated socket, and
+>   never by the relay object's storage. The address's object checks each signature in constant time before it reads
+>   anything, refuses a stale delivery as a forged one, remembers each delivery id for three days, and passes on only the
+>   delivery's id, event and time. What remains: whoever controls the API holds every address's secret, so the relay
+>   operator could start a workflow that has an address, one run at a time; that run asks the person before anything
+>   public, costly or irreversible, as every run does. Stop this address keeps any further delivery from starting a run, and
+>   closing the lane ends one already going. Section 6 gains rows below.
 
 **Date:** 9 Nov 2026 · **Revision:** v1.1 · **Task:** A0.1 (M0) in [`phase1-track-a-remote-2026-11-09.md`](../plans/phase1-track-a-remote-2026-11-09.md)
 **Status:** Draft for the owner's security sign-off (gate G6). Nothing it describes is built yet unless a line says **Existing**, and none of it has been audited.
@@ -248,6 +259,9 @@ cell says otherwise. Retention values are provisional until G9 (D12).
 | Push kind and time (A7) | The object, and Apple | Not stored; Workers Logs may record the event | As below |
 | Stream numbers and close codes | The object | Socket tags, in memory | One connection |
 | Session bytes, which are ciphertext | The object, in flight | Never stored or logged (A4c) | In flight only |
+| Webhook address ids and kinds (item 109) | The Mac's `hook` messages | `hooks` | Until the Mac's `unhook`, or deletion |
+| A webhook address's signing secret (item 109) | The Mac's `hook` message, in flight; the address's own object | Not in the relay object: the address's object keeps it, with this Mac's host id, under `claim` | Until the Mac lets the address go, or the relay forgets the Mac |
+| A webhook delivery's id, event and time (item 109) | The Worker and the address's object, which read the sender's signed body for its event and freshness only | `held:<address>:<id>` in the relay object until the Mac takes it; the id alone as `seen:<id>` in the address's object; never the body | Held: 24 hours at most. Seen: three days |
 
 The relay never sees prompts, replies, task titles, project names, paths, commands, approvals,
 diffs, attachments or provider credentials. It does see their sizes and their timing.
