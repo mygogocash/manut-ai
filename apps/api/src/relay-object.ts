@@ -158,6 +158,11 @@ export class RelayObject extends DurableObject {
   /// thirty lets a person make all twenty addresses in one hour and try some again, and holds a host id that loops to
   /// one claim every two minutes.
   static hooksPerHour = 30;
+  /// How long the relay waits for an address's object to answer a claim or a release (item 109a): twice the Mac's own
+  /// wait for an answer (HOOK_ANSWER_MS, 15 seconds, apps/desktop/src/remote/host.ts), so the relay never gives up on a
+  /// claim the Mac still waits for, and an object that never answers holds the Mac's turn, and the alarm behind it, for
+  /// half a minute at most. A claim that runs out of time is a failed one, though the object may still store it after.
+  static hookCallMs = 30_000;
   /// How long a webhook delivery waits for the Mac (item 109): a day, from when the API took it.
   static holdMs = DAY_MS;
 
@@ -651,9 +656,9 @@ export class RelayObject extends DurableObject {
   /// keeps. The secret goes to the address's own object, which takes it only for this Mac; this object keeps the id and
   /// the kind. The Mac hears `hook` with the id once it is kept, or `error` with the id and why: `hooks_off` while
   /// webhooks are off, `hook_limit` past MAX_HOOKS, `hook_taken` for an address another Mac holds, `hook_failed` when the
-  /// address's object could not be asked or would not keep it, and also past `hooksPerHour` `hook` messages in this
-  /// clock hour (item 109a), which an honest Mac never reaches and for which the Mac's words for `hook_failed`, to try
-  /// again, are right.
+  /// address's object could not be asked, would not keep it or did not answer within `hookCallMs`, and also past
+  /// `hooksPerHour` `hook` messages in this clock hour (item 109a), which an honest Mac never reaches and for which the
+  /// Mac's words for `hook_failed`, to try again, are right.
   ///
   /// The address is kept here before its object is asked, and that is undone if the claim fails (item 109a): while the
   /// claim is out, the object may already have stored it and pass on a delivery (Stripe's endpoint exists before its
@@ -686,12 +691,13 @@ export class RelayObject extends DurableObject {
     }
     let status = 0;
     try {
-      status = (await stub.fetch(new Request("https://hook/claim", {
+      status = (await this.askHook(stub, new Request("https://hook/claim", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id, host, kind, secret }),
       }))).status;
     } catch {
+      // Not reached, or no answer within `hookCallMs`: a failed claim.
       status = 0;
     }
     const now = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
@@ -753,15 +759,17 @@ export class RelayObject extends DurableObject {
     await this.ctx.storage.delete(`held:${hook}:${id}`);
   }
 
-  /// Asks each address's object to forget this Mac. A failure is left: that object forgets at its next delivery, which
-  /// this object refuses for an address it does not keep.
+  /// Asks each address's object to forget this Mac, each within `hookCallMs`. A failure is left: that object forgets at
+  /// its next delivery, which this object refuses for an address it does not keep.
   private async releaseHooks(ids: readonly string[], known?: string): Promise<void> {
     if (ids.length === 0) return;
     const host = known ?? (await this.hostId());
     if (host === null) return;
     await Promise.all(ids.map(async (id) => {
+      const stub = this.hookStub(id);
+      if (stub === null) return;
       try {
-        await this.hookStub(id)?.fetch(new Request("https://hook/claim", {
+        await this.askHook(stub, new Request("https://hook/claim", {
           method: "DELETE",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ host }),
@@ -770,6 +778,24 @@ export class RelayObject extends DurableObject {
         // Left for the object to notice.
       }
     }));
+  }
+
+  /// One call to an address's object, given up after `hookCallMs` as a failed one (item 109a): an object that never
+  /// answers must not hold the Mac's turn, or the alarm waiting behind it, for ever. The call itself is not stopped, so
+  /// the object may still do what it asked after; the timer is cleared as soon as either side settles.
+  private async askHook(stub: DurableObjectStub, request: Request): Promise<Response> {
+    const call = stub.fetch(request);
+    // A failure that comes after the deadline is nobody's to hear.
+    call.catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("deadline")), RelayObject.hookCallMs);
+    });
+    try {
+      return await Promise.race([call, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /// Item 109: an address's object passes on a delivery it checked. It is held for the Mac, under its address and id

@@ -1007,6 +1007,31 @@ describe("the relay bounds what one Mac asks of the addresses' objects (item 109
     }
   });
 
+  it("gives up on an address's object that does not answer within hookCallMs: the Mac hears hook_failed, and its next hook is handled", async () => {
+    // longer than the Mac's own wait for the answer (HOOK_ANSWER_MS, 15 seconds, apps/desktop/src/remote/host.ts), so the
+    // relay never gives up on a claim the Mac still waits for
+    expect(RelayObject.hookCallMs).toBeGreaterThan(15_000);
+    const original = RelayObject.hookCallMs;
+    RelayObject.hookCallMs = 50;
+    try {
+      const host = await freshHost();
+      const { mac } = await connectMac(host);
+      const stuck = newAddress();
+      const asked: string[] = [];
+      await standIn(host, async (request, real) => {
+        asked.push(request.method);
+        // the claim, and the release that follows its failure, never answer
+        return asked.length <= 2 ? new Promise<Response>(() => {}) : real.fetch(request);
+      });
+      expect(await keepHook(mac, stuck)).toEqual({ t: "error", v: 1, code: "hook_failed", id: stuck });
+      expect(asked).toEqual(["PUT", "DELETE"]);
+      expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({});
+      const other = newAddress();
+      expect(await keepHook(mac, other)).toEqual({ t: "hook", v: 1, id: other });
+    } finally {
+      RelayObject.hookCallMs = original;
+    }
+  });
 });
 
 describe("a Stripe event is fresh by its own signed time (item 109a)", () => {
