@@ -59,7 +59,7 @@ final class KeychainDocumentTests: XCTestCase {
     let doc = document()
     XCTAssertNil(try doc.read(reason: "Unlock your Macs"))
     let query = try XCTUnwrap(keychain.calls.first?.query)
-    XCTAssertEqual(query[kSecAttrService as String] as? String, "xyz.manut.phone")
+    XCTAssertEqual(query[kSecAttrService as String] as? String, "xyz.manut.ios")
     XCTAssertEqual(query[kSecAttrAccount as String] as? String, "machines")
     XCTAssertEqual(query[kSecReturnData as String] as? Bool, true)
     XCTAssertEqual(query[kSecAttrSynchronizable as String] as? Bool, false)

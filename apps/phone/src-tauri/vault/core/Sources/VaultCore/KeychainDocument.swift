@@ -51,7 +51,8 @@ public struct SystemKeychain: KeychainCalls {
 /// keychain), and only after Face ID or the passcode. One `LAContext` is kept for the app's life and handed to every
 /// call, so the person unlocks it once a launch: the first read asks, and writing after a pairing asks nothing more.
 public final class KeychainDocument {
-  public static let service = "xyz.manut.phone"
+  // The app's bundle ID, which is the usual name for an app's own item.
+  public static let service = "xyz.manut.ios"
   public static let account = "machines"
   public static let accessible = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
   public static let presence: SecAccessControlCreateFlags = .userPresence

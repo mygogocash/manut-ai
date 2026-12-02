@@ -43,7 +43,8 @@ Practice mode only, and the tour builds for the dev API. Nothing here signs the 
 
 ## What waits for the owner's Apple account (item 243)
 
-- **The team ID and signing.** Nothing here names a team; the Simulator needs none.
+- **The team ID and signing.** Nothing here names a team; the Simulator needs none. The App ID the owner registers is
+  the app's bundle ID, `xyz.manut.ios` (`docs/owner-setup.md`, step 3).
 - **Passkeys.** The associated-domains entitlement (`webcredentials:` the API's host), `apple-app-site-association` on
   manut.xyz naming the app by team ID, and a small Swift plugin answering `create` and `get` through
   AuthenticationServices in place of `noPasskeysYet`. Until then a pairing stops with `no_passkeys` before the code is
