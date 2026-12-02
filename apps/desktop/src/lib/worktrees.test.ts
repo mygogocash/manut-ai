@@ -1,7 +1,7 @@
 // Settings › Worktrees' saved choices (src/lib/worktrees.ts): the defaults, what a damaged or hand-edited value becomes, and when
 // a merged clean-up is due.
 import { beforeEach, describe, expect, it } from "vitest";
-import { CLEAN_EVERY_MS, cleanupDue, lastCleanup, markCleanup, parseProjectWorktrees, parseWorktrees, prefixProblem, projectsWithOwnWorktrees, projectWorktrees, setProjectWorktrees, setWorktreeSettings, startOf, WORKTREE_DEFAULTS, worktreeSettings } from "./worktrees";
+import { CLEAN_EVERY_MS, cleanupDue, forgetProjectWorktrees, lastCleanup, markCleanup, parseProjectWorktrees, parseWorktrees, prefixProblem, projectsWithOwnWorktrees, projectWorktrees, setProjectWorktrees, setWorktreeSettings, startOf, WORKTREE_DEFAULTS, worktreeSettings } from "./worktrees";
 import { sparseProblem } from "./worktrees";
 
 const store = new Map<string, string>();
@@ -112,5 +112,88 @@ describe("one project's own choices (item 99)", () => {
     expect(parseProjectWorktrees("{not json")).toEqual({});
     setProjectWorktrees("/w/a", { prefix: "Bad Prefix" });
     expect(projectWorktrees("/w/a")).toEqual({});
+  });
+});
+
+describe("forgetting a project's choices that make the app do more (item 99d, as source control's, 99c)", () => {
+  const RAW = "manut.worktrees.projects";
+
+  it("forgets the choices that are on and make the app do more, for that project and no other, however its folder is spelled", () => {
+    setWorktreeSettings({ remote: false, cleanDeleted: false, cleanMerged: false });
+    setProjectWorktrees("/w/shop", { remote: true, cleanDeleted: true, cleanMerged: true });
+    setProjectWorktrees("/w/other", { remote: true, cleanMerged: true });
+    expect(worktreeSettings("/w/shop")).toMatchObject({ remote: true, cleanDeleted: true, cleanMerged: true });
+    expect(forgetProjectWorktrees("/w/shop/")).toMatchObject({ changed: true });
+    expect(JSON.parse(store.get(RAW)!)).toEqual({ "/w/other": { remote: true, cleanMerged: true } });
+    expect(projectsWithOwnWorktrees()).toEqual(["/w/other"]);
+    // whatever is checked out at that path next starts on every project's choices: nothing fetches, nothing is removed
+    expect(worktreeSettings("/w/shop")).toEqual(worktreeSettings());
+    expect(worktreeSettings("/w/shop")).toMatchObject({ remote: false, cleanDeleted: false, cleanMerged: false });
+    expect(projectWorktrees("/w/other")).toEqual({ remote: true, cleanMerged: true });
+  });
+
+  it("never loosens a stricter choice: an own no stays, as do the prefix and the sparse folders, so a folder that stays on screen does not start doing more", () => {
+    setWorktreeSettings({ remote: true, cleanDeleted: true, cleanMerged: true });
+    setProjectWorktrees("/w/shop", { remote: false, cleanDeleted: false, cleanMerged: false, prefix: "shop/", sparse: ["apps/web"] });
+    const before = store.get(RAW);
+    // an own no and the rest are what is kept already: nothing to forget, so nothing is written
+    expect(forgetProjectWorktrees("/w/shop")).toMatchObject({ changed: false });
+    expect(store.get(RAW)).toBe(before);
+    expect(worktreeSettings("/w/shop")).toMatchObject({ remote: false, cleanDeleted: false, cleanMerged: false, prefix: "shop/", sparse: ["apps/web"] });
+    // one that is on goes beside one that is off, which stays
+    setProjectWorktrees("/w/shop", { remote: true });
+    expect(forgetProjectWorktrees("/w/shop")).toMatchObject({ changed: true });
+    expect(projectWorktrees("/w/shop")).toEqual({ cleanDeleted: false, cleanMerged: false, prefix: "shop/", sparse: ["apps/web"] });
+    // so every project's remote start is on again for it, and the two it turned off still are
+    expect(worktreeSettings("/w/shop")).toMatchObject({ remote: true, cleanDeleted: false, cleanMerged: false });
+  });
+
+  it("forgets the project outright when it set nothing else, and does nothing, writing nothing, for one that set none", () => {
+    setProjectWorktrees("/w/shop", { cleanMerged: true });
+    setProjectWorktrees("/w/other", { prefix: "other/" });
+    expect(forgetProjectWorktrees("/w/shop")).toMatchObject({ changed: true });
+    expect(projectsWithOwnWorktrees()).toEqual(["/w/other"]);
+    const before = store.get(RAW);
+    expect(forgetProjectWorktrees("/w/never-set")).toMatchObject({ changed: false });
+    expect(forgetProjectWorktrees("")).toMatchObject({ changed: false });
+    expect(forgetProjectWorktrees("/w/other")).toMatchObject({ changed: false });
+    expect(store.get(RAW)).toBe(before);
+  });
+
+  it("is told as not kept, and changes nothing, when storage refuses the write", () => {
+    setProjectWorktrees("/w/shop", { remote: true });
+    const before = store.get(RAW);
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => {} };
+    expect(forgetProjectWorktrees("/w/shop")).toBeNull();
+    expect(store.get(RAW)).toBe(before);
+    expect(projectWorktrees("/w/shop")).toEqual({ remote: true });
+  });
+
+  it("hands back a way to put the choices back that says whether this Mac kept it, and puts back only what the project has no choice for now", () => {
+    setProjectWorktrees("/w/shop", { remote: true, cleanMerged: true, prefix: "shop/" });
+    setProjectWorktrees("/w/other", { cleanDeleted: true });
+    const forgot = forgetProjectWorktrees("/w/shop");
+    expect(projectWorktrees("/w/shop")).toEqual({ prefix: "shop/" });
+    // the person set another project's choices, and a prefix and a merged clean-up of this project's, before the undo
+    setProjectWorktrees("/w/other", { remote: true });
+    setProjectWorktrees("/w/shop", { prefix: "mine/", cleanMerged: false });
+    expect(forgot!.undo()).toBe(true);
+    // what was forgotten is back unless the project chose again meanwhile: the remote start returns, the merged clean-up stays off
+    expect(projectWorktrees("/w/shop")).toEqual({ remote: true, cleanMerged: false, prefix: "mine/" });
+    expect(projectWorktrees("/w/other")).toEqual({ cleanDeleted: true, remote: true });
+  });
+
+  it("says when storage refused the putting back, and the choices are still forgotten, so whoever holds the undo can try again", () => {
+    setProjectWorktrees("/w/shop", { remote: true, cleanMerged: true });
+    const forgot = forgetProjectWorktrees("/w/shop");
+    expect(projectsWithOwnWorktrees()).toEqual([]);
+    const ok = (globalThis as { localStorage?: unknown }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => {} };
+    expect(forgot!.undo()).toBe(false);
+    expect(projectsWithOwnWorktrees()).toEqual([]);
+    // storage keeps what it is given again, and the same undo puts them back
+    (globalThis as { localStorage?: unknown }).localStorage = ok;
+    expect(forgot!.undo()).toBe(true);
+    expect(projectWorktrees("/w/shop")).toEqual({ remote: true, cleanMerged: true });
   });
 });

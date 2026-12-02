@@ -237,4 +237,37 @@ describe("forgetting a project's choices (the lead's review of item 99, 99c)", (
     expect(sourceSettings("/w/shop")).toEqual(seen);
     expect(projectSource("/w/other")).toEqual({ autoPull: true });
   });
+
+  it("says whether this Mac kept the putting back, and the choices are still forgotten when it did not, so whoever holds the undo can try again (item 99d)", () => {
+    setProjectSource("/w/shop", { mergeMethod: "squash", dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    expect(projectSource("/w/shop")).toEqual({});
+    const ok = (globalThis as { localStorage?: unknown }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => {} };
+    expect(forgot!.undo()).toBe(false);
+    expect(projectSource("/w/shop")).toEqual({});
+    (globalThis as { localStorage?: unknown }).localStorage = ok;
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash", dropCredits: true });
+  });
+
+  it("puts back only what the project has no choice for by then, and touches no other project's, so a try later never overwrites what the person chose (item 99d)", () => {
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash", dropCredits: true });
+    setProjectSource("/w/other", { autoPull: true });
+    const forgot = forgetProjectSource("/w/shop");
+    // the person chose a method for the folder, and set another project's choices, before the undo
+    setProjectSource("/w/shop", { mergeMethod: "rebase" });
+    setProjectSource("/w/other", { dropCredits: true });
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ autoPull: false, mergeMethod: "rebase", dropCredits: true });
+    expect(projectSource("/w/other")).toEqual({ autoPull: true, dropCredits: true });
+  });
+
+  it("is told as not kept when the record is full: a project past the hundredth is dropped by every reader, so it is not told as kept (item 99d)", () => {
+    setProjectSource("/w/shop", { dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    for (let i = 0; i < 100; i++) setProjectSource(`/w/p${i}`, { dropCredits: true });
+    expect(forgot!.undo()).toBe(false);
+    expect(projectSource("/w/shop")).toEqual({});
+  });
 });

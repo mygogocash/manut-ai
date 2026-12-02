@@ -177,9 +177,13 @@ export function setProjectSource(project: string, patch: { [K in keyof ProjectSo
 /** What forgetting a project's choices did: whether any changed, and how to put them back as they were. */
 export interface Forgot {
   changed: boolean;
-  undo: () => void;
+  /** Puts back what was forgotten, and says whether this Mac kept it: storage can refuse a write (full or blocked) without a word, so
+   *  the choices are read back, and a false means they are still forgotten, which whoever holds this must not lose track of (the
+   *  person's choices are in it, CodeRabbit's finding on PR 151). It puts back only what the project has no choice for by then, so a
+   *  later try never overwrites a choice the person made in between. */
+  undo: () => boolean;
 }
-const NOTHING_FORGOTTEN: Forgot = { changed: false, undo: () => {} };
+export const NOTHING_FORGOTTEN: Forgot = { changed: false, undo: () => true };
 
 /** Forgets project `project`'s own choices, as when its folder is removed from the list (sessions/removeFromList.ts): they are kept by
  *  the folder's path, so ones left behind would be inherited by whatever is checked out at that path next (item 99c). An own
@@ -196,7 +200,6 @@ export function forgetProjectSource(project: string): Forgot | null {
   const keep: ProjectSource | undefined = own.autoPull === false ? { autoPull: false } : undefined;
   // an own "off" and nothing else is already what is kept
   if (keep && Object.keys(own).length === 1) return NOTHING_FORGOTTEN;
-  const was = read(PROJECTS_KEY);
   if (keep) all[key] = keep;
   else delete all[key];
   const text = JSON.stringify(all);
@@ -207,10 +210,17 @@ export function forgetProjectSource(project: string): Forgot | null {
   listeners.emit();
   return {
     changed: true,
+    // The project's entry as it was goes back, under whatever it has now, and not the whole record as it was: a try later in the run
+    // (sessions/removeFromList.ts) must not undo what the person changed for another project meanwhile, nor for this one.
     undo: () => {
-      write(PROJECTS_KEY, was ?? "{}");
+      const now = { ...allProjectSource() };
+      const want: ProjectSource = { ...own, ...now[key] };
+      write(PROJECTS_KEY, JSON.stringify({ ...now, [key]: want }));
       merged.delete(key);
       listeners.emit();
+      // read back through the parser, which is what every reader does, so an entry it would drop (too many projects) is not told as kept
+      const kept = projectSource(project) as Record<string, unknown>;
+      return Object.entries(want).every(([k, v]) => kept[k] === v);
     },
   };
 }
