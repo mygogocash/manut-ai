@@ -35,19 +35,20 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   opening behind `manut.secondWindow`, off; the owner turns it on after `docs/second-window-checks.md`, item 191), the owner's #134 to #136 on GitHub (sign-in codes through Resend, Stripe's payment links, off), and train 22 (pull requests #129 to #131 and Dependabot's #71 and #72: 99's Shortcuts page and source control for one project, 109's threads started by a webhook, off, and 110's phone simulators; the webhook limiter moved off the namespace ids Stripe's had taken, to 2026112365 to 68; 163n's window spec reads Settings › Shortcuts; macOS Rust gated on this Mac while CI's macOS runners waited), and pilot into `main` again (182, pull request #142, at the owner's word,
   after main's #69 and #132 were merged into pilot; `docs/decisions/2026-12-02-owner-answers.md`).
 - In flight: 186 (the owner's deletion rules, on `docs/deletion-rules-options`). The lead's, since 09:55 UTC on 2 Dec:
-  109a (`fix/hooks-review`, Opus on sub2) and 110a (`fix/sims-review`, Opus on sub4), the points the lead's reviews of
-  train 22 left (none a blocker; 109a comes before webhooks are turned on; 110a also takes the ETXTBSY test flake
-  below); and 196 (`chore/one-pr-per-ticket`, Opus on sub4), the lead's routine under the owner's two rules of 2 Dec
-  (one pull request per ticket; alpha as the working branch). Their pull requests: 109a #149, 110a #154, 196 #150,
-  each reviewed by a fresh reviewer and CodeRabbit before it merges alone. Built by the other lead session: 195
+  110a (`fix/sims-review`, Opus on sub4, #154), the points the lead's review of item 110 left, and item 110's ETXTBSY
+  test flake below; and 196 (`chore/one-pr-per-ticket`, Opus on sub4, #150), the lead's routine under the owner's two
+  rules of 2 Dec (one pull request per ticket; alpha as the working branch). Each is reviewed by a fresh reviewer and
+  CodeRabbit before it merges alone; both wait for sub4's five-hour window, which ran out at 13:14 UTC (it resets at
+  14:30 UTC, and the lead resumes their sessions then). Built by the other lead session: 195
   (`ci/alpha`, #148), CI, the nightly build, the dev deploy and Dependabot moved to alpha (until it lands a push to
   alpha runs no CI; pull requests into alpha do), and 200, alpha promoted to `main` automatically on every green run
   (the owner's choice of 2 Dec).
 - Merged into alpha (2 Dec): #143, the backlog sync editing only the board items that differ, since a sync ran out the
   owner's hourly GraphQL limit, which every session shares (checked on the real board: a run with nothing to do makes 0
   board changes); #145, item 194, the one `CI result` check `main`'s ruleset can require (on once a run into `main` has
-  shown it); #151, item 99c, the Shortcuts page's review points (99d holds what its reviews left).
-- Next: 197 (`CI result` failing when an area is true but its job was skipped) and 99d. Everything else waits on the
+  shown it); #151, item 99c, the Shortcuts page's review points (99d holds what its reviews left); #149, item 109a,
+  what had to be fixed before webhooks are turned on (109b holds what its three reviews left, also before 192).
+- Next: 197 (`CI result` failing when an area is true but its job was skipped), 99d and 109b. Everything else waits on the
   owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
   secret any pushed branch's workflow can read; it belongs in a `release` environment limited to `main`) and 199 (a
   person's review of `.github/` changes before they reach `main`), then 191 (turn
