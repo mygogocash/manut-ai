@@ -93,7 +93,7 @@
   // secret), never in this file; until each is set its route answers 503 and
   // nothing reaches Stripe. Its limiter, STRIPE_INBOUND_LIMITER, is bound
   // everywhere and counts the webhook per source address before the switch is
-  // read (docs/turning-on.md, "Stripe payments").
+  // read (docs/turning-on.md, "Stripe payments (test mode first)").
   "main": "src/index.ts",
   "compatibility_date": "2026-09-16",
   // One origin for the pilot (docs/pilot-api.md): this Worker is the front

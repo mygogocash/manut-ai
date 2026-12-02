@@ -164,7 +164,9 @@ try {
   // 2. The pages Worker on its own.
   const pagesBase = await pages.url;
   let home = "";
-  for (const path of ["/approve/tok_123", "/delete/tok_123", "/join/inv_123", "/ops", "/", "/no-such-page"]) {
+  // `/paid` is where Stripe sends an owner back after paying (docs/pilot-api.md, "Stripe payment links"): a page of the
+  // app like the others, served whether or not Stripe payments are on.
+  for (const path of ["/approve/tok_123", "/delete/tok_123", "/join/inv_123", "/paid", "/ops", "/", "/no-such-page"]) {
     for (const headers of NAVIGATIONS) {
       const html = await assertPage(await pages.fetch(new URL(path, pagesBase), { headers }), `pages ${path}`,
         path.startsWith("/join/"));

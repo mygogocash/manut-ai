@@ -123,6 +123,52 @@ request #124 (item 188) ports that code from `backup/feat/owner-line-cards`, off
   Until one does, owners answer from their approval links, and Buddy's answers on the desktop's Connected mode wait.
 - A screen for a shop's consent to cloud work, in the owner's words.
 
+## Stripe payments (test mode first)
+
+The owner decided on 2 Dec 2026 that payments go through Stripe. An operator makes a payment link for a shop's ฿499
+subscription on the console's Pilot gate page, the owner pays by PromptPay or card on Stripe's own page, and Stripe's
+webhook records the payment, which the gate then counts as it counts a slip. It is built and off (`docs/pilot-api.md`,
+"Stripe payment links"), and it is not on the 7 December path: the first ฿499 is due around 21 December. The slip form
+beside it stays as the fallback. Turn it on in dev with Stripe's test mode first, where no money moves.
+
+From the owner: a Stripe account for the business in Thailand, since Stripe offers PromptPay to Thai accounts charging in
+`thb`, with PromptPay turned on in its payment methods settings (https://dashboard.stripe.com/settings/payment_methods);
+and a test-mode API key. A restricted key with Checkout Sessions set to Write is enough: the API makes one call to Stripe,
+`POST /v1/checkout/sessions`, which Stripe's permissions reference says needs only `checkout_session_write`.
+
+1. `npx wrangler secret put STRIPE_SECRET_KEY --env dev`, with the test-mode key.
+2. Stripe's dashboard, in test mode: Workbench › Webhooks › Create an event destination. Choose Your account and the
+   Snapshot payload (the API reads snapshot events and records nothing from thin ones), then two events,
+   `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Choose Webhook endpoint, with the URL
+   `https://dev.manut.xyz/v1/inbound/stripe`.
+3. On the new destination, Reveal secret, then `npx wrangler secret put STRIPE_WEBHOOK_SECRET --env dev` with it.
+4. Switches: Stripe payment links (`stripePayments`).
+
+Check: on the console's Pilot gate page, choose the test shop and press "Make a payment link for" it. The link shows with
+a Copy button and when it expires, and the page says nothing was sent to anyone. Open the link: Stripe's test page asks
+฿499 for "Manut AI subscription", by PromptPay or card. Pay with Stripe's test card 4242 4242 4242 4242, any future
+date and any CVC. Stripe sends the browser to `https://dev.manut.xyz/paid`, which thanks the owner. Then the gate's list
+shows "฿499 by Stripe, pi_…", the payment's reference, the gate counts the shop paid, and the shop's Audit page
+shows the link made and the payment recorded. In Stripe's dashboard, the destination lists the delivery answered 200; a
+delivery Stripe sends again records nothing more. A delivery answered 401 means the signing secret set in step 3 is not
+this destination's. PromptPay in test mode was not tried while this was built, so paying by PromptPay on the test page
+is the next check: either of the two events counts it, once.
+
+If no link is made, the console says why: Stripe's key not set, the key refused by Stripe, Stripe refusing the request
+(with Stripe's error code when it gives one), or Stripe not answering.
+
+What this does not cover yet:
+
+- Live mode: a live key and a live destination with its own signing secret, set the same way, and the owner's go for
+  each environment (staging and production deploys are the owner's).
+- Each month's ฿499 is a new link made by hand: nothing recurring is set up in Stripe.
+- Buddy does not hand out links yet: an operator copies one to the owner.
+- Refunds are not built. A refund moves money, so one built later is an owner's approval through `packages/approval-core`.
+- Manut AI makes no receipt or tax invoice for the payment.
+- Stripe's fee: the gate counts what the owner paid, ฿499, not what reaches the bank after Stripe's fee.
+- The words: Stripe's page names "Manut AI subscription", and the thank-you page is in English. The Thai words are the
+  owner's.
+
 ## Built, and off until the owner says
 
 **The security review of 24 Nov 2026, now fixed:** a review of the API surface added that day found ways a stranger
@@ -147,6 +193,7 @@ waits on the review any more: each waits only for what its row below needs from 
 | Buddy's chat on the API: the owner writes to Buddy from their own session, and each message is one model call billed to the shop's cap (item 102l-1) | `PUT /v1/admin/flags` with `buddyChat` (var `BUDDY_CHAT` is its default, and no environment sets it); until `ANTHROPIC_API_KEY` is set, every message that passes its checks answers `not_configured` | The owner's go, with answers to the chat's four open questions (`docs/connected-chat.md`, still open on 1 Dec 2026), and the key, cap and rate of the row above for real answers. Each shop also needs its owner's consent to cloud work. The desktop's Buddy on Connected uses it since 102l-2 (27 Nov 2026), for an owner whose account is linked to the shop, and no app shows an owner their link code yet ("What turning on does not cover", above). The door's limit (`CHAT_LIMITER`, 60 calls a minute per source address, before the session is checked) is bound in every environment already, counts with the switch off too, and has nothing to set | `docs/pilot-api.md`, "Chat"; `docs/connected-chat.md` |
 | Routines running, and the team's cloud work | `PUT /v1/admin/flags` with `officeRoutines` and `officeCloud` (the console's operator key) | The owner's go. Each shop also gives its own consent to cloud work, from the owner's app or link | `docs/handoff.md`; `docs/pilot-api.md` |
 | Any write that leaves the app (a reply sent, a form submitted, a sheet appended) | `PUT /v1/admin/flags` with `officeExternalWrites`, as well as each write's own approval | The owner's go-ahead, and for the first browser write on a real site (a Shopee chat reply, say) a supervised trial | `docs/browser-control.md` |
+| Stripe payment links for the ฿499 subscription: an operator makes a link on the console's Pilot gate page, the owner pays by PromptPay or card on Stripe's page, and Stripe's webhook records the payment for the gate (the owner's decision of 2 Dec 2026) | Stripe payment links on the Switches page (`stripePayments`; var `STRIPE_PAYMENTS` is its default, and no environment sets it); secrets `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`; the webhook, `https://<API host>/v1/inbound/stripe`, made as an event destination in Stripe's dashboard. The webhook's limit (`STRIPE_INBOUND_LIMITER`, 300 a minute per source address, before the switch is read) is bound in every environment already and has nothing to set | A Stripe account for the business in Thailand with PromptPay on; its test-mode key and destination first, then live ones and the owner's go; and answers on Stripe's fee, receipts and tax invoices, and the Thai words for Stripe's page and the thank-you page. Steps for dev: "Stripe payments (test mode first)", above | `docs/pilot-api.md`, "Stripe payment links"; `docs/decisions/2026-12-02-stripe-subscription-payments.md` |
 | LINE messages coming in | `PUT /v1/admin/flags` with `officeInbound` | A LINE Official Account for a test shop, which the owner is making (1 Dec 2026), its channel connected on the console's Messages tab. Steps for dev: "Turning on for Cohort A", above | `docs/connectors.md`, 1 |
 | Owner messages on LINE: a card for each reply waiting for the owner, and a morning brief at 08:00, from Manut AI's own LINE account (item 188, PRD story US3.2) | Owner messages on LINE on the Switches page (`ownerLine`; var `OWNER_LINE` is its default, and no environment sets it); Manut AI's account set with `POST /v1/admin/pilot/owner-line/account`, which seals its channel secret and access token in the vault; its webhook, `https://<API host>/v1/inbound/owner-line`, entered in the LINE Developers console. The brief's cron trigger (one an environment) is deployed either way and sends nothing while the flag is off | The owner's go; a LINE Official Account for Manut AI with a Messaging API channel; and its plan, since every card and brief is a push counted against Manut AI's monthly quota (the free plan stops at 300, `docs/connectors.md`). Answers to link codes are replies, which are free. The Thai words for the card, the brief and the answers to codes, which are in English now | `docs/pilot-api.md`, "Owner messages on LINE" |
 | Reaching your Mac from your phone: the relay, and its push "Your Mac needs you" (items 78 and 78d) | var `RELAY_ENABLED` set to `"1"`; for the push, secrets `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_PUBLIC_KEY`, made as `docs/remote-access.md` says (one key pair an environment, never in a file) | On in dev since 27 Nov 2026, the owner's choice. Staging and production: a yes for each, the consent notice's words naming the business that runs the relay, and the relay's cost (inside the Workers Paid plan for ten Macs, about $1 above it for a thousand) | `docs/remote-access.md`, `docs/relay-protocol-v1.md` |
@@ -214,7 +261,7 @@ inside the included 5 GB-month. A page opened 10,000 times a month is 10,000 Wor
 | What | Why it waits | Details |
 | --- | --- | --- |
 | LINE: approval cards and the morning brief on LINE, the LINE client, LINE Login | Parked by the owner on 23 November (`backup/feat/owner-line-cards` holds the cards and the brief; draft pull request #124, item 188, ports them onto `pilot/week-1`, off by default). The owner is making Manut AI's own free LINE Official Account for the cards (1 Dec 2026) | `docs/connectors.md`, 1 |
-| Payments: PromptPay billing, payment slips, refunds | Parked by the owner on 23 November | `docs/plan.md` |
+| Payments: the owner's billing page, payment slips, refunds | Parked by the owner on 23 November, except the subscription's payment links through Stripe, built and off since the owner's decision of 2 Dec 2026 ("Stripe payments (test mode first)", above). A refund moves money, so one built later is an owner's approval through `packages/approval-core` | `docs/plan.md`; `docs/decisions/2026-12-02-stripe-subscription-payments.md` |
 | FlowAccount for Ton's books | FlowAccount's Open API is by application, as an app partner, with a 30-day sandbox; each shop needs a Pro Business plan | `docs/connectors.md`, 4a |
 | Shopee, Lazada and Meta | Shopee's chat API is closed; Lazada and Meta need applications | `docs/connectors.md` |
 | A cloud outpost (a browser in Cloudflare instead of this Mac) | Workers Paid, about $8 a month above the plan for ten pilot shops, and the owner's word that shops' sites may be reached from Cloudflare's addresses | `docs/browser-control.md`, "Next slices" |
