@@ -24,6 +24,7 @@ import { CredObject } from "./cred-object";
 import { googleRoute } from "./google-connect";
 import { receiveLinearWebhook } from "./inbound";
 import { hookAddress, hooksEnabled, receiveHook } from "./hooks";
+import { ApnsTokenObject } from "./apns-token-object";
 import { HookIndexObject } from "./hook-index";
 import { HookObject } from "./hook-object";
 import { hooksResealRoute } from "./hooks-reseal";
@@ -39,6 +40,7 @@ import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
 import { webPushKey } from "./web-push";
+import { apnsConfig } from "./apns";
 import { RelayObject } from "./relay-object";
 import { ScheduleObject } from "./schedule-object";
 import { signUpsOpen } from "./self-serve";
@@ -52,7 +54,7 @@ import { isValidCompanyId, isValidSharedItemId, isValidTenant, GRANTS } from "./
 import { workersAdminRoute } from "./workers";
 import { webSessionRoute } from "./web-session";
 
-export { AuthObject, CompanyObject, CredObject, HookIndexObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
+export { ApnsTokenObject, AuthObject, CompanyObject, CredObject, HookIndexObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
 
 export interface Env {
   TASK: DurableObjectNamespace;
@@ -67,6 +69,8 @@ export interface Env {
   HOOK: DurableObjectNamespace;
   /// The one index of the addresses that hold a claim, for the operator's re-seal (item 109a, hook-index.ts).
   HOOK_INDEX: DurableObjectNamespace;
+  /// The one signer of APNs provider tokens for each key, named `apns:<key id>` (item 241, apns-token-object.ts).
+  APNS_TOKEN: DurableObjectNamespace;
   /// Public ingress limits. Missing bindings fail closed before body or object work.
   AUTH_EXCHANGE_LIMITER?: RateLimit;
   /// Asking for a sign-in code by email (email-code.ts), keyed and configured as the exchange's limit.
@@ -91,6 +95,16 @@ export interface Env {
   /// health answer offers no key and the relay sends no push.
   WEB_PUSH_PRIVATE_KEY?: string;
   WEB_PUSH_PUBLIC_KEY?: string;
+  /// Push to the iPhone app (item 241, apns.ts; docs/turning-on.md). Only exactly "1" sends an APNs alert, with
+  /// RELAY_ENABLED also on; no environment sets it until the owner turns it on.
+  APNS_ENABLED?: string;
+  /// The owner's APNs key from the developer account: the `.p8` file's text, its 10-character Key ID and the Team ID.
+  /// Wrangler secrets, never in config. Until all three are set and readable, nothing is sent.
+  APNS_KEY?: string;
+  APNS_KEY_ID?: string;
+  APNS_TEAM_ID?: string;
+  /// The iPhone app's bundle id, every alert's topic: a var, "xyz.manut.ios".
+  APNS_TOPIC?: string;
   /// Operator secret (`wrangler secret put CLOUD_API_KEY`). Never in config.
   CLOUD_API_KEY?: string;
   /// Expected protected admin Access application audience. Unset denies admin.
@@ -807,6 +821,8 @@ export default {
         service: "manut-api",
         relay: relayEnabled(env) ? "on" : "off",
         webPush: relayEnabled(env) ? webPushKey(env) : null,
+        // Whether the relay pushes to the iPhone app (item 241), so the app offers its switch only where a push can come.
+        apns: relayEnabled(env) && apnsConfig(env) !== null ? "on" : "off",
         // Whether webhook addresses are taken (item 109): both switches on. Anyone could learn it from the route itself.
         hooks: hooksEnabled(env) ? "on" : "off",
         families: [
