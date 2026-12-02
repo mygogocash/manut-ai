@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 4, ready to build 0, waiting on another item 0, waiting on the owner 14, later 4, parked 4.
+In flight 4, ready to build 0, waiting on another item 0, waiting on the owner 13, later 4, parked 4.
 
 ## In flight (4)
 
@@ -31,7 +31,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 
-## Waiting on the owner (14)
+## Waiting on the owner (13)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -41,7 +41,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 141b | Signing apart from the build (the sixth read's M3, its first fix): the release and the nightly build with `tauri build --no-sign` and no secret, then one job on a fresh ... | the first signed release |
 | 153j | Hardening and the owner's check: the code requirement on a peer's audit token on signed builds (`SecCode`), the keychain's access list (no longer a gate: the owner, 30 ... | a signed build |
 | 181 | Release signing: make the GitHub Environments `release` and `nightly` and move the signing secrets (item 141's steps in `docs/releasing.md`), and say whether a stable ... | the owner |
-| 182 | Merge pull request #1 (`pilot/week-1`) into `main` when happy, which turns on Dependabot, the weekly CodeQL scan and the Deploy dev and Release desktop buttons; then the ... | the owner |
 | 183 | Confirm the dev console behind Cloudflare Access: open the console's `/ops` on dev, sign in with the emailed code, paste the operator key; the shop list should load | the owner |
 | 184 | The coding agents on the owner's Mac for item 101's checks: Grok signed in with `permission_mode = "ask"` under `[ui]` in `~/.grok/config.toml`, Muse Code's CLI ... | the owner |
 | 185 | The Notion Agent Brief: authorize the Notion connector so agents can read and update the brief, and say whether `CLAUDE.md`'s link to it goes into the repository (it ... | the owner |

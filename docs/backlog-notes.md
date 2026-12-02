@@ -182,12 +182,6 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 - Until then a release job names an environment with no secrets, and the nightly fails before building and says why.
 - Also the owner's: row 141c, whether a stable build's update row offers Nightly at all.
 
-## 182
-
-- Merging pull request #1 into `main` also switches on Dependabot, the weekly CodeQL scan, the Deploy dev button and the
-  Release desktop button, since GitHub reads those from the default branch.
-- On `main` wait Dependabot's pull requests (#24 to #32, several of them major versions) and its alerts, for the owner.
-
 ## 183
 
 - Open the console's `/ops` on dev, sign in with the emailed code, and paste the operator key from the owner's keychain
