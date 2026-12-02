@@ -89,7 +89,20 @@ alone; turning auto-merge off would be armed again by the next green alpha), and
 ## 6. CodeQL dismissal requests
 
 github.com/mygogocash/manut-ai/security/code-scanning: the repository delegates dismissals, so each false positive
-waits for your approval. Open each alert with a dismissal request (the lead lists them with their reasons) and approve.
+waits for your approval. Open each alert with a dismissal request and approve. Ten are filed (3 Dec), each with its
+reason from `docs/decisions/202-codeql-product.md` or 203's:
+
+| Alert | Reason | Why, in short |
+| --- | --- | --- |
+| #16 | used in tests | a browser test's helper page |
+| #13, #14, #19, #47 | used in tests | made-up fixture words printed by a failed assertion in Rust tests |
+| #46 | used in tests | a known-answer test's fixed nonce, published in `docs/relay-protocol-v1.md` |
+| #12 | false positive | CI reads GitHub's own event file; only two checked commit names reach the address |
+| #35 | false positive | the person's own issue template, after the masker, kept on this Mac |
+| #26, #27 | won't fix | the hand-run pin script's whole purpose is to write what it fetched, for review in git diff |
+
+The other open alerts close by themselves when the release reaches `main` and CodeQL scans it: 202 fixed #23 and #33
+and changed the code of #43, #44 and #45; 203 fixed the test-side ones.
 
 ## 7. The release into `main`
 
