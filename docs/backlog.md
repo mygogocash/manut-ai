@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 6, ready to build 1, waiting on another item 0, waiting on the owner 15, later 4, parked 4.
+In flight 6, ready to build 1, waiting on another item 1, waiting on the owner 15, later 4, parked 4.
 
 ## In flight (6)
 
@@ -29,10 +29,11 @@ Everything each depends on is done, and nothing waits on the owner.
 | --- | --- | --- |
 | 197 | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | Sonnet |
 
-## Waiting on another item (0)
+## Waiting on another item (1)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
+| 200 | Promote alpha automatically (the owner, 2 Dec: "incase I'm the person who do anything please make it auto merge and promote"; asked when alpha should reach `main` ... | 195 | Opus |
 
 ## Waiting on the owner (15)
 
