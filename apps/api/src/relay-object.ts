@@ -25,7 +25,9 @@ import { type WebPushEnv, sendWebPush, webPushAddress, webPushConfig } from "./w
 /// one's storage; here `hooks` keeps each address's id and kind. The address's object checks a delivery and hands this one
 /// its id, event and time, kept as `held:<address>:<delivery id>` for `holdMs` (at most MAX_HELD_PER_HOOK for each
 /// address) and sent to the Mac as `delivery` while its socket is up and again after every `ready`, until the Mac says
-/// `taken`. `unhook` lets an address go, here and in its object. Forgetting the Mac lets every address of it go.
+/// `taken`. `unhook` lets an address go, here and in its object. Forgetting the Mac lets every address of it go. Each
+/// address's object asks here once a day whether the Mac still keeps it, saying whether its seal opens; the Mac hears
+/// which of its addresses' seals do not (`unreadable`), and `confirm`s a new secret it holds (item 109b).
 
 type Presence = "available" | "paused" | "sleeping" | "off";
 
@@ -61,8 +63,10 @@ type Status = { state: Presence; at: number };
 type Usage = { day: string; stored: number; unflushed: number };
 /// The Mac's webhook addresses by id (item 109): the kind only. The secret is the address's object's. A new address is
 /// `claiming` while its first claim is out (item 109a): `ready` leaves it out and its deliveries are refused with 503,
-/// so the Mac hears of it only from the claim's own answer, and its senders try again once that has come.
-type Hooks = Record<string, { kind: HookKind; claiming?: true }>;
+/// so the Mac hears of it only from the claim's own answer, and its senders try again once that has come. An address
+/// whose object says its seal opens under no configured key is `unreadable` (item 109b) until it says otherwise or the
+/// Mac gives it a new secret: every delivery to it is refused, so the Mac's card asks for the secret again.
+type Hooks = Record<string, { kind: HookKind; claiming?: true; unreadable?: true }>;
 /// One delivery held for the Mac: which address, the sender's id for it, its event, and when the API took it (seconds).
 type Held = { hook: string; id: string; event: string; at: number };
 
@@ -130,6 +134,11 @@ function sizeWithin(message: string | ArrayBuffer, limit: number): number | null
   return bytes > limit ? null : bytes;
 }
 
+/// The ids of the listed addresses whose seal opens under no configured key (item 109b).
+function unreadableOf(hooks: Hooks): string[] {
+  return Object.keys(hooks).filter((id) => !hooks[id]!.claiming && hooks[id]!.unreadable);
+}
+
 function attachmentOf(ws: WebSocket): Attachment {
   return ws.deserializeAttachment() as Attachment;
 }
@@ -158,10 +167,13 @@ export class RelayObject extends DurableObject {
   /// thirty lets a person make all twenty addresses in one hour and try some again, and holds a host id that loops to
   /// one claim every two minutes.
   static hooksPerHour = 30;
-  /// How long the relay waits for an address's object to answer a claim or a release (item 109a): twice the Mac's own
-  /// wait for an answer (HOOK_ANSWER_MS, 15 seconds, apps/desktop/src/remote/host.ts), so the relay never gives up on a
-  /// claim the Mac still waits for, and an object that never answers holds the Mac's turn, and the alarm behind it, for
-  /// half a minute at most. A claim that runs out of time is a failed one, though the object may still store it after.
+  /// How long the relay waits for an address's object to answer one call, a claim, a release or a confirmation (item
+  /// 109a): twice the Mac's own wait for an answer (HOOK_ANSWER_MS, 15 seconds, apps/desktop/src/remote/host.ts), so the
+  /// relay never gives up on a claim the Mac still waits for. An object that never answers holds the Mac's turn, and the
+  /// alarm behind it, for a minute at most: a new address's claim that runs out of time is followed in the same turn by
+  /// its release, with a deadline of its own. A claim that runs out of time is a failed one; the object does not write it
+  /// once the release has come (hook-object.ts `forgets`, item 109b), and a new secret it did write leaves the one before
+  /// it working until the Mac confirms the new one.
   static hookCallMs = 30_000;
   /// How long a webhook delivery waits for the Mac (item 109): a day, from when the API took it.
   static holdMs = DAY_MS;
@@ -188,9 +200,10 @@ export class RelayObject extends DurableObject {
   override async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === "/host" || pathname === "/phone") return this.accept(request, pathname === "/host" ? "host" : "phone");
-    // Only a webhook address's own object asks this (hook-object.ts): the Worker hands an object nothing but `/host` and
+    // Only a webhook address's own object asks these (hook-object.ts): the Worker hands an object nothing but `/host` and
     // `/phone` upgrades (relay.ts).
     if (pathname === "/hook-delivery" && request.method === "POST") return this.holdDelivery(request);
+    if (pathname === "/hook-check" && request.method === "POST") return this.checkHook(request);
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 
@@ -463,8 +476,12 @@ export class RelayObject extends DurableObject {
     const hooksOn = hooksEnabled(this.relayEnv);
     const stored = hooksOn ? (await this.ctx.storage.get<Hooks>("hooks")) ?? {} : null;
     const hooks = stored ? Object.keys(stored).filter((id) => !stored[id]!.claiming) : null;
+    // Item 109b: the listed addresses whose seal opens under no configured key, only when there is one, so a `ready` with
+    // none reads as it always did.
+    const unreadable = stored ? unreadableOf(stored) : [];
     const held = hooksOn ? await this.heldNow(Date.now()) : [];
-    ws.send(JSON.stringify({ t: "ready", v: 1, devices: Object.keys(devices), ...(hooks ? { hooks } : {}) }));
+    ws.send(JSON.stringify({ t: "ready", v: 1, devices: Object.keys(devices), ...(hooks ? { hooks } : {}),
+      ...(unreadable.length > 0 ? { unreadable } : {}) }));
     for (const delivery of held) ws.send(JSON.stringify({ t: "delivery", v: 1, ...delivery }));
     await this.alarmBy(Date.now() + SWEEP_MS);
   }
@@ -491,6 +508,8 @@ export class RelayObject extends DurableObject {
         return this.inHookTurn(() => this.keepHook(ws, message));
       case "unhook":
         return this.inHookTurn(() => this.dropHook(ws, message));
+      case "confirm":
+        return this.inHookTurn(() => this.confirmHook(ws, message));
       case "taken":
         return this.takeDelivery(ws, message);
       default:
@@ -687,7 +706,7 @@ export class RelayObject extends DurableObject {
     if (before === undefined) {
       await this.ctx.storage.put("hooks", { ...hooks, [id]: { kind: kind as HookKind, claiming: true } });
     } else if (before.kind !== kind) {
-      await this.ctx.storage.put("hooks", { ...hooks, [id]: { kind: kind as HookKind } });
+      await this.ctx.storage.put("hooks", { ...hooks, [id]: { ...before, kind: kind as HookKind } });
     }
     let status = 0;
     try {
@@ -702,7 +721,9 @@ export class RelayObject extends DurableObject {
     }
     const now = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
     if (status === 200) {
-      if (before === undefined && Object.hasOwn(now, id)) {
+      // Kept: no longer claiming, and its seal is new, under the current key, so it opens (item 109b); the Mac takes a
+      // `hook` as saying so.
+      if ((before === undefined || before.unreadable) && Object.hasOwn(now, id)) {
         now[id] = { kind: kind as HookKind };
         await this.ctx.storage.put("hooks", now);
       }
@@ -748,6 +769,55 @@ export class RelayObject extends DurableObject {
     await this.ctx.storage.put("hooks", hooks);
     await this.deleteKeys([...(await this.ctx.storage.list({ prefix: `held:${id}:` })).keys()]);
     await this.releaseHooks([id]);
+  }
+
+  /// Item 109b: the Mac holds the new secret it gave address `id` (the answer to its `hook` reached it in time), so the
+  /// address's object no longer takes the one before it (hook-object.ts `confirm`). Run as a turn of its own, after the
+  /// `hook` it confirms and before any later one, so it never confirms a newer secret. An id this Mac does not keep, or
+  /// keeps only as claiming, is ignored, as `revoke` ignores one; nothing is answered. Not counted against `hooksPerHour`:
+  /// as `unhook`, it reaches only an address of this Mac, whose object it asks to drop a seal, never the index.
+  private async confirmHook(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
+    const { id } = message;
+    if (typeof id !== "string" || !HOOK_ID.test(id)) return ws.close(CLOSE.badRequest, "bad_request");
+    if (!hooksEnabled(this.relayEnv)) return;
+    const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+    const kept = Object.hasOwn(hooks, id) ? hooks[id] : undefined;
+    if (kept === undefined || kept.claiming) return;
+    const host = await this.hostId();
+    const stub = this.hookStub(id);
+    if (host === null || stub === null) return;
+    try {
+      await this.askHook(stub, new Request("https://hook/confirm", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ host }),
+      }));
+    } catch {
+      // Left: the object drops the secret before at the first delivery signed with the new one.
+    }
+  }
+
+  /// Item 109b: an address's object asks, at its daily check, whether this Mac still keeps it, and says whether its seal
+  /// opens under a configured key; it asks too, at a delivery, once that changes. 404 says the Mac no longer keeps it, so
+  /// the object forgets it (a release that never arrived); 200 that it does. A change of `unreadable` is kept and the Mac
+  /// hears the whole list at once (`unreadable`), so its card asks for the secret again. 503 while webhooks are off,
+  /// which the object takes as no answer and keeps the address. Nothing is written for an address this Mac does not keep.
+  private async checkHook(request: Request): Promise<Response> {
+    if (!hooksEnabled(this.relayEnv)) return new Response(null, { status: 503 });
+    const body = (await request.json().catch(() => null)) as { hook?: unknown; unreadable?: unknown } | null;
+    if (typeof body?.hook !== "string" || !HOOK_ID.test(body.hook) || typeof body.unreadable !== "boolean") {
+      return new Response(null, { status: 400 });
+    }
+    const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
+    const kept = Object.hasOwn(hooks, body.hook) ? hooks[body.hook] : undefined;
+    if (kept === undefined) return new Response(null, { status: 404 });
+    // An address whose first claim is still out has no seal to speak of yet.
+    if (!kept.claiming && (kept.unreadable === true) !== body.unreadable) {
+      hooks[body.hook] = body.unreadable ? { kind: kept.kind, unreadable: true } : { kind: kept.kind };
+      await this.ctx.storage.put("hooks", hooks);
+      this.tellHost({ t: "unreadable", v: 1, ids: unreadableOf(hooks) });
+    }
+    return new Response(null, { status: 200 });
   }
 
   /// Item 109: the Mac took a delivery (it started the workflow's run, or kept it as skipped), so it is not sent again.
