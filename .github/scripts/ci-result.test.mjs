@@ -153,7 +153,7 @@ describe("ci.yml's result job reads each area's flag beside its job's state (ite
     const changes = jobText("changes");
     for (const area of AREAS) {
       assert.ok(gated.some((id) => areaOf[id] === area), `a job waits on ${area}`);
-      // the flag this job reads from the job's outputs is the one changed-areas.mjs printed for that area
+      // the flag the jobs and the result read from What changed's outputs is the one changed-areas.mjs printed for it
       assert.match(changes, new RegExp(`^ {6}${area}: \\$\\{\\{ steps\\.areas\\.outputs\\.${area} \\}\\}$`, "m"), `What changed passes ${area} on as ${area}`);
     }
   });
@@ -164,14 +164,14 @@ describe("ci.yml's result job reads each area's flag beside its job's state (ite
       assert.ok(jobs.length > 0, `a job waits on ${area}`);
       // the run as it should go: this area's jobs ran and every other job was skipped for its own false flag, which
       // passes although one area is true
-      assert.equal(run(answered([area])).status, 0);
+      assert.equal(run(answered([area])).status, 0, `${area} on and every other area off, each job as it should go`);
       for (const job of jobs) {
         const out = run(answered([area], { [job]: "skipped" }));
         assert.equal(out.status, 1, `${job} skipped`);
         assert.match(out.stdout, new RegExp(`^::error::${job} skipped although ${area} is true$`, "m"));
       }
       // every other area true and this one false: its jobs skipped is what that run looks like
-      assert.equal(run(answered(AREAS.filter((each) => each !== area))).status, 0);
+      assert.equal(run(answered(AREAS.filter((each) => each !== area))).status, 0, `${area} off and every other area on, its jobs skipped`);
     });
   }
 
