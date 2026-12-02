@@ -1,6 +1,7 @@
 #!/bin/bash
 # The newest CI run of the working branch: what it ran, what failed, and the failing tests' own lines.
-# Usage: ci-failures.sh [<commit prefix>]      (no argument: the newest push run on pilot/week-1)
+# Usage: ci-failures.sh [<commit prefix>]      (no argument: the newest push run on alpha)
+# alpha is the working branch since 2 Dec 2026 (the lead-merge skill's item-pr.sh names it); pilot/week-1 is frozen.
 # It reads job logs through the API, which works while the run is still going; `gh run view --log` does not.
 # A failing browser spec fails the run since item 126 (26 Nov 2026); an older green run can still hold failed specs,
 # and they show here too.
@@ -8,7 +9,7 @@ set -u
 repo=mygogocash/manut-ai
 export GH_TOKEN="$(gh auth token --user KunanonJ)"
 want=${1:-}
-id=$(gh run list --repo $repo --workflow CI --event push --branch pilot/week-1 --limit 15 --json databaseId,headSha \
+id=$(gh run list --repo $repo --workflow CI --event push --branch alpha --limit 15 --json databaseId,headSha \
   --jq "[.[] | select(.headSha | startswith(\"$want\"))][0].databaseId")
 [ -n "$id" ] && [ "$id" != "null" ] || { echo "no CI push run found for '$want'"; exit 1; }
 gh run view "$id" --repo $repo --json headSha,status,conclusion,jobs \

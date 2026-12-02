@@ -6,7 +6,7 @@ description: Read Manut AI's newest CI run - which jobs ran, which failed, and t
 # Reading CI
 
 ```bash
-.claude/skills/ci-read/scripts/ci-failures.sh            # the newest push run on pilot/week-1
+.claude/skills/ci-read/scripts/ci-failures.sh            # the newest push run on alpha, the working branch
 .claude/skills/ci-read/scripts/ci-failures.sh 7ef8505    # the run for one commit
 ```
 
@@ -15,8 +15,9 @@ What to know when reading it:
 - **CI runs only what a push needs** (`.github/scripts/changed-areas.mjs`): its first job, What changed, says which jobs
   run and why, measured from the last commit CI passed on. A skipped job counts as passed. To run everything on a
   branch, start CI by hand (Actions, CI, Run workflow).
-- **On `pilot/week-1` and `main` a push never cancels the run in progress** (since item 126, 26 Nov 2026): one runs, the
-  newest waits, and a run already waiting is replaced by a newer one. On any other branch a newer push cancels it.
+- **On `alpha` and `main` a push never cancels the run in progress** (since item 126, 26 Nov 2026, on the pilot
+  branches before alpha): one runs, the newest waits, and a run already waiting is replaced by a newer one. On any other
+  branch a newer push cancels it.
 - **A failing desktop browser spec fails the run** (since item 126). The eight shards (item 180) are balanced by each spec file's
   measured time; "Desktop Playwright (all shards)" adds them up, names a test that passed only on its retry as flaky,
   and fails when any shard failed or left no report.
