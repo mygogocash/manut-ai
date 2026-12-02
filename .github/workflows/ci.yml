@@ -11,8 +11,8 @@
 # Several agents build at once, each on its own branch, so CI runs on every push of a helper's branch too (the owner,
 # 26 Nov 2026: CI that works in parallel for many agents). A helper merges the lead's branch in and pushes, this checks
 # it on GitHub instead of on the lead's Mac, and the lead merges on green (.claude/skills/lead-merge). A helper's first
-# push is measured from the newest commit CI passed on main or a pilot branch that its history holds. A push to main or a
-# pilot branch after the lead merged an item is measured from that item's green head when fewer files changed since it, so
+# push is measured from the newest commit CI passed on main, alpha or a pilot branch that its history holds. A push to
+# main or alpha after the lead merged an item is measured from that item's green head when fewer files changed since it, so
 # the merge's run checks only what the lead added on top (the plan marked), not the item again (30 Nov 2026).
 #
 # How many runs fit at once: GitHub's Free plan runs 20 jobs at a time for the whole organisation, 5 of them on macOS
@@ -28,11 +28,11 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, "pilot/**", "cloud/**", "feat/**", "fix/**", "refactor/**", "test/**", "docs/**", "ci/**", "chore/**"]
+    branches: [main, alpha, "pilot/**", "cloud/**", "feat/**", "fix/**", "refactor/**", "test/**", "docs/**", "ci/**", "chore/**"]
   workflow_dispatch:
 
 # One run at a time for each branch or pull request. On a helper's branch or a pull request, a newer push makes the run
-# in progress pointless, so it is cancelled. On main and the pilot branches it is not: there the lead merges items one
+# in progress pointless, so it is cancelled. On main, alpha and the pilot branches it is not: there items are merged one
 # after another, and cancelling left no run finished and no green commit to measure from (26 Nov 2026). Without
 # cancel-in-progress, GitHub's documented behaviour is that at most one run of the group is running and, with the
 # default queue (single), at most one is pending: a newer run waits as pending, and a run already pending is cancelled
@@ -41,7 +41,7 @@ on:
 # but GitHub refuses it together with cancel-in-progress: true, which the other branches keep.)
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/pilot/') }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/alpha' && !startsWith(github.ref, 'refs/heads/pilot/') }}
 
 # Read-only: no job here writes to the repository, its issues or its pull requests.
 permissions:
@@ -305,7 +305,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
-      # Caches ~/.cargo and src-tauri/target. Only pushes to main and the pilot branches save it. A run can restore
+      # Caches ~/.cargo and src-tauri/target. Only pushes to main, alpha and the pilot branches save it. A run can restore
       # only its own branch's caches and the default branch's (GitHub's dependency caching reference), so a pull
       # request's or a helper branch's cache would serve that branch alone, and at about 1.5 GB a branch (Linux and
       # macOS) a few helpers' caches would push the useful ones out of the repository's 10 GB (26 Nov 2026: 10.9 GB in
@@ -313,7 +313,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop/src-tauri -> target
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/pilot/')) }}
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/alpha' || startsWith(github.ref, 'refs/heads/pilot/')) }}
       # --locked fails when Cargo.lock no longer matches Cargo.toml, instead of quietly rewriting it. On macOS the first
       # half checks, for both.
       - name: cargo check

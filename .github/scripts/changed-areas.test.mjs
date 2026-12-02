@@ -113,13 +113,13 @@ describe("a push", () => {
     assert.deepEqual(on((await decide(push, {}, api)).areas), ["api", "desktop", "rust"]);
   });
 
-  it("runs everything when CI has never passed on the branch, nor lately on main or a pilot branch", async () => {
+  it("runs everything when CI has never passed on the branch, nor lately on main, alpha or a pilot branch", async () => {
     const { api, asked } = github({ green: null, elsewhere: [["feat/other", "c".repeat(40)], ["cloud/format", "d".repeat(40)]] });
     const { areas, why } = await decide(push, {}, api);
     assert.deepEqual(on(areas), every);
     assert.equal(asked.length, 2);
     assert.match(asked[1], /\/actions\/workflows\/ci\.yml\/runs\?event=push&status=success&per_page=100$/);
-    assert.match(why, /^Every job runs: CI has not passed on pilot\/week-1 yet, nor on main or a pilot branch lately/);
+    assert.match(why, /^Every job runs: CI has not passed on pilot\/week-1 yet, nor on main, alpha or a pilot branch lately/);
   });
 
   it("runs everything when history was rewritten or the list may be cut short or is empty", async () => {
@@ -233,7 +233,7 @@ describe("a helper's branch that CI has not passed on yet", () => {
     const { areas, why } = await decide(helper, {}, api);
     assert.deepEqual(on(areas), every);
     assert.equal(asked.filter((path) => path.includes("/compare/")).length, MOST_TRIES);
-    assert.match(why, new RegExp(`none of the last ${MOST_TRIES} commits CI passed on main or a pilot branch is in its history`));
+    assert.match(why, new RegExp(`none of the last ${MOST_TRIES} commits CI passed on main, alpha or a pilot branch is in its history`));
   });
 
   it("runs everything when its head is the very commit CI passed on a pilot branch, or the list cannot be read", async () => {
@@ -302,22 +302,24 @@ describe("ci.yml and this script agree", () => {
 
   it("names the branches a push runs on as pushRuns does", () => {
     const branches = /\n {2}push:\n {4}branches: \[([^\]\n]+)\]\n/.exec(ci)?.[1].split(", ").map((name) => name.replace(/"/g, ""));
-    assert.deepEqual(branches, ["main", "pilot/**", "cloud/**", "feat/**", "fix/**", "refactor/**", "test/**", "docs/**", "ci/**", "chore/**"]);
+    assert.deepEqual(branches, ["main", "alpha", "pilot/**", "cloud/**", "feat/**", "fix/**", "refactor/**", "test/**", "docs/**", "ci/**", "chore/**"]);
     for (const pattern of branches) {
       const example = pattern.replace("**", "some/branch");
       assert.equal(pushRuns(example), true, example);
     }
-    assert.deepEqual(["main", "pilot/week-1", "feat/x", "ci/many-agents", "mainline", "spike/x", "feature/x", "docs"].map(pushRuns),
-      [true, true, true, true, false, false, false, false]);
-    assert.deepEqual(["main", "pilot/week-1", "cloud/format", "feat/x", "mainline"].map(integrates), [true, true, false, false, false]);
+    assert.deepEqual(["main", "alpha", "pilot/week-1", "feat/x", "ci/many-agents", "mainline", "alphabet", "alpha/x", "spike/x", "feature/x", "docs"].map(pushRuns),
+      [true, true, true, true, true, false, false, false, false, false, false]);
+    // items go into alpha since 2 Dec 2026 (item 195); the frozen pilot branches stay, as alpha holds their green commits
+    assert.deepEqual(["main", "alpha", "pilot/week-1", "cloud/format", "feat/x", "mainline", "alphabet", "alpha/x"].map(integrates),
+      [true, true, true, false, false, false, false, false]);
   });
 
-  it("saves the Rust cache from pushes to main and the pilot branches only, which every helper branch cannot fill", () => {
-    assert.match(ci, /\n {10}save-if: \$\{\{ github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/main' \|\| startsWith\(github\.ref, 'refs\/heads\/pilot\/'\)\) \}\}\n/);
+  it("saves the Rust cache from pushes to main, alpha and the pilot branches only, which every helper branch cannot fill", () => {
+    assert.match(ci, /\n {10}save-if: \$\{\{ github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/alpha' \|\| startsWith\(github\.ref, 'refs\/heads\/pilot\/'\)\) \}\}\n/);
   });
 
-  it("never cancels a run on main or a pilot branch, and cancels a superseded one anywhere else", () => {
-    assert.match(ci, /\nconcurrency:\n {2}group: ci-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' && !startsWith\(github\.ref, 'refs\/heads\/pilot\/'\) \}\}\n/);
+  it("never cancels a run on main, alpha or a pilot branch, and cancels a superseded one anywhere else", () => {
+    assert.match(ci, /\nconcurrency:\n {2}group: ci-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' && github\.ref != 'refs\/heads\/alpha' && !startsWith\(github\.ref, 'refs\/heads\/pilot\/'\) \}\}\n/);
     assert.doesNotMatch(ci, /\n {2}queue: max/);
   });
 
