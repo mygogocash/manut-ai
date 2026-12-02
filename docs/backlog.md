@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 14, ready to build 1, waiting on another item 1, waiting on the owner 16, later 5, parked 4.
+In flight 14, ready to build 1, waiting on another item 1, waiting on the owner 15, later 6, parked 4.
 
 ## In flight (14)
 
@@ -43,7 +43,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | --- | --- | --- | --- |
 | 200 | Promote alpha automatically (the owner, 2 Dec: "incase I'm the person who do anything please make it auto merge and promote"; asked when alpha should reach `main` ... | 195 | Opus |
 
-## Waiting on the owner (16)
+## Waiting on the owner (15)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -62,9 +62,8 @@ Everything each depends on is done, and nothing waits on the owner.
 | 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
 | 198 | The desktop updater's signing key out of the repository's secrets (the lead's review of 194 and 195, 2 Dec): `TAURI_SIGNING_PRIVATE_KEY` and its password are repository ... | the owner |
 | 199 | A person's review of every change to `.github/` before it reaches `main` (CodeRabbit's last point on #145, 2 Dec): a pull request that edits CI can shape the very check ... | the owner |
-| 210 | OrbStack (the owner, 2 Dec): it is free for personal use only, so a business needs a paid licence; the owner chooses whether to buy one and replace Docker Desktop. Its ... | the owner |
 
-## Later (5)
+## Later (6)
 
 | Item | What |
 | --- | --- |
@@ -73,6 +72,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 153k | A daemon key outside the keychain, so an update between unsigned builds keeps terminals: a 0600 file, and only with a defense for threat 2 (a program a lane runs must ... |
 | 190 | The keychain's part on Windows and Linux, for the session and the sealed cache; CI has no Windows runner, so it would be built untested there (the first release is Mac ... |
 | 206 | The phone session host in the desktop's Rust core (the owner, 2 Dec): `remote/serve.ts` and `remote/host.ts` (about 1,900 lines in the page) beside `remote_door.rs`, so ... |
+| 210 | Containers and Linux on the Mac with Colima (the owner, 2 Dec, on OrbStack, which needs a paid licence for a business: "skip it maybe if u need to use docker let's use ... |
 
 ## Parked by the owner (4)
 
