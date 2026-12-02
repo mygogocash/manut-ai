@@ -21,15 +21,17 @@
 ///   sends the Mac its push address inside the channel (`notify`), never to the API; the notification it gets says only
 ///   "Your Mac needs you". At every session the phone tells the Mac its address as it is now, or none, so a Mac that
 ///   missed a change, or a browser that renewed its subscription, catches up. Turned off, or Forget this Mac, ends the
-///   subscription.
+///   subscription. In the iPhone app (item 241) the same switch registers with APNs instead (`NativePush`), and the
+///   phone sends the Mac its device token and environment (`notify` with `apns`), offered while the relay pushes to the
+///   app (the health answer's `apns`).
 import { MachineTerminal, terminalBytes } from "./terminal";
 import { MachinePreview, PREVIEW_ID } from "./preview";
 import { SIM_ACTIONS, SIM_ID, SIM_LIST_MS, SIM_POWER_MS, readSimListing, type SimAction, type SimListing } from "./simulators";
-import { answerOption, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type Grant, type Preference } from "@manut/remote-channel";
+import { answerOption, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
-import type { PhonePush } from "./notify";
+import type { NativePush, PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type Passkeys } from "./passkeys";
 import type { Timers } from "./relay";
@@ -71,8 +73,27 @@ export interface MacBackend {
   /// The push key the API offers and the browser's notifications (item 78d); absent where there are none.
   pushKey?(): Promise<string | null>;
   readonly push?: PhonePush;
+  /// Whether the relay pushes to the iPhone app, and the app's own notifications (item 241); absent outside the app.
+  apns?(): Promise<boolean>;
+  readonly nativePush?: NativePush;
   readonly preferences?: { read(id: string): Preference; write(id: string, value: Preference): void };
 }
+
+/// Where this phone is woken: the browser's push address (item 78d), or the iPhone app's APNs token (item 241).
+type PushTarget = string | ApnsTarget;
+
+/// One way this phone is woken, as the switch drives it: the browser's Web Push with the API's key, or the iPhone app's
+/// APNs. `start` asks permission and subscribes or registers, called before anything awaits, as Safari needs; `takes`
+/// says whether the relay would take a target, and anything else is ended at once; `syncs` whether the Mac is told the
+/// target at each session.
+type Waker = {
+  readonly offered: NotifyView["offered"];
+  readonly syncs: boolean;
+  current(): Promise<PushTarget | null>;
+  start(): Promise<{ readonly ok: true; readonly target: PushTarget } | { readonly ok: false; readonly why: "denied" | "failed" }>;
+  stop(): Promise<void>;
+  takes(target: PushTarget): boolean;
+};
 
 /// Why "Tell me when my Mac needs me" did not go as asked, or that the Mac hears it at the next session.
 export type NotifyNote = "denied" | "failed" | "refused" | "mac" | "later";
@@ -262,6 +283,8 @@ export class MacRemote {
   #generation = 0;
   /// The API's push key, read when the tab opens; null while the relay or its push key is off.
   #pushKey: string | null = null;
+  /// Whether the relay pushes to the iPhone app (item 241), read when the tab opens in the app.
+  #apnsOn = false;
   #notify: NotifyView = { offered: "no", on: false, busy: false, note: null };
   /// Counts the person's turns of the switch, so the session's catch-up never sends an address read before one.
   #notifyTurns = 0;
@@ -308,6 +331,8 @@ export class MacRemote {
     if (generation !== this.#generation || this.#disposed) return;
     this.#pushKey = relay === "on" ? ((await this.#backend.pushKey?.().catch(() => null)) ?? null) : null;
     if (generation !== this.#generation || this.#disposed) return;
+    this.#apnsOn = relay === "on" && this.#backend.nativePush ? ((await this.#backend.apns?.().catch(() => false)) ?? false) : false;
+    if (generation !== this.#generation || this.#disposed) return;
     let mac: PairedMac | null = null;
     try {
       mac = await this.#backend.vault.load();
@@ -329,11 +354,38 @@ export class MacRemote {
     return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, open: null, forgetting: false, notify: this.#notify, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } };
   }
 
+  /// How this phone is woken: the iPhone app's APNs where the app gives it (item 241), otherwise the browser's Web Push;
+  /// null where there is neither.
+  #waker(): Waker | null {
+    const native = this.#backend.nativePush;
+    if (native) {
+      return {
+        offered: this.#apnsOn ? "yes" : "no",
+        syncs: true,
+        current: () => native.current(),
+        start: () => native.register(),
+        stop: () => native.unregister(),
+        takes: (target) => typeof target !== "string" && apnsTargetOk(target),
+      };
+    }
+    const push = this.#backend.push;
+    if (!push) return null;
+    const key = this.#pushKey;
+    return {
+      offered: key === null ? "no" : push.supported() ? "yes" : "install",
+      syncs: push.supported(),
+      current: () => push.current(),
+      start: () => push.subscribe(key ?? "").then((result) => (result.ok ? { ok: true, target: result.endpoint } : result)),
+      stop: () => push.unsubscribe(),
+      takes: (target) => typeof target === "string" && pushAddressOk(target),
+    };
+  }
+
   /// Whether the switch is offered here, and whether this app holds a subscription now.
   async #readNotify(): Promise<void> {
-    const push = this.#backend.push;
-    const offered = this.#pushKey === null || !push ? "no" : push.supported() ? "yes" : "install";
-    const on = offered === "yes" && push ? (await push.current().catch(() => null)) !== null : false;
+    const waker = this.#waker();
+    const offered = waker?.offered ?? "no";
+    const on = offered === "yes" && waker ? (await waker.current().catch(() => null)) !== null : false;
     this.#notify = { offered, on, busy: false, note: null };
   }
 
@@ -349,31 +401,32 @@ export class MacRemote {
     this.#paired((v) => ({ ...v, notify: this.#notify }));
   }
 
-  /// Tells the Mac this phone's push address, or none: "done", "refused" with an address the Mac will not take, "mac"
-  /// for a Mac that keeps none (one not yet updated), or "later" while no session is open.
-  async #tellMac(endpoint: string | null): Promise<"done" | "refused" | "mac" | "later"> {
+  /// Tells the Mac this phone's push address or APNs token, or none: "done", "refused" with one the Mac will not take,
+  /// "mac" for a Mac that keeps none (one not yet updated, which answers a token `malformed`), or "later" while no
+  /// session is open. None goes as `endpoint: null`, which every Mac reads, and takes either kind away.
+  async #tellMac(target: PushTarget | null): Promise<"done" | "refused" | "mac" | "later"> {
     if (!this.#link) return "later";
-    const answer = await this.#ask({ t: "notify", endpoint });
+    const request = target === null || typeof target === "string" ? { t: "notify", endpoint: target } : { t: "notify", apns: { token: target.token, env: target.env } };
+    const answer = await this.#ask(request);
     if (!answer) return "later";
     if (answer.t === "done") return "done";
-    return answer.reason === "push_address" ? "refused" : "mac";
+    return answer.reason === "push_address" || answer.reason === "push_token" ? "refused" : "mac";
   }
 
   /// "Tell me when my Mac needs me" turned on. Called straight from the person's tap: the permission prompt opens
   /// before anything awaits. The address goes to the Mac now, or at the next session.
   async notifyOn(): Promise<void> {
-    const push = this.#backend.push;
-    const key = this.#pushKey;
-    if (this.#view.phase !== "paired" || !push || key === null || this.#notify.offered !== "yes" || this.#notify.busy) return;
-    const asked = push.subscribe(key);
+    const waker = this.#waker();
+    if (this.#view.phase !== "paired" || !waker || waker.offered !== "yes" || this.#notify.offered !== "yes" || this.#notify.busy) return;
+    const asked = waker.start();
     this.#notifyTurns += 1;
     this.#setNotify({ busy: true, note: null });
     const result = await asked;
     if (!result.ok) return this.#setNotify({ busy: false, on: false, note: result.why });
-    // Only the push services the relay sends to (Edge's, for one, is not among them): anything else is ended here.
-    const told = pushAddressOk(result.endpoint) ? await this.#tellMac(result.endpoint) : "refused";
+    // Only what the relay sends to (Edge's push service, for one, is not among them): anything else is ended here.
+    const told = waker.takes(result.target) ? await this.#tellMac(result.target) : "refused";
     if (told === "refused" || told === "mac") {
-      await push.unsubscribe().catch(() => undefined);
+      await waker.stop().catch(() => undefined);
       return this.#setNotify({ busy: false, on: false, note: told });
     }
     this.#setNotify({ busy: false, on: true, note: told === "later" ? "later" : null });
@@ -382,29 +435,29 @@ export class MacRemote {
   /// Turned off: the subscription ends, so its address reaches this phone no more, and the Mac forgets it now or at the
   /// next session.
   async notifyOff(): Promise<void> {
-    const push = this.#backend.push;
-    if (this.#view.phase !== "paired" || !push || this.#notify.busy) return;
+    const waker = this.#waker();
+    if (this.#view.phase !== "paired" || !waker || this.#notify.busy) return;
     this.#notifyTurns += 1;
     this.#setNotify({ busy: true, note: null });
-    await push.unsubscribe().catch(() => undefined);
+    await waker.stop().catch(() => undefined);
     const told = await this.#tellMac(null);
     this.#setNotify({ busy: false, on: false, note: told === "later" ? "later" : null });
   }
 
-  /// At each session: the Mac hears this phone's push address as it is now, or none. An address it refuses is ended.
+  /// At each session: the Mac hears this phone's push address or token as it is now, or none. One it refuses is ended.
   async #syncNotify(): Promise<void> {
-    const push = this.#backend.push;
-    if (!push || !push.supported() || this.#notify.busy) return;
+    const waker = this.#waker();
+    if (!waker || !waker.syncs || this.#notify.busy) return;
     const turned = this.#notifyTurns;
-    const endpoint = await push.current().catch(() => null);
+    const target = await waker.current().catch(() => null);
     // The person turned it on or off meanwhile: that told the Mac, and what was read here is old.
     if (turned !== this.#notifyTurns || this.#notify.busy) return;
-    const told = await this.#tellMac(endpoint);
-    if (told === "refused" && endpoint !== null) {
-      await push.unsubscribe().catch(() => undefined);
+    const told = await this.#tellMac(target);
+    if (told === "refused" && target !== null) {
+      await waker.stop().catch(() => undefined);
       return this.#setNotify({ on: false, note: "refused" });
     }
-    if (told === "done") this.#setNotify({ on: endpoint !== null, note: this.#notify.note === "later" ? null : this.#notify.note });
+    if (told === "done") this.#setNotify({ on: target !== null, note: this.#notify.note === "later" ? null : this.#notify.note });
   }
 
   /// Pairs with the code the person scanned or pasted. One try: whatever happens, this code is not used again.
@@ -1104,9 +1157,10 @@ export class MacRemote {
     this.#stopAll();
     this.#mac = null;
     this.#cursor = null;
-    // No Mac to be told for: the subscription ends too, and the next pairing starts with notifications off.
-    const push = this.#backend.push;
-    if (push?.supported()) void this.#backend.vault.list().then((records) => records.length === 0 ? push.unsubscribe() : undefined).catch(() => undefined);
+    // No Mac to be told for: the subscription (or the app's registration) ends too, and the next pairing starts with
+    // notifications off.
+    const waker = this.#waker();
+    if (waker?.syncs) void this.#backend.vault.list().then((records) => records.length === 0 ? waker.stop() : undefined).catch(() => undefined);
     this.#notify = { ...this.#notify, on: false, busy: false, note: null };
     this.#show({ phase: "unpaired", failed: null });
     return true;
