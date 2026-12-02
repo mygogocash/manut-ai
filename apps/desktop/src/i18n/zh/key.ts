@@ -79,4 +79,5 @@ export const key: Record<keyof typeof en, string> = {
   "key.mods.other": "Ctrl 或 Alt",
   "key.reserved.types": "{keys} 在 Mac 上会输入字符。请同时按住 ⌘ 或 ⌃。",
   "key.familyHintMac": "选择要一起按住的键。在 Mac 上只按 ⌥ 会输入字符，所以需要 ⌘ 或 ⌃。数字 1 到 9 保持不变。",
+  "key.reserved.shared": "{keys} 由 macOS 系统保留，而这个操作也会用到它。",
 };

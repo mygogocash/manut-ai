@@ -15,7 +15,7 @@
 import { useEffect, useState } from "react";
 import { t, type Key } from "../i18n";
 import { isMac } from "../app/shortcuts";
-import { addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordText, defaultKeys, isFamily, MAX_KEYS, removeKey, resetKeys, sameKeys, setKeys, setKeysRecording, takeKey, takenBy, type Chord, type KeyAction, type Keys, type SetResult } from "../app/keys";
+import { addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordText, defaultKeys, isFamily, MAX_KEYS, removeKey, resetKeys, sameChord, sameKeys, setKeys, setKeysRecording, takeKey, takenBy, type Chord, type KeyAction, type Keys, type SetResult } from "../app/keys";
 import { ACTION_WORDS, FIXED_WHY, sheetGroups, type SheetGroup, type SheetRow } from "../app/keyList";
 import { useKeys } from "../app/keyHints";
 import { openKeySheet } from "../keysheet/state";
@@ -180,7 +180,11 @@ export function refusalWords(r: Exclude<SetResult, { ok: true }>, c: Chord, mac:
   if (r.why === "count") return t("key.limit", { n: MAX_KEYS });
   // `digit` is only ever a family's refusal, so it names the modifiers a family takes
   if (r.why === "digit") return t("key.needsDigit", { mods: modsWords(mac, true) });
-  return t(`key.reserved.${r.why}` as Key, { keys });
+  // a key the action stands for that is kept, and not the one that was pressed: one of a family's nine (⇧⌘7 pressed, ⇧⌘3 is macOS's
+  // screenshot), which the person is told, with that it is this action's too
+  const kept = r.chord && !sameChord(r.chord, c) ? chordText(r.chord, mac) : null;
+  if (kept && r.why === "system") return t("key.reserved.shared", { keys: kept });
+  return t(`key.reserved.${r.why}` as Key, { keys: kept ?? keys });
 }
 
 /** Whether a key pressed while a row waits is left to the button that has the focus: an unmodified Enter or Space, which presses a

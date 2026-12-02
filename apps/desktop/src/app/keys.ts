@@ -198,6 +198,9 @@ export function reservedFor(c: Chord, mac: boolean): "system" | "editing" | null
   // Esc with a modifier held is the system's (⌘⌥Esc is Force Quit on a Mac, Ctrl+Esc opens Windows' Start menu, Alt+Esc steps through its
   // windows), and the one Esc a key may be is Stop's bare Esc, which `chordFromEvent` never makes (the lead's review of item 99, 99c)
   if (c.code === "Escape" && (c.meta || c.ctrl || c.alt || c.shift)) return "system";
+  // macOS's screenshots, taken before the app sees the press: ⇧⌘3 (the screen), ⇧⌘4 (a part of it) and ⇧⌘5 (its toolbar). The team's nine on
+  // ⇧⌘ never reached members 3 to 5 (the lead's review of item 99, 99c)
+  if (mac && c.meta && c.shift && !c.ctrl && !c.alt && ["Digit3", "Digit4", "Digit5"].includes(c.code)) return "system";
   const mod = mac ? c.meta && !c.ctrl : c.ctrl && !c.meta;
   const only = mod && !c.alt;
   if (mac && only && !c.shift && ["KeyQ", "KeyW", "KeyH", "KeyM"].includes(c.code)) return "system";
@@ -308,7 +311,8 @@ export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyA
       const c = parseChord(s);
       return c && isFamily(a) ? familyChord(c) : c;
     });
-    if (chords.some((c) => !c || reservedFor(c, mac) || bareKey(a, c) || typesCharacter(a, c, mac))) continue;
+    // every key the action stands for is checked, as the setters do (a family's nine, the lane switcher's chord with Shift added)
+    if (chords.some((c) => !c || held(a, [c]).some((k) => reservedFor(k, mac)) || bareKey(a, c) || typesCharacter(a, c, mac))) continue;
     // a split key kept from before a fixed pane key was refused: left out, so the split goes back to its default (below)
     if (PANE_ACTIONS.includes(a) && chords.some((c) => c && fixedPaneKey(c, mac))) {
       dropped.push(a);
@@ -364,7 +368,8 @@ export function currentKeys(mac: boolean = isMacHere()): Keys {
 /** What setting keys came to: done, or refused with why. `digit` is a family's chord with no digit key from 1 to 9, `types` is a family's
  *  chord on ⌥ with no ⌘ or ⌃ on macOS, where that types a character, `count` is more than `MAX_KEYS`, `pane` is a fixed terminal pane
  *  key, and `taken` names the action that has the chord (`by`). `chord` is the key a refusal is about when the caller did not pass one
- *  (a Reset that would give an action back a key another action has). */
+ *  (a Reset that would give an action back a key another action has, or a kept key that is one of a family's nine, or the lane
+ *  switcher's chord with Shift added, and not the chord that was asked for). */
 export type SetResult = { ok: true } | { ok: false; why: "system" | "editing" | "taken" | "digit" | "types" | "count" | "pane"; by?: KeyAction; chord?: Chord };
 
 /** The actions that act inside a terminal's panes, beside the pane keys that stay fixed (terminal/layout.ts `paneKey`): the two splits.
@@ -410,8 +415,12 @@ function invalid(action: KeyAction, c: Chord, mac: boolean): Exclude<SetResult, 
   if (isFamily(action) && !familyChord(c)) return { ok: false, why: "digit" };
   if (bareKey(action, c)) return { ok: false, why: "editing" };
   if (typesCharacter(action, c, mac)) return { ok: false, why: "types" };
-  const reserved = held(action, [c]).map((k) => reservedFor(k, mac)).find(Boolean);
-  if (reserved) return { ok: false, why: reserved };
+  // every key the action stands for is looked at, and a refusal names the one that is kept when it is not the chord asked for: one of a
+  // family's nine, which the person did not press (⇧⌘7 asked for, ⇧⌘3 is the screenshot), or the lane switcher's chord with Shift added
+  for (const k of held(action, [c])) {
+    const reserved = reservedFor(k, mac);
+    if (reserved) return { ok: false, why: reserved, ...(sameChord(k, c) ? {} : { chord: k }) };
+  }
   if (PANE_ACTIONS.includes(action) && fixedPaneKey(c, mac)) return { ok: false, why: "pane" };
   return null;
 }

@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { currentKeys, defaultKeys, forgetKeys, KEYS_KEY, setKeys, type Chord, type KeyAction } from "../app/keys";
+import { currentKeys, defaultKeys, forgetKeys, KEYS_KEY, resetKeys, setKeys, type Chord, type KeyAction } from "../app/keys";
 import { fixedKeys, listedKeyActions, sheetGroups } from "../app/keyList";
 import { EVERYDAY_PAGES } from "./pages";
 import { leavesToButton, recordPress, refusalWords, ShortcutsView, type Note, type Recording, type ShortcutsViewProps } from "./ShortcutsPage";
@@ -249,6 +249,30 @@ describe("a key pressed while a row waits", () => {
     // it is a Mac's rule: off a Mac Alt and a number is a key, and another action's ⌥ key is still its own to set
     expect(recordPress(change("member"), press("4", "Digit4", { altKey: true }), false)).toEqual({ to: "done" });
     expect(recordPress(change("details"), press("d", "KeyD", { altKey: true }), true)).toEqual({ to: "done" });
+  });
+
+  it("refuses ⇧⌘ for the team's nine and the scripts' nine on a Mac, naming the screenshot key that is one of them, and for another action just the key (99c)", () => {
+    const shared = "⇧⌘3 belongs to macOS or the window, and this action uses it too.";
+    for (const a of ["member", "script"] as const) {
+      // another digit than the screenshot's: the one of the nine that is kept is named, which the person did not press
+      for (const d of ["1", "7", "9"]) expect(recordPress(change(a), press(d, `Digit${d}`, { metaKey: true, shiftKey: true }), true), `${a} ${d}`).toEqual({ to: "refused", note: { action: a, kind: "refused", text: shared } });
+      // the screenshot's own digit is the key that was pressed, so it is told as any key the system keeps
+      expect(recordPress(change(a), press("3", "Digit3", { metaKey: true, shiftKey: true }), true), a).toEqual({ to: "refused", note: { action: a, kind: "refused", text: "⇧⌘3 belongs to macOS or the window." } });
+    }
+    expect(recordPress(change("details"), press("4", "Digit4", { metaKey: true, shiftKey: true }), true)).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⇧⌘4 belongs to macOS or the window." } });
+    expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
+    // ⇧⌘7 is no screenshot: another action may have it on a Mac, and off a Mac nothing keeps ⇧⌘3 to ⇧⌘5
+    expect(recordPress(change("details"), press("7", "Digit7", { metaKey: true, shiftKey: true }), true)).toEqual({ to: "done" });
+    resetKeys();
+    expect(recordPress(change("member"), press("7", "Digit7", { metaKey: true, shiftKey: true }), false)).toEqual({ to: "done" });
+    // a key kept, and not the one pressed, is worded with the key that is kept, and in every language
+    expect(refusalWords({ ok: false, why: "system", chord: c("Digit3", { meta: true, shift: true }) }, c("Digit1", { meta: true, shift: true }), true)).toBe(shared);
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const words = refusalWords({ ok: false, why: "system", chord: c("Digit3", { meta: true, shift: true }) }, c("Digit1", { meta: true, shift: true }), true);
+      expect(words, lang).toContain("⇧⌘3");
+      expect(words, lang).not.toBe(shared);
+    }
   });
 
   it("asks a family on a Mac for ⌘ or ⌃ when no modifier was held, and any other action for ⌘, ⌃ or ⌥ (99c)", () => {

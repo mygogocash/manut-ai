@@ -79,4 +79,5 @@ export const key: Record<keyof typeof en, string> = {
   "key.mods.other": "Ctrl, Alt 중 하나의",
   "key.reserved.types": "{keys} 키는 Mac에서 문자가 입력됩니다. ⌘ 또는 ⌃ 키도 함께 누르세요.",
   "key.familyHintMac": "함께 누를 키를 고릅니다. Mac에서는 ⌥만 누르면 문자가 입력되므로 ⌘ 또는 ⌃ 키가 필요합니다. 숫자 1~9는 그대로입니다.",
+  "key.reserved.shared": "{keys} 키는 macOS 또는 창에서 쓰는 키인데, 이 동작도 그 키를 사용합니다.",
 };

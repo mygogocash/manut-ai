@@ -758,3 +758,53 @@ describe("Esc with a modifier is never a key, and Stop's bare Esc is (the lead's
     expect(shortcutFor(press("Escape", "Escape", { metaKey: true }), true)).toBeNull();
   });
 });
+
+describe("⇧⌘3, ⇧⌘4 and ⇧⌘5 are macOS's screenshots, so no action can have them (the lead's review of item 99, 99c)", () => {
+  const shot = (d: number, m: Partial<Omit<Chord, "code">> = {}) => c(`Digit${d}`, { meta: true, shift: true, ...m });
+
+  it("are kept on a Mac for those three digits with exactly ⇧⌘, and by no other system", () => {
+    for (const d of [3, 4, 5]) {
+      expect(reservedFor(shot(d), true), `⇧⌘${d}`).toBe("system");
+      expect(reservedFor(shot(d), false), `⇧⌘${d} off a Mac`).toBeNull();
+    }
+    for (const d of [1, 2, 6, 7, 8, 9]) expect(reservedFor(shot(d), true), `⇧⌘${d}`).toBeNull();
+    // with another modifier beside them, or without Shift, they are other keys
+    expect(reservedFor(c("Digit4", { meta: true }), true)).toBeNull();
+    expect(reservedFor(shot(4, { ctrl: true }), true)).toBeNull();
+    expect(reservedFor(shot(4, { alt: true }), true)).toBeNull();
+    expect(reservedFor(c("Digit4", { shift: true }), true)).toBeNull();
+  });
+
+  it("are refused for an action on that key, saying so, and nothing is kept", () => {
+    for (const d of [3, 4, 5]) {
+      expect(setKeys("details", [shot(d)], true), `⇧⌘${d}`).toEqual({ ok: false, why: "system" });
+      expect(addKey("search", shot(d), true)).toEqual({ ok: false, why: "system" });
+    }
+    expect(setKeys("details", [shot(6)], true)).toEqual({ ok: true });
+    expect(setKeys("search", [shot(3)], false)).toEqual({ ok: true });
+  });
+
+  it("are refused for a family on ⇧⌘, whichever digit was pressed, naming the screenshot key that its nine reach", () => {
+    // ⇧⌘ and the digit 7: the team's 3, 4 and 5 would never be opened, so the family is refused and the first kept key is named
+    for (const a of ["member", "script"] as const) {
+      for (const d of [1, 3, 7, 9]) expect(setKeys(a, [shot(d)], true), `${a} ⇧⌘${d}`).toEqual({ ok: false, why: "system", chord: shot(3) });
+      expect(addKey(a, shot(7), true)).toEqual({ ok: false, why: "system", chord: shot(3) });
+    }
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    // ⇧ with ⌃ or ⌥ beside ⌘, and ⇧⌃, are not the screenshots; off a Mac nothing is
+    expect(setKeys("member", [shot(1, { alt: true })], true)).toEqual({ ok: true });
+    expect(setKeys("member", [c("Digit1", { ctrl: true, shift: true })], true)).toEqual({ ok: true });
+    expect(setKeys("script", [shot(1)], false)).toEqual({ ok: true });
+  });
+
+  it("are refused for the lane switcher on ⌘3 to ⌘5, whose chord with Shift added they are", () => {
+    for (const d of [3, 4, 5]) expect(setKeys("lane-switcher", [c(`Digit${d}`, { meta: true })], true), `⌘${d}`).toEqual({ ok: false, why: "system", chord: shot(d) });
+  });
+
+  it("are left out of the keys read back, for a family whose nine reach them and for any other action", () => {
+    const raw = JSON.stringify({ member: ["Meta+Shift+Digit1"], script: ["Meta+Shift+Digit1"], details: ["Meta+Shift+Digit4"], search: ["Meta+Shift+Digit7"], "lane-switcher": ["Meta+Digit5"] });
+    expect(parseKeys(raw, true)).toEqual({ search: [shot(7)] });
+    // off a Mac they are keys like any other
+    expect(parseKeys(raw, false)).toEqual({ member: [shot(1)], script: [shot(1)], details: [shot(4)], search: [shot(7)], "lane-switcher": [c("Digit5", { meta: true })] });
+  });
+});

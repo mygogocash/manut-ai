@@ -78,4 +78,5 @@ export const key = {
   "key.mods.other": "Ctrl or Alt",
   "key.reserved.types": "{keys} types a character on a Mac. Hold ⌘ or ⌃ as well.",
   "key.familyHintMac": "Choose what to hold. It needs ⌘ or ⌃, since ⌥ alone types a character on a Mac. The numbers 1 to 9 stay as they are.",
+  "key.reserved.shared": "{keys} belongs to macOS or the window, and this action uses it too.",
 };

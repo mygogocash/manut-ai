@@ -211,6 +211,10 @@ test("the team's nine take the modifiers the person chooses, and Stop takes anot
     await page.keyboard.press("Alt+5");
     await expect(page.getByTestId("keys-refused")).toHaveText("⌥5 types a character on a Mac. Hold ⌘ or ⌃ as well.");
     await expect(team.getByTestId("keys-wait")).toBeVisible();
+    // ⇧⌘3 to ⇧⌘5 are macOS's screenshots, so ⇧⌘ never reaches members 3 to 5: refused with the key that is kept named
+    await page.keyboard.press("Meta+Shift+7");
+    await expect(page.getByTestId("keys-refused")).toHaveText("⇧⌘3 belongs to macOS or the window, and this action uses it too.");
+    await expect(team.getByTestId("keys-wait")).toBeVisible();
   }
   const held = mac ? "Alt+Meta" : "Alt";
   await page.keyboard.press(`${held}+5`);
