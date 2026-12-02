@@ -272,13 +272,14 @@ describe("forgetting a project's choices (the lead's review of item 99, 99c)", (
     expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash", dropCredits: true });
   });
 
-  it("gives back nothing that it did not take, whoever cleared what stayed: another window's setters write the same storage and are not seen here (CodeRabbit's finding on PR 160)", () => {
-    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash" });
+  it("gives back nothing that it did not take, and overwrites nothing, whoever changed it: another window's setters write the same storage and are not seen here (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash", dropCredits: true });
     const forgot = forgetProjectSource("/w/shop");
-    // another window clears the own off, which this window's setters never saw
-    store.set("manut.source.projects", JSON.stringify({}));
+    // another window clears the own off and chooses a method, which this window's setters never saw
+    store.set("manut.source.projects", JSON.stringify({ "/w/shop": { mergeMethod: "rebase" } }));
     expect(forgot!.undo()).toBe(true);
-    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash" });
+    // the credits come back, the method stays as the other window set it, and the off that stayed and was cleared does not return
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "rebase", dropCredits: true });
   });
 
   it("does not put back a choice the person reset to every project's meanwhile, which leaves no trace in what is stored, and puts back the others (CodeRabbit's finding on PR 160)", () => {

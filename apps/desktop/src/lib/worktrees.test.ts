@@ -193,13 +193,14 @@ describe("forgetting a project's choices that make the app do more (item 99d, as
     expect(projectWorktrees("/w/shop")).toEqual({ cleanMerged: true, sparse: ["apps/web"] });
   });
 
-  it("gives back nothing that it did not take, whoever cleared what stayed: another window's setters write the same storage and are not seen here (CodeRabbit's finding on PR 160)", () => {
-    setProjectWorktrees("/w/shop", { remote: true, prefix: "shop/" });
+  it("gives back nothing that it did not take, and overwrites nothing, whoever changed it: another window's setters write the same storage and are not seen here (CodeRabbit's finding on PR 160)", () => {
+    setProjectWorktrees("/w/shop", { remote: true, cleanMerged: true, prefix: "shop/" });
     const forgot = forgetProjectWorktrees("/w/shop");
-    // another window clears the prefix, which this window's setters never saw
-    store.set(RAW, JSON.stringify({}));
+    // another window clears the prefix and turns the merged clean-up off, which this window's setters never saw
+    store.set(RAW, JSON.stringify({ "/w/shop": { cleanMerged: false } }));
     expect(forgot!.undo()).toBe(true);
-    expect(projectWorktrees("/w/shop")).toEqual({ remote: true });
+    // the remote start comes back, the clean-up stays as the other window set it, and the prefix that stayed and was cleared does not return
+    expect(projectWorktrees("/w/shop")).toEqual({ remote: true, cleanMerged: false });
   });
 
   it("notes a choice only when it took: one that storage refused did not change, so the putting back may still give the old one back (CodeRabbit's finding on PR 160)", () => {
