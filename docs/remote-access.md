@@ -639,11 +639,13 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 - The Worker (`index.ts`): `POST /v1/inbound/hook/<id>`, counted by `HOOK_INBOUND_LIMITER` per source group before
   anything is read, a body of at most 256 KB, handed to the address's object with only the headers its checks read.
 - `HookObject` (`hook-object.ts`), one for each address, named `hook:<id>`: `claim` (the Mac's host id, the kind and
-  the secret, sealed, written only by that Mac's relay object), `seen:<delivery id>` for 4 days, at most 1,000 of them,
-  and `seenCount`. It checks the signature, the freshness and the event, and passes on the delivery's id, event and
-  time. An address its Mac no longer keeps is forgotten there and then. Its alarm forgets old ids 128 at a time, no
-  oftener than hourly, and comes at least daily while it holds a claim, to seal the secret again after a key rotation.
-  It adds its id to the index below before it writes a claim, and takes it out when it forgets one.
+  the secret, sealed, written only by that Mac's relay object), `indexedAt`, `seen:<delivery id>` for 4 days, at most
+  1,000 of them, and `seenCount`. It checks the signature, the freshness and the event, and passes on the delivery's id,
+  event and time. An address its Mac no longer keeps is forgotten there and then. Its alarm forgets old ids 128 at a
+  time, no oftener than hourly, and comes at least daily while it holds a claim, to seal the secret again after a key
+  rotation. It adds its id to the index below before it writes its first claim, not at a new secret (every first claim
+  waits on that one index, item 109a), again at the daily check, so one the index lost is back within a day, and takes
+  it out when it forgets the claim.
 - `HookIndexObject` (`hook-index.ts`), one, named `hooks`: `addr:<id>` for each address that holds a claim and nothing
   else (no host id, kind or secret), so the operator's `POST /v1/admin/hooks/reseal` (`hooks-reseal.ts`) can reach every
   address after a key rotation, a page at a time, and say when none needs the previous key (item 109a).
@@ -652,8 +654,10 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   is out finds its address kept), `unhook` and `taken`, each `hook` and `unhook` in turn; `held:<address>:<delivery id>`
   for up to 24 hours, 10 for each address; `delivery` to the Mac while its socket is up, and every held one after each
   `ready`, which lists the addresses it keeps. A new address is marked `claiming` until its claim answers (item 109a):
-  `ready` leaves it out, a delivery for it is held but not sent, and the answer, then what was held, goes to the Mac's
-  socket as it is then. Forgetting a Mac after 30 days lets its addresses go.
+  `ready` leaves it out, a delivery for it is refused, so the sender is answered 503 and tries again, and the answer
+  goes to the Mac's socket as it is then. A Mac may send 30 `hook` messages a clock hour (`hookAsks`; past that
+  `hook_failed`), and an address's object that does not answer a claim or a release within 30 seconds, twice the Mac's
+  own wait, is taken as having failed (item 109a). Forgetting a Mac after 30 days lets its addresses go.
 - The Mac: `remote/link.ts` carries the messages, `remote/host.ts` keeps the relay's addresses in step with the
   workflows' (one the Mac no longer keeps is `unhook`ed at the next `ready`, as Unpair revokes a phone, and one the relay
   answers kept joins its list at once, item 109a), and
@@ -667,15 +671,22 @@ careful and asks before anything that matters. Stop this address, or Stop allowi
 already going is ended by Stop after this step or by closing its lane (Stop allowing alone lets it finish). Letting an address go at
 the server is best effort: an address's object that never hears its release keeps the secret, sealed, until its next
 delivery, which it then refuses and forgets, and wakes once a day meanwhile. A relay object stopped while a new
-address's claim is out (a deploy at that moment) leaves it marked `claiming`: `ready` leaves it out, nothing held for it
-reaches the Mac, and the relay's next alarm, within the hour, lets it go as a failed claim, so a Stripe card asks for
-its secret again. An address that takes 1,000 deliveries in four days answers 429 until room comes, as its oldest ids
+address's claim is out (a deploy at that moment) leaves it marked `claiming`: `ready` leaves it out, its deliveries are
+answered 503, and the relay's next alarm, within the hour, lets it go as a failed claim, so a Stripe card asks for its
+secret again, and Stripe's next retry once it is pasted is taken. A first claim whose address's object does not answer
+within 30 seconds is a failed one, though the object may store it after: the relay asks that object to let it go, and
+should that not arrive either, the object forgets the claim at its first delivery, which the relay refuses. A new
+GitHub secret whose answer is lost or late after the object kept it leaves the Mac saying the change failed, so the
+card never shows the new secret, GitHub goes on signing with the old one, and every delivery is refused while the card
+says Ready (row 109b). An address that takes 1,000 deliveries in four days answers 429 until room comes, as its oldest ids
 reach their four days: a refused delivery is taken only if its sender tries again by then while it is still fresh
 (Stripe's own retries, for three days; GitHub's Redeliver, within a day), so one refused longer than that is lost. The
-cap counts each address, not how many addresses one host id, which needs no account, can make (a row for later).
+cap counts each address, not how many addresses one host id, which needs no account, can make (row 109b).
 Stripe's resends of an event more than three days and an hour old are refused. An address whose seal no configured key
 opens answers 503: the operator sees that only as 503s in the Worker's counts and as `unreadable` in the re-seal walk,
-and its Mac is not told (a row for later). A run is started at most once per delivery, never twice: a delivery the Mac noted and
+and its Mac is not told (row 109b). The operator's re-seal walk can drop from the index an address whose first claim is
+still out, which writes itself back at its next daily check, so a walk that ran in that moment may miss it for a day
+(row 109b). A run is started at most once per delivery, never twice: a delivery the Mac noted and
 then could not start (the app closed in that moment) is not made up later, and a copy that arrived while the first was
 still being passed to the relay was answered 200, so a sender that does not retry by itself (GitHub) does not send it
 again; GitHub's own log shows the first one's failure, and Redeliver sends it again. A redelivery more than

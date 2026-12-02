@@ -45,7 +45,10 @@
 >   delivery as a forged one, remembers each delivery id for four days (at most 1,000 at once, past which it answers 429
 >   and starts nothing), and passes on only the delivery's id, event and time. One index (`HookIndexObject`) keeps the
 >   ids of the addresses that hold a claim, and nothing else, so the operator can seal every secret again after a key
->   rotation and see that none needs the previous key (item 109a). What remains: whoever controls the API's
+>   rotation and see that none needs the previous key (item 109a). Every address's first claim waits on that one index,
+>   so an address writes itself there only at its first claim and once a day after, never at a new secret, and one host
+>   id may send at most 30 `hook` messages a clock hour (`hookAsks`). What many host ids, which need no account (RT-1),
+>   can make together is row 109b. What remains: whoever controls the API's
 >   code and its vault key can open every address's secret, so the relay
 >   operator could start a workflow that has an address, one run at a time; that run asks the person before anything
 >   public, costly or irreversible, as every run does. Stop this address keeps any further delivery from starting a run, and
@@ -264,9 +267,10 @@ cell says otherwise. Retention values are provisional until G9 (D12).
 | Stream numbers and close codes | The object | Socket tags, in memory | One connection |
 | Session bytes, which are ciphertext | The object, in flight | Never stored or logged (A4c) | In flight only |
 | Webhook address ids and kinds (item 109) | The Mac's `hook` messages | `hooks` | Until the Mac's `unhook`, or deletion |
+| How many `hook` messages the Mac sent in the current clock hour (item 109a) | The object, per `hook` | `hookAsks` | Until the next hour's first `hook`, or deletion |
 | A webhook address's signing secret (item 109) | The Mac's `hook` message, in flight; the address's own object | Not in the relay object: the address's object keeps it sealed with the vault's key (item 109a), with this Mac's host id, under `claim` | Until the Mac lets the address go, or the relay forgets the Mac |
 | A webhook delivery's id, event and time (item 109) | The Worker and the address's object, which read the sender's signed body for its event and freshness only | `held:<address>:<id>` in the relay object until the Mac takes it; the id alone as `seen:<id>` in the address's object; never the body | Held: 24 hours at most. Seen: four days, at most 1,000 ids an address (item 109a) |
-| Which webhook addresses hold a claim (item 109a) | Each address's object, as it claims or forgets | `addr:<id>` in the one `HookIndexObject`, the id alone: no host id, kind or secret, so no address is tied to a Mac there | Until the address forgets its claim, or the operator's re-seal walk finds it holds none |
+| Which webhook addresses hold a claim (item 109a) | Each address's object, at its first claim, once a day while it holds one, and as it forgets | `addr:<id>` in the one `HookIndexObject`, the id alone: no host id, kind or secret, so no address is tied to a Mac there; when it last wrote itself there, as `indexedAt` in the address's object | Until the address forgets its claim, or the operator's re-seal walk finds it holds none |
 
 The relay never sees prompts, replies, task titles, project names, paths, commands, approvals,
 diffs, attachments or provider credentials. It does see their sizes and their timing.

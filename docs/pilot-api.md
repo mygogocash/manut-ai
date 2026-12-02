@@ -97,7 +97,8 @@ three days and an hour, since Stripe retries an event that was not taken for up 
 with no body: 200 for any correctly
 signed delivery (a ping, another event and a repeat included), 401 for a bad or missing signature, a stale delivery or
 an address nobody keeps, 400 for a signed body it cannot read, 413 for one too big, 429 when the address remembers as
-many ids as it may (1,000), 503 when it could not be held or its secret cannot be opened. The public health answer says
+many ids as it may (1,000), 503 when it could not be held (as while the address's first claim is still out, item 109a,
+so the sender tries again once it is kept) or its secret cannot be opened. The public health answer says
 `hooks: "on" | "off"`.
 
 ### `GET /v1/pilot/approvals/{token}`
@@ -1308,7 +1309,8 @@ the page hold a claim or did not answer, how many it sealed again, how many alre
 many neither configured key opens, and how many still need the previous key. An address that did not answer counts in
 `remaining`, so a page is never read as done by mistake; one sealed under a key neither setting holds counts in
 `unreadable` only, since no key that is set opens it. `next` is the id to go on after, or null after the last page.
-Addresses that hold no claim any more leave the index on the way. 400 `invalid_request` for any other body, 503
+Addresses that hold no claim any more leave the index on the way; one whose first claim is out at that moment can leave
+too, and writes itself back at its next daily check, within a day (row 109b). 400 `invalid_request` for any other body, 503
 `vault_not_configured` when the vault has no usable key, 503 `hooks_unavailable` when the index did not answer. Writes
 no audit event: nothing it names is a shop's, and it answers counts only.
 
