@@ -641,7 +641,10 @@ impl Lexer<'_> {
             self.regions.push((body, readable, command));
             let Some((t, t_end)) = term else { return n };
             self.words.push((t, t_end));
-            at = t_end + 1;
+            // Past the terminator's line feed, or at the end when the terminator is the text's last line. The package goes
+            // one past the end there, where JavaScript's slices are empty and Rust's panic, so a second heredoc on the
+            // line read past the text (CodeRabbit on #197); from the end, its body and region are as empty as the package's.
+            at = (t_end + 1).min(n);
         }
         at.min(n)
     }
