@@ -16,9 +16,10 @@ What to know when reading it:
   run and why, measured from the last commit CI passed on. A skipped job counts as passed. To run everything on a
   branch, start CI by hand (Actions, CI, Run workflow).
 - **On `main` and the `pilot/` branches a push never cancels the run in progress** (since item 126, 26 Nov 2026): one
-  runs, the newest waits, and a run already waiting is replaced by a newer one. On any other branch a newer push cancels
-  it, `alpha` included until row 195 changes `ci.yml`. Until then a push of `alpha` starts no run either: start one by
-  hand (`gh workflow run ci.yml --ref alpha`), which `ci-failures.sh` reads as it reads a push's.
+  runs, the newest waits, and a run already waiting is replaced by a newer one. On any other branch a newer run cancels
+  it. Until row 195 changes `ci.yml`, that includes `alpha`, and a push of `alpha` starts no run, so a newer run there is
+  one started by hand (`gh workflow run ci.yml --ref alpha`), which runs every job and which `ci-failures.sh` reads as
+  it reads a push's.
 - **A failing desktop browser spec fails the run** (since item 126). The eight shards (item 180) are balanced by each spec file's
   measured time; "Desktop Playwright (all shards)" adds them up, names a test that passed only on its retry as flaky,
   and fails when any shard failed or left no report.

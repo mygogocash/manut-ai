@@ -51,8 +51,9 @@ one or two at once.
 The order since 26 Nov 2026 (item 126): **the helper merges the lead's branch in and pushes, CI checks that commit on
 GitHub, and the lead merges on green**, since 2 Dec 2026 through the item's own pull request, which the helper opens
 (step 4). CI runs on every push of a `feat/`, `fix/`, `refactor/`, `test/`, `docs/`, `ci/` or `chore/` branch, measured
-from the newest green commit of `alpha` the branch holds, so several items are checked at once in the cloud
-instead of one at a time on this Mac. CI runs everything the gate does, and the browser specs the gate never ran.
+from the branch's own last green commit, or on its first push from the newest commit CI passed on `main` or a `pilot/`
+branch that it holds (`alpha`'s too once row 195 changes `changed-areas.mjs`), so several items are checked at once in
+the cloud instead of one at a time on this Mac. CI runs everything the gate does, and the browser specs the gate never ran.
 
 Read its report for what it did NOT do or could not check, then:
 
@@ -160,13 +161,14 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    what it waits on and by area, on the organization's project "Manut AI backlog"; `--dry-run` first if unsure; it reads the
    board once and edits only what differs, since every session shares the owner's hourly GraphQL limit, and
    `github_backlog_test.py` beside it tests that). Commit, then push:
-   `git push origin HEAD:alpha` from the lead's worktree. Until row 195 changes `ci.yml`, that push starts no CI run
-   (`gh workflow run ci.yml --ref alpha` starts one), and a newer run on `alpha` cancels the one in progress. Row 195
-   gives `alpha` what `main` and the `pilot/` branches have: a run on every push, never cancelled by the next (one runs,
-   the newest waits, and a run already waiting is replaced by a newer one), so quick merges are all covered by the runs
-   that finish, each measured from the last green commit. Since 30 Nov 2026 a push to the working branch is
-   measured from the merged item's green head when that leaves fewer files (`.github/scripts/changed-areas.mjs`),
-   so a merge and its marked plan run only the docs' two short jobs instead of checking the item again.
+   `git push origin HEAD:alpha` from the lead's worktree. Until row 195 changes `ci.yml`, that push starts no CI run:
+   `gh workflow run ci.yml --ref alpha` starts one, which runs every job (`changed-areas.mjs` measures only a push), and
+   a newer run on `alpha` cancels the one in progress. Row 195 gives `alpha` what `main` and the `pilot/` branches have:
+   a run on every push, never cancelled by the next (one runs, the newest waits, and a run already waiting is replaced by
+   a newer one), so quick merges are all covered by the runs that finish, each measured from the last green commit, or
+   from the merged item's green head when that leaves fewer files (`.github/scripts/changed-areas.mjs`, on the `pilot/`
+   branches since 30 Nov 2026), so a merge and its marked plan run only the docs' two short jobs instead of checking the
+   item again.
 4. Delete each merged item's branch on GitHub, with the numbers `finish-item.sh` printed:
    `.claude/skills/lead-merge/scripts/delete-merged.sh <number>...` waits for GitHub to show each pull request merged
    (the push carried its head into its base) and only then deletes its branch. Usually GitHub has already: the
@@ -208,6 +210,10 @@ Which to use:
 | A helper reports a docs item, or a refactor the lead has read and means to merge on CI alone (write `Risk: refactor` as the last paragraph of the merge message); either way through its own pull request | `LEAD_WORKTREE=<the lead's worktree> auto-merge.sh [--dry-run] [--no-push] <item worktree> <message file>` instead of `finish-item.sh --ci` |
 | Dependabot's pull requests into `alpha` are waiting | `LEAD_WORKTREE=<the lead's worktree> auto-merge-dependabot.sh` (a dry run: lists what it would merge and what is left for the lead), then the same with `--yes` |
 | A feature, anything that touches security, a Settings page, words, a permission, CI or these rules | `finish-item.sh --ci` after the lead's own review and CodeRabbit's, as in section 3 |
+
+Dependabot reads `.github/dependabot.yml` from `main`, the default branch, which still sends its version updates to the
+frozen `pilot/week-1`. `auto-merge-dependabot.sh` lists only pull requests into `alpha`, so until row 195's target of
+`alpha` reaches `main` it finds none, and those into `pilot/week-1` wait: nothing merges into the frozen branch.
 
 `auto-merge.sh` refuses, and prints why, unless both worktrees are clean, the lead's branch is in the item's, the message
 has a `Co-Authored-By` line, the LEAD's copy of the classifier (never the branch's) answers `low`, the item's branch has

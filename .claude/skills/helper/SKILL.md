@@ -88,7 +88,8 @@ list names only.
   since the lead pushes each merge to alpha, the working branch since 2 Dec 2026, unless your brief names another), so
   CI checks the very commit the lead will merge, and run your tests again if the merge brought anything in. Then push
   your branch: `git push -u origin <your branch>`. CI runs on every push of a `feat/`, `fix/`, `refactor/`, `test/`,
-  `docs/`, `ci/` or `chore/` branch, measured from the newest green `alpha` commit your branch holds.
+  `docs/`, `ci/` or `chore/` branch, measured from your branch's last green commit, or on its first push from the newest
+  commit CI passed on `main` or a `pilot/` branch that it holds (`alpha`'s too once row 195 changes `changed-areas.mjs`).
 - Then open your item's pull request, once, from your worktree:
   `.claude/skills/lead-merge/scripts/open-pr.sh <your branch> <issue number> "<title>" <body file>`. The owner asked on
   2 Dec 2026 for one pull request per ticket ("1 pr should match with 1 ticket"), and the lead merges an item only
