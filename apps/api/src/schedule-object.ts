@@ -334,7 +334,7 @@ export class ScheduleObject extends DurableObject {
       prompt,
       hour,
       minute,
-      weekdays: [...new Set(weekdays as number[])].sort(),
+      weekdays: [...new Set(weekdays as number[])].sort((a, b) => a - b),
       timeZone,
       ...(typeof body.skillId === "string" ? { skillId: body.skillId } : {}),
       ...(Number.isInteger(body.skillVersion) ? { skillVersion: body.skillVersion as number } : {}),

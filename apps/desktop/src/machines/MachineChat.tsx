@@ -378,11 +378,14 @@ export function MachineChatSheet() {
   const open = useOpenMachineChat();
   const machines = useMachines();
   const remote = open ? (machines?.entries.find((e) => e.id === open.host)?.remote ?? null) : null;
+  // Read as strings so the effect starts again only when the chat or its machine changes, not for each new `open` object.
+  const host = open?.host;
+  const chat = open?.chat;
   useEffect(() => {
-    if (!open || !remote) return;
-    void remote.openChat(open.chat);
+    if (chat === undefined || !remote) return;
+    void remote.openChat(chat);
     return () => remote.closeChat();
-  }, [open?.host, open?.chat, remote]);
+  }, [host, chat, remote]);
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => {

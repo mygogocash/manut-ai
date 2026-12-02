@@ -145,7 +145,7 @@ describe("pairing a phone", () => {
     expect(saved).toHaveLength(1);
     expect(saved[0]!.bytes).toEqual(secret);
     expect(secret.some((b) => b !== 0)).toBe(true);
-    expect([...saved[0]!.live!]).toEqual(new Array(32).fill(0));
+    expect([...saved[0]!.live!]).toEqual(Array.from({ length: 32 }, () => 0));
   });
 
   it("is one try: a code started once is refused before anything is dialled, after a failure, after a reload and in a second tab", async () => {

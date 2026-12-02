@@ -43,10 +43,10 @@ const review: LaneReview = { uncommitted: folder, commits: [], moreCommits: 0 };
 describe("reading a diff again", () => {
   it("reads once on mount, with no automatic extra read in the next gap", async () => {
     const host = { laneDiff: vi.fn(async () => folder) };
-    const hook = () => useLaneFolder("/lane", "same", host);
-    render(hook);
+    const useFolderRead = () => useLaneFolder("/lane", "same", host);
+    render(useFolderRead);
     await vi.advanceTimersByTimeAsync(5 * READ_GAP_MS);
-    expect(render(hook).got).toBe(folder);
+    expect(render(useFolderRead).got).toBe(folder);
     expect(host.laneDiff).toHaveBeenCalledExactlyOnceWith("/lane");
   });
 
@@ -60,7 +60,10 @@ describe("reading a diff again", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const host = { laneDiff: read as () => Promise<LaneFolder>, laneReview: read as () => Promise<LaneReview> };
     let mark = "first";
-    const hook = () => scope === "whole" ? useLaneFolder("/lane", mark, host) : useLaneReview("/lane", mark, true, host);
+    // Each read is its own hook and the scope picks between them once, outside any hook, as a component would.
+    const useFolderRead = () => useLaneFolder("/lane", mark, host);
+    const useReviewRead = () => useLaneReview("/lane", mark, true, host);
+    const hook: () => ReturnType<typeof useFolderRead> | ReturnType<typeof useReviewRead> = scope === "whole" ? useFolderRead : useReviewRead;
     render(hook);
     await vi.advanceTimersByTimeAsync(READ_GAP_MS);
     expect(render(hook).got).toBe(old);
@@ -88,15 +91,15 @@ describe("reading a diff again", () => {
   it("keeps the last result and retry after another failed attempt", async () => {
     const host = { laneDiff: vi.fn().mockResolvedValueOnce(folder).mockRejectedValue(new Error("busy")) };
     let mark = "first";
-    const hook = () => useLaneFolder("/lane", mark, host);
-    render(hook);
+    const useFolderRead = () => useLaneFolder("/lane", mark, host);
+    render(useFolderRead);
     await vi.advanceTimersByTimeAsync(READ_GAP_MS);
     mark = "changed";
-    render(hook);
+    render(useFolderRead);
     await vi.advanceTimersByTimeAsync(READ_GAP_MS);
-    render(hook).retry();
+    render(useFolderRead).retry();
     await vi.advanceTimersByTimeAsync(READ_GAP_MS);
-    expect(render(hook)).toMatchObject({ got: folder, failed: true, busy: false });
+    expect(render(useFolderRead)).toMatchObject({ got: folder, failed: true, busy: false });
     expect(host.laneDiff).toHaveBeenCalledTimes(3);
   });
 });

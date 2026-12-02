@@ -145,7 +145,7 @@ describe("subscribing and reading", () => {
     const client = createViewClient(shell.assigned, slow);
     const connecting = client.connect();
     await vi.advanceTimersByTimeAsync(0);
-    for (let i = 0; i < 20; i++) shell.bridgeFor("secondary").hint("secondary");
+    for (let i = 0; i < 20; i++) void shell.bridgeFor("secondary").hint("secondary");
     expect(reads).toBe(1);
     release();
     await vi.advanceTimersByTimeAsync(0);
