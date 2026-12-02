@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { maskCommand, maskSecrets, revealHidden, sameShape, shellWords, showCommand } from "../src/index";
 import table from "./secrets.cases.json";
+import tableText from "./secrets.cases.json?raw";
 
 const X = (n: number) => "X".repeat(n);
 
@@ -76,6 +77,16 @@ describe("maskSecrets (the one masker; patterns in secrets.json)", () => {
       const lines = (s: string) => (block.test(text) ? s.replace(/\n/g, "") : s);
       expect(lines(shell(out)), text).toBe(lines(shell(text)));
     }
+  });
+
+  it("holds no Stripe signing secret in the table's own text, though its rows still give the masker whole ones (item 203)", () => {
+    // GitHub's secret scanning reads the file as text and raised an alert for a `whsec_` row of it. A JSON file cannot build a
+    // value at run time, so each such row writes its underscore as the escape _, which every reader of the table (this
+    // test, tasks.rs and the bridge) turns back into `_`: the rows below are the keys the masker is given. `tableText` is the
+    // file as written (vite's `?raw`, declared in raw.d.ts), where `table` is what it parses to.
+    expect(tableText).not.toMatch(/whsec_[A-Za-z0-9+/=_-]{16,}/);
+    const given = [...table.cases, ...table.command].map(texts).filter(([row]) => /whsec_[A-Za-z0-9+/=]{20,}/.test(row));
+    expect(given.length).toBeGreaterThanOrEqual(3);
   });
 
   it("masks an sk- key of 32 lowercase hex, built here so no scanner reads the table as a live key (item 117)", () => {
