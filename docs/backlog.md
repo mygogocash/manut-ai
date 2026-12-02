@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 11, ready to build 2, waiting on another item 3, waiting on the owner 16, later 5, parked 4.
+In flight 14, ready to build 1, waiting on another item 1, waiting on the owner 16, later 5, parked 4.
 
-## In flight (11)
+## In flight (14)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -18,30 +18,30 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 110b | `fix/sims-review-2` | What 110a's reviews left (#154, `docs/decisions/110a-sims-review.md`): the Mac's one preview window answering a second port's opening as `busy`, which reaches the phone ... | Opus |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 | 195 | `ci/alpha` | Alpha: CI, the nightly build, the dev deploy and Dependabot move from pilot to alpha (the owner's decision of 2 Dec: `main` is production, `alpha` replaces ... | Opus |
+| 197 | `ci/result-skips` | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | Sonnet |
+| 201 | `ci/mac-rust-on-alpha` | macOS Rust only where it gates (the owner, 2 Dec: "ok let's do that", to the lead's recommendation after GitHub's macOS runners failed to start all day, each time a ... | Opus |
 | 202 | `fix/codeql-product` | GitHub's code scanning alerts in product code and scripts (the owner, 2 Dec: "please review all security warning from github and solve all of that"): CodeQL's 14 open ... | Opus |
 | 203 | `fix/scanning-in-tests` | GitHub's secret and code scanning alerts in tests (the owner, 2 Dec): the four secret scanning alerts, Stripe webhook signing secrets that are test fixtures (synthetic ... | Sonnet |
 | 204 | `fix/dependabot-alerts` | GitHub's Dependabot alerts (the owner, 2 Dec): `ws` below 8.23.0 in `pnpm-lock.yaml` (high, #9: memory exhaustion through unbounded automatic pong replies) raised to a ... | Sonnet |
 | 205 | `fix/mask-in-rust` | Secret masking in the desktop's Rust core (the owner, 2 Dec: "ok", to the lead's advice on moving parts to Rust): `packages/mask-secrets` (404 lines) ported to Rust and ... | Opus |
 | 207 | `docs/session-core-rust` | A design study for the session core in Rust (the owner, 2 Dec): what moving `sessions.ts`, `runtime/http/host.ts` and the store's session ownership into the core would ... | Opus |
+| 208 | `ci/lint-gate` | oxlint as a gate (the owner, 2 Dec: "please maximize Bun, oxlint, orbstack for our project"): `pnpm lint` (oxlint, type-aware, `.oxlintrc.json`) passing everywhere (it ... | Sonnet |
 | 209 | `chore/bun-measure` | Bun where it is faster and safe (the owner, 2 Dec): Bun installed on the Mac, then measured against pnpm and Node on this repository (a cold and a warm install, the test ... | Sonnet |
 | 211 | `fix/oxlint-clean` | oxlint clean (the owner, 2 Dec: "please maximize Bun, oxlint, orbstack for our project"; split from 208 so it can start before the CI changes of 195 and 201): `pnpm ... | Sonnet |
 
-## Ready to build (2)
+## Ready to build (1)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
 | 196a | `ci-wait.sh` finds a run GitHub has not indexed yet (2 Dec): 99d's push run (46923994373, green) stayed missing for over five minutes from GitHub's run listings filtered ... | Sonnet |
-| 197 | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | Sonnet |
 
-## Waiting on another item (3)
+## Waiting on another item (1)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 | 200 | Promote alpha automatically (the owner, 2 Dec: "incase I'm the person who do anything please make it auto merge and promote"; asked when alpha should reach `main` ... | 195 | Opus |
-| 201 | macOS Rust only where it gates (the owner, 2 Dec: "ok let's do that", to the lead's recommendation after GitHub's macOS runners failed to start all day, each time a ... | 195 | Opus |
-| 208 | oxlint as a gate (the owner, 2 Dec: "please maximize Bun, oxlint, orbstack for our project"): `pnpm lint` (oxlint, type-aware, `.oxlintrc.json`) passing everywhere (it ... | 195, 201 | Sonnet |
 
 ## Waiting on the owner (16)
 
