@@ -675,7 +675,8 @@ for thin events gets nothing recorded.
 Each shop has one append-only log of who did what and when, kept in the shop's TenantObject beside its other
 records (`apps/api/src/audit-log.ts`). Operators read it a page at a time, the console's Audit page shows it, the
 tenant export carries it, and it goes with the shop when the shop is deleted. The deletion's own record is not in
-it: that record outlives the shop in AuthObject ("Export and deletion", above).
+it: that record outlives the shop in AuthObject ("Export and deletion", above). One log is no shop's:
+`platform:hooks`, where the operator's walk of the webhook addresses records each page (item 109b).
 
 ### `GET /v1/admin/audit`
 
@@ -705,7 +706,10 @@ type AuditEntry = {
   outcome: string;              // one of the outcomes below
   reason?: string;              // a code: why an attempt ended, why a decision was refused
   amountSatang?: number;        // the money it was about: a payment recorded, a cap set, the cap a crossing reached
+  counts?: AuditCounts;         // what a walk counted (item 109b)
 };
+
+type AuditCounts = Partial<Record<"addresses" | "resealed" | "current" | "unreadable" | "remaining", number>>;
 
 type AuditActor =
   | { kind: "operator"; email: string | null }  // the Cloudflare Access identity; null for a service token
@@ -780,6 +784,7 @@ What is written, and by whom:
 | `google.broken` | system | `connectionId` | `refused`, reason `invalid_grant`; once, for the call that broke it |
 | `google.sheet_created` | system | `connectionId` | `ok` |
 | `google.appended` | system | `taskId`, `actionId`, `connectionId` | `confirmed`, or `failed` or `unknown` with a code (`google_404`, `google_503`, `no_answer`, `google_broken` and so on) |
+| `hooks.resealed` | operator, for each page of the webhook walk (`POST /v1/admin/hooks/reseal`), in the log of `platform:hooks` (item 109b) | none: never an address's id | `ok`, with the page's `counts` |
 
 The job flow's entries (`attempt.*`, `approval.*`) come from the worker adapter contract (`docs/phase-0-spikes.md`,
 section 3); a pilot shop has none until a worker runs for it. A reply decided through the owner's link keeps its
@@ -792,7 +797,8 @@ from their session names the linked account by its id, never its subject, an ema
 
 - **Metadata only.** The log checks every entry it is given rather than trusting the writer: the action, the outcome
   and the subject's keys come from fixed lists, ids and codes may hold only ASCII letters, digits and `._:-`, an
-  amount is a whole number of satang, and a field it does not know is refused rather than dropped. A customer's
+  amount is a whole number of satang, a count is one of five fixed names with a whole number up to 1,000,000, and a
+  field it does not know is refused rather than dropped. A customer's
   words, a draft's text, a note or a secret therefore cannot be written into it, even by mistake.
 - **It never blocks or fails the action it records.** When the record an entry describes lives in the shop's
   TenantObject (the shop, its LINE pointer, a reply's record and its decision time, both kinds of payment, consent,
@@ -1305,14 +1311,20 @@ with no ids (it is the shop's whole vault; the counts are in the answer).
 `{}` for the first page, then `{ after }` with the last answer's `next` (item 109a). Seals the signing secret of every
 webhook address on one page of the index of addresses that hold a claim (`hook-index.ts`, 40 to a page) again under the
 vault's current key, and answers `{ addresses, resealed, current, unreadable, remaining, next }`: how many addresses on
-the page hold a claim or did not answer, how many it sealed again, how many already were under the current key, how
-many neither configured key opens, and how many still need the previous key. An address that did not answer counts in
-`remaining`, so a page is never read as done by mistake; one sealed under a key neither setting holds counts in
-`unreadable` only, since no key that is set opens it. `next` is the id to go on after, or null after the last page.
-Addresses that hold no claim any more leave the index on the way; one whose first claim is out at that moment can leave
-too, and writes itself back at its next daily check, within a day (row 109b). 400 `invalid_request` for any other body, 503
-`vault_not_configured` when the vault has no usable key, 503 `hooks_unavailable` when the index did not answer. Writes
-no audit event: nothing it names is a shop's, and it answers counts only.
+the page hold a claim or did not answer, and of their secrets how many it sealed again, how many already were under the
+current key, how many neither configured key opens, and how many still need the previous key. The last four count
+secrets, not addresses: an address given a new secret keeps the one before it, sealed, until its Mac confirms the new
+one (item 109b), and both must open once the previous key goes. An address that did not answer counts in `remaining`,
+so a page is never read as done by mistake; one sealed under a key neither setting holds counts in `unreadable` only,
+since no key that is set opens it. `next` is the id to go on after, or null after the last page. The walk deletes
+nothing from the index (item 109b): an address that holds no claim any more takes itself out when the walk reaches it,
+in turn with its own writes there, so a claim that starts meanwhile writes it back after; one whose first claim is
+still out answers as one that did not answer, so it counts in `remaining` and stays. 400 `invalid_request` for any
+other body, 503 `vault_not_configured` when the vault has no usable key, 503 `hooks_unavailable` when the index did not
+answer. Each page writes `hooks.resealed`, by the operator, with the page's counts and no address's id or secret, to
+the audit log of `platform:hooks` (item 109b): an address is a Mac's, and a Mac's host id names no shop (threat model
+RT-2), so the walk belongs to no shop's log. No shop's tenant has that form (theirs are `pilot:<uuid>`,
+`apple:<subject>` and the like). `GET /v1/admin/audit?tenant=platform:hooks` reads it.
 
 **Re-sealing the vault after a key rotation.** A secret opens under `CRED_KEY`, or under `CRED_KEY_PREVIOUS` while
 that is set, and nothing else. To rotate:
@@ -1327,7 +1339,7 @@ that is set, and nothing else. To rotate:
 4. Only when every shop answers `remaining` 0 in both and one whole walk of the addresses answers `remaining` 0 on
    every page, delete `CRED_KEY_PREVIOUS`. A secret listed in `unreadable` was sealed under a key neither setting holds:
    its owner gives it again. A webhook address counted in `unreadable` answers its deliveries 503 until its Mac gives it
-   a new secret.
+   a new secret; its Mac hears so (`unreadable`, item 109b), and its card asks for one.
 
 ### `POST /v1/admin/outposts`
 

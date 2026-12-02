@@ -230,7 +230,8 @@ export class HookObject extends DurableObject {
   /// id needs no account (threat model RT-1), so anyone can own an address with a secret they chose and sign unique
   /// deliveries to it, and a real burst (a sale) can come as fast. Past it a new delivery is answered 429 and remembered
   /// nowhere, and the next clock hour takes it: Stripe tries again by itself for three days. A hundred an hour is more
-  /// runs than one person can follow, and the relay holds only the newest ten for a Mac that is away (relay-object.ts).
+  /// runs than one person can follow, and the relay holds only the newest ten of an address while its Mac is away
+  /// (relay-object.ts).
   static perHour = 100;
   /// At most this many ids remembered at once by one address (item 109a), static so tests can shorten it; without a bound
   /// its records would grow with every delivery. It is above what `perHour` lets in while an id is remembered (100 an
@@ -437,7 +438,8 @@ export class HookObject extends DurableObject {
     // Both before the claim is written, so a failure of either leaves the claim held before exactly as it was, its secret
     // included, and the Mac hears `hook_failed` (item 109a): the address's daily check, and, at its first claim, its place
     // in the index the operator's re-seal walks. Neither does harm if the write then does not happen: the check finds
-    // nothing to do, and the walk drops an address that holds no claim. An address that never wrote itself there is the
+    // nothing to do, and an address that holds no claim takes itself out of the index when the walk reaches it (item
+    // 109b). An address that never wrote itself there is the
     // one with no `indexedAt`: every claim this code kept wrote one with it, and a release forgets both.
     try {
       await this.alarmBy(now + CLAIM_CHECK_MS);
@@ -519,8 +521,8 @@ export class HookObject extends DurableObject {
     const claim = await this.ctx.storage.get<StoredClaim>("claim");
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
-    // Out of the index too, at best effort: an address left in it holds no claim, which the operator's walk finds and
-    // drops.
+    // Out of the index too, at best effort: an address left in it holds no claim, and takes itself out when the
+    // operator's walk reaches it (`resealNow`).
     if (typeof claim?.id === "string") await this.indexAs("DELETE", claim.id);
   }
 
