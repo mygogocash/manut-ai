@@ -597,17 +597,20 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   of it (`verifyStripeSignature`, `connectors/stripe.ts`, item 109a: any `v1` HMAC-SHA256 of `<t>.<body>`, compared in
   constant time, and one `t` only). Missing, malformed or wrong is 401 with no body, and so is an address that does not
   exist, so a stranger cannot tell the two apart.
-- **Replays.** Each delivery's id is signed content, remembered at the address for 3 days and written before the delivery
+- **Replays.** Each delivery's id is signed content, remembered at the address for 4 days and written before the delivery
   goes on, so a second copy is an empty 200 that starts nothing: Stripe's event id, which its retries keep, and for GitHub
   the SHA-256 of the signed body, which a redelivery keeps. GitHub signs no header, so its `X-GitHub-Delivery` is never
   read: a captured body sent again with a new one is the same delivery (found by CodeRabbit's review of this item). Freshness covers the time after: GitHub signs no time, but a pull request's `created_at`
   is inside the signed body, and one more than 24 hours old is refused. Stripe's signed `t` must be within 5 minutes, but
   Stripe signs each attempt afresh, its own resends included (from its Dashboard up to 15 days after the event), so the
-  event's `created`, inside the signed body, must be at most 24 hours old as well (item 109a). Both windows are inside
-  the 3 days, so a replayed delivery meets either the record or the window. An address remembers at most 1,000 ids at
+  event's `created`, inside the signed body, must be at most three days and an hour old, since Stripe retries an event
+  this side failed to take for up to three days (item 109a). Both windows, with five minutes of clock slack, are inside
+  the 4 days, so a replayed delivery meets either the record or the window. An address remembers at most 1,000 ids at
   once: past that a new delivery is answered 429 and remembered nowhere, and no id is forgotten early to make room, so
-  every copy of a delivery taken still meets its record, and the one refused, which started nothing, is taken when its
-  sender tries again. The relay keeps a held delivery under its address and id, and the Mac writes each id as seen
+  every copy of a delivery taken still meets its record, and the one refused started nothing. It is taken only if its
+  sender tries again while it is still fresh (Stripe by itself, for three days; GitHub when Redeliver is pressed, within
+  a day of the pull request) and the address has room again, which comes only as its ids reach their four days. The
+  relay keeps a held delivery under its address and id, and the Mac writes each id as seen
   before it starts anything (in storage, and in memory for the app's run, should storage refuse the write), so neither
   of them starts a run twice either.
 - **The exact workflow allowed, and nothing else.** An address belongs to one workflow file, and that is kept on the Mac
@@ -621,8 +624,9 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   names no Mac, since host ids stay unpublished (threat model RT-2), and it is no credential: knowing it gets a stranger
   only 401s. The secret goes to the server once, over the Mac's authenticated relay socket, and for GitHub it is shown
   to the person once; the app keeps it nowhere. The address's object keeps it only sealed with the vault's key
-  (`CRED_KEY`, as a shop's LINE secrets are), opens it only to check a delivery, and seals it again within a day of a
-  rotation of that key (item 109a); with no key it keeps no address.
+  (`CRED_KEY`, as a shop's LINE secrets are), opens it only to check a delivery, and seals it again under a rotated key
+  at its next delivery, at its daily check, or when the operator's re-seal walk reaches it (`POST
+  /v1/admin/hooks/reseal`, item 109a); with no key it keeps no address.
 - **Asks.** No new ask path, no Allow from a webhook, no answer to an ask. A run waits at its first ask until the person
   answers on the Mac, or on a paired phone with Face ID, as every workflow's run does.
 - **Off by default.** The route answers only while `RELAY_ENABLED` and `HOOKS_ENABLED` are both exactly `"1"`; otherwise
@@ -635,15 +639,21 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 - The Worker (`index.ts`): `POST /v1/inbound/hook/<id>`, counted by `HOOK_INBOUND_LIMITER` per source group before
   anything is read, a body of at most 256 KB, handed to the address's object with only the headers its checks read.
 - `HookObject` (`hook-object.ts`), one for each address, named `hook:<id>`: `claim` (the Mac's host id, the kind and
-  the secret, sealed, written only by that Mac's relay object), `seen:<delivery id>` for 3 days, at most 1,000 of them,
+  the secret, sealed, written only by that Mac's relay object), `seen:<delivery id>` for 4 days, at most 1,000 of them,
   and `seenCount`. It checks the signature, the freshness and the event, and passes on the delivery's id, event and
   time. An address its Mac no longer keeps is forgotten there and then. Its alarm forgets old ids 128 at a time, no
   oftener than hourly, and comes at least daily while it holds a claim, to seal the secret again after a key rotation.
+  It adds its id to the index below before it writes a claim, and takes it out when it forgets one.
+- `HookIndexObject` (`hook-index.ts`), one, named `hooks`: `addr:<id>` for each address that holds a claim and nothing
+  else (no host id, kind or secret), so the operator's `POST /v1/admin/hooks/reseal` (`hooks-reseal.ts`) can reach every
+  address after a key rotation, a page at a time, and say when none needs the previous key (item 109a).
 - `RelayObject` (`relay-object.ts`): the Mac's `hook` (keeps the id and kind under `hooks`, never the secret, then claims
   the address's object for this Mac, and undoes the first when the claim fails, so a delivery that comes while the claim
   is out finds its address kept), `unhook` and `taken`, each `hook` and `unhook` in turn; `held:<address>:<delivery id>`
   for up to 24 hours, 10 for each address; `delivery` to the Mac while its socket is up, and every held one after each
-  `ready`, which lists the addresses it keeps. Forgetting a Mac after 30 days lets its addresses go.
+  `ready`, which lists the addresses it keeps. A new address is marked `claiming` until its claim answers (item 109a):
+  `ready` leaves it out, a delivery for it is held but not sent, and the answer, then what was held, goes to the Mac's
+  socket as it is then. Forgetting a Mac after 30 days lets its addresses go.
 - The Mac: `remote/link.ts` carries the messages, `remote/host.ts` keeps the relay's addresses in step with the
   workflows' (one the Mac no longer keeps is `unhook`ed at the next `ready`, as Unpair revokes a phone, and one the relay
   answers kept joins its list at once, item 109a), and
@@ -656,12 +666,16 @@ an address, as often as one run at a time allows; that run is
 careful and asks before anything that matters. Stop this address, or Stop allowing, means no further run starts; a run
 already going is ended by Stop after this step or by closing its lane (Stop allowing alone lets it finish). Letting an address go at
 the server is best effort: an address's object that never hears its release keeps the secret, sealed, until its next
-delivery, which it then refuses and forgets, and wakes once a day meanwhile. A relay object stopped while a claim is
-out (a deploy at that moment) keeps the address listed though its object may hold no claim: the Mac heard no answer,
-so a GitHub address it then dropped is let go at the next `ready`, and a Stripe card is marked kept there, its deliveries
-refused until its secret is given again. An address that takes 1,000 deliveries in three days answers 429 until room
-comes: Stripe tries again by itself, and GitHub's Redeliver sends one again. Stripe's own retries of an event more than
-24 hours old are refused, as its resends are. A run is started at most once per delivery, never twice: a delivery the Mac noted and
+delivery, which it then refuses and forgets, and wakes once a day meanwhile. A relay object stopped while a new
+address's claim is out (a deploy at that moment) leaves it marked `claiming`: `ready` leaves it out, nothing held for it
+reaches the Mac, and the relay's next alarm, within the hour, lets it go as a failed claim, so a Stripe card asks for
+its secret again. An address that takes 1,000 deliveries in four days answers 429 until room comes, as its oldest ids
+reach their four days: a refused delivery is taken only if its sender tries again by then while it is still fresh
+(Stripe's own retries, for three days; GitHub's Redeliver, within a day), so one refused longer than that is lost. The
+cap counts each address, not how many addresses one host id, which needs no account, can make (a row for later).
+Stripe's resends of an event more than three days and an hour old are refused. An address whose seal no configured key
+opens answers 503: the operator sees that only as 503s in the Worker's counts and as `unreadable` in the re-seal walk,
+and its Mac is not told (a row for later). A run is started at most once per delivery, never twice: a delivery the Mac noted and
 then could not start (the app closed in that moment) is not made up later, and a copy that arrived while the first was
 still being passed to the relay was answered 200, so a sender that does not retry by itself (GitHub) does not send it
 again; GitHub's own log shows the first one's failure, and Redeliver sends it again. A redelivery more than
