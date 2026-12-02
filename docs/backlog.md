@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 5, ready to build 2, waiting on another item 1, waiting on the owner 15, later 4, parked 4.
+In flight 5, ready to build 2, waiting on another item 2, waiting on the owner 15, later 4, parked 4.
 
 ## In flight (5)
 
@@ -29,11 +29,12 @@ Everything each depends on is done, and nothing waits on the owner.
 | 110b | What 110a's reviews left (#154, `docs/decisions/110a-sims-review.md`): the Mac's one preview window answering a second port's opening as `busy`, which reaches the phone ... | Opus |
 | 197 | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | Sonnet |
 
-## Waiting on another item (1)
+## Waiting on another item (2)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 | 200 | Promote alpha automatically (the owner, 2 Dec: "incase I'm the person who do anything please make it auto merge and promote"; asked when alpha should reach `main` ... | 195 | Opus |
+| 201 | macOS Rust only where it gates (the owner, 2 Dec: "ok let's do that", to the lead's recommendation after GitHub's macOS runners failed to start all day, each time a ... | 195 | Opus |
 
 ## Waiting on the owner (15)
 
