@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { experimental_readRawConfig, unstable_readConfig, unstable_startWorker } from "wrangler";
-import { turnOnBlocks, withTurnOn } from "./turn-on-lines.mjs";
+import { SAMPLES, turnOnBlocks, withTurnOn } from "./turn-on-lines.mjs";
 
 // One origin (docs/pilot-api.md): the API Worker (wrangler.jsonc) answers /v1/* and /relay/* and hands every
 // other path to the pages Worker (wrangler.web.jsonc) over its WEB service binding. The API Worker must have no
@@ -18,15 +18,22 @@ import { turnOnBlocks, withTurnOn } from "./turn-on-lines.mjs";
 //   4. every environment, and the test Worker's own config, binds the same ingress limiters, and no limiter's namespace id is
 //      used twice in any of them (item 143);
 //   5. turning on (docs/turning-on.md, "Turning on for Cohort A"): the committed dev block keeps email sign-in off, and the
-//      dev lines that page gives, added with nothing else, give a Worker that sends a sign-in code.
-// Nothing leaves this machine: Worker fetches to the internet are refused, Miniflare's cf.json download is off,
-// the only env file is an empty one, and no Cloudflare account is used. It is not evidence of a deployed Worker.
+//      dev lines that page gives, added with nothing else, give a Worker that sends a sign-in code through Resend.
+// Nothing leaves this machine: Worker fetches to the internet are refused, but for part 5's one email, which this
+// script answers as Resend's API would; Miniflare's cf.json download is off, the only env file but part 5's made-up
+// secrets is an empty one, and no Cloudflare or Resend account is used. It is not evidence of a deployed Worker.
 
 // Wrangler runs a custom build in a "cwd" taken from where it was started, so start where every package script does.
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 process.env.CLOUDFLARE_CF_FETCH_ENABLED = "false";
 const NO_SECRETS = fileURLToPath(new URL("./no-secrets.env", import.meta.url));
+/// Resend's send endpoint (src/email-sender.ts), the one address a Worker here may reach, and only to be answered below.
+const RESEND_EMAILS_URL = "https://api.resend.com/emails";
+/// A made-up Resend key for part 5, shaped like none of Resend's.
+const MADE_UP_RESEND_KEY = "one-origin-contract-made-up-resend-key";
 let outbound = 0;
+/// What part 5's Workers asked Resend's API, each request's headers and body.
+const resendCalls = [];
 let checked = 0;
 
 // 1. Configuration, read by Wrangler itself, so what an environment inherits counts.
@@ -109,7 +116,12 @@ async function start(config, envFile = NO_SECRETS) {
         logLevel: "error",
         registry: REGISTRY,
         server: { hostname: "127.0.0.1", port: 0 },
-        outboundService: () => {
+        outboundService: async (request) => {
+          // A sign-in email (part 5) is answered as Resend answers a send it took, and kept; anything else is refused.
+          if (request.method === "POST" && request.url === RESEND_EMAILS_URL) {
+            resendCalls.push({ headers: Object.fromEntries(request.headers), body: await request.json() });
+            return Response.json({ id: "one-origin-contract-email" });
+          }
           outbound++;
           return new Response("fixture_outbound_forbidden", { status: 503 });
         },
@@ -226,22 +238,33 @@ try {
   await api.dispose();
   api = undefined;
 
-  // 5. Turning on (docs/turning-on.md, "Turning on for Cohort A"). Both Workers get a made-up link secret, as dev holds a real
-  // one, so the secret is never what keeps sign-in off. The committed dev block answers email_not_configured; the same block
-  // with the page's dev lines added, and nothing else, sends the code. wrangler dev stands in for Email Service's binding and
-  // keeps what it was handed under .wrangler/tmp/email, so nothing leaves this machine.
-  const secrets = join(REGISTRY, "made-up-link-secret.env");
-  writeFileSync(secrets, "APPROVAL_LINK_SECRET=one-origin-contract-made-up-0123456789abcdef\n");
+  // 5. Turning on (docs/turning-on.md, "Turning on for Cohort A"). Both Workers get a made-up link secret and a made-up
+  // Resend key, as dev holds a real link secret and will hold a real key, so neither secret is ever what keeps sign-in off.
+  // The committed dev block answers email_not_configured and sends nothing; the same block with the page's dev lines added,
+  // and nothing else, sends the code: one request to Resend's API, which the outbound service above answers as Resend
+  // would, so nothing leaves this machine.
+  const secrets = join(REGISTRY, "made-up-secrets.env");
+  writeFileSync(secrets, "APPROVAL_LINK_SECRET=one-origin-contract-made-up-0123456789abcdef\n" +
+    `RESEND_API_KEY=${MADE_UP_RESEND_KEY}\n`);
   const askForCode = async (worker) => {
     const response = await worker.fetch(new URL("/v1/auth/email/code", await worker.url), { method: "POST",
       headers: { "content-type": "application/json", "cf-connecting-ip": "2001:db8:5:1::1" },
       body: JSON.stringify({ email: "owner@example.org" }) });
     return { status: response.status, body: await response.json() };
   };
+  /// Waits for Resend's API to have been asked `count` times, as the auth object sends after it answers, and a moment more,
+  /// so a second request (one the sender must never make) would be counted too.
+  const resendAsked = async (count) => {
+    const deadline = Date.now() + 15_000;
+    while (resendCalls.length < count && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return resendCalls.length;
+  };
   const committed = await start("wrangler.jsonc", secrets);
   try {
     assert.deepEqual(await askForCode(committed), { status: 400, body: { error: "email_not_configured" } },
       "the committed dev block keeps email sign-in off");
+    assert.equal(await resendAsked(0), 0, "the committed dev block sends nothing to Resend");
   } finally {
     await committed.dispose();
   }
@@ -255,13 +278,23 @@ try {
   try {
     assert.deepEqual(await askForCode(turned), { status: 200, body: { sent: true, expiresIn: 600, resendIn: 60 } },
       "the dev lines of docs/turning-on.md turn email sign-in on");
+    assert.equal(await resendAsked(1), 1, "the code goes to Resend's API once");
+    const [{ headers, body }] = resendCalls;
+    assert.equal(headers.authorization, `Bearer ${MADE_UP_RESEND_KEY}`, "with the key from the secret");
+    assert.match(headers["idempotency-key"] ?? "", /^sign-in-code\/[0-9a-f-]{36}$/, "under the code's idempotency key");
+    assert.equal(headers["user-agent"], "manut-api", "with the User-Agent Resend requires");
+    assert.deepEqual({ from: body.from, to: body.to, subject: body.subject },
+      { from: `${SAMPLES.EMAIL_FROM_NAME} <${SAMPLES.EMAIL_FROM_ADDRESS}>`, to: ["owner@example.org"],
+        subject: "Your Manut AI sign-in code" }, "from the page's sender, to the address asked for");
+    assert.match(body.text, /sign-in code is \d{6}\./, "with the code in the body");
   } finally {
     await turned.dispose();
   }
-  checked += 2;
+  checked += 3;
 
   assert.equal(outbound, 0);
-  console.log(`PASS ${checked} one-origin contracts; outbound calls 0; deployed Workers NOT VERIFIED`);
+  console.log(`PASS ${checked} one-origin contracts; outbound calls 0 (one sign-in email answered as Resend would); ` +
+    "deployed Workers NOT VERIFIED");
 } finally {
   await api?.dispose();
   await pages.dispose();

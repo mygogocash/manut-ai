@@ -1,7 +1,8 @@
 // The dev config lines that docs/turning-on.md gives for turning a feature on ("Turning on for Cohort A"), read from the page
 // itself, so the checks that use them check exactly what an operator is told to add, and the page cannot drift from what works.
 // Each is a fenced json block straight after a marker line, `<!-- dev config: <what> -->`, holding what to add to
-// wrangler.jsonc's env.dev: its "vars" join dev's vars, and any other key (a binding, such as "send_email") is set beside them.
+// wrangler.jsonc's env.dev: its "vars" join dev's vars, and any other key (a binding) is set beside them. A secret is never one
+// of them: the page has it put with `wrangler secret put`, so it never reaches a file.
 // A value the owner gives is written on the page in angle brackets; `withTurnOn` puts a sample of the right shape in its place.
 //
 // Used by scripts/one-origin-contract.mjs (a Worker started with the lines sends a sign-in code) and by

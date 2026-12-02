@@ -125,7 +125,10 @@ describe("the dev deploy check", () => {
     assert.equal(run.status, 0, run.out);
     assert.match(run.out, /turned-on\.jsonc with --env dev deploys manut-api-dev/);
     const dev = wrangler.unstable_readConfig({ config: path, env: "dev" }, { hideWarnings: true });
-    assert.deepEqual(dev.send_email, [{ name: "EMAIL" }]);
+    // Codes go out through Resend's HTTP API (2 Dec 2026): nothing is bound for it, and its key is a secret the owner puts
+    // with `wrangler secret put`, never a var on the page or in the config.
+    assert.deepEqual(dev.send_email ?? [], []);
+    assert.equal(dev.vars.RESEND_API_KEY, undefined);
     assert.equal(dev.vars.EMAIL_SIGN_IN, "on");
     for (const name of ["EMAIL_FROM_ADDRESS", "EMAIL_FROM_NAME", "MODEL_SATANG_PER_USD", "MODEL_DEFAULT_CAP_SATANG"]) {
       assert.equal(typeof dev.vars[name], "string", name);

@@ -44,15 +44,19 @@
   // shop's monthly cap in satang, 20000 when unset). None is set here yet.
   // Signing in by email (docs/pilot-api.md, "Signing in by email") is built
   // and off: both of its routes answer email_not_configured until the var
-  // EMAIL_SIGN_IN is "on", a sender is bound and APPROVAL_LINK_SECRET is set.
-  // The sender is Cloudflare Email Service's binding, "send_email" with the
-  // name EMAIL, and the vars EMAIL_FROM_ADDRESS and EMAIL_FROM_NAME, which
-  // owners see. None of them is set in any environment: turning it on needs
-  // the owner's yes, the Workers Paid plan and a sending domain the owner
-  // controls. Its limiter, AUTH_CODE_LIMITER, is bound everywhere already, so
-  // the route is limited before it answers even while it is off. The exact
-  // lines for dev, and the model gateway's, are in docs/turning-on.md,
-  // "Turning on for Cohort A"; scripts/one-origin-contract.mjs checks them.
+  // EMAIL_SIGN_IN is "on", RESEND_API_KEY is set, EMAIL_FROM_ADDRESS is an
+  // address and APPROVAL_LINK_SECRET is set. Codes go out through Resend's
+  // HTTP API (the owner, 2 Dec 2026), so nothing is bound here for it:
+  // RESEND_API_KEY is a Wrangler secret (`wrangler secret put
+  // RESEND_API_KEY`, a key with sending access only), never in this file, and
+  // EMAIL_FROM_ADDRESS and EMAIL_FROM_NAME, which owners see, are vars, the
+  // address on a domain verified in Resend. None of them is set in any
+  // environment: turning it on needs the owner's yes, a Resend account and a
+  // domain verified in it. Its limiter, AUTH_CODE_LIMITER, is bound
+  // everywhere already, so the route is limited before it answers even while
+  // it is off. The exact lines for dev, and the model gateway's, are in
+  // docs/turning-on.md, "Turning on for Cohort A";
+  // scripts/one-origin-contract.mjs checks them.
   // TEST_EMAIL_OUTBOX, like TEST_JWKS_JSON, belongs in wrangler.test.json
   // only: the dev deploy check refuses any config that sets a TEST_ var.
   // Google Sheets for Ton's books (docs/connectors.md, 4b): the owner's own

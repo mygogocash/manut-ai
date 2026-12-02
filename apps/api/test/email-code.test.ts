@@ -4,18 +4,24 @@ import { normalizeEmail, sha256Hex } from "../src/auth";
 import {
   ADDRESS_DAILY_CODES, ALL_DAILY_CODES, CODE_DAY_KEY, CODE_KEY_PREFIX, CODE_TTL_SECONDS, codeDayOf, codeEmail,
   codeRequestAddress, codeSource, countCodeDay, DAILY_CODES, DAY_SECONDS, emailAccount, emailExchange, emailSignIn,
-  emailTenant, MAX_WRONG_TRIES, purgeAt, readCodeDay, readCodeRecord, RESEND_SECONDS, sendCode, sixDigitCode,
-  SOURCE_DAILY_CODES, tryCode, type CodeDay, type CodeRecord, type EmailSignInEnv,
+  emailTenant, IDEMPOTENCY_PREFIX, MAX_WRONG_TRIES, purgeAt, readCodeDay, readCodeRecord, RESEND_SECONDS, sendCode,
+  sixDigitCode, SOURCE_DAILY_CODES, tryCode, type CodeDay, type CodeRecord, type EmailSignInEnv,
 } from "../src/email-code";
-import { deliver, senderFor, senderOf, testOutbox } from "../src/email-sender";
+import {
+  deliver, EmailSendError, failureOf, fromField, RESEND_EMAILS_URL, senderFor, senderOf, testOutbox, type EmailSender,
+} from "../src/email-sender";
 
 // The rules of signing in by email (email-code.ts) and its sender port (email-sender.ts), without storage: a code of six
 // digits with no bias; one send a minute to an address, ten a day to it from one source and thirty from all of them;
 // twenty a day from one source and three hundred in all; ten minutes per code, five tries, the HMACs a code and a source
-// are kept as, the one rule for an address, and when the route counts as configured. The routes are in
+// are kept as, the one rule for an address, and when the route counts as configured. Resend is a stand-in for the
+// network here, which answers as Resend's docs say it does; nothing leaves the test. The routes are in
 // auth-email.test.ts.
 
 const SECRET = "test-approval-link-secret-0123456789abcdef";
+/// A made-up Resend key, shaped like none of Resend's so no secret scanner reads it as one. Each test that sends with it
+/// looks for it in every error and every log line.
+const KEY = "made-up-resend-key-for-tests-only-7f3a9c";
 const T0 = 1_790_000_000;
 const MAC = "fixture-mac";
 /// Sources' tags, shaped as `macCodeSource` makes them.
@@ -345,6 +351,9 @@ describe("the address and the identity", () => {
 describe("off unless configured", () => {
   const on: EmailSignInEnv = { EMAIL_SIGN_IN: "on", APPROVAL_LINK_SECRET: SECRET, EMAIL_FROM_ADDRESS: "codes@manut.test",
     TEST_EMAIL_OUTBOX: "on", PUBLIC_API_ORIGIN: "https://api.manut.test" };
+  /// On as a real environment would be: Resend's key, no outbox, and a real public origin.
+  const onResend: EmailSignInEnv = { EMAIL_SIGN_IN: "on", APPROVAL_LINK_SECRET: SECRET,
+    EMAIL_FROM_ADDRESS: "codes@manut.test", RESEND_API_KEY: KEY, PUBLIC_API_ORIGIN: "https://dev.manut.xyz" };
 
   it("is on only with the switch, a sender and the secret", () => {
     expect(emailSignIn(on)).not.toBeNull();
@@ -353,8 +362,8 @@ describe("off unless configured", () => {
       { ...on, EMAIL_SIGN_IN: "true" }, { ...on, EMAIL_SIGN_IN: "ON" },
       { ...on, APPROVAL_LINK_SECRET: undefined }, { ...on, APPROVAL_LINK_SECRET: "short" },
       { ...on, TEST_EMAIL_OUTBOX: undefined }, { ...on, TEST_EMAIL_OUTBOX: "1" },
-      // The test outbox works only on a test Worker, whose public origin is under .test (test-origin.ts); with no binding
-      // beside it, a real environment that set it by mistake has no sender at all.
+      // The test outbox works only on a test Worker, whose public origin is under .test (test-origin.ts); with no Resend
+      // key beside it, a real environment that set it by mistake has no sender at all.
       { ...on, PUBLIC_API_ORIGIN: undefined }, { ...on, PUBLIC_API_ORIGIN: "https://dev.manut.xyz" },
       { ...on, PUBLIC_API_ORIGIN: "http://api.manut.test" }, { ...on, PUBLIC_API_ORIGIN: "https://api.manut.test.example" },
       { ...on, EMAIL_FROM_ADDRESS: undefined }, { ...on, EMAIL_FROM_ADDRESS: "codes" },
@@ -363,12 +372,65 @@ describe("off unless configured", () => {
       expect(emailSignIn(off as EmailSignInEnv)).toBeNull();
     }
   });
+
+  it("is on through Resend only with the switch, the key, an address to send from and the secret", () => {
+    expect(emailSignIn(onResend)).not.toBeNull();
+    for (const off of [
+      { ...onResend, EMAIL_SIGN_IN: undefined }, { ...onResend, EMAIL_SIGN_IN: "off" },
+      { ...onResend, APPROVAL_LINK_SECRET: undefined }, { ...onResend, APPROVAL_LINK_SECRET: "short" },
+      // No key, or none a header could carry: a blank, a space or a line break inside it.
+      { ...onResend, RESEND_API_KEY: undefined }, { ...onResend, RESEND_API_KEY: "" }, { ...onResend, RESEND_API_KEY: "  \n" },
+      { ...onResend, RESEND_API_KEY: "made up key" }, { ...onResend, RESEND_API_KEY: "made-up\nkey" },
+      // No address to send from, or one that would end or change Resend's "Name <address>".
+      { ...onResend, EMAIL_FROM_ADDRESS: undefined }, { ...onResend, EMAIL_FROM_ADDRESS: "codes" },
+      { ...onResend, EMAIL_FROM_ADDRESS: "codes@manut.test>" }, { ...onResend, EMAIL_FROM_ADDRESS: "a,codes@manut.test" },
+      { ...onResend, EMAIL_FROM_NAME: "Manut AI\r\nBcc: someone@example.com" },
+    ]) {
+      expect(emailSignIn(off as EmailSignInEnv)).toBeNull();
+    }
+  });
 });
 
-describe("the sender port", () => {
-  function binding(send: (message: unknown) => Promise<{ messageId: string }>) {
-    return { send: vi.fn(send) } as unknown as SendEmail & { send: ReturnType<typeof vi.fn> };
+/// What a stand-in for Resend's API was handed: the address and every part of the request, as the Worker sent them.
+type Asked = { url: string; init: RequestInit };
+
+/// A stand-in for the network that answers every request with `answer` and keeps what it was asked, so a test reads
+/// exactly what the sender sent and how many times.
+function resend(answer: () => Response | Promise<Response> = () => Response.json({ id: "fixture-email-id" })) {
+  const asked: Asked[] = [];
+  const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+    asked.push({ url, init: init ?? {} });
+    return answer();
+  });
+  return { asked, fetchImpl };
+}
+
+/// Every form an error can be read in: what a log line, a response or a cause chain would show of it.
+function everyForm(error: unknown): string {
+  const parts = [String(error), JSON.stringify(error)];
+  if (error instanceof Error) {
+    parts.push(error.message, error.stack ?? "", String(error.cause ?? ""));
+    for (const name of Object.getOwnPropertyNames(error)) parts.push(String((error as unknown as Record<string, unknown>)[name]));
   }
+  return parts.join("\n");
+}
+
+/// The console's every line while `run` runs, as one text, and the calls of console.error alone.
+async function caught(run: () => Promise<unknown>): Promise<{ text: string; errors: unknown[][] }> {
+  const lines: unknown[][] = [];
+  const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { lines.push([level, ...args]); }));
+  try {
+    await run();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  return { text: JSON.stringify(lines), errors: lines.filter((line) => line[0] === "error").map((line) => line.slice(1)) };
+}
+
+describe("the sender port", () => {
+  const FROM = { EMAIL_FROM_ADDRESS: "codes@manut.test", EMAIL_FROM_NAME: "Manut AI" };
+  const EMAIL = () => codeEmail("mint@baanmali.example", "123456");
 
   it("comes from the owner's address, under the product's name until they name it", () => {
     expect(senderOf({ EMAIL_FROM_ADDRESS: " Codes@Manut.Test " })).toEqual({ email: "codes@manut.test", name: "Manut AI" });
@@ -376,54 +438,181 @@ describe("the sender port", () => {
       .toEqual({ email: "codes@manut.test", name: "Baan Mali" });
     expect(senderOf({})).toBeNull();
     expect(senderOf({ EMAIL_FROM_ADDRESS: "codes@manut.test", EMAIL_FROM_NAME: "x".repeat(65) })).toBeNull();
+    // An address that would end Resend's "<address>" early, or add a second one, is no address to send from.
+    for (const address of ["codes@manut.test>", "<codes@manut.test", "codes@manut.test,x", "co\"des@manut.test",
+      "codes@[192.0.2.1]", "codes;x@manut.test"]) {
+      expect(senderOf({ EMAIL_FROM_ADDRESS: address })).toBeNull();
+    }
   });
 
-  it("hands Cloudflare's binding exactly the call its docs name", async () => {
-    const email = binding(async () => ({ messageId: "fixture-message" }));
-    const sender = senderFor({ EMAIL: email, EMAIL_FROM_ADDRESS: "codes@manut.test", EMAIL_FROM_NAME: "Manut AI" });
-    await sender!.send(codeEmail("mint@baanmali.example", "123456"));
-    expect(email.send).toHaveBeenCalledTimes(1);
-    expect(email.send.mock.calls[0]![0]).toEqual({ to: "mint@baanmali.example",
-      from: { email: "codes@manut.test", name: "Manut AI" }, subject: "Your Manut AI sign-in code",
-      text: codeEmail("mint@baanmali.example", "123456").text });
-    expect(senderFor({ EMAIL: email })).toBeNull();
+  it("writes the sender as Resend's from, quoting a name that holds a special", () => {
+    expect(fromField({ email: "codes@manut.test", name: "Manut AI" })).toBe("Manut AI <codes@manut.test>");
+    expect(fromField({ email: "codes@manut.test", name: "บ้านมะลิ" })).toBe("บ้านมะลิ <codes@manut.test>");
+    expect(fromField({ email: "codes@manut.test", name: "Baan Mali, Chiang Mai" }))
+      .toBe("\"Baan Mali, Chiang Mai\" <codes@manut.test>");
+    expect(fromField({ email: "codes@manut.test", name: "Evil <evil@example.com>" }))
+      .toBe("\"Evil <evil@example.com>\" <codes@manut.test>");
+    expect(fromField({ email: "codes@manut.test", name: "Ton \"the books\" \\ Mali" }))
+      .toBe("\"Ton \\\"the books\\\" \\\\ Mali\" <codes@manut.test>");
   });
 
-  it("sends to the test outbox whenever the test switch is on in a test Worker, even beside a binding", async () => {
-    const email = binding(async () => ({ messageId: "fixture-message" }));
+  it("hands Resend exactly the one request its docs name", async () => {
+    const service = resend();
+    const email = EMAIL();
+    await senderFor({ ...FROM, RESEND_API_KEY: KEY }, service.fetchImpl)!.send(email);
+    expect(service.asked).toHaveLength(1);
+    const [{ url, init }] = service.asked as [Asked];
+    expect(url).toBe("https://api.resend.com/emails");
+    expect(RESEND_EMAILS_URL).toBe(url);
+    expect(init.method).toBe("POST");
+    expect(init.headers).toEqual({ authorization: `Bearer ${KEY}`, "content-type": "application/json",
+      "idempotency-key": email.idempotencyKey, "user-agent": "manut-api" });
+    expect(JSON.parse(init.body as string)).toEqual({ from: "Manut AI <codes@manut.test>", to: ["mint@baanmali.example"],
+      subject: "Your Manut AI sign-in code", text: email.text });
+    // A redirect is never followed with the key, and a hung connection is given up.
+    expect(init.redirect).toBe("manual");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    // The key is only in its header: never in the address, the body or another header.
+    expect(url).not.toContain(KEY);
+    expect(init.body).not.toContain(KEY);
+  });
+
+  it("sends each code's email under an idempotency key of its own, which names neither the address nor the code", async () => {
+    const service = resend();
+    const sender = senderFor({ ...FROM, RESEND_API_KEY: KEY }, service.fetchImpl)!;
+    const first = codeEmail("mint@baanmali.example", "123456");
+    const second = codeEmail("mint@baanmali.example", "123456");
+    await sender.send(first);
+    await sender.send(second);
+    const keys = service.asked.map(({ init }) => (init.headers as Record<string, string>)["idempotency-key"]);
+    expect(keys).toEqual([first.idempotencyKey, second.idempotencyKey]);
+    expect(new Set(keys).size).toBe(2);
+    for (const key of keys) {
+      expect(key).toMatch(/^sign-in-code\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      expect(key!.length).toBeLessThanOrEqual(256);
+      expect(key).not.toMatch(/123456|mint/);
+    }
+  });
+
+  it("sends the key without the blanks a paste leaves around it", async () => {
+    const service = resend();
+    await senderFor({ ...FROM, RESEND_API_KEY: `  ${KEY}\n` }, service.fetchImpl)!.send(EMAIL());
+    expect((service.asked[0]!.init.headers as Record<string, string>).authorization).toBe(`Bearer ${KEY}`);
+  });
+
+  it("has no sender without a key or an address to send from", () => {
+    const service = resend();
+    expect(senderFor({ RESEND_API_KEY: KEY }, service.fetchImpl)).toBeNull();
+    expect(senderFor(FROM, service.fetchImpl)).toBeNull();
+    expect(senderFor({ ...FROM, RESEND_API_KEY: " " }, service.fetchImpl)).toBeNull();
+    expect(service.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("calls the Worker's own fetch when no other is given", async () => {
+    const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "fixture-email-id" }));
+    await senderFor({ ...FROM, RESEND_API_KEY: KEY })!.send(EMAIL());
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(fetched.mock.calls[0]![0]).toBe("https://api.resend.com/emails");
+  });
+
+  // Resend's table of errors (https://resend.com/docs/api-reference/errors, read 2 Dec 2026), each status with the code
+  // the log names for it.
+  const REFUSALS: [number, string][] = [
+    [401, "E_RESEND_UNAUTHORIZED"], [403, "E_RESEND_FORBIDDEN"], [400, "E_RESEND_INVALID"], [422, "E_RESEND_INVALID"],
+    [429, "E_RESEND_RATE_LIMITED"], [500, "E_RESEND_UNAVAILABLE"], [502, "E_RESEND_UNAVAILABLE"],
+    [503, "E_RESEND_UNAVAILABLE"], [409, "E_RESEND_REFUSED"], [451, "E_RESEND_REFUSED"], [302, "E_RESEND_REFUSED"],
+  ];
+
+  it("answers each refusal with its code, sent once and never tried again", async () => {
+    for (const [status, code] of REFUSALS) {
+      expect(failureOf(status)).toBe(code);
+      // Resend's body names the address it refused, as its 403 for an unverified domain does; none of it is kept.
+      const service = resend(() => Response.json({ statusCode: status, name: "validation_error",
+        message: `You can only send testing emails to your own email address (mint@baanmali.example) ${KEY}` },
+        { status, ...(status === 302 ? { headers: { location: "https://elsewhere.example/emails" } } : {}) }));
+      const failure = await senderFor({ ...FROM, RESEND_API_KEY: KEY }, service.fetchImpl)!.send(EMAIL())
+        .then(() => null, (error: unknown) => error);
+      expect(failure, String(status)).toBeInstanceOf(EmailSendError);
+      expect((failure as EmailSendError).code, String(status)).toBe(code);
+      expect((failure as EmailSendError).message).toBe(code);
+      expect(service.fetchImpl, String(status)).toHaveBeenCalledTimes(1);
+      expect(everyForm(failure)).not.toMatch(/mint@|123456|testing emails/);
+      expect(everyForm(failure)).not.toContain(KEY);
+    }
+  });
+
+  it("answers no answer at all as unreachable, and never as the error underneath", async () => {
+    const failures = [
+      // A runtime's refusal of a header can quote the header, which here holds the key.
+      () => Promise.reject(new TypeError(`Invalid header value: "Bearer ${KEY}"`)),
+      () => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError")),
+      () => Promise.reject(Object.assign(new Error(`connect failed for ${KEY}`), { code: "ECONNRESET" })),
+    ];
+    for (const fail of failures) {
+      const service = resend(fail);
+      const failure = await senderFor({ ...FROM, RESEND_API_KEY: KEY }, service.fetchImpl)!.send(EMAIL())
+        .then(() => null, (error: unknown) => error);
+      expect(failure).toBeInstanceOf(EmailSendError);
+      expect((failure as EmailSendError).code).toBe("E_RESEND_UNREACHABLE");
+      expect((failure as Error).cause).toBeUndefined();
+      expect(service.fetchImpl).toHaveBeenCalledTimes(1);
+      expect(everyForm(failure)).not.toContain(KEY);
+    }
+  });
+
+  it("logs each failure as its code alone: never the key, the address or the code", async () => {
+    const answers: [() => Response | Promise<Response>, string][] = [
+      ...REFUSALS.map(([status, code]): [() => Response, string] => [() => Response.json(
+        { name: "validation_error", message: `mint@baanmali.example ${KEY}` }, { status }), code]),
+      [() => Promise.reject(new TypeError(`Invalid header value: "Bearer ${KEY}"`)), "E_RESEND_UNREACHABLE"],
+    ];
+    for (const [answer, code] of answers) {
+      const sender = senderFor({ ...FROM, RESEND_API_KEY: KEY }, resend(answer).fetchImpl)!;
+      const { text, errors } = await caught(() => deliver(sender, EMAIL()));
+      expect(errors).toEqual([["email code not sent", code]]);
+      expect(text).not.toContain(KEY);
+      expect(text).not.toMatch(/mint@|123456/);
+    }
+    // A send Resend took logs nothing at all.
+    const { text } = await caught(() => deliver(senderFor({ ...FROM, RESEND_API_KEY: KEY }, resend().fetchImpl)!, EMAIL()));
+    expect(text).toBe("[]");
+  });
+
+  it("sends to the test outbox whenever the test switch is on in a test Worker, even beside a Resend key", async () => {
+    const service = resend();
     const before = testOutbox().length;
-    await senderFor({ EMAIL: email, EMAIL_FROM_ADDRESS: "codes@manut.test", TEST_EMAIL_OUTBOX: "on",
-      PUBLIC_API_ORIGIN: "https://api.manut.test" })!.send(codeEmail("outbox@baanmali.example", "654321"));
-    expect(email.send).not.toHaveBeenCalled();
+    const email = codeEmail("outbox@baanmali.example", "654321");
+    await senderFor({ ...FROM, RESEND_API_KEY: KEY, TEST_EMAIL_OUTBOX: "on", PUBLIC_API_ORIGIN: "https://api.manut.test" },
+      service.fetchImpl)!.send(email);
+    expect(service.fetchImpl).not.toHaveBeenCalled();
     expect(testOutbox().length).toBe(before + 1);
-    expect(testOutbox().at(-1)).toMatchObject({ to: "outbox@baanmali.example",
+    expect(testOutbox().at(-1)).toMatchObject({ to: "outbox@baanmali.example", idempotencyKey: email.idempotencyKey,
       from: { email: "codes@manut.test", name: "Manut AI" } });
   });
 
-  it("ignores the test switch anywhere but a test Worker, so a code set to go there is sent for real", async () => {
-    const email = binding(async () => ({ messageId: "fixture-message" }));
+  it("ignores the test switch anywhere but a test Worker, so a code set to go there goes to Resend", async () => {
+    const service = resend();
     const before = testOutbox().length;
     for (const origin of [undefined, "https://dev.manut.xyz", "http://api.manut.test", "https://api.manut.test:8443"]) {
-      await senderFor({ EMAIL: email, EMAIL_FROM_ADDRESS: "codes@manut.test", TEST_EMAIL_OUTBOX: "on",
-        ...(origin === undefined ? {} : { PUBLIC_API_ORIGIN: origin }) })!.send(codeEmail("real@baanmali.example", "654321"));
+      await senderFor({ ...FROM, RESEND_API_KEY: KEY, TEST_EMAIL_OUTBOX: "on",
+        ...(origin === undefined ? {} : { PUBLIC_API_ORIGIN: origin }) }, service.fetchImpl)!
+        .send(codeEmail("real@baanmali.example", "654321"));
     }
-    expect(email.send).toHaveBeenCalledTimes(4);
+    expect(service.fetchImpl).toHaveBeenCalledTimes(4);
     expect(testOutbox().length).toBe(before);
   });
 
-  it("keeps a refused send to itself: the log names the service's error code, never the address or the code", async () => {
+  it("keeps a refused send to itself: the log names the sender's error code, never the address or the code", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const refusal = Object.assign(new Error("recipient mint@baanmali.example is suppressed (code 123456)"),
-      { code: "E_RECIPIENT_SUPPRESSED" });
-    const sender = senderFor({ EMAIL: binding(async () => { throw refusal; }), EMAIL_FROM_ADDRESS: "codes@manut.test" })!;
-    await expect(deliver(sender, codeEmail("mint@baanmali.example", "123456"))).resolves.toBeUndefined();
-    expect(logged.mock.calls).toEqual([["email code not sent", "E_RECIPIENT_SUPPRESSED"]]);
-    // A failure that is not one of the service's codes is logged as unknown, whatever it carries.
-    const odd = senderFor({ EMAIL: binding(async () => { throw Object.assign(new Error("x"), { code: "mint@baanmali.example" }); }),
-      EMAIL_FROM_ADDRESS: "codes@manut.test" })!;
-    await deliver(odd, codeEmail("mint@baanmali.example", "123456"));
-    await deliver(senderFor({ EMAIL: binding(async () => { throw "123456"; }), EMAIL_FROM_ADDRESS: "codes@manut.test" })!,
-      codeEmail("mint@baanmali.example", "123456"));
+    /// A sender that refuses with `error`, as any implementation of the port may.
+    const refusing = (error: unknown): EmailSender => ({ send: () => Promise.reject(error) });
+    const refusal = Object.assign(new Error("recipient mint@baanmali.example is refused (code 123456)"),
+      { code: "E_RESEND_FORBIDDEN" });
+    await expect(deliver(refusing(refusal), EMAIL())).resolves.toBeUndefined();
+    expect(logged.mock.calls).toEqual([["email code not sent", "E_RESEND_FORBIDDEN"]]);
+    // A failure that is not one of the sender's codes is logged as unknown, whatever it carries.
+    await deliver(refusing(Object.assign(new Error("x"), { code: "mint@baanmali.example" })), EMAIL());
+    await deliver(refusing("123456"), EMAIL());
     expect(logged.mock.calls.slice(1)).toEqual([["email code not sent", "unknown"], ["email code not sent", "unknown"]]);
     expect(JSON.stringify(logged.mock.calls)).not.toMatch(/123456|mint@/);
   });
@@ -439,5 +628,13 @@ describe("the email", () => {
     expect(email.text).toContain("It works for 10 minutes.");
     expect(email.text).toContain("If you did not ask for a code, you can ignore this email.");
     expect(CODE_TTL_SECONDS).toBe(600);
+  });
+
+  it("carries an idempotency key of its own, a new one for every code, or the one it is given", () => {
+    const keys = Array.from({ length: 20 }, () => codeEmail("mint@baanmali.example", "042917").idempotencyKey);
+    expect(new Set(keys).size).toBe(20);
+    for (const key of keys) expect(key.startsWith(IDEMPOTENCY_PREFIX)).toBe(true);
+    expect(codeEmail("mint@baanmali.example", "042917", "sign-in-code/fixture").idempotencyKey)
+      .toBe("sign-in-code/fixture");
   });
 });

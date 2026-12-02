@@ -4,7 +4,8 @@
 /// them inside its storage transactions (auth-object.ts), and sending is a port (email-sender.ts).
 ///
 /// It is built and switched off: both routes answer `email_not_configured` until EMAIL_SIGN_IN is "on", a sender is
-/// bound and APPROVAL_LINK_SECRET can sign. No Wrangler environment turns it on; that is the owner's call.
+/// configured (Resend's key and the sender's address, email-sender.ts) and APPROVAL_LINK_SECRET can sign. No Wrangler
+/// environment turns it on; that is the owner's call.
 ///
 /// What is kept, in the auth object, under `email-code:<account>`, where the account is the SHA-256 of the address: the
 /// live code's HMAC (approval-link.ts), never the code; when it stops working and its wrong tries; and when each code of
@@ -31,9 +32,12 @@ export const DAILY_CODES = 10;
 export const ADDRESS_DAILY_CODES = 30;
 /// Across every address, one source has at most twenty codes sent a day, so a script on one network cannot spend the
 /// day's codes for everyone, and all sources together at most three hundred (docs/decisions.md, 24 Nov 2026). The pilot
-/// needs a few dozen on its busiest day. The plan includes about 3,000 emails a month, about a hundred a day, then $0.35
-/// a thousand (docs/sign-in-options.md), so a day at the cap costs about seven US cents more, and the sending domain is
-/// never used for more than that, whoever asks.
+/// needs a few dozen on its busiest day. Codes go out through Resend (2 Dec 2026), whose free plan sends 3,000 emails a
+/// month and at most 100 in a UTC day, and whose Pro plan, $20 a month, sends 50,000 with no daily limit
+/// (docs/sign-in-options.md). So the sending domain is never used for more than three hundred a day, whoever asks; but
+/// on the free plan Resend refuses every code past its hundredth of a UTC day while this cap still lets it be asked for,
+/// and the route still answers that it went out. Which plan, and whether this cap should follow it, is the owner's
+/// (docs/decisions/2026-12-02-resend-email.md).
 export const SOURCE_DAILY_CODES = 20;
 export const ALL_DAILY_CODES = 300;
 export const DAY_SECONDS = 24 * 3600;
@@ -58,6 +62,9 @@ const SOURCE_TAG = /^[A-Za-z0-9_-]{43}$/;
 /// A code as the person types it: exactly six digits. Anything else is not a try at all.
 const CODE_SHAPE = /^\d{6}$/;
 
+/// What each code's email's idempotency key starts with (`codeEmail`), so it reads in Resend's logs as what it is.
+export const IDEMPOTENCY_PREFIX = "sign-in-code/";
+
 /// The longest device id an exchange takes, as Apple's exchange does.
 const DEVICE_ID_MAX = 128;
 
@@ -68,8 +75,9 @@ export type EmailSignInEnv = SenderEnv & {
   APPROVAL_LINK_SECRET?: string;
 };
 
-/// The sender when email sign-in is on: EMAIL_SIGN_IN is exactly "on", a sender is bound, and the secret that keeps a
-/// code can sign. Null otherwise, and both routes answer that as `email_not_configured`, as Apple's exchange answers
+/// The sender when email sign-in is on: EMAIL_SIGN_IN is exactly "on", a sender is configured (a Resend key and an
+/// address to send from, or the test outbox on a test Worker; email-sender.ts), and the secret that keeps a code can
+/// sign. Null otherwise, and both routes answer that as `email_not_configured`, as Apple's exchange answers
 /// `identity_not_configured` without a client id.
 export function emailSignIn(env: EmailSignInEnv): EmailSender | null {
   if (env.EMAIL_SIGN_IN !== "on" || !usableSecret(env.APPROVAL_LINK_SECRET)) return null;
@@ -248,10 +256,18 @@ export function purgeAt(record: CodeRecord): number {
 
 /// The email a code goes out in: plain, in English, with the code only in the body, so a lock screen showing the
 /// subject does not show it. Thai waits for the owner's writer.
-export function codeEmail(to: string, code: string): CodeEmail {
+///
+/// It carries an idempotency key of its own, made with it: a random UUID, which says nothing of the address or the code,
+/// under a prefix that says what it is in Resend's logs. Resend answers a repeat of a request it took with this key, in
+/// the 24 hours it keeps one, with the first answer and sends nothing (email-sender.ts), so the one email of each code
+/// goes out once however often it is handed over. A key made from the code itself would not do: the same six digits can
+/// come up twice for one address in a day, and the second email would then never be sent.
+export function codeEmail(to: string, code: string, idempotencyKey = `${IDEMPOTENCY_PREFIX}${crypto.randomUUID()}`):
+  CodeEmail {
   const minutes = CODE_TTL_SECONDS / 60;
   return {
     to,
+    idempotencyKey,
     subject: "Your Manut AI sign-in code",
     text: [
       `Your Manut AI sign-in code is ${code}.`,

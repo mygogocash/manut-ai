@@ -36,31 +36,54 @@ Where each input goes:
 
 ### Email sign-in (E1), the pilot's sign-in since 1 Dec 2026
 
-From the owner: a yes; the Workers Paid plan on the Cloudflare account that runs dev; a sending domain onboarded to
-Cloudflare Email Service in that same account; and the sender's address on it and the name owners see.
+Codes go out through Resend (the owner, 2 Dec 2026; `docs/decisions/2026-12-02-resend-email.md`), which the Worker calls
+over HTTPS: no binding, and no Workers Paid plan for email. From the owner: a yes; a Resend account and which plan (the
+free one sends 3,000 emails a month and at most 100 a day, fewer than the API's own cap of 300 codes a day, as the decision
+file explains); a domain the owner controls, for Resend to send from; and the sender's address on it and the name owners
+see.
 
-Add the binding to `env.dev`, beside its `"routes"`, and the vars to its `"vars"`, then deploy:
+1. Verify the domain in Resend: https://resend.com/domains › Add Domain, the domain (or a subdomain of it). Resend then
+   lists its DNS records: an MX and a TXT record named `send` (SPF) and a TXT record named `resend._domainkey` (DKIM).
+   Add them where the domain's DNS is. For a domain on Cloudflare, Sign in to Cloudflare on that page adds them itself;
+   by hand, each record is DNS only, not proxied. Wait until Resend shows the domain as Verified.
+2. Make the key: https://resend.com/api-keys › Create API Key, named for the environment (`manut-api-dev`), with
+   Permission **Sending access** and Domain the one just verified, so the key can do nothing but send from it. Resend
+   shows the key once.
+3. `npx wrangler secret put RESEND_API_KEY --env dev` from `apps/api`, the key pasted at Wrangler's prompt. It never goes
+   in a file, a command line or chat, and nothing the API logs or answers holds it.
+4. The vars into `env.dev`'s `"vars"`, then deploy:
 
-<!-- dev config: email sign-in -->
-```json
-{
-  "send_email": [{ "name": "EMAIL" }],
-  "vars": {
-    "EMAIL_SIGN_IN": "on",
-    "EMAIL_FROM_ADDRESS": "<the sender's address on the onboarded domain>",
-    "EMAIL_FROM_NAME": "<the name owners see, such as Manut AI>"
-  }
-}
-```
+   <!-- dev config: email sign-in -->
+   ```json
+   {
+     "vars": {
+       "EMAIL_SIGN_IN": "on",
+       "EMAIL_FROM_ADDRESS": "<the sender's address on the verified domain>",
+       "EMAIL_FROM_NAME": "<the name owners see, such as Manut AI>"
+     }
+   }
+   ```
 
 Nothing else: `APPROVAL_LINK_SECRET`, which keeps each code as an HMAC, is already a dev secret, and the code limiter is
-already bound.
+already bound. Until all of the switch, the key and an address to send from are there, both routes keep answering
+`email_not_configured`.
 
 Check: ask for a code at https://dev.manut.xyz/app/, or in the desktop's Settings › Developer on Connected to
 `dev.manut.xyz`. Before, the page says signing in by email isn't on. After, the email comes from the sender and its six
 digits sign in. If no email comes, `npx wrangler tail --env dev --format pretty` while asking shows `email code not sent`
-with Email Service's reason: `E_SENDER_DOMAIN_NOT_AVAILABLE` or `E_SENDER_DOMAIN_NOT_CONFIGURED` (the domain is not
-onboarded in this account) or `E_RECIPIENT_PLAN_RESTRICTED` (the plan sends only to verified addresses).
+and why:
+
+- `E_RESEND_UNAUTHORIZED`: Resend knows no such key. Put it again (step 3), or make a new one.
+- `E_RESEND_FORBIDDEN`: the key is not active, or the sender's address is not on a domain verified in Resend (steps 1 and
+  4).
+- `E_RESEND_INVALID`: Resend refused a field of the email, most often the sender's address.
+- `E_RESEND_RATE_LIMITED`: more than Resend's 10 requests a second, or the plan's emails for the day or the month are
+  used up. The free plan's day ends at midnight UTC, 07:00 in Bangkok.
+- `E_RESEND_UNAVAILABLE`: Resend's own failure. Ask again later.
+- `E_RESEND_UNREACHABLE`: no answer from Resend within ten seconds.
+
+Resend's Logs page (https://resend.com/logs) shows each request and Resend's own words for it. A code is sent once and
+never tried again: the person asks for a new one after the minute.
 
 ### Real model calls (E2)
 
@@ -138,7 +161,7 @@ waits on the review any more: each waits only for what its row below needs from 
 
 | What | The switch | What it needs from the owner | Details |
 | --- | --- | --- | --- |
-| Sign-in by a code sent by email (the API, the desktop's Settings › Developer, the web's join page) | var `EMAIL_SIGN_IN` set to `"on"`, the `send_email` binding `EMAIL`, and vars `EMAIL_FROM_ADDRESS` and `EMAIL_FROM_NAME` | Chosen as the pilot's sign-in by the owner on 1 Dec 2026. A yes; the Workers Paid plan; a sending domain onboarded to Cloudflare Email Service, with the sender's address and name; the Thai words for the email. Steps for dev: "Turning on for Cohort A", above | `docs/sign-in-options.md`; `docs/pilot-api.md`, "Signing in by email" |
+| Sign-in by a code sent by email (the API, the desktop's Settings › Developer, the web's join page) | var `EMAIL_SIGN_IN` set to `"on"`, the secret `RESEND_API_KEY`, and vars `EMAIL_FROM_ADDRESS` and `EMAIL_FROM_NAME` | Chosen as the pilot's sign-in by the owner on 1 Dec 2026, sent through Resend since 2 Dec 2026. A yes; a Resend account and a domain verified in it, with the sender's address and name, and a key with sending access only; which Resend plan (the free one sends at most 100 a day); the Thai words for the email. Steps for dev: "Turning on for Cohort A", above | `docs/sign-in-options.md`; `docs/pilot-api.md`, "Signing in by email"; `docs/decisions/2026-12-02-resend-email.md` |
 | Sign in with Apple | var `APPLE_CLIENT_ID`; for revoking a deleted account's Apple token (item 124) also vars `APPLE_TEAM_ID` and `APPLE_KEY_ID` and the secret `APPLE_PRIVATE_KEY` (a Sign in with Apple key's `.p8`), and the app's sign-in must send Apple's `authorizationCode` with the identity token | The owner's Apple Developer account (the owner has one, the business's, an organization, 25 Nov 2026): the app's identifier and a Services ID for Sign in with Apple, and the Mac app signed by that team. Before it is turned on, Apple's sign-ins (`apple:`) must be refused on the lifted routes as email's are (`REFUSED_PERSON` in `apps/api/src/index.ts`), with the lifted routes' own tests moved off Apple tenants: anyone with an Apple ID could otherwise use them | `docs/sign-in-options.md`; `docs/pilot-api.md`, "What a person's own sign-in reaches" and "Deleting your own account" |
 | Self-serve onboarding (a person makes their own shop) | var `SELF_SERVE_SHOPS` set to `"on"` | Who may sign up; whether self-serve shops are their own cohort, and their price; the Thai words; whether 20 new shops a day, all accounts together, is right (`SELF_SERVE_MAKES_PER_DAY`); and someone to count each new shop in (the console's Count it) before its team does any work. Sign-in must be on first | `docs/several-shops.md`; `docs/pilot-api.md` |
 | Google Sheets for Ton's books | secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` | A Google Cloud project of the owner's: the Sheets API on; the consent screen named Manut AI and published out of Testing (in Testing, refresh tokens end after 7 days); a Web client whose one redirect is `https://<API host>/v1/google/callback` | `docs/connectors.md`, 4b |
