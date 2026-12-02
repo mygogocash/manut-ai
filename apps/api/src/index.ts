@@ -85,12 +85,14 @@ export interface Env {
   /// (test-origin.ts): its private half is committed.
   TEST_JWKS_JSON?: string;
   /// Signing in by a code sent by email (email-code.ts; docs/pilot-api.md, "Signing in by email"). Built and off: both
-  /// of its routes answer `email_not_configured` until EMAIL_SIGN_IN is exactly "on", a sender is bound and
-  /// APPROVAL_LINK_SECRET can sign. EMAIL is Cloudflare Email Service's `send_email` binding, and EMAIL_FROM_ADDRESS
-  /// and EMAIL_FROM_NAME the sender owners see (email-sender.ts). No environment sets any of them yet: turning it on
-  /// waits for the owner, the Workers Paid plan and a sending domain.
+  /// of its routes answer `email_not_configured` until EMAIL_SIGN_IN is exactly "on", RESEND_API_KEY is set,
+  /// EMAIL_FROM_ADDRESS is an address and APPROVAL_LINK_SECRET can sign. Codes go out through Resend's HTTP API
+  /// (email-sender.ts; the owner, 2 Dec 2026), so nothing is bound: RESEND_API_KEY is a Wrangler secret (`wrangler
+  /// secret put RESEND_API_KEY`, a key with sending access only), never in config, and EMAIL_FROM_ADDRESS and
+  /// EMAIL_FROM_NAME are vars, the sender owners see, the address on a domain verified in Resend. No environment sets
+  /// any of them yet: turning it on waits for the owner (docs/turning-on.md).
   EMAIL_SIGN_IN?: string;
-  EMAIL?: SendEmail;
+  RESEND_API_KEY?: string;
   EMAIL_FROM_ADDRESS?: string;
   EMAIL_FROM_NAME?: string;
   /// TEST-ONLY: "on" sends codes to an in-memory outbox the workerd tests read (email-sender.ts). Only

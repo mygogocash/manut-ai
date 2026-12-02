@@ -2083,15 +2083,28 @@ Settings › Developer (`docs/sign-in-options.md`, "The desktop"); the web's is 
 
 **Off unless configured.** Both routes answer 400 `{ error: "email_not_configured" }`, as Apple's exchange answers
 `identity_not_configured` without a client id, unless all three hold: the var `EMAIL_SIGN_IN` is exactly `"on"`; a
-sender is bound, which is Cloudflare Email Service's `send_email` binding named `EMAIL` and the var `EMAIL_FROM_ADDRESS`
-(an address on the sending domain), with `EMAIL_FROM_NAME`, "Manut AI" when unset; and `APPROVAL_LINK_SECRET` is set.
-No environment sets any of them. A body that is not the route's is answered 400 `invalid_request` first, as Apple's
-exchange checks its body before its configuration. The Worker answers both without waking the auth object, which
-checks both again.
+sender is configured, which is the secret `RESEND_API_KEY` (Resend's API key, one run of visible characters) and the var
+`EMAIL_FROM_ADDRESS` (an address on a domain verified in Resend, with none of `<>()[]\,;:"` in it), with
+`EMAIL_FROM_NAME`, "Manut AI" when unset; and `APPROVAL_LINK_SECRET` is set. No environment sets any of them. A body
+that is not the route's is answered 400 `invalid_request` first, as Apple's exchange checks its body before its
+configuration. The Worker answers both without waking the auth object, which checks both again.
 
-Turning it on needs the owner's yes, the Workers Paid plan, and a sending domain the owner controls, onboarded to Email
-Service. Then the environment's block in `wrangler.jsonc` gets `"send_email": [{ "name": "EMAIL" }]`, `EMAIL_FROM_ADDRESS`,
-`EMAIL_FROM_NAME` and `EMAIL_SIGN_IN: "on"`.
+Turning it on needs the owner's yes, a Resend account, and a domain the owner controls, verified in Resend. Then the
+environment gets the secret `RESEND_API_KEY` (`wrangler secret put RESEND_API_KEY`, a key with sending access only) and,
+in its block in `wrangler.jsonc`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME` and `EMAIL_SIGN_IN: "on"`; the steps for dev
+are in `docs/turning-on.md`, "Turning on for Cohort A". Nothing is bound for it (the owner chose Resend over Cloudflare
+Email Service on 2 Dec 2026, `docs/decisions/2026-12-02-resend-email.md`).
+
+**How a code is sent** (`apps/api/src/email-sender.ts`). Once a code is stored, the auth object makes one request to
+Resend's API, `POST https://api.resend.com/emails`, with the key as `Authorization: Bearer`, a `User-Agent`, and a JSON
+body of `from` ("Name <address>", the name quoted when it holds a character an address header reads), `to`, `subject`
+and `text`. Each code's email has an `Idempotency-Key` of its own, `sign-in-code/` and a random UUID, so a repeat of
+that request within Resend's 24 hours sends nothing more. Nothing tries the request again: a code that did not go out is
+replaced by asking for a new one after the minute. The answer does not wait for Resend and never says what Resend did.
+A refusal goes to the Worker's log as a code alone, never Resend's words, the address, the code or the key:
+`E_RESEND_UNAUTHORIZED` (401), `E_RESEND_FORBIDDEN` (403), `E_RESEND_INVALID` (400, 422), `E_RESEND_RATE_LIMITED`
+(429), `E_RESEND_UNAVAILABLE` (5xx), `E_RESEND_REFUSED` (any other status, a redirect among them, which is never
+followed) and `E_RESEND_UNREACHABLE` (no answer within ten seconds).
 
 ### `POST /v1/auth/email/code`
 
@@ -2099,7 +2112,9 @@ Body exactly `{ email }`. It is limited per source address, an IPv4 address or a
 before anything is read (`AUTH_CODE_LIMITER`, 10 a minute, keyed and configured as the exchange's limiter): 429
 `rate_limited` with `retry-after: 60`, or 503 `rate_limit_unavailable` without the binding or a source. The address is
 normalized as Apple's verified email is: trimmed and lower-cased, at most 254 characters, one `@` between two parts with
-no spaces.
+no spaces. It must also hold none of `<>()[]\,;:"`, as the exchange's must: Resend reads the recipient as header text,
+where `x<victim@example.org>` is a name and someone else's mailbox, which every limit here would have counted as an
+address of its own (`plainAddress`, `apps/api/src/email-sender.ts`).
 
 How many codes go out (24 Nov 2026; `docs/decisions.md`), each counted when it is sent, in one auth object transaction
 with the address's record, against the source the ingress limit counted:
@@ -2113,10 +2128,10 @@ with the address's record, against the source the ingress limit counted:
 
 | Status | Body | When |
 | --- | --- | --- |
-| 200 | `{ sent: true, expiresIn: 600, resendIn: 60 }` | A code went to the email service for the address. The same for every address: nothing here looks the address up, so the answer cannot say whether Manut AI or any shop knows it, and it never waits for the email or says what the service did with it |
+| 200 | `{ sent: true, expiresIn: 600, resendIn: 60 }` | A code went to the email service (Resend) for the address. The same for every address: nothing here looks the address up, so the answer cannot say whether Manut AI or any shop knows it, and it never waits for the email or says what the service did with it |
 | 429 | `{ error: "too_many_codes", retryAfter }`, with `retry-after` | The address had a code in the last minute, or ten in the last 24 hours asked from this source, or thirty from every source; or this source had twenty sent today. `retryAfter` is whole seconds until one may be sent, after every limit that holds |
 | 503 | `{ error: "codes_paused", retryAfter }`, with `retry-after` | Three hundred codes went out today across every address. Codes are paused for everyone until midnight in Bangkok, which `retryAfter` counts down to. Nothing is sent or kept |
-| 400 | `{ error: "invalid_request" }` | The body is not exactly `{ email }` with an address |
+| 400 | `{ error: "invalid_request" }` | The body is not exactly `{ email }` with an address, or the address holds a character of `<>()[]\,;:"` |
 | 400 | `{ error: "email_not_configured" }` | Email sign-in is off, above |
 | 411, 413 | `length_required`, `body_too_large` | As the exchange |
 | 415 | `{ error: "json_required" }` | The body is not sent as `application/json` ("Security rules", above), as another site can make a browser send it. Nothing is counted or sent |
@@ -2199,9 +2214,10 @@ owner's Apple team. `docs/turning-on.md` says to refuse it as an email sign-in i
 - Beside them, `email-sends:day`: the Bangkok day, how many codes went out on it, and how many from each source, by the
   source's tag for no one address (the same HMAC over no hash and the group). It holds counts and tags only, at most one
   tag a send, and the next day's first send replaces it.
-- The code is never in a log, the audit log, an error, an answer or a URL: it goes only into the email. A send the email
-  service refuses is logged as the service's error code alone (`E_RECIPIENT_SUPPRESSED` and the like), never its
-  message, which may name the address.
+- The code is never in a log, the audit log, an error, an answer or a URL: it goes only into the email. A send Resend
+  refuses is logged as the sender's error code alone (`E_RESEND_FORBIDDEN` and the like, "How a code is sent", above),
+  never Resend's message, which may name the address. Resend's key is in no log, error, answer or URL either: only in
+  the one request's `Authorization` header.
 - The test configuration sends to an in-memory outbox instead (`TEST_EMAIL_OUTBOX` in `wrangler.test.json`), as the test
   Apple key (`TEST_JWKS_JSON`) stands in for Apple's. Both work only on a test Worker, whose `PUBLIC_API_ORIGIN` is an
   https origin under `.test` (24 Nov 2026; `apps/api/src/test-origin.ts`), so either set anywhere else, even as a secret

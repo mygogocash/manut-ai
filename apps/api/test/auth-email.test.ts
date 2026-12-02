@@ -4,7 +4,7 @@ import { sha256Hex } from "../src/auth";
 import { AuthObject } from "../src/auth-object";
 import {
   ADDRESS_DAILY_CODES, ALL_DAILY_CODES, CODE_DAY_KEY, CODE_TTL_SECONDS, codeDayOf, DAILY_CODES, DAY_SECONDS,
-  SOURCE_DAILY_CODES,
+  RESEND_SECONDS, SOURCE_DAILY_CODES,
 } from "../src/email-code";
 import { testOutbox } from "../src/email-sender";
 import worker, { type Env } from "../src/index";
@@ -21,6 +21,8 @@ import { sourceWorker as SELF } from "./source-worker";
 const bindings = env as unknown as Env;
 const API = "https://api.manut.test";
 const APPLE_NONCE = "people-nonce";
+/// A made-up Resend key, shaped like none of Resend's. The tests that send through Resend look for it in every log line.
+const RESEND_KEY = "made-up-resend-key-for-tests-only-7f3a9c";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -403,6 +405,31 @@ describe("how often a code is sent", () => {
     expect(JSON.stringify(day)).not.toContain("192.0.2");
   });
 
+  it("refuses an address a mail header would read as someone else's mailbox, and keeps and sends nothing", async () => {
+    const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "never" }));
+    const outbox = testOutbox().length;
+    for (const email of ["x<victim@baanmali.example>", "a,victim@baanmali.example", "\"a\"@baanmali.example"]) {
+      // Through the Worker, which answers before waking the auth object...
+      const asked = await askCode(email);
+      expect(asked.status, email).toBe(400);
+      expect(await asked.json()).toEqual({ error: "invalid_request" });
+      const exchanged = await signInWith(email, "123456");
+      expect(exchanged.status, email).toBe(400);
+      expect(await exchanged.json()).toEqual({ error: "invalid_request" });
+      // ...and in the auth object, which checks for itself, with Resend as the sender.
+      const stub = bindings.AUTH.get(bindings.AUTH.idFromName(`email-decorated-${crypto.randomUUID()}`));
+      const answer = await runInDurableObject(stub, async (_instance, state) => {
+        const object = new AuthObject(state, envWith({ TEST_EMAIL_OUTBOX: undefined, RESEND_API_KEY: RESEND_KEY }));
+        const response = await object.fetch(new Request("https://auth/email-code", { method: "POST",
+          headers: { "x-code-source": "192.0.2.60" }, body: JSON.stringify({ email }) }));
+        return { status: response.status, body: await response.json(), kept: (await state.storage.list()).size };
+      });
+      expect(answer, email).toEqual({ status: 400, body: { error: "invalid_request" }, kept: 0 });
+    }
+    expect(fetched).not.toHaveBeenCalled();
+    expect(testOutbox().length).toBe(outbox);
+  });
+
   it("refuses an ask the Worker names no source for, and keeps nothing", async () => {
     const stub = bindings.AUTH.get(bindings.AUTH.idFromName(`email-sourceless-${crypto.randomUUID()}`));
     for (const headers of [{}, { "x-code-source": "" }, { "x-code-source": "x".repeat(65) }]) {
@@ -461,6 +488,11 @@ describe("off unless configured", () => {
   const OFF: Record<string, unknown>[] = [
     { EMAIL_SIGN_IN: undefined }, { EMAIL_SIGN_IN: "off" }, { EMAIL_SIGN_IN: "1" },
     { TEST_EMAIL_OUTBOX: undefined }, { EMAIL_FROM_ADDRESS: undefined }, { APPROVAL_LINK_SECRET: undefined },
+    // Off through Resend too: a key that is blank, or a key beside a switch, an address or a secret that is not there.
+    { TEST_EMAIL_OUTBOX: undefined, RESEND_API_KEY: "  " },
+    { TEST_EMAIL_OUTBOX: undefined, RESEND_API_KEY: RESEND_KEY, EMAIL_SIGN_IN: undefined },
+    { TEST_EMAIL_OUTBOX: undefined, RESEND_API_KEY: RESEND_KEY, EMAIL_FROM_ADDRESS: "codes@manut.test>" },
+    { TEST_EMAIL_OUTBOX: undefined, RESEND_API_KEY: RESEND_KEY, APPROVAL_LINK_SECRET: undefined },
   ];
   /// Off as well: the test outbox is no sender anywhere but a test Worker (test-origin.ts), and the test config binds no
   /// other. There the test Apple key signs no one in either (test-keys.test.ts).
@@ -469,6 +501,7 @@ describe("off unless configured", () => {
 
   it("answers both routes email_not_configured, and wakes nothing, until it is on with a sender and the secret",
     async () => {
+      const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "never" }));
       const outbox = testOutbox().length;
       for (const changes of [...OFF, ...OFF_REAL]) {
         const target = counting(envWith(changes));
@@ -489,9 +522,11 @@ describe("off unless configured", () => {
         expect(target.calls()).toBe(1);
       }
       expect(testOutbox().length).toBe(outbox);
+      expect(fetched).not.toHaveBeenCalled();
     });
 
-  it("is off in the auth object too, which checks for itself and keeps nothing", async () => {
+  it("is off in the auth object too, which checks for itself, keeps nothing and sends nothing", async () => {
+    const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "never" }));
     const stub = bindings.AUTH.get(bindings.AUTH.idFromName(`email-off-${crypto.randomUUID()}`));
     for (const changes of [...OFF, ...OFF_REAL]) {
       const answers = await runInDurableObject(stub, async (_instance, state) => {
@@ -506,6 +541,7 @@ describe("off unless configured", () => {
       expect(answers).toEqual({ ask: [400, { error: "email_not_configured" }],
         exchange: [400, { error: "email_not_configured" }], kept: 0 });
     }
+    expect(fetched).not.toHaveBeenCalled();
   });
 });
 
@@ -651,30 +687,100 @@ describe("where the code never is", () => {
     expect(JSON.stringify(logged)).not.toContain(local);
   });
 
-  it("answers a send the email service refuses as one it took, and logs only the service's error code", async () => {
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const email = address();
-    const handed: { to: string; text: string }[] = [];
-    const refusing = { send: async (message: { to: string; text: string }) => {
-      handed.push(message);
-      throw Object.assign(new Error(`recipient ${email} is suppressed`), { code: "E_RECIPIENT_SUPPRESSED" });
-    } };
-    const stub = bindings.AUTH.get(bindings.AUTH.idFromName(`email-refused-${crypto.randomUUID()}`));
-    const answer = await runInDurableObject(stub, async (_instance, state) => {
-      const object = new AuthObject(state, envWith({ TEST_EMAIL_OUTBOX: undefined, EMAIL: refusing }));
+  /// Asks the auth object for a code for `email` from `source`, as the Worker would, with `changes` to the test config.
+  async function askObject(stub: DurableObjectStub, changes: Record<string, unknown>, email: string, source: string) {
+    return runInDurableObject(stub, async (_instance, state) => {
+      const object = new AuthObject(state, envWith(changes));
       const response = await object.fetch(new Request("https://auth/email-code", { method: "POST",
-        headers: { "x-code-source": "192.0.2.17" }, body: JSON.stringify({ email }) }));
-      return [response.status, await response.text()];
+        headers: { "x-code-source": source }, body: JSON.stringify({ email }) }));
+      return [response.status, await response.text()] as const;
     });
-    expect(answer).toEqual([200, JSON.stringify({ sent: true, expiresIn: 600, resendIn: 60 })]);
-    await vi.waitFor(() => expect(logged).toHaveBeenCalled());
-    expect(logged.mock.calls).toEqual([["email code not sent", "E_RECIPIENT_SUPPRESSED"]]);
-    // Cloudflare's binding was handed the email, with the code in its body only.
-    expect(handed).toHaveLength(1);
-    expect(handed[0]).toMatchObject({ to: email, from: { email: "codes@manut.test", name: "Manut AI" },
-      subject: "Your Manut AI sign-in code" });
-    const code = /sign-in code is (\d{6})\./.exec(handed[0]!.text)![1]!;
-    expect(JSON.stringify(logged.mock.calls)).not.toContain(code);
-    expect(holds(answer[1] as string, code)).toBe(false);
+  }
+
+  /// What the stand-in for Resend's API was asked: each request as the auth object sent it.
+  type ResendCall = { url: string; method: string; headers: Record<string, string>; body: Record<string, unknown> };
+
+  /// Resend's API on the global fetch, answering each request with `answer` and keeping it.
+  function stubResend(answer: () => Response | Promise<Response>): ResendCall[] {
+    const calls: ResendCall[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      calls.push({ url: request.url, method: request.method, headers: Object.fromEntries(request.headers),
+        body: await request.json() });
+      return answer();
+    });
+    return calls;
+  }
+
+  it("sends each code through Resend once, under an idempotency key of its own, and the code it sent signs in",
+    async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const calls = stubResend(() => Response.json({ id: "fixture-email-id" }));
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      const email = address();
+      const stub = bindings.AUTH.get(bindings.AUTH.idFromName(`email-resend-${crypto.randomUUID()}`));
+      const resend = { TEST_EMAIL_OUTBOX: undefined, RESEND_API_KEY: RESEND_KEY };
+      const outbox = testOutbox().length;
+      expect(await askObject(stub, resend, email, "192.0.2.40"))
+        .toEqual([200, JSON.stringify({ sent: true, expiresIn: 600, resendIn: 60 })]);
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      // A minute later the address may have a new code, which replaces the first.
+      clock.mockReturnValue(now + (RESEND_SECONDS + 1) * 1000);
+      expect((await askObject(stub, resend, email, "192.0.2.40"))[0]).toBe(200);
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      for (const call of calls) {
+        expect(call).toMatchObject({ url: "https://api.resend.com/emails", method: "POST",
+          headers: { authorization: `Bearer ${RESEND_KEY}`, "content-type": "application/json", "user-agent": "manut-api" },
+          body: { from: "Manut AI <codes@manut.test>", to: [email], subject: "Your Manut AI sign-in code" } });
+        expect(call.headers["idempotency-key"]).toMatch(/^sign-in-code\/[0-9a-f-]{36}$/);
+      }
+      expect(calls[0]!.headers["idempotency-key"]).not.toBe(calls[1]!.headers["idempotency-key"]);
+      expect(testOutbox().length).toBe(outbox);
+      const codes = calls.map((call) => /sign-in code is (\d{6})\./.exec(String(call.body.text))![1]!);
+      // The first code was replaced by the second, which signs in as the address's own email identity.
+      if (codes[0] !== codes[1]) {
+        expect(await (await authCall(stub, "/exchange", { provider: "email", email, code: codes[0], deviceId: "device-r" }))
+          .json()).toMatchObject({ error: "wrong_code" });
+      }
+      const signedIn = await authCall(stub, "/exchange", { provider: "email", email, code: codes[1], deviceId: "device-r" });
+      expect(signedIn.status).toBe(200);
+      expect(((await signedIn.json()) as Session).tenant).toBe(`email:${await sha256Hex(email)}`);
+      expect(logged).not.toHaveBeenCalled();
+    });
+
+  it("answers a send Resend refuses as one it took, and logs only the sender's error code", async () => {
+    const cases: [() => Response | Promise<Response>, string][] = [
+      [() => Response.json({ name: "validation_error", message: "API key is invalid" }, { status: 401 }),
+        "E_RESEND_UNAUTHORIZED"],
+      [() => Response.json({ name: "validation_error", message: "You can only send testing emails to your own email address" },
+        { status: 403 }), "E_RESEND_FORBIDDEN"],
+      [() => Response.json({ name: "daily_quota_exceeded" }, { status: 429 }), "E_RESEND_RATE_LIMITED"],
+      [() => Response.json({ name: "application_error" }, { status: 500 }), "E_RESEND_UNAVAILABLE"],
+      [() => Promise.reject(new TypeError(`Invalid header value: "Bearer ${RESEND_KEY}"`)), "E_RESEND_UNREACHABLE"],
+    ];
+    for (const [i, [answer, code]] of cases.entries()) {
+      vi.restoreAllMocks();
+      const logged: unknown[][] = [];
+      for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+        vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logged.push([level, ...args]); });
+      }
+      const calls = stubResend(answer);
+      const email = address();
+      const stub = bindings.AUTH.get(bindings.AUTH.idFromName(`email-refused-${crypto.randomUUID()}`));
+      const answered = await askObject(stub, { TEST_EMAIL_OUTBOX: undefined, RESEND_API_KEY: RESEND_KEY }, email,
+        `192.0.2.${50 + i}`);
+      expect(answered, code).toEqual([200, JSON.stringify({ sent: true, expiresIn: 600, resendIn: 60 })]);
+      await vi.waitFor(() => expect(logged).toHaveLength(1));
+      expect(logged, code).toEqual([["error", "email code not sent", code]]);
+      // Resend was asked once, with the code in the body only, and was never asked again.
+      expect(calls).toHaveLength(1);
+      const sent = /sign-in code is (\d{6})\./.exec(String(calls[0]!.body.text))![1]!;
+      const text = JSON.stringify(logged);
+      expect(text).not.toContain(RESEND_KEY);
+      expect(text).not.toContain(email.split("@")[0]!);
+      expect(holds(text, sent)).toBe(false);
+      expect(holds(answered[1], sent)).toBe(false);
+    }
   });
 });
