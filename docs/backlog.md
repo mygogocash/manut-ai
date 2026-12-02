@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 8, ready to build 5, waiting on another item 3, waiting on the owner 16, later 5, parked 4.
+In flight 7, ready to build 5, waiting on another item 3, waiting on the owner 16, later 5, parked 4.
 
-## In flight (8)
+## In flight (7)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -18,7 +18,6 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 109b | `fix/hooks-review-2` | What 109a's reviews left, before 192 turns webhooks on (#149, `docs/decisions/109a-hooks-review.md`): the rotation walk racing a claim; a re-key whose claim times out ... | Opus |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 | 195 | `ci/alpha` | Alpha: CI, the nightly build, the dev deploy and Dependabot move from pilot to alpha (the owner's decision of 2 Dec: `main` is production, `alpha` replaces ... | Opus |
-| 196 | `chore/one-pr-per-ticket` | The lead's routine under the owner's two rules of 2 Dec, one pull request per ticket (no trains: each item merges alone through its own pull request into the working ... | Opus |
 | 202 | `fix/codeql-product` | GitHub's code scanning alerts in product code and scripts (the owner, 2 Dec: "please review all security warning from github and solve all of that"): CodeQL's 14 open ... | Opus |
 | 203 | `fix/scanning-in-tests` | GitHub's secret and code scanning alerts in tests (the owner, 2 Dec): the four secret scanning alerts, Stripe webhook signing secrets that are test fixtures (synthetic ... | Sonnet |
 | 204 | `fix/dependabot-alerts` | GitHub's Dependabot alerts (the owner, 2 Dec): `ws` below 8.23.0 in `pnpm-lock.yaml` (high, #9: memory exhaustion through unbounded automatic pong replies) raised to a ... | Sonnet |
