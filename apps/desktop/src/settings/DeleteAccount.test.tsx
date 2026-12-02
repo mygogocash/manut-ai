@@ -92,7 +92,7 @@ describe("the page", () => {
     const empty = view({ step: { kind: "confirm", busy: false } });
     expect(words(empty)).toContain("Step 2 of 2 Delete Baan Mali and your account for good? This is the last step. You will be " +
       "signed out, and nothing can be brought back. To confirm, type the shop's name exactly as it is shown. Type Baan Mali");
-    expect(empty).toMatch(/^<form class="st-del-dialog"|<form class="st-del-dialog"/);
+    expect(empty).toContain('<form class="st-del-dialog"');
     expect(confirmButton(empty)).toContain('type="submit"');
     expect(confirmButton(empty)).toContain('class="st-btn danger solid"');
     // Never greyed out for a name not typed yet: pressing says what is wrong beside the field (the page checks it first).
