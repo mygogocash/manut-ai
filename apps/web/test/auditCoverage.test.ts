@@ -95,6 +95,8 @@ const API_AUDIT_ACTIONS = [
   "artifact.removed",
   "chat.message_sent",
   "chat.thread_deleted",
+  "subscription_checkout.created",
+  "subscription_payment.refused",
 ];
 
 const NOW = "2026-11-24T03:00:00.000Z";

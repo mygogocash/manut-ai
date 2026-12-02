@@ -365,8 +365,35 @@ export const gateWords = {
   newestFirst: "Newest first",
   listLoading: "Loading payments",
   listEmpty: "None recorded yet.",
-  listItem: (amountSatang: number, slipRef: string) => `${formatBaht(amountSatang)}, slip ${slipRef}`,
+  /// A payment Stripe confirmed is named by Stripe's payment id, which is its slip, so the operator never takes it for a
+  /// bank slip.
+  listItem: (amountSatang: number, slipRef: string, source?: "stripe") =>
+    source === "stripe" ? `${formatBaht(amountSatang)} by Stripe, ${slipRef}` : `${formatBaht(amountSatang)}, slip ${slipRef}`,
   listWhen: (iso: string, now: number = Date.now()) => `Recorded ${formatStamp(iso, now)}.`,
+
+  // A Stripe payment link for the shop's subscription (docs/pilot-api.md, "Stripe payment links"), shown only while the
+  // stripePayments switch reads on. Making one sends nothing, and the words never suggest it reached anyone.
+  linkTitle: "Payment link",
+  linkHint: (shop: string, priceSatang: number) =>
+    `A Stripe page where ${shop}'s owner pays ${formatBaht(priceSatang)} by PromptPay or card. Making it sends nothing to ` +
+    "anyone: give the link to the owner yourself. The payment shows in the list below once Stripe confirms it.",
+  linkButton: (shop: string) => `Make a payment link for ${shop}`,
+  linkMaking: "Making the link",
+  linkLabel: (shop: string) => `Payment link for ${shop}`,
+  linkMade: (shop: string, expiresAt: string, now: number = Date.now()) =>
+    `Made for ${shop}. It works until ${formatStamp(expiresAt, now)}. Nothing was sent to anyone.`,
+  linkCopyWhat: (shop: string) => `the payment link for ${shop}`,
+  linkNotConfigured: (setting: string | undefined) =>
+    setting === "WEB_ORIGIN"
+      ? "WEB_ORIGIN is not set on this API, so Stripe would have no page to send the owner back to. No link was made."
+      : `Stripe's key is not set on this API (${setting ?? "STRIPE_SECRET_KEY"}), so no link was made. docs/turning-on.md says how to set it.`,
+  linkKeyRejected: "Stripe refused this API's key, so no link was made. Check STRIPE_SECRET_KEY.",
+  linkRefused: (code: string | undefined) =>
+    `Stripe refused the request${code ? ` (${code})` : ""}, so no link was made.`,
+  linkUnexpected: "Stripe answered with a page other than the one asked for, so it was not shown. Try again.",
+  linkUnavailable: "Stripe could not be reached, so no link was made. Try again in a minute.",
+  linkNotKept:
+    "Stripe made the page, but the shop's records could not keep it, so it was not shown and nobody can pay it. Try again.",
 } as const;
 
 /// The Audit page: one shop's audit log (docs/pilot-api.md, "Audit log"), newest first. Each entry reads as one
@@ -611,6 +638,10 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // a word of the chat.
   "chat.message_sent": () => "talked with Buddy in a chat thread",
   "chat.thread_deleted": () => "deleted a chat thread with Buddy",
+  // Stripe payment links (docs/pilot-api.md, "Stripe payment links"): a link made, which sends nothing, and a payment Stripe
+  // reported that could not count. A payment Stripe confirmed is `subscription_payment.recorded`, by Manut AI.
+  "subscription_checkout.created": (entry) => `made a Stripe payment link for the subscription${amountOf(entry)}`,
+  "subscription_payment.refused": (entry) => `refused a payment${amountOf(entry)} that Stripe reported`,
 };
 
 /// " in November 2026" for an entry about a month of the model meter, or nothing for one that names none.
@@ -735,6 +766,10 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   sheet_tab_missing: "The books sheet no longer has its Books tab.",
   month_already_sent: "That month was sent to the sheet after this request was made, so nothing was written. Asked again, it says so first.",
   sheet_changed: "The books sheet changed after this request was made, so nothing was written.",
+  // Why a payment Stripe reported was not counted (stripe-payments.ts): nothing was recorded for any of them.
+  unknown_checkout: "It was for a payment link this shop never made.",
+  wrong_currency: "It was not in baht.",
+  wrong_amount: "It was not the amount the payment link asked for.",
   budget: "The shop's model budget ran out.",
   silent: "The worker stopped reporting.",
   deadline: "The attempt ran out of time.",
@@ -885,6 +920,8 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["artifactId", "artifact"],
   // A chat thread with Buddy, by its id (`cht-…`).
   ["threadId", "chat thread"],
+  // A Stripe payment link, by Stripe's id for it (`cs_…`), which is not the link itself.
+  ["checkoutId", "Stripe checkout"],
 ];
 
 export function auditSubjectText(subject: Record<string, string>): string {
@@ -901,6 +938,29 @@ export function auditSubjectText(subject: Record<string, string>): string {
 /// What the API said to recording a subscription payment that recorded nothing.
 export function subscriptionErrorText(error: unknown, shop: string): string {
   if (error instanceof ApiError && error.code === "slip_already_recorded") return gateWords.alreadyRecorded(shop);
+  return errorText(error);
+}
+
+/// Why no payment link was made, from the API's answer: a setting missing, Stripe refusing the key or the request (with
+/// Stripe's own code, never its message), Stripe not answering, or the shop's records not keeping the checkout. Each says
+/// that no link was made, so the operator never wonders whether something went to the owner.
+export function paymentLinkErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case "not_configured":
+        return gateWords.linkNotConfigured(error.setting);
+      case "stripe_key_rejected":
+        return gateWords.linkKeyRejected;
+      case "stripe_refused":
+        return gateWords.linkRefused(error.stripeCode);
+      case "stripe_unexpected":
+        return gateWords.linkUnexpected;
+      case "stripe_unavailable":
+        return gateWords.linkUnavailable;
+      case "checkout_unavailable":
+        return gateWords.linkNotKept;
+    }
+  }
   return errorText(error);
 }
 
@@ -2495,6 +2555,9 @@ export const switchesWords = {
         "brief. While it is off, nothing is sent and link codes get no answer. Set Manut AI's LINE account first." },
     { flag: "officeRoutines", name: "Routines",
       does: "Routines run on their schedules. While it is off, each run is noted as skipped." },
+    { flag: "stripePayments", name: "Stripe payment links",
+      does: "The Pilot gate page makes a Stripe page for a shop's subscription, paid by PromptPay or card, and Stripe's " +
+        "confirmations are recorded as payments. Set Stripe's two keys first. The slip form works either way." },
     { flag: "shopFeed", name: "Live feed",
       does: "A connected desktop sees a change at a shop within seconds, instead of at its next read a minute later." },
     { flag: "artifactLinks", name: "Artifact links",

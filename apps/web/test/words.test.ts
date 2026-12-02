@@ -63,6 +63,7 @@ import {
   peopleChangesOf,
   peopleErrorText,
   peopleWords,
+  paymentLinkErrorText,
   percentUsed,
   routineReasonText,
   routinesErrorText,
@@ -221,6 +222,33 @@ describe("the Pilot gate's words", () => {
       "This slip is already recorded for Baan Mali. Nothing was recorded again.");
     expect(subscriptionErrorText(new ApiError(400, "invalid_request"), "Baan Mali")).toBe(
       "The API did not accept this (invalid_request).");
+  });
+
+  it("says why no payment link was made, naming the setting or Stripe's code and never Stripe's message", () => {
+    const said = (code: string, details: ConstructorParameters<typeof ApiError>[3] = {}) =>
+      paymentLinkErrorText(new ApiError(code.startsWith("stripe") || code === "checkout_unavailable" ? 502 : 503, code,
+        undefined, details));
+    expect(said("not_configured", { setting: "STRIPE_SECRET_KEY" })).toBe(
+      "Stripe's key is not set on this API (STRIPE_SECRET_KEY), so no link was made. docs/turning-on.md says how to set it.");
+    expect(said("not_configured", { setting: "WEB_ORIGIN" })).toBe(
+      "WEB_ORIGIN is not set on this API, so Stripe would have no page to send the owner back to. No link was made.");
+    expect(said("stripe_key_rejected")).toBe("Stripe refused this API's key, so no link was made. Check STRIPE_SECRET_KEY.");
+    expect(said("stripe_refused", { stripeCode: "amount_too_small" })).toBe(
+      "Stripe refused the request (amount_too_small), so no link was made.");
+    expect(said("stripe_refused")).toBe("Stripe refused the request, so no link was made.");
+    expect(said("stripe_unexpected")).toBe(
+      "Stripe answered with a page other than the one asked for, so it was not shown. Try again.");
+    expect(said("stripe_unavailable")).toBe("Stripe could not be reached, so no link was made. Try again in a minute.");
+    expect(said("checkout_unavailable")).toBe(
+      "Stripe made the page, but the shop's records could not keep it, so it was not shown and nobody can pay it. Try again.");
+    expect(paymentLinkErrorText(new ApiError(403, "feature_disabled", undefined, { feature: "stripePayments" }))).toBe(
+      "Stripe payment links is switched off on this API, so nothing was done. The Switches page turns it on, once the owner has said so.");
+    expect(paymentLinkErrorText(new ApiError(404, "shop_not_found"))).toBe("Not found (shop_not_found). It may have been removed.");
+  });
+
+  it("names a payment Stripe confirmed by Stripe's payment id, and a slip as a slip", () => {
+    expect(gateWords.listItem(49900, "pi_3Mfixture", "stripe")).toBe("฿499 by Stripe, pi_3Mfixture");
+    expect(gateWords.listItem(49900, "KB-1")).toBe("฿499, slip KB-1");
   });
 });
 

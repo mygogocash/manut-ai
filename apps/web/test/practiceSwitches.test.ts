@@ -27,7 +27,7 @@ describe("practice mode's switches", () => {
     const api = createFakeApi({ now: () => NOW });
     expect(await api.getFlags()).toEqual({ officeInbound: true, officeCloud: true, officeExternalWrites: true,
       officeRoutines: false, officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false,
-      ownerLine: true });
+      ownerLine: true, stripePayments: false });
   });
 
   it("stop owner messages on LINE while that switch is off, with the API's answers", async () => {
@@ -40,6 +40,16 @@ describe("practice mode's switches", () => {
       code: "feature_disabled", feature: "ownerLine" });
     await api.setFlag("ownerLine", true);
     expect((await api.createOwnerLinkCode("shop_sabaitea")).code).toMatch(/^[0-9]{8}$/);
+  });
+
+  it("make no Stripe payment link: refused while its switch is off, and not configured once it is on, as the API with no key", async () => {
+    const api = createFakeApi({ now: () => NOW });
+    await expect(api.createSubscriptionCheckout("shop_baanmali")).rejects.toMatchObject({ status: 403,
+      code: "feature_disabled", feature: "stripePayments" });
+    await api.setFlag("stripePayments", true);
+    // Practice mode has no Stripe to ask, so it never hands out a link that looks like one.
+    await expect(api.createSubscriptionCheckout("shop_baanmali")).rejects.toMatchObject({ status: 503,
+      code: "not_configured", setting: "STRIPE_SECRET_KEY" });
   });
 
   it("refuse a LINE delivery while Messages in is off, as the API's empty 404, and take it again once it is on", async () => {

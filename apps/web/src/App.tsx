@@ -7,6 +7,7 @@ import { DeletePage } from "./delete/DeletePage";
 import { loadBrandFonts } from "./fonts";
 import { JoinPage } from "./join/JoinPage";
 import { OpsConsole } from "./ops/OpsConsole";
+import { PaidPage } from "./paid/PaidPage";
 import { Link, matchRoute, usePathname } from "./router";
 import { BrandMark, useColorScheme } from "./ui/marks";
 
@@ -30,6 +31,8 @@ export function App({ setup }: { setup?: ApiSetup }) {
         <OpsConsole />
       ) : route.name === "app" ? (
         <OwnerApp />
+      ) : route.name === "paid" ? (
+        <PaidPage />
       ) : (
         <Home setup={api} notFound={route.name === "notFound"} />
       )}

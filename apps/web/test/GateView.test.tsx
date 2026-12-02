@@ -1,6 +1,7 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, isAwaitingOwner, type GateShop, type PilotGate } from "../src/api";
+import { ApiError, isAwaitingOwner, type CheckoutLink, type FeatureFlags, type GateShop, type PilotApi, type PilotGate,
+  type SubscriptionPayment } from "../src/api";
 import { createFakeApi } from "../src/api/fake";
 import { GateView } from "../src/ops/GateView";
 import { OpsConsole } from "../src/ops/OpsConsole";
@@ -315,5 +316,97 @@ describe("the Pilot gate in the console", () => {
     expect(await screen.findByRole("region", { name: "Customer messages" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
     await waitFor(() => expect(screen.getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page"));
+  });
+});
+
+describe("the Pilot gate's payment link", () => {
+  // Stripe payment links (docs/pilot-api.md, "Stripe payment links"): beside the slip form, only while the stripePayments
+  // switch reads on, and never as if making a link sent it to anyone.
+  const SWITCHES: FeatureFlags = { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
+    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: false,
+    stripePayments: false };
+  const ON = { ...SWITCHES, stripePayments: true };
+  const LINK: CheckoutLink = { checkoutId: "cs_test_a1", tenant: "t1", url: "https://checkout.stripe.com/c/pay/cs_test_a1",
+    amountSatang: 49900, currency: "thb", createdAt: "2026-12-22T03:00:00.000Z", expiresAt: "2026-12-23T03:00:00.000Z" };
+  const GATE = gateOf([BAAN_MALI, SABAI_TEA], { counted: 2, paid: measure(1, 50, 25, true), active: measure(1, 50, 50, true),
+    status: "on_track" });
+
+  function renderWith(overrides: Partial<PilotApi>) {
+    const api = stubApi({ getGate: () => Promise.resolve(GATE), listSubscriptionPayments: () => Promise.resolve([]),
+      ...overrides });
+    return renderWithApi(<GateView onForget={() => {}} />, api);
+  }
+
+  it("is not there while the switch is off, or while the switches cannot be read", async () => {
+    for (const getFlags of [() => Promise.resolve(SWITCHES), () => Promise.reject(new ApiError(503, "auth_unavailable"))]) {
+      const read = vi.fn(getFlags);
+      const create = vi.fn(() => Promise.resolve(LINK));
+      const view = renderWith({ getFlags: read, createSubscriptionCheckout: create });
+      await screen.findByRole("form", { name: "Record a subscription payment" });
+      await waitFor(() => expect(read).toHaveBeenCalled());
+      await act(async () => {});
+      expect(screen.queryByRole("region", { name: "Payment link" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /payment link/ })).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      view.unmount();
+    }
+  });
+
+  it("makes one link for the chosen shop on a double press, shows it to copy, and says nothing was sent", async () => {
+    const create = vi.fn(() => Promise.resolve(LINK));
+    renderWith({ getFlags: () => Promise.resolve(ON), createSubscriptionCheckout: create });
+    const section = await screen.findByRole("region", { name: "Payment link" });
+    expect(section.textContent).toContain("Baan Mali's owner pays ฿499 by PromptPay or card. Making it sends nothing to anyone");
+    const button = within(section).getByRole("button", { name: "Make a payment link for Baan Mali" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    const field = (await within(section).findByLabelText("Payment link for Baan Mali")) as HTMLInputElement;
+    expect(field.value).toBe(LINK.url);
+    expect(field.readOnly).toBe(true);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith("t1");
+    expect(within(section).getByRole("button", { name: "Copy the payment link for Baan Mali" })).toBeTruthy();
+    expect(within(section).getByRole("status").textContent)
+      .toMatch(/^Made for Baan Mali\. It works until .+\. Nothing was sent to anyone\.$/);
+
+    // A link is one shop's: choosing another shop puts it away.
+    const form = screen.getByRole("form", { name: "Record a subscription payment" });
+    fireEvent.change(within(form).getByLabelText("Shop"), { target: { value: "t2" } });
+    expect(within(section).queryByLabelText(/^Payment link for/)).toBeNull();
+    expect(within(section).getByRole("button", { name: "Make a payment link for Sabai Tea" })).toBeTruthy();
+  });
+
+  it("says why no link was made, and shows no link", async () => {
+    renderWith({ getFlags: () => Promise.resolve(ON), createSubscriptionCheckout: () =>
+      Promise.reject(new ApiError(502, "stripe_refused", undefined, { stripeCode: "amount_too_small" })) });
+    const section = await screen.findByRole("region", { name: "Payment link" });
+    fireEvent.click(within(section).getByRole("button", { name: "Make a payment link for Baan Mali" }));
+    expect((await within(section).findByRole("alert")).textContent)
+      .toBe("Stripe refused the request (amount_too_small), so no link was made.");
+    expect(within(section).queryByLabelText(/^Payment link for/)).toBeNull();
+  });
+
+  it("lists a payment Stripe confirmed by Stripe's payment id, apart from a bank slip", async () => {
+    const payments: SubscriptionPayment[] = [
+      { id: "sub-2", tenant: "t1", amountSatang: 49900, slipRef: "pi_3Mfixture", source: "stripe", checkoutId: "cs_test_a1",
+        confirmedAt: "2026-12-21T05:00:00.000Z" },
+      { id: "sub-1", tenant: "t1", amountSatang: 25000, slipRef: "KB-1", confirmedAt: "2026-12-20T05:00:00.000Z" },
+    ];
+    renderWith({ getFlags: () => Promise.resolve(SWITCHES), listSubscriptionPayments: () => Promise.resolve(payments) });
+    expect(await screen.findByText("฿499 by Stripe, pi_3Mfixture")).toBeTruthy();
+    expect(screen.getByText("฿250, slip KB-1")).toBeTruthy();
+  });
+
+  it("in practice, which has no Stripe, is offered once its switch is on and makes no link", async () => {
+    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
+    const api = createFakeApi({ operatorKey: readOperatorKey, now: () => Date.parse("2026-11-24T03:00:00Z") });
+    await api.setFlag("stripePayments", true);
+    const create = vi.spyOn(api, "createSubscriptionCheckout");
+    renderWithApi(<GateView onForget={() => {}} />, api, "fake");
+    const section = await screen.findByRole("region", { name: "Payment link" });
+    fireEvent.click(within(section).getByRole("button", { name: "Make a payment link for Baan Mali" }));
+    expect((await within(section).findByRole("alert")).textContent).toMatch(
+      /^Stripe's key is not set on this API \(STRIPE_SECRET_KEY\), so no link was made\./);
+    expect(create).toHaveBeenCalledWith("shop_baanmali");
   });
 });

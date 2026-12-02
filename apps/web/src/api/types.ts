@@ -152,14 +152,18 @@ export type Payment = {
   confirmedAt: string;
 };
 
-/// The shop's own payment to Manut AI, recorded once the money is seen in Manut AI's bank account. `slipRef` is the
-/// reference printed on the bank slip; one slip is recorded once per shop.
+/// The shop's own payment to Manut AI, recorded by an operator once the money is seen in Manut AI's bank account, or by
+/// Stripe's webhook once Stripe confirms a payment link was paid (docs/pilot-api.md, "Stripe payment links"). `slipRef` is
+/// the reference printed on the bank slip, or a Stripe payment's PaymentIntent id (`pi_…`); one slip is recorded once per
+/// shop, whichever way it arrived. `source` and `checkoutId` are there only for a Stripe payment.
 export type SubscriptionPayment = {
   id: string;
   tenant: string;
   amountSatang: number;
   slipRef: string;
   slipNote?: string;
+  source?: "stripe";
+  checkoutId?: string;
   confirmedAt: string;
 };
 
@@ -168,6 +172,18 @@ export type NewSubscriptionPayment = {
   amountSatang: number;
   slipRef: string;
   slipNote?: string;
+};
+
+/// A Stripe payment link an operator made for a shop's subscription (`POST /v1/admin/pilot/subscription-checkouts`): Stripe's
+/// own page, where the owner pays the gate's price by PromptPay or card, until `expiresAt`. Making one sends it to nobody.
+export type CheckoutLink = {
+  checkoutId: string;
+  tenant: string;
+  url: string;
+  amountSatang: number;
+  currency: string;
+  createdAt: string;
+  expiresAt: string;
 };
 
 /// "not_yet" before day 14, and on day 14 until a decision in its window arrives or the day ends.
@@ -275,6 +291,9 @@ export type FeatureFlags = {
   buddyChat: boolean;
   /// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): Manut AI's cards and morning brief to linked owners.
   ownerLine: boolean;
+  /// Stripe payment links for the shop's subscription (docs/pilot-api.md, "Stripe payment links"): the Pilot gate page's
+  /// Payment link, and Stripe's confirmations recorded as payments. The slip form works either way.
+  stripePayments: boolean;
 };
 export type FeatureFlag = keyof FeatureFlags;
 
@@ -874,6 +893,10 @@ export interface PilotApi {
   /// already recorded for the shop.
   recordSubscriptionPayment(input: NewSubscriptionPayment): Promise<SubscriptionPayment>;
   listSubscriptionPayments(tenant: string): Promise<SubscriptionPayment[]>;
+  /// `POST /v1/admin/pilot/subscription-checkouts`: a Stripe payment link for the shop's subscription, at the gate's price.
+  /// Sends nothing to anyone. Rejects with 403 `feature_disabled` while `stripePayments` is off, 503 `not_configured` naming
+  /// the missing setting, and `stripe_*` when Stripe refused or could not be reached (a refusal's `stripeCode` says why).
+  createSubscriptionCheckout(tenant: string): Promise<CheckoutLink>;
   /// The Phase 1 gate: every shop's trial, payment and activity, and the cohort against the gate's two lines.
   getGate(): Promise<PilotGate>;
   /// `POST /v1/admin/pilot/gate/cohort`: counts a shop its owner made in the gate's cohort, or leaves it out again. Rejects
@@ -1065,6 +1088,8 @@ export type ApiErrorDetails = {
   triesLeft?: number;
   /// The switch that is off, on a 403 `feature_disabled` (the API's own name for it, such as `officeCloud`).
   feature?: string;
+  /// Stripe's own error code, on a 502 `stripe_refused` from a payment link (such as `amount_too_small`).
+  stripeCode?: string;
 };
 
 /// An answer other than success. `status` is 0 when the request never got an answer. `code` is the
@@ -1082,6 +1107,7 @@ export class ApiError extends Error {
   readonly retryAfter: number | undefined;
   readonly triesLeft: number | undefined;
   readonly feature: string | undefined;
+  readonly stripeCode: string | undefined;
 
   constructor(status: number, code: string, view?: ApprovalView, details: ApiErrorDetails = {}) {
     super(`${status} ${code}`);
@@ -1097,5 +1123,6 @@ export class ApiError extends Error {
     this.retryAfter = details.retryAfter;
     this.triesLeft = details.triesLeft;
     this.feature = details.feature;
+    this.stripeCode = details.stripeCode;
   }
 }

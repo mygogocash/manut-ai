@@ -32,6 +32,7 @@ import {
   type NewOwnerLineAccount,
   type NewSignInMembers,
   type NewSubscriptionPayment,
+  type CheckoutLink,
   type Outpost,
   type OutpostCredential,
   type OutpostRemoval,
@@ -269,6 +270,8 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
           admin: true,
         })
       ).payments,
+    createSubscriptionCheckout: (tenant) =>
+      request<CheckoutLink>({ method: "POST", path: "/v1/admin/pilot/subscription-checkouts", body: { tenant }, admin: true }),
     getGate: () => request<PilotGate>({ method: "GET", path: "/v1/admin/pilot/gate", admin: true }),
     setGateCohort: (tenant, counted) =>
       request<{ tenant: string; counted: boolean }>({ method: "POST", path: "/v1/admin/pilot/gate/cohort", body: { tenant, counted },
@@ -684,6 +687,7 @@ function errorFrom(response: Response, parsed: unknown): ApiError {
     ...(retryAfter !== undefined ? { retryAfter } : {}),
     ...(triesLeft !== undefined ? { triesLeft } : {}),
     ...(typeof record.feature === "string" && record.feature ? { feature: record.feature } : {}),
+    ...(typeof record.stripeCode === "string" && record.stripeCode ? { stripeCode: record.stripeCode } : {}),
   });
 }
 

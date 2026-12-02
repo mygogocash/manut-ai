@@ -427,6 +427,29 @@ describe("the API client", () => {
     }
   });
 
+  it("asks for a Stripe payment link with the tenant alone, and keeps Stripe's error code and nothing that is not one",
+    async () => {
+      const link = { checkoutId: "cs_test_a1", tenant: "t1", url: "https://checkout.stripe.com/c/pay/cs_test_a1",
+        amountSatang: 49900, currency: "thb", createdAt: "2026-12-22T03:00:00.000Z", expiresAt: "2026-12-23T03:00:00.000Z" };
+      const { api, calls } = harness("op-key-123", () => json(link));
+      expect(await api.createSubscriptionCheckout("t1")).toEqual(link);
+      expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+        "POST https://api.example.test/v1/admin/pilot/subscription-checkouts",
+      ]);
+      expect(calls[0]?.body).toEqual({ tenant: "t1" });
+      expect(calls[0]?.headers.get("authorization")).toBe("Bearer op-key-123");
+      expect(indexSource, "the route in the admin gate").toContain('"POST /v1/admin/pilot/subscription-checkouts"');
+
+      const refusal = (body: unknown) => harness("op-key-123", () => json(body, 502)).api;
+      await expect(refusal({ error: "stripe_refused", stripeCode: "amount_too_small" }).createSubscriptionCheckout("t1"))
+        .rejects.toMatchObject({ status: 502, code: "stripe_refused", stripeCode: "amount_too_small" });
+      for (const stripeCode of [42, "", null]) {
+        const error = await refusal({ error: "stripe_refused", stripeCode }).createSubscriptionCheckout("t1")
+          .catch((caught: unknown) => caught);
+        expect(error).toMatchObject({ code: "stripe_refused", stripeCode: undefined });
+      }
+    });
+
   it("keeps the switch a 403 feature_disabled names, and nothing that is not a name", async () => {
     const refusal = (body: unknown) => harness("op-key-123", () => json(body, 403)).api;
     await expect(refusal({ error: "feature_disabled", feature: "officeCloud" })
