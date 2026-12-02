@@ -3718,8 +3718,9 @@ message is one model call through the model gateway (`docs/model-gateway.md`), p
 settled at what the provider bills, exactly as a worker's call is. It is the one route that makes a model call: only the shop's
 owner spends, from their own session, on their own shop, inside its own cap, and every other credential is refused before the
 gateway is asked. Built switched off: `POST /v1/chat/messages` answers 403 `feature_disabled` until the operator turns
-`buddyChat` on with `PUT /v1/admin/flags` (its default is the var `BUDDY_CHAT`, which no environment sets). Until the owner's
-`ANTHROPIC_API_KEY` is set, a message that passes every check answers 503 `not_configured`.
+`buddyChat` on with `PUT /v1/admin/flags` (its default is the var `BUDDY_CHAT`, which only dev sets, to `"1"`, since the owner's
+decision of 3 Dec 2026, item 102l-4). Until the owner's `ANTHROPIC_API_KEY` is set, a message that passes every check answers
+503 `not_configured`.
 
 **Buddy only talks.** No tool use and nothing started: the chat makes no task, dispatch or decision, and sends, posts, pays
 or deletes anything on the model's word. A message writes only chat records and the gateway's ledger; conversation removal is the owner's separate approval flow below. A message saying "Approve the
@@ -3897,5 +3898,8 @@ sent on and a new conversation are each one `POST /v1/chat/messages` the owner p
 sent on from another conversation, that conversation's title as `sentOnFrom`. So the `title` of a conversation a card started is the
 brief's first words, and the shop's export holds nothing of Manut AI's lines but the title a message was sent on from.
 
-**Not built yet.** Real answers, which wait for the owner's key (102l-4). The live
+**Not built yet.** The live
 feed is not pinged by a chat write: the desktop reads the conversations each time their list is asked for.
+
+**Real answers (item 102l-4).** On in dev since 3 Dec 2026, where they wait only for the owner's key; staging and production
+wait for the owner's go.
