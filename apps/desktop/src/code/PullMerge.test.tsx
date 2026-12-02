@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
-import { askFor, creditsFor, firstMethod, PullMergeView, startFor, type MergeHost, type PullMergeViewProps } from "./PullMerge";
+import { askFor, choiceRow, creditsFor, firstMethod, PullMergeView, startFor, type MergeHost, type PullMergeViewProps } from "./PullMerge";
 import { setProjectSource, setSourceSettings } from "../lib/sourceControl";
 import { whyWords, type ReviewStep } from "./Review";
 import type { ReviewAsk } from "./source";
@@ -68,6 +68,39 @@ describe("a request's merge starts from its project's own source control choices
     // another project follows every project's
     expect(startFor({ folder: "/code/other" }, all)).toBe("rebase");
     expect(creditsFor({ folder: "/code/other" })).toBe(false);
+  });
+
+  it("for a repository with two checkouts takes each choice from the one that set it, and from the first in path order when both did (99c)", () => {
+    stub();
+    setSourceSettings({ mergeMethod: "merge", dropCredits: false });
+    const two: BoardRow = { ...ROW, folder: "/code/site", folders: ["/code/site", "/code/site-2"] };
+    // only the second set its own: the row is the repository's, so they count though the first is where the shell is asked
+    setProjectSource("/code/site-2", { mergeMethod: "squash", dropCredits: true });
+    expect(startFor(two, all)).toBe("squash");
+    expect(creditsFor(two)).toBe(true);
+    // both set the method: the first in path order answers, whichever checkout the row was listed for
+    setProjectSource("/code/site", { mergeMethod: "rebase" });
+    expect(startFor(two, all)).toBe("rebase");
+    expect(startFor({ ...two, folder: "/code/site-2" }, all)).toBe("rebase");
+    // what the first left out is still the second's
+    expect(creditsFor(two)).toBe(true);
+    // a row read before the folders were found is its own folder's alone, as before
+    expect(startFor({ folder: "/code/site-2" }, all)).toBe("squash");
+  });
+
+  it("for a lane's request follows the project the lane belongs to alone, not the repository's other checkouts (99c)", () => {
+    stub();
+    setSourceSettings({ mergeMethod: "merge", dropCredits: false });
+    const two: BoardRow = { ...ROW, folders: ["/code/site", "/code/site-2"] };
+    setProjectSource("/code/site", { mergeMethod: "rebase", dropCredits: true });
+    // the lane belongs to the second checkout, which set nothing: every project's choice, not the first checkout's
+    const lane = choiceRow(two, "/lanes/site-2/qr", "/code/site-2");
+    expect(startFor(lane, all)).toBe("merge");
+    expect(creditsFor(lane)).toBe(false);
+    // the same request with no lane follows the checkouts, and so does a lane whose project is not known
+    expect(startFor(choiceRow(two, null, "/code/site-2"), all)).toBe("rebase");
+    expect(startFor(choiceRow(two, "/lanes/site-2/qr", null), all)).toBe("rebase");
+    expect(startFor(choiceRow(two, "/lanes/site-2/qr"), all)).toBe("rebase");
   });
 
   it("still starts on the first method the repository allows when the project's is not one of them", () => {
