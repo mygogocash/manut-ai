@@ -23,7 +23,7 @@ import { useSyncExternalStore } from "react";
 import { LANE_FOLDER, validPrefix } from "../code/laneBranch";
 import { pathKey } from "../sessions/folders";
 import { changes } from "./changes";
-import { NOTHING_FORGOTTEN, type Forgot } from "./sourceControl";
+import { NOTHING_FORGOTTEN, touchedFields, type Forgot } from "./sourceControl";
 
 export interface WorktreeSettings {
   /** The folder lanes' folders are made under; "" is the default. */
@@ -141,6 +141,11 @@ export const projectWorktrees = (project: string): ProjectWorktrees => allProjec
 /** The projects that set any of their own. */
 export const projectsWithOwnWorktrees = (): string[] => Object.keys(allProjectWorktrees());
 
+/** The fields a person set, or reset to every project's choice, for a project since its choices were forgotten, which a putting back of
+ *  what was forgotten (`forgetProjectWorktrees`) leaves alone: a reset leaves nothing in what is stored (item 99d, CodeRabbit's finding on
+ *  PR 160; `touchedFields` in lib/sourceControl.ts says why). */
+const touched = touchedFields();
+
 /** Sets project `project`'s own choices: a value sets it, `null` puts it back to every project's choice. A prefix that fails
  *  the check is not saved (the page says why before it gets here). */
 export function setProjectWorktrees(project: string, patch: { [K in keyof ProjectWorktrees]?: ProjectWorktrees[K] | null }): void {
@@ -155,6 +160,11 @@ export function setProjectWorktrees(project: string, patch: { [K in keyof Projec
   else delete all[key];
   write(PROJECTS_KEY, JSON.stringify(parseProjectWorktrees(JSON.stringify(all))));
   listeners.emit();
+  // what took is noted, and a choice that storage (or the prefix check) refused did not change, so it is not; a list of folders is compared as written
+  const kept = projectWorktrees(project) as Record<string, unknown>;
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null || v === undefined ? kept[k] === undefined : JSON.stringify(kept[k]) === JSON.stringify(v)) touched.note(key, k);
+  }
 }
 
 /** The choices that make the app do more when they are on: fetching from the remote when a lane starts, and removing a lane's folder when
@@ -185,18 +195,28 @@ export function forgetProjectWorktrees(project: string): Forgot | null {
   // a write that storage refused leaves the old text, and is told as such, not as done
   if (read(PROJECTS_KEY) !== text) return null;
   listeners.emit();
+  touched.begin(key);
   return {
     changed: true,
-    // What was forgotten goes back under whatever the project has now, and not the whole record as it was: a try later in the run must
-    // not undo what the person changed for another project meanwhile, nor for this one (the same as `forgetProjectSource`).
+    // What was taken goes back under whatever the project has now, and not the whole record as it was: a try later in the run must
+    // not undo what the person changed for another project meanwhile, nor for this one, nor bring back a choice of this one that the
+    // person reset, nor the prefix or sparse folders the removal left and the person cleared (the same as `forgetProjectSource`).
     undo: () => {
       const now = { ...allProjectWorktrees() };
-      const want: ProjectWorktrees = { ...own, ...now[key] };
-      write(PROJECTS_KEY, JSON.stringify({ ...now, [key]: want }));
+      const back = Object.fromEntries(more.filter((k) => !touched.has(key, k)).map((k) => [k, true]));
+      if (!Object.keys(back).length) {
+        touched.end(key);
+        return true;
+      }
+      const want = { ...back, ...now[key] } as ProjectWorktrees;
+      // written as every setter writes it (checked, each entry in its own order), so a putting back of all of it is the text it was
+      write(PROJECTS_KEY, JSON.stringify(parseProjectWorktrees(JSON.stringify({ ...now, [key]: want }))));
       listeners.emit();
       // read back through the parser, which is what every reader does; a list of folders is compared as written
       const kept = projectWorktrees(project) as Record<string, unknown>;
-      return Object.entries(want).every(([k, v]) => JSON.stringify(kept[k]) === JSON.stringify(v));
+      const done = Object.entries(want).every(([k, v]) => JSON.stringify(kept[k]) === JSON.stringify(v));
+      if (done) touched.end(key);
+      return done;
     },
   };
 }

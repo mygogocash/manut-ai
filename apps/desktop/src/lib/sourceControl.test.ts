@@ -263,6 +263,47 @@ describe("forgetting a project's choices (the lead's review of item 99, 99c)", (
     expect(projectSource("/w/other")).toEqual({ autoPull: true, dropCredits: true });
   });
 
+  it("puts back only what it forgot: an own off that stayed, and that the person turned back to every project's meanwhile, does not return (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash", dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    expect(projectSource("/w/shop")).toEqual({ autoPull: false });
+    setProjectSource("/w/shop", { autoPull: null });
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash", dropCredits: true });
+  });
+
+  it("does not put back a choice the person reset to every project's meanwhile, which leaves no trace in what is stored, and puts back the others (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { mergeMethod: "squash", dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    expect(projectSource("/w/shop")).toEqual({});
+    // the method was forgotten, so this changes nothing that is stored, and still says the person chose to follow every project's
+    expect(setProjectSource("/w/shop", { mergeMethod: null })).toBe(true);
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ dropCredits: true });
+  });
+
+  it("notes a choice only when it took: one that storage refused did not change, so the putting back may still give the old one back (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { mergeMethod: "squash", dropCredits: true });
+    const forgot = forgetProjectSource("/w/shop");
+    const ok = (globalThis as { localStorage?: unknown }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => {} };
+    expect(setProjectSource("/w/shop", { mergeMethod: "rebase" })).toBe(false);
+    (globalThis as { localStorage?: unknown }).localStorage = ok;
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash", dropCredits: true });
+  });
+
+  it("begins afresh at each forgetting: what the person set after an earlier removal, which went through and was never undone, does not hide a choice from the next undo (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { mergeMethod: "squash" });
+    forgetProjectSource("/w/shop");
+    // that removal was done, so nothing put anything back; the folder comes back later and the person chooses again
+    setProjectSource("/w/shop", { mergeMethod: "merge" });
+    const second = forgetProjectSource("/w/shop");
+    expect(projectSource("/w/shop")).toEqual({});
+    expect(second!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "merge" });
+  });
+
   it("is told as not kept when the record is full: a project past the hundredth is dropped by every reader, so it is not told as kept (item 99d)", () => {
     setProjectSource("/w/shop", { dropCredits: true });
     const forgot = forgetProjectSource("/w/shop");

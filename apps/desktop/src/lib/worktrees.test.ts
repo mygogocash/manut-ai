@@ -183,6 +183,38 @@ describe("forgetting a project's choices that make the app do more (item 99d, as
     expect(projectWorktrees("/w/other")).toEqual({ cleanDeleted: true, remote: true });
   });
 
+  it("puts back only what it forgot: a prefix that stayed and was cleared meanwhile does not return, nor does a choice the person reset to every project's (CodeRabbit's finding on PR 160)", () => {
+    setProjectWorktrees("/w/shop", { remote: true, cleanMerged: true, prefix: "shop/", sparse: ["apps/web"] });
+    const forgot = forgetProjectWorktrees("/w/shop");
+    expect(projectWorktrees("/w/shop")).toEqual({ prefix: "shop/", sparse: ["apps/web"] });
+    // the person clears the prefix, and resets the remote start, which was forgotten, so that leaves no trace in what is stored
+    setProjectWorktrees("/w/shop", { prefix: null, remote: null });
+    expect(forgot!.undo()).toBe(true);
+    expect(projectWorktrees("/w/shop")).toEqual({ cleanMerged: true, sparse: ["apps/web"] });
+  });
+
+  it("notes a choice only when it took: one that storage refused did not change, so the putting back may still give the old one back (CodeRabbit's finding on PR 160)", () => {
+    setProjectWorktrees("/w/shop", { remote: true, cleanMerged: true });
+    const forgot = forgetProjectWorktrees("/w/shop");
+    const ok = (globalThis as { localStorage?: unknown }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => {} };
+    setProjectWorktrees("/w/shop", { cleanMerged: false });
+    (globalThis as { localStorage?: unknown }).localStorage = ok;
+    expect(forgot!.undo()).toBe(true);
+    expect(projectWorktrees("/w/shop")).toEqual({ remote: true, cleanMerged: true });
+  });
+
+  it("begins afresh at each forgetting: what the person set after an earlier removal, which went through and was never undone, does not hide a choice from the next undo (CodeRabbit's finding on PR 160)", () => {
+    setProjectWorktrees("/w/shop", { remote: true });
+    forgetProjectWorktrees("/w/shop");
+    // that removal was done, so nothing put anything back; the folder comes back later and the person chooses again
+    setProjectWorktrees("/w/shop", { remote: true });
+    const second = forgetProjectWorktrees("/w/shop");
+    expect(projectsWithOwnWorktrees()).toEqual([]);
+    expect(second!.undo()).toBe(true);
+    expect(projectWorktrees("/w/shop")).toEqual({ remote: true });
+  });
+
   it("says when storage refused the putting back, and the choices are still forgotten, so whoever holds the undo can try again", () => {
     setProjectWorktrees("/w/shop", { remote: true, cleanMerged: true });
     const forgot = forgetProjectWorktrees("/w/shop");

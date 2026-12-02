@@ -308,6 +308,22 @@ describe("Remove from list tells what it could not put back, and holds it for a 
     expect(projectSource("/w/other")).toEqual({ autoPull: true, dropCredits: true });
   });
 
+  it("never brings back what the person reset while it was held, nor a kept choice the person cleared, and brings back the rest (CodeRabbit's findings on PR 160)", () => {
+    setup();
+    failRollback();
+    removeFromList("/w/shop");
+    forgotten();
+    // storage works again, and the person resets the method to every project's and clears the branch prefix the removal had left
+    takes.clear();
+    setProjectSource("/w/shop", { mergeMethod: null });
+    setProjectWorktrees("/w/shop", { prefix: null });
+    // a removal tried again puts back what is held, forgets it again, and stops on the list, which is refused still, putting it back once more
+    expect(removeFromList("/w/shop")).toBe(false);
+    expect(isFolderStuck("/w/shop")).toBe(false);
+    expect(projectSource("/w/shop")).toEqual({ dropCredits: true });
+    expect(projectWorktrees("/w/shop")).toEqual({ remote: true, cleanMerged: true });
+  });
+
   it("does not stop another folder from being removed while one is marked", () => {
     setup();
     failRollback();
