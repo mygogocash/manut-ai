@@ -127,7 +127,9 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    `python3 .claude/skills/lead-merge/scripts/backlog.py` writes `docs/backlog.md` from the plan (`--check` exits 1 when it is
    stale; never edit it by hand), and bring the GitHub issues in step: `python3
    .claude/skills/lead-merge/scripts/github-backlog.py --project 20` (one issue per item, `[id]` in its title, labelled by
-   what it waits on and by area, on the organization's project "Manut AI backlog"; `--dry-run` first if unsure). Commit, then push:
+   what it waits on and by area, on the organization's project "Manut AI backlog"; `--dry-run` first if unsure; it reads the
+   board once and edits only what differs, since every session shares the owner's hourly GraphQL limit, and
+   `github_backlog_test.py` beside it tests that). Commit, then push:
    `git push origin HEAD:pilot/week-1` from the lead's worktree. A run on `pilot/week-1` is never cancelled by the next
    push: one runs, the newest waits, and a run already waiting is replaced by a newer one, so quick merges are all
    covered by the runs that finish (each measures from the last green commit). Since 30 Nov 2026 a push to the pilot
