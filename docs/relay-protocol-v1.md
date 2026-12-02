@@ -284,11 +284,13 @@ The rules:
   push service that answers 404 or 410 has that address forgotten, if it is still the device's, and
   the Mac hears `webpush` for that device with `endpoint: null`. Any other answer keeps the address.
 - `pushToken` is GoSpark's APNs message; this relay accepts it and does nothing with it.
-- `hook` (item 109) keeps a webhook address for this Mac: the relay hands the id, kind and secret to the address's own
-  object (`hook:<id>`), which takes them only for this host id, and keeps the id and kind under `hooks`; it answers `hook`
-  with the id. While `HOOKS_ENABLED` is off it answers `error` `hooks_off`; past 20 addresses `hook_limit`; for an address
-  another Mac holds `hook_taken`; when the address's object could not be asked `hook_failed`; each names the id. The
-  same id again with a new secret replaces the secret. A malformed `hook` closes the socket with 4400.
+- `hook` (item 109) keeps a webhook address for this Mac: the relay keeps the id and kind under `hooks`, then hands the
+  id, kind and secret to the address's own object (`hook:<id>`), which takes them only for this host id and keeps the
+  secret only sealed (item 109a); it answers `hook` with the id. When the object does not keep it, the relay undoes what
+  it kept. While `HOOKS_ENABLED` is off it answers `error` `hooks_off`; past 20 addresses `hook_limit`; for an address
+  another Mac holds `hook_taken`; when the address's object could not be asked or would not keep it `hook_failed`; each
+  names the id. The same id again with a new secret replaces the secret. `hook` and `unhook` are handled one at a time,
+  in the order they came. A malformed `hook` closes the socket with 4400.
 - `unhook` lets an address go: it leaves `hooks`, every delivery held for it is dropped, and its object forgets the Mac
   and the secret. An id the Mac does not keep is ignored. Right after `ready`, the Mac sends `unhook` for each listed
   address it no longer keeps, as it revokes devices.
@@ -455,8 +457,9 @@ The relay object keeps only what the threat model's section 6 lists: `hostKey`, 
 with its token hash, and since item 78d its push address, `webPush`), `status`, `lastHostSeen`,
 `usage:<YYYY-MM-DD>` and, since item 78d, `pushes` (the clock hour and how many `push` messages it
 sent on in it); since item 109, `hooks` (each webhook address's id and kind, never its secret) and `held:<address>:<id>`
-(a delivery's address, id, event and time, never a word of it). An address's secret and the delivery ids it took are its
-own object's (`apps/api/src/hook-object.ts`), which forgets them when the Mac lets the address go. It never stores a raw token, a nonce, a signature, a byte of a session or a push's
+(a delivery's address, id, event and time, never a word of it). An address's secret, sealed with the vault's key, and
+the delivery ids it took, at most 1,000 at once, are its own object's (`apps/api/src/hook-object.ts`), which forgets
+them when the Mac lets the address go. It never stores a raw token, a nonce, a signature, a byte of a session or a push's
 signed token, which lives only in the isolate's memory. It logs no push address.
 
 Besides storage, each socket carries an attachment that lives only as long as the socket. While a

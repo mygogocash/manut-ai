@@ -40,9 +40,11 @@
 >   person allowed, on the Mac, in its careful lane (`docs/remote-access.md`, "Threads started by a webhook"). The address
 >   names no Mac, so RT-2's unpublished host id holds; it is no credential. Its signing secret is kept by the address's own
 >   Durable Object (`HookObject`, `hook:<id>`), written only by that Mac's relay object over its authenticated socket, and
->   never by the relay object's storage. The address's object checks each signature in constant time before it reads
->   anything, refuses a stale delivery as a forged one, remembers each delivery id for three days, and passes on only the
->   delivery's id, event and time. What remains: whoever controls the API holds every address's secret, so the relay
+>   never by the relay object's storage; since item 109a only sealed with the vault's key (`CRED_KEY`), as a shop's LINE
+>   secrets are. The address's object checks each signature in constant time before it reads anything, refuses a stale
+>   delivery as a forged one, remembers each delivery id for three days (at most 1,000 at once, past which it answers 429
+>   and starts nothing), and passes on only the delivery's id, event and time. What remains: whoever controls the API's
+>   code and its vault key can open every address's secret, so the relay
 >   operator could start a workflow that has an address, one run at a time; that run asks the person before anything
 >   public, costly or irreversible, as every run does. Stop this address keeps any further delivery from starting a run, and
 >   closing the lane ends one already going. Section 6 gains rows below.
@@ -260,8 +262,8 @@ cell says otherwise. Retention values are provisional until G9 (D12).
 | Stream numbers and close codes | The object | Socket tags, in memory | One connection |
 | Session bytes, which are ciphertext | The object, in flight | Never stored or logged (A4c) | In flight only |
 | Webhook address ids and kinds (item 109) | The Mac's `hook` messages | `hooks` | Until the Mac's `unhook`, or deletion |
-| A webhook address's signing secret (item 109) | The Mac's `hook` message, in flight; the address's own object | Not in the relay object: the address's object keeps it, with this Mac's host id, under `claim` | Until the Mac lets the address go, or the relay forgets the Mac |
-| A webhook delivery's id, event and time (item 109) | The Worker and the address's object, which read the sender's signed body for its event and freshness only | `held:<address>:<id>` in the relay object until the Mac takes it; the id alone as `seen:<id>` in the address's object; never the body | Held: 24 hours at most. Seen: three days |
+| A webhook address's signing secret (item 109) | The Mac's `hook` message, in flight; the address's own object | Not in the relay object: the address's object keeps it sealed with the vault's key (item 109a), with this Mac's host id, under `claim` | Until the Mac lets the address go, or the relay forgets the Mac |
+| A webhook delivery's id, event and time (item 109) | The Worker and the address's object, which read the sender's signed body for its event and freshness only | `held:<address>:<id>` in the relay object until the Mac takes it; the id alone as `seen:<id>` in the address's object; never the body | Held: 24 hours at most. Seen: three days, at most 1,000 ids an address (item 109a) |
 
 The relay never sees prompts, replies, task titles, project names, paths, commands, approvals,
 diffs, attachments or provider credentials. It does see their sizes and their timing.

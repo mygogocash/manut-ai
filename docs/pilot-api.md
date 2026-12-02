@@ -1302,8 +1302,11 @@ that is set, and nothing else. To rotate:
 1. Set `CRED_KEY_PREVIOUS` to the current key, then `CRED_KEY` to a new one (`wrangler secret put`). Every secret
    still opens.
 2. Send `POST /v1/admin/vault/reseal` for every shop, and send it again for any shop whose `remaining` is not 0.
-3. Only when every shop answers `remaining` 0 in both, delete `CRED_KEY_PREVIOUS`. A secret listed in `unreadable` was
-   sealed under a key neither setting holds: its owner gives it again.
+   Webhook addresses (item 109a) need no request, since nothing lists them: each address's object seals its own secret
+   again within a day (`CLAIM_CHECK_MS` in `hook-object.ts`).
+3. Only when every shop answers `remaining` 0 in both, and more than a day has passed since step 1, delete
+   `CRED_KEY_PREVIOUS`. A secret listed in `unreadable` was sealed under a key neither setting holds: its owner gives it
+   again. A webhook address whose secret neither key opens answers its deliveries 503 until its Mac gives it a new one.
 
 ### `POST /v1/admin/outposts`
 
