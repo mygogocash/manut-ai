@@ -341,7 +341,7 @@ describe("ci.yml and this script agree", () => {
   it("ties every job but the first and the last (the run's result, item 194) to an area this script answers, and hands every area on", () => {
     const jobs = ci.slice(ci.indexOf("\njobs:\n") + "\njobs:\n".length).split(/\n(?= {2}[a-z][a-z0-9-]*:\n)/)
       .map((text) => ({ name: /^ {2}([a-z][a-z0-9-]*):/.exec(text)[1], text: `\n${text}` }));
-    assert.deepEqual(jobs.map((job) => job.name), ["changes", "typecheck", "api", "web", "web-phones", "desktop", "packages", "rust", "e2e", "e2e-summary", "result"]);
+    assert.deepEqual(jobs.map((job) => job.name), ["changes", "typecheck", "lint", "api", "web", "web-phones", "desktop", "packages", "rust", "e2e", "e2e-summary", "result"]);
     const used = new Set();
     // the last job sums up the run and reads no area: it always runs, and ci-result.test.mjs holds it to every job here
     for (const job of jobs.slice(1, -1)) {
@@ -352,5 +352,26 @@ describe("ci.yml and this script agree", () => {
     }
     assert.deepEqual([...used].sort(), every);
     for (const area of AREAS) assert.match(jobs[0].text, new RegExp(`\\n {6}${area}: \\$\\{\\{ steps\\.areas\\.outputs\\.${area} \\}\\}\\n`), area);
+  });
+
+  // The lint job (item 208) has no area of its own: it reads the type check's. That is safe only while this area reaches
+  // every file `pnpm lint` reads and every file that decides its answer, so each is named here, and a rule that left one
+  // out would fail this test instead of skipping a lint that could have turned the tree red. Only files in the `changes`
+  // job's sparse checkout can be read here (the scripts, the workflows and the spec folder), so the paths are only named.
+  it("runs the lint job in the type check's area, which reaches every file oxlint reads and every file that decides its answer", () => {
+    const lint = /\n {2}lint:\n[\s\S]*?(?=\n {2}[a-z][a-z0-9-]*:\n)/.exec(ci)?.[0];
+    assert.ok(lint, "ci.yml has a lint job");
+    assert.match(lint, /\n {4}if: needs\.changes\.outputs\.typecheck == 'true'\n/);
+    // what `pnpm lint` reads: the three apps' sources, the packages, and the tsconfig files its type information comes from
+    for (const path of ["apps/desktop/src/code/useLaneFolder.test.ts", "apps/web/src/App.tsx", "apps/api/src/feed.ts", "packages/approval-core/src/index.ts", "apps/desktop/tsconfig.json"]) {
+      assert.equal(areasOf([path]).typecheck, true, path);
+    }
+    // what decides its answer besides: its config, its version, and the install it runs on. A change to any of them runs
+    // every job, since no rule names the config and the others are CI's own parts.
+    for (const path of [".oxlintrc.json", "package.json", "pnpm-lock.yaml", ".github/actions/setup-workspace/action.yml"]) {
+      assert.deepEqual(on(areasOf([path])), every, path);
+    }
+    // a push of words or of the shell's Rust has nothing for it to read
+    for (const path of ["docs/plan.md", "README.md", "apps/desktop/src-tauri/src/lib.rs"]) assert.equal(areasOf([path]).typecheck, false, path);
   });
 });
