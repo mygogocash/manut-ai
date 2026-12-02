@@ -100,7 +100,8 @@ it("drops a part's trailing dots and spaces as /[. ]+$/ did, in time that grows 
   for (const s of all) expect(withoutTrailingDotsAndSpaces(s), JSON.stringify(s)).toBe(s.replace(/[. ]+$/, ""));
   // A long run of dots or spaces that does not end the part: the regular expression took about a second on 50,000 of them
   // on the Mac this was written on (it tried the run again from each place in it), the loop a few microseconds.
-  for (const [long, kept] of [[`${" ".repeat(50_000)}x`, `${" ".repeat(50_000)}x`], [`${". ".repeat(25_000)}x`, `${". ".repeat(25_000)}x`], [`x${". ".repeat(25_000)}`, "x"]]) {
+  const longRuns: Array<[string, string]> = [[`${" ".repeat(50_000)}x`, `${" ".repeat(50_000)}x`], [`${". ".repeat(25_000)}x`, `${". ".repeat(25_000)}x`], [`x${". ".repeat(25_000)}`, "x"]];
+  for (const [long, kept] of longRuns) {
     const started = performance.now();
     const got = withoutTrailingDotsAndSpaces(long);
     expect(performance.now() - started).toBeLessThan(100);
