@@ -32,16 +32,18 @@ answers it through `src/runtime`:
 | `src/runtime/index.ts` | `createRuntime()` picks the adapter from the choice this page started with; `can(feature)` asks what the runtime has |
 | `src/runtime/setting.ts` | Settings › Developer's choice, kept in `manut.runtime`: Practice or Connected with an API origin |
 | `src/runtime/mock/` | The in-process runtime: Buddy and a small team, scripted turns, approvals that settle once. The default, called Practice |
-| `src/runtime/http/` | Connected: a read-only runtime over `apps/api` at one origin, signed in through the backend's own sign-in, with the session in the macOS keychain and requests through the shell's `api_request` command (`src-tauri/src/api_link.rs`). Every write answers "not yet". See `docs/runtime-adapter.md` |
+| `src/runtime/http/` | Connected: a runtime over `apps/api` at one origin, signed in through the backend's own sign-in (an emailed code), with the session in the macOS keychain and requests through the shell's `api_request` command (`src-tauri/src/api_link.rs`). It reads the shop and makes the owner's everyday writes through the API's own routes, each settled once there: answering an approval, Buddy's chat, pausing a routine or the whole team, what the team remembers and its routines, shops, Connections and People (rows 20 and 46). A change the API has no route for (a member's name, plugins, accounts, a coding agent's folder) answers "Not yet". See `docs/runtime-adapter.md` |
 | `src/lib/bridge.ts` | The WebSocket adapter (omher's original transport). Used only when `VITE_MANUT_BRIDGE` or the page's `__MANUT_BRIDGE_URL__` names a URL, which is how the Playwright suite reaches `e2e/mock-bridge.mjs`. A page that sets `__MANUT_IN_PROCESS__` to `true` before it loads gets the in-process runtime whatever is configured, so a spec can walk Practice (`e2e/people.spec.ts`) |
 
 In the demo runtime, type anything for a sample answer, or `/approve`, `/clarify`, `/interview`, `/delegate`.
 
 Feature groups a runtime lacks are declared in its `RuntimeCapabilities` (`elsewhere`, `automations`, `plugins`,
-`restart`, `accounts`); the app hides those screens instead of showing ones that cannot work. The in-process
-runtime has none of them; Connected has `automations` (read-only). A quiet line above the account row says which
-runtime the app runs on. **A release build runs on the demo runtime by default**, and Connected only reads and needs a
-developer to sign it in: do not ship this build to an owner.
+`restart`, `accounts`, `models`); the app hides those screens instead of showing ones that cannot work. The in-process
+runtime has only `models`; Connected has `automations` (an owner pauses and resumes a routine there, and the rest of
+that page only reads). A quiet line above the account row says which runtime the app runs on. **A release build runs on
+the demo runtime by default**, so a fresh install reaches no network. An owner turns Connected on in Settings ›
+Developer: they choose it, give it the API's origin and sign in with an emailed code, once the API has email sign-in on
+(`docs/turning-on.md`, "Email sign-in"). The first run has no sign-in step.
 
 ## What was removed from omher, and why
 
@@ -61,9 +63,11 @@ developer to sign it in: do not ship this build to an owner.
   `node scripts/import-agent-marks.mjs` from Lobe Icons (MIT) and Simple Icons (CC0) into `src/ui/agentMarks.ts`;
   one with no published mark draws its monogram. Model, link and source marks drawn from inline path data
   (`src/ui/modelMarks.ts`, `brandIcons.tsx`, `SourceIcon.tsx`, `src/tasks/marks.tsx`) are still in the code.
-- **In-app updates.** The update endpoint and signing key were omher's. They are removed from
-  `tauri.conf.json`, the updater plugin is not registered, and `UPDATER_ENABLED` in `src/sidebar/updater.ts` is
-  false. Turning it on needs our own key and endpoint (the steps are in that file).
+- **In-app updates.** The update endpoint and signing key were omher's, and were removed at first. Since item 63 the
+  updater is on with Manut AI's own key: `plugins.updater` in `tauri.conf.json` pins the public half and names the
+  `latest.json` of the newest published release, the shell registers the plugin in `src-tauri/src/lib.rs` (the Mac App
+  Store edition leaves it out, `docs/app-store.md`), and `UPDATER_ENABLED` in `src/sidebar/updater.ts` is true.
+  `docs/releasing.md` says how a release is built, signed and published.
 - **Their packaging.** The site preview (`preview/`), benchmarks (`bench/`), the AppImage smoke test and CI runner
   scripts, the product screenshots, and their app icon and logo. The icon and `src/assets/manut-mark.svg` here are
   Manut AI's own mark (the design canvas's Logo board), drawn by `node scripts/app-icons.mjs`, which writes every
@@ -169,14 +173,18 @@ setup fills the window, and when no chat is on screen (`src/chat/find/host.ts`, 
 ## Safety settings
 
 `src-tauri/tauri.conf.json` has a content security policy for the packaged app (scripts and styles from the app
-only, no remote origin, no socket) and a looser one for `tauri dev` (Vite on `localhost:5207`). macOS signing is
-ad hoc (`"-"`); there is no signing identity, notarisation or release workflow here.
+only, no remote origin, no socket) and a looser one for `tauri dev` (Vite on `localhost:5207`). The file names no macOS
+signing identity. The release workflow (`.github/workflows/release-desktop.yml`, `docs/releasing.md`) signs the Mac app
+with the owner's Developer ID and notarises it when the five Apple secrets are there, and checks the result; with one
+missing it builds an unsigned draft under the ad hoc identity `"-"`, says so in its summary, and that draft is not to be
+published.
 
-## Not done in this pass
+## Tests, and what was left
 
-- The Playwright suite (`e2e/`, about 270 spec files) runs in CI as eight shards of whole spec files balanced by their
+- The Playwright suite (`e2e/`, about 280 spec files) runs in CI as eight shards of whole spec files balanced by their
   measured time (job `e2e` in `.github/workflows/ci.yml`, `.github/scripts/e2e-shards.mjs`, `e2e/timings.json`), and a
   failing spec fails the run; run one file locally with `pnpm exec playwright test e2e/<file>`. Specs of removed
   screens were deleted or skipped, each skip with its reason beside it.
-- Rust tests were not run, only `cargo check`.
+- The Rust tests run in CI as well (job `rust` in `.github/workflows/ci.yml`): `cargo check --locked` and
+  `cargo test --locked` on Linux, and on macOS in two halves that together hold every test once.
 - Dictionary strings of the hidden and removed screens were left in the four language files.
