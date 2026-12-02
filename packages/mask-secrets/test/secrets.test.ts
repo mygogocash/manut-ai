@@ -81,8 +81,8 @@ describe("maskSecrets (the one masker; patterns in secrets.json)", () => {
 
   it("holds no Stripe signing secret in the table's own text, though its rows still give the masker whole ones (item 203)", () => {
     // GitHub's secret scanning reads the file as text and raised an alert for a `whsec_` row of it. A JSON file cannot build a
-    // value at run time, so each such row writes its underscore as the escape _, which every reader of the table (this
-    // test, tasks.rs and the bridge) turns back into `_`: the rows below are the keys the masker is given. `tableText` is the
+    // value at run time, so each such row writes its underscore as the escape \u005f, which every reader of the table (this
+    // test, mask.rs and the bridge) turns back into `_`: the rows below are the keys the masker is given. `tableText` is the
     // file as written (vite's `?raw`, declared in raw.d.ts), where `table` is what it parses to.
     expect(tableText).not.toMatch(/whsec_[A-Za-z0-9+/=_-]{16,}/);
     const given = [...table.cases, ...table.command].map(texts).filter(([row]) => /whsec_[A-Za-z0-9+/=]{20,}/.test(row));
