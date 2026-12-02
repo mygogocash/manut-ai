@@ -706,10 +706,13 @@ export class HookObject extends DurableObject {
       ? checkGitHub(key, raw, request.headers, now)
       : checkStripe(key, raw, request.headers, now);
     let checked = await check(secret);
+    // The seal of the secret the delivery was signed with, which the claim must still keep when it is taken.
+    let matched: SealedSecret = claim.sealed;
     if (signedWith(checked)) {
       if (claim.before !== undefined || claim.fresh) await this.settle(claim);
-    } else if (previous !== null) {
+    } else if (previous !== null && claim.before !== undefined) {
       checked = await check(previous);
+      matched = claim.before;
     }
     if ("answer" in checked) return empty(checked.answer);
     const seen = `seen:${checked.delivery}`;
@@ -720,6 +723,14 @@ export class HookObject extends DurableObject {
     const spent = await this.ctx.storage.get<HourCount>(TAKEN_IN_HOUR);
     const taken = spent?.hour === hour ? spent.count : 0;
     if (taken >= HookObject.perHour) return empty(429);
+    // The claim as it is now must still keep the secret this delivery was signed with (CodeRabbit on #161): opening the
+    // secrets and checking the signature let other requests in, and a confirm meanwhile drops the secret before, as a new
+    // secret replaces one nobody confirmed. Only storage is awaited from this read to the write below. An address let go
+    // answers as one nobody keeps; a secret no longer kept is answered 503, so the sender's retry is checked against the
+    // claim as it is then, and a re-seal meanwhile, which changes how a secret is sealed and not the secret, takes it.
+    const live = await this.ctx.storage.get<StoredClaim>("claim");
+    if (!live || !isSealedClaim(live)) return empty(401);
+    if (![live.sealed, live.before].some((seal) => seal !== undefined && sameSeal(seal, matched))) return empty(503);
     // Written before anything outside storage is awaited, so a second copy arriving meanwhile finds it, and in one write
     // with the counts.
     await this.ctx.storage.put({ [seen]: now + SEEN_MS, [SEEN_COUNT]: count + 1, [TAKEN_IN_HOUR]: { hour, count: taken + 1 } satisfies HourCount });

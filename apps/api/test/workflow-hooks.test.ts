@@ -1273,6 +1273,14 @@ function gate(): { wait: Promise<void>; open: () => void } {
   return { wait, open };
 }
 
+/// Waits out the clock hour when less than `margin` of it is left, so a test that fills an hour's allowance runs within one
+/// hour (CodeRabbit on #161): the address counts by the clock hour it reads at each delivery, and one that turned between
+/// the deliveries would take the one the test expects refused.
+async function withinOneHour(margin = 30_000): Promise<void> {
+  const left = 3_600_000 - (Date.now() % 3_600_000);
+  if (left < margin) await sleep(left + 50);
+}
+
 function sleep(ms: number): Promise<null> {
   return new Promise((resolve) => setTimeout(() => resolve(null), ms));
 }
@@ -1632,6 +1640,7 @@ describe("what a free host id can leave behind is bounded (item 109b, threat mod
   });
 
   it("takes at most perHour deliveries in a clock hour, and the next hour takes Stripe's retry of one refused", async () => {
+    await withinOneHour();
     const original = HookObject.perHour;
     HookObject.perHour = 2;
     try {
@@ -1655,6 +1664,7 @@ describe("what a free host id can leave behind is bounded (item 109b, threat mod
   });
 
   it("gives back the hour's room for a delivery the relay did not take", async () => {
+    await withinOneHour();
     const original = HookObject.perHour;
     HookObject.perHour = 1;
     try {
@@ -2046,5 +2056,44 @@ describe("what CodeRabbit's third review of #161 left (item 109b)", () => {
     // so a third copy is met as one already taken, and starts nothing
     await bare(await deliverGitHub(id, opened, { secret: renewed }), 200);
     expect((await storedIn(hookStub(id))).seenCount).toBe(1);
+  });
+});
+
+describe("what CodeRabbit's fourth review of #161 left (item 109b)", () => {
+  beforeEach(emptyIndex);
+
+  it("takes no delivery signed with the secret before once a confirm dropped it while the delivery was being checked", async () => {
+    const { mac, id } = await macWithHook();
+    const ask = newAsk();
+    const renewed = "a-new-secret-confirmed-while-a-delivery-is-checked";
+    expect(await keepHook(mac, id, "github", renewed, ask)).toEqual({ t: "hook", v: 1, id, ask });
+    // The relay was last told the seal did not open, so the delivery tells it that it does, and is held there: after it
+    // read the claim, which still keeps the secret before, and before it checks the signature with that one.
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("sealTold", true));
+    // Polled, not awaited: a promise the object settled would carry the test on in the object's context, where the Mac's
+    // socket cannot be written (workerd forbids it).
+    let reached = false;
+    const answered = gate();
+    await relayStandIn(id, async (request, real) => {
+      if (new URL(request.url).pathname !== "/hook-check") return real.fetch(request);
+      reached = true;
+      await answered.wait;
+      return new Response(null, { status: 200 });
+    });
+    // signed with the secret before, which GitHub holds until the person pastes the new one
+    const delivery = deliverGitHub(id, pullRequest());
+    await vi.waitFor(() => expect(reached).toBe(true));
+    try {
+      mac.send({ t: "confirm", v: 1, id, ask });
+      expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+      expect((await claimOf(id)).before).toBeUndefined();
+    } finally {
+      answered.open();
+    }
+    // Refused for its sender to try again, against the claim as it is then, and nothing is taken. Its body was made while
+    // another request was in the object, so only its status is read.
+    expect((await delivery).status).toBe(503);
+    expect(Object.keys(await storedIn(hookStub(id))).filter((key) => key.startsWith("seen:"))).toEqual([]);
+    await bare(await deliverGitHub(id, pullRequest()), 401);
   });
 });
