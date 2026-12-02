@@ -177,6 +177,30 @@ function bytes(value: unknown): Uint8Array | null {
   }
 }
 
+/** Where a request is answered (item 110a; the host's `#read`). The host answers a session's requests one after another, so
+ *  a slow one held the phone's `status` and `list` behind it past their 20-second deadline, which ends the whole session.
+ *  - `tools`: beside the line, in one of the session's places for a phone simulator's tools (host.ts `BESIDE_AT_ONCE`).
+ *    Listing runs `simctl list`, `adb devices` and a console look of up to 3 seconds for each of 16 emulators; a simulator's
+ *    view lists first; a cold iPhone boot takes minutes and a shut down may wait a minute for adb. A listing changes nothing,
+ *    and the phone sends Start, Shut down and a simulator's opening one at a time; their order against the session's other
+ *    requests does not matter, since the shell takes one press at a time for each device and the view's rules hold whatever
+ *    comes between.
+ *  - `look`: a view's picture, beside the line with no place, so it never waits for one. It only looks, and a simulator's
+ *    may wait 16 seconds on adb. It needs no place: `MachineViews` reads at most one picture of a view at a time and one a
+ *    second, and a picture's later parts from memory, and a session has one view of each preview and each simulator. In a
+ *    place, a preview's picture, which runs no simulator tool, waited behind four slow simulator requests while its own 20
+ *    seconds ran (CodeRabbit on #154).
+ *  - `line`: everything else, a preview's opening, Take control, a click, typing, a terminal's input and every move step
+ *    among them, which keeps its place in the line. */
+export type Lane = "line" | "tools" | "look";
+export function laneOf(request: Message): Lane {
+  if (request.t === "sim_list" || request.t === "sim_power") return "tools";
+  if (request.t === "view_open") return request.simulator !== undefined ? "tools" : "line";
+  if (request.t !== "view_input") return "line";
+  const action = request.action;
+  return action !== null && typeof action === "object" && (action as Message).kind === "picture" ? "look" : "line";
+}
+
 function cursorOf(value: unknown): Cursor | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const { journal, seq } = value as Record<string, unknown>;
@@ -212,15 +236,27 @@ export class Server {
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
-  async handle(deviceId: string, message: Uint8Array, sessionId = deviceId): Promise<Message[]> {
+  handle(deviceId: string, message: Uint8Array, sessionId = deviceId): Promise<Message[]> {
+    return this.receive(deviceId, message, sessionId).begin();
+  }
+
+  /** Reads one message from `deviceId`: where it is answered (`laneOf`), read once here so the host never reads a request
+   *  itself, and `begin`, which answers it as `handle` does. Nothing of it is begun until `begin` is called, so a request the
+   *  host keeps waiting for a place beside the line (host.ts `BESIDE_AT_ONCE`) has not started any of its work meanwhile
+   *  (item 110a's review). */
+  receive(deviceId: string, message: Uint8Array, sessionId = deviceId): { lane: Lane; begin: () => Promise<Message[]> } {
     let request: Message;
     try {
       const value: unknown = JSON.parse(decoder.decode(message));
       if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("not an object");
       request = value as Message;
     } catch {
-      return [{ t: "refused", id: null, request: null, reason: "malformed" }];
+      return { lane: "line", begin: () => Promise.resolve([{ t: "refused", id: null, request: null, reason: "malformed" }]) };
     }
+    return { lane: laneOf(request), begin: () => this.#answer(deviceId, request, sessionId) };
+  }
+
+  async #answer(deviceId: string, request: Message, sessionId: string): Promise<Message[]> {
     const id = typeof request.id === "number" && Number.isSafeInteger(request.id) && request.id >= 0 ? request.id : null;
     const name = typeof request.t === "string" ? request.t : null;
     const refuse = (reason: Refusal): Message[] => [{ t: "refused", id, request: name !== null && /^[a-z_.]{1,32}$/.test(name) ? name : null, reason }];
@@ -363,6 +399,9 @@ export class Server {
         if (!views) return refuse("not_offered");
         if (name === "view_open") {
           const view = await views.open(device, sessionId, payload as ViewTarget, may);
+          // This session has a view of that preview or simulator already, or one opening (item 110a). Nothing was opened, so
+          // it renews nothing.
+          if (view === null) return refuse("busy");
           current.last = this.#deps.now();
           return [{ t: "done", id, view }];
         }
@@ -370,11 +409,11 @@ export class Server {
         const result = name === "view_input" ? await views.action(device, sessionId, p.view, p.action)
           : await views.closeOwned(device, sessionId, p.view) ? {} : null;
         if (may()) return refuse("level");
-        // A page that was still loading took none of it, and the hold stands: its own word, which the viewer reads as keep your
-        // hold, where `not_taken` says that none stands. Like any refusal it renews nothing.
-        if (result === "loading") return refuse("loading");
-        // Typing into a phone simulator that did not finish (item 110): said by its own word, and it renews nothing.
-        if (result === "uncertain") return refuse("uncertain");
+        // A page still loading, typing that may have arrived in part (item 110), a simulator doing another press or held by
+        // another view, and typing with too many `%s` (item 110a) each took none of it: said by its own word (views.ts
+        // `ViewWord`), which the viewer reads as keep your hold where the machine kept it, where `not_taken` says that none
+        // stands. Like any refusal it renews nothing.
+        if (typeof result === "string") return refuse(result);
         if (result === null) return refuse("not_taken");
         // Looking at a page does not extend permission to act, and neither does letting go of it, which asks nobody: only an
         // opening, Take control, a click and typing renew Work's session grace, or a release would re-arm a lapsed one.
@@ -463,15 +502,18 @@ export class Server {
       // The exact request and the channel session are signed, so an assertion can authorize neither changed words nor a reconnect.
       const optionId = await answerOption(JSON.stringify(name === "update" ? [name, payload, expectedVersion] : [name, payload]));
       const bound = { chat: "machine-work", askId: sessionKey, revision: 1, optionId };
-      if (request.passkey !== undefined) return await this.#oneAtATime(device, async () => {
-        const why = await this.#checkPasskey(device, bound, request.passkey);
-        if (why) return refuse(why);
-        return perform();
-      });
-      if (rule.passkey === "session" && current.last !== null && this.#deps.now() >= current.last && this.#deps.now() - current.last < WORK_IDLE_MS) return await this.#oneAtATime(device, async () => {
-        if (current.last === null || this.#deps.now() < current.last || this.#deps.now() - current.last >= WORK_IDLE_MS) return refuse("passkey_required");
-        return perform();
-      });
+      // The device's chain holds the check, and the act runs once it is through (item 110a). The chain is there so a device's
+      // passkey counters are stored in the order checked; an act inside it held every later passkey answer and every act in
+      // Work's grace of that device behind it, a phone simulator's cold boot for minutes, past each one's 20-second deadline,
+      // which ends the phone's session. Every act still checks the device's level again after each wait (`may`).
+      if (request.passkey !== undefined) {
+        const why = await this.#oneAtATime(device, () => this.#checkPasskey(device, bound, request.passkey));
+        return why ? refuse(why) : await perform();
+      }
+      if (rule.passkey === "session" && current.last !== null && this.#deps.now() >= current.last && this.#deps.now() - current.last < WORK_IDLE_MS) {
+        const lapsed = await this.#oneAtATime(device, async () => current.last === null || this.#deps.now() < current.last || this.#deps.now() - current.last >= WORK_IDLE_MS);
+        return lapsed ? refuse("passkey_required") : await perform();
+      }
       // A picture only looks, so once the 15 minutes have passed it is refused here and never challenged: nobody answers a
       // challenge for a poll, and each one issued would hold one of the four places that this device's Allow and Start share
       // (`DECISION_DEVICE_LIMIT`) for a whole minute.
@@ -760,7 +802,7 @@ export class Server {
   }
 
   /** Runs one device's step two after its earlier ones, so its passkey counters are stored in the order checked. */
-  #oneAtATime(deviceId: string, step: () => Promise<Message[]>): Promise<Message[]> {
+  #oneAtATime<T>(deviceId: string, step: () => Promise<T>): Promise<T> {
     const previous = this.#decisionChains.get(deviceId) ?? Promise.resolve();
     const run = previous.then(step);
     this.#decisionChains.set(deviceId, run.catch(() => undefined));

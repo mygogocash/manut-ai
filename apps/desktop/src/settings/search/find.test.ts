@@ -1,7 +1,7 @@
 // Which pages and rows a query finds in Settings (item 167i), read over the real index and the real dictionary, in more than one
 // language. How the index matches the rows the pages draw is `coverage.test.tsx`; Thai, which has no dictionary yet, is
 // `find.thai.test.ts`.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KEY_ACTIONS } from "../../app/keys";
 import { setLang, t } from "../../i18n";
 import { APP_PAGES, PAGES } from "../pages";
@@ -14,6 +14,7 @@ beforeEach(() => {
   forgetIndex();
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   setLang("en");
   forgetIndex();
 });
@@ -120,6 +121,18 @@ describe("the count on each page", () => {
     expect(found.counts.shortcuts).toBeGreaterThanOrEqual(KEY_ACTIONS.length);
     // General no longer holds a Keyboard list: its rows are the Shortcuts page's
     expect(SEARCH_PAGES.general!.rows().some((e) => e.group && t(e.group) === "Keyboard")).toBe(false);
+  });
+
+  it("finds the team's and the scripts' rows by the note the page shows on a Mac, which says that ⌥ alone types a character (the review of 99c)", () => {
+    const rows = [t("key.openBot"), t("scripts.shortcuts")];
+    // on a Mac the page draws `key.familyHintMac`, and the search holds those words; elsewhere it holds the plain note, which has none
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    forgetIndex();
+    for (const id of rows) expect(rowShown("shortcuts", id, "character", t("key.familyHintMac")), `${id} on a Mac`).toBe(true);
+    expect(searchSettings("character").counts.shortcuts).toBeGreaterThanOrEqual(2);
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    forgetIndex();
+    for (const id of rows) expect(rowShown("shortcuts", id, "character", t("key.familyHint")), `${id} elsewhere`).toBe(false);
   });
 
   it("finds a shortcut by the heading of its group and by the reason it is fixed", () => {

@@ -16,12 +16,14 @@
 // clean-ups, each left out to follow every project's choice. Where lanes are made stays one choice for all projects, as it is
 // a place on this Mac, not a habit of one repository. Sparse folders (item 164) are only a project's own choice; an empty
 // list means a whole checkout, and a changed list applies only to its next lane. Kept on this computer beside the rest (`manut.worktrees.projects`, by the
-// project's folder as `pathKey` spells it), and read by the lane code with the project it acts for.
+// project's folder as `pathKey` spells it), and read by the lane code with the project it acts for. Removing the folder from the list
+// forgets the choices that are on and make the app do more (`forgetProjectWorktrees`), so whatever is checked out at that path next does not inherit them.
 import { readStorage as read, writeStorage as write } from "./storage";
 import { useSyncExternalStore } from "react";
 import { LANE_FOLDER, validPrefix } from "../code/laneBranch";
 import { pathKey } from "../sessions/folders";
 import { changes } from "./changes";
+import { NOTHING_FORGOTTEN, touchedFields, type Forgot } from "./sourceControl";
 
 export interface WorktreeSettings {
   /** The folder lanes' folders are made under; "" is the default. */
@@ -139,6 +141,11 @@ export const projectWorktrees = (project: string): ProjectWorktrees => allProjec
 /** The projects that set any of their own. */
 export const projectsWithOwnWorktrees = (): string[] => Object.keys(allProjectWorktrees());
 
+/** The fields a person set, or reset to every project's choice, for a project since its choices were forgotten, which a putting back of
+ *  what was forgotten (`forgetProjectWorktrees`) leaves alone: a reset leaves nothing in what is stored (item 99d, CodeRabbit's finding on
+ *  PR 160; `touchedFields` in lib/sourceControl.ts says why). */
+const touched = touchedFields();
+
 /** Sets project `project`'s own choices: a value sets it, `null` puts it back to every project's choice. A prefix that fails
  *  the check is not saved (the page says why before it gets here). */
 export function setProjectWorktrees(project: string, patch: { [K in keyof ProjectWorktrees]?: ProjectWorktrees[K] | null }): void {
@@ -153,6 +160,65 @@ export function setProjectWorktrees(project: string, patch: { [K in keyof Projec
   else delete all[key];
   write(PROJECTS_KEY, JSON.stringify(parseProjectWorktrees(JSON.stringify(all))));
   listeners.emit();
+  // what took is noted, and a choice that storage (or the prefix check) refused did not change, so it is not; a list of folders is compared as written
+  const kept = projectWorktrees(project) as Record<string, unknown>;
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null || v === undefined ? kept[k] === undefined : JSON.stringify(kept[k]) === JSON.stringify(v)) touched.note(key, k);
+  }
+}
+
+/** The choices that make the app do more when they are on: fetching from the remote when a lane starts, and removing a lane's folder when
+ *  its chat is deleted or its request merged. A "no" for any of them only ever does less. */
+const DOES_MORE = ["remote", "cleanDeleted", "cleanMerged"] as const;
+
+/** Forgets project `project`'s own worktree choices that make the app do more, as when its folder is removed from the list
+ *  (sessions/removeFromList.ts, item 99d): they are kept by the folder's path, so ones left behind would be inherited by whatever is
+ *  checked out at that path next, which would then fetch from a remote, or remove lanes' folders, without anyone having asked for it there,
+ *  as source control's own choices would (`forgetProjectSource`, 99c). An own "no" stays, and so do the branch prefix and the sparse folders:
+ *  they only make the app do less, or name what it makes, and a folder that stays on screen (a session still runs there) must not
+ *  start doing more because a "no" was forgotten with it.
+ *
+ *  Null when this Mac did not keep the forgetting (storage that is full or blocked), and then nothing changed. Otherwise what it did, with
+ *  `undo` to put the choices back, for a removal that must be whole or nothing. */
+export function forgetProjectWorktrees(project: string): Forgot | null {
+  const all = { ...allProjectWorktrees() };
+  const key = pathKey(project);
+  const own = all[key];
+  const more = DOES_MORE.filter((k) => own?.[k] === true);
+  if (!own || !more.length) return NOTHING_FORGOTTEN;
+  const left: ProjectWorktrees = { ...own };
+  for (const k of more) delete left[k];
+  if (Object.keys(left).length) all[key] = left;
+  else delete all[key];
+  const text = JSON.stringify(all);
+  write(PROJECTS_KEY, text);
+  // a write that storage refused leaves the old text, and is told as such, not as done
+  if (read(PROJECTS_KEY) !== text) return null;
+  listeners.emit();
+  touched.begin(key);
+  return {
+    changed: true,
+    // What was taken goes back under whatever the project has now, and not the whole record as it was: a try later in the run must
+    // not undo what the person changed for another project meanwhile, nor for this one, nor bring back a choice of this one that the
+    // person reset, nor the prefix or sparse folders the removal left and the person cleared (the same as `forgetProjectSource`).
+    undo: () => {
+      const now = { ...allProjectWorktrees() };
+      const back = Object.fromEntries(more.filter((k) => !touched.has(key, k)).map((k) => [k, true]));
+      if (!Object.keys(back).length) {
+        touched.end(key);
+        return true;
+      }
+      const want = { ...back, ...now[key] } as ProjectWorktrees;
+      // written as every setter writes it (checked, each entry in its own order), so a putting back of all of it is the text it was
+      write(PROJECTS_KEY, JSON.stringify(parseProjectWorktrees(JSON.stringify({ ...now, [key]: want }))));
+      listeners.emit();
+      // read back through the parser, which is what every reader does; a list of folders is compared as written
+      const kept = projectWorktrees(project) as Record<string, unknown>;
+      const done = Object.entries(want).every(([k, v]) => JSON.stringify(kept[k]) === JSON.stringify(v));
+      if (done) touched.end(key);
+      return done;
+    },
+  };
 }
 
 export function useProjectWorktrees(project: string): ProjectWorktrees {

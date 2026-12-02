@@ -15,8 +15,8 @@
 import { useEffect, useState } from "react";
 import { t, type Key } from "../i18n";
 import { isMac } from "../app/shortcuts";
-import { addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordText, defaultKeys, isFamily, MAX_KEYS, removeKey, resetKeys, sameKeys, setKeys, setKeysRecording, takeKey, takenBy, type Chord, type KeyAction, type Keys, type SetResult } from "../app/keys";
-import { ACTION_WORDS, FIXED_WHY, sheetGroups, type SheetGroup, type SheetRow } from "../app/keyList";
+import { addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordText, defaultKeys, isFamily, MAX_KEYS, removeKey, resetKeys, sameChord, sameKeys, setKeys, setKeysRecording, takeKey, takenBy, type Chord, type KeyAction, type Keys, type SetResult } from "../app/keys";
+import { ACTION_WORDS, actionHint, FIXED_WHY, sheetGroups, type SheetGroup, type SheetRow } from "../app/keyList";
 import { useKeys } from "../app/keyHints";
 import { openKeySheet } from "../keysheet/state";
 import { CloseIcon } from "../ui";
@@ -55,8 +55,9 @@ export interface ShortcutsViewProps {
   onSheet: () => void;
 }
 
-/** The note under a row that says what a family's or Stop's keys are (their rows say it themselves, since a key is not enough). */
-const hintOf = (a: KeyAction): Key | undefined => (isFamily(a) ? "key.familyHint" : a === "stop" ? "key.stopHint" : undefined);
+/** What a key needs held, in words, for the refusals that say it: ⌘ or ⌃ on macOS, Ctrl or Alt elsewhere. It is not ⌥ on macOS, for any
+ *  action, since ⌥ alone is refused there for a key that types (`typesCharacter`): the page must not ask for what it then refuses. */
+const modsWords = (mac: boolean): string => t(mac ? "key.mods.mac" : "key.mods.other");
 
 function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
   const a = row.action!;
@@ -64,8 +65,9 @@ function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
   const waiting = p.recording?.action === a;
   const changed = !sameKeys(chords, p.defaults[a]);
   const note = p.note?.action === a ? p.note : null;
+  const hint = actionHint(a, p.mac);
   return (
-    <Row title={t(ACTION_WORDS[a])} hint={hintOf(a) ? t(hintOf(a)!) : undefined}>
+    <Row title={t(ACTION_WORDS[a])} hint={hint ? t(hint) : undefined}>
       <span className="keys-cell">
         <span className="st-pair keys-row" data-testid={`keys-${a}`} data-changed={changed || undefined}>
           {waiting ? (
@@ -172,8 +174,13 @@ export function refusalWords(r: Exclude<SetResult, { ok: true }>, c: Chord, mac:
   const keys = action ? chordLabel(action, c, mac) : chordText(c, mac);
   if (r.why === "taken" && r.by) return t("key.taken", { keys, action: t(ACTION_WORDS[r.by]) });
   if (r.why === "count") return t("key.limit", { n: MAX_KEYS });
-  if (r.why === "digit") return t("key.needsDigit", { mods: mac ? "⌘, ⌃ or ⌥" : "Ctrl or Alt" });
-  return t(`key.reserved.${r.why}` as Key, { keys });
+  // `digit` is only ever a family's refusal, so it names the modifiers a family takes
+  if (r.why === "digit") return t("key.needsDigit", { mods: modsWords(mac) });
+  // a key the action stands for that is kept, and not the one that was pressed: one of a family's nine (⇧⌘7 pressed, ⇧⌘3 is macOS's
+  // screenshot), which the person is told, with that it is this action's too
+  const kept = r.chord && !sameChord(r.chord, c) ? chordText(r.chord, mac) : null;
+  if (kept && r.why === "system") return t("key.reserved.shared", { keys: kept });
+  return t(`key.reserved.${r.why}` as Key, { keys: kept ?? keys });
 }
 
 /** Whether a key pressed while a row waits is left to the button that has the focus: an unmodified Enter or Space, which presses a
@@ -195,7 +202,7 @@ export function recordPress(rec: Recording, e: Pressed, mac: boolean): { to: "ke
   if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) return { to: "keep" };
   const refused = (text: string, take?: Chord): { to: "refused"; note: Note } => ({ to: "refused", note: { action: rec.action, kind: "refused", text, ...(take ? { take } : {}) } });
   const c = chordFromEvent(e);
-  if (!c) return refused(t("key.needsMod", { mods: mac ? "⌘, ⌃ or ⌥" : "Ctrl or Alt" }));
+  if (!c) return refused(t("key.needsMod", { mods: modsWords(mac) }));
   const r = rec.add ? addKey(rec.action, c, mac) : setKeys(rec.action, [c], mac);
   if (r.ok) return { to: "done" };
   return refused(refusalWords(r, c, mac), r.why === "taken" && canTakeKey(rec.action, c, mac) ? c : undefined);

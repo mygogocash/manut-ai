@@ -284,17 +284,27 @@ The rules:
   push service that answers 404 or 410 has that address forgotten, if it is still the device's, and
   the Mac hears `webpush` for that device with `endpoint: null`. Any other answer keeps the address.
 - `pushToken` is GoSpark's APNs message; this relay accepts it and does nothing with it.
-- `hook` (item 109) keeps a webhook address for this Mac: the relay hands the id, kind and secret to the address's own
-  object (`hook:<id>`), which takes them only for this host id, and keeps the id and kind under `hooks`; it answers `hook`
-  with the id. While `HOOKS_ENABLED` is off it answers `error` `hooks_off`; past 20 addresses `hook_limit`; for an address
-  another Mac holds `hook_taken`; when the address's object could not be asked `hook_failed`; each names the id. The
-  same id again with a new secret replaces the secret. A malformed `hook` closes the socket with 4400.
+- `hook` (item 109) keeps a webhook address for this Mac: the relay keeps the id and kind under `hooks`, then hands the
+  id, kind and secret to the address's own object (`hook:<id>`), which takes them only for this host id and keeps the
+  secret only sealed (item 109a); it answers `hook` with the id. When the object does not keep it, the relay undoes what
+  it kept. While `HOOKS_ENABLED` is off it answers `error` `hooks_off`; past 20 addresses `hook_limit`; for an address
+  another Mac holds `hook_taken`; when the address's object could not be asked, would not keep it or did not answer
+  within 30 seconds (twice the Mac's own wait for the answer), and past the hour's allowance of `hook` messages
+  (section 9), `hook_failed` (item 109a); each names the id. The same id again with a new secret replaces the secret.
+  `hook` and `unhook` are handled one at a time, in the order they came. A malformed `hook` closes the socket with 4400.
+  A new address is marked as claiming until its object answers (item 109a): `ready` does not list it meanwhile, a
+  delivery for it is refused, so its address answers the sender 503 and the sender tries again, and the answer
+  (`hook`, or `error` with the id) goes to the Mac's socket as it is then, which may be a newer one than the socket
+  that asked. An address whose answer never came (the relay object stopped in that moment) is let go at the relay's
+  next alarm, within the hour, as a failed one; no `ready` listed it meanwhile, so the Mac never took it as kept. A
+  later `hook` for it is taken as a new address.
 - `unhook` lets an address go: it leaves `hooks`, every delivery held for it is dropped, and its object forgets the Mac
   and the secret. An id the Mac does not keep is ignored. Right after `ready`, the Mac sends `unhook` for each listed
   address it no longer keeps, as it revokes devices.
 - A delivery the address's object checked is kept as `held:<address>:<delivery id>` for 24 hours, at most 10 for an
   address (the oldest go first), and sent as `delivery` at once while the Mac's socket is up, and again after each
-  `ready`, oldest first, until the Mac sends `taken` for it. While webhooks are off nothing is held or sent.
+  `ready`, oldest first, until the Mac sends `taken` for it. Nothing is held for an address still being claimed (see
+  `hook`), and while webhooks are off nothing is held or sent.
 
 ## 6. A phone's socket
 
@@ -375,6 +385,7 @@ threat model's rows RT-1 and RT-2 and its section 6.
 | Phone sockets per Mac | 8 | A further phone's `hello` gets close 4429 |
 | Bytes per Mac per UTC day, counting every message the object receives on an authenticated socket, so a stranger who knows the host id cannot spend it | 1 GiB (1,073,741,824 bytes), counted approximately | Every phone socket closes with 4429, and each new phone's `hello` gets 4429 until the next UTC day. The Mac's socket stays open |
 | `push` messages sent on per Mac (item 78d) | 30 per clock hour, counted only for a `push` that names at least one device with a push address while the key is set | `error` with the code `push_limit`, and nothing is sent |
+| `hook` messages per Mac (item 109a) | 30 per clock hour, counting every `hook` while webhooks are on. A Mac sends one only when its person makes an address, gives one a new secret or pastes Stripe's, so its person can make all 20 addresses in an hour and try some again | `error` with the code `hook_failed`, naming the address, and its object is not asked |
 | Mac socket upgrades | 10 per 60 seconds per source group | 429 |
 | Phone socket upgrades | 60 per 60 seconds per source group | 429 |
 | Stored state | Deleted once no Mac socket is open and the relay last saw the Mac more than 30 days ago. Byte counts older than two days are pruned | The object forgets the Mac's key, devices and status |
@@ -401,8 +412,9 @@ is open closes that socket with 4503.
 
 A close may carry a short reason text. Receivers act on the code alone.
 
-The relay sends the Mac three `error` codes: `device_limit`, and since item 78d `push_address` and
-`push_limit` (section 5). The `reason` in a `close` sent to the Mac
+The relay sends the Mac seven `error` codes: `device_limit`; since item 78d `push_address` and
+`push_limit`; and since item 109 `hooks_off`, `hook_limit`, `hook_taken` and `hook_failed`, each naming the address
+(section 5). The `reason` in a `close` sent to the Mac
 is `closed`, `replaced`, `revoked`, `too_large`, `over_budget`, `disabled` or `off`, and is only for
 the log: the Mac treats a reason it does not know as `closed`.
 
@@ -454,9 +466,12 @@ printed or logged phone `hello`, show the token as `redacted` (RT-4).
 The relay object keeps only what the threat model's section 6 lists: `hostKey`, `devices` (each
 with its token hash, and since item 78d its push address, `webPush`), `status`, `lastHostSeen`,
 `usage:<YYYY-MM-DD>` and, since item 78d, `pushes` (the clock hour and how many `push` messages it
-sent on in it); since item 109, `hooks` (each webhook address's id and kind, never its secret) and `held:<address>:<id>`
-(a delivery's address, id, event and time, never a word of it). An address's secret and the delivery ids it took are its
-own object's (`apps/api/src/hook-object.ts`), which forgets them when the Mac lets the address go. It never stores a raw token, a nonce, a signature, a byte of a session or a push's
+sent on in it); since item 109, `hooks` (each webhook address's id and kind, never its secret, and since item 109a
+whether its first claim is still out) and `held:<address>:<id>` (a delivery's address, id, event and time, never a word
+of it); and since item 109a `hookAsks` (the clock hour and how many `hook` messages it took in it). An address's secret,
+sealed with the vault's key, the delivery ids it took, at most 1,000 at once, and when it last wrote itself into the
+index below are its own object's (`apps/api/src/hook-object.ts`), which forgets them when the Mac lets the address go; the index of
+addresses the operator's re-seal walks (`apps/api/src/hook-index.ts`) keeps their ids alone. It never stores a raw token, a nonce, a signature, a byte of a session or a push's
 signed token, which lives only in the isolate's memory. It logs no push address.
 
 Besides storage, each socket carries an attachment that lives only as long as the socket. While a

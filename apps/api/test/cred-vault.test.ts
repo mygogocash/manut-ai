@@ -63,6 +63,15 @@ describe("credential crypto", () => {
     await expect(openSecret(sealed, OTHER_KEY)).rejects.toThrow();
     await expect(sealSecret("x", "short")).rejects.toThrow();
   });
+
+  it("still opens under the previous key while the current setting is missing or not a key (item 109a)", async () => {
+    const sealed = await sealSecret("s3cret", OTHER_KEY);
+    for (const current of ["", "short", "zz".repeat(32)]) {
+      expect(await openSecret(sealed, current, OTHER_KEY)).toBe("s3cret");
+      // with no previous key nothing opens it, as before
+      await expect(openSecret(sealed, current)).rejects.toThrow();
+    }
+  });
 });
 
 describe("credential vault", () => {

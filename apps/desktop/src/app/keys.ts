@@ -13,7 +13,9 @@
 // (⌃1 to ⌃9). Their one chord names the modifiers and carries the digit 1 (`Digit1`), and the other eight digits go with it, so
 // the person sets the modifiers and the numbers stay the numbers. Fixed, and never set here: an approval card's 1, 2 and 3 (an
 // approval's keys stay where its card says they are), and the terminal's own text and pane keys (keyList.ts says why each is).
-// Keys macOS or text editing keep (⌘Q, ⌘W, ⌘C and the like) are refused, and so are keys another action already has.
+// Keys macOS or text editing keep (⌘Q, ⌘W, ⌘C and the like) are refused, and so are keys another action already has. On macOS no
+// action is given ⌥ with no ⌘ or ⌃ and a key that types, since that types a character there (`typesCharacter`): a family's ⌥3 is £, and
+// Details on ⌥E would stop é being typed in every field (item 99c for the families, 99d for the rest).
 //
 // Pure but for the small store at the end, so a test reads every rule without a DOM.
 import { changes } from "../lib/changes";
@@ -44,7 +46,8 @@ export interface Chord {
 export type Keys = Readonly<Record<KeyAction, readonly Chord[]>>;
 
 /** The keys a chord may end in: letters, digits, the punctuation keys, F1 to F12, and a few named keys. Escape is there for Stop's
- *  own default; a press of it never sets a key (Esc cancels Change), so it is only ever read back. */
+ *  own default, a bare Esc: a bare press of it never sets a key (Esc cancels Change), and Esc with a modifier is refused (`reservedFor`),
+ *  so it is only ever read back. */
 const CODE = /^(Key[A-Z]|Digit[0-9]|Period|Comma|Slash|Semicolon|Quote|BracketLeft|BracketRight|Backslash|Minus|Equal|Backquote|F([1-9]|1[0-2])|Enter|Space|Escape|Arrow(Up|Down|Left|Right))$/;
 
 /** The characters each punctuation and digit key types, for a press that names no key (an engine with no `code`). */
@@ -131,7 +134,8 @@ export const sameChord = (a: Chord, b: Chord) => a.meta === b.meta && a.ctrl ===
 
 type Press = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?: (key: string) => boolean };
 
-/** Keys that type nothing with AltGr held, which a Ctrl+Alt chord on them may still take (the lane keys' arrows). */
+/** Keys that type nothing with AltGr held, which a Ctrl+Alt chord on them may still take (the lane keys' arrows), and nothing with ⌥
+ *  held on a Mac either, which a chord on ⌥ alone may still take (`typesCharacter`). */
 const TYPES_NOTHING = /^(Arrow(Up|Down|Left|Right)|F([1-9]|1[0-2])|Enter|Escape)$/;
 
 /** AltGr, which Windows layouts report as Ctrl and Alt held together (and a French or German one types @ { [ | with): a Ctrl+Alt chord
@@ -149,6 +153,10 @@ export function matches(c: Chord, e: Press): boolean {
   if (/^F([1-9]|1[0-2])$/.test(c.code)) return e.key === c.code || e.code === c.code;
   return e.code === c.code || (CHARS[c.code] ?? []).includes(e.key);
 }
+
+/** A press of Esc with no modifier held. Stop has it to begin with, and whatever key Stop has, a bare Esc is also the key that takes a
+ *  maximised side panel back to its own width (shortcuts.ts): moving Stop elsewhere never takes that from the person (item 99c). */
+export const isBareEsc = (e: Press): boolean => matches(chord("Escape"), e);
 
 /** The chord a press sets, or null: a lone modifier, a key no chord may end in, or no ⌘, Ctrl or ⌥ held (a bare key or
  *  ⇧ with a key would take what the person types), except an F key, which types nothing. */
@@ -193,6 +201,13 @@ function held(action: KeyAction, chords: readonly Chord[]): Chord[] {
 
 /** Why a chord cannot be set, or null: macOS or the window keep it, or text editing does. */
 export function reservedFor(c: Chord, mac: boolean): "system" | "editing" | null {
+  // Esc with a modifier held is the system's (⌘⌥Esc is Force Quit on a Mac, Ctrl+Esc opens Windows' Start menu, Alt+Esc steps through its
+  // windows), and the one Esc a key may be is Stop's bare Esc, which `chordFromEvent` never makes (the lead's review of item 99, 99c)
+  if (c.code === "Escape" && (c.meta || c.ctrl || c.alt || c.shift)) return "system";
+  // macOS's screenshots, taken before the app sees the press: ⇧⌘3 (the screen), ⇧⌘4 (a part of it) and ⇧⌘5 (its toolbar), and the first two
+  // with ⌃ held too, which copy the picture to the clipboard and not to a file (⌃⇧⌘5 is none). The team's nine on ⇧⌘, or on ⌃⇧⌘, never
+  // reached members 3 to 5 (the lead's review of item 99, 99c)
+  if (mac && c.meta && c.shift && !c.alt && (c.code === "Digit3" || c.code === "Digit4" || (c.code === "Digit5" && !c.ctrl))) return "system";
   const mod = mac ? c.meta && !c.ctrl : c.ctrl && !c.meta;
   const only = mod && !c.alt;
   if (mac && only && !c.shift && ["KeyQ", "KeyW", "KeyH", "KeyM"].includes(c.code)) return "system";
@@ -284,7 +299,8 @@ export function parseChord(s: unknown): Chord | null {
 }
 
 /** The person's own keys as kept (`{ action: ["Meta+KeyK"] }`, an empty list for none), each checked as it is read: an action
- *  or a chord that cannot be read is left out, and its default stays. */
+ *  or a chord that cannot be read, or that is refused now, is left out, and the action goes back to its default, except for a key
+ *  another action has now (below). */
 export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyAction, Chord[]>> {
   let v: unknown;
   try {
@@ -294,28 +310,42 @@ export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyA
   }
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   const out: Partial<Record<KeyAction, Chord[]>> = {};
+  // the actions whose kept keys are left out, whatever the reason: each goes back to its default (below)
   const dropped: KeyAction[] = [];
   for (const a of KEY_ACTIONS) {
     const list = (v as Record<string, unknown>)[a];
-    if (!Array.isArray(list) || list.length > MAX_KEYS) continue;
+    // nothing kept for it: it has its default, as it always did, and that is not a key given up
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.length > MAX_KEYS) {
+      dropped.push(a);
+      continue;
+    }
     // a family keeps its modifiers and the digit 1 only: any other digit read back is the same row of nine, written once
     const chords = list.map((s) => {
       const c = parseChord(s);
       return c && isFamily(a) ? familyChord(c) : c;
     });
-    if (chords.some((c) => !c || reservedFor(c, mac) || bareKey(a, c))) continue;
-    // a split key kept from before a fixed pane key was refused: left out, so the split goes back to its default (below)
-    if (PANE_ACTIONS.includes(a) && chords.some((c) => c && fixedPaneKey(c, mac))) {
+    // every key the action stands for is checked, as the setters do (a family's nine, the lane switcher's chord with Shift added)
+    const refused = chords.some((c) => !c || held(a, [c]).some((k) => reservedFor(k, mac)) || bareKey(a, c) || typesCharacter(c, mac));
+    // and a split key kept from before a fixed pane key was refused
+    if (refused || (PANE_ACTIONS.includes(a) && chords.some((c) => c && fixedPaneKey(c, mac)))) {
       dropped.push(a);
       continue;
     }
     out[a] = chords as Chord[];
   }
-  // a split that went back to its default has no key when another action has that key now, as a key is not shared
+  // An action that went back to its default has no key another action has now, as a key is not shared: a key the person gave up and
+  // someone took (a team on ⌥ that left ⌘3 to Maximise) is not taken back by the default, which would open member 3 from Maximise's
+  // key, or run a saved script from Search's. A family is looked at for all nine of its digits (`takenBy`, `held`), and an action with
+  // two defaults keeps the one nobody has, not neither. What is left of the defaults is kept only when something was taken, so an
+  // action nothing is in the way of stays on its default, whatever the default becomes.
   if (dropped.length) {
     const d = defaultKeys(mac);
     const effective = Object.fromEntries(KEY_ACTIONS.map((a) => [a, out[a] ?? d[a]])) as unknown as Keys;
-    for (const a of dropped) if (d[a].some((c) => takenBy(effective, a, c))) out[a] = [];
+    for (const a of dropped) {
+      const free = d[a].filter((c) => !takenBy(effective, a, c));
+      if (free.length < d[a].length) out[a] = free;
+    }
   }
   return out;
 }
@@ -356,10 +386,12 @@ export function currentKeys(mac: boolean = isMacHere()): Keys {
   return Object.fromEntries(KEY_ACTIONS.map((a) => [a, o[a] ?? d[a]])) as unknown as Keys;
 }
 
-/** What setting keys came to: done, or refused with why. `digit` is a family's chord with no digit key from 1 to 9, `count` is more
- *  than `MAX_KEYS`, `pane` is a fixed terminal pane key, and `taken` names the action that has the chord (`by`). `chord` is the key a
- *  refusal is about when the caller did not pass one (a Reset that would give an action back a key another action has). */
-export type SetResult = { ok: true } | { ok: false; why: "system" | "editing" | "taken" | "digit" | "count" | "pane"; by?: KeyAction; chord?: Chord };
+/** What setting keys came to: done, or refused with why. `digit` is a family's chord with no digit key from 1 to 9, `types` is a chord
+ *  on ⌥ with no ⌘ or ⌃ and a key that types, on macOS, where that types a character, `count` is more than `MAX_KEYS`, `pane` is a fixed terminal pane
+ *  key, and `taken` names the action that has the chord (`by`). `chord` is the key a refusal is about when the caller did not pass one
+ *  (a Reset that would give an action back a key another action has, or a kept key that is one of a family's nine, or the lane
+ *  switcher's chord with Shift added, and not the chord that was asked for). */
+export type SetResult = { ok: true } | { ok: false; why: "system" | "editing" | "taken" | "digit" | "types" | "count" | "pane"; by?: KeyAction; chord?: Chord };
 
 /** The actions that act inside a terminal's panes, beside the pane keys that stay fixed (terminal/layout.ts `paneKey`): the two splits.
  *  One of them is handled before the fixed keys (terminal/panelKeys.ts), so a chord it took from a fixed pane key would hide that key
@@ -388,14 +420,30 @@ function bareKey(action: KeyAction, c: Chord): boolean {
   return !c.meta && !c.ctrl && !c.alt && !/^F([1-9]|1[0-2])$/.test(c.code) && !(action === "stop" && c.code === "Escape");
 }
 
-/** Why chord `c` can never be given to `action`, whoever has it: a family's chord with no digit, a key macOS or text editing keep, or
- *  a fixed pane key for a split. A family's chord is made the one chord it keeps (`familyChord`) before it is looked at, so its nine
- *  digits are what is checked. */
+/** A chord on ⌥ with no ⌘ or ⌃ held and a key that types, on macOS, where ⌥ with a key types a character (⌥3 is £, ⌥E starts é, and ⌥Space
+ *  is a no-break space): whichever action has it, the key would be taken from the person's typing in the composer, a field, the editor
+ *  or a terminal, and the team's nine would open a member and the scripts' nine run a saved script whenever one was typed (the lead's
+ *  reviews of item 99, 99c for the families and 99d for every other action). Like a bare key (`bareKey`), it is never one of an action's
+ *  however it comes (Settings, a kept value, a later build). A key that types nothing with ⌥ held (an F key, Enter, an arrow) may stand
+ *  on ⌥ alone, as ⌥F9 always could. ⌥ with an arrow does move the caret by a word in a text field, but that costs the person no
+ *  character, so it is left to the lead to refuse (docs/decisions/99d-keys-left.md). Off macOS the rule is AltGr's (`altGr`). */
+function typesCharacter(c: Chord, mac: boolean): boolean {
+  return mac && c.alt && !c.meta && !c.ctrl && !TYPES_NOTHING.test(c.code);
+}
+
+/** Why chord `c` can never be given to `action`, whoever has it: a family's chord with no digit, a chord on ⌥ alone for a key that types
+ *  on macOS, a key macOS or text editing keep, or a fixed pane key for a split. A family's chord is made the one chord it keeps
+ *  (`familyChord`) before it is looked at, so its nine digits are what is checked. */
 function invalid(action: KeyAction, c: Chord, mac: boolean): Exclude<SetResult, { ok: true }> | null {
   if (isFamily(action) && !familyChord(c)) return { ok: false, why: "digit" };
   if (bareKey(action, c)) return { ok: false, why: "editing" };
-  const reserved = held(action, [c]).map((k) => reservedFor(k, mac)).find(Boolean);
-  if (reserved) return { ok: false, why: reserved };
+  if (typesCharacter(c, mac)) return { ok: false, why: "types" };
+  // every key the action stands for is looked at, and a refusal names the one that is kept when it is not the chord asked for: one of a
+  // family's nine, which the person did not press (⇧⌘7 asked for, ⇧⌘3 is the screenshot), or the lane switcher's chord with Shift added
+  for (const k of held(action, [c])) {
+    const reserved = reservedFor(k, mac);
+    if (reserved) return { ok: false, why: reserved, ...(sameChord(k, c) ? {} : { chord: k }) };
+  }
   if (PANE_ACTIONS.includes(action) && fixedPaneKey(c, mac)) return { ok: false, why: "pane" };
   return null;
 }

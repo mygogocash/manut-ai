@@ -1,0 +1,20 @@
+You are a Claude helper (Sonnet) building plan item 204 of Manut AI for the lead (Claude Opus): GitHub's Dependabot alerts. The owner, 2 Dec 2026: "please review all security warning from github and solve all of that". Read `.claude/skills/helper/SKILL.md` (your standing rules) and `CLAUDE.md` in your worktree first, then read only what you need.
+
+Worktree: /Users/kunanonjarat/.t3/worktrees/manut-ai/cc-item204-dependabot (branch `fix/dependabot-alerts`, made from `alpha`; dependencies installed). Run every command from it, with absolute paths or `git -C`; never run git in another folder. Two owner rules of 2 Dec newer than parts of the skill files: `alpha` is the one working branch (`main` is production; `pilot/week-1` is frozen), and each ticket merges through its own pull request into alpha. Where a skill or script says `pilot/week-1`, read alpha.
+
+Row 204 in `docs/plan.md` is your spec (issue #165). Read the alerts with `gh api repos/mygogocash/manut-ai/dependabot/alerts/<n>`.
+
+1. #9, high: `ws` from 8.0.0 up to below 8.23.0 in `pnpm-lock.yaml` (memory exhaustion through unbounded automatic pong replies). Find which packages bring it (`pnpm why ws -r`), and raise it to 8.23.0 or later: by updating the package that brings it if a release does, otherwise by an override in the root `package.json` (`pnpm.overrides`), with a comment saying why and when it can go. Then `pnpm install` and check `pnpm-lock.yaml` has no `ws` below 8.23.0 anywhere.
+2. #2, medium: `glib` 0.15 up to below 0.20 in `apps/desktop/src-tauri/Cargo.lock` (unsound `Iterator` and `DoubleEndedIterator` impls for `glib::VariantStrIter`), which comes through Tauri's Linux stack. Find the chain (`cargo tree -i glib --target all` in `apps/desktop/src-tauri`) and whether any released Tauri or `wry`/`webkit2gtk` lets it rise to 0.20 without leaving Tauri 2 (`cargo update -p glib --dry-run`, and the crates' own release notes on your machine's registry copy). If it can rise, raise it. If it cannot, show that this app never reaches the unsound code (no `VariantStrIter` use, Linux builds only, and whether Linux builds are shipped at all), and write that reason for the lead to dismiss the alert with.
+
+Never dismiss or comment on an alert yourself, and never change a GitHub setting. Write what you did and why in `docs/decisions/204-dependabot-alerts.md`.
+
+## Tests
+
+The whole repository's `pnpm test` and the type check (`pnpm --config.verify-deps-before-run=false typecheck`) after the `ws` change; if `Cargo.lock` changes, the whole Rust suite with `CARGO_TARGET_DIR=$HOME/Library/Caches/manut-ai-cargo-target-204 CARGO_BUILD_JOBS=8 cargo test --locked -- --skip keychain`. Never start the app.
+
+## Finish
+
+Small commits (message in a file from `mktemp -d`, `git commit -F <file>`, ending with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`), then `git fetch origin && git merge --no-edit origin/alpha`, push with `git push -u origin fix/dependabot-alerts`, and open your pull request into alpha through REST (not `gh pr create`): a body file (what changed and why, the tests, a line `Closes #165`, then a line `🤖 Generated with [Claude Code](https://claude.com/claude-code)`), `gh api repos/mygogocash/manut-ai/pulls -f title="204: ..." -f head=fix/dependabot-alerts -f base=alpha -F draft=true -F body=@<file> --jq .number`, then `gh api repos/mygogocash/manut-ai/issues/<n>/comments -f body='@coderabbitai review'`. Wait for CI with `.claude/skills/lead-merge/scripts/ci-wait.sh fix/dependabot-alerts "$(git rev-parse HEAD)"` (the full SHA). A red job is yours; if a macOS job is cancelled because no runner ever started, say so and stop. Never push to `main`, `alpha` or `pilot/week-1`, never merge, never mark your pull request ready, never force. Do not touch `docs/plan.md`, `docs/handoff.md`, `docs/backlog*.md` or `docs/briefs/`.
+
+End with your report (under 200 words): what changed for each alert, the commands with counts, the pull request's number, the CI run, and the reason for the lead to dismiss `glib` if it stays.
