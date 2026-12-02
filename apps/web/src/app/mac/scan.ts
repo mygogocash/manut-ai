@@ -9,8 +9,9 @@
 /// What the tab needs of a scanner, so a test can stand in for the camera.
 export interface Scanner {
   readonly available: boolean;
-  /// Reads one QR code from the camera into `video`, or resolves null when stopped or refused.
-  scan(video: HTMLVideoElement, signal: AbortSignal): Promise<string | null | "refused">;
+  /// Reads one QR code from the camera into `video`, or resolves null when stopped. The text "refused" means the camera
+  /// was refused, which the tab shows its own note for, so it is never read as a code.
+  scan(video: HTMLVideoElement, signal: AbortSignal): Promise<string | null>;
 }
 
 interface Detected {

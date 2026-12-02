@@ -178,7 +178,7 @@ export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; set
   const engines = useMemo(() => (o.on ? getVoiceEngines() : null), [o.on]);
   const [micView, setMicView] = useState<MicView>({ kind: "off" });
   const [mode, setMode] = useState<ModeState>(OFF);
-  const [consent, setConsent] = useState<{ lang: Spoken; then: "mic" | "mode" } | null>(null);
+  const [consent, setConsent] = useState<{ lang: Spoken; after: "mic" | "mode" } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [lang, setLangChoice] = useState<Spoken>(() => readPrefs().lang);
   // a language picked in Settings › Voice shows on the buttons at once
@@ -265,7 +265,7 @@ export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; set
     }
     const plan = decide(status, prefs.where);
     if (plan.kind === "refuse") return setNote(refusalText(plan.why, prefs.lang));
-    if (plan.kind === "ask") return setConsent({ lang: prefs.lang, then });
+    if (plan.kind === "ask") return setConsent({ lang: prefs.lang, after: then });
     if (then === "mic") void mic.start(prefs.lang, plan.apple);
     else voice.start();
   };
@@ -291,7 +291,7 @@ export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; set
         lang={lang}
         note={note}
         onYes={() => {
-          const then = consent?.then ?? "mic";
+          const then = consent?.after ?? "mic";
           // the person's yes, kept and shown in Settings › Voice, where it can be taken back
           savePrefs({ where: "apple" });
           setConsent(null);

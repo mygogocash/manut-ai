@@ -111,7 +111,7 @@ export const estimate: Measure = (text, font) => {
   for (const ch of text) {
     if (wide(ch.codePointAt(0) ?? 0)) em += 1;
     else if (/[\s.,:;'|!·ijl]/.test(ch)) em += 0.28;
-    else if (/[frt()[\]\/\\-]/.test(ch)) em += 0.36;
+    else if (/[frt()[\]/\\-]/.test(ch)) em += 0.36;
     else if (/[mwMW@%]/.test(ch)) em += 0.86;
     else if (/[A-Z0-9#&+=?_]/.test(ch)) em += 0.64;
     else em += 0.54;

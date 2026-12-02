@@ -348,16 +348,16 @@ describe("a terminal that cannot move", () => {
   it("makes no window for a picture in its scrollback, and says so in words about pictures", async () => {
     vi.stubGlobal("window", Object.assign(Object.create(globalThis), { addEventListener: () => undefined, removeEventListener: () => undefined }));
     const h = rig();
-    let addon: ImageAddon | null = null;
+    const made: ImageAddon[] = [];
     class Probe extends ImageAddon {
       constructor(o?: ConstructorParameters<typeof ImageAddon>[0]) {
         super(o);
-        addon = this;
+        made.push(this);
       }
     }
     attachImages(h.r().canonical, Probe, false, () => h.r().owner.pictureAdded());
     await h.r().port.output("text");
-    (addon as unknown as { _storage: { addImage(i: { width: number; height: number }, o: object): number } })._storage.addImage({ width: 14, height: 28 }, { scrolling: true, layer: "top", zIndex: 0, cursorPos: "vt340" });
+    (made.at(-1) as unknown as { _storage: { addImage(i: { width: number; height: number }, o: object): number } })._storage.addImage({ width: 14, height: 28 }, { scrolling: true, layer: "top", zIndex: 0, cursorPos: "vt340" });
     const result = await h.mover.show(session("a"));
     expect(result).toEqual({ ok: false, reason: "images", words: explainRefusal("images") });
     expect(explainRefusal("images")).toMatch(/picture/);

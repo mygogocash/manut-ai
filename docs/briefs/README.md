@@ -24,6 +24,5 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 | 209 | `chore/bun-measure` | [209-sonnet.md](209-sonnet.md) | Sonnet on sub2, started 16:10 UTC |
 | 110b | `fix/sims-review-2` | [110b-opus.md](110b-opus.md) | Opus on sub4, started 16:17 UTC |
 | 207 | `docs/session-core-rust` | [207-opus.md](207-opus.md) | Opus on sub2, started 16:17 UTC |
-| 211 | `fix/oxlint-clean` | [211-sonnet.md](211-sonnet.md) | Sonnet on sub4, started 16:18 UTC |
 | 197 | `ci/result-skips` | [197-sonnet.md](197-sonnet.md) | Sonnet on sub2, started 16:40 UTC |
 | 208 | `ci/lint-gate` | [208-sonnet.md](208-sonnet.md) | Sonnet on sub4, started 16:40 UTC; finishes after 211 |

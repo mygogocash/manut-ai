@@ -23,7 +23,7 @@ export function whenWords(wf: Workflow, nowMs: number): string {
     s.kind === "daily"
       ? t("wf.when.daily", { at: s.at })
       : s.kind === "weekly"
-        ? [...new Set(s.weekdays)].length === 7
+        ? new Set(s.weekdays).size === 7
           ? t("wf.when.daily", { at: s.at })
           : t("wf.when.weekly", { days: listText([...new Set(s.weekdays)].sort((a, b) => a - b).map(dayName)), at: s.at })
         : s.day === "last"

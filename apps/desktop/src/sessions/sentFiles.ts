@@ -71,7 +71,7 @@ export function createSentFiles(d: SentFilesDeps) {
           bytes = bytesOf(await f.read());
           path = await d.saveFile(id, f.name, bytes);
         } catch (e) {
-          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }));
+          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
         }
         (inlinePicture(f.name, f.size) ? images : named).push(path);
         saved.push({ name: f.name, size: f.size, kind: f.kind, path });

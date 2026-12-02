@@ -95,7 +95,7 @@ export async function sweepSessions(storage: Store, now: number): Promise<number
   let budget = SWEEP_BATCH;
   while (budget > 0) {
     const limit = Math.min(PAGE, budget);
-    const page = await storage.list<unknown>({ prefix: cursor.prefix, limit,
+    const page = await storage.list({ prefix: cursor.prefix, limit,
       ...(cursor.after === undefined ? {} : { startAfter: cursor.after }) });
     budget -= page.size;
     const ended: string[] = [];
