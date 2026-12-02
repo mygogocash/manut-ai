@@ -41,10 +41,14 @@ export function designModeCases() {
       (window as any).__manutBranches = { [root]: "main" };
       (window as any).__manutMockTaken = [];
       (window as any).__manutMockPreview = { projects: {}, mode: "serve", delay: 600, readError: null, startWait: 60_000, url };
-      // every message the app's own window is sent, as text, to read what a pick puts on the wire
+      // every message the preview sends the app's own window, as text, to read what a pick puts on the wire. Only the preview's own
+      // origin is kept: a message from another window is not what the preview put there, and no case reads it.
       if (window.top === window) {
         (window as any).__designWire = [];
-        window.addEventListener("message", (e) => (window as any).__designWire.push({ origin: e.origin, data: e.data }), true);
+        const previewOrigin = new URL(url).origin;
+        window.addEventListener("message", (e) => {
+          if (e.origin === previewOrigin) (window as any).__designWire.push({ origin: e.origin, data: e.data });
+        }, true);
       }
     }, [ROOT, SRC]);
     await page.route(`${SRC}**`, (route) => route.fulfill({ contentType: "text/html", body: PAGE }));

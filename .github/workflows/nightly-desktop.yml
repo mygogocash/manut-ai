@@ -1,16 +1,17 @@
 # The desktop app's nightly channel (item 111, owner 27 Nov 2026), beside the stable one in release-desktop.yml.
 #
-# Every night it looks at pilot/week-1. If the branch has not moved since the last nightly it stops. Otherwise it builds
-# Apple silicon, Intel, Linux and Windows into one published PRERELEASE tagged nightly-<date>, and only when all four
-# built it writes the update feed, nightly.json, into one fixed prerelease tagged `nightly`. The app, when its Settings >
-# General > Updates > Channel is Nightly, reads that feed (src-tauri/src/update_channel.rs). GitHub has no "latest
-# prerelease" address, which is why the feed lives in a release of its own whose tag never changes.
+# Every night it looks at alpha, the early-access branch (item 195; pilot/week-1 before 2 Dec 2026). If the branch has
+# not moved since the last nightly it stops. Otherwise it builds Apple silicon, Intel, Linux and Windows into one
+# published PRERELEASE tagged nightly-<date>, and only when all four built it writes the update feed, nightly.json, into
+# one fixed prerelease tagged `nightly`. The app, when its Settings > General > Updates > Channel is Nightly, reads that
+# feed (src-tauri/src/update_channel.rs). GitHub has no "latest prerelease" address, which is why the feed lives in a
+# release of its own whose tag never changes.
 #
 # Nothing here can reach the stable channel: a prerelease is never GitHub's `latest`, so the stable updater's
 # releases/latest/download/latest.json keeps naming the owner's published release (docs/releasing.md).
 #
 # Signing (item 141, the sixth security read's M2 and M3): the updater files are signed with a key of the nightly's own,
-# never the stable one, because this builds whatever pilot/week-1 holds, dependency bumps merged on a green run included,
+# never the stable one, because this builds whatever alpha holds, dependency bumps merged on a green run included,
 # and that build runs with the key in its environment. The private half is NIGHTLY_SIGNING_PRIVATE_KEY and its password,
 # secrets of the `nightly` GitHub Environment, which only runs of `main` may use; the public half is the repository
 # variable NIGHTLY_UPDATER_PUBKEY, which each build writes into its updater config with Nightly's feed as the endpoint, so
@@ -34,7 +35,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: Build even when pilot/week-1 has not changed since the last nightly
+        description: Build even when alpha has not changed since the last nightly
         type: boolean
         default: false
 
@@ -47,12 +48,12 @@ permissions:
   contents: read
 
 env:
-  BRANCH: pilot/week-1
+  BRANCH: alpha
   FEED_TAG: nightly
 
 jobs:
   decide:
-    name: Did pilot/week-1 change
+    name: Did alpha change
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -89,7 +90,7 @@ jobs:
             echo "tag=$(node .github/scripts/nightly.mjs tag "$date")"
             echo "version=$(node .github/scripts/nightly.mjs version "$base" "$date")"
           } >> "$GITHUB_OUTPUT"
-          echo "### Nightly: $build (pilot/week-1 at $sha)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Nightly: $build (alpha at $sha)" >> "$GITHUB_STEP_SUMMARY"
       # Tonight's builds trust only the nightly key's public half (nightly.mjs `nightlyUpdater`). Without it they would
       # trust nothing, so the run stops here, before a build minute is spent, and says why. It is public by nature, so a
       # repository variable and not a secret; it reaches the script through the environment, never the script's text.
@@ -194,7 +195,7 @@ jobs:
           projectPath: apps/desktop
           tagName: ${{ needs.decide.outputs.tag }}
           releaseName: Manut AI nightly ${{ needs.decide.outputs.date }}
-          releaseBody: Nightly build of pilot/week-1 at ${{ needs.decide.outputs.sha }}. Unsigned, made from work in progress, and it may break. Not an update to the stable release.
+          releaseBody: Nightly build of alpha at ${{ needs.decide.outputs.sha }}. Unsigned, made from work in progress, and it may break. Not an update to the stable release.
           releaseCommitish: ${{ needs.decide.outputs.sha }}
           releaseDraft: false
           prerelease: true

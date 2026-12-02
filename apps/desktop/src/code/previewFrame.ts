@@ -78,5 +78,5 @@ export function framePlan(url: string, here: FrameHere): FramePlan {
 /** Where this page runs, read from the browser (the pane reads it once). */
 export function frameHere(): FrameHere {
   if (typeof window === "undefined") return { origin: "", windows: false };
-  return { origin: window.location.origin, windows: typeof navigator !== "undefined" && /^Win/.test(navigator.platform) };
+  return { origin: window.location.origin, windows: typeof navigator !== "undefined" && navigator.platform.startsWith("Win") };
 }

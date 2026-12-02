@@ -42,7 +42,7 @@ describe("what a message is written as", () => {
     const wire = (value: unknown) => toBase64(new TextEncoder().encode(JSON.stringify(value)));
     for (const bad of [
       null, 1, "x", [], {}, { t: "dispatch" }, { t: "frames" }, { t: "frames", frames: [] }, { t: "frames", frames: [{}] },
-      { t: "frames", frames: Array(65).fill({ kind: "output", generation: 1, sequence: 1, data: "x" }) },
+      { t: "frames", frames: Array.from({ length: 65 }, () => ({ kind: "output", generation: 1, sequence: 1, data: "x" })) },
       { t: "frames", frames: [{ ...good, kind: "paint" }] }, { t: "frames", frames: [{ ...good, generation: -1 }] }, { t: "frames", frames: [{ ...good, sequence: 1.5 }] },
       { t: "frames", frames: [{ ...good, cols: 0 }] }, { t: "frames", frames: [{ ...good, rows: LIMITS.dimension + 1 }] }, { t: "frames", frames: [{ ...good, data: 5 }] },
       { t: "frames", frames: [{ ...good, carried: { ...good.carried, kitty: 3 } }] }, { t: "frames", frames: [{ ...good, carried: { ...good.carried, normal: { tabs: "x" } } }] },

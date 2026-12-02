@@ -101,7 +101,7 @@ export class MakeShopFlow {
     const s = this.state;
     if (s.busy || s.made) return;
     const asked = shopToMake(s);
-    if ("missing" in asked) return void this.set({ notice: { kind: "missing", field: asked.missing } });
+    if ("missing" in asked) return this.set({ notice: { kind: "missing", field: asked.missing } });
     this.set({ busy: true, notice: null });
     try {
       const { shop, teamWaits } = await this.maker.make(asked);

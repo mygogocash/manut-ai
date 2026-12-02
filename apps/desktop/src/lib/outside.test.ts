@@ -410,7 +410,7 @@ describe("the number on the Dock icon", () => {
     expect(dockCount(undefined)).toBe(0);
   });
   it("stops at 99, as the Dock cuts longer labels", () => {
-    expect(dockCount(new Array(150).fill({}))).toBe(99);
+    expect(dockCount(Array.from({ length: 150 }, () => ({})))).toBe(99);
   });
 });
 

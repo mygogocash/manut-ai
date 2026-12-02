@@ -6,10 +6,10 @@ import type { CSSProperties } from "react";
 import { AgentIcon } from "../ui/AgentIcon";
 import { ModelIcon } from "../ui/ModelIcon";
 
-import { harness, harnessOf, type HarnessFacts, type HarnessId } from "./registry";
+import { harness, harnessOf, type HarnessFacts } from "./registry";
 import "./harness.css";
 
-export function HarnessMark({ id, size = 14, style }: { id: HarnessId | string; size?: number; style?: CSSProperties }) {
+export function HarnessMark({ id, size = 14, style }: { id: string; size?: number; style?: CSSProperties }) {
   const h = harness(id);
   if (h.id === "generic")
     return (

@@ -3,13 +3,13 @@
 // one device and one channel, the chunks only where a part stands, and nothing deleted on either side. The whole move runs through
 // the shared client against two real servers. Every shell, clock and authenticator here is a stand-in; the shell's own rules (what
 // may be read, where it may be written) are src-tauri/src/move_project.rs's tests.
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { DecisionChallenges, answerOption, decisionChallenge, fromBase64Url, toBase64Url, verifyPasskeyRegistration, type Grant } from "@manut/remote-channel";
 import {
   MOVE_CHUNK, MOVE_IDLE_MS, MOVE_LIMIT, MOVE_REQUESTS, RELAY_MOVE_LIMIT, moveDigest, readMoveBundle, remoteSource, remoteTarget, runMove,
-  type MacRemote, type MoveBundle, type MoveList, type MovePart, type MovePlan,
+  type MacRemote, type MoveList, type MovePart, type MovePlan,
 } from "@manut/machine-client";
-import { MOVE_OPEN_MAX, MachineMoves, codeOf, type MoveShell } from "./moves";
+import { MOVE_OPEN_MAX, MachineMoves, codeOf } from "./moves";
 import { Server } from "./serve";
 import { FakeChats } from "./testkit/chats";
 import { HOME, fakeShell, filled, join, listOf, sha, tree, type Tree } from "./testkit/moves";

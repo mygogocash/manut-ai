@@ -33,7 +33,7 @@ describe("what the Dock counts", () => {
   });
 
   it("stops at 99, as the Dock cuts longer labels, and a count never goes below 0", () => {
-    expect(dockRequests(new Array(150).fill({}), [])).toBe(99);
+    expect(dockRequests(Array.from({ length: 150 }, () => ({})), [])).toBe(99);
     expect([0, 3, 99, 150, -1].map(badgeCount)).toEqual([0, 3, 99, 99, 0]);
   });
 });

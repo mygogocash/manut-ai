@@ -356,7 +356,7 @@ export const returnLaneToMain = (): Promise<void> => getDisplay().giveBack(null,
 const reach = (): DisplayShell | null => standIn()?.shell ?? (inTauri() ? shellDisplay : null);
 setForwarder({
   forward: async (target) => (await reach()?.focus(target)) === true,
-  main: async () => void (await reach()?.focusMain()),
+  main: async () => (await reach()?.focusMain()),
   held: async () => (await reach()?.read())?.lifecycle === "ready",
   giveBack: () => getDisplay().giveBack("closed"),
   // the store's switch of shop asks first (item 163m); with nothing in the window the display answers at once, and asks the shell nothing
