@@ -125,6 +125,8 @@ export class FakeRelay {
   unreadable: string[] = [];
   /** Item 109b: whether a `confirm` is answered `confirmed`, for one lost on the way. */
   answerConfirms = true;
+  /** Item 109b: by address, the version of the last `hook` kept, the only one a `confirm` settles. */
+  readonly #keptAsks = new Map<string, string>();
   #mac: MacEnd | null = null;
   #phones = new Set<PhoneEnd>();
   #nextStream = 7;
@@ -222,9 +224,12 @@ export class FakeRelay {
         const ask = typeof message.ask === "string" ? { ask: message.ask } : {};
         if (this.hooks === null) return socket.deliver(JSON.stringify({ t: "error", v: 1, code: "hooks_off", id: message.id, ...ask }));
         if (!this.hooks.includes(message.id)) this.hooks.push(message.id);
+        if (typeof message.ask === "string") this.#keptAsks.set(message.id, message.ask);
         socket.deliver(JSON.stringify({ t: "hook", v: 1, id: message.id, ...ask }));
       } else if (message.t === "confirm" && typeof message.id === "string" && typeof message.ask === "string" && this.answerConfirms) {
-        if (this.unreadable.includes(message.id)) {
+        // As the real address's object does, only the version kept last is settled: a confirm of an older one, sent again
+        // after a newer one was kept, is acknowledged and leaves the mark (CodeRabbit on #161).
+        if (this.unreadable.includes(message.id) && this.#keptAsks.get(message.id) === message.ask) {
           this.unreadable = this.unreadable.filter((id) => id !== message.id);
           socket.deliver(JSON.stringify({ t: "unreadable", v: 1, ids: [...this.unreadable] }));
         }

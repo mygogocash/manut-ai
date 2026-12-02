@@ -325,7 +325,8 @@ export class RemoteMac {
    *  would stay at the server until the next `ready`.
    *
    *  Only the answer that names the waiting ask's version ends that wait (item 109b): one that came late for an earlier
-   *  ask is not taken as this one's, or the card would show a secret the server may not keep. And a `kept` does not take
+   *  ask is not taken as this one's, or the card would show a secret the server may not keep. An answer naming no
+   *  version, which only a relay from before item 109b gives, is that relay's answer to the ask waiting. And a `kept` does not take
    *  the address off the list of those whose card asks for a secret: the relay does, once the Mac confirms the person was
    *  shown the new one, since a late one showed nobody anything. */
   #onHookAnswer(id: string, answer: HookAnswer, ask: string | null): void {
@@ -338,8 +339,12 @@ export class RemoteMac {
       desk?.listed(this.#hooks);
       this.#changed();
     }
+    // An answer that names no version comes only from a relay older than item 109b, which names none for any ask, so it is
+    // taken as that relay's answer to the ask waiting, as it was then: otherwise every keep would wait its 15 seconds out
+    // while the server replaced the secret (CodeRabbit on #161). A relay of now names the version of every answer to a
+    // `hook` that named one, and this Mac names one in every `hook`.
     const wait = this.#hookWaits.get(id);
-    if (wait !== undefined && ask !== null && wait.ask === ask) wait.finish(answer);
+    if (wait !== undefined && (ask === null || wait.ask === ask)) wait.finish(answer);
   }
 
   /** Item 109b: the relay has done what it can with a confirm, which is sent no more. */
