@@ -479,6 +479,10 @@ describe("webhook addresses (item 109)", () => {
     expect(h.remote.snapshot().hooks).toEqual([A, B]);
     expect(await h.remote.keepHook(C, "github", SECRET)).toBe("kept");
     expect(h.relay.sent("hook")).toEqual([{ t: "hook", v: 1, id: C, kind: "github", secret: SECRET }]);
+    // item 109a: the kept address is in the list the card reads at once, not only after the next ready, so a card made just
+    // now never reads as lost at the server; the workflows hear the list too
+    expect(h.remote.snapshot().hooks).toEqual([A, B, C]);
+    expect(listed.at(-1)).toEqual([A, B, C]);
     // the road the card asks through is the same
     h.remote.hookRoad().drop(C);
     await waitFor(() => h.relay.sent("unhook").length === 2);
@@ -500,6 +504,11 @@ describe("webhook addresses (item 109)", () => {
     await settle();
     quiet.clock.advance(HOOK_ANSWER_MS);
     expect(await waiting).toBe("timeout");
+    // an answer that comes after the wait ended still adds the address (item 109a); an answer that refuses adds nothing
+    quiet.relay.tellMac({ t: "error", v: 1, code: "hook_failed", id: B });
+    quiet.relay.tellMac({ t: "hook", v: 1, id: A });
+    await waitFor(() => quiet.remote.snapshot().hooks?.includes(A) === true);
+    expect(quiet.remote.snapshot().hooks).toEqual([A]);
     // the switch going off ends a wait at once, and the relay's list is no longer said
     const ending = quiet.remote.keepHook(B, "github", SECRET);
     quiet.remote.turnOff();

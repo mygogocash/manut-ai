@@ -196,7 +196,8 @@ export interface HookRoad {
 }
 
 /** What the Mac's relay link asks of the workflows (remote/host.ts): which addresses it keeps, a delivery to start, and the
- *  relay's list at each `ready` (null: the relay takes no addresses now, webhooks being off at the server). */
+ *  relay's list at each `ready` and again whenever it keeps one more (null: the relay takes no addresses now, webhooks being
+ *  off at the server). */
 export interface HookDesk {
   wanted(): ReadonlySet<string>;
   deliver(d: HookDelivery): Promise<void>;
