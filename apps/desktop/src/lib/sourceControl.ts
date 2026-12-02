@@ -174,16 +174,45 @@ export function setProjectSource(project: string, patch: { [K in keyof ProjectSo
   return Object.entries(patch).every(([k, v]) => (v === null || v === undefined ? kept[k] === undefined : kept[k] === v));
 }
 
+/** What forgetting a project's choices did: whether any changed, and how to put them back as they were. */
+export interface Forgot {
+  changed: boolean;
+  undo: () => void;
+}
+const NOTHING_FORGOTTEN: Forgot = { changed: false, undo: () => {} };
+
 /** Forgets project `project`'s own choices, as when its folder is removed from the list (sessions/removeFromList.ts): they are kept by
- *  the folder's path, so ones left behind would be inherited by whatever is checked out at that path next (item 99c). Nothing else changes. */
-export function forgetProjectSource(project: string): void {
+ *  the folder's path, so ones left behind would be inherited by whatever is checked out at that path next (item 99c). An own
+ *  "Automatically pull: off" stays, though: it only ever makes the app do less, and a folder that stays on screen (a session still runs
+ *  there) would start pulling its default branch if it went, which the person turned off for it (the review of 99c). Nothing else changes.
+ *
+ *  Null when this Mac did not keep the forgetting (storage that is full or blocked), and then nothing changed. Otherwise what it did, with
+ *  `undo` to put the choices back, for a removal that must be whole or nothing. */
+export function forgetProjectSource(project: string): Forgot | null {
   const all = { ...allProjectSource() };
   const key = pathKey(project);
-  if (!all[key]) return;
-  delete all[key];
-  write(PROJECTS_KEY, JSON.stringify(all));
+  const own = all[key];
+  if (!own) return NOTHING_FORGOTTEN;
+  const keep: ProjectSource | undefined = own.autoPull === false ? { autoPull: false } : undefined;
+  // an own "off" and nothing else is already what is kept
+  if (keep && Object.keys(own).length === 1) return NOTHING_FORGOTTEN;
+  const was = read(PROJECTS_KEY);
+  if (keep) all[key] = keep;
+  else delete all[key];
+  const text = JSON.stringify(all);
+  write(PROJECTS_KEY, text);
+  // a write that storage refused leaves the old text, and is told as such, not as done
+  if (read(PROJECTS_KEY) !== text) return null;
   merged.delete(key);
   listeners.emit();
+  return {
+    changed: true,
+    undo: () => {
+      write(PROJECTS_KEY, was ?? "{}");
+      merged.delete(key);
+      listeners.emit();
+    },
+  };
 }
 
 /** The settings now, drawn again when they change: every project's, or project `project`'s. */

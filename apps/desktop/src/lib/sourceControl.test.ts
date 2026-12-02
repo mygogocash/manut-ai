@@ -183,9 +183,58 @@ describe("forgetting a project's choices (the lead's review of item 99, 99c)", (
   it("does nothing, and writes nothing, for a project that set none of its own", () => {
     setProjectSource("/w/other", { autoPull: true });
     const before = store.get("manut.source.projects");
-    forgetProjectSource("/w/never-set");
+    expect(forgetProjectSource("/w/never-set")).toMatchObject({ changed: false });
     expect(store.get("manut.source.projects")).toBe(before);
-    forgetProjectSource("");
+    expect(forgetProjectSource("")).toMatchObject({ changed: false });
     expect(store.get("manut.source.projects")).toBe(before);
+  });
+
+  it("keeps an own Automatically pull: off, which only makes the app do less, and forgets the project's other choices (the review of 99c)", () => {
+    setSourceSettings({ autoPull: true, mergeMethod: "merge" });
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash", dropCredits: true });
+    expect(forgetProjectSource("/w/shop")).toMatchObject({ changed: true });
+    // the folder still does not pull, though every project's choice is to; what it asked the ask to start with is gone
+    expect(projectSource("/w/shop")).toEqual({ autoPull: false });
+    expect(sourceSettings("/w/shop").autoPull).toBe(false);
+    expect(startMethod(sourceSettings("/w/shop"))).toBe("merge");
+    expect(sourceSettings("/w/shop").dropCredits).toBe(false);
+    // it stays a project with a choice of its own, which the page lists, truthfully
+    expect(projectsWithOwnSource()).toEqual(["/w/shop"]);
+  });
+
+  it("forgets an own off that stands alone as nothing to do, and an own on, which makes the app do more, like any other choice", () => {
+    setSourceSettings({ autoPull: true });
+    setProjectSource("/w/shop", { autoPull: false });
+    const before = store.get("manut.source.projects");
+    expect(forgetProjectSource("/w/shop")).toMatchObject({ changed: false });
+    expect(store.get("manut.source.projects")).toBe(before);
+    setSourceSettings({ autoPull: false });
+    setProjectSource("/w/shop", { autoPull: true, dropCredits: true });
+    expect(forgetProjectSource("/w/shop")).toMatchObject({ changed: true });
+    expect(projectSource("/w/shop")).toEqual({});
+    expect(sourceSettings("/w/shop").autoPull).toBe(false);
+  });
+
+  it("is told as not kept, and changes nothing, when storage refuses the write", () => {
+    setProjectSource("/w/shop", { mergeMethod: "squash" });
+    const before = store.get("manut.source.projects");
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error("full"); }, removeItem: () => {} };
+    expect(forgetProjectSource("/w/shop")).toBeNull();
+    expect(store.get("manut.source.projects")).toBe(before);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash" });
+  });
+
+  it("hands back a way to put the choices back exactly as they were, drawn again for whoever reads them", () => {
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash", dropCredits: true });
+    setProjectSource("/w/other", { autoPull: true });
+    const before = store.get("manut.source.projects");
+    const seen = sourceSettings("/w/shop");
+    const forgot = forgetProjectSource("/w/shop");
+    expect(store.get("manut.source.projects")).not.toBe(before);
+    forgot!.undo();
+    expect(store.get("manut.source.projects")).toBe(before);
+    expect(projectSource("/w/shop")).toEqual({ autoPull: false, mergeMethod: "squash", dropCredits: true });
+    expect(sourceSettings("/w/shop")).toEqual(seen);
+    expect(projectSource("/w/other")).toEqual({ autoPull: true });
   });
 });
