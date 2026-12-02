@@ -56,9 +56,10 @@ function run(needs) {
 const each = (result) => Object.fromEntries(others.map((id) => [id, { result, outputs: {} }]));
 
 describe("ci.yml's result job, the check main requires (item 194)", () => {
-  it("is named CI result, runs always, comes last and waits for every other job", () => {
+  it("is named CI result only on a pull request into main, runs always, comes last and waits for every other job", () => {
     const job = resultJob();
-    assert.match(job, /^ {4}name: CI result$/m);
+    // "CI result", the check main requires, only on a pull request's run into main; any other run's is another name
+    assert.match(job, /^ {4}name: \$\{\{ github\.event_name == 'pull_request' && github\.base_ref == 'main' && 'CI result' \|\| 'CI result \(not main\)' \}\}$/m);
     // always(), not !cancelled(): a cancelled run must fail this check, since a ruleset reads a skipped check as passed
     assert.match(job, /^ {4}if: \$\{\{ always\(\) \}\}$/m);
     const needs = job.match(/^ {4}needs: \[(.*)\]$/m);

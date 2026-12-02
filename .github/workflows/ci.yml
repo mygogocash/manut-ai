@@ -496,7 +496,12 @@ jobs:
     # check as passed). It fails when any of them failed or was cancelled; a skipped job counts as passed, as in
     # ci-wait.sh, since it could not see the change. .github/scripts/ci-result.test.mjs runs its script and holds its
     # `needs` to every other job here.
-    name: CI result
+    # Only a pull request's run into main is named "CI result", the name main's ruleset requires; every other run's is
+    # "CI result (not main)". A push run measures what changed, and a run into another branch may leave its jobs to the
+    # push run, so neither may stand for main's full run. GitHub starts no run when a pull request's base changes, so a
+    # pull request moved to main has no "CI result" until a push, or closing and reopening it, runs it into main: it
+    # waits, and never passes on an older check (CodeRabbit's second review of #145).
+    name: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'CI result' || 'CI result (not main)' }}
     needs: [changes, typecheck, api, web, web-phones, desktop, packages, rust, e2e, e2e-summary]
     if: ${{ always() }}
     runs-on: ubuntu-latest
