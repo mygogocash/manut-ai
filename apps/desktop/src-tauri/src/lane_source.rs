@@ -416,10 +416,8 @@ mod tests {
 
     #[cfg(unix)]
     fn stand_in(home: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let exe = home.join("git-stand-in");
-        fs::write(&exe, format!("#!/bin/sh\ncd \"$2\" || exit 1\n{body}\n")).unwrap();
-        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_programs::write_program(&exe, format!("#!/bin/sh\ncd \"$2\" || exit 1\n{body}\n"), 0o700);
         exe
     }
 

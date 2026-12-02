@@ -2449,11 +2449,9 @@ mod tests {
     /// (`Stored::path`), which every start reads, so a start that got past its checks would run it.
     #[cfg(unix)]
     fn stand_in(dir: &Path, name: &str) -> (crate::providers::Stored, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let prog = dir.join(name);
         let ran = dir.join(format!("{name}.ran"));
-        std::fs::write(&prog, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{r}.tmp'\nmv '{r}.tmp' '{r}'\n", r = ran.display())).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&prog, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{r}.tmp'\nmv '{r}.tmp' '{r}'\n", r = ran.display()), 0o755);
         (crate::providers::Stored { path: prog.to_string_lossy().into_owned(), ..crate::providers::Stored::default() }, ran)
     }
 
@@ -2469,11 +2467,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn terminal_hook_records_belong_to_a_pty_run_not_a_resumed_conversation() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = no_ask_dir("terminal-state");
         let program = dir.join("stand-in");
-        std::fs::write(&program, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PWD/$MANUT_TERMINAL_STATUS.args.tmp\"\nmv \"$PWD/$MANUT_TERMINAL_STATUS.args.tmp\" \"$PWD/$MANUT_TERMINAL_STATUS.args\"\nread line\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&program, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PWD/$MANUT_TERMINAL_STATUS.args.tmp\"\nmv \"$PWD/$MANUT_TERMINAL_STATUS.args.tmp\" \"$PWD/$MANUT_TERMINAL_STATUS.args\"\nread line\n", 0o755);
         let mine = crate::providers::Stored { path: program.to_string_lossy().into_owned(), ..Default::default() };
         let config = [("CLAUDE_CONFIG_DIR".into(), dir.join("config").to_string_lossy().into_owned()),
             (crate::terminal_status::ENV.into(), "not-the-apps-key".into())];
@@ -2951,7 +2947,6 @@ mod tests {
     fn pty_runs_the_chatgpt_apps_codex_wrapper() {
         // the layout and wrapper the ChatGPT app ships: bin/codex is a sh script that resolves its own folder
         // and execs ../CodexCLI.app/Contents/MacOS/codex with the arguments
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!("manut-bundle-{}", std::process::id()));
         let bin = root.join("ChatGPT.app/Contents/Resources/codex-cli/bin");
         let real = root.join("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS");
@@ -2959,8 +2954,7 @@ mod tests {
         std::fs::create_dir_all(&real).unwrap();
         let wrapper = "#!/bin/sh\nset -eu\nentry=\"$0\"\nwhile [ -L \"$entry\" ]; do\n  parent=$(CDPATH= cd -P -- \"$(dirname -- \"$entry\")\" && pwd)\n  entry=$(readlink \"$entry\")\n  case \"$entry\" in /*) ;; *) entry=\"$parent/$entry\" ;; esac\ndone\nbin_dir=$(CDPATH= cd -P -- \"$(dirname -- \"$entry\")\" && pwd)\nexec \"$bin_dir/../CodexCLI.app/Contents/MacOS/codex\" \"$@\"\n";
         for (p, body) in [(bin.join("codex"), wrapper), (real.join("codex"), "#!/bin/sh\necho \"bundled codex $*\"\n")] {
-            std::fs::write(&p, body).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_programs::write_program(&p, body, 0o755);
         }
         let path = resolve("codex", &[bin.clone()], is_program_file, Os::Unix).expect("wrapper found");
         let argv = argv_for(&path, Os::Unix).unwrap();
@@ -2999,12 +2993,10 @@ mod tests {
     /// A folder with a fake `claude` (`#!/bin/sh` running `body`) for a session's PATH.
     #[cfg(unix)]
     fn fake_claude(tag: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("manut-fg-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("claude");
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&p, format!("#!/bin/sh\n{body}\n"), 0o755);
         dir
     }
 
@@ -3520,15 +3512,13 @@ mod tests {
     fn providers_settings_reach_a_terminal_after_the_apps_own_arguments() {
         for s in test_backends() {
         use crate::providers::{Stored, Var};
-        use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("manut-prov-term-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let dir = base.canonicalize().unwrap();
         let prog = dir.join("fake-codex");
         let seen = dir.join("seen.txt");
-        std::fs::write(&prog, format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{s}.tmp'\nprintf 'VAR=%s\\n' \"$MY_TOKEN\" >> '{s}.tmp'\nmv '{s}.tmp' '{s}'\n", s = seen.display())).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&prog, format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{s}.tmp'\nprintf 'VAR=%s\\n' \"$MY_TOKEN\" >> '{s}.tmp'\nmv '{s}.tmp' '{s}'\n", s = seen.display()), 0o755);
         let id = "019a1c3b-9f55-7542-900c-c5f4dc80eefa";
         let off = Stored { off: true, path: prog.to_string_lossy().into_owned(), ..Stored::default() };
         assert!(s.start_agent_mine("codex", &dir, None, Some(id), None, &[], &off, 80, 24, |_| {}).unwrap_err().contains("turned off"));

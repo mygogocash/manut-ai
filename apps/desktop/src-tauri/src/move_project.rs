@@ -1139,12 +1139,12 @@ mod tests {
         fs::create_dir_all(p.join(".git/hooks")).unwrap();
         for hook in ["post-checkout", "reference-transaction", "pre-commit", "post-merge", "post-rewrite"] {
             let file = p.join(".git/hooks").join(hook);
-            fs::write(&file, format!("#!/bin/sh\ntouch '{}'\n", h.join("hook-ran").display())).unwrap();
+            let body = format!("#!/bin/sh\ntouch '{}'\n", h.join("hook-ran").display());
+            // Written so that, were git to run it, it would start (test_programs.rs, item 110a).
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-            }
+            crate::test_programs::write_program(&file, body, 0o755);
+            #[cfg(not(unix))]
+            fs::write(&file, body).unwrap();
         }
         p
     }

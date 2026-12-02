@@ -36,6 +36,7 @@ export const sims: Record<keyof typeof en, string> = {
   "sims.text": "入力する文字",
   "sims.send": "送る",
   "sims.ascii": "ここから Android デバイスに入力できるのは、英字、数字、記号だけです。",
+  "sims.tooLong": "Android デバイスに一度に入力できる %s は 7 個までです。残りは分けて送ってください。",
   "sims.held": "ペアリングしたスマートフォンがこのシミュレーターを操作しています。",
   "sims.failed.list": "シミュレーターを一覧にできませんでした。",
   "sims.failed.start": "起動しませんでした。",

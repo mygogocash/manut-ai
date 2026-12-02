@@ -2189,11 +2189,15 @@ mod tests {
         let dir = stub("exit-hung", &ours(port), &ours(port), &json!({}));
         let exe = dir.join("tailscale");
         let script = std::fs::read_to_string(&exe).unwrap().replace("cp \"$dir/off.json\" \"$dir/now.json\"", "exec sleep 30");
-        std::fs::write(&exe, script).unwrap();
+        // Written again as a new file while the old one is held open for writing, as a program another test forked
+        // meanwhile would hold it: written in place, the stub would not start on Linux (test_programs.rs).
+        let held = crate::test_programs::held_for_writing(&exe);
+        crate::test_programs::write_program(&exe, script, 0o755);
         let start = Instant::now();
         assert!(road.shutdown_with(move || crate::tailscale_serve::serve_off_with(Some(&exe), port, Duration::from_millis(500)), EXIT_WAIT).is_err());
         assert!(start.elapsed() < EXIT_WAIT);
         assert_eq!(calls(&dir).iter().filter(|c| c.ends_with("[off]")).count(), 1, "{:?}", calls(&dir));
+        drop(held);
         assert!(road.door.lock().unwrap().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }

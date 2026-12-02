@@ -179,8 +179,8 @@ it("spaces pictures from a slow capture and never overlaps snapshot calls", asyn
   const s=await setup(),view=await s.opened();
   let finish!:(p:{mime:string;data:string;width:number;height:number})=>void;
   s.host.picture.mockImplementationOnce(()=>new Promise((r)=>{finish=r;}));
-  // Only a click or typing can meet a loading page, or type in part: a picture's answer is never either word.
-  const read=async()=>{const answer=await s.views.action(A,"one",view,{kind:"picture",frame:null,offset:0});if(answer==="loading"||answer==="uncertain")throw new Error(`a picture was refused as ${answer}`);return answer;};
+  // Only Take control, a click or typing can be refused by a word of their own: a picture's answer is never one.
+  const read=async()=>{const answer=await s.views.action(A,"one",view,{kind:"picture",frame:null,offset:0});if(typeof answer==="string")throw new Error(`a picture was refused as ${answer}`);return answer;};
   const first=read();
   await vi.waitFor(()=>expect(s.host.picture).toHaveBeenCalled());
   s.clock.advance(2000);
@@ -297,6 +297,88 @@ it("a Take control pressed while the page loads is refused and the view stays, t
     expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
     await s.input(view, { kind: "text", text: "kept" });
     expect(s.host.input).toHaveBeenCalledTimes(1);
+  }
+});
+it("a session holds one view of each preview and simulator: a second opening is refused as busy and opens nothing (item 110a)", async () => {
+  const s = await setup(), view = await s.opened();
+  for (const target of [{ port: 3000 }, { simulator: "ios:0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9" }]) {
+    if ("simulator" in target) expect(await s.act({ t: "view_open", ...target })).toMatchObject({ t: "done" });
+    const opens = s.host.open.mock.calls.length;
+    expect(await s.act({ t: "view_open", ...target }), JSON.stringify(target)).toMatchObject({ t: "refused", reason: "busy" });
+    expect(s.host.open).toHaveBeenCalledTimes(opens);
+  }
+  // Another preview, and the same one on another session, are views of their own.
+  expect(await s.act({ t: "view_open", port: 3001 })).toMatchObject({ t: "done" });
+  const other = await s.send({ t: "view_open", port: 3000 }, A, "two");
+  expect(await s.send({ t: "view_open", port: 3000, passkey: await s.sign(other) }, A, "two")).toMatchObject({ t: "done" });
+  // Once the first is closed, or its lease has run out, the session may open that preview again.
+  expect(await s.send({ t: "view_close", view })).toMatchObject({ t: "done" });
+  const again = String((await s.act({ t: "view_open", port: 3000 })).view);
+  s.clock.advance(VIEW_LEASE_MS);
+  expect(s.host.close).toHaveBeenCalledTimes(5);
+  expect(await s.act({ t: "view_open", port: 3000 })).toMatchObject({ t: "done", view: expect.not.stringMatching(again) });
+});
+it("two openings of one thing that arrive together on one session open it once, and a failed opening keeps nothing back (item 110a)", async () => {
+  const s = await setup();
+  let finish!: () => void;
+  s.host.open.mockImplementationOnce(async () => { await new Promise<void>((r) => { finish = r; }); return { view: "slow" }; });
+  const first = s.views.open(A, "one", { port: 3000 }, () => null);
+  await vi.waitFor(() => expect(s.host.open).toHaveBeenCalledTimes(1));
+  // The first is still opening, so the second is refused before anything is awaited.
+  expect(await s.views.open(A, "one", { port: 3000 }, () => null)).toBeNull();
+  finish();
+  expect(await first).toMatch(/^[0-9a-f-]{36}$/);
+  expect(s.host.open).toHaveBeenCalledTimes(1);
+  // An opening the shell refuses gives its place back: the next opening of that simulator is served.
+  const sim = { simulator: "android:Pixel_Test_API_36" };
+  s.host.open.mockRejectedValueOnce("not_on");
+  await expect(s.views.open(A, "one", sim, () => null)).rejects.toBe("not_on");
+  expect(await s.views.open(A, "one", sim, () => null)).toMatch(/^[0-9a-f-]{36}$/);
+});
+it("a Take control the machine refuses because another view holds the simulator is refused as busy, and the view stays, armed with nothing (item 110a)", async () => {
+  // Tauri hands the shell's word back as the rejection itself, so both forms of it are read the same way.
+  for (const busy of ["busy", new Error("busy")]) {
+    const s = await setup(), view = await s.opened();
+    s.host.control.mockRejectedValueOnce(busy);
+    // Its own word, not `not_taken`, which would end the view for a preview: the view stays and is still watched.
+    expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "refused", reason: "busy" });
+    expect(s.host.close).not.toHaveBeenCalled();
+    expect(await s.picture(view)).toMatchObject({ t: "done", picture: { offset: 0 } });
+    // Armed with nothing: typing is dropped.
+    expect(await s.input(view, { kind: "text", text: "dropped" })).toMatchObject({ t: "refused", reason: "not_taken" });
+    expect(s.host.input).not.toHaveBeenCalled();
+    // The other let go: the same view takes control when it is pressed again.
+    expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+    expect(await s.input(view, { kind: "text", text: "kept" })).toMatchObject({ t: "done" });
+  }
+});
+it("typing the machine refuses as busy or with too many %s is refused by its own word, and the hold stands for the next (item 110a)", async () => {
+  for (const word of ["busy", "too_long", new Error("busy"), new Error("too_long")]) {
+    const s = await setup(), view = await s.opened();
+    expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+    s.host.input.mockRejectedValueOnce(word);
+    const reason = typeof word === "string" ? word : word.message;
+    expect(await s.input(view, { kind: "text", text: "hello" }), reason).toMatchObject({ t: "refused", reason });
+    // Nothing was let go of: the window was told nothing, and the same hold takes the next one.
+    expect(s.host.control).toHaveBeenCalledTimes(1);
+    expect(s.host.close).not.toHaveBeenCalled();
+    expect(await s.input(view, { kind: "text", text: "again" })).toMatchObject({ t: "done" });
+  }
+});
+it("any other failure of a click or typing is refused as not taken, and the machine lets go of the hold as the viewer does (item 110a)", async () => {
+  for (const action of [{ kind: "click", x: 0.5, y: 0.5 }, { kind: "text", text: "hello" }]) {
+    const s = await setup(), view = await s.opened();
+    expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+    s.host.input.mockRejectedValueOnce("not_taken");
+    expect(await s.input(view, action), JSON.stringify(action)).toMatchObject({ t: "refused", reason: "not_taken" });
+    // The window is told at once, so the band and the preview's title stop saying a phone has control.
+    expect(s.host.control).toHaveBeenLastCalledWith(s.native, false);
+    // The view stands with no hold: the next one is dropped until Take control is pressed again.
+    expect(s.host.close).not.toHaveBeenCalled();
+    expect(await s.input(view, action)).toMatchObject({ t: "refused", reason: "not_taken" });
+    expect(s.host.input).toHaveBeenCalledTimes(1);
+    expect(await s.input(view, { kind: "control", held: true })).toMatchObject({ t: "done" });
+    expect(await s.input(view, action)).toMatchObject({ t: "done" });
   }
 });
 it("any other failure to arm Take control ends the view and leaves nothing armed", async () => {

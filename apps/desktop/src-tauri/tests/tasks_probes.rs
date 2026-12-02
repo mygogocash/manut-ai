@@ -11,10 +11,11 @@ mod accounts {
 #[path="../src/git_branch.rs"] mod git_branch;
 mod appimage { pub fn host_env(_: &mut std::process::Command) {} }
 #[path="../src/tasks.rs"] mod tasks;
+// The stand-in `gh` is written as the lib's tests write every program they start, so Linux never finds it busy (item 110a).
+#[path="../src/test_programs.rs"] mod test_programs;
 use tasks::*;
 #[test]
 fn independent_cli_status_without_credentials() {
- use std::os::unix::fs::PermissionsExt;
  let base=std::env::temp_dir().join(format!("verify7-gh-status-{}",std::process::id()));
  std::fs::create_dir_all(&base).unwrap();
  let old=std::env::var_os("PATH");
@@ -22,8 +23,7 @@ fn independent_cli_status_without_credentials() {
  let absent=Tasks::default().status(Source::Github,true);
  assert!(!absent.installed && !absent.signed_in);
  let exe=base.join("gh");
- std::fs::write(&exe,"#!/bin/sh\nprintf 'fake credential must be discarded' >&2\nexit 1\n").unwrap();
- std::fs::set_permissions(&exe,std::fs::Permissions::from_mode(0o700)).unwrap();
+ test_programs::write_program(&exe,"#!/bin/sh\nprintf 'fake credential must be discarded' >&2\nexit 1\n",0o700);
  let signedout=Tasks::default().status(Source::Github,true);
  assert!(signedout.installed && !signedout.signed_in);
  println!("actual Tasks::status with isolated resolver: missing={absent:?}, signedout={signedout:?}; no auth text returned");

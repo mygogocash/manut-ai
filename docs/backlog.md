@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 6, ready to build 1, waiting on another item 1, waiting on the owner 15, later 4, parked 4.
+In flight 5, ready to build 2, waiting on another item 1, waiting on the owner 15, later 4, parked 4.
 
-## In flight (6)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -16,17 +16,17 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 99d | `fix/keys-review-2` | What 99c's reviews left (#151): ⌥ alone on a Mac for a single action too (Details on ⌥E stops é being typed in fields); forgetting the worktree choices that make the app ... | Sonnet |
 | 109b | `fix/hooks-review-2` | What 109a's reviews left, before 192 turns webhooks on (#149, `docs/decisions/109a-hooks-review.md`): the rotation walk racing a claim; a re-key whose claim times out ... | Opus |
-| 110a | `fix/sims-review` | The lead's review of item 110 (#131, `docs/backlog-notes.md`): a phone's session survives a slow Start or Shut down (today the phone's `status` and `list` wait behind ... | Opus |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 | 195 | `ci/alpha` | Alpha: CI, the nightly build, the dev deploy and Dependabot move from pilot to alpha (the owner's decision of 2 Dec: `main` is production, `alpha` replaces ... | Opus |
 | 196 | `chore/one-pr-per-ticket` | The lead's routine under the owner's two rules of 2 Dec, one pull request per ticket (no trains: each item merges alone through its own pull request into the working ... | Opus |
 
-## Ready to build (1)
+## Ready to build (2)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
+| 110b | What 110a's reviews left (#154, `docs/decisions/110a-sims-review.md`): the Mac's one preview window answering a second port's opening as `busy`, which reaches the phone ... | Opus |
 | 197 | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | Sonnet |
 
 ## Waiting on another item (1)
@@ -73,7 +73,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (11)
+## Checks left on merged items (12)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -89,4 +89,5 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 109 | a webhook-only mode, and a redelivery more than a day after a pull request opened |
 | 109a | 109b |
 | 110 | another machine's simulators on the desktop, and iPhone taps |
+| 110a | 110b |
 | 163e | a question's answer from a window, Look first focusing it |

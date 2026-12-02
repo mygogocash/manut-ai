@@ -406,7 +406,6 @@ pub fn run(home: &Path, account_env: &[(String, String)], req: &Request) -> Resu
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn home(name: &str) -> PathBuf {
         let h = std::env::temp_dir().join(format!("manut-titles-{name}-{}", std::process::id()));
@@ -417,26 +416,12 @@ mod tests {
 
     /// A stand-in program: it keeps what it was given (arguments, standard input, folder) beside itself and answers with
     /// `answer` as the stream's result line. No real agent is ever started.
-    /// The stand-in program, written by a child `sh` to a new file that is then renamed into place, as
-    /// `pulls::tests::stand_in` is: Linux refuses to start a program while any process holds its file open for writing,
-    /// and a test beside this one that forks while this process writes the file hands its child a copy of the descriptor
-    /// until that child's own exec (CI's Linux runner, run 46601107989: "Text file busy"). This process never opens it.
+    /// The stand-in program, written so Linux never finds it busy as it starts (`test_programs.rs`; CI's Linux runner, run
+    /// 46601107989: "Text file busy").
     fn stand_in(h: &Path, body: &str) -> PathBuf {
-        use std::io::Write;
         let p = h.join("fake-claude");
-        let fresh = h.join("fake-claude.new");
         let script = format!("#!/bin/sh\ncat > \"$0.stdin\"\nprintf '%s\\n' \"$@\" > \"$0.args\"\npwd > \"$0.cwd\"\n{body}\n");
-        let mut sh = std::process::Command::new("/bin/sh")
-            .args(["-c", "cat > \"$0\""])
-            .arg(&fresh)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        // The pipe closes as the handle drops, at the end of this line, so `cat` reads to its end and exits.
-        sh.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
-        assert!(sh.wait().unwrap().success(), "the stand-in program was not written");
-        std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::rename(&fresh, &p).unwrap();
+        crate::test_programs::write_program(&p, script, 0o755);
         p
     }
 

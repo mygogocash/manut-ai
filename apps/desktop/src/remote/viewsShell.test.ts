@@ -35,6 +35,7 @@ it("is unavailable outside the desktop shell", async () => {
 const IPHONE = "ios:0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9";
 const PIXEL = "android:Pixel_Test_API_36";
 const OFF = "android:Other_Device";
+const SECOND = "android:Second_Device";
 const PNG = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 0);
 function simShell(): SimulatorShell {
   return {
@@ -43,6 +44,7 @@ function simShell(): SimulatorShell {
       { id: IPHONE, name: "iPhone", platform: "ios", system: "iOS 27.2", state: "on" },
       { id: PIXEL, name: "Pixel", platform: "android", system: "Android", state: "on" },
       { id: OFF, name: "Other", platform: "android", system: "Android", state: "off" },
+      { id: SECOND, name: "Second", platform: "android", system: "Android", state: "on" },
     ] }),
     start: vi.fn(async () => {}), stop: vi.fn(async () => {}), erase: vi.fn(async () => {}),
     picture: vi.fn(async () => ({ bytes: PNG, width: 64, height: 128 })),
@@ -84,15 +86,30 @@ it("gives an Android device taps and typing under a hold the band can see, and a
   expect(holds.has(PIXEL)).toBe(false);
 });
 
-it("keeps two phones' holds on one simulator apart", async () => {
+it("lets one phone at a time hold control of a simulator, and another's Take control is refused as busy until it lets go (item 110a)", async () => {
   const shell = simShell(), holds = new SimulatorHolds(), host = simulatorViewHost(shell, holds);
+  // Two phones may watch one simulator, each through a view of its own.
   const one = (await host.open({ simulator: PIXEL })).view, two = (await host.open({ simulator: PIXEL })).view;
   expect(one).not.toBe(two);
-  await host.control(one, true); await host.control(two, true);
-  await host.control(one, false);
+  await host.control(one, true);
+  await expect(host.control(two, true)).rejects.toThrow("busy");
+  // The one in control may press again, and the other letting go of a hold it never had changes nothing.
+  await host.control(one, true);
+  await host.control(two, false);
   expect(holds.has(PIXEL)).toBe(true);
+  // A hold of another simulator is no business of this one's.
+  const second = (await host.open({ simulator: SECOND })).view;
+  await host.control(second, true);
+  expect(holds.has(SECOND)).toBe(true);
+  // Once the first lets go the other takes control, and its view's closing lets go of it in turn.
+  await host.control(one, false);
+  await host.control(two, true);
+  await expect(host.control(one, true)).rejects.toThrow("busy");
   await host.close(two);
+  await host.control(one, true);
+  await host.close(one);
   expect(holds.has(PIXEL)).toBe(false);
+  expect(holds.has(SECOND)).toBe(true);
 });
 
 it("sends each view's calls to the host that opened it", async () => {
