@@ -189,6 +189,16 @@ export function setFolderPrefs(next: FolderPrefs): void {
   for (const fn of listeners) fn();
 }
 
+/** Whether this computer's storage holds the folder list as it is now. `setFolderPrefs` does not say: when storage is full or blocked the
+ *  list holds for this run only, and a change that has to be whole or nothing (sessions/removeFromList.ts) needs to know. */
+export function folderPrefsKept(): boolean {
+  try {
+    return localStorage.getItem(FOLDERS_KEY) === JSON.stringify(load());
+  } catch {
+    return false;
+  }
+}
+
 /** Open folder `cwd` if it is collapsed (a session in it was opened: reveal its row). */
 export function revealFolder(cwd: string): void {
   if (isCollapsed(load(), cwd)) setFolderPrefs(toggleFolder(prefs, cwd, false));

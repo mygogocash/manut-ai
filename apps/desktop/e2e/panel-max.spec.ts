@@ -156,6 +156,27 @@ test("⌘⇧G toggles (opening Plans when the panel is closed), Esc restores, do
   await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-max\b/);
 });
 
+// Stop moved off Esc (item 99, the lead's review, 99c): a bare Esc is still the key that takes a maximised panel back, and the key
+// Stop moved to only stops, so it leaves the panel as it is. The key is seeded the way Settings keeps it (keys.ts, KEYS_KEY).
+test("with Stop on another key, Esc still restores a maximised panel and the key Stop moved to does not", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("__stopkey")) {
+      sessionStorage.setItem("__stopkey", "1");
+      localStorage.setItem("manut.keys", JSON.stringify({ stop: [/Mac|iPhone|iPad/.test(navigator.platform) ? "Meta+Backslash" : "Ctrl+Backslash"] }));
+    }
+  });
+  await page.goto("/");
+  await chatOpen(page);
+  const m = await mod(page);
+  await page.keyboard.press(`${m}+Shift+G`);
+  await expectMaxed(page);
+  await page.keyboard.press(`${m}+Backslash`);
+  await expectMaxed(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-max\b/);
+  await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+});
+
 // The restore-slide double-click attack (first press on the row's free space as the slide starts, the row slides
 // away before the second) aimed below the header's controls, so the second press lands on the chat header's bare
 // background, never a control: still maximises, 10 of 10. Only a round whose first press landed while the slide ran,

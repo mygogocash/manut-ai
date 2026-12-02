@@ -1,7 +1,7 @@
 // Tasks › Pull requests (item 100): the readiness order with every state, the list of every project's repository read once each,
 // what is noted for the lanes' rows, and when the list is read again (at most once a minute while shown, never while hidden).
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BoardWatch, due, readiness, READINESS, REFRESH_MS, rowOf, sortRows, type BoardRow } from "./board";
+import { BoardWatch, due, foldersOfRepo, readiness, READINESS, REFRESH_MS, rowOf, sortRows, type BoardRow } from "./board";
 import { MaskingTaskHost, type TaskHost } from "./host";
 import { pullFor, resetPulls } from "./pulls";
 import type { PullRow, TaskChecks } from "./types";
@@ -122,6 +122,63 @@ describe("the list of every project's requests", () => {
     now += 1;
     await w.tick();
     expect(board).toHaveBeenCalledTimes(4);
+  });
+
+  it("gives each row every folder that is a checkout of its repository, in path order, whichever order the projects came in (99c)", async () => {
+    const { host } = fakeHost(
+      { "github:shop/site": [pull(41)], "github:Shop/Site": [pull(41)], "gitlab:shop/sub/app": [pull(7)] },
+      { "/b/site-copy": { source: "github", repo: "shop/site" }, "/a/site": { source: "github", repo: "Shop/Site" }, "/c/app": { source: "gitlab", repo: "shop/sub/app" }, "/d/notes": null },
+    );
+    const w = new BoardWatch(host, () => true, () => 1);
+    await w.setProjects(["/b/site-copy", "/a/site", "/c/app", "/d/notes"]);
+    const site = w.get().rows.find((r) => r.pull.number === 41)!;
+    // the row is listed for the first project found, where the shell is asked, and names both clones for their own choices
+    expect(site.folder).toBe("/b/site-copy");
+    expect(site.folders).toEqual(["/a/site", "/b/site-copy"]);
+    expect(w.get().rows.find((r) => r.pull.number === 7)?.folders).toEqual(["/c/app"]);
+    // another order of the same projects, the clone that spells the name with capitals now first, names them in the same order
+    await w.setProjects(["/c/app", "/a/site", "/b/site-copy"]);
+    const again = w.get().rows.find((r) => r.pull.number === 41)!;
+    expect(again.folder).toBe("/a/site");
+    expect(again.folders).toEqual(["/a/site", "/b/site-copy"]);
+  });
+
+  it("names the clones the folder map has when the rows publish: a clone added while a read runs is in the rows that read publishes (CodeRabbit's finding on PR 151)", async () => {
+    const { host, board } = fakeHost(
+      { "github:shop/site": [pull(41)], "github:shop/app": [pull(7)] },
+      { "/a/site": { source: "github", repo: "shop/site" }, "/b/site-copy": { source: "github", repo: "shop/site" }, "/c/app": { source: "github", repo: "shop/app" } },
+    );
+    const w = new BoardWatch(host, () => true, () => 1);
+    await w.setProjects(["/a/site", "/c/app"]);
+    expect(w.get().rows.find((r) => r.pull.number === 41)?.folders).toEqual(["/a/site"]);
+    // the next read: the site's list answers at once, the app's waits
+    const answer = board.getMockImplementation()!;
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    board.mockImplementation(async (source, repo) => {
+      if (repo === "shop/app") await slow;
+      return answer(source, repo);
+    });
+    const running = w.read();
+    await new Promise((r) => setTimeout(r, 0));
+    // a project is added meanwhile: the new folder map is stored, and the read that is running is the one joined
+    const adding = w.setProjects(["/a/site", "/b/site-copy", "/c/app"]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.get().folders).toEqual({ "/a/site": "github:shop/site", "/b/site-copy": "github:shop/site", "/c/app": "github:shop/app" });
+    release();
+    await Promise.all([running, adding]);
+    expect(w.get().rows.find((r) => r.pull.number === 41)?.folders).toEqual(["/a/site", "/b/site-copy"]);
+    expect(w.get().rows.find((r) => r.pull.number === 7)?.folders).toEqual(["/c/app"]);
+    // joined, and not read again: the two lists of the first read and the two of this one
+    expect(board).toHaveBeenCalledTimes(4);
+  });
+
+  it("names a repository's folders from what was found, and none for a repository no project has", () => {
+    const found = { "/z/site": "github:shop/site", "/a/site": "github:shop/site", "/c/app": "gitlab:shop/sub/app" };
+    expect(foldersOfRepo(found, "github", "Shop/Site")).toEqual(["/a/site", "/z/site"]);
+    expect(foldersOfRepo(found, "gitlab", "shop/sub/app")).toEqual(["/c/app"]);
+    expect(foldersOfRepo(found, "github", "shop/other")).toEqual([]);
+    expect(foldersOfRepo({}, "github", "shop/site")).toEqual([]);
   });
 
   it("never reads while hidden, and reads at once on coming back when the last read is a minute old", async () => {

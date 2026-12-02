@@ -37,7 +37,8 @@ import { usePendingRequests } from "./termShare";
 import { countRender, useAnyFlowing, useTermFace } from "./termActivity";
 import { keptMinutes } from "./term/daemon";
 import { keptLine } from "./term/daemonWords";
-import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, pathKey, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
+import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, pathKey, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
+import { removeFromList } from "./removeFromList";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { rowChoices } from "../sidebar/RowMenu";
 import { actOnRows, arrange, sessionRowKey, useRowMarks, type RowMark as PlaceMark } from "../sidebar/rows";
@@ -1237,7 +1238,7 @@ function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: nu
     ["term-folder-reveal", revealWord(), () => void getHost().reveal(cwd).catch(() => undefined), "folder"],
     ["term-folder-add", t("term.newFolder"), () => void addTermFolder(), "folder-plus"],
     ...(canMove ? ([["term-folder-move", t("move.menu"), () => openMoveProject({ folder: cwd }), "laptop"]] as [string, string, () => void, IconName][]) : []),
-    ...(added ? ([["term-folder-remove", t("term.folderRemove"), () => (setFolderGone(cwd, false), setFolderPrefs(removeFolder(getFolderPrefs(), cwd))), "minus"]] as [string, string, () => void, IconName][]) : []),
+    ...(added ? ([["term-folder-remove", t("term.folderRemove"), () => removeFromList(cwd), "minus"]] as [string, string, () => void, IconName][]) : []),
   ];
   return (
     <div
