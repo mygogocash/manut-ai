@@ -55,9 +55,9 @@ export interface ShortcutsViewProps {
   onSheet: () => void;
 }
 
-/** What a key needs held, in words, for the refusals that say it: ⌘, ⌃ or ⌥ on macOS, Ctrl or Alt elsewhere. A family's on macOS is ⌘ or
- *  ⌃ only, since ⌥ alone is refused there. */
-const modsWords = (mac: boolean, family: boolean): string => t(mac ? (family ? "key.mods.macFamily" : "key.mods.mac") : "key.mods.other");
+/** What a key needs held, in words, for the refusals that say it: ⌘ or ⌃ on macOS, Ctrl or Alt elsewhere. It is not ⌥ on macOS, for any
+ *  action, since ⌥ alone is refused there for a key that types (`typesCharacter`): the page must not ask for what it then refuses. */
+const modsWords = (mac: boolean): string => t(mac ? "key.mods.mac" : "key.mods.other");
 
 function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
   const a = row.action!;
@@ -175,7 +175,7 @@ export function refusalWords(r: Exclude<SetResult, { ok: true }>, c: Chord, mac:
   if (r.why === "taken" && r.by) return t("key.taken", { keys, action: t(ACTION_WORDS[r.by]) });
   if (r.why === "count") return t("key.limit", { n: MAX_KEYS });
   // `digit` is only ever a family's refusal, so it names the modifiers a family takes
-  if (r.why === "digit") return t("key.needsDigit", { mods: modsWords(mac, true) });
+  if (r.why === "digit") return t("key.needsDigit", { mods: modsWords(mac) });
   // a key the action stands for that is kept, and not the one that was pressed: one of a family's nine (⇧⌘7 pressed, ⇧⌘3 is macOS's
   // screenshot), which the person is told, with that it is this action's too
   const kept = r.chord && !sameChord(r.chord, c) ? chordText(r.chord, mac) : null;
@@ -202,7 +202,7 @@ export function recordPress(rec: Recording, e: Pressed, mac: boolean): { to: "ke
   if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) return { to: "keep" };
   const refused = (text: string, take?: Chord): { to: "refused"; note: Note } => ({ to: "refused", note: { action: rec.action, kind: "refused", text, ...(take ? { take } : {}) } });
   const c = chordFromEvent(e);
-  if (!c) return refused(t("key.needsMod", { mods: modsWords(mac, isFamily(rec.action)) }));
+  if (!c) return refused(t("key.needsMod", { mods: modsWords(mac) }));
   const r = rec.add ? addKey(rec.action, c, mac) : setKeys(rec.action, [c], mac);
   if (r.ok) return { to: "done" };
   return refused(refusalWords(r, c, mac), r.why === "taken" && canTakeKey(rec.action, c, mac) ? c : undefined);
