@@ -47,6 +47,27 @@ export const pushRuns = (branch) => branch === "main" || branch === "alpha" || P
  *  before it are frozen, and alpha holds their green commits, so they stay starting points. */
 export const integrates = (branch) => branch === "main" || branch === "alpha" || branch.startsWith("pilot/");
 
+/** The Desktop Rust job's legs, which ci.yml's `rust` job reads from What changed's `rust_matrix`: Linux runs every test
+ *  in one job, and macOS runs them in two halves side by side (item 180). */
+export const RUST_LEGS = [
+  { label: "ubuntu-latest", os: "ubuntu-latest", half: "all" },
+  { label: "macos-latest, 1 of 2", os: "macos-latest", half: "named" },
+  { label: "macos-latest, 2 of 2", os: "macos-latest", half: "rest" },
+];
+
+/** The legs a run checks Rust on (item 201, the owner, 2 Dec 2026). Every leg runs on a push to main, alpha or a pilot
+ *  branch, on a pull request into main, and on a run started by hand. Linux alone runs anywhere else: an item branch's
+ *  push, or a pull request into alpha. GitHub often never gave the macOS halves a runner, so an item's run waited 15
+ *  minutes and then failed. A Mac-only break still shows on alpha's own push run, and on every pull request into main,
+ *  before anything reaches production. A job's `if` cannot read its matrix, and a macOS leg whose steps are all skipped
+ *  still waits for a runner, so the legs themselves are chosen here. */
+export function rustLegs(run, payload) {
+  const everyLeg = (run.event === "push" && integrates(run.branch)) ||
+    (run.event === "pull_request" && payload?.pull_request?.base?.ref === "main") ||
+    run.event === "workflow_dispatch";
+  return everyLeg ? RUST_LEGS : RUST_LEGS.filter((leg) => leg.os === "ubuntu-latest");
+}
+
 /** What one changed file needs, or null for a file no rule names, which needs everything. The first rule that matches
  *  decides. */
 function areasOfPath(path) {
@@ -246,12 +267,10 @@ async function github(path) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const env = process.env;
   const payload = env.GITHUB_EVENT_PATH ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")) : {};
-  const { areas, why } = await decide(
-    { event: env.GITHUB_EVENT_NAME ?? "", repository: env.GITHUB_REPOSITORY ?? "", sha: env.GITHUB_SHA ?? "", branch: env.GITHUB_REF_NAME ?? "" },
-    payload,
-    github,
-  );
+  const run = { event: env.GITHUB_EVENT_NAME ?? "", repository: env.GITHUB_REPOSITORY ?? "", sha: env.GITHUB_SHA ?? "", branch: env.GITHUB_REF_NAME ?? "" };
+  const { areas, why } = await decide(run, payload, github);
   // The answer for $GITHUB_OUTPUT on stdout, and why on stderr, where the job's log and its summary step read it.
   for (const area of AREAS) console.log(`${area}=${areas[area]}`);
+  console.log(`rust_matrix=${JSON.stringify(rustLegs(run, payload))}`);
   console.error(why);
 }

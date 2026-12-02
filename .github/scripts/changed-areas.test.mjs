@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { AREAS, MOST_FILES, MOST_TRIES, areasOf, decide, integrates, pushRuns } from "./changed-areas.mjs";
+import { spawnSync } from "node:child_process";
+import { AREAS, MOST_FILES, MOST_TRIES, RUST_LEGS, areasOf, decide, integrates, pushRuns, rustLegs } from "./changed-areas.mjs";
 
 const on = (areas) => AREAS.filter((area) => areas[area]).sort();
 const every = [...AREAS].sort();
@@ -359,5 +360,37 @@ describe("ci.yml and this script agree", () => {
     }
     assert.deepEqual([...used].sort(), every);
     for (const area of AREAS) assert.match(jobs[0].text, new RegExp(`\\n {6}${area}: \\$\\{\\{ steps\\.areas\\.outputs\\.${area} \\}\\}\\n`), area);
+  });
+});
+
+describe("the Rust legs a run checks (item 201)", () => {
+  const legs = (run, payload = {}) => rustLegs({ repository: "o/r", sha: "c".repeat(40), ...run }, payload).map((leg) => leg.label);
+  const every = RUST_LEGS.map((leg) => leg.label);
+  const linux = ["ubuntu-latest"];
+  const into = (ref) => ({ pull_request: { base: { ref } } });
+
+  it("are every leg on a push to main, alpha or a pilot branch, on a pull request into main and on a run started by hand", () => {
+    for (const branch of ["main", "alpha", "pilot/week-1"]) assert.deepEqual(legs({ event: "push", branch }), every, branch);
+    assert.deepEqual(legs({ event: "pull_request", branch: "1/merge" }, into("main")), every);
+    assert.deepEqual(legs({ event: "workflow_dispatch", branch: "feat/x" }), every);
+  });
+
+  it("are Linux alone on an item branch's push and on a pull request into anything but main", () => {
+    for (const branch of ["feat/lane-diff", "fix/x", "ci/alpha", "chore/deps", "cloud/format", "alphabet"]) {
+      assert.deepEqual(legs({ event: "push", branch }), linux, branch);
+    }
+    assert.deepEqual(legs({ event: "pull_request", branch: "1/merge" }, into("alpha")), linux);
+    assert.deepEqual(legs({ event: "pull_request", branch: "1/merge" }, {}), linux);
+  });
+
+  it("reach $GITHUB_OUTPUT as one line of JSON, beside the areas", () => {
+    const script = join(dirname(fileURLToPath(import.meta.url)), "changed-areas.mjs");
+    const env = { ...process.env, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF_NAME: "feat/x", GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "c".repeat(40) };
+    delete env.GITHUB_EVENT_PATH;
+    const out = spawnSync(process.execPath, [script], { env, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    const line = out.stdout.split("\n").find((l) => l.startsWith("rust_matrix="));
+    assert.ok(line, out.stdout);
+    assert.deepEqual(JSON.parse(line.slice("rust_matrix=".length)), RUST_LEGS);
   });
 });
