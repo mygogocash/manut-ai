@@ -8,3 +8,11 @@ minimumReleaseAgeExclude:
   - "@codemirror/lang-markdown@6.5.3"
 patchedDependencies:
   mdast-util-gfm-autolink-literal@2.1.2: patches/mdast-util-gfm-autolink-literal@2.1.2.patch
+# Below 8.23.0, ws buffers a pong for every ping that a malicious peer sends while it stops reading, until the process
+# runs out of memory (GHSA-37g9-w4hg-h9qr, Dependabot alert 9, item 204). The only package here that brings ws is
+# miniflare, which wrangler and @cloudflare/vitest-plugin run for the API's local server and tests. Every miniflare
+# release up to 5.20261129.0-beta (1 Dec 2026) pins ws to exactly 8.21.0, so no upgrade of those packages reaches the
+# fix. The selector matches only a request for a ws below 8.23.0, so once a miniflare release asks for 8.23.0 or later,
+# `pnpm install` warns that this override matched no dependency: delete it then and install again.
+overrides:
+  "ws@<8.23.0": "^8.23.0"
