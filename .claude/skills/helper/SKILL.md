@@ -37,7 +37,14 @@ agent in a mode that skips its asks, never force a removal or a push.
   the app's window.
 - Playwright: update and run only the specs you change. If you change a menu, a Settings page, the chat box or a
   lane's life, find the specs that assert it (`grep -rl` in `apps/desktop/e2e`) and run those.
-- Before you push, unless your brief asks for the whole gate: every test file you touched, the type check
+- Lint: `pnpm lint` (oxlint, type-aware, the three apps and every package) must exit 0 before you push. It takes about
+  3 seconds with a warm cache and about 7 with a cold one, so run it as you go and not only at the end. Every rule that
+  is on is an error (item 211, 2 Dec 2026). Fix what it finds in the code, never by weakening a test. Where a finding is
+  right but the code should stay as it is, allow that one line with `// oxlint-disable-next-line <rule>` and a sentence
+  saying why. A rule that does not fit this codebase is turned off in `.oxlintrc.json` with its reason beside it and a
+  row in your item's decisions file, not on a line of your own. CI does not run it yet (row 208 adds the job), so your
+  run is the only gate.
+- Before you push, unless your brief asks for the whole gate: every test file you touched, `pnpm lint`, the type check
   (`pnpm --config.verify-deps-before-run=false typecheck`, or the desktop's alone when you changed only the desktop),
   the whole Rust suite if you changed Rust, and the Playwright specs you changed or that assert what you changed. Say
   in your report exactly what you ran, with counts. CI then runs the whole check on GitHub when you push (every

@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import type { Job } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
-import { LOADING, load, type Load } from "./load";
+import { LOADING, type Load } from "./load";
 import { JobView, jobQuestion, type JobViewProps } from "./JobPage";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;

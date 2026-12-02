@@ -56,14 +56,14 @@ export function readPrefs(store: Store | undefined = browserStore()): VoicePrefs
   try {
     const lang = store?.getItem(LANG_KEY);
     const where = store?.getItem(WHERE_KEY);
-    let voices: VoicePrefs["voices"] = {};
+    const voices: VoicePrefs["voices"] = {};
     const raw = store?.getItem(VOICES_KEY);
     if (raw) {
       const parsed: unknown = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
         for (const l of SPOKEN) {
           const v = (parsed as Record<string, unknown>)[l];
-          if (typeof v === "string" && v) voices = { ...voices, [l]: v };
+          if (typeof v === "string" && v) voices[l] = v;
         }
       }
     }

@@ -13,7 +13,7 @@ import { refKey } from "../chat/box/threadContext";
 import { setLang } from "../i18n";
 import { LIST_KEY } from "./list";
 import type { McpCall, McpShell } from "./shell";
-import { createMcp, NOT_YET, type McpDeps } from "./store";
+import { createMcp, type McpDeps } from "./store";
 
 setLang("en");
 beforeEach(() => resetMcpAsks());
@@ -110,7 +110,7 @@ function make(over: Partial<McpDeps> = {}) {
   });
   const call = (id: string, tool: McpCall["tool"], args: Record<string, unknown> = {}) => {
     s.waiting.add(id);
-    m.call({ id, tool, args, program: CLAUDE });
+    void m.call({ id, tool, args, program: CLAUDE });
   };
   return { m, s, chats, notified, storage, call, routed, running, opened };
 }
@@ -132,7 +132,7 @@ describe("a program waiting to be let in", () => {
     expect(notified).toEqual(["tm-1"]);
     expect(s.replies).toEqual([]);
     // the same call handed over twice is one card
-    m.call({ id: "tm-1", tool: "let_in", args: {}, program: CLAUDE });
+    void m.call({ id: "tm-1", tool: "let_in", args: {}, program: CLAUDE });
     expect(m.getSnapshot().cards).toHaveLength(1);
   });
 

@@ -107,7 +107,8 @@ describe("a phone's push address", () => {
     const h = macHarness();
     const phone = await phoneWithPush(h);
     h.relay.tellMac({ t: "webpush", v: 1, id: phone.deviceId, endpoint: null });
-    await waitFor(() => !(phone.deviceId! in h.pushes.book));
+    const device = phone.deviceId!;
+    await waitFor(() => !(device in h.pushes.book));
     expect(h.remote.snapshot().phones[0]?.push).toBe(false);
     await openAsk(h);
     expect(h.relay.sent("push")).toEqual([]);

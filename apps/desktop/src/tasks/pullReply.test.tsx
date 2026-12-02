@@ -68,6 +68,8 @@ describe("item 158's exact asks", () => {
     const { host, calls } = make();
     const ask = await host.pullActionAsk({ repo: "o/r", number: 12, action: actions[0] });
     let release!: (ask: PullActionAsk) => void;
+    // The host's own properties are copied on purpose: only these two of its calls are replaced.
+    // oxlint-disable-next-line typescript/no-misused-spread
     const flow = new PullActionFlow({ ...host, pullActionAsk: () => new Promise((resolve) => { release = resolve; }), pullActionWithdraw: (id) => host.pullActionWithdraw(id) });
     const opening = flow.open(ask.request);
     await flow.close(); release(ask); await opening;

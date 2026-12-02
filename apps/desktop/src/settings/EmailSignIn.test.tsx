@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { EmailFailure } from "../runtime/http/session";
-import { EmailSignIn, EmailSignInView, noticeWords, type EmailSignInViewProps } from "./EmailSignIn";
+import { EmailSignIn, EmailSignInView, type EmailSignInViewProps } from "./EmailSignIn";
 import type { EmailFlowState, Notice } from "./emailFlow";
 
 const words = (html: string) =>

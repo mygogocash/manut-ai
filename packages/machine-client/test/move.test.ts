@@ -67,7 +67,7 @@ it("reads a plan whole or not at all, keeps only the fields it knows, and refuse
     { patch: { ...p.patch, files: [{ path: "../x", bytes: 1 }] } }, { patch: { ...p.patch, files: [{ path: ".git/hooks/pre-commit", bytes: 1 }] } },
     { files: [{ path: "/etc/passwd", bytes: 1, sha256: HEX, exec: false }] }, { files: [{ path: "a/../b", bytes: 1, sha256: HEX, exec: false }] }, { files: [{ path: ".GIT/config", bytes: 1, sha256: HEX, exec: false }] },
     { files: [{ path: "a\\b", bytes: 1, sha256: HEX, exec: false }] }, { files: [{ path: "ok.txt", bytes: 1, sha256: "xyz", exec: false }] }, { files: [{ path: "ok.txt", bytes: 1, sha256: HEX, exec: "yes" }] },
-    { files: Array(2001).fill({ path: "a.txt", bytes: 1, sha256: HEX, exec: false }) }, { held: [{ path: "a", why: "weird", in: "file" }] }, { held: [{ path: "a", why: "key", in: "elsewhere" }] }, { held: [{ path: "a\nb", why: "key", in: "file" }] },
+    { files: Array.from({ length: 2001 }, () => ({ path: "a.txt", bytes: 1, sha256: HEX, exec: false })) }, { held: [{ path: "a", why: "weird", in: "file" }] }, { held: [{ path: "a", why: "key", in: "elsewhere" }] }, { held: [{ path: "a\nb", why: "key", in: "file" }] },
     { leftOut: [{ path: "a", why: "weird" }] }, { leftOut: [{ path: 7, why: "link" }] },
   ];
   for (const edit of bad) expect(readMovePlan({ ...p, ...edit }), JSON.stringify(edit).slice(0, 100)).toBeNull();
