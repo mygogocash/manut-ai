@@ -63,7 +63,9 @@ Always ask the owner first:
 
 ## Working without the owner
 
-Work in small commits on a branch per week or per feature (`pilot/week-1`), push after each green test run, and
-keep one draft pull request per branch whose description lists what is done, what is left and what needs the
-owner. When something needs the owner, write it under "Needs the owner" in the pull request and carry on with
+Work in small commits on a branch per item, made from `alpha`, the one working branch (the owner, 2 Dec 2026: `main` is
+production, and alpha goes to it through a release pull request when the owner decides; `pilot/week-1`, the working
+branch before it, is frozen). Push after each green test run, and keep one draft pull request per branch, into `alpha`
+and linked to its ticket, whose description lists what is done, what is left and what needs the owner. When something
+needs the owner, write it under "Needs the owner" in the pull request and carry on with
 everything that does not depend on the answer.

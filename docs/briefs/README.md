@@ -6,6 +6,11 @@ the spec. The item's row in `docs/plan.md` and the design section the brief name
 the lead's calls for that item. An item restarted by another helper keeps its first brief and gains one that says what
 changed (what was left, why the first one stopped). Remove an item's briefs once it merges.
 
+Each item merges through its own pull request into `alpha`, the working branch since 2 Dec 2026 (the owner: `main` is
+production, and `pilot/week-1` is frozen at 2e330d38, where alpha started). A brief written before then that says
+`pilot/week-1` for the working branch means `alpha`: merge `origin/alpha` into the item's branch, and open its pull
+request into alpha (`.claude/skills/lead-merge/scripts/open-pr.sh`).
+
 Helpers run on another signed-in Claude account (Codex was retired by the owner on 1 Dec; a brief named `-codex` is history)
 with `claude-run.sh` beside it, each with its brief on standard input.
 
@@ -14,4 +19,4 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 | 99c | `fix/keys-review` | [99c-sonnet.md](99c-sonnet.md) | Sonnet on sub2, started 09:55 UTC |
 | 109a | `fix/hooks-review` | [109a-opus.md](109a-opus.md) | Opus on sub2, started 09:55 UTC |
 | 110a | `fix/sims-review` | [110a-opus.md](110a-opus.md), then [110a-opus-followup.md](110a-opus-followup.md) (item 110's ETXTBSY test flake, given when the first run reports) | Opus on sub4, started 09:55 UTC |
-| The lead's routine: one pull request per ticket (the owner, 2 Dec) | `chore/one-pr-per-ticket` | [one-pr-per-ticket-opus.md](one-pr-per-ticket-opus.md) | Opus on sub4, started 10:07 UTC |
+| 196. The lead's routine: one pull request per ticket, and alpha as the working branch (the owner, 2 Dec) | `chore/one-pr-per-ticket` | [one-pr-per-ticket-opus.md](one-pr-per-ticket-opus.md) | Opus on sub4, started 10:07 UTC |

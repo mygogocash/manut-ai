@@ -5,9 +5,13 @@ description: The lead's routine for one plan item in Manut AI - start a helper's
 
 # Merging an item as the lead
 
-One item is one branch in one worktree and one pull request, built by a helper, merged by the lead. `docs/handoff.md`
-says what runs now and
-`docs/plan.md` has the items. The owner merges to `main`; the lead never does.
+One item is one branch in one worktree and one pull request, built by a helper, merged by the lead into `alpha`, the
+working branch. `docs/handoff.md` says what runs now and `docs/plan.md` has the items. The owner, 2 Dec 2026: `main` is
+production, and alpha goes to it through a release pull request when the owner decides; `pilot/week-1`, the working
+branch until then, is frozen at 2e330d38, where alpha started, and is never pushed again. The owner merges to `main`;
+the lead never does. A release pull request comes from a branch made at alpha's commit, never from alpha itself: the
+repository deletes a merged pull request's head branch, as merging #1 deleted `pilot/week-1` on 26 Nov
+(`docs/decisions/2026-12-02-owner-answers.md`).
 
 Scripts are in `scripts/` beside this file. Section 4 says when the lead need not review an item at all. Run them from anywhere but `open-pr.sh`, which runs in the item's worktree; they know the paths on the owner's Mac but one: the lead's own worktree, which the merging scripts take in `LEAD_WORKTREE` (since 27 Nov 2026 each lead session works in a worktree of its own, a Paradev workspace for one, rather than T3 Code's one fixed folder).
 
@@ -47,7 +51,7 @@ one or two at once.
 The order since 26 Nov 2026 (item 126): **the helper merges the lead's branch in and pushes, CI checks that commit on
 GitHub, and the lead merges on green**, since 2 Dec 2026 through the item's own pull request, which the helper opens
 (step 4). CI runs on every push of a `feat/`, `fix/`, `refactor/`, `test/`, `docs/`, `ci/` or `chore/` branch, measured
-from the newest green commit of `pilot/week-1` the branch holds, so several items are checked at once in the cloud
+from the newest green commit of `alpha` the branch holds, so several items are checked at once in the cloud
 instead of one at a time on this Mac. CI runs everything the gate does, and the browser specs the gate never ran.
 
 Read its report for what it did NOT do or could not check, then:
@@ -57,7 +61,7 @@ Read its report for what it did NOT do or could not check, then:
    request as a reviewer's.
 2. Make sure the item's branch holds the lead's newest commit. The helper merged it in before pushing; if the lead's
    branch has moved since, merge it again in the item's worktree (`git fetch origin && git merge --no-edit
-   origin/pilot/week-1`, since the lead pushes each merge there) and push. Conflicts are nearly always two items adding at one place:
+   origin/alpha`, since the lead pushes each merge there) and push. Conflicts are nearly always two items adding at one place:
    ```bash
    .claude/skills/lead-merge/scripts/keep-both.py $(git diff --name-only --diff-filter=U -- apps/desktop/src/i18n)
    ```
@@ -100,14 +104,14 @@ Read its report for what it did NOT do or could not check, then:
 
    **One pull request per ticket.** The owner, 2 Dec 2026: "next time we should not put as big PR when done 1 pr should
    match with 1 ticket". Each plan item (each GitHub issue the backlog sync keeps, `[id]` in its title) merges through
-   its own pull request into `pilot/week-1`, linked to its issue, on its own green CI run. No item's branch merges
-   without its pull request, and items are never sent together. The base is named once, in `scripts/item-pr.sh`: the
-   owner has not yet said whether these pull requests go into `pilot/week-1` or `main`. For one item:
+   its own pull request into `alpha`, linked to its issue, on its own green CI run. No item's branch merges without its
+   pull request, and items are never sent together. The working branch is named once, in `scripts/item-pr.sh`, which
+   stops every script that reads it if it ever names `main` or a `pilot/` branch. For one item:
 
    - The helper merges the lead's branch in, pushes, and opens its pull request from its worktree (the `helper` skill):
      `open-pr.sh <branch> <issue number or -> <title> <body file>` opens a draft through the REST API, with
-     `Closes #N` in its body, and comments `@coderabbitai review`, since CodeRabbit skips pull requests into
-     `pilot/week-1` until it is asked. With one already open it prints that one and opens none.
+     `Closes #N` in its body, and comments `@coderabbitai review`, since CodeRabbit does not review a draft on its own
+     (nor did it any pull request into `pilot/week-1`). With one already open it prints that one and opens none.
    - CI runs on the push and CodeRabbit reviews; the lead reads both, as in steps 1 and 3.
    - `finish-item.sh` merges only through that one pull request, marking it ready first if it is a draft (section 3).
    - The marks and the push (section 3): GitHub marks the pull request merged once the push carries its head into its
@@ -131,7 +135,7 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
 2. `LEAD_WORKTREE=<the lead's worktree> .claude/skills/lead-merge/scripts/finish-item.sh --ci <item worktree> <message file>`:
    refuses unless the item is a helper's worktree `start-item.sh` made (`~/.t3/worktrees/manut-ai/cc-item…`), never the
    lead's own or a session's shared one, since it removes the item's worktree at the end; requires the item's head to be
-   the branch's head on GitHub, and the branch to have exactly one open pull request, into `pilot/week-1`, with its head
+   the branch's head on GitHub, and the branch to have exactly one open pull request, into `alpha`, with its head
    at that commit (read through the REST API before the wait and again just before the merge; with none, it says how to
    open one); waits for CI's run of exactly that commit and refuses unless it is green; marks a draft pull request ready
    (`gh pr ready`) only after every check has passed; merges that commit `--no-ff`, checks the merged tree is the checked
@@ -139,7 +143,8 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    request closed, moved or retargeted meanwhile refuses the merge. The lead's worktree must be on its own branch, never
    `main` or a detached head, and is checked again right before the merge: still on that branch and clean (item 173).
    Without `--ci` (when CI is down) it trusts the gate, pushes the branch itself, and requires the same pull request. The
-   item's branch stays on GitHub until step 4, as deleting the branch of an open pull request closes it unmerged.
+   item's branch stays on GitHub until step 4, as deleting the branch of an open pull request closes it unmerged (#143,
+   2 Dec 2026, when this script still deleted it first). It never takes `main`, `alpha` or a `pilot/` branch as an item's.
 3. Mark `docs/plan.md` (the row to `done`, with one line on what merged and what is still open) and `docs/handoff.md`
    (the running list, the Merged list, anything the owner must do), then refresh the backlog:
    `python3 .claude/skills/lead-merge/scripts/backlog.py` writes `docs/backlog.md` from the plan (`--check` exits 1 when it is
@@ -148,18 +153,19 @@ life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). 
    what it waits on and by area, on the organization's project "Manut AI backlog"; `--dry-run` first if unsure; it reads the
    board once and edits only what differs, since every session shares the owner's hourly GraphQL limit, and
    `github_backlog_test.py` beside it tests that). Commit, then push:
-   `git push origin HEAD:pilot/week-1` from the lead's worktree. A run on `pilot/week-1` is never cancelled by the next
-   push: one runs, the newest waits, and a run already waiting is replaced by a newer one, so quick merges are all
-   covered by the runs that finish (each measures from the last green commit). Since 30 Nov 2026 a push to the pilot
-   branch is measured from the merged item's green head when that leaves fewer files (`.github/scripts/changed-areas.mjs`),
+   `git push origin HEAD:alpha` from the lead's worktree. A run on `alpha` is never cancelled by the next push: one
+   runs, the newest waits, and a run already waiting is replaced by a newer one, so quick merges are all covered by the
+   runs that finish (each measures from the last green commit). Since 30 Nov 2026 a push to the working branch is
+   measured from the merged item's green head when that leaves fewer files (`.github/scripts/changed-areas.mjs`),
    so a merge and its marked plan run only the docs' two short jobs instead of checking the item again.
 4. Delete each merged item's branch on GitHub, with the numbers `finish-item.sh` printed:
    `.claude/skills/lead-merge/scripts/delete-merged.sh <number>...` waits for GitHub to show each pull request merged
    (the push carried its head into its base) and only then deletes its branch. Usually GitHub has already: the
    repository deletes a merged pull request's branch itself (`delete_branch_on_merge`; #131's went three seconds after
-   its merge), and the script counts a branch already gone, or gone meanwhile, as done. It keeps a branch that moved
-   since, and never deletes `main`, a `pilot/` or a `cloud/` branch. The item's issue is closed by `github-backlog.py`
-   from the plan (step 3), since GitHub closes an issue from `Closes #N` only for a pull request into `main`.
+   its merge, and #143's once alpha was pushed), and the script counts a branch already gone, or gone meanwhile, as
+   done. It keeps a branch that moved since, and never deletes `main`, `alpha`, a `pilot/` or a `cloud/` branch. The
+   item's issue is closed by `github-backlog.py` from the plan (step 3), since GitHub closes an issue from `Closes #N`
+   only for a pull request into `main`.
 5. Start the next item.
 
 ## 4. Low-risk work merges itself (item 130)
@@ -188,18 +194,18 @@ Which to use:
 | When | Run |
 | --- | --- |
 | A helper reports a docs item, or a refactor the lead has read and means to merge on CI alone (write `Risk: refactor` as the last paragraph of the merge message); either way through its own pull request | `LEAD_WORKTREE=<the lead's worktree> auto-merge.sh [--dry-run] [--no-push] <item worktree> <message file>` instead of `finish-item.sh --ci` |
-| Dependabot's pull requests into `pilot/week-1` are waiting | `LEAD_WORKTREE=<the lead's worktree> auto-merge-dependabot.sh` (a dry run: lists what it would merge and what is left for the lead), then the same with `--yes` |
+| Dependabot's pull requests into `alpha` are waiting | `LEAD_WORKTREE=<the lead's worktree> auto-merge-dependabot.sh` (a dry run: lists what it would merge and what is left for the lead), then the same with `--yes` |
 | A feature, anything that touches security, a Settings page, words, a permission, CI or these rules | `finish-item.sh --ci` after the lead's own review and CodeRabbit's, as in section 3 |
 
 `auto-merge.sh` refuses, and prints why, unless both worktrees are clean, the lead's branch is in the item's, the message
 has a `Co-Authored-By` line, the LEAD's copy of the classifier (never the branch's) answers `low`, the item's branch has
-its one open pull request into `pilot/week-1` at the head (read before CI's wait), and `ci-wait.sh` reports a green run
-of the exact head. It then runs `finish-item.sh --ci`, pushes the lead's branch to `pilot/week-1` (a fast-forward) and
+its one open pull request into `alpha` at the head (read before CI's wait), and `ci-wait.sh` reports a green run of the
+exact head. It then runs `finish-item.sh --ci`, pushes the lead's branch to `alpha` (a fast-forward) and
 runs `delete-merged.sh` for the pull request; `--no-push` leaves the push, and the branch, for when the lead has marked
 the plan and handoff. `--dry-run` prints the classifier's decision and stops, with no read of the pull request, no wait
 for CI and no merge.
 
-`auto-merge-dependabot.sh` lists Dependabot's open pull requests into `pilot/week-1`, fetches each head, and merges
+`auto-merge-dependabot.sh` lists Dependabot's open pull requests into `alpha`, fetches each head, and merges
 only those the classifier calls `low` with a green pull request run on that head, using `gh pr merge --merge
 --match-head-commit <sha>`. Dependabot's branches are not ones CI runs on a push of, so it reads the pull request's own
 run (`CI_WAIT_EVENTS` in `ci-wait.sh`). A run still going is listed as waiting: run it again, or pass `--wait`. If
@@ -222,7 +228,8 @@ Their tests run against local repositories and a stand-in `gh` (`scripts/stand-i
 request's rules (`open-pr.sh`, the check in `finish-item.sh`, `delete-merged.sh`) are tested beside the scripts:
 `node --test .claude/skills/lead-merge/scripts/item-pr.test.mjs`. The rest are in `.github/scripts/lead-merge.test.mjs`
 (which imports the first, so the root `pnpm test`, CI's Desktop tests job and `gate.sh` run both) and
-`.github/scripts/auto-merge.test.mjs`. Run all three after changing a script here.
+`.github/scripts/auto-merge.test.mjs`. Run all three after changing a script here, and
+`python3 .claude/skills/lead-merge/scripts/github_backlog_test.py` after changing the backlog sync.
 
 ## When the Mac or the account stops
 

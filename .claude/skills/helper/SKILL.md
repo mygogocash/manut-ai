@@ -84,15 +84,15 @@ list names only.
   `mktemp -d` and use `git commit -F <file>`.
 - End each message with `Co-Authored-By:` and the model you are, for example
   `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
-- When those checks are green, merge the lead's branch in (`git fetch origin && git merge --no-edit origin/pilot/week-1`,
-  since the lead pushes each merge there, unless your brief names another), so CI checks the very commit the lead will merge, and run your tests again if the merge
-  brought anything in. Then push your branch: `git push -u origin <your branch>`. CI runs on every push of a `feat/`,
-  `fix/`, `refactor/`, `test/`, `docs/`, `ci/` or `chore/` branch, measured from the newest green `pilot/week-1` commit
-  your branch holds.
+- When those checks are green, merge the lead's branch in (`git fetch origin && git merge --no-edit origin/alpha`,
+  since the lead pushes each merge to alpha, the working branch since 2 Dec 2026, unless your brief names another), so
+  CI checks the very commit the lead will merge, and run your tests again if the merge brought anything in. Then push
+  your branch: `git push -u origin <your branch>`. CI runs on every push of a `feat/`, `fix/`, `refactor/`, `test/`,
+  `docs/`, `ci/` or `chore/` branch, measured from the newest green `alpha` commit your branch holds.
 - Then open your item's pull request, once, from your worktree:
   `.claude/skills/lead-merge/scripts/open-pr.sh <your branch> <issue number> "<title>" <body file>`. The owner asked on
   2 Dec 2026 for one pull request per ticket ("1 pr should match with 1 ticket"), and the lead merges an item only
-  through its own. The script opens a draft into `pilot/week-1` through GitHub's REST API (never `gh pr create`: every
+  through its own. The script opens a draft into `alpha` through GitHub's REST API (never `gh pr create`: every
   session shares the owner's hourly GraphQL limit), with `Closes #<issue>` in its body, and asks CodeRabbit to review it.
   Your brief gives the issue number (the item's GitHub issue, whose title starts with its `[id]`); with none, pass `-`
   and say so in your report rather than guessing one. The title is that issue's; the body file, written in
@@ -101,8 +101,8 @@ list names only.
 - Wait for the push's CI run: `.claude/skills/lead-merge/scripts/ci-wait.sh <your branch>` prints each job and exits 0
   only when green. A red job is yours: read it (`gh run view <id> --log-failed`), fix it, push, and wait again. Say in
   your report the run's id and that it is green.
-- Never push to `main` or `pilot/week-1`, never mark your pull request ready, merge, deploy, tag, publish a release or
-  change a GitHub setting: the lead marks it ready and merges it.
+- Never push to `main`, `alpha` or `pilot/week-1` (frozen since 2 Dec 2026), never mark your pull request ready, merge,
+  deploy, tag, publish a release or change a GitHub setting: the lead marks it ready and merges it.
 
 ## If it does not fit
 
