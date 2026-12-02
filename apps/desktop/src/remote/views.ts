@@ -41,6 +41,12 @@ const wordOf = (error: unknown): ViewWord | null => {
   const word = typeof error === "string" ? error : error instanceof Error ? error.message : null;
   return VIEW_WORDS.includes(word) ? (word as ViewWord) : null;
 };
+/** Why an opening opened nothing, each said to the viewer as it is, where any other failure is thrown and said as
+ *  `not_taken`, the words for an act the Mac did not take (item 110b):
+ *  - `busy`: this session has a view of that preview or simulator open or still opening (item 110a).
+ *  - `one_preview`: the Mac shows one preview at a time, whatever its port and whoever opened it, and one is open now. The
+ *    shell refuses such an opening with `busy` (`prepare` in preview_view.rs), the word a simulator doing another press has. */
+export type OpenWord = "busy" | "one_preview";
 /** What a view is of, for one device on one session: each view keeps a picture of up to 4 MiB and asks its host for a new
  *  one each second (`simctl io` or `adb screencap` for a phone simulator), so a session holds one view of each target and no
  *  more (item 110a), as 108g's preview window is one. */
@@ -91,23 +97,32 @@ export class MachineViews {
     if (t.may()) { void this.close(view).catch(() => undefined); return null; }
     return t;
   }
-  /** Opens a view of `target` for `device` on `session`: its name, or null when that session already has a view of the same
-   *  target open or opening (item 110a), which the server refuses as busy. */
-  async open(device: string, session: string, target: ViewTarget, may: () => string | null): Promise<string | null> {
+  /** Opens a view of `target` for `device` on `session`: its name, or the word for why nothing was opened (`OpenWord`),
+   *  which the server refuses the opening with. */
+  async open(device: string, session: string, target: ViewTarget, may: () => string | null): Promise<{ view: string } | OpenWord> {
     if (may()) throw new Error("level");
     // Looked at and reserved with nothing awaited between, so two openings that arrive together cannot both pass.
     const key = viewKey(device, session, target);
-    if (this.#opening.has(key) || [...this.#live.values()].some((t) => t.key === key)) return null;
+    if (this.#opening.has(key) || [...this.#live.values()].some((t) => t.key === key)) return "busy";
     this.#opening.add(key);
     try {
       // The native host resolves a port from live Previews roots and their listeners, and constructs loopback itself; a
       // simulator only from the shell's own list of this Mac's devices that are on.
-      const { view: native } = await this.host.open(target);
+      let native: string;
+      try {
+        ({ view: native } = await this.host.open(target));
+      } catch (error) {
+        // The Mac's one preview window is open: through the server's catch this was `not_taken`, which tells the person the
+        // Mac could not do it, where a second opening of the same view was `busy` (item 110b). Only a preview's host says
+        // this; a simulator's opening refused so is not one this knows, and stays thrown.
+        if ("port" in target && wordOf(error) === "busy") return "one_preview";
+        throw error;
+      }
       if (may()) { await this.host.close(native); throw new Error("closed"); }
       const view = crypto.randomUUID();
       const t: Live = { view, native, device, session, held: false, active: true, may, timer: null, last: null, frame: null, reading: false, io: Promise.resolve(), key };
       this.#live.set(view, t); this.#arm(t);
-      return view;
+      return { view };
     } finally {
       this.#opening.delete(key);
     }

@@ -325,15 +325,38 @@ it("two openings of one thing that arrive together on one session open it once, 
   const first = s.views.open(A, "one", { port: 3000 }, () => null);
   await vi.waitFor(() => expect(s.host.open).toHaveBeenCalledTimes(1));
   // The first is still opening, so the second is refused before anything is awaited.
-  expect(await s.views.open(A, "one", { port: 3000 }, () => null)).toBeNull();
+  expect(await s.views.open(A, "one", { port: 3000 }, () => null)).toBe("busy");
   finish();
-  expect(await first).toMatch(/^[0-9a-f-]{36}$/);
+  expect(await first).toEqual({ view: expect.stringMatching(/^[0-9a-f-]{36}$/) });
   expect(s.host.open).toHaveBeenCalledTimes(1);
   // An opening the shell refuses gives its place back: the next opening of that simulator is served.
   const sim = { simulator: "android:Pixel_Test_API_36" };
   s.host.open.mockRejectedValueOnce("not_on");
   await expect(s.views.open(A, "one", sim, () => null)).rejects.toBe("not_on");
-  expect(await s.views.open(A, "one", sim, () => null)).toMatch(/^[0-9a-f-]{36}$/);
+  expect(await s.views.open(A, "one", sim, () => null)).toEqual({ view: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+});
+it("a preview the Mac refuses because its one preview window is open is refused as one_preview, never as not taken, and keeps nothing back (item 110b)", async () => {
+  // The shell's word for it is `busy` (`prepare` in preview_view.rs), which Tauri hands back as the rejection itself; the
+  // page's own code would throw it as an Error. Another port on this session, and any port on another, meet that one window.
+  for (const busy of ["busy", new Error("busy")]) {
+    const s = await setup();
+    await s.opened();
+    const actOn = async (p: Record<string, unknown>, session: string) => {
+      const c = await s.send(p, A, session);
+      return c.t === "challenge" ? s.send({ ...p, passkey: await s.sign(c) }, A, session) : c;
+    };
+    for (const [target, session] of [[{ port: 3001 }, "one"], [{ port: 3000 }, "two"]] as const) {
+      s.host.open.mockRejectedValueOnce(busy);
+      // Its own word, so the phone says the Mac shows one preview at a time: `not_taken` said the Mac could not do it.
+      expect(await actOn({ t: "view_open", ...target }, session), `${JSON.stringify(target)} ${session}`).toMatchObject({ t: "refused", reason: "one_preview" });
+    }
+    // Nothing was opened or kept back: once the window is free, that port opens on this session.
+    expect(s.host.close).not.toHaveBeenCalled();
+    expect(await s.act({ t: "view_open", port: 3001 })).toMatchObject({ t: "done", view: expect.any(String) });
+    // A simulator's host has no one window, and refuses no opening so: one that did is not a word this knows.
+    s.host.open.mockRejectedValueOnce(busy);
+    expect(await s.act({ t: "view_open", simulator: "android:Pixel_Test_API_36" })).toMatchObject({ t: "refused", reason: "not_taken" });
+  }
 });
 it("a Take control the machine refuses because another view holds the simulator is refused as busy, and the view stays, armed with nothing (item 110a)", async () => {
   // Tauri hands the shell's word back as the rejection itself, so both forms of it are read the same way.

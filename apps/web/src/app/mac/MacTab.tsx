@@ -87,6 +87,8 @@ const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
   no_answer: "warn",
   uncertain: "warn",
   in_use: "warn",
+  already_open: "warn",
+  one_preview: "warn",
   too_long: "warn",
 };
 

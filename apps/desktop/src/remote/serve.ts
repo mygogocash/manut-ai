@@ -398,12 +398,13 @@ export class Server {
         const views = this.#deps.views;
         if (!views) return refuse("not_offered");
         if (name === "view_open") {
-          const view = await views.open(device, sessionId, payload as ViewTarget, may);
-          // This session has a view of that preview or simulator already, or one opening (item 110a). Nothing was opened, so
+          const opened = await views.open(device, sessionId, payload as ViewTarget, may);
+          // Refused by the word that says why (views.ts `OpenWord`): this session has a view of that preview or simulator
+          // already, or one opening (item 110a), or the Mac's one preview window is open (item 110b). Nothing was opened, so
           // it renews nothing.
-          if (view === null) return refuse("busy");
+          if (typeof opened === "string") return refuse(opened);
           current.last = this.#deps.now();
-          return [{ t: "done", id, view }];
+          return [{ t: "done", id, view: opened.view }];
         }
         const p = payload as { view: string; action: ViewAction };
         const result = name === "view_input" ? await views.action(device, sessionId, p.view, p.action)
