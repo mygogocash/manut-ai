@@ -39,7 +39,9 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   test flake below; and 196 (`chore/one-pr-per-ticket`, Opus on sub4, #150), the lead's routine under the owner's two
   rules of 2 Dec (one pull request per ticket; alpha as the working branch). Each is reviewed by a fresh reviewer and
   CodeRabbit before it merges alone; both wait for sub4's five-hour window, which ran out at 13:14 UTC (it resets at
-  14:30 UTC, and the lead resumes their sessions then). Built by the other lead session: 195
+  14:30 UTC, and the lead resumes their sessions then). Since 13:30 UTC on sub2: 99d (`fix/keys-review-2`, Sonnet) and
+  109b (`fix/hooks-review-2`, Opus), what the reviews of 99c and 109a left; their helpers open their own pull requests
+  into alpha. Built by the other lead session: 195
   (`ci/alpha`, #148), CI, the nightly build, the dev deploy and Dependabot moved to alpha (until it lands a push to
   alpha runs no CI; pull requests into alpha do), and 200, alpha promoted to `main` automatically on every green run
   (the owner's choice of 2 Dec).
@@ -48,7 +50,7 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   board changes); #145, item 194, the one `CI result` check `main`'s ruleset can require (on once a run into `main` has
   shown it); #151, item 99c, the Shortcuts page's review points (99d holds what its reviews left); #149, item 109a,
   what had to be fixed before webhooks are turned on (109b holds what its three reviews left, also before 192).
-- Next: 197 (`CI result` failing when an area is true but its job was skipped), 99d and 109b. Everything else waits on the
+- Next: 197 (`CI result` failing when an area is true but its job was skipped), after 195. Everything else waits on the
   owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
   secret any pushed branch's workflow can read; it belongs in a `release` environment limited to `main`) and 199 (a
   person's review of `.github/` changes before they reach `main`), then 191 (turn
