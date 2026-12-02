@@ -7,7 +7,7 @@ import { Machines } from "../src/machines";
 import { MachinePreview } from "../src/preview";
 import type { MacBackend } from "../src/remote";
 import type { MacLink, Message } from "../src/session";
-import { SIM_ID, SIM_LIST_MS, SIM_POWER_MS, readSimDevice, readSimListing, simTakesInput, simTypable } from "../src/simulators";
+import { SIM_ID, SIM_LIST_MS, SIM_POWER_MS, SIM_TEXT_PARTS, readSimDevice, readSimListing, simTakesInput, simTextRefusal, simTypable } from "../src/simulators";
 import { memoryVault } from "../src/vault";
 import { ManualClock, StandInPasskeys, settle } from "./kit";
 
@@ -44,6 +44,23 @@ describe("reading a listing", () => {
   it("says before sending what an Android device can be given to type", () => {
     expect(simTypable("hello world 100%sure ~")).toBe(true);
     for (const bad of ["", "สวัสดี", "café", "smile \u{1F600}", "tab\t", "a".repeat(4097)]) expect(simTypable(bad), bad).toBe(false);
+  });
+
+  it("counts a text's %s as the machine splits it, so more than seven are refused before sending (item 110a)", () => {
+    // The machine types a text in parts split before each `s` after a `%`, at most eight parts in one typing (`MAX_PARTS`).
+    expect(SIM_TEXT_PARTS).toBe(8);
+    for (const fits of ["%s".repeat(7), `a${"%s".repeat(7)}b`, "100%%sure ".repeat(7), "%".repeat(50), "s".repeat(50), "% s".repeat(20)]) {
+      expect(simTextRefusal(fits), fits).toBeNull();
+      expect(simTypable(fits), fits).toBe(true);
+    }
+    // Eight `%s` is nine parts, which the machine refuses as too long: said here first, with its own word.
+    for (const over of ["%s".repeat(8), `x${"%s".repeat(8)}`, "100%%sure ".repeat(8), "%s%%s%%%s%s%s%s%s%s"]) {
+      expect(simTextRefusal(over), over).toBe("too_long");
+      expect(simTypable(over), over).toBe(false);
+    }
+    // Text the keyboard cannot type is said as that first, as the machine checks it first.
+    expect(simTextRefusal(`สวัสดี${"%s".repeat(8)}`)).toBe("ascii");
+    expect(simTextRefusal("")).toBe("ascii");
   });
 });
 
@@ -104,6 +121,17 @@ describe("on a machine", () => {
       expect(await s.remote.powerSimulator(PIXEL, "erase" as never)).toBeNull();
       expect(await s.remote.powerSimulator("ios:booted", "boot")).toBeNull();
       expect(s.sent).toHaveLength(count);
+    } finally { s.machines.dispose(); }
+  });
+
+  it("says a simulator the machine calls busy is in use there, never answers waiting (item 110a)", async () => {
+    const s = await setup();
+    try {
+      const link = s.link(), asked = link.request.bind(link);
+      link.request = async (m, ms) => (m.t === "sim_power" && m.passkey ? { t: "refused", request: "sim_power", reason: "busy" } : asked(m, ms));
+      expect(await s.remote.powerSimulator(PIXEL, "shutdown")).toMatchObject({ t: "refused", reason: "busy" });
+      const view = s.remote.view;
+      expect(view.phase === "paired" ? view.operation.note : null).toBe("in_use");
     } finally { s.machines.dispose(); }
   });
 

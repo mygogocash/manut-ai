@@ -4,13 +4,20 @@
 // simulator. Erasing one is done on the machine itself, so it is not offered here.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { type MachinePreview, type MacRemote, type SimDevice, type SimListing, simTakesInput, simTypable } from "@manut/machine-client";
+import { type MachinePreview, type MacRemote, type SimDevice, type SimListing, simTakesInput, simTextRefusal } from "@manut/machine-client";
 import { OWNER_CARD, OWNER_TAP as TAP } from "../../ui/owner";
 import type { MacStrings } from "../strings";
 import { PreviewScreen } from "./Preview";
 
 const COLUMN: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
 const LIST_EVERY_MS = 5000;
+
+/** Why an Android device cannot be sent a text, in the person's words, said before anything is sent: a character it cannot
+ *  type, or more `%s` than one typing takes (item 110a), which the machine would otherwise refuse. */
+function typingNote(m: MacStrings, text: string): string | null {
+  const why = simTextRefusal(text);
+  return why === null ? null : why === "too_long" ? m.sims.tooLong : m.sims.ascii;
+}
 
 export function MachineSimulatorsPanel({ m, remote }: { m: MacStrings; remote: MacRemote }) {
   const [open, setOpen] = useState(false), [listing, setListing] = useState<SimListing | null>(null), [failed, setFailed] = useState(false);
@@ -62,7 +69,7 @@ export function MachineSimulatorsPanel({ m, remote }: { m: MacStrings; remote: M
       <p style={{ margin: 0, fontWeight: 600 }}>{preview.device.name}</p>
       {!simTakesInput(preview.device.id) && <p className="hint" style={{ margin: 0 }}>{m.sims.screenOnly}</p>}
       <PreviewScreen m={m} preview={preview.preview} close={close} controls={simTakesInput(preview.device.id)} closeLabel={m.sims.closeScreen}
-        typable={{ accepts: simTypable, note: m.sims.ascii }} />
+        typable={(text) => typingNote(m, text)} />
     </> : <>
       <div><button type="button" className="btn" style={TAP} aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? m.sims.close : m.sims.open}</button></div>
       {open && <div style={COLUMN}>

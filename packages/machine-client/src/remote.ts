@@ -112,7 +112,12 @@ export type AskNote =
   | "no_answer"
   /// Typing reached a phone simulator and did not finish, so some of it may have arrived (item 110): look before sending
   /// it again.
-  | "uncertain";
+  | "uncertain"
+  /// A view or a phone simulator is in use on the machine now (item 110a): another phone has control of it, this connection
+  /// already has its screen open, or it is busy with another press. Try again in a moment.
+  | "in_use"
+  /// The text has more `%s` than one typing into a phone simulator takes (item 110a): send it in shorter parts.
+  | "too_long";
 
 export interface AskState {
   readonly busy: "allow" | "no" | "answer" | null;
@@ -166,8 +171,13 @@ type Paired = Extract<MacView, { phase: "paired" }>;
 
 const IDLE: AskState = { busy: null, note: null, confirm: null };
 
-/// The Mac's refusal reasons (serve.ts, and every `DecisionChallenges.verify` refusal), as what the phone says.
-export function noteFor(reason: unknown): AskNote {
+/// The requests whose `busy` is a view or a simulator in use (item 110a), where any other request's is too many answers
+/// waiting for a passkey.
+const IN_USE: ReadonlySet<string> = new Set(["view_open", "view_input", "sim_power"]);
+
+/// The Mac's refusal reasons (serve.ts, and every `DecisionChallenges.verify` refusal), as what the phone says. `request` is
+/// the name of the request refused, when the caller knows it.
+export function noteFor(reason: unknown, request?: string): AskNote {
   switch (reason) {
     case "changed":
       return "changed";
@@ -183,7 +193,11 @@ export function noteFor(reason: unknown): AskNote {
     case "needs_update":
       return "needs_update";
     case "busy":
-      return "busy";
+      // A view or a simulator the machine says is busy: another phone holds its control, this connection has its screen open
+      // already, or it is doing another press (item 110a). Said as such, never as answers waiting, which it is not.
+      return request !== undefined && IN_USE.has(request) ? "in_use" : "busy";
+    case "too_long":
+      return "too_long";
     case "expired":
     case "unknown":
       return "late";
@@ -993,7 +1007,7 @@ export class MacRemote {
     state({ busy: true, note: null, confirm: null });
     const request = { t: name, ...payload };
     const finish = (answer: Message | null) => {
-      if (generation === this.#operationGeneration && this.#link === link) state({ busy: false, note: answer?.t === "done" || answer?.t === "pair_code" ? "done" : !answer ? "no_answer" : noteFor(answer.reason), confirm: null });
+      if (generation === this.#operationGeneration && this.#link === link) state({ busy: false, note: answer?.t === "done" || answer?.t === "pair_code" ? "done" : !answer ? "no_answer" : noteFor(answer.reason, name), confirm: null });
       return answer;
     };
     const first = await this.#ask(request, firstMs);

@@ -4,6 +4,10 @@ import { fromBase64Url } from "@manut/remote-channel";
 export const PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
 export const PREVIEW_PART = 32 * 1024;
 export const PREVIEW_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+/** The refusals of a click or typing after which the hold stands on the machine, so it stands here too: the page was still
+ *  loading (108l); typing reached a phone simulator and may have arrived in part (item 110); the simulator was busy with
+ *  another press; or the text had more `%s` than one typing takes (item 110a). Any other refusal says no hold stands. */
+const KEEPS_HOLD: ReadonlySet<unknown> = new Set(["loading", "uncertain", "busy", "too_long"]);
 export type ViewAction = { kind: "picture"; frame: string | null; offset: number }
   | { kind: "control"; held: boolean } | { kind: "click"; x: number; y: number } | { kind: "text"; text: string };
 type Message = Record<string, unknown>;
@@ -58,16 +62,23 @@ export class MachinePreview {
     return this.#input({ kind: "text", text });
   }
   /** Click and typing. A machine refuses an input of this shape when no hold stands there (it was dropped or the view
-   *  ended), so a refusal drops the local hold to match and the screen stops offering a hold that does nothing. The one
-   *  refusal that does not is `loading`: the page could not take this input yet, but the hold stands there, so it stands
-   *  here too and the person clicks again once the page has loaded. An answer that comes after the person pressed Take
-   *  control or let go again is of an older hold and changes nothing; no answer at all says nothing either way. */
+   *  ended), so a refusal drops the local hold to match and the screen stops offering a hold that does nothing. The
+   *  refusals that do not are `KEEPS_HOLD`'s: the machine kept the hold, so it stands here too and the person tries again
+   *  (once the page has loaded, the simulator is free, or the text is shorter). An answer that comes after the person
+   *  pressed Take control or let go again is of an older hold and changes nothing; no answer at all says nothing either way.
+   *
+   *  Dropping the hold here also lets go of it on the machine (item 110a): a refusal that never reached the view (a passkey,
+   *  a level), or an older machine that kept its hold through a refusal, would otherwise leave the machine showing the person
+   *  there that a phone is in control. A release asks for no passkey (item 108l), so it goes whatever the refusal was. */
   async #input(action: Message): Promise<boolean> {
     const turn = this.#controlTurn;
     const reply = await this.send("view_input", { action });
     if (reply?.t === "done") return true;
-    // `uncertain` (item 110: typing into a phone simulator that did not finish) leaves the hold too: the machine kept it.
-    if (reply?.t === "refused" && reply.reason !== "loading" && reply.reason !== "uncertain" && !this.#closed && turn === this.#controlTurn && this.#held) { this.#held = false; this.#changed(); }
+    if (reply?.t === "refused" && !KEEPS_HOLD.has(reply.reason) && !this.#closed && turn === this.#controlTurn && this.#held) {
+      // A new turn, so an answer to a Take control sent before this is of the hold that ended here.
+      this.#held = false; this.#controlTurn++; this.#changed();
+      void this.send("view_input", { action: { kind: "control", held: false } }).catch(() => undefined);
+    }
     return false;
   }
   async close(): Promise<void> {

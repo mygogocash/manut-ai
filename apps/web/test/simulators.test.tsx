@@ -93,6 +93,12 @@ it("offers Take control and typing on an Android device's screen", async () => {
   fireEvent.submit(screen.getByLabelText(m.preview.text).closest("form")!);
   expect(await screen.findByText(m.sims.ascii)).toBeTruthy();
   expect(text).not.toHaveBeenCalled();
+  // More than seven %s is more than one typing into the device takes (item 110a): said by its own words, and nothing is sent.
+  fireEvent.change(screen.getByLabelText(m.preview.text), { target: { value: "100%sure ".repeat(8) } });
+  fireEvent.submit(screen.getByLabelText(m.preview.text).closest("form")!);
+  expect(await screen.findByText(m.sims.tooLong)).toBeTruthy();
+  expect(screen.queryByText(m.sims.ascii)).toBeNull();
+  expect(text).not.toHaveBeenCalled();
 });
 
 it("says plainly when the machine has no simulators, or did not list them", async () => {
