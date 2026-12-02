@@ -77,6 +77,9 @@ read it.
 2. Repository Settings, Environments, `promote` (made for you, limited to `main`), Environment secrets, Add secret:
    `PROMOTE_TOKEN`, the token. It never goes in chat or the repository.
 
+If the organisation requires approval for fine-grained tokens, approve it as an organisation owner under
+github.com/organizations/mygogocash/settings/personal-access-token-requests first.
+
 Say "token in". The organisation switch "Allow GitHub Actions to create and approve pull requests" is no longer
 needed.
 
