@@ -5,7 +5,7 @@ import { clearDrafts, getDraft, MAX_DRAFT, setDraft } from "../app/drafts";
 import { forgetBuffers, heldBuffer } from "../code/editBuffers";
 import { filesState } from "../code/fileStore";
 import { resetLanes } from "../code/laneStore";
-import { forgetPane, paneView, setPaneView } from "../code/paneState";
+import { forgetPane, paneState, paneView, setPaneView, togglePane } from "../code/paneState";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createSessions, type SessionsStore } from "../sessions/sessions";
 import { settleApproval } from "../chat/cards/respond";
@@ -423,6 +423,55 @@ describe("the pane beside a lane, by the lane's id (item 163h)", () => {
     await t.port("T").showFile("a.ts");
     expect(JSON.stringify(t.calls.read)).toBe(before);
     expect(paneView("term:T")).toBe("diff");
+  });
+
+  // Item 163p, the lead's review of 163o: setting the chip also showed main's pane when the person had hidden it, so a file opened in the window
+  // opened a pane in main while the lane was away. The chip is set when the file is opened and the pane is shown when the lane comes back.
+  it("leaves main's pane hidden while the window has the lane, and shows it on Files when the lane comes back", async () => {
+    const t = twoLanes();
+    // one port for the pane's whole life, as the lane's binding has it
+    const port = t.port("A");
+    const pane = createPaneOwner(port);
+    setPaneView("agent:A", "diff");
+    togglePane();
+    expect(paneState().hidden).toBe(true);
+    await port.loadFiles();
+    await port.showFile("a.ts");
+    // the lane's chip is where it lands, and nothing was opened in main for a window's pick
+    expect(paneView("agent:A")).toBe("files");
+    expect(paneState().hidden).toBe(true);
+    // the lane comes back: the pane's owner ends, and main's pane shows the file the window had open
+    pane.stop();
+    expect(paneState().hidden).toBe(false);
+    expect(paneView("agent:A")).toBe("files");
+  });
+
+  it("opens nothing in main when the lane comes back and the window opened no file, and shows no other lane's chip", async () => {
+    const t = twoLanes();
+    const pane = createPaneOwner(t.port("A"));
+    setPaneView("agent:A", "diff");
+    setPaneView("agent:B", "tests");
+    togglePane();
+    pane.stop();
+    expect(paneState().hidden).toBe(true);
+    expect(paneView("agent:A")).toBe("diff");
+    expect(paneView("agent:B")).toBe("tests");
+  });
+
+  it("shows the pane for a file opened in the window once, and not again for a return that follows a pane the person hid since", async () => {
+    const t = twoLanes();
+    const port = t.port("A");
+    const first = createPaneOwner(port);
+    togglePane();
+    expect(paneState().hidden).toBe(true);
+    await port.loadFiles();
+    await port.showFile("a.ts");
+    first.stop();
+    expect(paneState().hidden).toBe(false);
+    togglePane();
+    // the same pane ending again (a second stop) does not open what the person hid since
+    first.stop();
+    expect(paneState().hidden).toBe(true);
   });
 
   /** A pane over lane A, with its list read and `a.ts` open, as the window opens it. */

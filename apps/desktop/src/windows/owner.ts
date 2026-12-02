@@ -5,7 +5,7 @@ import { filesState, loadFiles, onFilesChange, showFile } from "../code/fileStor
 import { laneTests } from "../code/lane";
 import { changeMark } from "../code/laneFolder";
 import { isLaneChat, laneOf, onLanesChange } from "../code/laneStore";
-import { paneView, setPaneView } from "../code/paneState";
+import { paneView, setPaneChip, setPaneView } from "../code/paneState";
 import { onPreviewChange, previewRecord, readPreview } from "../code/previewStore";
 import { t } from "../i18n";
 import { getDraft, onDraftChange, setDraft } from "../app/drafts";
@@ -47,6 +47,8 @@ export function ownerPanePort(store: Store, sessions: SessionsStore, laneId: str
     const k = key();
     return k ? store.getState().chats[k] : undefined;
   };
+  // the window opened a file of this lane, so main's pane shows it when the lane is back (`end`)
+  let opened = false;
   return {
     folder: () => (key() && rec() ? dir() : undefined),
     chip: () => {
@@ -78,10 +80,21 @@ export function ownerPanePort(store: Store, sessions: SessionsStore, laneId: str
       if (!d) return;
       // The window opened a file: the lane's chip is Files from now on, as it is when a file is picked in the main window's own pane
       // (`pickLaneFile`), so a lane that goes back to main lands on that file with the words in its editor, and an unsaved edit is not
-      // left behind another chip (item 163o).
+      // left behind another chip (item 163o). Only the chip is set: main's pane is not opened for a window's pick, which would open it in main
+      // while the lane is away and the person may have hidden it; it is shown when the lane comes back (`end`, item 163p).
+      const k = key();
+      if (k) {
+        setPaneChip(k, "files");
+        opened = true;
+      }
+      await showFile(d, path, host());
+    },
+    end: () => {
+      // The lane is main's again, and a file the window opened is what its pane lands on: shown now, once
+      if (!opened) return;
+      opened = false;
       const k = key();
       if (k) setPaneView(k, "files");
-      await showFile(d, path, host());
     },
     buffer: (file) => {
       const d = dir();

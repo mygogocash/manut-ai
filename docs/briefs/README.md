@@ -11,5 +11,4 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 
 | Item | Branch | Brief | State (1 Dec 2026, evening) |
 | --- | --- | --- | --- |
-| 163p, the second window's remaining review points | `feat/window-review-points` | `163p-sonnet.md` | A Claude Sonnet helper on `sub4` |
-| 108n, 108m's probe test isolated | `fix/probe-test` | `108n-sonnet.md` | A Claude Sonnet helper, queued for the next free account |
+| 163n, the second window's final pass | `feat/window-final` | `163n-opus.md` | A Claude Opus helper on `sub4` |

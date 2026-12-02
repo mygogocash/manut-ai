@@ -12,7 +12,7 @@ import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xter
 import { afterOpen, bracketedPaste, CELLS_EVENT, gpuComing, isParked, live, onVisible, PARKING_EVENT, PICTURE_EVENT, programEnded } from "./term/engine";
 import { TermOwner } from "./termOwner";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
-import { onShellReturn } from "./shellReturn";
+import { onShellReturn, shellReturnLine } from "./shellReturn";
 import { enterName } from "../app/keyHints";
 import { isMacHere } from "../app/keys";
 import { onCwd, onProgress } from "./term/engine-marks";
@@ -119,6 +119,12 @@ export function createTerminals(d: TerminalsDeps) {
       } })));
     }
     return o;
+  };
+
+  /** The line under an ended shell's end that says how to start another: only where Return does it (item 163p, `shellReturnLine`). */
+  const printShellReturn = (owner: TermOwner): void => {
+    const advice = shellReturnLine(owner, () => tr("ss.shellReturn", { key: enterName(isMacHere()) }));
+    if (advice) void owner.print(`${advice}\r\n`);
   };
 
   /** How many times session `id`'s terminal was started again (Restart): the view keys its terminal on it. */
@@ -239,7 +245,7 @@ export function createTerminals(d: TerminalsDeps) {
       patchRec(id, { status: "exited", exitCode: code, daemon: undefined });
       tellEnd(id, "ended", { code });
       void owner.print(`\r\n\x1b[2m[${code ? tr("ss.termEndedExit", { agent: label, code }) : tr("ss.termEnded", { agent: label })}]\x1b[0m\r\n`);
-      if (shell) void owner.print(`${tr("ss.shellReturn", { key: enterName(isMacHere()) })}\r\n`);
+      if (shell) printShellReturn(owner);
     };
     let a;
     try {
@@ -526,7 +532,7 @@ export function createTerminals(d: TerminalsDeps) {
           tellEnd(id, "ended", { code });
         }
         void owner.print(`\r\n\x1b[2m[${code ? tr("ss.termEndedExit", { agent: label, code }) : tr("ss.termEnded", { agent: label })}]\x1b[0m\r\n`);
-        if (shell && !ofChat) void owner.print(`${tr("ss.shellReturn", { key: enterName(isMacHere()) })}\r\n`);
+        if (shell && !ofChat) printShellReturn(owner);
       };
       // a Shell row is the person's login shell (the bottom panel's `shell_start`: only a folder and a size go out)
       // this computer's name first, so the program's first OSC 7 already counts as local
