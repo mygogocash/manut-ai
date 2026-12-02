@@ -237,7 +237,10 @@ export class FakeRelay {
         }
         socket.deliver(JSON.stringify({ t: "confirmed", v: 1, id: message.id, ask: message.ask }));
       } else if (message.t === "unhook" && typeof message.id === "string" && this.hooks) {
+        // Its mark goes with it, as the real relay deletes the address's whole entry and tells the Mac nothing until the
+        // list next changes (CodeRabbit on #161).
         this.hooks = this.hooks.filter((id) => id !== message.id);
+        this.unreadable = this.unreadable.filter((id) => id !== message.id);
         this.#keptAsks.delete(message.id);
       }
       return;

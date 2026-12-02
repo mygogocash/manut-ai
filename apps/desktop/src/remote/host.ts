@@ -265,9 +265,9 @@ export class RemoteMac {
     if (!relay?.isReady || this.#hooks === undefined) return Promise.resolve("down");
     if (this.#hooks === null) return Promise.resolve("hooks_off");
     return new Promise((resolve) => {
-      // a second ask for the same address ends the first's wait
+      // A second ask for the same address ends the first's wait. The version kept last stays the one a confirm may name
+      // until this one is kept (CodeRabbit on #161): one refused leaves the secret kept before it as the server holds it.
       this.#hookWaits.get(id)?.finish("timeout");
-      this.#keptAsks.delete(id);
       let timer: unknown = null;
       const finish = (answer: HookAnswer) => {
         if (this.#hookWaits.get(id)?.finish !== finish) return;
