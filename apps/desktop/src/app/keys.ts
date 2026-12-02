@@ -152,6 +152,10 @@ export function matches(c: Chord, e: Press): boolean {
   return e.code === c.code || (CHARS[c.code] ?? []).includes(e.key);
 }
 
+/** A press of Esc with no modifier held. Stop has it to begin with, and whatever key Stop has, a bare Esc is also the key that takes a
+ *  maximised side panel back to its own width (shortcuts.ts): moving Stop elsewhere never takes that from the person (item 99c). */
+export const isBareEsc = (e: Press): boolean => matches(chord("Escape"), e);
+
 /** The chord a press sets, or null: a lone modifier, a key no chord may end in, or no ⌘, Ctrl or ⌥ held (a bare key or
  *  ⇧ with a key would take what the person types), except an F key, which types nothing. */
 export function chordFromEvent(e: Press): Chord | null {

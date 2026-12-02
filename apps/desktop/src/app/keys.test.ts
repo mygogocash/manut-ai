@@ -2,7 +2,7 @@
 // presses can become keys, which keys are refused and why, how they are kept on this Mac and read back, and that the app's
 // shortcuts follow them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { actionKeysText, addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordString, chordText, currentKeys, defaultKeys, familyChord, familyDigit, forgetKeys, KEY_ACTIONS, keysText, KEYS_KEY, matches, MAX_KEYS, parseChord, parseKeys, removeKey, reservedFor, resetKeys, setKeys, takeKey, takenBy, terminalScriptIndex, type Chord } from "./keys";
+import { actionKeysText, addKey, canTakeKey, changedKeys, chordFromEvent, chordLabel, chordString, chordText, currentKeys, defaultKeys, familyChord, familyDigit, forgetKeys, isBareEsc, KEY_ACTIONS, keysText, KEYS_KEY, matches, MAX_KEYS, parseChord, parseKeys, removeKey, reservedFor, resetKeys, setKeys, takeKey, takenBy, terminalScriptIndex, type Chord } from "./keys";
 import { shortcutFor } from "./shortcuts";
 
 const storage = new Map<string, string>();
@@ -328,16 +328,53 @@ describe("Stop is a key the person can set, and Esc is its first (item 99)", () 
     expect(shortcutFor(press("\\", "Backslash", { metaKey: true }), true)).toEqual({ kind: "stop" });
     expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "stop" });
     removeKey("stop", c("Escape"), true);
-    expect(shortcutFor(press("Escape", "Escape"), true)).toBeNull();
+    // Esc that Stop has let go of no longer stops, but it is still the key that takes a maximised panel back (99c)
+    expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "restore" });
     expect(shortcutFor(press("\\", "Backslash", { metaKey: true }), true)).toEqual({ kind: "stop" });
     forgetKeys();
-    expect(shortcutFor(press("Escape", "Escape"), true)).toBeNull();
+    expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "restore" });
     resetKeys("stop");
     expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "stop" });
   });
 
   it("never takes a key another action has: Esc stays last in the order a press is read", () => {
     expect(setKeys("stop", [c("KeyK", { meta: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
+  });
+});
+
+describe("a bare Esc takes a maximised panel back whatever key Stop has (the lead's review of item 99, 99c)", () => {
+  const modified: Partial<P>[] = [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }, { metaKey: true, altKey: true }];
+  const onBackslash = { ...defaultKeys(true), stop: [c("Backslash", { meta: true })] };
+
+  it("is a press of Esc with no modifier held, by where the key stands or the character it types, and no other press", () => {
+    expect(isBareEsc(press("Escape", "Escape"))).toBe(true);
+    expect(isBareEsc(press("Escape", undefined))).toBe(true);
+    for (const m of modified) expect(isBareEsc(press("Escape", "Escape", m)), JSON.stringify(m)).toBe(false);
+    expect(isBareEsc(press("Enter", "Enter"))).toBe(false);
+    expect(isBareEsc(press("\\", "Backslash", { metaKey: true }))).toBe(false);
+  });
+
+  it("is a restore when Stop is on another key or has none, and still Stop's when Stop has it, alone or beside another key", () => {
+    expect(shortcutFor(press("Escape", "Escape"), true, onBackslash)).toEqual({ kind: "restore" });
+    expect(shortcutFor(press("Escape", "Escape"), true, { ...defaultKeys(true), stop: [] })).toEqual({ kind: "restore" });
+    expect(shortcutFor(press("Escape", "Escape"), true, defaultKeys(true))).toEqual({ kind: "stop" });
+    expect(shortcutFor(press("Escape", "Escape"), true, { ...defaultKeys(true), stop: [c("Escape"), c("Backslash", { meta: true })] })).toEqual({ kind: "stop" });
+    // the key Stop moved to is Stop's, and only stops
+    expect(shortcutFor(press("\\", "Backslash", { metaKey: true }), true, onBackslash)).toEqual({ kind: "stop" });
+  });
+
+  it("is on every system, and is nothing with a modifier held or while an input method composes (Esc cancels its word)", () => {
+    for (const mac of [true, false]) {
+      expect(shortcutFor(press("Escape", "Escape"), mac, { ...defaultKeys(mac), stop: [] }), `mac=${mac}`).toEqual({ kind: "restore" });
+      for (const m of modified) expect(shortcutFor(press("Escape", "Escape", m), mac, { ...defaultKeys(mac), stop: [] }), `${JSON.stringify(m)} mac=${mac}`).toBeNull();
+    }
+    expect(shortcutFor({ ...press("Escape", "Escape"), isComposing: true }, true, onBackslash)).toBeNull();
+  });
+
+  it("never takes a key another action has: it is read after every action", () => {
+    // a bare Esc cannot be given to another action (a bare key is refused), but the order still holds for a key that could be
+    const keys = { ...defaultKeys(true), stop: [], details: [c("Escape")] };
+    expect(shortcutFor(press("Escape", "Escape"), true, keys)).toEqual({ kind: "details" });
   });
 });
 
