@@ -83,6 +83,17 @@
   // not_configured. Its limiter, CHAT_LIMITER, is bound everywhere and counts
   // every call under /v1/chat/ per source address before the owner's session is
   // read, even while the switch is off, since the reads stay open.
+  // Stripe payment links for the ฿499 subscription (docs/pilot-api.md,
+  // "Stripe payment links") are built and off: the operator's
+  // subscription-checkouts route answers feature_disabled, and Stripe's webhook
+  // at /v1/inbound/stripe an empty 404, until the operator turns stripePayments
+  // on. Its default, the var STRIPE_PAYMENTS, is unset in every environment.
+  // STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are Wrangler secrets
+  // (`wrangler secret put STRIPE_SECRET_KEY`, then the webhook's signing
+  // secret), never in this file; until each is set its route answers 503 and
+  // nothing reaches Stripe. Its limiter, STRIPE_INBOUND_LIMITER, is bound
+  // everywhere and counts the webhook per source address before the switch is
+  // read (docs/turning-on.md, "Stripe payments").
   "main": "src/index.ts",
   "compatibility_date": "2026-09-16",
   // One origin for the pilot (docs/pilot-api.md): this Worker is the front
@@ -282,6 +293,15 @@
             "limit": 60,
             "period": 60
           }
+        },
+        // Stripe's webhook (stripe-payments.ts), per source address, before the stripePayments switch is read.
+        {
+          "name": "STRIPE_INBOUND_LIMITER",
+          "namespace_id": "2026112362",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
         }
       ]
     },
@@ -435,6 +455,15 @@
             "limit": 60,
             "period": 60
           }
+        },
+        // Stripe's webhook (stripe-payments.ts), per source address, before the stripePayments switch is read.
+        {
+          "name": "STRIPE_INBOUND_LIMITER",
+          "namespace_id": "2026112363",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
         }
       ]
     },
@@ -586,6 +615,15 @@
           "namespace_id": "2026112360",
           "simple": {
             "limit": 60,
+            "period": 60
+          }
+        },
+        // Stripe's webhook (stripe-payments.ts), per source address, before the stripePayments switch is read.
+        {
+          "name": "STRIPE_INBOUND_LIMITER",
+          "namespace_id": "2026112364",
+          "simple": {
+            "limit": 300,
             "period": 60
           }
         }
@@ -754,6 +792,15 @@
       "namespace_id": "2026112357",
       "simple": {
         "limit": 60,
+        "period": 60
+      }
+    },
+    // Stripe's webhook (stripe-payments.ts), per source address, before the stripePayments switch is read.
+    {
+      "name": "STRIPE_INBOUND_LIMITER",
+      "namespace_id": "2026112361",
+      "simple": {
+        "limit": 300,
         "period": 60
       }
     }

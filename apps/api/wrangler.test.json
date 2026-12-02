@@ -149,6 +149,14 @@
         "limit": 60,
         "period": 60
       }
+    },
+    {
+      "name": "STRIPE_INBOUND_LIMITER",
+      "namespace_id": "2026100461",
+      "simple": {
+        "limit": 300,
+        "period": 60
+      }
     }
   ],
   "durable_objects": {

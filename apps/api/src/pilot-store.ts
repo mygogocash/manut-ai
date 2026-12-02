@@ -4,8 +4,9 @@
 /// - Per shop, in that shop's TenantObject (`t:${tenant}`): the shop profile,
 ///   inbound customer messages with their deduplication markers, cached LINE
 ///   display names, reply records binding each proposed reply to the message
-///   it answers, customers' order payments, and the shop's own subscription
-///   payments to Manut AI. Tenant export reads them, tenant deletion wipes
+///   it answers, customers' order payments, the shop's own subscription
+///   payments to Manut AI, and the Stripe payment links made for those
+///   (stripe-payments.ts). Tenant export reads them, tenant deletion wipes
 ///   them with the rest of the tenant object, and the retention sweep ages
 ///   customer messages out after the source-snapshot window.
 /// - Globally, in AuthObject: one registry row per pilot shop, so the
@@ -134,17 +135,40 @@ export type Payment = {
 };
 
 /// The shop's own payment to Manut AI for its subscription, recorded by an operator once the money is seen in
-/// Manut AI's bank account, as order payments are checked in the shop's. Nothing is charged or moved here.
-/// `slipRef` is the reference printed on the bank slip: every record names the slip it was checked against, and
-/// one slip is recorded once, so two halves of the price can never be counted as a whole by recording one twice.
+/// Manut AI's bank account, as order payments are checked in the shop's, or by Stripe's webhook once Stripe says a
+/// payment link was paid (stripe-payments.ts). Nothing is charged or moved here.
+/// `slipRef` is the reference printed on the bank slip, or for a Stripe payment its PaymentIntent id (`pi_…`): every
+/// record names the slip it was checked against, and one slip is recorded once, so two halves of the price can never be
+/// counted as a whole by recording one twice. `source` and `checkoutId` are there only for a Stripe payment.
 export type SubscriptionPayment = {
   id: string;
   tenant: string;
   amountSatang: number;
   slipRef: string;
   slipNote?: string;
+  source?: "stripe";
+  checkoutId?: string;
   confirmedAt: string;
 };
+
+/// A Stripe payment link an operator made for the shop (stripe-payments.ts): Stripe's Checkout Session id, what it asks
+/// for, and when it was made and expires. The link itself is not kept. Once Stripe's webhook records its payment,
+/// `paymentId` names that payment and `paidAt` says when. Only a checkout kept here can have a payment recorded for it,
+/// at its own amount and currency.
+export type SubscriptionCheckout = {
+  id: string;
+  tenant: string;
+  amountSatang: number;
+  currency: string;
+  createdAt: string;
+  expiresAt: string;
+  paymentId?: string;
+  paidAt?: string;
+};
+
+/// Stripe's ids (connectors/stripe.ts): a Checkout Session's and a PaymentIntent's.
+const CHECKOUT_ID = /^cs_[A-Za-z0-9_]{1,250}$/;
+const PAYMENT_INTENT_ID = /^pi_[A-Za-z0-9_]{1,250}$/;
 
 type NameRecord = { displayName: string; at: number };
 type EventMarker = { messageId: string; at: number };
@@ -176,6 +200,9 @@ const keys = {
   payment: (tenant: string, id: string) => `pilot-pay:${enc(tenant)}:${id}`,
   subscriptions: (tenant: string) => `pilot-sub:${enc(tenant)}:`,
   subscription: (tenant: string, id: string) => `pilot-sub:${enc(tenant)}:${id}`,
+  /// Stripe payment links made for the shop, by Stripe's Checkout Session id (stripe-payments.ts).
+  checkouts: (tenant: string) => `pilot-checkout:${enc(tenant)}:`,
+  checkout: (tenant: string, id: string) => `pilot-checkout:${enc(tenant)}:${id}`,
   /// The owner's morning briefs on LINE, one per Bangkok date (owner-line-store.ts).
   briefs: (tenant: string) => `pilot-brief:${enc(tenant)}:`,
   brief: (tenant: string, date: string) => `pilot-brief:${enc(tenant)}:${date}`,
@@ -306,6 +333,10 @@ export async function pilotTenantRoute(storage: DurableObjectStorage, request: R
       return recordPayment(storage, tenant, body);
     case "POST /pilot/subscription-payments":
       return recordSubscriptionPayment(storage, tenant, body);
+    case "POST /pilot/subscription-checkouts":
+      return recordCheckout(storage, tenant, body);
+    case "POST /pilot/stripe-payments":
+      return recordStripePayment(storage, tenant, body);
     case "POST /pilot/prune":
       return pruneMessages(storage, tenant, body);
   }
@@ -603,6 +634,86 @@ async function recordSubscriptionPayment(storage: DurableObjectStorage, tenant: 
   return json({ payment });
 }
 
+/// Keeps a Stripe payment link an operator made for the shop (`{ checkoutId, amountSatang, currency, expiresAt, actor }`),
+/// with its audit entry in the same write, before the Worker answers the link: so a payment can only ever arrive for a
+/// checkout that is already here. Stripe never gives one id to two sessions, so an id already kept answers 409 and
+/// changes nothing.
+async function recordCheckout(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
+  const { checkoutId, amountSatang, currency, expiresAt } = body;
+  if (typeof checkoutId !== "string" || !CHECKOUT_ID.test(checkoutId) || typeof amountSatang !== "number" ||
+      !Number.isSafeInteger(amountSatang) || amountSatang <= 0 || currency !== "thb" || !bounded(expiresAt, 64) ||
+      !Number.isFinite(Date.parse(expiresAt))) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  if (!(await storage.get(keys.shop(tenant)))) return json({ error: "not_found" }, 404);
+  if ((await storage.get(keys.checkout(tenant, checkoutId))) !== undefined) return json({ error: "already_exists" }, 409);
+  const nowMs = Date.now();
+  const checkout: SubscriptionCheckout = { id: checkoutId, tenant, amountSatang, currency, createdAt: new Date(nowMs).toISOString(),
+    expiresAt };
+  await storage.put({
+    [keys.checkout(tenant, checkoutId)]: checkout,
+    ...(await audited(storage, tenant, body.actor, { kind: "system" }, { action: "subscription_checkout.created",
+      subject: { checkoutId }, outcome: "ok", amountSatang }, nowMs)),
+  });
+  return json({ checkout });
+}
+
+/// Why a paid Stripe checkout recorded no payment: a checkout this shop never made, a currency or an amount other than
+/// the checkout's own. Each is written to the shop's log as a refusal, since only a signed event from Stripe gets here.
+type StripeRefusal = "unknown_checkout" | "wrong_currency" | "wrong_amount";
+
+/// Records the payment Stripe's webhook says one of the shop's checkouts took (`{ checkoutId, paymentIntent,
+/// amountSatang, currency }`, from a signed event), exactly once:
+/// - only for a checkout kept here (`recordCheckout`), at that checkout's own currency and amount; anything else records
+///   nothing and writes `subscription_payment.refused` with why;
+/// - at most once per checkout and once per PaymentIntent: a checkout already paid, or a PaymentIntent already a slip of
+///   this shop's by either path, answers `already_recorded` and writes nothing, so Stripe's retries, a replayed event and
+///   the second of `completed` and `async_payment_succeeded` count nothing more;
+/// - in one write with the checkout marked paid and the audit entry, by the system.
+/// The object's input gate holds other requests while these reads and this write are in flight, as for slips, so two
+/// deliveries of one payment cannot both be stored. A shop that is gone answers 404.
+async function recordStripePayment(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
+  const { checkoutId, paymentIntent, amountSatang, currency } = body;
+  if (typeof checkoutId !== "string" || !CHECKOUT_ID.test(checkoutId) || typeof paymentIntent !== "string" ||
+      !PAYMENT_INTENT_ID.test(paymentIntent) || typeof amountSatang !== "number" || !Number.isSafeInteger(amountSatang) ||
+      amountSatang < 0 || typeof currency !== "string" || !/^[a-z]{3}$/.test(currency)) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  if (!(await storage.get(keys.shop(tenant)))) return json({ error: "not_found" }, 404);
+  const nowMs = Date.now();
+  const refuse = async (reason: StripeRefusal) => {
+    await storage.put(await audited(storage, tenant, undefined, { kind: "system" }, { action: "subscription_payment.refused",
+      subject: { checkoutId }, outcome: "refused", reason, amountSatang }, nowMs));
+    return json({ recorded: false, reason });
+  };
+  const checkout = await storage.get<SubscriptionCheckout>(keys.checkout(tenant, checkoutId));
+  if (!checkout) return refuse("unknown_checkout");
+  if (checkout.paymentId !== undefined) return json({ recorded: false, reason: "already_recorded", paymentId: checkout.paymentId });
+  for (const recorded of await values<SubscriptionPayment>(storage, keys.subscriptions(tenant))) {
+    if (sameSlip(recorded.slipRef, paymentIntent)) {
+      return json({ recorded: false, reason: "already_recorded", paymentId: recorded.id });
+    }
+  }
+  if (currency !== checkout.currency) return refuse("wrong_currency");
+  if (amountSatang !== checkout.amountSatang) return refuse("wrong_amount");
+  const payment: SubscriptionPayment = {
+    id: sortableId("sub", nowMs, 0),
+    tenant,
+    amountSatang,
+    slipRef: paymentIntent,
+    source: "stripe",
+    checkoutId,
+    confirmedAt: new Date(nowMs).toISOString(),
+  };
+  await storage.put({
+    [keys.subscription(tenant, payment.id)]: payment,
+    [keys.checkout(tenant, checkoutId)]: { ...checkout, paymentId: payment.id, paidAt: payment.confirmedAt },
+    ...(await audited(storage, tenant, undefined, { kind: "system" }, { action: "subscription_payment.recorded",
+      subject: { paymentId: payment.id, checkoutId }, outcome: "ok", amountSatang }, nowMs)),
+  });
+  return json({ recorded: true, payment });
+}
+
 /// What the pilot gate reads for the shop (pilot-gate.ts): the shop with its
 /// trial start, when its owner decided replies, and its subscription
 /// payments. Every reply record is read, not the console's newest 200, so a
@@ -661,6 +772,7 @@ async function exportPilot(storage: DurableObjectStorage, tenant: string) {
     replies: await values<PilotReplyRecord>(storage, keys.replies(tenant)),
     payments: await values<Payment>(storage, keys.payments(tenant)),
     subscriptionPayments: await values<SubscriptionPayment>(storage, keys.subscriptions(tenant)),
+    subscriptionCheckouts: await values<SubscriptionCheckout>(storage, keys.checkouts(tenant)),
     briefs: await values<unknown>(storage, keys.briefs(tenant)),
     displayNames: [...names].map(([key, record]) => ({
       lineUserId: key.slice(keys.names(tenant).length),
@@ -703,7 +815,7 @@ async function pruneMessages(storage: DurableObjectStorage, tenant: string, body
 export async function wipePilotTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed: string[] = [keys.shop(tenant)];
   for (const prefix of [keys.messages(tenant), keys.events(tenant), keys.names(tenant), keys.replies(tenant),
-    keys.payments(tenant), keys.subscriptions(tenant), keys.briefs(tenant)]) {
+    keys.payments(tenant), keys.subscriptions(tenant), keys.checkouts(tenant), keys.briefs(tenant)]) {
     for await (const page of keyPages(storage, prefix)) doomed.push(...page);
   }
   await deleteAll(storage, doomed);

@@ -158,6 +158,12 @@ export const AUDIT_ACTIONS = [
   // either, a thread's title or what the model was sent.
   "chat.message_sent",
   "chat.thread_deleted",
+  // Stripe payment links for the shop's subscription (stripe-payments.ts): an operator makes a link, which sends nothing;
+  // a payment Stripe reports is written as `subscription_payment.recorded` by the system, and a signed report that cannot
+  // count (a checkout the shop never made, another currency or amount) as refused, with why. Each names the checkout by
+  // Stripe's id, never the link or anything about who paid.
+  "subscription_checkout.created",
+  "subscription_payment.refused",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -210,6 +216,8 @@ export const AUDIT_SUBJECT_KEYS = [
   "artifactId",
   // A chat thread's id (`cht-…`, chat-store.ts). Its message ids (`m1`, `m2`, …) go in `messageId`.
   "threadId",
+  // A Stripe Checkout Session's id (`cs_…`, stripe-payments.ts): the payment link it stands for is never kept.
+  "checkoutId",
 ] as const;
 export type AuditSubject = Partial<Record<(typeof AUDIT_SUBJECT_KEYS)[number], string>>;
 

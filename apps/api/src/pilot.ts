@@ -261,7 +261,9 @@ export async function readShop(env: PilotEnv, tenant: string): Promise<PilotShop
   return ((await response.json()) as { shop: PilotShopRecord }).shop;
 }
 
-function pilotWrite(env: PilotEnv, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
+/// A write to the shop's pilot records (pilot-store.ts), with the Worker's `x-pilot` header. Stripe's payments use it too
+/// (stripe-payments.ts).
+export function pilotWrite(env: PilotEnv, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
   return tenantCall(env, tenant, path, {
     method: "POST",
     headers: { "content-type": "application/json", "x-pilot": "1" },
