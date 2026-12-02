@@ -6,15 +6,14 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 0, waiting on another item 0, waiting on the owner 11, later 6, parked 4.
+In flight 1, ready to build 0, waiting on another item 0, waiting on the owner 12, later 6, parked 4.
 
-## In flight (2)
+## In flight (1)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 163n | `feat/window-final` | Final native/security/accessibility pass, packaged CSP checks, documentation/credits and release enablement after the lead's review. No new capability or scope. Done ... | Opus |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 
 ## Ready to build (0)
@@ -29,7 +28,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 
-## Waiting on the owner (11)
+## Waiting on the owner (12)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -44,6 +43,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 184 | The coding agents on the owner's Mac for item 101's checks: Grok signed in with `permission_mode = "ask"` under `[ui]` in `~/.grok/config.toml`, Muse Code's CLI ... | the owner |
 | 185 | The Notion Agent Brief: authorize the Notion connector so agents can read and update the brief, and say whether `CLAUDE.md`'s link to it goes into the repository (it ... | the owner |
 | 187 | The cloud outpost, once the owner approves its cost (`docs/browser-control.md`) | the owner |
+| 191 | Turn on the second window: run `docs/second-window-checks.md` on a Mac (focus, VoiceOver, IME, Reduce Motion, reload, crash, quit, run as a machine, a pane coming back ... | the owner |
 
 ## Later (6)
 

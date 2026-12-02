@@ -23,10 +23,12 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   daemon's proof deadline that failed the S2 test in most macOS runs), 163k (the bottom panel's shells in the second
   window), 163l (focus, menus and keys for the second window), 163o (the second window's review follow-ups), and train 20 (108m, three network points the
   reviews left; 153l, the daemon's startup under load), 153m (the daemon opens a program that ends at once), 163m (the second window's lifecycle), and train 21 (163p, the second window's remaining review
-  points; 108n, 108m's probe tests isolated; gated on this Mac for macOS Rust when CI's macOS runners never started).
-- In flight: 163n (the second window's final pass, its opening behind a setting that is off) on `sub4`.
-- Next: 163n, the last second-window item: its conditions under 163n in `docs/backlog-notes.md` (163p takes most of
-  them), then the real two-window checks on a Mac by the owner or the lead. Everything else left waits on the owner.
+  points; 108n, 108m's probe tests isolated; gated on this Mac for macOS Rust when CI's macOS runners never started)), and 163n (the second window's final pass: its
+  opening behind `manut.secondWindow`, off; the owner turns it on after `docs/second-window-checks.md`, item 191).
+- In flight: 186 (the owner's deletion rules, on `docs/deletion-rules-options`). No item of the lead's is in flight.
+- Next: everything left waits on the owner (`docs/backlog.md`, "Waiting on the owner"): 191 (turn on the second window
+  after its checks), 181 (release signing, which frees 141b and 153j), 182 (pilot into `main`), and the rest; and the
+  owner's call on CI's macOS runners (helper branches without macOS Rust, trains and pilot keeping it).
 - Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
   helpers run with `claude-run.sh` on `sub2` and `sub4`, never on Fronk's account (`~/.claude-fronk`; the owner, 1 Dec).
   The `~/.claude-info` folder is signed in as `sub3`, so `info` and `sub3` share one five-hour limit, and since the evening

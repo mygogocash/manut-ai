@@ -89,25 +89,6 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 - Read closely: each output message acknowledged once, the image boundary, one writer and one resize authority, and nothing a
   person sees today changing.
 
-## 163n
-
-- The reviews of 163g to 163l and 163o were fixed in 163o and 163p (merged 2 Dec). What is left:
-- From the lead's review of 163m (2 Dec): a refused shop switch holds for one press only (`display.ts` gives the operation
-  up, and on the next press the lane is already back, so the switch goes ahead while the given-up operation may still run);
-  nothing reaches the other shop (the scope was checked before it started, and its late result is dropped), but the comment,
-  the "Try again in a moment" words and design row 679 of `docs/second-window.md` promise a wait: keep the promise with a
-  limit, or reword them. Smaller: an open sent just before main reloads can leave a blank, revoked window (`windows.rs`
-  checks the display generation once, before the window is built); a given-up operation's flag is set before any tell
-  succeeds, so when every tell fails the slot stays held and the late result that used to free it is dropped. Terminal
-  windows stay open across a shop switch (sessions are not a shop's): keep that, and correct the design row.
-- From the lead's review of 163p (2 Dec): `keyboardIsFree` (`terminal/state.ts`) counts anything in the panel as free,
-  the find bar and the script fields included, so a pane that comes back can still take the keyboard from a search being
-  typed there: count only the page body or a panel terminal's own textarea. And, true before 163p and in main today: after
-  a main reload a Tauri channel still sends into the old page (`Channel::send` evals into whatever page the webview holds),
-  so a program's tool call already handed over, or one whose card showed during the reload, waits until the program gives
-  up (ten minutes), and a snapshot pressed in that gap is dropped: when a new listen replaces a channel, answer the waiting
-  calls with `NO_WINDOW` or send them again.
-
 ## 177
 
 - Five security reads found bugs in how Kit's dial reads a command (the fixes of items 88 to 92, 112 to 115 and 120), and

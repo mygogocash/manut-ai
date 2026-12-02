@@ -11,4 +11,3 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 
 | Item | Branch | Brief | State (1 Dec 2026, evening) |
 | --- | --- | --- | --- |
-| 163n, the second window's final pass | `feat/window-final` | `163n-opus.md` | A Claude Opus helper on `sub4` |
