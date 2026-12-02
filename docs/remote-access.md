@@ -677,12 +677,13 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   workflows' (one the Mac no longer keeps is `unhook`ed at the next `ready`, as Unpair revokes a phone, and one the relay
   answers kept joins its list at once, item 109a, or is `unhook`ed at once if the workflows no longer keep it, item
   109b). It holds the relay's list of addresses whose card should ask for a secret, names each `hook` with a version of
-  its own and takes only the answer naming it (or naming none, as a relay from before item 109b answers), and sends a
-  `confirm` again at each `ready` until the relay says
-  `confirmed` (item 109b). `workflows/hooks.ts` keeps which address starts which workflow and the ids seen, and hands a
-  delivery to the runner, which confirms a Stripe secret once the relay kept it (item 109b). Settings › Workflows shows
-  it on each card, which confirms a new GitHub secret once it has shown it, and asks for a secret again for an address
-  the server cannot open (item 109b).
+  its own and takes only the answer naming it (or naming none, as a relay from before item 109b answers), confirms only
+  the version its caller's own `hook` named, and only while that is the last kept for the address, and sends a
+  `confirm` again at each `ready` until the relay says `confirmed` (item 109b). `workflows/hooks.ts` keeps which address
+  starts which workflow and the ids seen, and hands a delivery to the runner, which confirms a Stripe secret once the
+  relay kept it (item 109b). Settings › Workflows shows it on each card, which confirms a new GitHub secret, under the
+  version it was kept with, once it has shown it, and asks for a secret again for an address the server cannot open
+  (item 109b).
 
 **What remains.** Whoever controls the API's code and its vault key (the relay operator, or someone with the Cloudflare
 account) can open every address's secret, though its storage alone shows none, so they could start a workflow that has
@@ -707,7 +708,9 @@ the answer came, since only a page that showed the secret confirms it; and a lat
 secret's, since each names the version of its own `hook`. Should the Mac's `confirm` be lost, the Mac sends it again at
 each `ready` and before the next new secret for that address, until the relay says `confirmed`, but only while the app
 runs: an app quit before then leaves the old secret taken until the first delivery signed with the new one, with no end
-date (row 109c). Should a later new secret's answer be lost too before then, the address keeps the last secret the Mac
+date (row 109c). So does a `confirm` past the hour's allowance of `hook` messages, which the relay leaves unanswered:
+the Mac sends it again at its next `ready` or new secret for the address, not on a timer while the link stays up (row
+109c too). Should a later new secret's answer be lost too before then, the address keeps the last secret the Mac
 confirmed beside the newest, not the one the card showed in between, so its deliveries are refused until the person
 makes a new secret again. An address whose seal no configured key opened, given a new secret whose answer came late,
 goes on asking for a secret until a page shows one and confirms it, since its deliveries are still refused. An

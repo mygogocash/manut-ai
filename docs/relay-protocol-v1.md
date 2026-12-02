@@ -317,13 +317,14 @@ The rules:
   address it no longer keeps, as it revokes devices, and so it does at once for a `hook` answer that comes for an
   address it no longer keeps (item 109b).
 - `confirm` (item 109b) says the Mac's person was shown the new secret the Mac gave the address last, or pasted it. It
-  names the `ask` of the `hook` whose answer reached the Mac in time, and is sent once the Workflows page has shown a
-  GitHub secret (a page closed meanwhile showed nobody anything, so nothing is confirmed), and once a Stripe secret the
-  person pasted is kept. The relay passes it to the address's object, which settles the secret only when its claim is
-  the one that `ask` made and a configured key opens its seal, and then no longer takes the secret before it; only that
-  answer (200) says the seal opens, so a `confirm` sent again after a key was lost leaves the card asking. The relay answers `confirmed` with the id and
-  the `ask`: at once for an id the Mac does not keep or whose first claim is still out, and otherwise once the object
-  answered, whatever it answered. A `confirm` the object did not answer, or that came past the hour's allowance or while
+  names the `ask` of the `hook` that gave that secret, whose answer reached the Mac in time, and only while no later
+  `hook` for the address has been kept since, whose secret that page never showed. It is sent once the Workflows page
+  has shown a GitHub secret (a page closed meanwhile showed nobody anything, so nothing is confirmed), and once a Stripe
+  secret the person pasted is kept. The relay passes it to the address's object, which settles the secret only when its
+  claim is the one that `ask` made and its seal opens (opened, not only matched by its key's tag), and then no longer
+  takes the secret before it; only that answer (200) says the seal opens, so a `confirm` sent again after a key was lost
+  leaves the card asking. The relay answers `confirmed` with the id and the `ask`: at once for an id the Mac does not
+  keep or whose first claim is still out, and otherwise once the object answered, whatever it answered. A `confirm` the object did not answer, or that came past the hour's allowance or while
   webhooks are off, gets no answer: the Mac keeps it, for as long as the app runs, and sends it again at each `ready`
   that lists the address and before its next `hook` for that address, until it hears `confirmed`. Each one that reaches
   an object counts against the hour's allowance of `hook` messages (section 9). A malformed one, or one with no `ask`,
