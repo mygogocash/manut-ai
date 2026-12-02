@@ -9,7 +9,8 @@ import type { ReachEntry } from "../../jobs/reachList";
 import type { McpSettings } from "../../threadsMcp/shell";
 import { claudeLine, movable, OtherProgramsView, serversBlock, type OtherProgramsViewProps } from "./OtherPrograms";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+// `&amp;` is read last: the text `&quot;` is drawn as `&amp;quot;`, and read first it would come out as `"` (item 203).
+const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const APP = "/Applications/Manut AI.app/Contents/MacOS/manut";
 const ON: McpSettings = { on: true, available: true, command: APP, args: ["--threads-mcp"] };

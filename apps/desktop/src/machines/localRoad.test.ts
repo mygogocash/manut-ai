@@ -44,7 +44,8 @@ async function setup() {
     async send(id, data, binary) { handed.push(data); sockets.get(id)!.send(binary ? fromBase64(data)! : data); return true; },
     async close(id) { sockets.get(id)!.close(); },
   };
-  const connect = (url: string) => { events.push(url.includes("ts.net") ? "tailnet" : "relay"); return page.connect(url); };
+  // a road is the tailnet's when its host is a `.ts.net` name, read from the parsed address and not by searching its text
+  const connect = (url: string) => { events.push(new URL(url).hostname.endsWith(".ts.net") ? "tailnet" : "relay"); return page.connect(url); };
   const params = { origin: ORIGIN, shell, hints, timers, connect };
   return { mac, native, page, timers, hints, events, dialled, connects, handed, shell, connect, params, secrets: new Map([[mac.deviceId, k]]) };
 }
