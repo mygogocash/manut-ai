@@ -172,7 +172,7 @@ export function LaneTop({ root, worktree, branch, title, slot }: LaneTopProps) {
   // the same cache the lane's row on the Code page reads, so both say the same request
   const pulls = useLanePulls(root, [branch]);
   const pull = pulls.open.get(branch) ?? null;
-  const flow = useReviewFlow(worktree, title, pull);
+  const flow = useReviewFlow(worktree, title, pull, root);
   const words = useTitleModel();
   if (!flow.can) return null;
   const step = flow.get();

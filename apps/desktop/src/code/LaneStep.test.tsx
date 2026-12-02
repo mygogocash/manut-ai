@@ -11,6 +11,7 @@ import type { LaneStatus } from "./lane";
 import { HEAD_TAGGED, laneMarkOf } from "./laneMark";
 import { LaneHeadTagsView, LaneStepView, nextStep, pressStep, requestWords, type NextStep, type NextStepInput } from "./LaneStep";
 import { MockHost, type MockGlobals } from "../sessions/host";
+import { setProjectSource, setSourceSettings } from "../lib/sourceControl";
 import { ReviewFlow, type FlowHost } from "./Review";
 import { resetReviewAsks, reviewAskRecord } from "./reviewAsk";
 import type { ReviewAsk, ReviewDone } from "./source";
@@ -283,6 +284,55 @@ describe("a press opens exactly item 75's ask, and nothing is sent until it is s
     expect(flow.get()).toMatchObject({ at: "draft", why: "not_signed_in" });
     expect(await reviewAskRecord(ASK.id)).toBeUndefined();
     expect(h.reviewSettle).not.toHaveBeenCalled();
+  });
+});
+
+describe("a merge starts from its project's own source control choices (item 99)", () => {
+  const kept = new Map<string, string>();
+  beforeEach(() => {
+    kept.clear();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("starts on the project's method and sends its own credits choice, and follows every project's for a project that set none", async () => {
+    setSourceSettings({ mergeMethod: "rebase", dropCredits: false });
+    setProjectSource("/home/you/code/shop", { mergeMethod: "squash", dropCredits: true });
+    const h = shell();
+    const flow = new ReviewFlow(h, WT, "/home/you/code/shop");
+    flow.pull = PULL;
+    flow.mergeStart();
+    expect(flow.get()).toMatchObject({ at: "method", method: "squash" });
+    await flow.mergeAsk();
+    // the ask is the shell's, as always: only what it starts with and the credits line differ, and nothing is sent until a Yes
+    expect(h.reviewMerge).toHaveBeenCalledWith(WT, PULL.number, "squash", true);
+    expect(h.reviewSettle).not.toHaveBeenCalled();
+    flow.close();
+
+    const other = shell();
+    const follows = new ReviewFlow(other, WT, "/home/you/code/site");
+    follows.pull = PULL;
+    follows.mergeStart();
+    expect(follows.get()).toMatchObject({ at: "method", method: "rebase" });
+    await follows.mergeAsk();
+    expect(other.reviewMerge).toHaveBeenCalledWith(WT, PULL.number, "rebase", false);
+    follows.close();
+
+    // a flow made with no project, as before, follows every project's
+    const none = new ReviewFlow(shell(), WT);
+    none.mergeStart();
+    expect(none.get()).toMatchObject({ method: "rebase" });
+  });
+
+  it("goes back to the project's method from the ask, as it started", async () => {
+    setProjectSource("/home/you/code/shop", { mergeMethod: "squash" });
+    const flow = new ReviewFlow(shell(), WT, "/home/you/code/shop");
+    flow.pull = PULL;
+    flow.mergeStart();
+    await flow.mergeAsk();
+    flow.change();
+    expect(flow.get()).toMatchObject({ at: "method" });
+    flow.close();
   });
 });
 

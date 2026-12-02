@@ -142,7 +142,12 @@ published `registry.json` is pinned byte for byte in `apps/desktop/src-tauri/acp
 read into `pin.json`, and its `FORMAT.md` read for the fields and platform targets; its licence is in
 `apps/desktop/THIRD_PARTY_NOTICES.md`. Each agent it lists keeps its own licence. T3 Code again (MIT, at `ae945dd`) for the
 registry's search: `searchRank` in `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts`, lifted as `searchRank`
-in `apps/desktop/src/settings/agents/acpRegistry.ts`; its live fetch, downloads and `npx` runs were read and left out.
+in `apps/desktop/src/settings/agents/acpRegistry.ts`; its live fetch, downloads and `npx` runs were read and left out. T3 Code again
+(MIT, `pingdotgg/t3code` at `6baa47d7d49ca200134c38bb16a9fa3de83f8e92`) for Settings › Shortcuts (item 99): the shape of its
+Settings › Keybindings page (`apps/web/src/components/settings/KeybindingsSettings.tsx` and `KeybindingsSettings.logic.ts`), which
+lists every command by group with its binding, records a pressed key, and offers Unassign, Reset to default and a warning that
+names the command that already has the key. It was read and written again over this app's own keys in
+`apps/desktop/src/settings/ShortcutsPage.tsx` and `src/app/keys.ts`; its `when` conditions, its key file and its code were not used.
 
 Paradev (MIT, Copyright (c) 2025-2026 Superset Inc., `paradevai/paradev` at `2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20`)
 for item 138's study of the code mode (`docs/paradev-parity.md`), and for the code item 148 lifted from it, each file with its tests

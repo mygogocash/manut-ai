@@ -83,6 +83,13 @@ export async function openSettings(page: Page, id: string): Promise<void> {
   await expect(page.getByTestId(`settings-page-${id}`)).toBeVisible();
 }
 
+/** Settings is open (⌘, or the menu's row): its Shortcuts page is picked from the list, where every key is set (item 99). It is the page
+ *  that holds the key rows, so a spec that sets or reads a key opens it after it opens Settings, and again each time Settings is opened. */
+export async function shortcutsPage(page: Page): Promise<void> {
+  await page.getByTestId("settings-nav-shortcuts").click();
+  await expect(page.getByTestId("settings-page-shortcuts")).toBeVisible();
+}
+
 /** Open a thread from the History page, which lists every thread of the team: the thread trees under the bot rows
  *  left with the sidebar. History's rows carry no thread id, so the thread is found by its title. */
 export async function openThread(page: Page, title: string | RegExp): Promise<void> {

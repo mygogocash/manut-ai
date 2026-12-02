@@ -1,5 +1,5 @@
-// App-wide keyboard shortcuts. ⌘ on macOS, Ctrl elsewhere. These are the defaults: every one but ⌘1…⌘9 and Esc can be set in
-// Settings › General's Keyboard list, kept on this Mac (keys.ts, item 99):
+// App-wide keyboard shortcuts. ⌘ on macOS, Ctrl elsewhere. These are the defaults: every one can be set in Settings ›
+// Shortcuts, kept on this Mac (keys.ts, item 99); only an approval card's own keys and the terminal's own are fixed (keyList.ts):
 //   ⌘1…⌘9  open team member 1 to 9 (the Team page's order)   ⌘K  the command palette (src/palette): where to go, what to
 //          do and the chats History finds; ⌘K again closes it (in a terminal on macOS it clears the terminal instead:
 //          engine-input.ts, and Ctrl+K in a terminal is the program's)
@@ -8,7 +8,7 @@
 //          Settings it goes to the search field at the head of Settings' list instead (src/settings/search, item 167i)
 //   ⌘.     show or hide Details                    ⌘,  Settings
 //   ⌘/     the key sheet (src/keysheet, item 167d): every key below and the fixed ones, by group, with a search, read only; each
-//          settable one opens its row in Settings › General › Keyboard. While it is open it has the keyboard, as the palette does
+//          settable one opens its row in Settings › Shortcuts. While it is open it has the keyboard, as the palette does
 //   ⌘J     jump to the next approval or question waiting on you (any bot or SESSIONS chat)
 //   ⌘L     show or hide the lane pane; ⌘⌥D/P/T show its Diff, Preview or Tests, outside typing and code panes
 //   ⌘⇧S   show or hide the side menu
@@ -43,7 +43,7 @@ import { isFirstRunOpen } from "../onboarding/flow";
 import { listenMenuClose } from "./menuClose";
 import { paletteOpen, togglePalette, openQuickOpen } from "../palette/state";
 import { keySheetOpen, toggleKeySheet } from "../keysheet/state";
-import { currentKeys, keysRecording, matches, type KeyAction, type Keys } from "./keys";
+import { currentKeys, familyDigit, keysRecording, matches, type KeyAction, type Keys } from "./keys";
 import { toggleSide } from "../sidebar/sideState";
 import { keepsFind, openChatFind } from "../chat/find/host";
 import { focusSettingsSearch } from "../settings/search/state";
@@ -57,8 +57,8 @@ import { cancelLaneSwitcher, laneSwitcherNow, onLaneSwitcherKey, onLaneSwitcherR
 
 export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
-/** What a keydown means, or null. Pure so it can be tested without a DOM: the settable actions' keys come from `keys`
- *  (the person's own on this Mac, else this system's defaults: keys.ts); ⌘1 to ⌘9 (team members) and Esc are fixed. */
+/** What a keydown means, or null. Pure so it can be tested without a DOM: every action's keys come from `keys` (the person's own
+ *  on this Mac, else this system's defaults: keys.ts), team members' ⌘1 to ⌘9 and Esc's stop among them. */
 export function shortcutFor(
   e: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean; keyCode?: number },
   mac: boolean,
@@ -68,8 +68,8 @@ export function shortcutFor(
   const hit = (a: KeyAction) => keys[a].some((c) => matches(c, e));
   // the bottom terminal panel first: its key is taken before a terminal sees it (onTerminalKey)
   if (hit("terminal")) return { kind: "terminal" };
-  const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-  if (mod && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) return { kind: "bot", index: Number(e.key) - 1 };
+  const member = familyDigit("member", keys.member, e);
+  if (member !== null) return { kind: "bot", index: member };
   if (hit("graph")) return { kind: "graph" };
   if (hit("sidebar")) return { kind: "sidebar" };
   if (hit("session-next")) return { kind: "session", step: 1 };
@@ -94,7 +94,8 @@ export function shortcutFor(
   if (hit("quick-open")) return { kind: "quick-open" };
   // the newest action, with no key by default (item 163n), so any key the person already gave another action stays theirs
   if (hit("open-window")) return { kind: "open-window" };
-  if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return { kind: "stop" };
+  // last of all: Esc, and any other key the person gave Stop, never takes a key another action has
+  if (hit("stop")) return { kind: "stop" };
   return null;
 }
 
@@ -152,7 +153,7 @@ export function onTerminalKey(e: KeyboardEvent): void {
   // the terminal behind it, where the person cannot see what changed. While Settings waits for an action's new keys, they
   // are the keys being set, not a shortcut.
   if (isFirstRunOpen(getStore().getState().ui) || keysRecording()) return;
-  const scriptIndex = composing(e) ? null : terminalScriptIndex(e);
+  const scriptIndex = composing(e) ? null : terminalScriptIndex(e, currentKeys(isMac()));
   if (scriptIndex !== null && !paletteOpen() && !keySheetOpen() && !(e.target as Element | null)?.closest?.('[role="dialog"], [role="menu"], [role="listbox"]')) {
     const script = getScripts()[scriptIndex];
     if (script) {

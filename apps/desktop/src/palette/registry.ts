@@ -77,7 +77,7 @@ export interface Row {
    *  in weight 600 while the lane was not looked at. */
   lane?: LaneMark;
   /** the app's key for this row's action, if it has one: drawn at the row's tail as the canvas's Search board does, always as the
-   *  person set it on Settings › General › Keyboard (item 167d), and nothing when they gave it none */
+   *  person set it on Settings › Shortcuts (item 99, item 167d), and nothing when they gave it none */
   keyAction?: KeyAction;
   /** A fixed key whose position follows the saved script bar. */
   fixedKey?: KeyShown | null;
@@ -179,7 +179,7 @@ export const ACTIONS: ActionDef[] = [
     offer: (c) => [{ id: "do:side-menu", label: t("key.sidebar"), icon: "panel-left", keyAction: "sidebar", run: () => c.toggleSide() }],
   },
   {
-    // the key sheet opens over the page and changes nothing; Settings › General › Keyboard has the same button
+    // the key sheet opens over the page and changes nothing; Settings › Shortcuts has the same button
     id: "key-sheet",
     elsewhere: "keys-sheet-open",
     offer: (c) => [{ id: "do:key-sheet", label: t("key.sheet"), icon: "keyboard", keyAction: "key-sheet", run: () => c.openKeySheet() }],

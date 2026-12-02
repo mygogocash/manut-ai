@@ -150,7 +150,7 @@ gives its place too; and Recent stays while no lane is listed. The Lanes band on
 room for. Back and forward: adopt, on a chord `src/app/keys.ts` accepts (Paradev's ⌘[ and ⌘]).
 
 Back and forward is built as item 167k (`docs/decisions/167k-back-forward.md`): Command+[ and Command+] (Ctrl+[ and Ctrl+]
-elsewhere), set in Settings > General > Keyboard and listed under Go to in the key sheet. Only the places opened in this
+elsewhere), set in Settings > Shortcuts and listed under Go to in the key sheet. Only the places opened in this
 run are remembered, in memory; the ends stop, and a new visit after Back drops the forward part. Each move restores only
 the place, never replays its opening action or flushes a queued message. Fields, terminals and the code pane keep their
 keys, including a terminal's Command+[ and Command+] for stepping panes. KitNavigation is the canvas board this touches.
@@ -183,9 +183,9 @@ or the left arrow; `>` keeps the list to commands; the foot says ↵ Open, the s
 **Manut AI today.** ⌘K, with Go to, Actions, Chats and a row that carries the words to History (`src/palette/groups.ts`).
 Each action presses what a button elsewhere presses and names that place, and `src/palette/registry.test.ts` fails when the
 palette would approve, send, remove or pay. No row shows a key, though the Search board draws them (⌘N beside New chat, and
-"⌘ K opens this menu from any screen"; `Search.dc.html`). Keys are set in Settings › General › Keyboard
-(`src/settings/KeysRows.tsx`, `src/app/keys.ts`), which refuses keys macOS keeps or another action has; nothing lists every
-key in one place.
+"⌘ K opens this menu from any screen"; `Search.dc.html`). When this was studied, keys were set in Settings › General › Keyboard
+(`src/settings/KeysRows.tsx`, `src/app/keys.ts`), which refused keys macOS keeps or another action has, and nothing listed every
+key in one place; item 167d added the key sheet below, and item 99 moved the keys to Settings › Shortcuts.
 
 **Verdict: adopt** keys where the actions are: each palette row and each button that has a key shows it (the row's tail, a
 button's title and `aria-keyshortcuts`), the palette's foot says Return opens and Esc closes, and a key sheet lists every
@@ -198,7 +198,8 @@ panel where the ask is answered. Import and Export of keys are not needed while 
 
 **Built (item 167d, `docs/decisions/167d-keys-shown.md`).** The sheet is a settable action of its own, `key-sheet`, on ⌘/ (Ctrl+/ off
 a Mac), with a search over the words and the keys, five groups (Go to, Chat, Panels, Terminals, Help), a Change on each settable
-row that opens that row in Settings › General › Keyboard, and a link to the list at its foot; it is read only and holds the
+row that opens that row in Settings › Shortcuts (the list was in General › Keyboard until item 99 gave it a page of its own), and a link
+to that page at its foot; it is read only and holds the
 keyboard while it is open, as the palette does. The palette's rows carry the person's key at their tail, a cap for each key as the
 Search board draws it, only where the row does what the key does (New chat or terminal, Settings › General, and two rows added for
 it, the side menu's switch and the sheet); its foot says Return, Esc and the palette's own key. Buttons name the key in their tooltip

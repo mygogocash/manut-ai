@@ -56,7 +56,6 @@ export const set: Record<keyof typeof en, string> = {
   "set.off": "关",
   "set.appearance": "外观",
   "set.notifications": "通知",
-  "set.keyboard": "键盘",
   "set.system": "系统",
   "set.updates": "更新",
   "set.updatesHint": "此版本来自 Mac App Store，由 Mac App Store 保持更新。它不会自行更新。",
@@ -86,4 +85,5 @@ export const set: Record<keyof typeof en, string> = {
   "set.updatesStableNote": "请前往 github.com/mygogocash/manut-ai/releases，在最新的 nightly-<date> 发布中下载每日构建版。",
   "set.channelStable": "稳定版",
   "set.channelNightly": "每日构建版",
+  "set.shortcuts": "快捷键",
 };

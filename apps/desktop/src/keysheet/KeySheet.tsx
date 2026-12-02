@@ -1,8 +1,8 @@
 // The key sheet (item 167d, ⌘/ by default; Paradev's keyboard page opens on the same chord): one box that lists every key the app
 // has, by group, with a search over the words and the keys. It is read only. The keys the person can set are listed as they set
-// them, each with a Change that opens that row in Settings › General › Keyboard, where item 99a's page records new ones; the fixed
-// keys (⌘1 to ⌘9, Esc, an approval card's 1, 2 and 3, the terminal's own) are listed and say nothing more. It answers no ask: an
-// approval card's 1, 2 and 3 stay the card's, and the sheet only names them.
+// them, each with a Change that opens that row in Settings › Shortcuts, where item 99's page records new ones; the fixed keys (an
+// approval card's 1, 2 and 3, the terminal's own) are listed and say nothing more. It answers no ask: an approval card's 1, 2 and 3
+// stay the card's, and the sheet only names them.
 //
 // `KeySheetView` draws a given list so tests can draw any state; `KeySheet` keeps the typing and acts. It looks as the palette does
 // (`.pal`, palette.css): a modal box over the page whose field has the focus, which Esc closes and gives the focus back from.
@@ -25,9 +25,9 @@ export interface KeySheetViewProps {
   query: string;
   onQuery: (q: string) => void;
   groups: readonly SheetGroup[];
-  /** Change on a row the person can set: Settings › General › Keyboard opens at that row */
+  /** Change on a row the person can set: Settings › Shortcuts opens at that row */
   onChange: (action: KeyAction) => void;
-  /** the foot's link: Settings › General › Keyboard */
+  /** the foot's link: Settings › Shortcuts */
   onSettings: () => void;
   onBackdrop: () => void;
   onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => void;
@@ -36,8 +36,8 @@ export interface KeySheetViewProps {
   leaving?: boolean;
 }
 
-/** Where the Keyboard list is, as Settings names its places (the palette writes a page the same way). */
-const where = () => `${t("set.title")} › ${t("set.general")} › ${t("set.keyboard")}`;
+/** Where the shortcuts are set, as Settings names its places (the palette writes a page the same way). */
+const where = () => `${t("set.title")} › ${t("set.shortcuts")}`;
 
 export function KeySheetView(p: KeySheetViewProps) {
   const total = p.groups.reduce((n, g) => n + g.rows.length, 0);
@@ -141,11 +141,11 @@ function OpenKeySheet({ leaving }: { leaving: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
   const groups = useMemo(() => sheetGroups(keys, mac, query), [keys, mac, query]);
-  // Settings opens on General with the Keyboard list asked for; the focus is Settings' now, so it is not given back to the page behind
+  // Settings opens on Shortcuts with the row asked for; the focus is Settings' now, so it is not given back to the page behind
   const toSettings = (what: KeyAction | "list") => {
     closeKeySheet({ restore: false });
     askKeysFocus(what);
-    getStore().actions.openSettings("general");
+    getStore().actions.openSettings("shortcuts");
   };
   return (
     <KeySheetView

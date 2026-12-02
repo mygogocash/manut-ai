@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang } from "../i18n";
-import { KEY_ACTIONS } from "../app/keys";
+import { KEY_ACTIONS, resetKeys, setKeys } from "../app/keys";
 import { ACTIONS, doRows, goRows, type PaletteCtx } from "./registry";
 import { buildGroups, CHAT_LIMIT, flat } from "./groups";
 import type { Places } from "./places";
@@ -112,7 +112,7 @@ describe("every action it lists is reachable elsewhere in the app", () => {
     expect(pages).toEqual(["openPage(artifacts)", "openPage(code)", "openPage(customize)", "openPage(history)", "openPage(home)", "openPage(needs)", "openPage(team)"]);
     const settings = calls.filter((c) => c.startsWith("openSettings"));
     expect(settings).toEqual([
-      "openSettings(general)", "openSettings(bots)", "openSettings(bot:buddy)", "openSettings(bot:nam)", "openSettings(people)", "openSettings(voice)", "openSettings(remote)", "openSettings(machines)",
+      "openSettings(general)", "openSettings(bots)", "openSettings(bot:buddy)", "openSettings(bot:nam)", "openSettings(people)", "openSettings(shortcuts)", "openSettings(voice)", "openSettings(remote)", "openSettings(machines)",
       "openSettings(terminal)", "openSettings(code)", "openSettings(providers)", "openSettings(computer)", "openSettings(worktrees)", "openSettings(source)", "openSettings(artifacts)", "openSettings(mcp)", "openSettings(workflows)", "openSettings(developer)", "openSettings(report)",
     ]);
   });
@@ -323,4 +323,17 @@ it("offers each saved script in bar order, with its Control key and the bar's ow
   expect(offered.slice(0, 9).map((r) => r.fixedKey?.aria)).toEqual(Array.from({ length: 9 }, (_, i) => `Control+${i + 1}`));
   expect(offered[9].fixedKey).toBeNull();
   offered[2].run(); expect(run).toHaveBeenCalledWith("script-2");
+});
+
+it("shows the key the person set for the scripts on each script's row, and none when they gave the scripts none (item 99)", () => {
+  const rows = Array.from({ length: 3 }, (_, i) => ({ id: `script-${i}`, name: `Command ${i}`, commands: ["pwd"], folder: { kind: "focused" as const }, mode: "sequence" as const }));
+  const offered = () => doRows(ctx({ scripts: { rows, run: vi.fn() } })).filter((r) => r.id.startsWith("do:terminal-script:"));
+  try {
+    expect(setKeys("script", [{ meta: false, ctrl: false, alt: true, shift: false, code: "Digit1" }], false)).toEqual({ ok: true });
+    expect(offered().map((r) => r.fixedKey?.aria)).toEqual(["Alt+1", "Alt+2", "Alt+3"]);
+    expect(setKeys("script", [], false)).toEqual({ ok: true });
+    expect(offered().map((r) => r.fixedKey)).toEqual([null, null, null]);
+  } finally {
+    resetKeys();
+  }
 });

@@ -265,12 +265,22 @@ describe("Settings with a query typed", () => {
     expect((page.match(/data-find-row/g) ?? []).length).toBe(2);
   });
 
-  it("draws General's rows for a word of theirs, and Kit's fixed keys' rows for a word of the Keyboard heading", () => {
+  it("draws the Shortcuts page's rows under the heading of a group, a fixed key with the reason it is, and no other (item 99)", () => {
     vi.stubGlobal("localStorage", fakeStorage());
-    setSettingsQuery(t("set.keyboard"));
-    const page = body(draw("general"));
-    expect((page.match(/data-find-row/g) ?? []).length).toBeGreaterThan(14);
-    expect(page).not.toContain(`>${t("lang.title")}<`);
+    setSettingsQuery(t("keysheet.group.chat"));
+    const page = body(draw("shortcuts"));
+    // Find in a chat, Stop and the card's own keys sit under Chat; New chat or terminal says the word itself
+    expect((page.match(/data-find-row/g) ?? []).length).toBe(4);
+    expect(page).toContain(`<b>${t("key.stop")}</b>`);
+    expect(page).toContain(`<b>${t("key.cardKeys")}</b>`);
+    expect(page).toContain("Find in a ");
+    expect(page).toContain("New ");
+    // the page is html: every apostrophe of the reason is drawn as its character reference
+    expect(page).toContain(t("key.fixed.card").replace(/'/g, "&#x27;"));
+    expect(page).not.toContain(`>${t("key.settings")}<`);
+    // a group with no row left is left out with its heading
+    expect(page).toContain('data-testid="keys-group-chat"');
+    expect(page).not.toContain("<b>Go back</b>");
   });
 
   it("draws no page at all when nothing matches, only the banner that says so", () => {

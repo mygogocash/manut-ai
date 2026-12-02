@@ -1,6 +1,6 @@
 // Keys taught where their actions are (item 167d, `docs/paradev-ux.md`, "The palette and the keys"): the palette's rows, a
 // button's tooltip, an empty state beside what it opens and the palette's foot all show an action's key, and always the key
-// the person set on Settings › General › Keyboard (keys.ts), else this system's default, drawn for this keyboard (⇧⌘G on a
+// the person set on Settings › Shortcuts (keys.ts), else this system's default, drawn for this keyboard (⇧⌘G on a
 // Mac, Ctrl+Shift+G elsewhere). An action the person gave no key shows none, and a tooltip is then only its words.
 //
 // Pure but for the two small hooks at the end, so a test reads every rule without a DOM. Paradev's `useHotkeyDisplay`,
@@ -19,7 +19,7 @@ export interface KeyShown {
 }
 
 /** The key shown for `action`: the first of its keys, which is its main one (the person's own when they set one, else this system's
- *  first default: ⌘N before ⌘T), or null when it has none. The Keyboard list and the key sheet show them all. */
+ *  first default: ⌘N before ⌘T), or null when it has none. Settings › Shortcuts and the key sheet show them all. */
 export function keyShown(keys: Keys, action: KeyAction, mac: boolean): KeyShown | null {
   const c = keys[action][0];
   return c ? { caps: chordCaps(c, mac), text: chordText(c, mac), aria: chordAria(c) } : null;

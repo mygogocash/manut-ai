@@ -135,7 +135,7 @@ Opening the same place twice adds no visit. Settings remembers its subpage and i
 in the store's memory (`src/state/navigation.ts`), starts afresh on reload, and clears when the shop changes; the existing
 resume snapshot keeps the current place as before, with no history in it.
 
-Both actions, `nav-back` and `nav-forward`, are set in Settings > General > Keyboard (item 99a), after Previous lane and
+Both actions, `nav-back` and `nav-forward`, are set in Settings > Shortcuts (item 99; General > Keyboard before it), after Previous lane and
 Next lane. The key sheet's Go to group shows the person's own keys with Change, as for every other settable action (167d).
 They follow older actions in shortcut matching, so a bracket key already given to another action keeps its meaning.
 
@@ -151,7 +151,7 @@ Command-F (Ctrl+F off macOS) in a chat's view (Buddy's, a member's, a coding cha
 opens a bar at the top right of the chat's column (`src/chat/find`), the terminal's own find bar in the chat's column: a field,
 "3 of 12", Match case (Aa, Alt+C), Previous and Next (Enter and Shift+Enter work from the field) and Close. Esc closes it and the
 chat box has the keyboard. It finds across the messages and the steps, case-insensitively unless Match case is on, Thai text
-and any other script alike. It is one of the keys Settings › General › Keyboard lets the person change (`find`).
+and any other script alike. It is one of the keys Settings › Shortcuts lets the person change (`find`).
 
 It reads the page, not the store: only text the chat draws can be found, so a key the chat shows masked is found masked and never
 by its value (`read.ts`). A turn's steps are folded behind "Worked for 41s · 6 steps"; while a bar is open the activity line draws
