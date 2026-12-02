@@ -1,25 +1,35 @@
 import { DurableObject } from "cloudflare:workers";
+import { verifyStripeSignature } from "./connectors/stripe";
+import { openSecret, sealSecret, type SealedSecret } from "./cred-crypto";
 import { DELIVERY_ID, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_SECRET, type HookKind, hooksEnabled } from "./hooks";
 import { RELAY_DIGEST } from "./relay";
+import { resealStore, type ResealStore } from "./reseal";
 
-/// One webhook address (item 109, hooks.ts), named `hook:<id>`. It keeps two things only: `claim` (which Mac the address
-/// belongs to, by host id, its kind and its secret), which only that Mac's relay object writes, over the Mac's
-/// authenticated socket; and `seen:<delivery id>`, the senders' own ids it took, each for SEEN_MS.
+/// One webhook address (item 109, hooks.ts), named `hook:<id>`. It keeps three things only: `claim` (which Mac the address
+/// belongs to, by host id, its kind and its secret, sealed), which only that Mac's relay object writes, over the Mac's
+/// authenticated socket; `seen:<delivery id>`, the senders' own ids it took, each for SEEN_MS; and `seenCount`, how many
+/// of those it holds.
+///
+/// The secret is sealed with the vault's key (`CRED_KEY`, cred-crypto.ts), as a shop's LINE secrets are, and opened only
+/// to check a delivery, so storage alone never shows it (item 109a). Within CLAIM_CHECK_MS of a rotation of that key it is
+/// sealed again under the new one (`alarm`), so the previous key can be retired.
 ///
 /// A delivery is checked in this order, and nothing of its body is trusted, or even parsed, before its signature holds:
-/// the signature, with the address's secret, compared in constant time by `crypto.subtle.verify`; the event (a ping and
-/// every event the address does not start on are answered and dropped); the freshness, from a time inside the signed body;
-/// and last its id, never taken twice. The id is always signed content: Stripe's event id, or for GitHub the SHA-256 of
-/// the signed body, since GitHub signs no header and a replayed body could carry any `X-GitHub-Delivery`. Then the Mac's relay object is handed the address,
-/// the delivery's id, its event and the time, and nothing else: no title, no amount, no word of the body. The object logs
-/// nothing.
+/// the signature, with the address's secret, compared in constant time; the event (a ping and every event the address
+/// does not start on are answered and dropped); the freshness, from a time inside the signed body; and last its id,
+/// never taken twice. The id is always signed content: Stripe's event id, or for GitHub the SHA-256 of the signed body,
+/// since GitHub signs no header and a replayed body could carry any `X-GitHub-Delivery`. Then the Mac's relay object is
+/// handed the address, the delivery's id, its event and the time, and nothing else: no title, no amount, no word of the
+/// body. The object logs nothing.
 ///
 /// Every refusal is a bare status: 401 for a missing, malformed or wrong signature, a stale delivery and an address no Mac
 /// keeps alike, so none can be told from another; 400 for a signed body this address cannot read; 200 for anything signed
-/// that starts nothing (a ping, another event, a repeat); 503 when the relay could not take it, so the sender may try
-/// again.
+/// that starts nothing (a ping, another event, a repeat); 429 when the address remembers as many ids as it may
+/// (`maxSeen`); 503 when the relay could not take it, or the secret cannot be opened, so the sender may try again.
 
-type Claim = { id: string; host: string; kind: HookKind; secret: string; at: number };
+type Claim = { id: string; host: string; kind: HookKind; sealed: SealedSecret; at: number };
+/// What storage may hold under `claim`. Item 109's first code kept the secret itself, with no seal (see `isSealedClaim`).
+type StoredClaim = Omit<Claim, "sealed"> & { sealed?: unknown; secret?: unknown };
 
 const DAY_MS = 86_400_000;
 /// How long a delivery's id is remembered: longer than either freshness window below, and than Stripe's retries, so a
@@ -28,21 +38,32 @@ export const SEEN_MS = 3 * DAY_MS;
 /// GitHub signs no time. A pull request's `created_at` is inside the signed body and is when it opened, which for
 /// `opened` is seconds before the delivery: one more than a day old is a replay (or a redelivery after the hold).
 export const GITHUB_FRESH_MS = DAY_MS;
+/// Stripe signs each attempt afresh, its own resends included (from its Dashboard up to 15 days after the event, from its
+/// CLI up to 30), so the signature's time says nothing of the event's age. The event's `created`, inside the signed body,
+/// does: one made more than a day ago is refused, as a stale pull request is, so a resend after its id is forgotten never
+/// starts a second run (item 109a).
+export const STRIPE_FRESH_MS = DAY_MS;
 /// How far ahead of this clock a signed time may be.
 export const AHEAD_MS = 5 * 60_000;
-/// Stripe signs each attempt with its own time, retries included; its libraries' default tolerance.
-export const STRIPE_TOLERANCE_S = 300;
+/// How often an address that holds a claim wakes to seal its secret again, should the vault's key have rotated: the
+/// operator waits this long before retiring the previous key (docs/pilot-api.md, "Re-sealing the vault").
+export const CLAIM_CHECK_MS = DAY_MS;
+/// The ids are swept no oftener than this, so a busy address does not list its records at every expiry. An id kept a
+/// little past its time only refuses a copy of a delivery that every freshness window above refuses already.
+export const SWEEP_GAP_MS = 60 * 60_000;
 
 const GITHUB_SIGNATURE = /^sha256=([0-9a-fA-F]{64})$/;
-const HEX_DIGEST = /^[0-9a-fA-F]{64}$/;
-const STRIPE_TIME = /^\d{1,12}$/;
-const MAX_STRIPE_HEADER = 2048;
-/// Stripe sends one `v1` normally and two while a secret is being rolled.
-const MAX_V1 = 8;
-/// Storage deletes at most 128 keys a call.
-const DELETE_BATCH = 128;
+const SEEN_COUNT = "seenCount";
+/// Storage deletes at most 128 keys a call, so the sweep reads its records 128 at a time.
+const SEEN_PAGE = 128;
 
-type HookEnv = { RELAY: DurableObjectNamespace; HOOKS_ENABLED?: string; RELAY_ENABLED?: string };
+type HookEnv = {
+  RELAY: DurableObjectNamespace;
+  HOOKS_ENABLED?: string;
+  RELAY_ENABLED?: string;
+  CRED_KEY?: string;
+  CRED_KEY_PREVIOUS?: string;
+};
 
 /// What the checks make of one delivery: an answer for the sender, or the sender's id of a delivery to pass on.
 export type Checked = { answer: number } | { delivery: string };
@@ -101,45 +122,64 @@ export async function bodyId(raw: ArrayBuffer): Promise<string> {
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", raw))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/// A Stripe delivery to an address that starts on `payment_intent.succeeded`. `Stripe-Signature` carries `t` (when Stripe
-/// signed this attempt, in seconds) and one or more `v1`, each the hex HMAC-SHA256 of `<t>.<body>` under the endpoint's
-/// signing secret; every other element (`v0`, the debugging hints) is ignored, as Stripe's "Verify webhook signatures
-/// manually" says. The event's `id` is the delivery's id, which Stripe's retries keep. Nothing else of the event is read.
+/// A Stripe delivery to an address that starts on `payment_intent.succeeded`, checked by the pilot's own reading of
+/// `Stripe-Signature` (connectors/stripe.ts `verifyStripeSignature`, item 109a): any `v1` HMAC-SHA256 of `<t>.<body>`
+/// under the endpoint's signing secret, compared in constant time, and `t` within its tolerance (five minutes) either
+/// way; a wrong, missing, doubled or stale one is 401. The event's `id` is the delivery's id, which Stripe's retries keep,
+/// and its `created` must be fresh (STRIPE_FRESH_MS). Nothing else of the event is read.
 export async function checkStripe(secret: string, raw: ArrayBuffer, headers: Headers, nowMs: number): Promise<Checked> {
-  const header = headers.get("stripe-signature") ?? "";
-  if (header.length > MAX_STRIPE_HEADER) return { answer: 401 };
-  let sent: string | null = null;
-  const signatures: string[] = [];
-  for (const element of header.split(",")) {
-    const at = element.indexOf("=");
-    if (at < 0) continue;
-    const prefix = element.slice(0, at).trim();
-    const value = element.slice(at + 1).trim();
-    if (prefix === "t" && sent === null) sent = value;
-    else if (prefix === "v1" && HEX_DIGEST.test(value) && signatures.length < MAX_V1) signatures.push(value);
-  }
-  if (sent === null || !STRIPE_TIME.test(sent) || signatures.length === 0) return { answer: 401 };
-  // `t` is digits, so its UTF-8 is one byte a character.
-  const signed = new Uint8Array(sent.length + 1 + raw.byteLength);
-  signed.set(encoder.encode(`${sent}.`));
-  signed.set(new Uint8Array(raw), sent.length + 1);
-  const key = await hmacKey(secret);
-  let valid = false;
-  for (const signature of signatures) {
-    if (await crypto.subtle.verify("HMAC", key, hexBytes(signature), signed)) valid = true;
-  }
-  if (!valid) return { answer: 401 };
-  // Read only once the signature holds, so the time is Stripe's own.
-  if (Math.abs(nowMs / 1000 - Number(sent)) > STRIPE_TOLERANCE_S) return { answer: 401 };
+  if ((await verifyStripeSignature(secret, raw, headers.get("stripe-signature"), nowMs)) !== "valid") return { answer: 401 };
   const payload = readObject(raw);
   if (!payload) return { answer: 400 };
   const delivery = payload.id;
   if (typeof delivery !== "string" || !DELIVERY_ID.test(delivery)) return { answer: 400 };
   if (payload.type !== "payment_intent.succeeded") return { answer: 200 };
+  // A stale signed event is a resend after its time, refused as a forged one is.
+  const created = payload.created;
+  const made = typeof created === "number" && Number.isSafeInteger(created) ? created * 1000 : Number.NaN;
+  if (!Number.isFinite(made) || nowMs - made > STRIPE_FRESH_MS || made - nowMs > AHEAD_MS) return { answer: 401 };
   return { delivery };
 }
 
+/// Whether a stored claim is one this code wrote: its secret sealed, and no secret beside the seal. Item 109's first code
+/// kept the secret itself. No environment ever kept an address with it, since HOOKS_ENABLED was never on and the relay
+/// keeps no address while it is off; one found anyway is never read, and the address forgets everything (`forget`), so
+/// the secret does not stay in storage. Its person gives it a new secret, or makes a new address.
+function isSealedClaim(held: StoredClaim): held is Claim {
+  const sealed = held.sealed as Partial<SealedSecret> | null | undefined;
+  return !("secret" in held) && typeof sealed === "object" && sealed !== null && typeof sealed.keyTag === "string" &&
+    typeof sealed.iv === "string" && typeof sealed.data === "string";
+}
+
+/// The address's one sealed record as the vault's re-sealing reaches it (reseal.ts): its claim, while it holds one.
+function claimResealStore(storage: DurableObjectStorage): ResealStore<Claim> {
+  const held = async (): Promise<Claim | undefined> => {
+    const claim = await storage.get<StoredClaim>("claim");
+    return claim && isSealedClaim(claim) ? claim : undefined;
+  };
+  return {
+    live: async () => {
+      const claim = await held();
+      return claim ? [claim] : [];
+    },
+    reread: async (id) => {
+      const claim = await held();
+      return claim?.id === id ? claim : undefined;
+    },
+    write: (claim) => storage.put("claim", claim),
+  };
+}
+
 export class HookObject extends DurableObject {
+  /// At most this many ids remembered at once by one address (item 109a), static so tests can shorten it. A host id needs
+  /// no account (threat model RT-1), so anyone can own an address with a secret they chose and sign unique deliveries to
+  /// it; without a bound its records would grow with every one. Each id lives SEEN_MS, so this is about 333 a day, far more
+  /// than one run at a time can use. Past it a new delivery is answered 429 and remembered nowhere. No id is ever
+  /// forgotten early to make room, so every copy of a delivery that was taken still meets its record, and the one refused,
+  /// which started nothing, is taken when its sender tries again (Stripe by itself, GitHub by Redeliver): a delivery still
+  /// starts at most one run.
+  static maxSeen = 1_000;
+
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
   }
@@ -158,35 +198,85 @@ export class HookObject extends DurableObject {
     return empty(404);
   }
 
-  /// Forgets the ids remembered longer than SEEN_MS, and wakes again for the next one to go.
+  /// Forgets the ids remembered longer than SEEN_MS, a page at a time, and counts those left; forgets everything when the
+  /// claim keeps its secret plain (`isSealedClaim`); seals the secret again when the vault's key has rotated; and wakes
+  /// again, for the ids no sooner than SWEEP_GAP_MS and at least every CLAIM_CHECK_MS while it holds a claim.
   override async alarm(): Promise<void> {
     const now = Date.now();
-    const seen = await this.ctx.storage.list<number>({ prefix: "seen:" });
-    const stale: string[] = [];
+    const next = await this.sweepSeen(now);
+    const claim = await this.ctx.storage.get<StoredClaim>("claim");
+    if (claim && !isSealedClaim(claim)) return this.forget();
+    let wake = next === null ? null : Math.max(next, now + SWEEP_GAP_MS);
+    if (claim) wake = Math.min(wake ?? Number.POSITIVE_INFINITY, now + CLAIM_CHECK_MS);
+    if (wake !== null) await this.ctx.storage.setAlarm(wake);
+    // Last, since opening and sealing let other requests in: the sweep's pages and its count are storage's alone.
+    if (claim) await this.reseal();
+  }
+
+  /// Every id still remembered is read 128 at a time, never all at once: those past their time are deleted page by page,
+  /// and the rest are counted, which mends `seenCount` should it ever have drifted. Says when the next one is due.
+  private async sweepSeen(now: number): Promise<number | null> {
+    let live = 0;
     let next: number | null = null;
-    for (const [key, until] of seen) {
-      if (until <= now) stale.push(key);
-      else next = Math.min(next ?? until, until);
+    let after: string | undefined;
+    for (;;) {
+      const page = await this.ctx.storage.list<number>({ prefix: "seen:", limit: SEEN_PAGE, ...(after === undefined ? {} : { startAfter: after }) });
+      const stale: string[] = [];
+      for (const [key, until] of page) {
+        after = key;
+        if (until <= now) stale.push(key);
+        else {
+          live++;
+          next = Math.min(next ?? until, until);
+        }
+      }
+      if (stale.length > 0) await this.ctx.storage.delete(stale);
+      if (page.size < SEEN_PAGE) break;
     }
-    for (let i = 0; i < stale.length; i += DELETE_BATCH) await this.ctx.storage.delete(stale.slice(i, i + DELETE_BATCH));
-    if (next !== null) await this.ctx.storage.setAlarm(next);
+    if (live > 0) await this.ctx.storage.put(SEEN_COUNT, live);
+    else await this.ctx.storage.delete(SEEN_COUNT);
+    return next;
+  }
+
+  /// Seals the secret again under the vault's current key when it is sealed under another, through the vault's own
+  /// re-sealing (reseal.ts), which writes only if the claim still holds the seal it opened: a new secret the Mac sent
+  /// meanwhile, or a release, is left as it is. A seal neither configured key opens is left too, since a key put back
+  /// opens it; its deliveries are answered 503 until then, or until the Mac gives the address a new secret.
+  private async reseal(): Promise<void> {
+    const key = this.hookEnv.CRED_KEY;
+    if (!key) return;
+    try {
+      await resealStore(claimResealStore(this.ctx.storage), { CRED_KEY: key, CRED_KEY_PREVIOUS: this.hookEnv.CRED_KEY_PREVIOUS });
+    } catch {
+      // A setting that is not a key: nothing was written, and the next check tries again.
+    }
   }
 
   /// The relay object of the Mac that made the address keeps it for that Mac: a new address, a new secret for it, or (from
   /// the same Mac only) another kind. An address another Mac holds is refused with 409; with 256 random bits that is
-  /// never chance.
+  /// never chance. The secret is kept only sealed: with no vault key, or a setting that is not one, nothing is kept and
+  /// the answer is 503 (the Mac hears `hook_failed`).
   private async claim(request: Request): Promise<Response> {
-    const body = (await request.json().catch(() => null)) as Partial<Record<keyof Claim, unknown>> | null;
+    const body = (await request.json().catch(() => null)) as Partial<Record<keyof StoredClaim, unknown>> | null;
     if (body === null || typeof body !== "object" || typeof body.id !== "string" || !HOOK_ID.test(body.id) ||
         typeof body.host !== "string" || !RELAY_DIGEST.test(body.host) || typeof body.kind !== "string" ||
         !HOOK_KINDS.has(body.kind) || typeof body.secret !== "string" || !HOOK_SECRET.test(body.secret)) {
       return empty(400);
     }
-    const held = await this.ctx.storage.get<Claim>("claim");
+    let sealed: SealedSecret;
+    try {
+      sealed = await sealSecret(body.secret, this.hookEnv.CRED_KEY ?? "");
+    } catch {
+      return empty(503);
+    }
+    // Sealing let other requests in, so what is held is read only now: from here to the write only storage is awaited.
+    const held = await this.ctx.storage.get<StoredClaim>("claim");
     if (held && (held.host !== body.host || held.id !== body.id)) return empty(409);
+    const now = Date.now();
     await this.ctx.storage.put("claim", {
-      id: body.id, host: body.host, kind: body.kind as HookKind, secret: body.secret, at: Math.floor(Date.now() / 1000),
+      id: body.id, host: body.host, kind: body.kind as HookKind, sealed, at: Math.floor(now / 1000),
     } satisfies Claim);
+    await this.alarmBy(now + CLAIM_CHECK_MS);
     return empty(200);
   }
 
@@ -194,7 +284,7 @@ export class HookObject extends DurableObject {
   private async release(request: Request): Promise<Response> {
     const body = (await request.json().catch(() => null)) as { host?: unknown } | null;
     if (typeof body?.host !== "string" || !RELAY_DIGEST.test(body.host)) return empty(400);
-    const held = await this.ctx.storage.get<Claim>("claim");
+    const held = await this.ctx.storage.get<StoredClaim>("claim");
     if (held && held.host !== body.host) return empty(409);
     await this.forget();
     return empty(200);
@@ -214,19 +304,35 @@ export class HookObject extends DurableObject {
     const env = this.hookEnv;
     // The Worker asked already; this keeps the address shut on its own.
     if (!hooksEnabled(env)) return empty(503);
-    const claim = await this.ctx.storage.get<Claim>("claim");
+    const claim = await this.ctx.storage.get<StoredClaim>("claim");
     // An address nobody keeps answers what a wrong signature answers.
     if (!claim) return empty(401);
+    if (!isSealedClaim(claim)) {
+      // A secret kept plain is never used: the address forgets it, and answers as one nobody keeps.
+      await this.forget();
+      return empty(401);
+    }
+    let secret: string;
+    try {
+      secret = await openSecret(claim.sealed, env.CRED_KEY ?? "", env.CRED_KEY_PREVIOUS);
+    } catch {
+      // No vault key, or a seal neither configured key opens: nothing can be checked now. The claim stays as it is (a key
+      // put back opens it), and the sender tries again.
+      return empty(503);
+    }
     const raw = await request.arrayBuffer();
     const now = Date.now();
     const checked = claim.kind === "github"
-      ? await checkGitHub(claim.secret, raw, request.headers, now)
-      : await checkStripe(claim.secret, raw, request.headers, now);
+      ? await checkGitHub(secret, raw, request.headers, now)
+      : await checkStripe(secret, raw, request.headers, now);
     if ("answer" in checked) return empty(checked.answer);
     const seen = `seen:${checked.delivery}`;
     if ((await this.ctx.storage.get(seen)) !== undefined) return empty(200);
-    // Written before anything outside storage is awaited, so a second copy arriving meanwhile finds it.
-    await this.ctx.storage.put(seen, now + SEEN_MS);
+    const count = (await this.ctx.storage.get<number>(SEEN_COUNT)) ?? 0;
+    if (count >= HookObject.maxSeen) return empty(429);
+    // Written before anything outside storage is awaited, so a second copy arriving meanwhile finds it, and in one write
+    // with the count.
+    await this.ctx.storage.put({ [seen]: now + SEEN_MS, [SEEN_COUNT]: count + 1 });
     await this.alarmBy(now + SEEN_MS);
     let answer: Response | null = null;
     try {
@@ -246,9 +352,17 @@ export class HookObject extends DurableObject {
     }
     if (!answer?.ok) {
       // Not held, so not taken: a retry (Stripe's) or a redelivery (GitHub's) is taken then.
-      await this.ctx.storage.delete(seen);
+      await this.unsee(seen);
       return empty(503);
     }
     return empty(200);
+  }
+
+  /// Forgets one id written a moment ago, with its count, in one write. An address released while the relay was asked has
+  /// forgotten both already, and is left empty.
+  private async unsee(seen: string): Promise<void> {
+    if ((await this.ctx.storage.get(seen)) === undefined) return;
+    const count = (await this.ctx.storage.get<number>(SEEN_COUNT)) ?? 1;
+    await Promise.all([this.ctx.storage.delete(seen), this.ctx.storage.put(SEEN_COUNT, Math.max(0, count - 1))]);
   }
 }
