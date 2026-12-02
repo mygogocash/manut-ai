@@ -15,6 +15,10 @@
 // started by the code under test (a stand-in `gh`, `git` or `pnpm` it finds on a path), whose failures come back as its own
 // words, where a retry cannot see them. The code under test is never changed for this: a person's real tool is never
 // written and run at once.
+//
+// A program written again is written the same way, never in place: `fs::write` on the old file opens that same file, which
+// a program forked meanwhile may still hold open for writing. `held_for_writing` stands in for such a program, so a test
+// that rewrites one fails on Linux every time when the rewrite is in place, not once in a while (item 110a's review).
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -30,12 +34,20 @@ pub(crate) fn write_program(path: impl AsRef<Path>, contents: impl AsRef<[u8]>, 
     let path = path.as_ref();
     let name = path.file_name().unwrap_or_else(|| panic!("{} names no file", path.display())).to_string_lossy();
     let fresh = path.with_file_name(format!(".{name}.{}.{}.new", std::process::id(), FRESH.fetch_add(1, Ordering::Relaxed)));
-    let mut sh = Command::new("/bin/sh").args(["-c", "cat > \"$0\""]).arg(&fresh).stdin(Stdio::piped()).spawn().unwrap();
+    // `cat` by its full path: a test may point `PATH` at a folder holding only its stand-in (`tests/tasks_probes.rs` does).
+    let mut sh = Command::new("/bin/sh").args(["-c", "exec /bin/cat > \"$0\""]).arg(&fresh).stdin(Stdio::piped()).spawn().unwrap();
     // The pipe closes as the handle drops, at the end of this line, so `cat` reads to its end and exits.
     sh.stdin.take().unwrap().write_all(contents.as_ref()).unwrap();
     assert!(sh.wait().unwrap().success(), "{} was not written", path.display());
     std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(mode)).unwrap();
     std::fs::rename(&fresh, path).unwrap();
+}
+
+/// Opens the program at `path` for writing and keeps it so while the file returned lives, as a program forked while a test
+/// wrote it in place would until its own exec. Held across a rewrite and the start after it, it makes a rewrite in place
+/// fail to start on Linux every time (ETXTBSY, error 26), where `write_program`'s new file starts. macOS starts either.
+pub(crate) fn held_for_writing(path: impl AsRef<Path>) -> std::fs::File {
+    std::fs::OpenOptions::new().write(true).open(path).unwrap()
 }
 
 #[cfg(test)]
@@ -44,7 +56,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
 
     fn folder(name: &str) -> PathBuf {
@@ -79,38 +91,78 @@ mod tests {
         let d = folder("again");
         let p = d.join("tool");
         write_program(&p, "#!/bin/sh\necho old\n", 0o755);
-        let held = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        let held = super::held_for_writing(&p);
         write_program(&p, "#!/bin/sh\necho new\n", 0o755);
         assert_eq!(said(&p), "new");
         drop(held);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// The race itself: programs written here start every time while other threads start programs as fast as they can, as
-    /// the suite's other tests do. Written with `fs::write`, a start failed now and then on Linux (ETXTBSY).
+    /// Threads that start programs as fast as they can, as the suite's other tests do, until this is dropped. Dropping it
+    /// stops and joins them, so a test that fails while they run, which drops it as it unwinds, leaves none behind starting
+    /// programs beside every test after it (CodeRabbit on #154).
+    struct Starters {
+        stop: Arc<AtomicBool>,
+        threads: Vec<std::thread::JoinHandle<()>>,
+        /// How many of the threads have not yet ended.
+        alive: Arc<AtomicUsize>,
+    }
+
+    impl Starters {
+        fn start(count: usize) -> Self {
+            let (stop, alive) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(count)));
+            let threads = (0..count)
+                .map(|_| {
+                    let (stop, alive) = (stop.clone(), alive.clone());
+                    std::thread::spawn(move || {
+                        while !stop.load(Ordering::Relaxed) {
+                            let _ = Command::new("/bin/sh").args(["-c", "exit 0"]).status();
+                        }
+                        alive.fetch_sub(1, Ordering::SeqCst);
+                    })
+                })
+                .collect();
+            Starters { stop, threads, alive }
+        }
+    }
+
+    impl Drop for Starters {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            for t in self.threads.drain(..) {
+                let _ = t.join();
+            }
+        }
+    }
+
+    /// The race itself: programs written here start every time while other threads start programs as fast as they can.
+    /// Written with `fs::write`, a start failed now and then on Linux (ETXTBSY).
     #[test]
     fn programs_written_here_start_while_other_threads_start_programs() {
         let d = folder("race");
-        let stop = Arc::new(AtomicBool::new(false));
-        let starters: Vec<_> = (0..2)
-            .map(|_| {
-                let stop = stop.clone();
-                std::thread::spawn(move || {
-                    while !stop.load(Ordering::Relaxed) {
-                        let _ = Command::new("/bin/sh").args(["-c", "exit 0"]).status();
-                    }
-                })
-            })
-            .collect();
+        let starters = Starters::start(2);
         for i in 0..40 {
             let p = d.join(format!("tool-{i}"));
             write_program(&p, format!("#!/bin/sh\necho {i}\n"), 0o755);
             assert_eq!(said(&p), i.to_string());
         }
-        stop.store(true, Ordering::Relaxed);
-        for s in starters {
-            s.join().unwrap();
-        }
+        drop(starters);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A test that fails while the starters run stops and joins them as it unwinds: none is still running once it has
+    /// failed.
+    #[test]
+    fn starters_stop_and_are_joined_when_their_test_fails() {
+        let mut alive = None;
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let starters = Starters::start(2);
+            alive = Some(starters.alive.clone());
+            // Long enough for both to be starting programs when the test fails.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            panic!("a fixture failed while the starters ran");
+        }));
+        assert!(failed.is_err());
+        assert_eq!(alive.unwrap().load(Ordering::SeqCst), 0, "a starter was still running after its test failed");
     }
 }

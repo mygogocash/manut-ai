@@ -1765,15 +1765,21 @@ pub(crate) mod tests {
         assert!(wt.join("apps/web/b.txt").exists() && wt.join("a.txt").exists());
         assert_eq!(sh(&wt, &["config", "--bool", "core.sparseCheckout"]), "false");
         assert_eq!(sh(&wt, &["status", "--porcelain"]), "");
-        // Old git understands neither sparse command and has no partial state to undo.
-        fs::write(&git.exe, format!("#!/bin/sh\ncase \" $* \" in *' sparse-checkout '*) echo 'unknown command sparse-checkout' >&2; exit 1;; esac\nexec '{}' \"$@\"\n", real_git.display())).unwrap();
+        // Old git understands neither sparse command and has no partial state to undo. Each stand-in is written again as a
+        // new file while the old one is held open for writing, as a program another test forked meanwhile would hold it:
+        // written in place, it would not start on Linux (test_programs.rs).
+        let held = crate::test_programs::held_for_writing(&git.exe);
+        crate::test_programs::write_program(&git.exe, format!("#!/bin/sh\ncase \" $* \" in *' sparse-checkout '*) echo 'unknown command sparse-checkout' >&2; exit 1;; esac\nexec '{}' \"$@\"\n", real_git.display()), 0o700);
         let old = home.join("old-git-lane");
         sh(&d, &["worktree", "add", "--no-checkout", "-b", "kit/old-git", old.to_str().unwrap()]);
         assert_eq!(check_out_lane(&git, &old, &Start { sparse: names(&["missing"]), ..Start::default() }).unwrap(), "unknown command sparse-checkout");
         assert!(old.join("apps/web/b.txt").exists());
+        drop(held);
         // A failure to read whether a refused disable left sparse mode on is not proof of a whole checkout.
-        fs::write(&git.exe, format!("#!/bin/sh\ncase \" $* \" in *' sparse-checkout '*|*' core.sparseCheckout '*) echo 'cannot read sparse state' >&2; exit 2;; esac\nexec '{}' \"$@\"\n", real_git.display())).unwrap();
+        let held = crate::test_programs::held_for_writing(&git.exe);
+        crate::test_programs::write_program(&git.exe, format!("#!/bin/sh\ncase \" $* \" in *' sparse-checkout '*|*' core.sparseCheckout '*) echo 'cannot read sparse state' >&2; exit 2;; esac\nexec '{}' \"$@\"\n", real_git.display()), 0o700);
         assert_eq!(check_out_lane(&git, &old, &Start { sparse: names(&["missing"]), ..Start::default() }), Err("cannot read sparse state".into()));
+        drop(held);
         let _ = fs::remove_dir_all(home);
     }
 
