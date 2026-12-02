@@ -574,7 +574,7 @@ export class RemoteMac {
 
   /** Every open session hears the road as it is now, each as its device may. */
   #announceRoad(): void {
-    for (const [stream, s] of this.#streams) if (s.state.kind === "open") this.#send(stream, s, this.#road(s.state.deviceId));
+    for (const [stream, s] of this.#streams) if (s.state.kind === "open") void this.#send(stream, s, this.#road(s.state.deviceId));
   }
 
   /** The Tailscale road switched off: every stream that came by it closes, Tailscale stops serving the door, and the
@@ -855,7 +855,7 @@ export class RemoteMac {
         }
         s.state = { kind: "open", channel, deviceId };
         // the phone learns, inside the channel, where this Mac's door over the tailnet is, or that it has none (78f-2c)
-        this.#send(stream, s, this.#road(deviceId));
+        void this.#send(stream, s, this.#road(deviceId));
         void vault.seen(deviceId, this.#deps.now()).catch(() => undefined);
         this.#changed();
         return;
@@ -867,7 +867,7 @@ export class RemoteMac {
         const server = this.#server;
         if (!server) throw new Error("off");
         const { lane, begin } = server.receive(state.deviceId, message, String(stream));
-        const answer = () => begin().then((list) => { for (const reply of list) this.#send(stream, s, reply); });
+        const answer = () => begin().then((list) => { for (const reply of list) void this.#send(stream, s, reply); });
         // A request that waits on a phone simulator's tools, or only looks (serve.ts `laneOf`), is answered beside the line
         // (item 110a): the ones after it do not wait for it, so a cold boot never holds the phone's `status` and `list` past
         // their 20-second deadline, which ends its session. Its own answer is sent when it is done; the phone matches each
@@ -922,7 +922,7 @@ export class RemoteMac {
   #push(deviceId: string, message: Record<string, unknown>): void {
     // A phone no longer paired is told nothing, and whatever of it is still open ends.
     if (!this.#vault?.has(deviceId)) return this.#dropDevice(deviceId);
-    for (const [stream, s] of this.#streams) if (s.state.kind === "open" && s.state.deviceId === deviceId) this.#send(stream, s, message);
+    for (const [stream, s] of this.#streams) if (s.state.kind === "open" && s.state.deviceId === deviceId) void this.#send(stream, s, message);
   }
 
   #onClose(stream: number): void {

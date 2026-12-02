@@ -550,7 +550,7 @@ function park(s: State, Serialize: typeof import("@xterm/addon-serialize").Seria
 export function feed(term: Terminal, data: string | Uint8Array, done?: () => void): void {
   term = live(term);
   const s = states.get(term);
-  if (!s) return void term.write(data, done);
+  if (!s) return term.write(data, done);
   s.lastOut = Date.now();
   s.pending++;
   const cb = () => {

@@ -54,7 +54,7 @@ describe("secrets", () => {
     for (const message of REMOTE_CHANNEL_MESSAGES) expect(message).toMatch(/^[A-Z][A-Za-z ,.']+\.$/);
     const error = new RemoteChannelError("unauthenticated");
     expect(error.message).toBe("A message from the other side did not prove who sent it.");
-    expect(JSON.stringify({ ...error, message: error.message })).not.toMatch(/[0-9a-f]{16}/);
+    expect(JSON.stringify(Object.assign({}, error, { message: error.message }))).not.toMatch(/[0-9a-f]{16}/);
   });
 
   it("refusals in every part carry only the fixed sentences, and no spelling of the secrets at hand", async () => {

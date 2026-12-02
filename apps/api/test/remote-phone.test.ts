@@ -498,9 +498,11 @@ describe("the phone and the Mac through the real relay", () => {
     expect(paired(phone.view)!.notify).toMatchObject({ on: true, note: null });
     await vi.waitFor(() => expect(mac.snapshot().phones[0]?.push).toBe(true), { timeout: 5_000 });
     // The address crossed the relay sealed from the phone: the only message that carries it in the clear is the Mac's
-    // own `webpush` to its relay.
-    const needle = new TextEncoder().encode(endpoint);
-    const clear = carried.slice(from).filter((c) => (typeof c.data === "string" ? c.data.includes(endpoint) : contains(c.data, needle)));
+    // own `webpush` to its relay. It is searched for by its own part, the path the push service made for this phone, and not by the
+    // whole address: a message that carried it under another scheme or host would be found too. Nothing here checks a URL.
+    const own = new URL(endpoint).pathname.slice(1);
+    const needle = new TextEncoder().encode(own);
+    const clear = carried.slice(from).filter((c) => (typeof c.data === "string" ? c.data.includes(own) : contains(c.data, needle)));
     expect(clear.map((c) => ({ side: c.side, way: c.way, message: JSON.parse(c.data as string) as unknown }))).toEqual([
       { side: "mac", way: "sent", message: { t: "webpush", v: 1, id: mac.snapshot().phones[0]!.id, endpoint } },
     ]);

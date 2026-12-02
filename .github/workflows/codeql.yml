@@ -5,7 +5,7 @@ name: CodeQL
 
 on:
   # A branch with a pull request is scanned by the pull request's run, which is also where an alert is annotated, so a
-  # push to a pilot branch is not scanned a second time (the owner, 25 Nov 2026: skip what is not used).
+  # push to alpha (or a pilot branch before it) is not scanned a second time (the owner, 25 Nov 2026: skip what is not used).
   pull_request:
   push:
     branches: [main]

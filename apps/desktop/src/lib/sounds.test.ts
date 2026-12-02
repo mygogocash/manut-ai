@@ -92,7 +92,10 @@ describe("sound recipes", () => {
       const ms = Math.max(...tones.map((n) => n.at + n.dur));
       expect(ms, name).toBeGreaterThanOrEqual(60);
       expect(ms, name).toBeLessThanOrEqual(250);
-      for (const n of tones) expect(n.attack, name).toBeGreaterThan(0), expect(n.attack, name).toBeLessThanOrEqual(10);
+      for (const n of tones) {
+        expect(n.attack, name).toBeGreaterThan(0);
+        expect(n.attack, name).toBeLessThanOrEqual(10);
+      }
     }
   });
 

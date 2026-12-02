@@ -691,7 +691,7 @@ export class Server {
         if (value === watch.value) return;
         watch.last = this.#deps.now(); watch.value = value;
         watch.newest = status.update?.newest ?? null;
-        this.#deps.pushSession!(watch.device, watch.session, message);
+        void this.#deps.pushSession!(watch.device, watch.session, message);
       }).catch(() => { /* A transient status failure sends no stale or unmasked error. */ }).finally(() => { watch.reading = false; });
     }
   }

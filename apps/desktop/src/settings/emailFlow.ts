@@ -167,7 +167,7 @@ export class EmailFlow {
     const s = this.state;
     if (s.busy || s.step === "done") return;
     const address = targetOf(s);
-    if (!address) return void this.set({ notice: { kind: "badAddress" } });
+    if (!address) return this.set({ notice: { kind: "badAddress" } });
     if (secondsLeft(s, this.now()) > 0) return;
     const ticket = this.ticket;
     this.set({ busy: "sending", notice: null });
