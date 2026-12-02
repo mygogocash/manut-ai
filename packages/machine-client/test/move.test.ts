@@ -10,7 +10,7 @@ import type { MacLink, Message } from "../src/session";
 import { memoryVault } from "../src/vault";
 import {
   MOVE_CHUNK, MOVE_CHUNK_TEXT, MOVE_IDLE_MS, MOVE_LIMIT, MOVE_REQUESTS, MOVE_SLOW_MS, RELAY_MOVE_LIMIT, branchName, chunkBytes, chunkText, mayMove, moveDigest, moveLimit, movePartsOf, moveTotal,
-  readMoveBundle, readMoveList, readMovePlan, remoteSource, remoteTarget, runMove, safeRelPath,
+  readMoveBundle, readMoveList, readMovePlan, remoteSource, remoteTarget, runMove, safeRelPath, withoutTrailingDotsAndSpaces,
   type MoveBundle, type MoveList, type MovePlan, type MoveSource, type MoveTarget,
 } from "../src/move";
 import { ManualClock, StandInPasskeys, settle } from "./kit";
@@ -86,6 +86,28 @@ it("tells a plain path from one that is not, as the shell does", () => {
   }
   for (const ok of ["feat", "feat/x", "kit/shop-1", "release-1.2"]) expect(branchName(ok), ok).toBe(true);
   for (const bad of ["", "-x", "HEAD", "a..b", "a b", "a~1", "a^", "a:b", "a?", "a*", "a[", "a\\b", "a@{1}", "a.", ".a", "a/.b", "a.lock", "a//b", "x".repeat(201), 7, null]) expect(branchName(bad), String(bad)).toBe(false);
+});
+
+it("drops a part's trailing dots and spaces as /[. ]+$/ did, in time that grows with the part and no faster (item 202)", () => {
+  // Every string of up to seven characters from these four, against the regular expression the loop replaced. The newline
+  // is there because `$` without the m flag is the end of the text only, never the end of a line.
+  let strings = [""];
+  const all = [""];
+  for (let length = 1; length <= 7; length++) {
+    strings = strings.flatMap((s) => [".", " ", "g", "\n"].map((c) => s + c));
+    all.push(...strings);
+  }
+  for (const s of all) expect(withoutTrailingDotsAndSpaces(s), JSON.stringify(s)).toBe(s.replace(/[. ]+$/, ""));
+  // A long run of dots or spaces that does not end the part: the regular expression took about a second on 50,000 of them
+  // on the Mac this was written on (it tried the run again from each place in it), the loop a few microseconds.
+  for (const [long, kept] of [[`${" ".repeat(50_000)}x`, `${" ".repeat(50_000)}x`], [`${". ".repeat(25_000)}x`, `${". ".repeat(25_000)}x`], [`x${". ".repeat(25_000)}`, "x"]]) {
+    const started = performance.now();
+    const got = withoutTrailingDotsAndSpaces(long);
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(got).toBe(kept);
+  }
+  // and the rule it serves still reads `.git` with any dots and spaces after it, in any case
+  for (const bad of [".git. . /x", ".GIT.. /x", "a/.Git ./b"]) expect(safeRelPath(bad), bad).toBe(false);
 });
 
 it("hashes the plan the way every client and machine does, and no word of it can change without the digest changing", async () => {
