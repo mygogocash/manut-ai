@@ -1042,11 +1042,11 @@ mod tests {
         for p in [r"(a)\1", "a(?=b)", "a(?!b)", "(?<n>a)", "[^a]{2,5}", "[^a]?", "\u{1F600}", r"\p{L}", "[]"] {
             assert!(refused(p, false), "{p}");
         }
-        for p in [r"a\sb", "a[^b]c", r"a\Wb", r"a[\s]b", r"a b", "a\u{2029}b"] {
+        for p in [r"a\sb", "a[^b]c", r"a\Wb", r"a[\s]b", r"a\u2028b", "a\u{2029}b"] {
             assert!(refused(p, true), "{p}");
             assert!(!refused(p, false), "{p}");
         }
-        for p in [r"a\Sb", r"a[^\s]b", "a.b", r"#[^\r\n  ]*"] {
+        for p in [r"a\Sb", r"a[^\s]b", "a.b", r"#[^\r\n\u2028\u2029]*"] {
             assert!(!refused(p, true), "{p}");
         }
     }
