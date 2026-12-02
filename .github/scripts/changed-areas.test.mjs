@@ -287,16 +287,17 @@ describe("a pull request", () => {
     assert.deepEqual(on((await decide(run, {}, github().api)).areas), every);
   });
 
-  // main's ruleset requires this run's CI result (item 194), and GitHub reads a pull request's test merge commit first, so a
-  // run that skipped everything would pass the rule whether or not the push run did (CodeRabbit's finding on #145).
-  it("into main, is checked by its own run even from a branch CI runs on a push of", async () => {
+  // main's ruleset requires this run's CI result (item 194). Left to the push run, a run that skipped everything would pass
+  // the rule whatever the push run did (GitHub reads a pull request's test merge commit first: CodeRabbit on #145). Measured
+  // from main's commit, an area already failing on main would count as passed (the lead's review, 2 Dec 2026).
+  it("into main, runs every job, from any branch, with nothing measured", async () => {
     const changed = files("apps/web/src/App.tsx");
-    for (const ref of ["alpha", "pilot/week-1", "feat/lane-diff"]) {
+    for (const [ref, owner] of [["alpha", REPO], ["pilot/week-1", REPO], ["feat/lane-diff", REPO], ["spike/x", REPO], ["alpha", "someone/manut-ai"]]) {
       const { api, asked } = github({ changed });
-      const { areas, why } = await decide(run, pr({ sha: HEAD, ref, repo: { full_name: REPO } }, { sha: BASE, ref: "main", repo: { full_name: REPO } }), api);
-      assert.deepEqual(on(areas), ["api", "phones", "typecheck", "web"], ref);
-      assert.deepEqual(asked, [`/repos/${REPO}/compare/${BASE}...${HEAD}`], ref);
-      assert.doesNotMatch(why, /would repeat it/, ref);
+      const { areas, why } = await decide(run, pr({ sha: HEAD, ref, repo: { full_name: owner } }, { sha: BASE, ref: "main", repo: { full_name: REPO } }), api);
+      assert.deepEqual(on(areas), every, `${owner}:${ref}`);
+      assert.deepEqual(asked, [], `${owner}:${ref}`);
+      assert.match(why, /a pull request into main runs every job/, `${owner}:${ref}`);
     }
     // into any other branch the push run still checks it, so this run does not repeat the work
     const { api } = github({ changed });

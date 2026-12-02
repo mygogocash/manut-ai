@@ -12,18 +12,34 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ci = readFileSync(join(here, "..", "workflows", "ci.yml"), "utf8");
-const jobsText = ci.slice(ci.indexOf("\njobs:\n") + "\njobs:\n".length);
 
-/** Every job's id under `jobs:`, in the file's order. */
-const jobIds = [...jobsText.matchAll(/^ {2}([a-z][a-z0-9-]*):\n/gm)].map((m) => m[1]);
+/** A job's key at the `jobs:` map's indent, as YAML and GitHub read one: a letter or _ first, then letters, digits, - or
+ *  _, plain or quoted, with nothing after its colon but spaces or a comment. A narrower pattern (lower case and hyphens
+ *  only) let a job written `lint_docs:`, `Lint:`, `lint: # x` or `lint: ` go unseen (the lead's review of #145). */
+const JOB_KEY = /^ {2}(["']?)([A-Za-z_][A-Za-z0-9_-]*)\1:[ \t]*(?:#.*)?$/gm;
+
+/** The `jobs:` map's text: from its line to the next key at the top level, or the end. */
+function jobsSection(text) {
+  const at = text.indexOf("\njobs:\n");
+  assert.notEqual(at, -1, "the workflow has a jobs map");
+  const body = text.slice(at + "\njobs:\n".length);
+  const end = body.search(/^[^\s#]/m);
+  return end === -1 ? body : body.slice(0, end);
+}
+
+/** Every job's id in a workflow's text, in the file's order. */
+const jobIdsOf = (text) => [...jobsSection(text).matchAll(JOB_KEY)].map((m) => m[2]);
+
+const jobsText = jobsSection(ci);
+const jobIds = jobIdsOf(ci);
 const others = jobIds.filter((id) => id !== "result");
 
-/** The `result` job's text, up to the next job or the end of the file. */
+/** The `result` job's text, up to the next job or the end of the jobs map. */
 function resultJob() {
-  const start = jobsText.search(/^ {2}result:\n/m);
-  assert.notEqual(start, -1, "ci.yml has a result job");
-  const next = jobsText.slice(start + 1).search(/\n {2}[a-z][a-z0-9-]*:\n/);
-  return next === -1 ? jobsText.slice(start) : jobsText.slice(start, start + 1 + next);
+  const starts = [...jobsText.matchAll(JOB_KEY)].map((m) => ({ id: m[2], at: m.index }));
+  const i = starts.findIndex((each) => each.id === "result");
+  assert.notEqual(i, -1, "ci.yml has a result job");
+  return jobsText.slice(starts[i].at, starts[i + 1]?.at ?? jobsText.length);
 }
 
 /** The script the job's step gives to `node -e`, between its quotes. */
@@ -67,5 +83,17 @@ describe("ci.yml's result job, the check main requires (item 194)", () => {
     const two = run({ ...each("success"), changes: { result: "failure", outputs: {} }, rust: { result: "cancelled", outputs: {} } });
     assert.equal(two.status, 1);
     assert.match(two.stdout, /::error::changes failure, rust cancelled/);
+  });
+
+  it("sees a job however its key is written, so a job left out of needs cannot hide", () => {
+    const job = "\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit 1\n";
+    for (const [line, id] of [["  lint_docs:", "lint_docs"], ["  Lint:", "Lint"], ["  lint: # x", "lint"], ["  lint: ", "lint"], ['  "lint":', "lint"], ["  'lint':", "lint"]]) {
+      const ids = jobIdsOf(`${ci.trimEnd()}\n\n${line}${job}`);
+      assert.ok(ids.includes(id), JSON.stringify(line));
+      // the result job's needs do not name it, so the needs check above would fail on such a file
+      assert.notDeepEqual(ids.filter((each) => each !== "result").sort(), [...others].sort(), JSON.stringify(line));
+    }
+    // a key deeper in a job, a key with a value on its line, and the next top-level key are not jobs
+    assert.deepEqual(jobIdsOf("on: push\njobs:\n  a:\n    name: x\n    steps:\n      - run: y\n  b: # c\n  c: d\nenv:\n  e:\n"), ["a", "b"]);
   });
 });
