@@ -358,6 +358,16 @@ it("a preview the Mac refuses because its one preview window is open is refused 
     expect(await s.act({ t: "view_open", simulator: "android:Pixel_Test_API_36" })).toMatchObject({ t: "refused", reason: "not_taken" });
   }
 });
+it("a device narrowed while the shell refused its preview for the one window learns nothing of the window (CodeRabbit on #183)", async () => {
+  const s = await setup();
+  let narrowed = false;
+  s.host.open.mockImplementationOnce(() => { narrowed = true; return Promise.reject(new Error("busy")); });
+  // Asked again once the shell has answered, as after every wait: one that may no longer open it is refused as any other
+  // failure is, which the server says as `not_taken`, never as `one_preview`.
+  await expect(s.views.open(A, "one", { port: 3001 }, () => (narrowed ? "level" : null))).rejects.toThrow("busy");
+  // It kept nothing back: the same opening is served for a device that may.
+  expect(await s.views.open(A, "one", { port: 3001 }, () => null)).toEqual({ view: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+});
 it("a Take control the machine refuses because another view holds the simulator is refused as busy, and the view stays, armed with nothing (item 110a)", async () => {
   // Tauri hands the shell's word back as the rejection itself, so both forms of it are read the same way.
   for (const busy of ["busy", new Error("busy")]) {

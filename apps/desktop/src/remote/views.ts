@@ -114,8 +114,10 @@ export class MachineViews {
       } catch (error) {
         // The Mac's one preview window is open: through the server's catch this was `not_taken`, which tells the person the
         // Mac could not do it, where a second opening of the same view was `busy` (item 110b). Only a preview's host says
-        // this; a simulator's opening refused so is not one this knows, and stays thrown.
-        if ("port" in target && wordOf(error) === "busy") return "one_preview";
+        // this; a simulator's opening refused so is not one this knows, and stays thrown. Asked again first, as after every
+        // wait: a device narrowed while the shell answered is refused as any failure is, and learns nothing of the window
+        // (CodeRabbit on #183).
+        if ("port" in target && wordOf(error) === "busy" && !may()) return "one_preview";
         throw error;
       }
       if (may()) { await this.host.close(native); throw new Error("closed"); }
