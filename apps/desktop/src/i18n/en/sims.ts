@@ -42,4 +42,5 @@ export const sims = {
   "sims.failed.busy": "It is still busy with the last press.",
   "sims.failed.screen": "Its screen could not be read.",
   "sims.failed.input": "It did not take that.",
+  "sims.failed.uncertain": "It may have typed part of that. Look at the screen before sending it again.",
 };

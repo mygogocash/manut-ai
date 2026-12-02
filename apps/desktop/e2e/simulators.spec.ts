@@ -38,7 +38,11 @@ async function standIn(page: Page, found = { ios: true, android: true }) {
       erase: async (id: string) => { calls.push(["erase", id]); },
       picture: async (id: string) => picture(id),
       // a typing takes a moment, as adb's does, so a second press can come while the first is on its way
-      input: async (id: string, input: unknown) => { calls.push(["input", id, input]); await new Promise((r) => setTimeout(r, 300)); },
+      input: async (id: string, input: unknown) => {
+        calls.push(["input", id, input]); await new Promise((r) => setTimeout(r, 300));
+        // as the shell says when typing reached the device and did not finish
+        if ((input as { text?: string }).text === "half typed") throw "uncertain";
+      },
     };
   }, { found, IPHONE, PIXEL });
 }
@@ -96,6 +100,11 @@ test("the band lists, starts, shows a screen, taps and types on Android, and era
   const tap = sent.find(([what, , input]) => what === "input" && input.kind === "click")!;
   expect(tap[1]).toBe(PIXEL);
   expect(tap[2].x).toBeGreaterThan(0); expect(tap[2].x).toBeLessThan(0.2);
+  // typing that may have arrived in part says so, and the words stay for the person to look before sending again
+  await pixel.getByLabel("Type into it").fill("half typed");
+  await pixel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(pixel).toContainText("It may have typed part of that.");
+  await expect(pixel.getByLabel("Type into it")).toHaveValue("half typed");
   await pixel.getByLabel("Type into it").fill("สวัสดี");
   await pixel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(pixel).toContainText("Only English letters, digits and punctuation");

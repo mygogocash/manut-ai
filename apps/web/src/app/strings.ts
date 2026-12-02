@@ -411,7 +411,8 @@ export type MacStrings = {
     | "passkey_refused"
     | "forgotten"
     | "level"
-    | "no_answer",
+    | "no_answer"
+    | "uncertain",
     string
   >;
   outcomes: { allowed: string; declined: string; expired: string; answered: string };
@@ -790,6 +791,7 @@ export const en: AppStrings = {
       busy: "Your Mac has too many answers waiting. Try again in a moment.",
       late: "That took too long. Try again.",
       not_taken: "Your Mac could not do it. Look on your Mac.",
+      uncertain: "It may have typed part of that. Look at the picture before sending it again.",
       no_turn: "Nothing is running in this chat now.",
       passkey_refused: "Your Mac did not accept this phone's passkey. Answer it on your Mac instead.",
       forgotten: "Your Mac doesn't know this phone any more.",

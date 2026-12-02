@@ -83,7 +83,8 @@ Why each is as it is:
   (the app watches the process it started, so one that fails at once is off again at once).
 - **Never off on a guess.** Start and Erase (which wipes) are offered only for a device that is off, so off must be
   known: when `adb devices` does not answer, Android's tool has failed and lists nothing; when an emulator runs whose
-  console does not say which device it is, every device it could be is busy until it does.
+  console does not say which device it is, or more emulators run than the 16 console ports allow, every device it could
+  be is busy until that is settled.
 - **No window, no sound, no camera, no telemetry.** `-no-window` keeps the emulator off the screen. `-no-audio` keeps it
   away from the Mac's microphone and speakers, and `-camera-back emulated -camera-front emulated` from its camera (a
   device can be set to use `webcam0`), so starting one never raises a macOS permission prompt. `-no-metrics` turns off its
@@ -106,16 +107,22 @@ Why each is as it is:
   as a space, so a text is split between a `%` and an `s` that follows it, each part its own `input text`, all in one
   `adb shell` call joined by `&&` (the device stops at the first that fails, and the typing is bounded as one), and what
   the person typed arrives exactly. A text of more than eight parts is refused as too long. One input at a time for each
-  device, and none while it starts, shuts down or is erased.
+  device, and none while it starts, shuts down or is erased. The whole input, its check included, is bounded by 15
+  seconds, so the answer comes inside a phone's 20; with under two seconds left after the check nothing is sent. Typing
+  that reached adb and did not finish is `uncertain`, not "not delivered": the band and the phone say some of it may have
+  arrived and to look at the screen before sending it again.
 - **A serial is asked again before it is used.** A serial is an emulator's console port, which another device takes once
-  this one stops (stopped from Android Studio, say). So the serial remembered from a listing is asked `avd name` before
-  every picture, tap, typing and shut down; one that names another device is forgotten and the devices are listed again,
-  so nothing lands on, or is shown from, a device other than the one named. Between the answer and the command is a few
-  milliseconds; another emulator cannot take the port in that time, since the one that answered held it and an emulator
-  chooses its port only as it starts, seconds before its console listens.
+  this one stops (stopped from Android Studio, say). So the serial remembered from the newest listing is asked `avd name`
+  as the last thing before every picture, tap, typing and shut down; one that names another device is forgotten and
+  refused until a listing finds the device again (a picture or an input never lists, so nothing comes between the check
+  and the command). A picture is kept only when the console named the device on both sides of the capture. Between a
+  check and a tap or a shut down is a few milliseconds, and another emulator cannot take the port in that time: the one
+  that answered held it, and an emulator chooses its port only as it starts ("at startup, the emulator tries to bind its
+  control console at a free port", `emulator -help-port`), seconds before its console and adb know it.
 - **Shut down and erase.** `emu kill` is the emulator console's "Terminates the virtual device". It needs the console, so
   Shut down on a device this app has just started waits up to a minute for adb to list it (in any state) before it kills
-  it, rather than leave it starting. `simctl erase` needs the
+  it; if adb never comes to know it, the emulator process this app started is asked to end (SIGTERM), so Shut down never
+  leaves it starting. `simctl erase` needs the
   device off, so Erase is offered only then. The emulator has no erase of its own without starting, so an Android Erase
   starts the device with `-wipe-data` ("reset the user data image"), which is why the button says it starts too.
 - **Started devices keep running** until Shut down, as one started from Xcode or Android Studio does: quitting the app

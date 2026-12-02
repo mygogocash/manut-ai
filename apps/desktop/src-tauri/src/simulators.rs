@@ -52,6 +52,8 @@ const CONSOLE_LIMIT: Duration = Duration::from_secs(3);
 const MAX_EMULATORS: usize = 16;
 /// How long a shut down waits for adb to list a device this app has just started.
 const STOP_WAIT: Duration = Duration::from_secs(60);
+/// The least time worth starting an input with, once its check is done.
+const INPUT_LEAST: Duration = Duration::from_secs(2);
 /// The most `input text` parts one typing is split into (a literal `%s` makes a part); more is refused as too long.
 const MAX_PARTS: usize = 8;
 const LIST_CAP: u64 = 2 << 20;
@@ -216,8 +218,10 @@ pub struct Output {
 pub trait Run: Send + Sync {
     fn run(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], limit: Duration, cap: u64) -> Result<Output, String>;
     /// Starts a program that keeps running after this call (the emulator), with nothing on its input or outputs, and calls
-    /// `ended` once it has ended.
-    fn spawn(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], ended: Box<dyn FnOnce() + Send>) -> Result<(), String>;
+    /// `ended` once it has ended. Answers its process id.
+    fn spawn(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], ended: Box<dyn FnOnce() + Send>) -> Result<u32, String>;
+    /// Asks a program this app started to end (SIGTERM), for an emulator adb never came to know.
+    fn terminate(&self, pid: u32) -> Result<(), String>;
 }
 
 pub struct Processes;
@@ -227,7 +231,7 @@ impl Run for Processes {
         let ran = crate::tasks::run_capped_bytes(exe, argv, env, limit, cap)?;
         Ok(Output { code: ran.code, out: ran.out })
     }
-    fn spawn(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], ended: Box<dyn FnOnce() + Send>) -> Result<(), String> {
+    fn spawn(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], ended: Box<dyn FnOnce() + Send>) -> Result<u32, String> {
         use std::process::{Command, Stdio};
         let mut cmd = Command::new(exe);
         cmd.args(argv).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -244,12 +248,24 @@ impl Run for Processes {
         crate::platform::no_console_window(&mut cmd);
         crate::appimage::host_env(&mut cmd);
         let mut child = cmd.spawn().map_err(|_| "not_started".to_string())?;
+        let pid = child.id();
         // Waited on by a thread of its own, so an emulator that ends while the app runs leaves nothing behind, and says so.
         std::thread::spawn(move || {
             let _ = child.wait();
             ended();
         });
-        Ok(())
+        Ok(pid)
+    }
+    #[cfg(unix)]
+    fn terminate(&self, pid: u32) -> Result<(), String> {
+        let pid = libc::pid_t::try_from(pid).map_err(|_| "not_stopped".to_string())?;
+        // SAFETY: kill(2) with a process id this app started and still watches (its launch's mark stands), and SIGTERM,
+        // which asks the emulator (QEMU) to end as a person's Control-C would.
+        if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 { Ok(()) } else { Err("not_stopped".into()) }
+    }
+    #[cfg(not(unix))]
+    fn terminate(&self, _pid: u32) -> Result<(), String> {
+        Err("not_stopped".into())
     }
 }
 
@@ -472,8 +488,9 @@ fn strings(words: &[&str]) -> Vec<String> {
 
 #[derive(Default)]
 struct Marks {
-    /// Android devices this app started: when, and which launch, so an older launch's end never clears a newer one's mark.
-    started: HashMap<String, (Instant, u64)>,
+    /// Android devices this app started: when, which launch (an older launch's end never clears a newer one's mark), and
+    /// its process, once started.
+    started: HashMap<String, (Instant, u64, Option<u32>)>,
     next_launch: u64,
     /// Android devices told to shut down, and when.
     stopping: HashMap<String, Instant>,
@@ -493,6 +510,12 @@ pub struct Simulators {
     sizes: Mutex<HashMap<String, (u32, u32)>>,
     /// Devices with a start, shut down, erase or input under way: one at a time each.
     busy: Mutex<HashSet<String>>,
+}
+
+/// What a shut down reaches: an emulator's console, or the process of an emulator this app started that adb never listed.
+enum Stopping {
+    Console(String),
+    Process(u32),
 }
 
 /// Lets go of a device's turn when its action ends, however it ends.
@@ -577,7 +600,13 @@ impl Simulators {
         let mut by_name: HashMap<String, (String, String)> = HashMap::new();
         // An emulator whose console does not say which device it runs could be any device not otherwise accounted for.
         let mut unnamed = false;
-        for (serial, state) in adb_emulators(&listed.out).into_iter().take(MAX_EMULATORS) {
+        let emulators = adb_emulators(&listed.out);
+        // More emulators than the console ports allow is not an answer this reader understands: the ones past the limit
+        // are not asked, so every device they could be is busy rather than off.
+        if emulators.len() > MAX_EMULATORS {
+            unnamed = true;
+        }
+        for (serial, state) in emulators.into_iter().take(MAX_EMULATORS) {
             match self.console_name(android, &serial) {
                 Some(name) if names.contains(&name) => {
                     by_name.insert(name, (serial, state));
@@ -604,7 +633,7 @@ impl Simulators {
                     None => {
                         marks.stopping.remove(&name);
                         match marks.started.get(&name) {
-                            Some((t, _)) if now.duration_since(*t) < STARTING_FOR => Power::Starting,
+                            Some((t, _, _)) if now.duration_since(*t) < STARTING_FOR => Power::Starting,
                             _ => {
                                 marks.started.remove(&name);
                                 // Off only when every running emulator said which device it runs.
@@ -651,23 +680,21 @@ impl Simulators {
         Ok((tools, target, state))
     }
 
-    /// The serial a running Android device is at now. A serial is an emulator's console port, which another device takes
-    /// once this one stops (stopped outside the app, say), so a remembered one is asked `avd name` again before every
-    /// use, and one that names another device is forgotten and the devices listed again (which asks every console).
-    /// A picture, a tap and typing need a device adb calls `device`; a shut down (`any_state`) also takes one still starting.
+    /// The serial a running Android device is at, from the newest listing, asked `avd name` again right before the command
+    /// that uses it. A serial is an emulator's console port, which another device takes once this one stops (stopped
+    /// outside the app, say), so one that names another device is forgotten and refused (`not_on`); the next listing finds
+    /// it again. This never lists itself, so a picture or an input is never held up behind every console's answer, and the
+    /// check is the last thing before the command. A picture, a tap and typing need a device adb calls `device`; a shut
+    /// down (`any_state`) also takes one still starting.
     fn serial(&self, android: &Android, name: &str, any_state: bool) -> Result<String, String> {
-        let usable = |state: &str| any_state || state == "device";
         let known = self.marks().serials.get(name).cloned();
-        if let Some((serial, state)) = known {
-            if usable(&state) && self.console_name(android, &serial).as_deref() == Some(name) {
-                return Ok(serial);
+        match known {
+            Some((serial, state)) if (any_state || state == "device") && self.console_name(android, &serial).as_deref() == Some(name) => Ok(serial),
+            Some(_) => {
+                self.marks().serials.remove(name);
+                Err("not_on".into())
             }
-            self.marks().serials.remove(name);
-        }
-        self.list_android(android);
-        match self.marks().serials.get(name) {
-            Some((serial, state)) if usable(state) => Ok(serial.clone()),
-            _ => Err("not_on".into()),
+            None => Err("not_on".into()),
         }
     }
 
@@ -697,12 +724,12 @@ impl Simulators {
             let mut marks = self.marks();
             marks.next_launch += 1;
             let launch = marks.next_launch;
-            marks.started.insert(name.to_string(), (now, launch));
+            marks.started.insert(name.to_string(), (now, launch, None));
             marks.stopping.remove(name);
             launch
         };
         let forget = move |marks: &mut Marks, name: &str| {
-            if marks.started.get(name).is_some_and(|(_, l)| *l == launch) {
+            if marks.started.get(name).is_some_and(|(_, l, _)| *l == launch) {
                 marks.started.remove(name);
             }
         };
@@ -712,22 +739,36 @@ impl Simulators {
         let ended: Box<dyn FnOnce() + Send> = Box::new(move || forget(&mut marks.lock().unwrap_or_else(|e| e.into_inner()), &owned));
         // The emulator finds its SDK from ANDROID_SDK_ROOT (its own `-help-environment`), which an app started from the
         // Dock does not have.
-        if let Err(why) = self.run.spawn(&android.emulator, &start_argv(name, wipe), &[("ANDROID_SDK_ROOT", &sdk)], ended) {
-            forget(&mut self.marks(), name);
-            return Err(why);
+        match self.run.spawn(&android.emulator, &start_argv(name, wipe), &[("ANDROID_SDK_ROOT", &sdk)], ended) {
+            Ok(pid) => {
+                if let Some(mark) = self.marks().started.get_mut(name).filter(|(_, l, _)| *l == launch) {
+                    mark.2 = Some(pid);
+                }
+                Ok(())
+            }
+            Err(why) => {
+                forget(&mut self.marks(), name);
+                Err(why)
+            }
         }
-        Ok(())
     }
 
-    /// An Android device's serial for a shut down, waiting for adb to list a device this app has just started (it can take
-    /// some seconds after launch): `emu kill` needs its console, and Shut down must not leave it starting.
-    fn serial_to_stop(&self, android: &Android, name: &str) -> Result<String, String> {
+    /// What a shut down reaches: the device's console (`emu kill`), found by listing again while adb has not yet listed a
+    /// device this app has just started (it can take some seconds after launch); or, when a minute passes and adb never
+    /// came to know it, the emulator process this app started, which is asked to end. Shut down never leaves it starting.
+    fn to_stop(&self, android: &Android, name: &str) -> Result<Stopping, String> {
         let deadline = (self.now)() + STOP_WAIT;
         loop {
-            match self.serial(android, name, true) {
-                Ok(serial) => return Ok(serial),
-                Err(why) if !self.marks().started.contains_key(name) || (self.now)() >= deadline => return Err(why),
-                Err(_) => (self.pause)(Duration::from_secs(1)),
+            self.list_android(android);
+            if let Ok(serial) = self.serial(android, name, true) {
+                return Ok(Stopping::Console(serial));
+            }
+            let launch = self.marks().started.get(name).map(|(_, _, pid)| *pid);
+            match launch {
+                // not started by this app, or it has already ended: nothing to stop
+                None => return Err("not_on".into()),
+                Some(pid) if (self.now)() >= deadline => return pid.map(Stopping::Process).ok_or_else(|| "not_on".to_string()),
+                Some(_) => (self.pause)(Duration::from_secs(1)),
             }
         }
     }
@@ -742,8 +783,10 @@ impl Simulators {
             Target::Ios(udid) => Self::ok(self.simctl(tools.xcode.as_ref().ok_or("unknown_device")?, &["shutdown", &udid], STEP_LIMIT, SMALL_CAP), "not_stopped"),
             Target::Android(name) => {
                 let android = tools.android.as_ref().ok_or("unknown_device")?;
-                let serial = self.serial_to_stop(android, &name)?;
-                Self::ok(self.adb(android, &["-s", &serial, "emu", "kill"], STEP_LIMIT, SMALL_CAP), "not_stopped")?;
+                match self.to_stop(android, &name)? {
+                    Stopping::Console(serial) => Self::ok(self.adb(android, &["-s", &serial, "emu", "kill"], STEP_LIMIT, SMALL_CAP), "not_stopped")?,
+                    Stopping::Process(pid) => self.run.terminate(pid)?,
+                }
                 let now = (self.now)();
                 let mut marks = self.marks();
                 marks.stopping.insert(name.clone(), now);
@@ -777,7 +820,14 @@ impl Simulators {
             Target::Android(name) => {
                 let android = tools.android.as_ref().ok_or("unknown_device")?;
                 let serial = self.serial(android, name, false)?;
-                self.adb(android, &["-s", &serial, "shell", "-n", "-T", "screencap", "-p"], SHOT_LIMIT, SHOT_CAP)
+                let shot = self.adb(android, &["-s", &serial, "shell", "-n", "-T", "screencap", "-p"], SHOT_LIMIT, SHOT_CAP);
+                // Asked again after the capture: a picture is this device's only when its console named it on both sides of
+                // it, since another emulator would have to take the port and then give it back to this one in between.
+                if self.console_name(android, &serial).as_deref() != Some(name.as_str()) {
+                    self.marks().serials.remove(name);
+                    return Err("no_picture".into());
+                }
+                shot
             }
         };
         let out = match ran {
@@ -834,14 +884,22 @@ impl Simulators {
                 words
             }
         };
+        let typing = matches!(input, Input::Text { .. });
+        let began = (self.now)();
         let _turn = self.turn(id)?;
         let tools = (self.tools)();
         let android = tools.android.as_ref().ok_or("unknown_device")?;
         let serial = self.serial(android, &name, false)?;
+        // The whole input is bounded as one, its check included, so the answer comes inside a phone's 20 seconds; with too
+        // little time left nothing is sent.
+        let left = INPUT_LIMIT.checked_sub((self.now)().duration_since(began)).filter(|left| *left >= INPUT_LEAST).ok_or("not_delivered")?;
         let mut argv = strings(&["-s", &serial, "shell", "-n", "-T"]);
         argv.extend(device_shell);
-        match self.run.run(&android.adb, &argv, &[], INPUT_LIMIT, SMALL_CAP) {
+        match self.run.run(&android.adb, &argv, &[], left, SMALL_CAP) {
             Ok(out) if out.code == Some(0) => Ok(()),
+            // Typing that reached adb and did not finish may have typed some of its parts: the person is told to look
+            // before sending again, rather than told nothing arrived.
+            _ if typing => Err("uncertain".into()),
             _ => Err("not_delivered".into()),
         }
     }
@@ -949,10 +1007,19 @@ mod tests {
         answers: Mutex<HashMap<String, (i32, Vec<u8>)>>,
         /// Each started program's end, called by a test when that program is to end.
         ends: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+        /// Answers given once each, in order, before the standing answer for that argv.
+        queued: Mutex<HashMap<String, std::collections::VecDeque<(i32, Vec<u8>)>>>,
+        /// The processes asked to end.
+        terminated: Mutex<Vec<u32>>,
+        /// Run on every call with its argv, before it answers (a test's way to let time pass during one).
+        on_call: Mutex<Option<Box<dyn Fn(&str) + Send>>>,
     }
     impl Stand {
         fn answer(&self, argv: &str, code: i32, out: impl Into<Vec<u8>>) {
             self.answers.lock().unwrap().insert(argv.to_string(), (code, out.into()));
+        }
+        fn queue(&self, argv: &str, code: i32, out: impl Into<Vec<u8>>) {
+            self.queued.lock().unwrap().entry(argv.to_string()).or_default().push_back((code, out.into()));
         }
         fn calls(&self) -> Vec<Call> {
             self.calls.lock().unwrap().clone()
@@ -976,14 +1043,25 @@ mod tests {
         fn run(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], _: Duration, _: u64) -> Result<Output, String> {
             self.record(exe, argv, env, false);
             let key = format!("{} {}", exe.file_name().unwrap().to_string_lossy(), argv.join(" "));
+            if let Some(hook) = self.on_call.lock().unwrap().as_ref() {
+                hook(&key);
+            }
+            if let Some((code, out)) = self.queued.lock().unwrap().get_mut(&key).and_then(|q| q.pop_front()) {
+                return Ok(Output { code: Some(code), out });
+            }
             match self.answers.lock().unwrap().get(&key) {
                 Some((code, out)) => Ok(Output { code: Some(*code), out: out.clone() }),
                 None => Ok(Output { code: Some(1), out: Vec::new() }),
             }
         }
-        fn spawn(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], ended: Box<dyn FnOnce() + Send>) -> Result<(), String> {
+        fn spawn(&self, exe: &Path, argv: &[String], env: &[(&str, &str)], ended: Box<dyn FnOnce() + Send>) -> Result<u32, String> {
             self.record(exe, argv, env, true);
-            self.ends.lock().unwrap().push(ended);
+            let mut ends = self.ends.lock().unwrap();
+            ends.push(ended);
+            Ok(4000 + ends.len() as u32)
+        }
+        fn terminate(&self, pid: u32) -> Result<(), String> {
+            self.terminated.lock().unwrap().push(pid);
             Ok(())
         }
     }
@@ -1297,9 +1375,10 @@ mod tests {
         let mut noisy = b"WARNING: linker: something\n".to_vec();
         noisy.extend(png());
         r.stand.answer("adb -s emulator-5554 shell -n -T screencap -p", 0, noisy);
+        r.stand.clear();
         let p = r.sims.picture(&format!("android:{AVD}")).unwrap();
         assert_eq!((p.width, p.height), (64, 32));
-        assert_eq!(r.stand.argvs().last().unwrap(), "adb -s emulator-5554 shell -n -T screencap -p");
+        assert_eq!(r.stand.argvs(), ["adb -s emulator-5554 emu avd name", "adb -s emulator-5554 shell -n -T screencap -p", "adb -s emulator-5554 emu avd name"]);
     }
 
     #[test]
@@ -1411,7 +1490,8 @@ mod tests {
         assert!(r.stand.calls().is_empty());
         // a part the device did not take stops the rest
         r.stand.clear();
-        assert_eq!(r.sims.input(&id, &Input::Text { text: "a%sb".into() }), Err("not_delivered".into()));
+        // typing that reached adb and failed may have typed some of it: uncertain, not "nothing arrived"
+        assert_eq!(r.sims.input(&id, &Input::Text { text: "a%sb".into() }), Err("uncertain".into()));
         assert_eq!(r.stand.argvs(), ["adb -s emulator-5554 emu avd name", "adb -s emulator-5554 shell -n -T input text a% && input text sb"]);
         // more parts than one typing takes is refused before anything runs
         r.stand.clear();
@@ -1440,7 +1520,7 @@ mod tests {
         r.sims.list();
         r.stand.clear();
         r.sims.picture(&id).unwrap();
-        assert_eq!(r.stand.argvs(), ["adb -s emulator-5554 emu avd name", "adb -s emulator-5554 shell -n -T screencap -p"]);
+        assert_eq!(r.stand.argvs(), ["adb -s emulator-5554 emu avd name", "adb -s emulator-5554 shell -n -T screencap -p", "adb -s emulator-5554 emu avd name"]);
     }
 
     #[test]
@@ -1496,11 +1576,74 @@ mod tests {
         r.sims.start(&id).unwrap();
         r.sims.stop(&id).unwrap();
         assert_eq!(r.stand.argvs().last().unwrap(), "adb -s emulator-5554 emu kill");
-        // one that never appears is given up on after the wait, and says it is not on
+        // one adb never comes to know within the wait is ended by its process, the one this app started
         let r = rig(false, true);
         r.sims.start(&id).unwrap();
-        assert_eq!(r.sims.stop(&id), Err("not_on".into()));
+        r.sims.stop(&id).unwrap();
         assert!(!r.stand.argvs().iter().any(|a| a.contains("emu kill")));
+        assert_eq!(*r.stand.terminated.lock().unwrap(), vec![4001]);
+        // and once it has ended, there is nothing of this app's to stop
+        let r = rig(false, true);
+        r.sims.start(&id).unwrap();
+        let end = r.stand.ends.lock().unwrap().remove(0);
+        end();
+        assert_eq!(r.sims.stop(&id), Err("not_on".into()));
+        assert!(r.stand.terminated.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn more_emulators_than_the_console_ports_allow_leave_no_device_off() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        let many: String = (0..=MAX_EMULATORS).map(|i| format!("emulator-{}\tdevice\n", 5600 + 2 * i)).collect();
+        r.stand.answer("adb devices", 0, format!("List of devices attached\n{many}\n"));
+        for i in 0..=MAX_EMULATORS {
+            r.stand.answer(&format!("adb -s emulator-{} emu avd name", 5600 + 2 * i), 0, "Someone_Else\r\nOK\r\n");
+        }
+        assert_eq!(state_of(&r, &id), Some(Power::Busy));
+        assert_eq!(r.sims.erase(&id), Err("not_off".into()));
+    }
+
+    #[test]
+    fn a_picture_is_kept_only_when_the_console_named_the_device_on_both_sides_of_the_capture() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        running(&r, "device");
+        r.sims.list();
+        r.stand.answer("adb -s emulator-5554 shell -n -T screencap -p", 0, png());
+        // named before the capture, another device's after it: the port changed hands in between
+        r.stand.queue("adb -s emulator-5554 emu avd name", 0, format!("{AVD}\r\nOK\r\n"));
+        r.stand.queue("adb -s emulator-5554 emu avd name", 0, "Other_Device\r\nOK\r\n");
+        assert_eq!(r.sims.picture(&id), Err("no_picture".into()));
+        // the serial is forgotten, so nothing more is asked of it until a listing finds the device again
+        r.stand.clear();
+        assert_eq!(r.sims.picture(&id), Err("not_on".into()));
+        assert!(r.stand.calls().is_empty());
+    }
+
+    #[test]
+    fn an_input_is_bounded_as_one_check_included() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        running(&r, "device");
+        r.sims.list();
+        r.stand.answer("adb -s emulator-5554 shell -n -T input text hi", 0, "");
+        // the check took nearly all of the input's time: nothing is typed, and nothing is uncertain
+        let clock = r.clock.clone();
+        *r.stand.on_call.lock().unwrap() = Some(Box::new(move |argv: &str| {
+            if argv.ends_with("emu avd name") {
+                *clock.lock().unwrap() += INPUT_LIMIT - INPUT_LEAST + Duration::from_millis(1);
+            }
+        }));
+        r.stand.clear();
+        assert_eq!(r.sims.input(&id, &Input::Text { text: "hi".into() }), Err("not_delivered".into()));
+        assert!(!r.stand.argvs().iter().any(|a| a.contains("input text")));
+        *r.stand.on_call.lock().unwrap() = None;
+        r.sims.input(&id, &Input::Text { text: "hi".into() }).unwrap();
+        // a tap that failed says not delivered: it either landed or did not
+        r.stand.answer("adb -s emulator-5554 shell -n -T screencap -p", 0, png_said(100, 100));
+        let _ = r.sims.picture(&id);
+        assert_eq!(r.sims.input(&id, &Input::Click { x: 0.5, y: 0.5 }), Err("not_delivered".into()));
     }
 
     #[test]
@@ -1540,6 +1683,21 @@ mod tests {
         assert_eq!(serde_json::from_value::<Input>(json!({"kind": "text", "text": "hi"})).unwrap(), Input::Text { text: "hi".into() });
         assert!(serde_json::from_value::<Input>(json!({"kind": "text", "text": "hi", "shell": "id"})).is_err());
         assert!(serde_json::from_value::<Input>(json!({"kind": "key", "key": "home"})).is_err());
+    }
+
+    /// The real terminate: a program this app started ends on SIGTERM, and its end is told.
+    #[cfg(unix)]
+    #[test]
+    fn the_real_terminate_ends_a_started_program() {
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let e = ended.clone();
+        let pid = Processes.spawn(Path::new("/bin/sleep"), &["30".to_string()], &[], Box::new(move || e.store(true, std::sync::atomic::Ordering::SeqCst))).unwrap();
+        Processes.terminate(pid).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ended.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ended.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// The real runner, against a stand-in program: a screenshot's bytes come through unchanged, and a started program

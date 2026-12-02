@@ -109,7 +109,10 @@ export type AskNote =
   | "forgotten"
   /// The Mac does not let this phone do this (item 108b: a phone set to Watch is refused Allow once and answers).
   | "level"
-  | "no_answer";
+  | "no_answer"
+  /// Typing reached a phone simulator and did not finish, so some of it may have arrived (item 110): look before sending
+  /// it again.
+  | "uncertain";
 
 export interface AskState {
   readonly busy: "allow" | "no" | "answer" | null;
@@ -197,6 +200,8 @@ export function noteFor(reason: unknown): AskNote {
       return "level";
     case "malformed":
       return "no_answer";
+    case "uncertain":
+      return "uncertain";
     default:
       // Every passkey refusal (wrong_credential, no_verification, counter, bad_signature, ...).
       return "passkey_refused";

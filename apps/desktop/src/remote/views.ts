@@ -26,6 +26,8 @@ interface Live {
 type Message = Record<string, unknown>;
 /** The shell answers a Take control it cannot arm yet with the word `loading`; Tauri hands it back as the rejection itself. */
 const stillLoading = (error: unknown) => error === "loading" || error instanceof Error && error.message === "loading";
+/** A phone simulator's typing that reached the device and did not finish (item 110): some of it may have arrived. */
+const uncertainTyping = (error: unknown) => error === "uncertain" || error instanceof Error && error.message === "uncertain";
 const fields = (p: Message, names: string[]) => Object.keys(p).length === names.length && names.every((k) => Object.hasOwn(p, k));
 export function viewAction(raw: unknown): ViewAction | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -84,7 +86,7 @@ export class MachineViews {
    *  needed, is not there (refused as not taken); or `"loading"` when the page could not take a click or typing yet, which
    *  leaves the hold as it was, in the window and for the viewer, and is refused under its own word so that the viewer keeps
    *  its own hold too, where not taken tells it that none stands. */
-  async action(device: string, session: string, view: string, action: ViewAction): Promise<Message | "loading" | null> {
+  async action(device: string, session: string, view: string, action: ViewAction): Promise<Message | "loading" | "uncertain" | null> {
     const t = this.#owns(device, session, view);
     if (!t) return null;
     if (action.kind === "picture") return this.#picture(t, action.frame, action.offset);
@@ -105,13 +107,16 @@ export class MachineViews {
     } else {
       // Input with no hold is dropped, and said to be: `done` would tell the viewer a click or typing landed that nothing saw.
       if (!t.held) return null;
-      let delivered = false, loading = false;
+      let delivered = false, loading = false, uncertain = false;
       const input = t.io.then(async () => {
         // The hold can go down while this waits behind an earlier native call, so it is read again here, and what was
         // dropped for it is refused as well.
         if (!t.active || t.may() || !t.held) return;
         let sent: boolean;
         try { sent = await this.host.input(t.native, action); } catch (error) {
+          // Typing into a phone simulator that did not finish may have typed some of it (item 110): the hold stands, and the
+          // viewer is told to look before sending it again rather than told nothing arrived.
+          if (uncertainTyping(error)) { uncertain = true; return; }
           // A page that is loading again (right after a click that navigated, say) cannot take input yet. The person has not
           // let go and the page will finish, so the hold stands here and in the window, and only this input is lost.
           if (!stillLoading(error)) throw error;
@@ -127,6 +132,7 @@ export class MachineViews {
       t.io = input.catch(() => undefined); await input;
       // Loading says that the hold stands, so it is said only while the view does: one that ended meanwhile has none.
       if (loading) return this.#owns(device, session, view) ? "loading" : null;
+      if (uncertain) return this.#owns(device, session, view) ? "uncertain" : null;
       if (!delivered) return null;
     }
     return this.#owns(device, session, view) ? {} : null;

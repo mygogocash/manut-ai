@@ -44,4 +44,5 @@ export const sims: Record<keyof typeof en, string> = {
   "sims.failed.busy": "还在处理上一次的操作。",
   "sims.failed.screen": "无法读取它的屏幕。",
   "sims.failed.input": "它没有接受。",
+  "sims.failed.uncertain": "可能只输入了一部分。再次发送前请先看一下屏幕。",
 };

@@ -85,6 +85,7 @@ const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
   forgotten: "err",
   level: "warn",
   no_answer: "warn",
+  uncertain: "warn",
 };
 
 /// One `MacRemote` for as long as the tab is shown: made and started when it mounts, and its session closed and what

@@ -238,7 +238,8 @@ function Screen({ shell, device }: { shell: SimulatorShell; device: Device }) {
 
   const send = async (input: Parameters<SimulatorShell["input"]>[1]) => {
     setNote(null);
-    try { await shell.input(device.id, input); return true; } catch { setNote("sims.failed.input"); return false; }
+    // Typing that may have arrived in part says so, so the person looks before sending it again.
+    try { await shell.input(device.id, input); return true; } catch (error) { setNote(refusal(error) === "uncertain" ? "sims.failed.uncertain" : "sims.failed.input"); return false; }
   };
   return (
     <div className="sims-screen" data-testid="sims-screen">
