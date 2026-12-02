@@ -109,4 +109,5 @@ export const term: Record<keyof typeof en, string> = {
   "term.folderEmpty": "ターミナルなし · 右クリックで追加",
   "term.folderGone": "このフォルダはもうありません",
   "term.folderGoneRan": "{folder} はもうないため、{at} で開きました",
+  "term.folderStuck": "このフォルダを外せず、プロジェクトごとの設定も初期状態に戻りました。右クリックして「リストから外す」でもう一度お試しください。",
 };
