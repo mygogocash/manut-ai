@@ -286,6 +286,23 @@ describe("a pull request", () => {
   it("runs everything when its commits cannot be read", async () => {
     assert.deepEqual(on((await decide(run, {}, github().api)).areas), every);
   });
+
+  // main's ruleset requires this run's CI result (item 194). Left to the push run, a run that skipped everything would pass
+  // the rule whatever the push run did (GitHub reads a pull request's test merge commit first: CodeRabbit on #145). Measured
+  // from main's commit, an area already failing on main would count as passed (the lead's review, 2 Dec 2026).
+  it("into main, runs every job, from any branch, with nothing measured", async () => {
+    const changed = files("apps/web/src/App.tsx");
+    for (const [ref, owner] of [["alpha", REPO], ["pilot/week-1", REPO], ["feat/lane-diff", REPO], ["spike/x", REPO], ["alpha", "someone/manut-ai"]]) {
+      const { api, asked } = github({ changed });
+      const { areas, why } = await decide(run, pr({ sha: HEAD, ref, repo: { full_name: owner } }, { sha: BASE, ref: "main", repo: { full_name: REPO } }), api);
+      assert.deepEqual(on(areas), every, `${owner}:${ref}`);
+      assert.deepEqual(asked, [], `${owner}:${ref}`);
+      assert.match(why, /a pull request into main runs every job/, `${owner}:${ref}`);
+    }
+    // into any other branch the push run still checks it, so this run does not repeat the work
+    const { api } = github({ changed });
+    assert.deepEqual(on((await decide(run, pr({ sha: HEAD, ref: "feat/lane-diff", repo: { full_name: REPO } }, { sha: BASE, ref: "alpha", repo: { full_name: REPO } }), api)).areas), []);
+  });
 });
 
 describe("any other start", () => {
@@ -328,12 +345,13 @@ describe("ci.yml and this script agree", () => {
     assert.doesNotMatch(ci, /\n {2}queue: max/);
   });
 
-  it("ties every job but the first to an area this script answers, and hands every area on", () => {
+  it("ties every job but the first and the last (the run's result, item 194) to an area this script answers, and hands every area on", () => {
     const jobs = ci.slice(ci.indexOf("\njobs:\n") + "\njobs:\n".length).split(/\n(?= {2}[a-z][a-z0-9-]*:\n)/)
       .map((text) => ({ name: /^ {2}([a-z][a-z0-9-]*):/.exec(text)[1], text: `\n${text}` }));
-    assert.deepEqual(jobs.map((job) => job.name), ["changes", "typecheck", "api", "web", "web-phones", "desktop", "packages", "rust", "e2e", "e2e-summary"]);
+    assert.deepEqual(jobs.map((job) => job.name), ["changes", "typecheck", "api", "web", "web-phones", "desktop", "packages", "rust", "e2e", "e2e-summary", "result"]);
     const used = new Set();
-    for (const job of jobs.slice(1)) {
+    // the last job sums up the run and reads no area: it always runs, and ci-result.test.mjs holds it to every job here
+    for (const job of jobs.slice(1, -1)) {
       const area = /needs\.changes\.outputs\.([a-z0-9]+) == 'true'/.exec(job.text)?.[1];
       assert.ok(area && AREAS.includes(area), `${job.name} reads an area`);
       assert.match(job.text, /\n {4}needs: (changes|\[changes, e2e\])\n/, `${job.name} waits for the first job`);
