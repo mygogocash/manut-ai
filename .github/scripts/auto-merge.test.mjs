@@ -107,6 +107,23 @@ describe("auto-merge.sh", () => {
     assert.equal(w.onGitHub(), "");
   });
 
+  it("deletes the branch of the pull request finish-item.sh merged through, when the pull request was replaced while CI ran", () => {
+    // #41 when auto-merge.sh reads, before CI's wait; by finish-item.sh's reads #41 was closed unmerged and #42 opened
+    // from the same branch at the same head (the lead's review of #150, 2 Dec 2026).
+    const w = world("replaced", { "docs/a.md": "two\n" });
+    setOpen(w.gh, [pullRequest({ number: 41, sha: w.head })], 1);
+    setOpen(w.gh, [pullRequest({ number: 42, sha: w.head })]);
+    setPull(w.gh, 41, pullState({ merged: false, sha: w.head }));
+    setPull(w.gh, 42, pullState({ sha: w.head }));
+    const { status, out } = w.merge();
+    assert.equal(status, 0, out);
+    assert.match(out, /, through #42\n/);
+    assert.match(out, /deleted feat\/x, #42's branch, on GitHub; #42 shows merged/);
+    assert.doesNotMatch(out, /#41/);
+    assert.equal(w.onGitHub(), "");
+    assert.ok(!ghCalls(w.gh).some((c) => c[1] === "repos/mygogocash/manut-ai/pulls/41"));
+  });
+
   it("refuses an item with no open pull request before CI's wait, merging and pushing nothing", () => {
     const w = world("no-pr", { "docs/a.md": "two\n" });
     setOpen(w.gh, []);
@@ -226,6 +243,9 @@ describe("auto-merge.sh", () => {
     const a = world("alpha-branch", { "docs/a.md": "two\n" });
     git(a.env, a.item, "checkout", "-q", "-b", "alpha");
     assert.match(a.merge().out, /auto-merge refused: alpha is not an item branch/);
+    // Written as a ref it is alpha all the same to git push (item-pr.sh's rule).
+    git(a.env, a.item, "checkout", "-q", "-b", "refs/heads/alpha");
+    assert.match(a.merge().out, /auto-merge refused: refs\/heads\/alpha is not an item branch/);
   });
 
   it("refuses a head that was never pushed: its pull request's head is not the commit that would merge", () => {

@@ -52,8 +52,10 @@ for _ in $(seq 1 "$tries"); do
   sleep $((poll / 2))
 done
 if [ -z "$id" ]; then
-  echo "no CI run of ${head:0:7} on $branch yet. CI runs on pushes to main, alpha, pilot/, cloud/, feat/, fix/,"
-  echo "refactor/, test/, docs/, ci/ and chore/ branches; for another branch start one: gh workflow run ci.yml --ref $branch"
+  # Which branches a push runs CI on is .github/workflows/ci.yml's list, which changes (alpha joins it with row 195), so
+  # it is named rather than copied here.
+  echo "no CI run of ${head:0:7} on $branch yet. A push starts one only on a branch .github/workflows/ci.yml lists under"
+  echo "push; for any other, start one by hand: gh workflow run ci.yml --ref $branch"
   exit 2
 fi
 echo "run $id: https://github.com/$repo/actions/runs/$id"

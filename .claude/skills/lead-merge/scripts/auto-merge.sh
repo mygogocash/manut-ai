@@ -18,8 +18,9 @@
 #     at once.
 # Then finish-item.sh --ci merges that commit and removes the item's worktree (marking a draft pull request ready
 # first), and the lead's branch is pushed to alpha (a fast-forward, never forced). GitHub then marks the pull
-# request merged, and delete-merged.sh deletes the item's branch on GitHub once it shows so. A `low` answer never skips
-# CI: the green run is always required.
+# request merged, and delete-merged.sh deletes the item's branch on GitHub once it shows so: the pull request
+# finish-item.sh says it merged through, which it reads after CI's wait. A `low` answer never skips CI: the green run is
+# always required.
 #
 # --dry-run prints the classifier's decision and stops: no pull request read, no waiting for CI, no merge, no push.
 # --no-push merges but leaves the lead's branch for the lead to mark the plan and handoff and push with them, and then
@@ -50,7 +51,7 @@ lead=${LEAD_WORKTREE:-}
 branch=$(git -C "$wt" branch --show-current)
 lead_branch=$(git -C "$lead" branch --show-current)
 [ -n "$branch" ] || refuse "the item's worktree is not on a branch"
-case "$branch" in main|pilot/*|"$pr_base") refuse "$branch is not an item branch" ;; esac
+pr_item_branch "$branch" || refuse "$branch is not an item branch"
 pr_plain_branch "$branch" || refuse "$branch is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes)"
 # As finish-item.sh: the merge lands on the lead's checked-out branch, so never main and never a detached head (item 173).
 [ -n "$lead_branch" ] || refuse "the lead's worktree is not on a branch (a detached head)"
@@ -73,7 +74,15 @@ pr_token
 pr_require "$branch" "$head" || refuse "no pull request finish-item.sh would merge $branch through (above)"
 # A low answer never skips CI.
 "$here/ci-wait.sh" "$branch" "$head" || refuse "CI is not green on ${head:0:7}"
-"$here/finish-item.sh" --ci "$wt" "$msg" || refuse "finish-item.sh did not merge"
+# The branch that goes on GitHub is that of the pull request finish-item.sh merged through, as it says ("through #N"):
+# it reads the pull request again after CI's wait, and the number read above, before it, is another's if the pull
+# request was replaced meanwhile (the lead's review of #150, 2 Dec 2026). Its output shows as it runs.
+log=$(mktemp "${TMPDIR:-/tmp}/auto-merge.XXXXXX") || refuse "could not make a temporary file for finish-item.sh's output"
+"$here/finish-item.sh" --ci "$wt" "$msg" | tee "$log"
+finished=${PIPESTATUS[0]}
+merged=$(sed -n 's/^merged .*, through #\([0-9][0-9]*\)$/\1/p' "$log" | tail -n 1)
+rm -f "$log"
+[ "$finished" -eq 0 ] || refuse "finish-item.sh did not merge"
 
 if [ $push -eq 1 ]; then
   # HEAD is what goes to the working branch, so it must still be the branch that took the merge.
@@ -82,8 +91,12 @@ if [ $push -eq 1 ]; then
   echo "pushed $lead_branch to $pr_base"
   # GitHub marks the pull request merged now that its head is in its base, and its branch goes only once it shows so.
   # The merge and the push are done either way, so a branch left for later is said, not counted a failure.
-  "$here/delete-merged.sh" "$pr_number" || echo "the branch $branch stays on GitHub for now: once #$pr_number shows merged, run $here/delete-merged.sh $pr_number"
+  if [ -z "$merged" ]; then
+    echo "finish-item.sh did not say which pull request it merged through: the branch $branch stays on GitHub; once that pull request shows merged, run $here/delete-merged.sh <its number>"
+  else
+    "$here/delete-merged.sh" "$merged" || echo "the branch $branch stays on GitHub for now: once #$merged shows merged, run $here/delete-merged.sh $merged"
+  fi
 else
   echo "merged; not pushed (--no-push): mark the plan and handoff, then: git -C $lead push origin HEAD:$pr_base"
-  echo "then, once #$pr_number shows merged, delete its branch on GitHub: $here/delete-merged.sh $pr_number"
+  echo "then, once #${merged:-<number>} shows merged, delete its branch on GitHub: $here/delete-merged.sh ${merged:-<number>}"
 fi

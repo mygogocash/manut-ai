@@ -20,7 +20,8 @@
 # with its head at the commit that merges, and refuses otherwise, saying how to open one (open-pr.sh). It reads that
 # through GitHub's REST API with --ci before CI's wait, so a missing one is said at once, and both ways again just before
 # the merge (after the gate's own push GitHub may take a few seconds to show it). A draft is marked ready for review
-# (gh pr ready: GraphQL, as REST cannot) only after every check has passed, just before the merge. The pull request is
+# (gh pr ready: GraphQL, as REST cannot) only after every check has passed, and since that is a call to GitHub that can
+# take a while, the checks that can change meanwhile are made again after it, right before the merge. The pull request is
 # not merged on GitHub: the lead's push of alpha with the marks carries its head into its base, and GitHub then marks it
 # merged, as GitHub's own command-line merge instructions rely on. So the item's branch stays on GitHub until then, since
 # deleting the branch of an open pull request closes it unmerged (#143, 2 Dec 2026, when this script still deleted it
@@ -57,7 +58,7 @@ lead_branch=$(git -C "$lead" branch --show-current)
 # The branch is deleted at the end (here, and on GitHub by delete-merged.sh), so it must be an item's own: never main,
 # the working branch or a pilot branch (the sixth security read, 27 Nov 2026, L6; auto-merge.sh has the same guard).
 [ -n "$branch" ] || { echo "the item's worktree is not on a branch: nothing merged or removed"; exit 1; }
-case "$branch" in main|pilot/*|"$pr_base") echo "$branch is not an item branch: nothing merged or removed"; exit 1 ;; esac
+pr_item_branch "$branch" || { echo "$branch is not an item branch: nothing merged or removed"; exit 1; }
 # Its name goes into the pull request's lookup as it is (item-pr.sh).
 pr_plain_branch "$branch" || { echo "$branch is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes): nothing merged or removed"; exit 1; }
 # The merge lands on whatever the lead's worktree has checked out, so that must be the lead's own branch: never main,
@@ -93,15 +94,32 @@ fi
 tries=1
 [ $ci -eq 1 ] || tries=${ITEM_PR_TRIES:-10}
 pr_require "$branch" "$head" "$tries" || { echo "nothing merged"; exit 1; }
-# Checked again right before merging, as CI's wait can be long and two sessions once shared one worktree: the lead's
-# worktree is still on the branch it was on, still clean, and what it has checked out is still in the checked commit.
-[ "$(git -C "$lead" branch --show-current)" = "$lead_branch" ] || { echo "the lead's worktree is no longer on $lead_branch: nothing merged"; exit 1; }
-[ -z "$(git -C "$lead" status --porcelain)" ] || { echo "the lead's worktree has uncommitted files: nothing merged"; exit 1; }
-git -C "$lead" merge-base --is-ancestor HEAD "$head" || { echo "$lead_branch moved: merge it into $branch again"; exit 1; }
-# Every check has passed, so a draft is marked ready for review now, just before the merge and never earlier: a refusal
-# above leaves it a draft. If GitHub refuses, nothing is merged.
+# Checked right before merging, as CI's wait can be long and two sessions once shared one worktree: the item's head, here
+# and on GitHub, is still the commit that merges, and the lead's worktree is still on the branch it was on, still clean,
+# and what it has checked out is still in the checked commit. The lead's worktree comes last, as the merge lands on
+# whatever it has checked out. <after> ends each refusal.
+recheck() {
+  local after=$1
+  [ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] || { echo "$branch moved here: nothing merged$after"; return 1; }
+  [ "$(git -C "$wt" ls-remote origin "refs/heads/$branch" | cut -f1)" = "$head" ] || { echo "$branch moved on GitHub: nothing merged$after"; return 1; }
+  [ "$(git -C "$lead" branch --show-current)" = "$lead_branch" ] || { echo "the lead's worktree is no longer on $lead_branch: nothing merged$after"; return 1; }
+  [ -z "$(git -C "$lead" status --porcelain)" ] || { echo "the lead's worktree has uncommitted files: nothing merged$after"; return 1; }
+  git -C "$lead" merge-base --is-ancestor HEAD "$head" || { echo "$lead_branch moved: merge it into $branch again$after"; return 1; }
+}
+recheck "" || exit 1
+# Every check has passed, so a draft is marked ready for review now and never earlier: a refusal above leaves it a draft,
+# and if GitHub refuses, nothing is merged. gh pr ready is a call to GitHub that can take a while, and in the lead's
+# review of #150 (2 Dec 2026) a lead's worktree switched to another branch during it took the merge, while this said it
+# merged into the first. So after it the three are checked again, right before the merge, with nothing slow between the
+# last of them and the merge: the pull request (still the one just marked), the item's head, and the lead's worktree. A
+# refusal then leaves the pull request ready but unmerged, and says so.
 if [ "$pr_draft" = "true" ]; then
   gh pr ready "$pr_number" --repo "$pr_repo" || { echo "could not mark #$pr_number ready for review: nothing merged. Mark it ready on GitHub, or wait for GitHub's GraphQL limit, and run this again"; exit 1; }
+  readied=$pr_number
+  after=", though #$readied is now marked ready for review"
+  pr_require "$branch" "$head" || { echo "nothing merged$after"; exit 1; }
+  [ "$pr_number" = "$readied" ] || { echo "$branch's open pull request is now #$pr_number, not #$readied: nothing merged$after"; exit 1; }
+  recheck "$after" || exit 1
 fi
 # The commit itself, not the branch's name, so the merge is of the commit that was checked.
 git -C "$lead" merge -q --no-ff "$head" -F "$msg"

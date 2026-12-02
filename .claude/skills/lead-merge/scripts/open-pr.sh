@@ -9,8 +9,9 @@
 # Why: the owner, 2 Dec 2026, "1 pr should match with 1 ticket". Each plan item merges through its own pull request,
 # and finish-item.sh merges nothing without one.
 #
-# It refuses main, alpha and pilot/* as the branch, and a branch that is not on GitHub; it never opens one into main or a
-# pilot/ branch, as item-pr.sh stops it first if it names either. When the branch already has an open pull request it
+# It refuses main, alpha and pilot/* as the branch, by any name (item-pr.sh's rule for an item's branch), a branch whose
+# name is not plain, and a branch that is not on GitHub; it never opens one into main or a pilot/ branch, as item-pr.sh
+# stops it first if it names either. When the branch already has an open pull request it
 # prints that one and opens none, and exits 1 if finish-item.sh could not merge through it (more than one, or into
 # another base, such as pilot/week-1 or main). Otherwise it opens a draft through GitHub's REST API, never gh pr create
 # (every session and script shares the owner's hourly GraphQL limit, which ran out on 2 Dec 2026), comments
@@ -24,7 +25,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 branch=$1 issue=$2 title=$3 body_file=$4
 refuse() { echo "open-pr refused: $*: nothing opened"; exit 1; }
 
-case "$branch" in main|pilot/*|"$pr_base") refuse "$branch is not an item branch" ;; esac
+pr_item_branch "$branch" || refuse "$branch is not an item branch"
 pr_plain_branch "$branch" || refuse "$branch is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes)"
 case "$issue" in -) ;; ''|*[!0-9]*|0*) refuse "the issue is its number (34, not #34), or - for none" ;; esac
 [ -n "$title" ] || refuse "the title is empty"

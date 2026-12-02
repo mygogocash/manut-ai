@@ -35,11 +35,13 @@ const commit = (env, cwd, file, text) => {
   return git(env, cwd, "rev-parse", "HEAD");
 };
 
-/** A stand-in gh that answers `run list` and `run view` from JSON files in `dir`, applying --jq with jq as gh does. */
+/** A stand-in gh that answers `run list` and `run view` from JSON files in `dir`, applying --jq with jq as gh does, and
+ *  writes each call's arguments to `calls`, one line a call. */
 function fakeGh(dir) {
   mkdirSync(dir, { recursive: true });
   const gh = join(dir, "gh");
   writeFileSync(gh, `#!/bin/bash
+printf '%s\\n' "$*" >> "${dir}/calls"
 case "$1 $2" in
   "auth token") exit 1 ;;
   "run list") data="${dir}/runs.json" ;;
@@ -100,6 +102,10 @@ describe("ci-wait.sh", () => {
     const onlyPr = wait([{ databaseId: 10, event: "pull_request" }], { 10: { status: "completed", conclusion: "success", jobs: [] } });
     assert.equal(onlyPr.status, 2);
     assert.match(onlyPr.out, /no CI run of .* on feat\/x yet/);
+    // Which branches a push runs CI on is ci.yml's list, which alpha joins with row 195, so the message names the file
+    // rather than a copy that can be wrong, and says how to start a run by hand.
+    assert.match(onlyPr.out, /\.github\/workflows\/ci\.yml lists under\npush; for any other, start one by hand: gh workflow run ci\.yml --ref feat\/x\n/);
+    assert.doesNotMatch(onlyPr.out, /alpha/);
     const byHand = wait([{ databaseId: 11, event: "pull_request" }, { databaseId: 12, event: "workflow_dispatch" }],
       { 12: { status: "completed", conclusion: "success", jobs: [job("Typecheck", "success")] } });
     assert.equal(byHand.status, 0, byHand.out);
@@ -316,8 +322,11 @@ exit "\${WAIT_VERDICT:-0}"
 });
 
 describe("start-item.sh", () => {
-  it("starts an item's worktree from alpha on GitHub, never from the frozen pilot/week-1", () => {
-    const home = join(scratch, "start-home");
+  /** The clone where the script expects it, whose only local branch is main, as a fresh clone's is, with the frozen
+   *  pilot/week-1 and a newer alpha on its origin, and a stand-in pnpm that notes it ran: installing the dependencies is
+   *  not what is tested here. */
+  function world(name) {
+    const home = join(scratch, name);
     mkdirSync(home, { recursive: true });
     const env = gitEnv(home);
     const origin = join(home, "origin.git");
@@ -328,17 +337,91 @@ describe("start-item.sh", () => {
     git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/pilot/week-1");
     const alpha = commit(env, repo, "base.txt", "alpha\n");
     git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
-    // A stand-in pnpm: installing the dependencies is not what is tested here.
     const bin = join(home, "bin");
     mkdirSync(bin);
-    writeFileSync(join(bin, "pnpm"), "#!/bin/bash\nexit 0\n");
+    writeFileSync(join(bin, "pnpm"), `#!/bin/bash\necho installed >> "${home}/pnpm-ran"\n`);
     chmodSync(join(bin, "pnpm"), 0o755);
-    const out = execFileSync("bash", [join(scripts, "start-item.sh"), "196", "x", "chore/x"],
-      { env: { ...env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" }).trim();
-    const wt = join(home, ".t3", "worktrees", "manut-ai", "cc-item196-x");
-    assert.equal(out, wt);
-    assert.notEqual(alpha, frozen);
-    assert.equal(git(env, wt, "rev-parse", "HEAD"), alpha);
-    assert.equal(git(env, wt, "branch", "--show-current"), "chore/x");
+    const start = (...args) => {
+      const out = spawnSync("bash", [join(scripts, "start-item.sh"), ...args], { env: { ...env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+      return { status: out.status, out: out.stdout + out.stderr };
+    };
+    return { home, env, repo, frozen, alpha, start, worktrees: join(home, ".t3", "worktrees", "manut-ai") };
+  }
+
+  it("starts an item's worktree from alpha on GitHub, never from the frozen pilot/week-1", () => {
+    const w = world("start-home");
+    const { status, out } = w.start("196", "x", "chore/x");
+    assert.equal(status, 0, out);
+    const wt = join(w.worktrees, "cc-item196-x");
+    assert.equal(out, `${wt}\n`);
+    assert.notEqual(w.alpha, w.frozen);
+    assert.equal(git(w.env, wt, "rev-parse", "HEAD"), w.alpha);
+    assert.equal(git(w.env, wt, "branch", "--show-current"), "chore/x");
+  });
+
+  it("refuses main, alpha or a pilot/ branch as a new item's branch, by any name, a cloud/ one, and a name that is not plain, making nothing", () => {
+    // On a clone with no local alpha, `-b alpha` would make one that tracks origin/alpha, and the helper's usual push
+    // would then put the work straight on alpha, with no pull request or review (the lead's review of #150, 2 Dec 2026).
+    const w = world("start-refused");
+    const branches = () => git(w.env, w.repo, "for-each-ref", "--format=%(refname)", "refs/heads");
+    assert.equal(branches(), "refs/heads/main");
+    for (const branch of ["alpha", "main", "pilot/week-1", "pilot/week-2", "refs/heads/alpha", "heads/alpha"]) {
+      const { status, out } = w.start("197", "x", branch);
+      assert.equal(status, 1, `${branch}: ${out}`);
+      assert.equal(out, `${branch} is never an item's branch (main, alpha or a pilot/ branch, by any name): no worktree made\n`);
+    }
+    for (const name of ['feat/x"or(true)or"', "feat/x&state=closed"]) {
+      const { status, out } = w.start("197", "x", name);
+      assert.equal(status, 1, `${name}: ${out}`);
+      assert.equal(out, `${name} is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes): no worktree made\n`);
+    }
+    // The night build reads cloud/ branches to know which tasks are done (the lead-merge skill).
+    for (const name of ["cloud/night", "cloud/x"]) {
+      const { status, out } = w.start("197", "x", name);
+      assert.equal(status, 1, `${name}: ${out}`);
+      assert.equal(out, `${name} is a cloud/ branch, which the night build reads to know which tasks are done: no worktree made\n`);
+    }
+    assert.equal(branches(), "refs/heads/main");
+    assert.ok(!existsSync(join(w.worktrees, "cc-item197-x")));
+    assert.ok(!existsSync(join(w.home, "pnpm-ran")));
+  });
+});
+
+describe("ci-failures.sh (the ci-read skill)", () => {
+  const failures = join(scripts, "..", "..", "ci-read", "scripts", "ci-failures.sh");
+  // Newest first, as gh run list answers: a pull request's run, one a person started, then a push's, all on alpha.
+  const RUNS = [
+    { databaseId: 23, headSha: "c".repeat(40), event: "pull_request" },
+    { databaseId: 22, headSha: "b".repeat(40), event: "workflow_dispatch" },
+    { databaseId: 21, headSha: "a".repeat(40), event: "push" },
+  ];
+  const green = (sha) => ({ headSha: sha, status: "completed", conclusion: "success", jobs: [{ name: "Typecheck", status: "completed", conclusion: "success", databaseId: 1 }] });
+  function read(...args) {
+    const dir = fakeGh(join(scratch, `gh-${Math.random().toString(36).slice(2)}`));
+    writeFileSync(join(dir, "runs.json"), JSON.stringify(RUNS));
+    for (const r of RUNS) writeFileSync(join(dir, `run-${r.databaseId}.json`), JSON.stringify(green(r.headSha)));
+    const out = spawnSync("bash", [failures, ...args], { env: { ...gitEnv(scratch), PATH: `${dir}:${process.env.PATH}` }, encoding: "utf8" });
+    return { status: out.status, out: out.stdout + out.stderr, calls: readFileSync(join(dir, "calls"), "utf8") };
+  }
+
+  it("reads the newest run on alpha that a push or a person started, never a pull request's", () => {
+    // Until row 195 runs CI on alpha's pushes, a run started by hand (gh workflow run ci.yml --ref alpha) is alpha's check.
+    const newest = read();
+    assert.equal(newest.status, 0, newest.out);
+    assert.equal(newest.out, "bbbbbbb: completed success\n");
+    // The working branch, alpha, never the frozen pilot/week-1.
+    assert.match(newest.calls, /^run list --repo mygogocash\/manut-ai --workflow CI --branch alpha --limit 15 /m);
+    const one = read("aaaa");
+    assert.equal(one.out, "aaaaaaa: completed success\n");
+    const prOnly = read("cccc");
+    assert.equal(prOnly.status, 1);
+    assert.equal(prOnly.out, "no CI run on alpha that a push or a person started found for 'cccc'\n");
+  });
+
+  it("takes only hex digits as a commit prefix, which goes into jq's program", () => {
+    const quoted = read('a"b');
+    assert.equal(quoted.status, 2);
+    assert.equal(quoted.out, "a commit prefix is hex digits, such as 7ef8505\n");
+    assert.doesNotMatch(quoted.calls, /run list/);
   });
 });

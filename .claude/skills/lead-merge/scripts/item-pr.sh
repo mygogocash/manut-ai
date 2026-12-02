@@ -15,9 +15,27 @@
 # 2e330d38, where alpha started.
 pr_repo=mygogocash/manut-ai
 pr_base=alpha
-# Never main, which takes alpha only through the owner's release pull request, and never a pilot/ branch, which is
-# frozen: every script that sources this stops here, before anything else, if the line above says either.
-case "$pr_base" in main|pilot/*) echo "item-pr.sh names $pr_base as the working branch, which is never main or a pilot/ branch: nothing done"; exit 1 ;; esac
+
+# The names that are never the working branch, nor an item's branch: main, which takes alpha only through the owner's
+# release pull request, and the frozen pilot/ branches, also as git reads a name written as a ref (git push takes
+# refs/heads/main and heads/main for main, and refs/heads/alpha for alpha), and an empty name.
+pr_reserved() {
+  case "$1" in ''|main|pilot/*|refs/*|heads/*) return 0 ;; esac
+  return 1
+}
+# Every script that sources this stops here, before anything else, if the line above names one of those.
+if pr_reserved "$pr_base"; then
+  echo "item-pr.sh names '$pr_base' as the working branch, which is never main or a pilot/ branch, by any name: nothing done"
+  exit 1
+fi
+
+# An item's own branch: never a name above, and never the working branch itself. start-item.sh, open-pr.sh,
+# finish-item.sh, auto-merge.sh and delete-merged.sh all take an item's branch by this one rule, so a helper's usual push
+# never lands on main or alpha without a pull request. Without it, start-item.sh made an item's worktree on alpha itself
+# on a clone with no local alpha (the lead's review of #150, 2 Dec 2026).
+pr_item_branch() {
+  ! pr_reserved "$1" && [ "$1" != "$pr_base" ]
+}
 
 # The account that sees the organisation, as ci-wait.sh reads it; without it, gh's own login. Call it in the script
 # itself, never inside $( ), so the token it exports reaches every later gh.

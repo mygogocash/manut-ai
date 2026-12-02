@@ -9,14 +9,20 @@
 //   api -X POST repos/<repo>/pulls ...         answers created.json, or fails as gh does for a 422 when create.fail
 //                                              exists
 //   api -X POST repos/<repo>/issues/<N>/comments ...   fails when comment.fail exists
+//   api user                                   answers user.json (ME, the account the scripts act as), or fails when
+//                                              user.fail exists
 //   pr ready <N> --repo <repo>                 fails when ready.fail exists; given a lead worktree, it first writes that
-//                                              worktree's HEAD to lead-at-ready, so a test sees it came before the merge
+//                                              worktree's HEAD to lead-at-ready, so a test sees it came before the merge,
+//                                              and then runs on-ready when it exists: a test's own commands for what
+//                                              happens while GitHub is asked, such as the lead's worktree changing branch
 //   auth token                                 fails, so the scripts keep the made-up GH_TOKEN the tests give
 // --jq is applied with jq, as gh applies it.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const REPO = "mygogocash/manut-ai";
+/** The account the scripts act as, made up: `gh api user` answers it, and opens every pull request pullState makes. */
+export const ME = "lead-account";
 
 // Arguments are kept apart by \x1f and calls by \x1e, so a pull request's body with its new lines is recorded whole.
 const GH = String.raw`#!/bin/bash
@@ -29,8 +35,12 @@ count_read() { local n; n=$(cat "$d/$1" 2>/dev/null || echo 0); n=$((n + 1)); ec
 repo=mygogocash/manut-ai
 case "$1 $2" in
   "auth token") exit 1 ;;
+  "api user")
+    [ -f "$d/user.fail" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
+    answer "$d/user.json" ;;
   "pr ready")
     [ -f "$d/lead" ] && git -C "$(cat "$d/lead")" rev-parse HEAD > "$d/lead-at-ready"
+    [ -f "$d/on-ready" ] && bash "$d/on-ready"
     [ -f "$d/ready.fail" ] && exit 1
     exit 0 ;;
   "api -X")
@@ -58,6 +68,7 @@ export function standInGh(dir, { lead } = {}) {
   chmodSync(join(dir, "gh"), 0o755);
   setOpen(dir, []);
   writeFileSync(join(dir, "created.json"), JSON.stringify({ number: 41, html_url: `https://github.com/${REPO}/pull/41` }));
+  writeFileSync(join(dir, "user.json"), JSON.stringify({ login: ME }));
   if (lead) writeFileSync(join(dir, "lead"), lead);
   return dir;
 }
@@ -67,9 +78,10 @@ export const pullRequest = ({ number = 41, base = "alpha", branch = "feat/x", sh
   number, draft, html_url: `https://github.com/${REPO}/pull/${number}`, base: { ref: base }, head: { ref: branch, sha, repo: { full_name: from } },
 });
 
-/** One pull request as GitHub's REST API reads it, with the fields delete-merged.sh reads: merged by default. */
-export const pullState = ({ merged = true, open = false, base = "alpha", branch = "feat/x", sha, from = REPO } = {}) => ({
-  merged, state: open ? "open" : "closed", base: { ref: base }, head: { ref: branch, sha, repo: { full_name: from } },
+/** One pull request as GitHub's REST API reads it, with the fields delete-merged.sh reads: merged by default, and
+ *  opened by ME unless `by` says who. */
+export const pullState = ({ merged = true, open = false, base = "alpha", branch = "feat/x", sha, from = REPO, by = ME } = {}) => ({
+  merged, state: open ? "open" : "closed", base: { ref: base }, head: { ref: branch, sha, repo: { full_name: from } }, user: { login: by },
 });
 
 /** What the read of a branch's open pull requests answers (only its `read`-th time, when given). */

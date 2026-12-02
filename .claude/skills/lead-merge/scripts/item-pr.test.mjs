@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { REPO, ghCalls, pullRequest, pullState, setOpen, setPull, standInGh } from "./stand-in-gh.mjs";
+import { ME, REPO, ghCalls, pullRequest, pullState, setOpen, setPull, standInGh } from "./stand-in-gh.mjs";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "item-pr-"));
@@ -38,6 +38,11 @@ const run = (script, args, options) => {
   const out = spawnSync("bash", [script, ...args], { ...options, encoding: "utf8" });
   return { status: out.status, out: out.stdout + out.stderr };
 };
+/** Branch names git takes that would change GitHub's lookup of a branch's pull requests if they went into it as they
+ *  are (pr_open_for in item-pr.sh): a quote ends jq's string, and with `feat/x"or(true)or"` the filter took every pull
+ *  request in GitHub's answer, another branch's and a fork's (the lead's review of #150, 2 Dec 2026); & starts another
+ *  field of the URL's query, # ends the query, %26 is an & once decoded, and + is a space. pr_plain_branch refuses them. */
+const UNPLAIN = ['feat/x"or(true)or"', "feat/x&state=closed", "feat/x#y", "feat/x%26y", "feat/x+y"];
 
 describe("open-pr.sh", () => {
   /** A worktree whose origin is a local bare repository holding alpha and the pushed branch feat/x. */
@@ -62,9 +67,9 @@ describe("open-pr.sh", () => {
   }
   const LIST = `repos/${REPO}/pulls?head=mygogocash:feat/x&state=open&per_page=100`;
 
-  it("refuses main, alpha and a pilot branch as the branch, before asking GitHub anything", () => {
+  it("refuses main, alpha and a pilot branch as the branch, by any name, before asking GitHub anything", () => {
     const w = world("open-main");
-    for (const branch of ["main", "alpha", "pilot/week-1", "pilot/week-2"]) {
+    for (const branch of ["main", "alpha", "pilot/week-1", "pilot/week-2", "refs/heads/alpha", "heads/main"]) {
       const { status, out } = w.open(branch, "34", "[71] Lane diff", w.body);
       assert.equal(status, 1, out);
       assert.match(out, new RegExp(`open-pr refused: ${branch} is not an item branch: nothing opened`));
@@ -78,6 +83,19 @@ describe("open-pr.sh", () => {
     const { status, out } = w.open("feat/later", "34", "[71] Lane diff", w.body);
     assert.equal(status, 1);
     assert.match(out, /feat\/later is not on GitHub; push it first/);
+    assert.deepEqual(w.calls(), []);
+  });
+
+  it("refuses a branch name git takes but GitHub's lookup cannot, even with the branch on GitHub, before asking GitHub anything", () => {
+    const w = world("open-unplain");
+    for (const name of UNPLAIN) {
+      git(w.env, w.work, "check-ref-format", "--branch", name);
+      // On GitHub, so only its name stops the script before its lookup.
+      git(w.env, w.work, "push", "-q", "origin", `HEAD:refs/heads/${name}`);
+      const { status, out } = w.open(name, "34", "[71] Lane diff", w.body);
+      assert.equal(status, 1, out);
+      assert.equal(out, `open-pr refused: ${name} is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes): nothing opened\n`);
+    }
     assert.deepEqual(w.calls(), []);
   });
 
@@ -180,7 +198,7 @@ describe("finish-item.sh and the item's pull request", () => {
     setOpen(gh, [pullRequest({ sha: head, ...pr })]);
     const bin = join(home, "scripts");
     mkdirSync(bin);
-    for (const f of ["finish-item.sh", "item-pr.sh"]) copyFileSync(join(scripts, f), join(bin, f));
+    for (const f of ["finish-item.sh", "item-pr.sh", "auto-merge.sh"]) copyFileSync(join(scripts, f), join(bin, f));
     writeFileSync(join(bin, "ci-wait.sh"), `#!/bin/bash
 printf 'ci-wait\\037%s\\037%s\\037\\036' "$1" "$2" >> "${gh}/calls"
 [ -n "\${WAIT_DIRTIES:-}" ] && echo stray > "${lead}/stray.txt"
@@ -192,11 +210,12 @@ exit "\${WAIT_VERDICT:-0}"
     writeFileSync(message, "Merge item 1\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n");
     const finish = (extra = {}, ...args) =>
       run(join(bin, "finish-item.sh"), [...args, item, message], { env: { ...env, PATH: `${gh}:${process.env.PATH}`, LEAD_WORKTREE: lead, ...extra } });
+    const autoMerge = () => run(join(bin, "auto-merge.sh"), [item, message], { env: { ...env, PATH: `${gh}:${process.env.PATH}`, LEAD_WORKTREE: lead } });
     /** The calls in order, shortened: "read" for a read of the open pull requests, "ci-wait", "pr ready <n>". */
     const steps = () => ghCalls(gh).map((c) => (c[0] === "ci-wait" ? "ci-wait" : c[0] === "pr" ? `pr ${c[1]} ${c[2]}` : c[1].startsWith(`repos/${REPO}/pulls?`) ? "read" : c.join(" ")));
     const leadHead = () => git(env, lead, "rev-parse", "HEAD");
     const onGitHub = () => git(env, repo, "ls-remote", "origin", "refs/heads/feat/x");
-    return { env, lead, item, head, gh, finish, steps, leadHead, onGitHub };
+    return { env, lead, item, head, gh, finish, autoMerge, steps, leadHead, onGitHub };
   }
   /** Nothing merged, nothing removed. */
   const untouched = (w, before) => {
@@ -275,8 +294,9 @@ exit "\${WAIT_VERDICT:-0}"
     const before = w.leadHead();
     const { status, out } = w.finish({}, "--ci");
     assert.equal(status, 0, out);
-    assert.deepEqual(w.steps(), ["read", "ci-wait", "read", "pr ready 41"]);
-    assert.deepEqual(ghCalls(w.gh).at(-1), ["pr", "ready", "41", "--repo", REPO]);
+    // Marked after every check, and the pull request read once more after that, right before the merge.
+    assert.deepEqual(w.steps(), ["read", "ci-wait", "read", "pr ready 41", "read"]);
+    assert.deepEqual(ghCalls(w.gh).at(-2), ["pr", "ready", "41", "--repo", REPO]);
     // The lead's branch was still where it was when the pull request was marked: the merge came after.
     assert.equal(readFileSync(join(w.gh, "lead-at-ready"), "utf8").trim(), before);
     assert.equal(git(w.env, w.lead, "rev-parse", "HEAD^2"), w.head);
@@ -306,6 +326,58 @@ exit "\${WAIT_VERDICT:-0}"
       assert.ok(!w.steps().some((s) => s.startsWith("pr ready")));
       assert.ok(existsSync(w.item));
     }
+  });
+
+  it("checks the pull request, the item's head and the lead's worktree again after marking a draft ready, right before the merge", () => {
+    // gh pr ready is a call to GitHub that can take a while. In the lead's review of #150 (2 Dec 2026) a lead's worktree
+    // switched to another branch during it took the merge, while the script said it merged into the first. The stand-in
+    // gh runs each case's commands during that call.
+    const cases = {
+      switched: (w) => [`git -C "${w.lead}" checkout -q -b other-session`, /the lead's worktree is no longer on feat\/continue-alpha: nothing merged, though #41 is now marked ready for review\n/],
+      detached: (w) => [`git -C "${w.lead}" checkout -q --detach`, /the lead's worktree is no longer on feat\/continue-alpha: nothing merged, though #41 is now marked ready for review\n/],
+      dirtied: (w) => [`echo stray > "${w.lead}/stray.txt"`, /the lead's worktree has uncommitted files: nothing merged, though #41 is now marked ready for review\n/],
+      closed: (w) => [`echo "[]" > "${w.gh}/open.json"`, /feat\/x has no open pull request[\s\S]*\nnothing merged, though #41 is now marked ready for review\n/],
+      replaced: (w) => [`echo '${JSON.stringify([pullRequest({ number: 42, sha: w.head })])}' > "${w.gh}/open.json"`, /feat\/x's open pull request is now #42, not #41: nothing merged, though #41 is now marked ready for review\n/],
+      // A push to the item's branch that GitHub does not show on the pull request yet.
+      pushed: (w) => [`git -C "${w.item}" push -q origin "$(git -C "${w.item}" commit-tree "${w.head}^{tree}" -p "${w.head}" -m late):refs/heads/feat/x"`, /feat\/x moved on GitHub: nothing merged, though #41 is now marked ready for review\n/],
+      // A commit in the item's worktree, which the merge would not hold and the clean-up would remove.
+      committed: (w) => [`git -C "${w.item}" commit -q --allow-empty -m late`, /feat\/x moved here: nothing merged, though #41 is now marked ready for review\n/],
+    };
+    for (const [name, made] of Object.entries(cases)) {
+      const w = world(`fin-after-ready-${name}`, { draft: true });
+      const [during, said] = made(w);
+      writeFileSync(join(w.gh, "on-ready"), `${during}\n`);
+      const before = w.leadHead();
+      const { status, out } = w.finish({}, "--ci");
+      assert.equal(status, 1, `${name}: ${out}`);
+      assert.match(out, said, name);
+      assert.deepEqual(w.steps(), ["read", "ci-wait", "read", "pr ready 41", "read"], name);
+      // Nothing merged anywhere: not on the lead's branch, nor on the branch or detached head its worktree went to, and
+      // the item's worktree and its branch on GitHub are kept.
+      assert.equal(git(w.env, w.lead, "rev-parse", "feat/continue-alpha"), before, name);
+      assert.equal(w.leadHead(), before, name);
+      assert.ok(existsSync(w.item), name);
+      assert.notEqual(w.onGitHub(), "", name);
+    }
+  });
+
+  it("refuses a branch name git takes but GitHub's lookup cannot, the auto-merge way too, before asking GitHub anything", () => {
+    const w = world("fin-unplain");
+    const before = w.leadHead();
+    for (const name of UNPLAIN) {
+      // On GitHub at the head, so only its name stops either script before its lookup.
+      git(w.env, w.item, "checkout", "-q", "-b", name);
+      git(w.env, w.item, "push", "-q", "origin", `HEAD:refs/heads/${name}`);
+      const f = w.finish({}, "--ci");
+      assert.equal(f.status, 1, f.out);
+      assert.equal(f.out, `${name} is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes): nothing merged or removed\n`);
+      const a = w.autoMerge();
+      assert.equal(a.status, 1, a.out);
+      assert.equal(a.out, `auto-merge refused: ${name} is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes)\n`);
+    }
+    assert.deepEqual(w.steps(), []);
+    assert.equal(w.leadHead(), before);
+    assert.ok(existsSync(w.item));
   });
 
   it("merges nothing when GitHub refuses to mark the draft ready", () => {
@@ -382,6 +454,17 @@ describe("delete-merged.sh", () => {
     const onGitHub = (branch = "feat/x") => git(env, repo, "ls-remote", "origin", `refs/heads/${branch}`);
     return { home, origin, env, repo, head, gh, remove, onGitHub, calls: () => ghCalls(gh) };
   }
+  /** Runs the script on #41 with a stand-in git first on PATH that runs `before(git)`, a bash line given the real git's
+   *  path, when the script deletes feat/x, then passes every call on to git itself: what GitHub or another push does
+   *  between the script's read of the branch and its deletion. */
+  function deleting(w, before) {
+    const realGit = execFileSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const shim = join(w.home, "git-shim");
+    mkdirSync(shim);
+    writeFileSync(join(shim, "git"), ["#!/bin/bash", `case "$*" in *" origin :refs/heads/feat/x") ${before(realGit)} ;; esac`, `exec "${realGit}" "$@"`, ""].join("\n"));
+    chmodSync(join(shim, "git"), 0o755);
+    return run(join(scripts, "delete-merged.sh"), ["41"], { env: { ...w.env, PATH: `${shim}:${w.gh}:${process.env.PATH}`, ITEM_PR_TRIES: "3" } });
+  }
 
   it("deletes the branch once GitHub shows the pull request merged, reading again until it does", () => {
     const w = world("del-merged");
@@ -391,7 +474,8 @@ describe("delete-merged.sh", () => {
     assert.equal(status, 0, out);
     assert.match(out, /deleted feat\/x, #41's branch, on GitHub; #41 shows merged/);
     assert.equal(w.onGitHub(), "");
-    assert.equal(w.calls().length, 2);
+    // Who the scripts act as, read once, then #41 until it shows merged.
+    assert.deepEqual(w.calls().map((c) => c[1]), ["user", `repos/${REPO}/pulls/41`, `repos/${REPO}/pulls/41`]);
   });
 
   it("counts a branch GitHub deleted itself as done, whether before its read or during its own deletion", () => {
@@ -407,17 +491,7 @@ describe("delete-merged.sh", () => {
     // git deletes the branch at origin just before passing that push on to git itself.
     const during = world("del-race");
     setPull(during.gh, 41, pullState({ sha: during.head }));
-    const realGit = execFileSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-    const shim = join(during.home, "git-shim");
-    mkdirSync(shim);
-    writeFileSync(join(shim, "git"), [
-      "#!/bin/bash",
-      `case "$*" in *"push -q origin --delete feat/x") "${realGit}" --git-dir "${during.origin}" update-ref -d refs/heads/feat/x ;; esac`,
-      `exec "${realGit}" "$@"`,
-      "",
-    ].join("\n"));
-    chmodSync(join(shim, "git"), 0o755);
-    const d = run(join(scripts, "delete-merged.sh"), ["41"], { env: { ...during.env, PATH: `${shim}:${during.gh}:${process.env.PATH}`, ITEM_PR_TRIES: "3" } });
+    const d = deleting(during, (g) => `"${g}" --git-dir "${during.origin}" update-ref -d refs/heads/feat/x`);
     assert.equal(d.status, 0, d.out);
     assert.match(d.out, /#41 shows merged, and its branch feat\/x is gone: GitHub deleted it meanwhile/);
     assert.doesNotMatch(d.out, /could not delete/);
@@ -430,15 +504,67 @@ describe("delete-merged.sh", () => {
     const o = open.remove("41");
     assert.equal(o.status, 1);
     assert.match(o.out, /#41 is not merged on GitHub yet: its branch feat\/x is kept/);
-    assert.equal(open.calls().length, 3);
+    assert.equal(open.calls().length, 4);
     assert.notEqual(open.onGitHub(), "");
     const closed = world("del-closed");
     setPull(closed.gh, 41, pullState({ merged: false, sha: closed.head }));
     const c = closed.remove("41");
     assert.equal(c.status, 1);
     assert.match(c.out, /#41 was closed without merging: its branch feat\/x is kept/);
-    assert.equal(closed.calls().length, 1);
+    assert.equal(closed.calls().length, 2);
     assert.notEqual(closed.onGitHub(), "");
+  });
+
+  it("keeps the branch of a pull request another person or a bot opened, and deletes nothing without knowing who it acts as", () => {
+    // CLAUDE.md leaves deleting a branch someone else made to the owner: only a pull request the account these scripts
+    // act as opened (open-pr.sh's) has its branch deleted here.
+    const w = world("del-author");
+    setPull(w.gh, 41, pullState({ sha: w.head, by: "someone-else" }));
+    setPull(w.gh, 42, pullState({ sha: w.head, by: "dependabot[bot]" }));
+    const { status, out } = w.remove("41", "42");
+    assert.equal(status, 1);
+    assert.ok(out.includes(`#41 was opened by someone-else, not ${ME}, the account these scripts act as: its branch feat/x is theirs, which the owner deletes, so it is kept\n`), out);
+    assert.ok(out.includes(`#42 was opened by dependabot[bot], not ${ME}`), out);
+    assert.notEqual(w.onGitHub(), "");
+    assert.deepEqual(w.calls().map((c) => c[1]), ["user", `repos/${REPO}/pulls/41`, `repos/${REPO}/pulls/42`]);
+    const blind = world("del-no-user");
+    setPull(blind.gh, 41, pullState({ sha: blind.head }));
+    writeFileSync(join(blind.gh, "user.fail"), "");
+    const b = blind.remove("41");
+    assert.equal(b.status, 1);
+    assert.match(b.out, /could not read from GitHub which account this acts as: nothing deleted\n/);
+    assert.notEqual(blind.onGitHub(), "");
+    assert.equal(blind.calls().length, 1);
+  });
+
+  it("deletes with the merged head as its lease, so a commit pushed during the deletion keeps the branch", () => {
+    // The read of the branch and its deletion are two connections. A stand-in git pushes a late commit to feat/x at
+    // origin just before passing the deletion on to git itself; with the lease, git refuses the deletion.
+    const w = world("del-lease");
+    setPull(w.gh, 41, pullState({ sha: w.head }));
+    const late = git(w.env, w.repo, "commit-tree", `${w.head}^{tree}`, "-p", w.head, "-m", "late");
+    // At origin under another name first, so the stand-in can move feat/x to it there.
+    git(w.env, w.repo, "push", "-q", "origin", `${late}:refs/heads/late-commit`);
+    const d = deleting(w, (g) => `"${g}" --git-dir "${w.origin}" update-ref refs/heads/feat/x ${late}`);
+    assert.equal(d.status, 1, d.out);
+    assert.ok(d.out.includes(`feat/x moved while it was being deleted (it is at ${late.slice(0, 7)}, ${w.head.slice(0, 7)} merged): it is kept, since its newer commits are in no merge\n`), d.out);
+    assert.doesNotMatch(d.out, /deleted feat\/x/);
+    assert.equal(w.onGitHub().split("\t")[0], late);
+  });
+
+  it("keeps a merged pull request's branch whose name git takes but the lookup could not", () => {
+    const w = world("del-unplain");
+    const numbers = UNPLAIN.map((name, i) => {
+      git(w.env, w.repo, "push", "-q", "origin", `HEAD:refs/heads/${name}`);
+      setPull(w.gh, 51 + i, pullState({ branch: name, sha: w.head }));
+      return String(51 + i);
+    });
+    const { status, out } = w.remove(...numbers);
+    assert.equal(status, 1);
+    UNPLAIN.forEach((name, i) => {
+      assert.ok(out.includes(`#${51 + i}'s branch ${name} is not a plain name: nothing deleted\n`), out);
+      assert.notEqual(w.onGitHub(name), "", name);
+    });
   });
 
   it("keeps a branch that moved after the merge, and never deletes main, alpha, a pilot or cloud branch, or another base's", () => {
@@ -447,9 +573,9 @@ describe("delete-merged.sh", () => {
     const moved = w.remove("41");
     assert.equal(moved.status, 1);
     assert.match(moved.out, /feat\/x moved after #41 merged .*: it is kept/);
-    const cases = { 42: { branch: "pilot/week-1" }, 43: { branch: "cloud/night" }, 44: { branch: "main" }, 45: { base: "main" }, 46: { from: "someone/fork" }, 47: { branch: "alpha" } };
+    const cases = { 42: { branch: "pilot/week-1" }, 43: { branch: "cloud/night" }, 44: { branch: "main" }, 45: { base: "main" }, 46: { from: "someone/fork" }, 47: { branch: "alpha" }, 48: { branch: "refs/heads/alpha" } };
     for (const [n, s] of Object.entries(cases)) setPull(w.gh, n, pullState({ sha: w.head, ...s }));
-    const { status, out } = w.remove("42", "43", "44", "45", "46", "47", "x");
+    const { status, out } = w.remove("42", "43", "44", "45", "46", "47", "48", "x");
     assert.equal(status, 1);
     assert.match(out, /#42's branch is pilot\/week-1, which is never deleted here/);
     assert.match(out, /#43's branch is cloud\/night, which is never deleted here/);
@@ -457,6 +583,7 @@ describe("delete-merged.sh", () => {
     assert.match(out, /#45 went into main, not alpha: only an item's branch is deleted here/);
     assert.match(out, /#46's branch is in someone\/fork, not mygogocash\/manut-ai: nothing deleted/);
     assert.match(out, /#47's branch is alpha, which is never deleted here/);
+    assert.match(out, /#48's branch is refs\/heads\/alpha, which is never deleted here/);
     assert.match(out, /x is not a pull request number: nothing deleted/);
     assert.notEqual(w.onGitHub(), "");
     assert.notEqual(w.onGitHub("alpha"), "");
@@ -464,10 +591,12 @@ describe("delete-merged.sh", () => {
 });
 
 describe("item-pr.sh's working branch", () => {
-  it("is never main or a pilot branch: open-pr.sh and finish-item.sh stop before anything else if it says either", () => {
+  it("is never main or a pilot branch, by any name: open-pr.sh and finish-item.sh stop before anything else if it says one", () => {
     const named = readFileSync(join(scripts, "item-pr.sh"), "utf8");
     assert.equal(named.split("\npr_base=alpha\n").length, 2);
-    for (const base of ["main", "pilot/week-1"]) {
+    // refs/heads/main and heads/main are main to git push, and refs/heads/alpha would make every script's comparison
+    // with the branch's own name miss.
+    for (const base of ["main", "pilot/week-1", "refs/heads/main", "heads/main", "refs/heads/alpha", "refs/heads/pilot/week-1", ""]) {
       const dir = mkdtempSync(join(scratch, "base-"));
       for (const f of ["open-pr.sh", "finish-item.sh"]) copyFileSync(join(scripts, f), join(dir, f));
       writeFileSync(join(dir, "item-pr.sh"), named.replace("\npr_base=alpha\n", `\npr_base=${base}\n`));
@@ -478,7 +607,7 @@ describe("item-pr.sh's working branch", () => {
       for (const [script, args] of [["open-pr.sh", ["feat/x", "-", "A title", body]], ["finish-item.sh", ["--ci", dir, body]]]) {
         const { status, out } = run(join(dir, script), args, { cwd: dir, env });
         assert.equal(status, 1, out);
-        assert.equal(out, `item-pr.sh names ${base} as the working branch, which is never main or a pilot/ branch: nothing done\n`);
+        assert.equal(out, `item-pr.sh names '${base}' as the working branch, which is never main or a pilot/ branch, by any name: nothing done\n`);
       }
       assert.deepEqual(ghCalls(gh), []);
     }

@@ -15,9 +15,13 @@
 #
 # For each number it reads the pull request through GitHub's REST API, up to ITEM_PR_TRIES times (20 by default,
 # ITEM_PR_POLL seconds apart, 3 by default) until GitHub shows it merged. It deletes the branch only when the pull
-# request was merged into the working branch item-pr.sh names (alpha), from a branch of this repository that is not
-# main, alpha, a pilot/ branch or a cloud/ branch (the night build reads those), and the branch is still at the head
-# that merged. Anything else keeps the branch and says why. It never forces.
+# request was merged into the working branch item-pr.sh names (alpha), from a branch of this repository that is an
+# item's by item-pr.sh's rule (never main, alpha or a pilot/ branch, by any name) and not a cloud/ branch (the night
+# build reads those), opened by the account these scripts act as (gh api user; the one open-pr.sh opens with), and the
+# branch is still at the head that merged. A pull request another person or a bot opened keeps its branch, since
+# CLAUDE.md leaves deleting a branch someone else made to the owner. Anything else keeps the branch and says why.
+# It never forces: the deletion carries the merged head as its lease (--force-with-lease=<ref>:<sha>), so git refuses it
+# if the branch moved after the check, and a late commit pushed in between stays (the lead's review of #150, 2 Dec 2026).
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=item-pr.sh
@@ -25,18 +29,20 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ $# -gt 0 ] || { echo "usage: delete-merged.sh <pull request number>..."; exit 2; }
 repo="$HOME/Developer/manut-ai"
 pr_token
+# The account these scripts act as, read once: only a branch of a pull request it opened is deleted here.
+me=$(gh api user --jq .login) && [ -n "$me" ] || { echo "could not read from GitHub which account this acts as: nothing deleted"; exit 1; }
 code=0
 for n in "$@"; do
   case "$n" in ''|*[!0-9]*|0*) echo "$n is not a pull request number: nothing deleted"; code=1; continue ;; esac
   answer=""
   for _ in $(seq 1 "${ITEM_PR_TRIES:-20}"); do
-    answer=$(gh api "repos/$pr_repo/pulls/$n" --jq '[.merged, .state, .base.ref, .head.ref, .head.sha, (.head.repo.full_name // "-")] | @tsv') || { answer=""; break; }
+    answer=$(gh api "repos/$pr_repo/pulls/$n" --jq '[.merged, .state, .base.ref, .head.ref, .head.sha, (.head.repo.full_name // "-"), (.user.login // "-")] | @tsv') || { answer=""; break; }
     # Merged, or closed without merging: waiting changes neither.
     case "$answer" in true$'\t'*|false$'\t'closed$'\t'*) break ;; esac
     sleep "${ITEM_PR_POLL:-3}"
   done
   [ -n "$answer" ] || { echo "#$n could not be read from GitHub: its branch is kept"; code=1; continue; }
-  IFS=$'\t' read -r merged state base branch sha from <<< "$answer"
+  IFS=$'\t' read -r merged state base branch sha from author <<< "$answer"
   if [ "$merged" != "true" ]; then
     if [ "$state" = "closed" ]; then
       echo "#$n was closed without merging: its branch $branch is kept"
@@ -46,8 +52,10 @@ for n in "$@"; do
     code=1; continue
   fi
   if [ "$from" != "$pr_repo" ]; then echo "#$n's branch is in $from, not $pr_repo: nothing deleted"; code=1; continue; fi
+  if [ "$author" != "$me" ]; then echo "#$n was opened by $author, not $me, the account these scripts act as: its branch $branch is theirs, which the owner deletes, so it is kept"; code=1; continue; fi
   if [ "$base" != "$pr_base" ]; then echo "#$n went into $base, not $pr_base: only an item's branch is deleted here, so nothing is"; code=1; continue; fi
-  case "$branch" in main|pilot/*|cloud/*|"$pr_base") echo "#$n's branch is $branch, which is never deleted here"; code=1; continue ;; esac
+  pr_item_branch "$branch" || { echo "#$n's branch is $branch, which is never deleted here"; code=1; continue; }
+  case "$branch" in cloud/*) echo "#$n's branch is $branch, which is never deleted here"; code=1; continue ;; esac
   pr_plain_branch "$branch" || { echo "#$n's branch $branch is not a plain name: nothing deleted"; code=1; continue; }
   now=$(git -C "$repo" ls-remote origin "refs/heads/$branch") || { echo "could not read $branch on GitHub: it is kept"; code=1; continue; }
   now=$(printf '%s' "$now" | cut -f1)
@@ -56,15 +64,24 @@ for n in "$@"; do
     echo "$branch moved after #$n merged (it is at ${now:0:7}, ${sha:0:7} merged): it is kept, since its newer commits are in no merge"
     code=1; continue
   fi
-  if err=$(git -C "$repo" push -q origin --delete "$branch" 2>&1); then
+  # The read above and this deletion are two connections, so the deletion carries the merged head as its lease: git
+  # refuses it unless the branch is still there. That is a compare and delete, not a force. The full ref name keeps git
+  # from reading the branch's name as any other ref.
+  if err=$(git -C "$repo" push -q --force-with-lease="refs/heads/$branch:$sha" origin ":refs/heads/$branch" 2>&1); then
     echo "deleted $branch, #$n's branch, on GitHub; #$n shows merged"
-  elif now=$(git -C "$repo" ls-remote origin "refs/heads/$branch") && [ -z "$now" ]; then
-    # GitHub deletes a merged pull request's branch a few seconds after the merge, so it can go between the read above
-    # and this push, which then fails for a branch that is no longer there. That is the deletion this was for.
-    echo "#$n shows merged, and its branch $branch is gone: GitHub deleted it meanwhile"
   else
-    printf '%s\n' "$err" >&2
-    echo "could not delete $branch on GitHub: it is kept"; code=1
+    now=$(git -C "$repo" ls-remote origin "refs/heads/$branch") || now="?"
+    now=$(printf '%s' "$now" | cut -f1)
+    if [ -z "$now" ]; then
+      # GitHub deletes a merged pull request's branch a few seconds after the merge, so it can go between the read above
+      # and this push, which then fails for a branch that is no longer there. That is the deletion this was for.
+      echo "#$n shows merged, and its branch $branch is gone: GitHub deleted it meanwhile"
+    elif [ "$now" != "?" ] && [ "$now" != "$sha" ]; then
+      echo "$branch moved while it was being deleted (it is at ${now:0:7}, ${sha:0:7} merged): it is kept, since its newer commits are in no merge"; code=1
+    else
+      printf '%s\n' "$err" >&2
+      echo "could not delete $branch on GitHub: it is kept"; code=1
+    fi
   fi
 done
 exit $code
