@@ -396,13 +396,52 @@ def project_sync(wanted, by_id, done, checks):
     items += [(by_id[item]["url"], DONE_OPTION) for item in done if item in by_id]
     if checks:
         items.append((checks["url"], GROUPS["owner"][2]))
-    # The project's own Status too, so its default board reads right: in flight is In Progress, done is Done.
-    status = {GROUPS["started"][2]: "In Progress", DONE_OPTION: "Done"}
+    calls = board_changes(board_now(), items, STATUS)
+    for verb, url, field, value in calls:
+        if verb == "item-add":
+            gh("project", "item-add", PROJECT, "--owner", ORG, "--url", url)
+        else:
+            gh("project", "item-edit", PROJECT, "--owner", ORG, "--url", url, "--field", field, "--value", value)
+    print(f"project {PROJECT}: {len(items)} items, {len(calls)} changes")
+
+
+# The project's own Status too, so its default board reads right: in flight is In Progress, done is Done.
+STATUS = {GROUPS["started"][2]: "In Progress", DONE_OPTION: "Done"}
+
+
+def board_now():
+    """The board as it stands, from one listing: each issue's URL to its (Backlog, Status). gh names a field's key after
+    the field, so the keys are matched without case; a draft has no URL and is left out. A listing cut short would make
+    every item past the cut look missing, so it stops the sync instead."""
+    listing = gh("project", "item-list", PROJECT, "--owner", ORG, "--format", "json", "--limit", "5000", parse=True)
+    found = listing.get("items", [])
+    if listing.get("totalCount", len(found)) > len(found):
+        raise SystemExit(f"project {PROJECT}: the listing stopped at {len(found)} of {listing['totalCount']} items")
+    now = {}
+    for it in found:
+        url = (it.get("content") or {}).get("url")
+        if url:
+            keys = {k.lower(): v for k, v in it.items()}
+            now[url] = (keys.get("backlog"), keys.get("status"))
+    return now
+
+
+def board_changes(now, items, status):
+    """The calls that bring the board in step with the plan, and none for an item already right. Re-adding and re-setting
+    every item on every run cost three calls an item, each resolving the project, the item and the field by name in
+    GraphQL requests of its own, so on 2 Dec 2026 a sync ran out the hourly GraphQL limit that every session and script
+    signed in to GitHub as the owner shares. Items on the board that the plan does not name are left alone, as before."""
+    calls = []
     for url, option in items:
-        gh("project", "item-add", PROJECT, "--owner", ORG, "--url", url)
-        gh("project", "item-edit", PROJECT, "--owner", ORG, "--url", url, "--field", "Backlog", "--value", option)
-        gh("project", "item-edit", PROJECT, "--owner", ORG, "--url", url, "--field", "Status", "--value", status.get(option, "Todo"))
-    print(f"project {PROJECT}: {len(items)} items placed")
+        want = (option, status.get(option, "Todo"))
+        have = now.get(url)
+        if have is None:
+            calls.append(("item-add", url, None, None))
+        if have is None or have[0] != want[0]:
+            calls.append(("item-edit", url, "Backlog", want[0]))
+        if have is None or have[1] != want[1]:
+            calls.append(("item-edit", url, "Status", want[1]))
+    return calls
 
 
 if __name__ == "__main__":
