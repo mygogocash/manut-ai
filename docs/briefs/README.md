@@ -9,5 +9,9 @@ changed (what was left, why the first one stopped). Remove an item's briefs once
 Helpers run on another signed-in Claude account (Codex was retired by the owner on 1 Dec; a brief named `-codex` is history)
 with `claude-run.sh` beside it, each with its brief on standard input.
 
-| Item | Branch | Brief | State (1 Dec 2026, evening) |
+| Item | Branch | Brief | State (2 Dec 2026, morning) |
 | --- | --- | --- | --- |
+| 99c | `fix/keys-review` | [99c-sonnet.md](99c-sonnet.md) | Sonnet on sub2, started 09:55 UTC |
+| 109a | `fix/hooks-review` | [109a-opus.md](109a-opus.md) | Opus on sub2, started 09:55 UTC |
+| 110a | `fix/sims-review` | [110a-opus.md](110a-opus.md), then [110a-opus-followup.md](110a-opus-followup.md) (item 110's ETXTBSY test flake, given when the first run reports) | Opus on sub4, started 09:55 UTC |
+| The lead's routine: one pull request per ticket (the owner, 2 Dec) | `chore/one-pr-per-ticket` | [one-pr-per-ticket-opus.md](one-pr-per-ticket-opus.md) | Opus on sub4, started 10:07 UTC |

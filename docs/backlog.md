@@ -6,25 +6,25 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 1, ready to build 3, waiting on another item 0, waiting on the owner 14, later 4, parked 4.
+In flight 4, ready to build 0, waiting on another item 0, waiting on the owner 14, later 4, parked 4.
 
-## In flight (1)
+## In flight (4)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
+| 99c | `fix/keys-review` | The rest of the lead's review of item 99 (#129, `docs/backlog-notes.md`): on macOS a team's or the scripts' key on ⌥ alone types a character (⌥3 is £, and # on a British ... | Sonnet |
+| 109a | `fix/hooks-review` | Before threads started by a webhook are turned on (192), the points of the lead's review of item 109 (#130, `docs/backlog-notes.md`): each address's signing secret ... | Opus |
+| 110a | `fix/sims-review` | The lead's review of item 110 (#131, `docs/backlog-notes.md`): a phone's session survives a slow Start or Shut down (today the phone's `status` and `list` wait behind ... | Opus |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 
-## Ready to build (3)
+## Ready to build (0)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 99c | The rest of the lead's review of item 99 (#129, `docs/backlog-notes.md`): on macOS a team's or the scripts' key on ⌥ alone types a character (⌥3 is £, and # on a British ... | Sonnet |
-| 109a | Before threads started by a webhook are turned on (192), the points of the lead's review of item 109 (#130, `docs/backlog-notes.md`): each address's signing secret ... | Opus |
-| 110a | The lead's review of item 110 (#131, `docs/backlog-notes.md`): a phone's session survives a slow Start or Shut down (today the phone's `status` and `list` wait behind ... | Opus |
 
 ## Waiting on another item (0)
 
