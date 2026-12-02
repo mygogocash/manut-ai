@@ -37,8 +37,7 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   accounts allow (the owner, 3 Dec: "as we have a lot of claude account please maximize all of it"): sub2, sub4, sub20
   and `it` (another organisation the owner asked to use); sub1 and sub9 are off for Claude Code; never Fronk's. A
   helper stopped by one account's five-hour limit resumes on another, since every account's `projects` links to
-  `~/.claude/projects`. In flight: 202, 203 (#173), 204 (every open GitHub security alert), 205, 207, 209, 211 (#182),
-  197, 208 (#178), 196a (#180), 110b, 109b (#161), 102l-4, 220, 240 and 241. Each merges alone on green CI with no
+  `~/.claude/projects`. In flight: 202, 203 (#173), 204 (every open GitHub security alert), 205, 207, 209, 197, 208 (#178), 196a (#180), 110b, 109b (#161), 102l-4, 220, 240 and 241. Each merges alone on green CI with no
   blocker in its review; nothing of Claude's merges into `main`. Built by the other lead session: 201 and 200.
 - The owner's morning steps (3 Dec): `docs/owner-setup.md` (two seats, the signing key, Apple, the Anthropic key, the
   Actions switch, the dismissal requests, the release into `main`).
@@ -49,7 +48,9 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   what had to be fixed before webhooks are turned on (109b holds what its three reviews left, also before 192); #154, item 110a, phone
   simulators' sessions, views and refusals and the ETXTBSY test flake (110b holds what its reviews left); #150, item 196, the
   lead's routine for one pull request per ticket with alpha as the working branch (its scripts now say alpha); #160, item 99d, what
-  99c's reviews left; #148, item 195, CI on alpha (from 3 Dec a push to alpha runs CI).
+  99c's reviews left; #148, item 195, CI on alpha (from 3 Dec a push to alpha runs CI); #182, item 211, oxlint clean
+  and the helper skill running `pnpm lint` before a push. Since 3 Dec a pull request may merge without a second CI run
+  when alpha moved only in files it does not touch (`docs/decisions/2026-12-03-disjoint-merges.md`).
 - Next: 197 (`CI result` failing when an area is true but its job was skipped), after 195; 110b. Everything else waits on the
   owner (`docs/backlog.md`, "Waiting on the owner"): first 198 (the desktop updater's signing key is a repository
   secret any pushed branch's workflow can read; it belongs in a `release` environment limited to `main`) and 199 (a

@@ -89,6 +89,10 @@ scans `main` and closes the fixed alerts. Once item 200 is live, this step happe
   `APPLE_` secrets of `docs/releasing.md` into `release`.
 - **The nightly key pair:** `docs/releasing.md`, "The two environments and the nightly key", step 4.
 
+One for you to keep or overrule: overnight the lead merged pull requests whose own CI was green without a second run
+when alpha had changed only other files (`docs/decisions/2026-12-03-disjoint-merges.md`); alpha's own CI checks each
+merge right after, and only a green alpha reaches `main`.
+
 Decisions still open, in the plan as owner rows: 199 (your review of `.github/` changes before `main`), 186 (deletion
 rules), 99 (fonts), 185 (Notion), 187 (the cloud outpost's cost), and the checks on a real Mac: 191 (second window), 193
 (phone simulators), 184 (coding agents), 183 (the dev console).

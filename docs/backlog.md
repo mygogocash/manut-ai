@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 19, ready to build 1, waiting on another item 1, waiting on the owner 15, later 7, parked 4.
+In flight 18, ready to build 1, waiting on another item 1, waiting on the owner 15, later 7, parked 4.
 
-## In flight (19)
+## In flight (18)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -29,7 +29,6 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 207 | `docs/session-core-rust` | A design study for the session core in Rust (the owner, 2 Dec): what moving `sessions.ts`, `runtime/http/host.ts` and the store's session ownership into the core would ... | Opus |
 | 208 | `ci/lint-gate` | oxlint as a gate (the owner, 2 Dec: "please maximize Bun, oxlint, orbstack for our project"): `pnpm lint` (oxlint, type-aware, `.oxlintrc.json`) passing everywhere (it ... | Sonnet |
 | 209 | `chore/bun-measure` | Bun where it is faster and safe (the owner, 2 Dec): Bun installed on the Mac, then measured against pnpm and Node on this repository (a cold and a warm install, the test ... | Sonnet |
-| 211 | `fix/oxlint-clean` | oxlint clean (the owner, 2 Dec: "please maximize Bun, oxlint, orbstack for our project"; split from 208 so it can start before the CI changes of 195 and 201): `pnpm ... | Sonnet |
 | 220 | `docs/desktop-coverage` | Desktop feature coverage (the owner, 3 Dec: "please continue development for other features until cover all desktop feature"): every feature the plan and the design ... | Opus |
 | 240 | `feat/iphone-app` | The iPhone app (the owner, 3 Dec, item 111e): Tauri 2's iOS target hosting the web app's Your Mac pages and the phone channel as they are; first the design's spikes (Web ... | Opus |
 | 241 | `feat/iphone-push` | Push to the iPhone app through APNs (the owner, 3 Dec): first whether a Worker reaches APNs, which speaks HTTP/2 only; then the relay's APNs client (a token JWT from the ... | Opus |
@@ -89,7 +88,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (12)
+## Checks left on merged items (13)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -107,3 +106,4 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 110 | another machine's simulators on the desktop, and iPhone taps |
 | 110a | 110b |
 | 163e | a question's answer from a window, Look first focusing it |
+| 211 | `no-unnecessary-type-assertion` (968 casts) |
