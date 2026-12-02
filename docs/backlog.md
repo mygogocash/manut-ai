@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 7, ready to build 5, waiting on another item 3, waiting on the owner 16, later 5, parked 4.
+In flight 8, ready to build 4, waiting on another item 3, waiting on the owner 16, later 5, parked 4.
 
-## In flight (7)
+## In flight (8)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -21,8 +21,9 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 202 | `fix/codeql-product` | GitHub's code scanning alerts in product code and scripts (the owner, 2 Dec: "please review all security warning from github and solve all of that"): CodeQL's 14 open ... | Opus |
 | 203 | `fix/scanning-in-tests` | GitHub's secret and code scanning alerts in tests (the owner, 2 Dec): the four secret scanning alerts, Stripe webhook signing secrets that are test fixtures (synthetic ... | Sonnet |
 | 204 | `fix/dependabot-alerts` | GitHub's Dependabot alerts (the owner, 2 Dec): `ws` below 8.23.0 in `pnpm-lock.yaml` (high, #9: memory exhaustion through unbounded automatic pong replies) raised to a ... | Sonnet |
+| 205 | `fix/mask-in-rust` | Secret masking in the desktop's Rust core (the owner, 2 Dec: "ok", to the lead's advice on moving parts to Rust): `packages/mask-secrets` (404 lines) ported to Rust and ... | Opus |
 
-## Ready to build (5)
+## Ready to build (4)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -30,7 +31,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | --- | --- | --- |
 | 110b | What 110a's reviews left (#154, `docs/decisions/110a-sims-review.md`): the Mac's one preview window answering a second port's opening as `busy`, which reaches the phone ... | Opus |
 | 197 | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | Sonnet |
-| 205 | Secret masking in the desktop's Rust core (the owner, 2 Dec: "ok", to the lead's advice on moving parts to Rust): `packages/mask-secrets` (404 lines) ported to Rust and ... | Opus |
 | 207 | A design study for the session core in Rust (the owner, 2 Dec): what moving `sessions.ts`, `runtime/http/host.ts` and the store's session ownership into the core would ... | Opus |
 | 209 | Bun where it is faster and safe (the owner, 2 Dec): Bun installed on the Mac, then measured against pnpm and Node on this repository (a cold and a warm install, the test ... | Sonnet |
 
