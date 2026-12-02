@@ -1,7 +1,8 @@
 # Weekly dependency updates for the three ecosystems in this repository. Minor and patch updates arrive grouped,
 # one pull request per ecosystem; a major update arrives on its own, because it can need code changes.
 #
-# Version updates target pilot/week-1, where the work happens (item 127, 26 Nov 2026), through `target-branch` on each
+# Version updates target alpha, where the work happens (item 195; pilot/week-1 from 26 Nov to 2 Dec 2026, item 127),
+# through `target-branch` on each
 # entry: Dependabot then reads the manifests on that branch and opens its pull requests against it. GitHub's
 # Dependabot options reference: with target-branch set, the entry's options (schedule, cooldown, groups) apply to
 # version updates only, and security updates always use the default branch, main. This file takes effect from main,
@@ -17,7 +18,7 @@ updates:
   # The pnpm workspace: the root package.json, every apps/* and packages/* manifest, and pnpm-lock.yaml.
   - package-ecosystem: npm
     directory: /
-    target-branch: "pilot/week-1"
+    target-branch: "alpha"
     schedule:
       interval: weekly
       day: monday
@@ -32,7 +33,7 @@ updates:
   # The desktop app's Rust crates.
   - package-ecosystem: cargo
     directory: /apps/desktop/src-tauri
-    target-branch: "pilot/week-1"
+    target-branch: "alpha"
     schedule:
       interval: weekly
       day: monday
@@ -50,7 +51,7 @@ updates:
     directories:
       - /
       - /.github/actions/*
-    target-branch: "pilot/week-1"
+    target-branch: "alpha"
     schedule:
       interval: weekly
       day: monday

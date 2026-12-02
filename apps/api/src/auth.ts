@@ -140,7 +140,7 @@ function derToRaw(signature: Uint8Array): Uint8Array {
   } catch (error) {
     if (error instanceof Error && error.message !== "signature") throw error;
     if (signature.length === 64) return signature;
-    throw new Error("signature");
+    throw new Error("signature", { cause: error });
   }
 }
 export async function verifyAppleToken(

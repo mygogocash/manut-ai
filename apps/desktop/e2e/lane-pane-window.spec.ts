@@ -297,12 +297,6 @@ test.describe("Design in the preview's frame, in this window", () => {
   test.beforeEach(async ({ page }) => {
     // the shell puts the picker's script in every frame of a window, this one's too (design_mode.rs `app_window`)
     await page.addInitScript({ content: script });
-    await page.addInitScript(() => {
-      if (window.top === window) {
-        (window as any).__designWire = [];
-        window.addEventListener("message", (e) => (window as any).__designWire.push({ origin: e.origin, data: e.data }), true);
-      }
-    });
     await page.route(`${SRC}**`, (route) => route.fulfill({ contentType: "text/html", body: PAGE }));
     await open(page, lane(paneView({ pane: "preview", resourceId: "preview:cccc0003", text: `Running at ${SRC}\n$ pnpm run dev`, frame: SRC })));
     await expect(frameOf(page).getByRole("button", { name: "Pay now" })).toBeVisible();
