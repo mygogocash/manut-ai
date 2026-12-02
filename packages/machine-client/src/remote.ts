@@ -242,12 +242,14 @@ export class MacRemote {
   #previewGeneration = 0;
   /** The simulators' listing on its way, which whatever asks for one meanwhile shares (item 110a's review). The card reads
    *  one every five seconds, again each time it is opened, and after each Start or Shut down, and one takes tens of seconds
-   *  when Android consoles are slow: each would otherwise be one more `simctl` and `adb` run on the machine, and take one
-   *  more of the four places a session has beside the machine's line (desktop host.ts `BESIDE_AT_ONCE`). It is kept with the
-   *  link it went on, and with how many of this phone's Starts and Shut downs had been answered when it was asked
-   *  (`#simActs`): one asked after a newer act is asked again, so a read after the act is never given a listing that may have
-   *  looked before it. A listing asked before the act can still be answered after the act's answer; the web card, which
-   *  numbers its listings and its acts' answers, never shows such a one (web `Simulators.tsx`). */
+   *  when Android consoles are slow: each would otherwise take one more of the four places a session has beside the
+   *  machine's line (desktop host.ts `BESIDE_AT_ONCE`), though the machine runs one listing at a time for a session (desktop
+   *  serve.ts `#simList`, item 110b). It is kept with the link it went on, and with how many of this phone's Starts and Shut
+   *  downs had been answered when it was asked (`#simActs`): one asked after a newer act is asked again, so a read after the
+   *  act is never given a listing that may have looked before it. The machine may answer that one from its own listing on
+   *  its way, with each device an act of this connection ended on while it looked said busy. A listing asked before the act
+   *  can still be answered after the act's answer; the web card, which numbers its listings and its acts' answers, never
+   *  shows such a one (web `Simulators.tsx`). */
   #listing: { link: MacLink; acts: number; answer: Promise<SimListing | null> } | null = null;
   #simActs = 0;
   readonly #terminals = new Map<string, MachineTerminal>();
