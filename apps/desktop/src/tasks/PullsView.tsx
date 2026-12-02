@@ -302,7 +302,7 @@ export function PullDetailView({ row, detail, error, merge, review, chat = null,
 }
 
 /** A request opened in the app: its detail and its methods read from `host`, its Merge asked through `merge`. */
-function PullDetailPane({ host, merge, row, worktree, lane, chat, onClose, onMerged }: { host: TaskHost; merge: MergeHost; row: BoardRow; worktree: string | null; lane: { id: string; key: string } | null; chat: { id: string; title: string } | null; onClose: () => void; onMerged: () => void }) {
+function PullDetailPane({ host, merge, row, worktree, root, lane, chat, onClose, onMerged }: { host: TaskHost; merge: MergeHost; row: BoardRow; worktree: string | null; root: string | null; lane: { id: string; key: string } | null; chat: { id: string; title: string } | null; onClose: () => void; onMerged: () => void }) {
   const [detail, setDetail] = useState<PullDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [methods, setMethods] = useState<MergeMethods | null>(null);
@@ -329,7 +329,7 @@ function PullDetailPane({ host, merge, row, worktree, lane, chat, onClose, onMer
       row={row}
       detail={detail}
       error={error}
-      merge={<PullMerge host={merge} row={row} worktree={worktree} methods={methodsOf(methods)} onMerged={onMerged} />}
+      merge={<PullMerge host={merge} row={row} worktree={worktree} root={root} methods={methodsOf(methods)} onMerged={onMerged} />}
       review={row.source === "github" && detail ? <><PullStack key={`stack:${key}`} host={host} repo={row.repo} number={row.pull.number} lane={lane} /><PullReview key={key} host={host} row={row} detail={detail} lane={lane} /></> : undefined}
       chat={chat?.title ?? null}
       onOpenChat={() => chat && getStore().actions.openSession(chat.id)}
@@ -389,10 +389,12 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
   }, [tk.pick, state.rows, state.at]);
 
   // a request is a lane's when a lane of the app's, in a folder of the same repository, works on its branch (its own repository's)
-  const lanes = new Map<string, string>();
+  // Each lane is kept with its folder and with the project that folder belongs to, because a lane's Merge follows that project's
+  // source-control choices alone, not those of the repository's other checkouts (item 99c).
+  const lanes = new Map<string, { worktree: string; root: string }>();
   for (const rec of ss.list) {
     const repo = state.folders[pathKey(rec.cwd)];
-    if (repo && rec.lane?.name && rec.lane.worktree) lanes.set(`${repo}\n${rec.lane.name}`, rec.lane.worktree);
+    if (repo && rec.lane?.name && rec.lane.worktree) lanes.set(`${repo}\n${rec.lane.name}`, { worktree: rec.lane.worktree, root: pathKey(rec.cwd) });
   }
   // the chats that opened a request themselves (code/chatPull.ts), by their key
   useChatPullsVersion();
@@ -405,7 +407,8 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
     const key = chatOfPull(row.source, row.repo, row.pull.number);
     return key ? (chats.get(key) ?? null) : null;
   };
-  const laneOf = (row: BoardRow): string | null => (row.pull.same === true && row.pull.head ? (lanes.get(`${repoKey(row.source, row.repo)}\n${row.pull.head}`) ?? null) : null);
+  const laneIn = (row: BoardRow) => (row.pull.same === true && row.pull.head ? lanes.get(`${repoKey(row.source, row.repo)}\n${row.pull.head}`) : undefined);
+  const laneOf = (row: BoardRow): string | null => laneIn(row)?.worktree ?? null;
   const repairLane = (row: BoardRow): { id: string; key: string } | null => {
     const rec = reviewLane(ss.list, row, (id) => getSessions().chatKey(id));
     const key = rec && reviewBoxKey(rec, (id) => getSessions().chatKey(id));
@@ -429,7 +432,7 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
           onRetry={() => void watch.read()}
         />
       </div>
-      {open && <PullDetailPane key={rowKey(open)} host={host} merge={merge} row={open} worktree={laneOf(open)} lane={repairLane(open)} chat={chatOf(open)} onClose={() => setSel(null)} onMerged={() => void watch.read()} />}
+      {open && <PullDetailPane key={rowKey(open)} host={host} merge={merge} row={open} worktree={laneOf(open)} root={laneIn(open)?.root ?? null} lane={repairLane(open)} chat={chatOf(open)} onClose={() => setSel(null)} onMerged={() => void watch.read()} />}
     </div>
   );
 }

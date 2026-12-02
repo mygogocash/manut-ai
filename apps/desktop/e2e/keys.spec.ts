@@ -195,7 +195,7 @@ test("an action can have more keys, a key another action has can be used here in
 });
 
 test("the team's nine take the modifiers the person chooses, and Stop takes another key beside Esc (item 99)", async ({ page }) => {
-  const { mod, shown } = await fresh(page);
+  const { mac, mod, shown } = await fresh(page);
   await page.keyboard.press(`${mod}+,`);
   await shortcutsPage(page);
 
@@ -206,13 +206,24 @@ test("the team's nine take the modifiers the person chooses, and Stop takes anot
   await team.getByTestId("keys-change").click();
   await page.keyboard.press("Alt+k");
   await expect(page.getByTestId("keys-refused")).toContainText("number from 1 to 9");
-  await page.keyboard.press("Alt+5");
-  await expect(team.getByTestId("keys-now")).toHaveText(/(⌥1 … ⌥9|Alt\+1 … Alt\+9)/);
+  // on a Mac ⌥ alone types a character (⌥3 is £), so it is refused with why and the row goes on waiting: ⌘ or ⌃ goes with it there (99c)
+  if (mac) {
+    await page.keyboard.press("Alt+5");
+    await expect(page.getByTestId("keys-refused")).toHaveText("⌥5 types a character on a Mac. Hold ⌘ or ⌃ as well.");
+    await expect(team.getByTestId("keys-wait")).toBeVisible();
+    // ⇧⌘3 to ⇧⌘5 are macOS's screenshots, so ⇧⌘ never reaches members 3 to 5: refused with the key that is kept named
+    await page.keyboard.press("Meta+Shift+7");
+    await expect(page.getByTestId("keys-refused")).toHaveText("⇧⌘3 belongs to macOS or the window, and this action uses it too.");
+    await expect(team.getByTestId("keys-wait")).toBeVisible();
+  }
+  const held = mac ? "Alt+Meta" : "Alt";
+  await page.keyboard.press(`${held}+5`);
+  await expect(team.getByTestId("keys-now")).toHaveText(mac ? "⌥⌘1 … ⌥⌘9" : "Alt+1 … Alt+9");
   await page.keyboard.press(`${mod}+,`);
   await expect(page.getByTestId("settings-view")).toHaveCount(0);
-  await page.keyboard.press("Alt+2");
+  await page.keyboard.press(`${held}+2`);
   await chatOpen(page, "friren");
-  await page.keyboard.press("Alt+1");
+  await page.keyboard.press(`${held}+1`);
   await chatOpen(page);
   // the old modifiers open nothing now
   await page.keyboard.press(`${mod}+2`);

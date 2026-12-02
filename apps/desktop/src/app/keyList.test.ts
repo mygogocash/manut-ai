@@ -60,8 +60,8 @@ describe("the sheet lists every key", () => {
     expect(off.find((r) => r.action === "member")!.keys).toEqual(["Ctrl+1 … Ctrl+9"]);
     expect(off.find((r) => r.action === "script")!.keys).toEqual(["Ctrl+1 … Ctrl+9"]);
     // a family the person set is written with the modifiers they chose
-    expect(setKeys("member", [c("Digit4", { alt: true })], true)).toEqual({ ok: true });
-    expect(rowsOf(sheetGroups(currentKeys(true), true)).find((r) => r.action === "member")!.keys).toEqual(["⌥1 … ⌥9"]);
+    expect(setKeys("member", [c("Digit4", { meta: true, alt: true })], true)).toEqual({ ok: true });
+    expect(rowsOf(sheetGroups(currentKeys(true), true)).find((r) => r.action === "member")!.keys).toEqual(["⌥⌘1 … ⌥⌘9"]);
   });
 
   it("is drawn for the keyboard: Ctrl+K and Ctrl+Shift+S off a Mac", () => {

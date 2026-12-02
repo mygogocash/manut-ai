@@ -21,7 +21,8 @@
 //   ⌘[ ⌘] back and forward through the pages and lanes opened in this run (item 167k), without answering or sending anything;
 //          text fields, terminals and the code pane keep their keys
 //   ⌘W     (the menu's Close Window) closes the focused split pane while a split has the keyboard, else the window
-//   Esc    stop the running answer (only when no popover, field or dialog wants Esc first)
+//   Esc    stop the running answer (only when no popover, field or dialog wants Esc first); with a side panel maximised it takes
+//          the panel back to its own width first, and it does that whatever key Stop has been given (item 99c)
 //   Ctrl+` the bottom terminal panel, show or hide, on every OS (Ctrl on macOS too, as in VS Code; a maximised side
 //          panel goes back to its own width first, so the terminal shows); taken before a
 //          terminal sees it, so it works with the keyboard inside a terminal (it is manut's, not the program's)
@@ -43,7 +44,7 @@ import { isFirstRunOpen } from "../onboarding/flow";
 import { listenMenuClose } from "./menuClose";
 import { paletteOpen, togglePalette, openQuickOpen } from "../palette/state";
 import { keySheetOpen, toggleKeySheet } from "../keysheet/state";
-import { currentKeys, familyDigit, keysRecording, matches, type KeyAction, type Keys } from "./keys";
+import { currentKeys, familyDigit, isBareEsc, keysRecording, matches, type KeyAction, type Keys } from "./keys";
 import { toggleSide } from "../sidebar/sideState";
 import { keepsFind, openChatFind } from "../chat/find/host";
 import { focusSettingsSearch } from "../settings/search/state";
@@ -63,7 +64,7 @@ export function shortcutFor(
   e: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean; keyCode?: number },
   mac: boolean,
   keys: Keys = currentKeys(mac),
-): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "lane-switcher" | "open-window" } | null {
+): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "restore" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "lane-switcher" | "open-window" } | null {
   if (composing(e)) return null;
   const hit = (a: KeyAction) => keys[a].some((c) => matches(c, e));
   // the bottom terminal panel first: its key is taken before a terminal sees it (onTerminalKey)
@@ -96,6 +97,10 @@ export function shortcutFor(
   if (hit("open-window")) return { kind: "open-window" };
   // last of all: Esc, and any other key the person gave Stop, never takes a key another action has
   if (hit("stop")) return { kind: "stop" };
+  // A bare Esc that Stop no longer has still takes a maximised panel back to its own width (item 99c): Esc is the key a person
+  // presses to get back out of a bigger view, so moving Stop off it (to stop an answer by accident less often, say) must not
+  // quietly take that away too.
+  if (isBareEsc(e)) return { kind: "restore" };
   return null;
 }
 
@@ -258,19 +263,22 @@ export function onShortcutKey(e: KeyboardEvent): void {
   const store = getStore();
   const s = store.getState();
   const a = store.actions;
-  if (hit.kind === "stop") {
-    // Esc belongs to whatever is open first (popover, search field, inline rename, a card's input).
+  if (hit.kind === "stop" || hit.kind === "restore") {
+    // Esc belongs to whatever is open first (popover, search field, inline rename, a card's input), and so does any other key
+    // the person gave Stop.
     if (e.defaultPrevented) return;
     const t = e.target as HTMLElement | null;
     if (t && t.closest("input, [role=dialog], [role=menu], [role=listbox]")) return;
     // Esc in the bottom terminal panel is the shell's: it neither stops an answer nor closes the panel
     if (t && t.closest(".termpanel")) return;
-    // a maximised panel goes back to its own width first (the chat behind it is inert anyway)
-    if (s.ui.panelMax && s.ui.panelOpen) {
+    // A maximised panel goes back to its own width first (the chat behind it is inert anyway). That is a bare Esc's, whatever key
+    // Stop has (item 99c): a key the person gave Stop only stops, as its name says, and an Esc that Stop does not have does only this.
+    if (isBareEsc(e) && s.ui.panelMax && s.ui.panelOpen) {
       e.preventDefault();
       a.setPanelMax(false);
       return;
     }
+    if (hit.kind === "restore") return;
     const bot = s.selectedBot;
     if (s.ui.view === "chat" && bot && s.chats[bot]?.turn) {
       e.preventDefault();

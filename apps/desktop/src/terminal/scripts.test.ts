@@ -52,9 +52,11 @@ describe("the person's saved terminal scripts", () => {
     expect(scriptKey(1, true, own([alt, { ...alt, alt: false, meta: true }]))?.text).toBe("⌥2");
     expect(scriptKey(0, true, own([]))).toBeNull();
     expect(scriptKey(9, true, own([alt]))).toBeNull();
-    // with no keys passed, the keys now: what the person set a moment ago
-    expect(setKeys("script", [alt], true)).toEqual({ ok: true });
-    expect(scriptKey(2, true)?.text).toBe("⌥3");
+    // with no keys passed, the keys now: what the person set a moment ago. ⌥ alone is refused on a Mac, where it types a character (99c),
+    // so what is set is ⌘⌥
+    expect(setKeys("script", [alt], true)).toEqual({ ok: false, why: "types" });
+    expect(setKeys("script", [{ ...alt, meta: true }], true)).toEqual({ ok: true });
+    expect(scriptKey(2, true)?.text).toBe("⌥⌘3");
     resetKeys();
     expect(scriptKey(2, true)?.text).toBe("⌃3");
   });

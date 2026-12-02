@@ -7,7 +7,7 @@
 // Pure, so a test reads the whole list for either platform without a DOM.
 import { t, type Key } from "../i18n";
 import { matches } from "../palette/filter";
-import { chordLabel, KEY_ACTIONS, type KeyAction, type Keys } from "./keys";
+import { chordLabel, isFamily, KEY_ACTIONS, type KeyAction, type Keys } from "./keys";
 import { secondWindowOn } from "../windows/secondWindowSetting";
 
 /** Each settable action's words, as the fixed list's are (`key.*`). They are here, not in Settings' Keyboard rows, so that the
@@ -43,6 +43,11 @@ export const ACTION_WORDS: Record<KeyAction, Key> = {
   script: "scripts.shortcuts",
   stop: "key.stop",
 };
+
+/** The note under a settable key's row that says what a family's or Stop's keys are (their rows say it themselves, since a key is not
+ *  enough). A family's says on macOS that ⌥ alone does not do, as it types a character there (keys.ts `typesCharacter`). It is chosen here,
+ *  for the page and for the search over Settings alike, since a row is found by the words it shows (the review of 99c). */
+export const actionHint = (a: KeyAction, mac: boolean): Key | undefined => (isFamily(a) ? (mac ? "key.familyHintMac" : "key.familyHint") : a === "stop" ? "key.stopHint" : undefined);
 
 /** The settable actions a person is shown, on Settings › Shortcuts (item 99), in its search and on the key sheet: every one, except Open
  *  in its own window while the second window's switch is off (item 163n), so with it off those lists are as they were. */
