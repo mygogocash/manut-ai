@@ -273,6 +273,20 @@ export class RemoteMac {
     return { keep: (id, kind, secret) => this.keepHook(id, kind, secret), drop: (id) => this.dropHook(id) };
   }
 
+  /** The relay's answer to a `hook`. A `kept` one adds its address to the relay's list as this page holds it (item 109a):
+   *  the list otherwise changes only at a `ready`, so a card whose address was made, or given Stripe's secret, a moment ago
+   *  read as lost at the server, and one who followed its advice stopped a working address. The workflows hear the list
+   *  again, so a binding whose answer came after its card stopped waiting is marked kept too. */
+  #onHookAnswer(id: string, answer: HookAnswer): void {
+    const listed = this.#hooks;
+    if (answer === "kept" && listed && !listed.includes(id)) {
+      this.#hooks = [...listed, id];
+      this.#deps.hooks?.listed(this.#hooks);
+      this.#changed();
+    }
+    this.#hookWaits.get(id)?.(answer);
+  }
+
   /** The relay's list at a `ready`: an address the workflows no longer keep is let go there, then the workflows hear the list. */
   #onHooks(ids: readonly string[] | null): void {
     this.#hooks = ids;
@@ -381,7 +395,7 @@ export class RemoteMac {
         onPushGone: (device) => this.#pushGone(device),
         onHooks: (ids) => this.#onHooks(ids),
         onDelivery: (delivery) => this.#onDelivery(relay, delivery),
-        onHookAnswer: (id, answer) => this.#hookWaits.get(id)?.(answer),
+        onHookAnswer: (id, answer) => this.#onHookAnswer(id, answer),
       },
     });
     link.setRoad("relay", relay);

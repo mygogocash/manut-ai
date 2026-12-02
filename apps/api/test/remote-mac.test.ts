@@ -430,6 +430,9 @@ describe("a webhook address made on the Mac, through the real relay and the real
     // the test configuration turns webhooks on, so the relay's ready lists this Mac's addresses: none yet
     await vi.waitFor(() => expect(listed).toEqual([[]]), { timeout: 5_000 });
     expect(await remote.keepHook(id, "github", secret)).toBe("kept");
+    // the kept address is in the list the card reads at once, not only at the next ready (item 109a)
+    expect(remote.snapshot().hooks).toEqual([id]);
+    expect(listed.at(-1)).toEqual([id]);
 
     const body = JSON.stringify({ action: "opened", number: 3, pull_request: { created_at: new Date().toISOString(), title: "TITLE-SENTINEL", body: "BODY-SENTINEL" } });
     const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
