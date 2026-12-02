@@ -258,13 +258,12 @@ export class RemoteMac {
   }
 
   /** Item 109: asks the relay to keep webhook address `id` with `secret`, and answers what it said. Only while the relay's link
-   *  is up and the relay takes addresses. */
-  keepHook(id: string, kind: HookKind, secret: string): Promise<HookAnswer> {
+   *  is up and the relay takes addresses. `ask` is this keep's own version (item 109b), which the relay's answer names, and
+   *  which the caller's `confirm` names once its secret was shown. */
+  keepHook(id: string, kind: HookKind, secret: string, ask: string = newHookAsk()): Promise<HookAnswer> {
     const relay = this.#relay;
     if (!relay?.isReady || this.#hooks === undefined) return Promise.resolve("down");
     if (this.#hooks === null) return Promise.resolve("hooks_off");
-    // item 109b: this ask's own version, which the relay's answer names
-    const ask = newHookAsk();
     return new Promise((resolve) => {
       // a second ask for the same address ends the first's wait
       this.#hookWaits.get(id)?.finish("timeout");
@@ -294,13 +293,14 @@ export class RemoteMac {
     this.#relay?.dropHook(id);
   }
 
-  /** Item 109b: the person was shown the new secret the relay kept for address `id`; see HookRoad `confirm`. It names the
-   *  version of the `hook` that was kept in time, and is kept until the relay says `confirmed`: a confirm lost on the way
-   *  (the socket dropped, or the address's object did not answer) would leave the server taking the secret before for as
-   *  long as the new one is not used, so it is sent again at each `ready` until then. */
-  confirmHook(id: string): void {
-    const ask = this.#keptAsks.get(id);
-    if (ask === undefined) return;
+  /** Item 109b: the person was shown the new secret the relay kept for address `id` under version `ask`; see HookRoad
+   *  `confirm`. Only the version of the last `hook` kept in time is sent (CodeRabbit on #161): the caller names its own
+   *  keep, so one that showed an older secret settles nothing a later keep replaced it with. It is kept until the relay
+   *  says `confirmed`: a confirm lost on the way (the socket dropped, or the address's object did not answer) would leave
+   *  the server taking the secret before for as long as the new one is not used, so it is sent again at each `ready`
+   *  until then. */
+  confirmHook(id: string, ask: string): void {
+    if (this.#keptAsks.get(id) !== ask) return;
     this.#keptAsks.delete(id);
     this.#confirms.set(id, ask);
     this.#relay?.confirmHook(id, ask);
@@ -309,9 +309,9 @@ export class RemoteMac {
   /** The road the Workflows card asks the relay through (item 109). */
   hookRoad(): HookRoad {
     return {
-      keep: (id, kind, secret) => this.keepHook(id, kind, secret),
+      keep: (id, kind, secret, ask) => this.keepHook(id, kind, secret, ask),
       drop: (id) => this.dropHook(id),
-      confirm: (id) => this.confirmHook(id),
+      confirm: (id, ask) => this.confirmHook(id, ask),
     };
   }
 

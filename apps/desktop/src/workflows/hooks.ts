@@ -200,13 +200,16 @@ export type HookAnswer = "kept" | "hooks_off" | "hook_limit" | "hook_taken" | "h
 
 /** The road to the relay the card asks through (remote/host.ts): keep an address with its secret, or let one go. */
 export interface HookRoad {
-  keep(id: string, kind: HookKind, secret: string): Promise<HookAnswer>;
+  /** `ask` is this keep's version (item 109b, `newHookAsk`): a caller that will confirm the secret makes it, so it can
+   *  name its own keep and no other; one is made when none is given. */
+  keep(id: string, kind: HookKind, secret: string, ask?: string): Promise<HookAnswer>;
   drop(id: string): void;
   /** Item 109b: the person was shown the new secret the relay just kept for address `id` (or pasted it, for Stripe), so the
    *  server stops taking the one before it. Until then the server takes both, so an answer lost on the way, or one that
-   *  came while no page could show it, never leaves an address whose only secret nobody was shown. It names the version
-   *  of the last `keep` of `id` that answered `kept` in time, and does nothing when there is none. */
-  confirm(id: string): void;
+   *  came while no page could show it, never leaves an address whose only secret nobody was shown. It names `ask`, the
+   *  version of the caller's own `keep`, and does nothing unless that keep answered `kept` in time and is still the last
+   *  of `id` to have answered so (CodeRabbit on #161): a later keep's secret is one this caller never showed. */
+  confirm(id: string, ask: string): void;
 }
 
 /** What the Mac's relay link asks of the workflows (remote/host.ts): which addresses it keeps, a delivery to start, and the

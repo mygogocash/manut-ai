@@ -53,7 +53,7 @@ export type RelayHooks = readonly string[] | null | "down";
  *  person holds it (`confirm`), and stops taking the secret before it, only once this page has shown it: when the answer
  *  comes while the page is still open (`open`). A person who opened another Settings page while the server answered was
  *  shown nothing, so nothing is confirmed, and the address goes on taking the secret GitHub has, which keeps the card's
- *  Ready true. */
+ *  Ready true. The confirm names the version this secret was kept under (`ask`), so it never settles a later one. */
 export function askNewSecret(
   file: string,
   deps: {
@@ -68,7 +68,7 @@ export function askNewSecret(
     if (!deps.open()) return;
     if (!made.ok || !made.secret) return deps.note(file, { why: made.ok ? "hook_failed" : made.why });
     deps.note(file, { secret: made.secret });
-    deps.road.confirm(made.id);
+    if (made.ask !== undefined) deps.road.confirm(made.id, made.ask);
   });
 }
 

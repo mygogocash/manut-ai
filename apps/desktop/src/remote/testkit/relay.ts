@@ -224,18 +224,21 @@ export class FakeRelay {
         const ask = typeof message.ask === "string" ? { ask: message.ask } : {};
         if (this.hooks === null) return socket.deliver(JSON.stringify({ t: "error", v: 1, code: "hooks_off", id: message.id, ...ask }));
         if (!this.hooks.includes(message.id)) this.hooks.push(message.id);
+        // a secret given with no version replaces the one kept, which no confirm then settles
         if (typeof message.ask === "string") this.#keptAsks.set(message.id, message.ask);
+        else this.#keptAsks.delete(message.id);
         socket.deliver(JSON.stringify({ t: "hook", v: 1, id: message.id, ...ask }));
       } else if (message.t === "confirm" && typeof message.id === "string" && typeof message.ask === "string" && this.answerConfirms) {
-        // As the real address's object does, only the version kept last is settled: a confirm of an older one, sent again
-        // after a newer one was kept, is acknowledged and leaves the mark (CodeRabbit on #161).
-        if (this.unreadable.includes(message.id) && this.#keptAsks.get(message.id) === message.ask) {
+        // As the real relay and address's object do, only the version kept last, for an address kept now, is settled: a
+        // confirm of an older one, or of one let go, is acknowledged and leaves the mark (CodeRabbit on #161).
+        if (this.hooks?.includes(message.id) && this.unreadable.includes(message.id) && this.#keptAsks.get(message.id) === message.ask) {
           this.unreadable = this.unreadable.filter((id) => id !== message.id);
           socket.deliver(JSON.stringify({ t: "unreadable", v: 1, ids: [...this.unreadable] }));
         }
         socket.deliver(JSON.stringify({ t: "confirmed", v: 1, id: message.id, ask: message.ask }));
       } else if (message.t === "unhook" && typeof message.id === "string" && this.hooks) {
         this.hooks = this.hooks.filter((id) => id !== message.id);
+        this.#keptAsks.delete(message.id);
       }
       return;
     }

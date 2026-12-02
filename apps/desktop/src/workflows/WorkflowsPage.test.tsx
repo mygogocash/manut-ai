@@ -396,11 +396,12 @@ describe("Settings › Workflows", () => {
   describe("a new GitHub secret, confirmed only once this page has shown it (item 109b)", () => {
     const ID = "A".repeat(42) + "w";
     const SECRET = "test-only-shown-secret-0123456789";
+    const ASK = "B".repeat(21) + "w";
     /** The page's side of New secret, with the server's answer held until `answer`, and the page closed by `close`. */
     function press() {
       const notes: [string, HookNote | null][] = [];
-      const confirmed: string[] = [];
-      const road: HookRoad = { keep: async () => "kept", drop: noop, confirm: (id) => void confirmed.push(id) };
+      const confirmed: [string, string][] = [];
+      const road: HookRoad = { keep: async () => "kept", drop: noop, confirm: (id, ask) => void confirmed.push([id, ask]) };
       let isOpen = true;
       let answer: (made: HookMade) => void = noop;
       const asked = askNewSecret("pr.json", {
@@ -412,19 +413,19 @@ describe("Settings › Workflows", () => {
       return { notes, confirmed, asked, answer: (made: HookMade) => answer(made), close: () => (isOpen = false) };
     }
 
-    it("tells the server the person holds the new secret once the page shows it", async () => {
+    it("tells the server the person holds the new secret once the page shows it, naming the version it was kept under", async () => {
       const p = press();
       expect(p.notes).toEqual([["pr.json", { busy: true }]]);
-      p.answer({ ok: true, id: ID, secret: SECRET });
+      p.answer({ ok: true, id: ID, secret: SECRET, ask: ASK });
       await p.asked;
       expect(p.notes.at(-1)).toEqual(["pr.json", { secret: SECRET }]);
-      expect(p.confirmed).toEqual([ID]);
+      expect(p.confirmed).toEqual([[ID, ASK]]);
     });
 
     it("confirms nothing when the person left the page before the answer came, so the secret GitHub has keeps working", async () => {
       const p = press();
       p.close();
-      p.answer({ ok: true, id: ID, secret: SECRET });
+      p.answer({ ok: true, id: ID, secret: SECRET, ask: ASK });
       await p.asked;
       expect(p.notes).toEqual([["pr.json", { busy: true }]]);
       expect(p.confirmed).toEqual([]);
