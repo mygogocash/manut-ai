@@ -1,8 +1,9 @@
 // Tests for the lowest versions the lockfiles may hold (item 204), run by `node --test` (the root `pnpm test` does, and
-// CI's Desktop tests job). A package listed here has a published security advisory. Where no release of the package that
-// brings it carries the fix yet, pnpm-workspace.yaml holds it up with an override, and nothing else would notice that
-// dropping the override too early, or a later install, put the vulnerable version back: Dependabot would raise the alert
-// again, on main and a day late. This reads each lockfile and fails first, naming the advisory.
+// CI's Desktop tests job). A package listed here has a published security advisory, and its lockfile was raised past the
+// fix by hand: by an override in pnpm-workspace.yaml where no release of the package that brings it carries the fix yet,
+// or by updating the packages that bring it, as for glib. Nothing else would notice that dropping the override too early,
+// a later install or an update that holds one package back put the vulnerable version back: Dependabot would raise the
+// alert again, on main and a day late. This reads each lockfile and fails first, naming the advisory.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -11,9 +12,23 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/** One floor per advisory. `floor` is the first patched version, as the advisory states it. */
+/** One floor per advisory. `floor` is the first patched version, as the advisory states it, and `holds` says what keeps the
+ *  lockfile above it, so a failure names the thing to put back. */
 const FLOORS = [
-  { lockfile: "pnpm-lock.yaml", name: "ws", floor: "8.23.0", advisory: "GHSA-37g9-w4hg-h9qr (Dependabot alert 9)" },
+  {
+    lockfile: "pnpm-lock.yaml",
+    name: "ws",
+    floor: "8.23.0",
+    advisory: "GHSA-37g9-w4hg-h9qr (Dependabot alert 9)",
+    holds: "pnpm-workspace.yaml's override holds it up while miniflare asks for the vulnerable version: put the override back",
+  },
+  {
+    lockfile: "apps/desktop/src-tauri/Cargo.lock",
+    name: "glib",
+    floor: "0.20.0",
+    advisory: "GHSA-wrw7-89jp-8q8g (Dependabot alert 2)",
+    holds: "Tauri's Linux stack brings it, and tauri 2.13 or later is the first to ask for a fixed one: update tauri and its plugins together",
+  },
 ];
 
 const escapeForRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -40,22 +55,17 @@ function isBelow(version, floor) {
 }
 
 describe("the lockfiles' floors", () => {
-  for (const { lockfile, name, floor, advisory } of FLOORS) {
+  for (const { lockfile, name, floor, advisory, holds } of FLOORS) {
     it(`${lockfile} holds no ${name} below ${floor}, which ${advisory} calls vulnerable`, () => {
       const versions = versionsIn(lockfile, readFileSync(join(root, lockfile), "utf8"), name);
       assert.notEqual(
         versions.length,
         0,
-        `${name} is no longer in ${lockfile}: nothing brings it, so delete its floor from lockfile-floors.test.mjs and, in ` +
-          "pnpm-workspace.yaml, its override.",
+        `${name} is no longer in ${lockfile}: nothing brings it, so delete its floor from lockfile-floors.test.mjs, and any ` +
+          "override that held it up.",
       );
       const low = versions.filter((version) => isBelow(version, floor));
-      assert.deepEqual(
-        low,
-        [],
-        `${lockfile} holds ${name} ${low.join(", ")}, below ${floor}. pnpm-workspace.yaml's overrides hold it up while a ` +
-          "package that brings it still asks for the vulnerable version: put the override back, or raise that package.",
-      );
+      assert.deepEqual(low, [], `${lockfile} holds ${name} ${low.join(", ")}, below ${floor}. ${holds}.`);
     });
   }
 });
