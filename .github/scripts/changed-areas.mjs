@@ -142,6 +142,9 @@ export async function decide(run, payload, api) {
     let head = run.sha;
     // A comparison already made while looking for a new branch's starting point, and where that point is.
     let known;
+    // On a push to main or alpha, the comparison with the branch's own last green commit, kept when a nearer one is taken.
+    let own;
+    let ownBase = "";
     let from = "the last commit CI passed on";
     if (run.event === "pull_request") {
       const pr = payload?.pull_request;
@@ -168,6 +171,8 @@ export async function decide(run, payload, api) {
       else if (integrates(run.branch)) {
         known = await api(`/repos/${run.repository}/compare/${base}...${head}`);
         if (known?.status === "ahead") {
+          own = known;
+          ownBase = base;
           const closer = await closerPoint(run, base, known, api);
           if (closer) ({ base, diff: known, from } = closer);
         }
@@ -183,9 +188,22 @@ export async function decide(run, payload, api) {
     // A renamed file changed where it was as well as where it is.
     const paths = files.flatMap((file) => [file.filename, file.previous_filename].filter((name) => typeof name === "string"));
     const areas = areasOf(paths);
+    // Rust is still measured from the branch's own last green commit when a nearer one was taken (item 201). An item
+    // branch's run checks Rust on Linux alone, so a Rust change it carried is new to the macOS halves here, where every leg
+    // runs (CodeRabbit's finding on #191). A list too long to trust counts as a change.
+    let rustSinceOwn = "";
+    if (own && own !== diff && !areas.rust) {
+      const ownFiles = own.files;
+      const ownPaths = Array.isArray(ownFiles) ? ownFiles.flatMap((file) => [file.filename, file.previous_filename].filter((name) => typeof name === "string")) : [];
+      if (!Array.isArray(ownFiles) || ownFiles.length >= MOST_FILES || areasOf(ownPaths).rust) {
+        areas.rust = true;
+        rustSinceOwn = ` Rust runs too: Rust changed since ${ownBase.slice(0, 7)}, its own last green commit, whose run checked every leg, and the nearer commit's run checked Linux alone.`;
+      }
+    }
     const on = AREAS.filter((area) => areas[area]);
     const since = `${paths.length} path${paths.length === 1 ? "" : "s"} changed since ${base.slice(0, 7)}, ${from}`;
-    return { areas, why: on.length === AREAS.length ? `Every job runs: ${since}, and they reach every area.` : on.length ? `Runs ${on.join(", ")}: ${since}.` : `No job runs: ${since}, and no job can see them.` };
+    const said = on.length === AREAS.length ? `Every job runs: ${since}, and they reach every area.` : on.length ? `Runs ${on.join(", ")}: ${since}.` : `No job runs: ${since}, and no job can see them.`;
+    return { areas, why: said + rustSinceOwn };
   } catch (error) {
     return all(`what changed could not be read (${error instanceof Error ? error.message : "an error"})`);
   }
