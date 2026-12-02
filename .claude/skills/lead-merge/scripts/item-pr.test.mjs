@@ -23,6 +23,7 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 const gitEnv = (home) => ({
   ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
   GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", GH_TOKEN: "made-up", ITEM_PR_POLL: "0",
+  GIT_CONFIG_GLOBAL: "/dev/null",
 });
 const git = (env, cwd, ...args) => execFileSync("git", ["-c", "init.defaultBranch=main", ...args], { cwd, env, encoding: "utf8" }).trim();
 const commit = (env, cwd, file, text) => {
@@ -77,9 +78,11 @@ describe("open-pr.sh", () => {
     assert.deepEqual(w.calls(), []);
   });
 
-  it("refuses a branch that is not on GitHub, before asking GitHub anything", () => {
+  it("refuses a branch that is not on GitHub, even when another ref's name ends in it, before asking GitHub anything", () => {
     const w = world("open-unpushed");
     git(w.env, w.work, "checkout", "-q", "-b", "feat/later");
+    // git ls-remote matches the end of a ref, so refs/heads/feat/later also matched this one (CodeRabbit on #150).
+    git(w.env, w.work, "push", "-q", "origin", "HEAD:refs/heads/archive/refs/heads/feat/later");
     const { status, out } = w.open("feat/later", "34", "[71] Lane diff", w.body);
     assert.equal(status, 1);
     assert.match(out, /feat\/later is not on GitHub; push it first/);
@@ -113,11 +116,13 @@ describe("open-pr.sh", () => {
   it("prints the open pull request a branch already has and opens none", () => {
     const w = world("open-exists");
     setOpen(w.gh, [pullRequest({ number: 12, sha: w.head, draft: true })]);
+    setPull(w.gh, 12, { body: "Lane diff.\n\nCloses #34" });
     const { status, out } = w.open("feat/x", "34", "[71] Lane diff", w.body);
     assert.equal(status, 0, out);
     assert.match(out, /feat\/x already has an open pull request, so none was opened/);
     assert.match(out, /#12 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/12 \(into alpha, a draft\)/);
-    assert.deepEqual(w.calls().map((c) => c.slice(0, 2)), [["api", LIST]]);
+    // The list, then the one pull request's description, to see it closes #34.
+    assert.deepEqual(w.calls().map((c) => c.slice(0, 2)), [["api", LIST], ["api", `repos/${REPO}/pulls/12`]]);
     // One into another base is printed too, and named as one finish-item.sh will not merge through: main, which takes
     // alpha only through the owner's release pull request, and pilot/week-1, frozen since 2 Dec 2026.
     for (const base of ["main", "pilot/week-1"]) {
@@ -129,6 +134,29 @@ describe("open-pr.sh", () => {
       assert.match(into.out, /finish-item\.sh merges an item only through exactly one open pull request into alpha/);
       assert.equal(m.calls().length, 1);
     }
+  });
+
+  it("takes the branch's open pull request as the ticket's only when it closes the issue given, and compares nothing for -", () => {
+    // A run for #34 once accepted a pull request that closes #35 or nothing, which finish-item.sh would then merge
+    // through for #34 (CodeRabbit on #150, 2 Dec 2026).
+    const w = world("open-exists-issue");
+    setOpen(w.gh, [pullRequest({ number: 12, sha: w.head, draft: true })]);
+    const said = (body, issue) => {
+      setPull(w.gh, 12, { body });
+      return w.open("feat/x", issue, "[71] Lane diff", w.body);
+    };
+    // GitHub's closing words, in any case and with a colon, as well as the "Closes #N" line open-pr.sh writes.
+    for (const body of ["Done.\n\nCloses #34", "fixes #34", "Resolves: #34.", "CLOSED #34\n"]) assert.equal(said(body, "34").status, 0, body);
+    // Another issue, a longer number, a mention that closes nothing, and no description at all (one opened by hand).
+    for (const body of ["Done.\n\nCloses #35", "Closes #345", "Part of #34", "", null]) {
+      const { status, out } = said(body, "34");
+      assert.equal(status, 1, String(body));
+      assert.match(out, /\n#12 does not close #34: its description has no "Closes #34" line\. If #34 is this item's issue, add that line to #12's description on GitHub; if not, run this again with the item's own issue\n$/);
+    }
+    // With - there is no issue to compare, so the description is not read.
+    const before = w.calls().length;
+    assert.equal(said("Closes #35", "-").status, 0);
+    assert.deepEqual(w.calls().slice(before).map((c) => c[1]), [LIST]);
   });
 
   it("opens a draft into alpha through REST, with the body and its Closes line, then asks CodeRabbit", () => {
@@ -234,6 +262,20 @@ exit "\${WAIT_VERDICT:-0}"
     assert.match(out, /open-pr\.sh feat\/x <issue number or -> <title> <body file>\nnothing merged/);
     assert.deepEqual(w.steps(), ["read"]);
     untouched(w, before);
+  });
+
+  it("reads the item's branch on GitHub by its own ref, never another whose name ends in it", () => {
+    // git ls-remote matches the end of a ref (CodeRabbit on #150, 2 Dec 2026): with feat/x gone from GitHub,
+    // refs/heads/archive/refs/heads/feat/x at the same commit answered for it.
+    const w = world("fin-archive");
+    git(w.env, w.item, "push", "-q", "origin", `${w.head}:refs/heads/archive/refs/heads/feat/x`, ":refs/heads/feat/x");
+    const before = w.leadHead();
+    const { status, out } = w.finish({}, "--ci");
+    assert.equal(status, 1, out);
+    assert.equal(out, `GitHub has feat/x at nothing, the worktree at ${w.head}: push it, so CI checks the commit that merges\n`);
+    assert.deepEqual(w.steps(), []);
+    assert.equal(w.leadHead(), before);
+    assert.ok(existsSync(w.item));
   });
 
   it("refuses a pull request into main or into pilot/week-1, frozen since 2 Dec 2026", () => {
@@ -498,6 +540,19 @@ describe("delete-merged.sh", () => {
     assert.equal(during.onGitHub(), "");
   });
 
+  it("reads the branch on GitHub by its own ref, never another whose name ends in it", () => {
+    // With feat/x gone, git ls-remote's match of the end of a ref took refs/heads/archive/refs/heads/feat/x for it, at the
+    // merged commit, and the script then said it could not delete a branch that was already gone (CodeRabbit on #150).
+    const w = world("del-archive");
+    setPull(w.gh, 41, pullState({ sha: w.head }));
+    git(w.env, w.repo, "push", "-q", "origin", `${w.head}:refs/heads/archive/refs/heads/feat/x`, ":refs/heads/feat/x");
+    const { status, out } = w.remove("41");
+    assert.equal(status, 0, out);
+    assert.match(out, /#41 shows merged, and its branch feat\/x is already gone\n/);
+    assert.doesNotMatch(out, /could not delete/);
+    assert.notEqual(git(w.env, w.repo, "ls-remote", "origin", "refs/heads/archive/refs/heads/feat/x"), "");
+  });
+
   it("keeps the branch of a pull request GitHub has not shown merged, or that was closed unmerged", () => {
     const open = world("del-open");
     setPull(open.gh, 41, pullState({ merged: false, open: true, sha: open.head }));
@@ -611,5 +666,17 @@ describe("item-pr.sh's working branch", () => {
       }
       assert.deepEqual(ghCalls(gh), []);
     }
+  });
+});
+
+describe("item-pr.test.mjs's own git", () => {
+  it("reads no config of the machine's, even through XDG_CONFIG_HOME", () => {
+    // With HOME moved, git still read $XDG_CONFIG_HOME/git/config, so a machine whose config signs every commit failed
+    // the first fixture commit (CodeRabbit on #150, 2 Dec 2026). GIT_CONFIG_GLOBAL=/dev/null keeps every global config out.
+    const home = mkdtempSync(join(scratch, "config-"));
+    mkdirSync(join(home, "xdg", "git"), { recursive: true });
+    writeFileSync(join(home, "xdg", "git", "config"), "[commit]\n\tgpgSign = true\n");
+    const read = spawnSync("git", ["config", "--get", "commit.gpgSign"], { env: { ...gitEnv(home), XDG_CONFIG_HOME: join(home, "xdg") }, encoding: "utf8" });
+    assert.equal(read.status, 1, read.stdout);
   });
 });

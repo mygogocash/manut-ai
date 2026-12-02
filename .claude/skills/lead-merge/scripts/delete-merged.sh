@@ -57,8 +57,8 @@ for n in "$@"; do
   pr_item_branch "$branch" || { echo "#$n's branch is $branch, which is never deleted here"; code=1; continue; }
   case "$branch" in cloud/*) echo "#$n's branch is $branch, which is never deleted here"; code=1; continue ;; esac
   pr_plain_branch "$branch" || { echo "#$n's branch $branch is not a plain name: nothing deleted"; code=1; continue; }
-  now=$(git -C "$repo" ls-remote origin "refs/heads/$branch") || { echo "could not read $branch on GitHub: it is kept"; code=1; continue; }
-  now=$(printf '%s' "$now" | cut -f1)
+  # Its own ref, exactly (item-pr.sh's pr_remote_head), never another whose name ends in it.
+  now=$(pr_remote_head "$repo" origin "$branch") || { echo "could not read $branch on GitHub: it is kept"; code=1; continue; }
   if [ -z "$now" ]; then echo "#$n shows merged, and its branch $branch is already gone"; continue; fi
   if [ "$now" != "$sha" ]; then
     echo "$branch moved after #$n merged (it is at ${now:0:7}, ${sha:0:7} merged): it is kept, since its newer commits are in no merge"
@@ -70,8 +70,7 @@ for n in "$@"; do
   if err=$(git -C "$repo" push -q --force-with-lease="refs/heads/$branch:$sha" origin ":refs/heads/$branch" 2>&1); then
     echo "deleted $branch, #$n's branch, on GitHub; #$n shows merged"
   else
-    now=$(git -C "$repo" ls-remote origin "refs/heads/$branch") || now="?"
-    now=$(printf '%s' "$now" | cut -f1)
+    now=$(pr_remote_head "$repo" origin "$branch") || now="?"
     if [ -z "$now" ]; then
       # GitHub deletes a merged pull request's branch a few seconds after the merge, so it can go between the read above
       # and this push, which then fails for a branch that is no longer there. That is the deletion this was for.

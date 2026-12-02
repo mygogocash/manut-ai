@@ -75,14 +75,15 @@ head=$(git -C "$wt" rev-parse HEAD)
 pr_token
 
 if [ $ci -eq 1 ]; then
-  remote=$(git -C "$wt" ls-remote origin "refs/heads/$branch" | cut -f1)
+  # Each read of the branch on GitHub takes its own ref exactly (item-pr.sh's pr_remote_head).
+  remote=$(pr_remote_head "$wt" origin "$branch") || remote=""
   [ "$remote" = "$head" ] || { echo "GitHub has $branch at ${remote:-nothing}, the worktree at $head: push it, so CI checks the commit that merges"; exit 1; }
   # The item's pull request, before CI's wait, so a missing or wrong one is said now rather than after it.
   pr_require "$branch" "$head" || { echo "nothing merged"; exit 1; }
   "$here/ci-wait.sh" "$branch" "$head" || { echo "CI is not green on ${head:0:7}: nothing merged"; exit 1; }
   # Nothing may have moved while it waited.
   [ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] || { echo "$branch moved here while CI ran: nothing merged"; exit 1; }
-  [ "$(git -C "$wt" ls-remote origin "refs/heads/$branch" | cut -f1)" = "$head" ] || { echo "$branch moved on GitHub while CI ran: nothing merged"; exit 1; }
+  [ "$(pr_remote_head "$wt" origin "$branch")" = "$head" ] || { echo "$branch moved on GitHub while CI ran: nothing merged"; exit 1; }
   git -C "$lead" merge-base --is-ancestor "$lead_branch" "$head" || { echo "$lead_branch moved while CI ran: merge it into $branch again"; exit 1; }
 else
   git -C "$wt" push -q -u origin "$branch"
@@ -101,7 +102,7 @@ pr_require "$branch" "$head" "$tries" || { echo "nothing merged"; exit 1; }
 recheck() {
   local after=$1
   [ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] || { echo "$branch moved here: nothing merged$after"; return 1; }
-  [ "$(git -C "$wt" ls-remote origin "refs/heads/$branch" | cut -f1)" = "$head" ] || { echo "$branch moved on GitHub: nothing merged$after"; return 1; }
+  [ "$(pr_remote_head "$wt" origin "$branch")" = "$head" ] || { echo "$branch moved on GitHub: nothing merged$after"; return 1; }
   [ "$(git -C "$lead" branch --show-current)" = "$lead_branch" ] || { echo "the lead's worktree is no longer on $lead_branch: nothing merged$after"; return 1; }
   [ -z "$(git -C "$lead" status --porcelain)" ] || { echo "the lead's worktree has uncommitted files: nothing merged$after"; return 1; }
   git -C "$lead" merge-base --is-ancestor HEAD "$head" || { echo "$lead_branch moved: merge it into $branch again$after"; return 1; }

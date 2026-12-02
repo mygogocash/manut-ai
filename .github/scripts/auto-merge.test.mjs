@@ -25,7 +25,7 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 // folder leads PATH.
 const gitEnv = (home) => ({
   ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}`, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
-  GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", GH_TOKEN: "made-up",
+  GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", GH_TOKEN: "made-up", GIT_CONFIG_GLOBAL: "/dev/null",
 });
 const git = (env, cwd, ...args) => execFileSync("git", ["-c", "init.defaultBranch=main", ...args], { cwd, env, encoding: "utf8" }).trim();
 /** Writes files (a map of path to text) and commits them; returns the new commit. */
@@ -519,5 +519,17 @@ describe("auto-merge-dependabot.sh", () => {
     assert.equal(status, 0);
     assert.match(out, /no open Dependabot pull requests into alpha/);
     assert.match(w.calls(), /pr list --repo mygogocash\/manut-ai --base alpha --author app\/dependabot --state open/);
+  });
+});
+
+describe("auto-merge.test.mjs's own git", () => {
+  it("reads no config of the machine's, even through XDG_CONFIG_HOME", () => {
+    // With HOME moved, git still read $XDG_CONFIG_HOME/git/config, so a machine whose config signs every commit failed
+    // the first fixture commit (CodeRabbit on #150, 2 Dec 2026). GIT_CONFIG_GLOBAL=/dev/null keeps every global config out.
+    const home = mkdtempSync(join(scratch, "config-"));
+    mkdirSync(join(home, "xdg", "git"), { recursive: true });
+    writeFileSync(join(home, "xdg", "git", "config"), "[commit]\n\tgpgSign = true\n");
+    const read = spawnSync("git", ["config", "--get", "commit.gpgSign"], { env: { ...gitEnv(home), XDG_CONFIG_HOME: join(home, "xdg") }, encoding: "utf8" });
+    assert.equal(read.status, 1, read.stdout);
   });
 });

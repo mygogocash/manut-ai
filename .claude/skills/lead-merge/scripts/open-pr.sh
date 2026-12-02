@@ -11,10 +11,10 @@
 #
 # It refuses main, alpha and pilot/* as the branch, by any name (item-pr.sh's rule for an item's branch), a branch whose
 # name is not plain, and a branch that is not on GitHub; it never opens one into main or a pilot/ branch, as item-pr.sh
-# stops it first if it names either. When the branch already has an open pull request it
-# prints that one and opens none, and exits 1 if finish-item.sh could not merge through it (more than one, or into
-# another base, such as pilot/week-1 or main). Otherwise it opens a draft through GitHub's REST API, never gh pr create
-# (every session and script shares the owner's hourly GraphQL limit, which ran out on 2 Dec 2026), comments
+# stops it first if it names either. When the branch already has an open pull request it prints that one and opens none,
+# and exits 1 if finish-item.sh could not merge through it (more than one, or into another base, such as pilot/week-1 or
+# main) or if, given an issue, it does not close that issue. Otherwise it opens a draft through GitHub's REST API, never
+# gh pr create (every session and script shares the owner's hourly GraphQL limit, which ran out on 2 Dec 2026), comments
 # `@coderabbitai review` on it (CodeRabbit does not review a draft on its own), and prints the pull request's number and
 # address. It never marks a pull request ready, merges, closes or edits one: the lead does that, through finish-item.sh.
 set -u
@@ -33,8 +33,8 @@ case "$issue" in -) ;; ''|*[!0-9]*|0*) refuse "the issue is its number (34, not 
 body=$(cat "$body_file")
 [ -n "$body" ] || refuse "the body file is empty; say what is done, what is left and what needs the owner"
 git rev-parse --git-dir > /dev/null 2>&1 || refuse "run it in the item's worktree"
-# The branch on GitHub, read from this worktree's origin, as finish-item.sh reads it.
-[ -n "$(git ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1)" ] || refuse "$branch is not on GitHub; push it first (git push -u origin $branch)"
+# The branch on GitHub, read from this worktree's origin, as finish-item.sh reads it: its own ref, exactly (item-pr.sh).
+[ -n "$(pr_remote_head . origin "$branch" 2>/dev/null)" ] || refuse "$branch is not on GitHub; push it first (git push -u origin $branch)"
 
 pr_token
 list=$(pr_open_for "$branch") || refuse "could not read the pull requests of $branch from GitHub"
@@ -45,6 +45,19 @@ if [ -n "$list" ]; then
   if [ "$(printf '%s' "$list" | awk 'NF { c++ } END { print c + 0 }')" -ne 1 ] || [ "$(printf '%s' "$list" | cut -f2)" != "$pr_base" ]; then
     echo "finish-item.sh merges an item only through exactly one open pull request into $pr_base: ask the lead"
     exit 1
+  fi
+  # It is this ticket's pull request only if it closes the issue given, as the "Closes #N" line this script writes does:
+  # one that closes another issue, or none, is another ticket's or was opened by hand, and finish-item.sh would still
+  # merge through it (CodeRabbit on #150, 2 Dec 2026). GitHub's closing words count, in any case. With - there is no
+  # issue to compare.
+  if [ "$issue" != "-" ]; then
+    number=$(printf '%s' "$list" | cut -f1)
+    closes='(^|[^a-z0-9_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[ \t]+#'"$issue"'([^0-9]|$)'
+    linked=$(gh api "repos/$pr_repo/pulls/$number" --jq "(.body // \"\") | test(\"$closes\"; \"i\")") || { echo "could not read #$number's description from GitHub: run this again"; exit 1; }
+    if [ "$linked" != "true" ]; then
+      echo "#$number does not close #$issue: its description has no \"Closes #$issue\" line. If #$issue is this item's issue, add that line to #$number's description on GitHub; if not, run this again with the item's own issue"
+      exit 1
+    fi
   fi
   exit 0
 fi

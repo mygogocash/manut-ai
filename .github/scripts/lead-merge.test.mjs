@@ -25,7 +25,7 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 /** Git with a fixed author and no config of the machine's (signing, hooks), as the scripts see it under a test HOME. */
 const gitEnv = (home) => ({
   ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
-  GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", GH_TOKEN: "made-up",
+  GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", GH_TOKEN: "made-up", GIT_CONFIG_GLOBAL: "/dev/null",
 });
 const git = (env, cwd, ...args) => execFileSync("git", ["-c", "init.defaultBranch=main", ...args], { cwd, env, encoding: "utf8" }).trim();
 const commit = (env, cwd, file, text) => {
@@ -77,6 +77,20 @@ describe("ci-wait.sh", () => {
     });
     return { status: out.status, out: out.stdout + out.stderr };
   }
+
+  it("reads exactly the branch's ref, never another whose name ends in it", () => {
+    // git ls-remote matches the end of a ref (CodeRabbit on #150, 2 Dec 2026): refs/heads/feat/gone would also match
+    // refs/heads/archive/refs/heads/feat/gone, and stand for a branch that is not on GitHub.
+    git(env, work, "push", "-q", "origin", "HEAD:refs/heads/archive/refs/heads/feat/gone");
+    const dir = fakeGh(join(scratch, "gh-archive"));
+    writeFileSync(join(dir, "runs.json"), JSON.stringify([{ databaseId: 7, event: "push" }]));
+    const out = spawnSync("bash", [join(scripts, "ci-wait.sh"), "feat/gone"], {
+      env: { ...env, PATH: `${dir}:${process.env.PATH}`, CI_WAIT_REMOTE: origin, CI_WAIT_POLL: "0", CI_WAIT_TRIES: "1", CI_WAIT_MINUTES: "0" },
+      encoding: "utf8",
+    });
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.equal(out.stdout + out.stderr, "feat/gone is not on GitHub: push it first\n");
+  });
 
   it("passes when every job that ran passed, a skipped one included, and prints each job", () => {
     const { status, out } = wait([{ databaseId: 7, event: "push" }],
@@ -423,5 +437,17 @@ describe("ci-failures.sh (the ci-read skill)", () => {
     assert.equal(quoted.status, 2);
     assert.equal(quoted.out, "a commit prefix is hex digits, such as 7ef8505\n");
     assert.doesNotMatch(quoted.calls, /run list/);
+  });
+});
+
+describe("lead-merge.test.mjs's own git", () => {
+  it("reads no config of the machine's, even through XDG_CONFIG_HOME", () => {
+    // With HOME moved, git still read $XDG_CONFIG_HOME/git/config, so a machine whose config signs every commit failed
+    // the first fixture commit (CodeRabbit on #150, 2 Dec 2026). GIT_CONFIG_GLOBAL=/dev/null keeps every global config out.
+    const home = mkdtempSync(join(scratch, "config-"));
+    mkdirSync(join(home, "xdg", "git"), { recursive: true });
+    writeFileSync(join(home, "xdg", "git", "config"), "[commit]\n\tgpgSign = true\n");
+    const read = spawnSync("git", ["config", "--get", "commit.gpgSign"], { env: { ...gitEnv(home), XDG_CONFIG_HOME: join(home, "xdg") }, encoding: "utf8" });
+    assert.equal(read.status, 1, read.stdout);
   });
 });

@@ -33,7 +33,9 @@ case "$events" in *[!a-z_\ ]*) echo "CI_WAIT_EVENTS must be event names"; exit 2
 event_filter=false
 for e in $events; do event_filter=".event == \"$e\" or $event_filter"; done
 
-head=$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)
+# Exactly the branch's ref: git ls-remote matches its pattern against the end of every ref, so refs/heads/feat/x would
+# also match refs/heads/archive/refs/heads/feat/x (CodeRabbit on #150, 2 Dec 2026; item-pr.sh's pr_remote_head).
+head=$(git ls-remote "$remote" "refs/heads/$branch" | awk -F'\t' -v ref="refs/heads/$branch" '$2 == ref { print $1 }')
 [ -n "$head" ] || { echo "$branch is not on GitHub: push it first"; exit 2; }
 if [ -n "$want" ] && [ "$head" != "$want" ]; then
   echo "$branch on GitHub is at ${head:0:7}, not ${want:0:7}: push the commit you mean to merge, then wait for its run"

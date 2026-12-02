@@ -54,6 +54,20 @@ pr_plain_branch() {
   return 0
 }
 
+# The commit <branch> is at on <remote>, read through the repository at <dir>: nothing when the branch is not there, and
+# status 1 when the remote cannot be read. git ls-remote matches its pattern against the end of every ref, so
+# refs/heads/feat/x also matches refs/heads/archive/refs/heads/feat/x, and with feat/x gone that one answered for it
+# (CodeRabbit on #150, 2 Dec 2026): only the line that names exactly the branch's ref counts.
+# Usage: pr_remote_head <dir> <remote> <branch>
+pr_remote_head() {
+  local out sha ref
+  out=$(git -C "$1" ls-remote "$2" "refs/heads/$3") || return 1
+  while IFS=$'\t' read -r sha ref; do
+    if [ "$ref" = "refs/heads/$3" ]; then printf '%s\n' "$sha"; fi
+  done <<< "$out"
+  return 0
+}
+
 # Prints one line for each open pull request whose head is <branch> in this repository: its number, base, head commit,
 # whether it is a draft (true or false) and its address, separated by tabs. GitHub filters by `head`; the answer is
 # filtered here again by the head's branch and repository, so a filter GitHub did not apply cannot let another branch's
