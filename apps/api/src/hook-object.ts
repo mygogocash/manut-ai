@@ -6,10 +6,10 @@ import { DELIVERY_ID, HOOK_EVENTS, HOOK_ID, HOOK_KINDS, HOOK_SECRET, type HookKi
 import { RELAY_DIGEST } from "./relay";
 import { type ResealCount, resealStore, type ResealStore } from "./reseal";
 
-/// One webhook address (item 109, hooks.ts), named `hook:<id>`. It keeps three things only: `claim` (which Mac the address
+/// One webhook address (item 109, hooks.ts), named `hook:<id>`. It keeps four things only: `claim` (which Mac the address
 /// belongs to, by host id, its kind and its secret, sealed), which only that Mac's relay object writes, over the Mac's
-/// authenticated socket; `seen:<delivery id>`, the senders' own ids it took, each for SEEN_MS; and `seenCount`, how many
-/// of those it holds.
+/// authenticated socket; `indexedAt`, when it last wrote itself into the index of addresses (item 109a); `seen:<delivery
+/// id>`, the senders' own ids it took, each for SEEN_MS; and `seenCount`, how many of those it holds.
 ///
 /// The secret is sealed with the vault's key (`CRED_KEY`, cred-crypto.ts), as a shop's LINE secrets are, and opened only
 /// to check a delivery, so storage alone never shows it (item 109a). After a rotation of that key it is sealed again under
@@ -56,7 +56,8 @@ export const AHEAD_MS = 5 * 60_000;
 /// How often an address that holds a claim wakes to seal its secret again, should the vault's key have rotated, and so
 /// the longest one that hears nothing goes before it does. The operator need not wait for it: the re-seal walk
 /// (hooks-reseal.ts) reaches every address at once and says when none needs the previous key (docs/pilot-api.md,
-/// "Re-sealing the vault after a key rotation").
+/// "Re-sealing the vault after a key rotation"). It is also how often the address writes itself into the index of
+/// addresses again (item 109a), so one the index lost is back in it within a day.
 export const CLAIM_CHECK_MS = DAY_MS;
 /// The ids are swept no oftener than this, so a busy address does not list its records at every expiry. An id kept a
 /// little past its time only refuses a copy of a delivery that every freshness window above refuses already.
@@ -64,6 +65,8 @@ export const SWEEP_GAP_MS = HOUR_MS;
 
 const GITHUB_SIGNATURE = /^sha256=([0-9a-fA-F]{64})$/;
 const SEEN_COUNT = "seenCount";
+/// When the address last wrote itself into the index (milliseconds), kept with its claim.
+const INDEXED_AT = "indexedAt";
 /// Storage deletes at most 128 keys a call, so the sweep reads its records 128 at a time.
 const SEEN_PAGE = 128;
 
@@ -212,18 +215,39 @@ export class HookObject extends DurableObject {
   }
 
   /// Forgets the ids remembered longer than SEEN_MS, a page at a time, and counts those left; forgets everything when the
-  /// claim keeps its secret plain (`isSealedClaim`); seals the secret again when the vault's key has rotated; and wakes
-  /// again, for the ids no sooner than SWEEP_GAP_MS and at least every CLAIM_CHECK_MS while it holds a claim.
+  /// claim keeps its secret plain (`isSealedClaim`); writes the address into the index again once its last write there is
+  /// a day old (the daily check); seals the secret again when the vault's key has rotated; and wakes again, for the ids
+  /// no sooner than SWEEP_GAP_MS, and while it holds a claim at least every CLAIM_CHECK_MS and when the next daily check
+  /// is due, which a sweep in between does not put off.
   override async alarm(): Promise<void> {
     const now = Date.now();
     const next = await this.sweepSeen(now);
     const claim = await this.ctx.storage.get<StoredClaim>("claim");
     if (claim && !isSealedClaim(claim)) return this.forget();
+    const indexedAt = await this.ctx.storage.get<number>(INDEXED_AT);
+    const reindex = claim !== undefined && (indexedAt === undefined || now - indexedAt >= CLAIM_CHECK_MS);
     let wake = next === null ? null : Math.max(next, now + SWEEP_GAP_MS);
-    if (claim) wake = Math.min(wake ?? Number.POSITIVE_INFINITY, now + CLAIM_CHECK_MS);
+    if (claim) {
+      // Not due, the last write was less than a day ago, so its day ends after now. Due, it is now, so the next is in a
+      // day; one that fails now is tried again then.
+      const daily = reindex || indexedAt === undefined ? now + CLAIM_CHECK_MS : indexedAt + CLAIM_CHECK_MS;
+      wake = Math.min(wake ?? Number.POSITIVE_INFINITY, daily);
+    }
     if (wake !== null) await this.ctx.storage.setAlarm(wake);
-    // Last, since opening and sealing let other requests in: the sweep's pages and its count are storage's alone.
+    // Last, since the index, opening and sealing let other requests in: the sweep's pages and its count are storage's
+    // alone.
+    if (claim && reindex) await this.reindex(claim.id, now);
     if (claim) await this.reseal();
+  }
+
+  /// The daily check's write into the index (item 109a). An address writes itself there at its first claim only, not at
+  /// every new secret, since every Mac's claims would otherwise wait on the one index; this puts back, within a day, an
+  /// address the index lost meanwhile (the operator's walk can drop one whose first claim was still out). The time is kept
+  /// only if the claim is still there after the index answered, so a release meanwhile leaves nothing behind.
+  private async reindex(id: string, now: number): Promise<void> {
+    if (!(await this.indexAs("PUT", id))) return;
+    const claim = await this.ctx.storage.get<StoredClaim>("claim");
+    if (claim?.id === id) await this.ctx.storage.put(INDEXED_AT, now);
   }
 
   /// Every id still remembered is read 128 at a time, never all at once: those past their time are deleted page by page,
@@ -286,7 +310,9 @@ export class HookObject extends DurableObject {
   /// The relay object of the Mac that made the address keeps it for that Mac: a new address, a new secret for it, or (from
   /// the same Mac only) another kind. An address another Mac holds is refused with 409; with 256 random bits that is
   /// never chance. The secret is kept only sealed: with no vault key, or a setting that is not one, nothing is kept and
-  /// the answer is 503 (the Mac hears `hook_failed`).
+  /// the answer is 503 (the Mac hears `hook_failed`). The address's first claim writes it into the index of addresses
+  /// before the claim is kept; a later one does not write there (item 109a), and the daily check (`reindex`) puts back
+  /// one the index lost.
   private async claim(request: Request): Promise<Response> {
     const body = (await request.json().catch(() => null)) as Partial<Record<keyof StoredClaim, unknown>> | null;
     if (body === null || typeof body !== "object" || typeof body.id !== "string" || !HOOK_ID.test(body.id) ||
@@ -302,22 +328,23 @@ export class HookObject extends DurableObject {
     }
     const now = Date.now();
     // Both before the claim is written, so a failure of either leaves the claim held before exactly as it was, its secret
-    // included, and the Mac hears `hook_failed` (item 109a): the address's daily check, and its place in the index the
-    // operator's re-seal walks. Neither does harm if the write then does not happen: the check finds nothing to do, and
-    // the walk drops an address that holds no claim.
+    // included, and the Mac hears `hook_failed` (item 109a): the address's daily check, and, at its first claim, its place
+    // in the index the operator's re-seal walks. Neither does harm if the write then does not happen: the check finds
+    // nothing to do, and the walk drops an address that holds no claim. An address that never wrote itself there is the
+    // one with no `indexedAt`: every claim this code kept wrote one with it, and a release forgets both.
     try {
       await this.alarmBy(now + CLAIM_CHECK_MS);
     } catch {
       return empty(503);
     }
-    if (!(await this.indexAs("PUT", body.id))) return empty(503);
+    const first = (await this.ctx.storage.get<number>(INDEXED_AT)) === undefined;
+    if (first && !(await this.indexAs("PUT", body.id))) return empty(503);
     // Sealing and the index let other requests in, so what is held is read only now: from here to the write only storage
     // is awaited.
     const held = await this.ctx.storage.get<StoredClaim>("claim");
     if (held && (held.host !== body.host || held.id !== body.id)) return empty(409);
-    await this.ctx.storage.put("claim", {
-      id: body.id, host: body.host, kind: body.kind as HookKind, sealed, at: Math.floor(now / 1000),
-    } satisfies Claim);
+    const claim = { id: body.id, host: body.host, kind: body.kind as HookKind, sealed, at: Math.floor(now / 1000) } satisfies Claim;
+    await this.ctx.storage.put(first ? { claim, [INDEXED_AT]: now } : { claim });
     return empty(200);
   }
 

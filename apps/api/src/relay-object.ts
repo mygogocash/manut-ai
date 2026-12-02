@@ -55,7 +55,8 @@ type Attachment = {
 /// `webPush` is the device's push address (item 78d), the endpoint of its Web Push subscription. `pushToken` and
 /// `pushEnv` are GoSpark's APNs fields, which this relay never sets.
 type Devices = Record<string, { tokenHash: string; pushToken?: string; pushEnv?: string; webPush?: string }>;
-type Pushes = { hour: number; count: number };
+/// A clock hour (hours since 1970) and how many messages of one kind were taken in it: `pushes`, and `hookAsks` (item 109a).
+type HourCount = { hour: number; count: number };
 type Status = { state: Presence; at: number };
 type Usage = { day: string; stored: number; unflushed: number };
 /// The Mac's webhook addresses by id (item 109): the kind only. The secret is the address's object's. A new address is
@@ -150,6 +151,13 @@ export class RelayObject extends DurableObject {
   /// The most `push` messages one Mac may have sent on in a clock hour (item 78d). The Mac sends at most one an ask and
   /// waits two minutes between two (apps/desktop/src/remote/host.ts), so an honest Mac never reaches it.
   static pushesPerHour = 30;
+  /// The most `hook` messages one Mac may send in a clock hour (item 109a). Each is a claim at an address's object, and a
+  /// new address's first claim a write to the one index of addresses (hook-index.ts), while a host id needs no account
+  /// (threat model RT-1) and the byte budget alone let one send tens a second. A Mac sends `hook` only when its person
+  /// makes an address, gives one a new secret or pastes Stripe's (apps/desktop/src/remote/host.ts), a handful a day, so
+  /// thirty lets a person make all twenty addresses in one hour and try some again, and holds a host id that loops to
+  /// one claim every two minutes.
+  static hooksPerHour = 30;
   /// How long a webhook delivery waits for the Mac (item 109): a day, from when the API took it.
   static holdMs = DAY_MS;
 
@@ -595,12 +603,18 @@ export class RelayObject extends DurableObject {
   }
 
   /// Counts one `push` against this clock hour's allowance, and says whether it was within it.
-  private async spendPush(): Promise<boolean> {
+  private spendPush(): Promise<boolean> {
+    return this.spendInHour("pushes", RelayObject.pushesPerHour);
+  }
+
+  /// Counts one message against this clock hour's allowance under `key` (`pushes`, or `hookAsks` since item 109a), and
+  /// says whether it was within it. One past the allowance is not counted.
+  private async spendInHour(key: "pushes" | "hookAsks", allowance: number): Promise<boolean> {
     const hour = Math.floor(Date.now() / HOUR_MS);
-    const kept = await this.ctx.storage.get<Pushes>("pushes");
+    const kept = await this.ctx.storage.get<HourCount>(key);
     const count = kept?.hour === hour ? kept.count : 0;
-    if (count >= RelayObject.pushesPerHour) return false;
-    await this.ctx.storage.put("pushes", { hour, count: count + 1 } satisfies Pushes);
+    if (count >= allowance) return false;
+    await this.ctx.storage.put(key, { hour, count: count + 1 } satisfies HourCount);
     return true;
   }
 
@@ -637,7 +651,9 @@ export class RelayObject extends DurableObject {
   /// keeps. The secret goes to the address's own object, which takes it only for this Mac; this object keeps the id and
   /// the kind. The Mac hears `hook` with the id once it is kept, or `error` with the id and why: `hooks_off` while
   /// webhooks are off, `hook_limit` past MAX_HOOKS, `hook_taken` for an address another Mac holds, `hook_failed` when the
-  /// address's object could not be asked or would not keep it.
+  /// address's object could not be asked or would not keep it, and also past `hooksPerHour` `hook` messages in this
+  /// clock hour (item 109a), which an honest Mac never reaches and for which the Mac's words for `hook_failed`, to try
+  /// again, are right.
   ///
   /// The address is kept here before its object is asked, and that is undone if the claim fails (item 109a): while the
   /// claim is out, the object may already have stored it and pass on a delivery (Stripe's endpoint exists before its
@@ -653,6 +669,7 @@ export class RelayObject extends DurableObject {
       return ws.close(CLOSE.badRequest, "bad_request");
     }
     if (!hooksEnabled(this.relayEnv)) return this.hookError(id, "hooks_off");
+    if (!(await this.spendInHour("hookAsks", RelayObject.hooksPerHour))) return this.hookError(id, "hook_failed");
     const host = await this.hostId();
     const stub = this.hookStub(id);
     if (host === null || stub === null) return this.hookError(id, "hook_failed");

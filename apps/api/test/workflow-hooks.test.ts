@@ -970,6 +970,45 @@ describe("the relay lists an address before it claims it (item 109a)", () => {
   });
 });
 
+describe("the relay bounds what one Mac asks of the addresses' objects (item 109a)", () => {
+  it("takes at most hooksPerHour hook messages from one Mac in a clock hour, and answers the rest hook_failed without asking", async () => {
+    const original = RelayObject.hooksPerHour;
+    RelayObject.hooksPerHour = 3;
+    try {
+      const host = await freshHost();
+      const { mac } = await connectMac(host);
+      const asked: string[] = [];
+      await standIn(host, async (request, real) => {
+        asked.push(request.method);
+        return real.fetch(request);
+      });
+      const [a, b] = [newAddress(), newAddress()];
+      expect(await keepHook(mac, a)).toEqual({ t: "hook", v: 1, id: a });
+      expect(await keepHook(mac, b)).toEqual({ t: "hook", v: 1, id: b });
+      // a new secret for an address it keeps counts as any hook does
+      expect(await keepHook(mac, a, "github", "a-new-secret-for-the-same-address-0123")).toEqual({ t: "hook", v: 1, id: a });
+      const over = newAddress();
+      expect(await keepHook(mac, over)).toEqual({ t: "error", v: 1, code: "hook_failed", id: over });
+      const sealed = (await claimOf(b)).sealed;
+      expect(await keepHook(mac, b, "github", "a-secret-past-the-allowance-0123")).toEqual({ t: "error", v: 1, code: "hook_failed", id: b });
+      // neither was asked of an address's object: nothing new is kept, and the secret held before still holds
+      expect(asked).toEqual(["PUT", "PUT", "PUT"]);
+      expect(await storedIn(hookStub(over))).toEqual({});
+      expect((await claimOf(b)).sealed).toEqual(sealed);
+      expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [a]: { kind: "github" }, [b]: { kind: "github" } });
+      // another Mac has an allowance of its own
+      await macWithHook();
+      // and the next clock hour starts afresh
+      const hour = Math.floor(Date.now() / 3_600_000);
+      await runInDurableObject(relayStub(host.hostID), (_instance, state) => state.storage.put("hookAsks", { hour: hour - 1, count: 3 }));
+      expect(await keepHook(mac, over)).toEqual({ t: "hook", v: 1, id: over });
+    } finally {
+      RelayObject.hooksPerHour = original;
+    }
+  });
+
+});
+
 describe("a Stripe event is fresh by its own signed time (item 109a)", () => {
   it("is taken when Stripe retries it by itself up to three days after it was made, and once only", async () => {
     // Stripe retries an event this side failed to take for up to three days (its docs, "Retry behavior")
@@ -1100,6 +1139,57 @@ describe("the operator seals every address's secret again after a rotation (item
     expect(page).toMatchObject({ addresses: 1, current: 1, remaining: 0, next: null });
     expect(await indexed()).toEqual([kept]);
     expect(await storedIn(hookStub(stale))).toEqual({});
+  });
+
+  it("is written by an address at its first claim and at its daily check only, not at a new secret, so one it lost is back within a day", async () => {
+    const { mac, id } = await macWithHook();
+    expect(await indexed()).toEqual([id]);
+    expect((await storedIn(hookStub(id))).indexedAt).toEqual(expect.any(Number));
+    // lost, as the walk can drop an address whose first claim was still out
+    await runInDurableObject(indexStub(), (_instance, state) => state.storage.delete(`addr:${id}`));
+    expect(await keepHook(mac, id, "github", "a-new-secret-for-the-same-address-0123")).toEqual({ t: "hook", v: 1, id });
+    expect(await indexed()).toEqual([]);
+    // an alarm less than a day after the last write leaves the index alone, and wakes again when the daily check is due,
+    // which a wake in between (a sweep of ids) does not put off
+    const halfDayAgo = Date.now() - CLAIM_CHECK_MS / 2;
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("indexedAt", halfDayAgo));
+    expect(await runDurableObjectAlarm(hookStub(id))).toBe(true);
+    expect(await indexed()).toEqual([]);
+    expect(await runInDurableObject(hookStub(id), (_instance, state) => state.storage.getAlarm())).toBe(halfDayAgo + CLAIM_CHECK_MS);
+    // the daily check
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("indexedAt", Date.now() - CLAIM_CHECK_MS));
+    const before = Date.now();
+    expect(await runDurableObjectAlarm(hookStub(id))).toBe(true);
+    expect(await indexed()).toEqual([id]);
+    expect((await storedIn(hookStub(id))).indexedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it("leaves nothing in an address its Mac stopped while its daily check was writing it into the index", async () => {
+    const { id } = await macWithHook();
+    const { host } = await claimOf(id);
+    await runInDurableObject(hookStub(id), async (instance, state) => {
+      await state.storage.put("indexedAt", Date.now() - CLAIM_CHECK_MS);
+      // the index answers the daily check's write only once the Mac's release has come
+      const object = instance as unknown as { env: Record<string, unknown> };
+      object.env = {
+        ...object.env,
+        HOOK_INDEX: {
+          idFromName: (name: string) => bindings.HOOK_INDEX.idFromName(name),
+          get: (target: DurableObjectId) => ({
+            fetch: async (request: Request) => {
+              if (request.method === "PUT") {
+                await hookStub(id).fetch(new Request("https://hook/claim", {
+                  method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ host }),
+                }));
+              }
+              return bindings.HOOK_INDEX.get(target).fetch(request);
+            },
+          }),
+        },
+      };
+    });
+    expect(await runDurableObjectAlarm(hookStub(id))).toBe(true);
+    expect(await storedIn(hookStub(id))).toEqual({});
   });
 
   it("is where an address is written before its claim: one the index cannot take is not kept, and the Mac hears hook_failed", async () => {
