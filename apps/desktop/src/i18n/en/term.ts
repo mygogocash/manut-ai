@@ -107,4 +107,5 @@ export const term = {
   "term.folderEmpty": "No terminals · right-click to add",
   "term.folderGone": "This folder no longer exists",
   "term.folderGoneRan": "{folder} no longer exists, opened {at} instead",
+  "term.folderStuck": "Could not remove this folder, and its own settings were reset. Right-click it and choose Remove from list to try again.",
 };

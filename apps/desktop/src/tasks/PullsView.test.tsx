@@ -186,8 +186,38 @@ it("offers Start lane on a request, including a fork, and refuses an invalid lis
 
 it("keeps a selected request after close removes its open row, so its separate Reopen ask remains reachable", () => {
   const selected: BoardRow = { source: "github", repo: "shop/site", folder: "/code/site", pull: pull(12) };
-  expect(retainedPull([], selected)).toBe(selected);
-  expect(retainedPull([], null)).toBeUndefined();
-  const updated = { ...selected, pull: { ...selected.pull, title: "Updated title" } };
-  expect(retainedPull([updated], selected)).toBe(updated);
+  const map = { "/code/site": "github:shop/site" };
+  // the same request, naming the checkouts the map has now (item 99d)
+  expect(retainedPull([], selected, map)).toEqual({ ...selected, folders: ["/code/site"] });
+  expect(retainedPull([], null, map)).toBeUndefined();
+  const updated: BoardRow = { ...selected, folders: ["/code/site"], pull: { ...selected.pull, title: "Updated title" } };
+  // a row the list still has, which names the map's checkouts already, is that very row
+  expect(retainedPull([updated], selected, map)).toBe(updated);
+});
+
+describe("what a retained request follows (item 99d, CodeRabbit's finding on PR 151)", () => {
+  it("names the checkouts of its repository from the folder map as it is now, not from the snapshot kept when it was opened", () => {
+    const selected: BoardRow = { source: "github", repo: "shop/site", folder: "/code/site", folders: ["/code/gone", "/code/site"], pull: pull(12) };
+    // a checkout that left the map is not named, one added since is, and another repository's is not
+    const now = { "/code/site": "github:shop/site", "/code/site-2": "github:shop/site", "/code/app": "github:shop/app" };
+    expect(retainedPull([], selected, now)?.folders).toEqual(["/code/site", "/code/site-2"]);
+    // none left: it names none, which is not the same as naming nothing at all, and the folder it was listed for does not stand in
+    expect(retainedPull([], selected, { "/code/app": "github:shop/app" })?.folders).toEqual([]);
+    expect(retainedPull([], selected, {})?.folders).toEqual([]);
+    // the snapshot is not changed
+    expect(selected.folders).toEqual(["/code/gone", "/code/site"]);
+  });
+
+  it("does so for a row the list still has, when the map moved after the list was published, and a repository spelled with capitals is the same", () => {
+    const listed: BoardRow = { source: "github", repo: "Shop/Site", folder: "/code/gone", folders: ["/code/gone"], pull: pull(12) };
+    const out = retainedPull([listed], listed, { "/code/site": "github:shop/site" })!;
+    expect(out.folders).toEqual(["/code/site"]);
+    expect(out.pull).toBe(listed.pull);
+    expect(rowKey(out)).toBe(rowKey(listed));
+  });
+
+  it("keeps where the shell is asked as it was: only the choices follow the map", () => {
+    const selected: BoardRow = { source: "github", repo: "shop/site", folder: "/code/gone", folders: ["/code/gone"], pull: pull(12) };
+    expect(retainedPull([], selected, { "/code/site": "github:shop/site" })?.folder).toBe("/code/gone");
+  });
 });
