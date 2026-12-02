@@ -10,7 +10,7 @@ goes straight from the password manager into the command or page named here.
 | 2 | The update-signing key into the protected `release` environment | 3 min | deletes the repository copies |
 | 3 | The iPhone app's App ID and App Store Connect record; the Team ID | 10 min | wires passkeys and push into item 240 |
 | 4 | The Anthropic key for real Buddy answers in dev | 5 min | deploys dev with Buddy on |
-| 5 | GitHub: let Actions open pull requests | 1 min | turns on automatic promotion (200) |
+| 5 | A token for automatic promotion | 3 min | turns on automatic promotion (200) |
 | 6 | Approve the CodeQL dismissal requests | 2 min | nothing: the alerts close |
 | 7 | Merge the release pull request from alpha into `main` | 1 min | watches CodeQL close the fixed alerts |
 | 8 | Later: APNs key; the Mac app's Apple signing; the nightly key pair | 15 min | finishes 241, 242 and 181 |
@@ -64,10 +64,21 @@ pnpm --filter @manut/api exec wrangler secret put ANTHROPIC_API_KEY --env dev
 
 Say "Anthropic in": the lead deploys dev with Buddy on (its config is pull request 102l-4) and checks a real answer.
 
-## 5. GitHub: let Actions open pull requests (item 200)
+## 5. A token for automatic promotion (item 200)
 
-github.com/organizations/mygogocash/settings/actions, Workflow permissions: tick "Allow GitHub Actions to create and
-approve pull requests", Save. If it is greyed out, an enterprise policy blocks it: say so.
+GitHub does not count a check from a run that a workflow started by hand towards `main`'s required check, so a
+release pull request that Actions opened with its own token could never merge by itself (GitHub's "Troubleshooting
+required status checks"). The promotion uses a token of yours instead, kept where only `main`'s own workflow can
+read it.
+
+1. github.com/settings/personal-access-tokens/new: a fine-grained token, owner `mygogocash`, repository access "Only
+   select repositories" with `manut-ai`, and the permissions Contents, Pull requests and Workflows set to Read and
+   write (Workflows, because a release often changes `.github/workflows/`). A year's expiry is fine; note the date.
+2. Repository Settings, Environments, `promote` (made for you, limited to `main`), Environment secrets, Add secret:
+   `PROMOTE_TOKEN`, the token. It never goes in chat or the repository.
+
+Say "token in". The organisation switch "Allow GitHub Actions to create and approve pull requests" is no longer
+needed.
 
 ## 6. CodeQL dismissal requests
 
