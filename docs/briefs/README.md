@@ -18,7 +18,6 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 | --- | --- | --- | --- |
 | 109b | `fix/hooks-review-2` | [109b-opus.md](109b-opus.md) | Opus on sub2, started 13:30 UTC |
 | 202 | `fix/codeql-product` | [202-opus.md](202-opus.md) | Opus on sub4, started 16:01 UTC |
-| 203 | `fix/scanning-in-tests` | [203-sonnet.md](203-sonnet.md) | Sonnet on sub4, started 16:01 UTC |
 | 204 | `fix/dependabot-alerts` | [204-sonnet.md](204-sonnet.md) | Sonnet on sub4, started 16:01 UTC |
 | 205 | `fix/mask-in-rust` | [205-opus.md](205-opus.md) | Opus on sub2, started 16:15 UTC |
 | 209 | `chore/bun-measure` | [209-sonnet.md](209-sonnet.md) | Sonnet on sub2, started 16:10 UTC |

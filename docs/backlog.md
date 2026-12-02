@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 1, waiting on another item 1, waiting on the owner 15, later 7, parked 4.
+In flight 16, ready to build 1, waiting on another item 1, waiting on the owner 15, later 7, parked 4.
 
-## In flight (18)
+## In flight (16)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -21,9 +21,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 196a | `fix/ci-wait-lookup` | `ci-wait.sh` finds a run GitHub has not indexed yet (2 Dec): 99d's push run (46923994373, green) stayed missing for over five minutes from GitHub's run listings filtered ... | Sonnet |
 | 197 | `ci/result-skips` | `CI result` fails when an area is true but its job was skipped (the lead's review of 194, #145, 2 Dec): today a job that should have run and was skipped anyway, by a bug ... | Sonnet |
 | 200 | `ci/promote-alpha` | Promote alpha automatically (the owner, 2 Dec: "incase I'm the person who do anything please make it auto merge and promote"; asked when alpha should reach `main` ... | Opus |
-| 201 | `ci/mac-rust-on-alpha` | macOS Rust only where it gates (the owner, 2 Dec: "ok let's do that", to the lead's recommendation after GitHub's macOS runners failed to start all day, each time a ... | Opus |
 | 202 | `fix/codeql-product` | GitHub's code scanning alerts in product code and scripts (the owner, 2 Dec: "please review all security warning from github and solve all of that"): CodeQL's 14 open ... | Opus |
-| 203 | `fix/scanning-in-tests` | GitHub's secret and code scanning alerts in tests (the owner, 2 Dec): the four secret scanning alerts, Stripe webhook signing secrets that are test fixtures (synthetic ... | Sonnet |
 | 204 | `fix/dependabot-alerts` | GitHub's Dependabot alerts (the owner, 2 Dec): `ws` below 8.23.0 in `pnpm-lock.yaml` (high, #9: memory exhaustion through unbounded automatic pong replies) raised to a ... | Sonnet |
 | 205 | `fix/mask-in-rust` | Secret masking in the desktop's Rust core (the owner, 2 Dec: "ok", to the lead's advice on moving parts to Rust): `packages/mask-secrets` (404 lines) ported to Rust and ... | Opus |
 | 207 | `docs/session-core-rust` | A design study for the session core in Rust (the owner, 2 Dec): what moving `sessions.ts`, `runtime/http/host.ts` and the store's session ownership into the core would ... | Opus |
@@ -88,7 +86,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (13)
+## Checks left on merged items (14)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -106,4 +104,5 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 110 | another machine's simulators on the desktop, and iPhone taps |
 | 110a | 110b |
 | 163e | a question's answer from a window, Look first focusing it |
+| 203 | a comment in `secrets.test.ts` and two sentences of its decisions file lost their escape text |
 | 211 | `no-unnecessary-type-assertion` (968 casts) |

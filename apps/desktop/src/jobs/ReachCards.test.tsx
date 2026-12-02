@@ -13,11 +13,12 @@ import { ReachCardView, reachRefusedWords, reachTitle } from "./ReachCards";
 import { MayReachView } from "./MayReach";
 import { addEntry, fromChatText, type ReachEntry } from "./reachList";
 import { Bubble } from "../chat/parts/Bubble";
+import { withoutTags } from "../testkit/html";
 
 afterEach(() => setLang("en"));
 
 const draw = (el: ReturnType<typeof createElement>) => renderToString(el).replace(/<!-- -->/g, "");
-const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
 const target = { n: 1, ref: { kind: "session" as const, id: "s2" }, key: "agent:s2", title: "Receipt layout", scope: {} };
 const base = { id: "reach-s1-t1-1", asker: "s1", turn: "agent:s1-t1" };
