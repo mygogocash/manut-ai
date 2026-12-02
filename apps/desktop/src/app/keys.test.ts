@@ -714,3 +714,47 @@ describe("on macOS a family is refused ⌥ with no ⌘ or ⌃, which types a cha
     expect(parseKeys(raw, false)).toEqual({ member: [c("Digit1", { alt: true })], script: [c("Digit1", { alt: true, shift: true })], details: [c("KeyD", { alt: true })] });
   });
 });
+
+describe("Esc with a modifier is never a key, and Stop's bare Esc is (the lead's review of item 99, 99c)", () => {
+  // ⌘⌥Esc is Force Quit on a Mac, Ctrl+Esc opens Windows' Start menu and Alt+Esc steps through its windows
+  const held: Partial<Omit<Chord, "code">>[] = [{ meta: true }, { ctrl: true }, { alt: true }, { shift: true }, { meta: true, alt: true }, { ctrl: true, shift: true }];
+
+  it("is refused by every setter, for Stop and for any other action, on either system", () => {
+    for (const mac of [true, false]) {
+      for (const m of held) {
+        const chord = c("Escape", m);
+        expect(reservedFor(chord, mac), JSON.stringify(m)).toBe("system");
+        for (const a of ["stop", "details"] as const) {
+          // Shift alone is refused for every action but Stop first, as any key with no ⌘, Ctrl or ⌥ is (it would type); Stop's Esc is not
+          // bare once Shift is held, so it is this rule that refuses it
+          const why = a !== "stop" && !m.meta && !m.ctrl && !m.alt ? "editing" : "system";
+          expect(setKeys(a, [chord], mac), `${a} ${JSON.stringify(m)} mac=${mac}`).toEqual({ ok: false, why });
+          expect(addKey(a, chord, mac), `${a} ${JSON.stringify(m)} mac=${mac}`).toEqual({ ok: false, why });
+        }
+      }
+    }
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    expect(currentKeys(true).stop).toEqual(defaultKeys(true).stop);
+  });
+
+  it("is left out of the keys read back, so Stop keeps its Esc, while a bare Esc is read as before", () => {
+    for (const mac of [true, false]) {
+      for (const m of held) {
+        const raw = JSON.stringify({ stop: [chordString(c("Escape", m))] });
+        expect(parseKeys(raw, mac), `${raw} mac=${mac}`).toEqual({});
+      }
+      // one of the keys beside it is enough to drop the action's keys, as for any other key that is refused
+      expect(parseKeys(JSON.stringify({ stop: ["Escape", "Meta+Escape"] }), mac)).toEqual({});
+      expect(parseKeys(JSON.stringify({ stop: ["Escape"] }), mac)).toEqual({ stop: [c("Escape")] });
+      expect(reservedFor(c("Escape"), mac)).toBeNull();
+    }
+  });
+
+  it("does not move Stop: the bare Esc still stops, and a key beside it still works", () => {
+    expect(setKeys("stop", [c("Escape")], true)).toEqual({ ok: true });
+    expect(shortcutFor(press("Escape", "Escape"), true)).toEqual({ kind: "stop" });
+    expect(addKey("stop", c("Backslash", { meta: true }), true)).toEqual({ ok: true });
+    // a press of Esc with a modifier is still nothing, as before
+    expect(shortcutFor(press("Escape", "Escape", { metaKey: true }), true)).toBeNull();
+  });
+});

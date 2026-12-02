@@ -185,9 +185,17 @@ describe("a key pressed while a row waits", () => {
     expect(recordPress(change("details"), press("Escape", "Escape"), true)).toEqual({ to: "cancel" });
     expect(recordPress(change("details"), press("Meta", "MetaLeft", { metaKey: true }), true)).toEqual({ to: "keep" });
     expect(recordPress(change("details"), press("Shift", "ShiftLeft", { shiftKey: true }), true)).toEqual({ to: "keep" });
-    // Esc with a modifier is a key to set, not a cancel
-    expect(recordPress(change("stop"), press("Escape", "Escape", { metaKey: true }), true)).toEqual({ to: "done" });
-    expect(currentKeys(true).stop).toEqual([c("Escape", { meta: true })]);
+    // Esc with a modifier is not a cancel, and not a key either: the system's, so it is refused with why (99c)
+    expect(recordPress(change("stop"), press("Escape", "Escape", { metaKey: true }), true)).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "⌘Esc belongs to macOS or the window." } });
+    expect(recordPress(change("stop"), press("Escape", "Escape", { metaKey: true, altKey: true }), true)).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "⌥⌘Esc belongs to macOS or the window." } });
+    expect(recordPress(change("stop"), press("Escape", "Escape", { ctrlKey: true }), false)).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "Ctrl+Esc belongs to macOS or the window." } });
+    expect(recordPress(change("stop"), press("Escape", "Escape", { altKey: true }), false)).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "Alt+Esc belongs to macOS or the window." } });
+    // and for another action, with nothing to take
+    expect(recordPress(change("details"), press("Escape", "Escape", { ctrlKey: true }), true)).toMatchObject({ to: "refused", note: { action: "details", text: "⌃Esc belongs to macOS or the window." } });
+    expect(currentKeys(true).stop).toEqual(defaultKeys(true).stop);
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    // while a bare Esc is still the cancel, whatever the row
+    for (const a of ["stop", "member", "script"] as const) expect(recordPress(change(a), press("Escape", "Escape"), true), a).toEqual({ to: "cancel" });
   });
 
   it("sets the key, replacing the ones the action has, or adds it beside them", () => {

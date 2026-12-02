@@ -45,7 +45,8 @@ export interface Chord {
 export type Keys = Readonly<Record<KeyAction, readonly Chord[]>>;
 
 /** The keys a chord may end in: letters, digits, the punctuation keys, F1 to F12, and a few named keys. Escape is there for Stop's
- *  own default; a press of it never sets a key (Esc cancels Change), so it is only ever read back. */
+ *  own default, a bare Esc: a bare press of it never sets a key (Esc cancels Change), and Esc with a modifier is refused (`reservedFor`),
+ *  so it is only ever read back. */
 const CODE = /^(Key[A-Z]|Digit[0-9]|Period|Comma|Slash|Semicolon|Quote|BracketLeft|BracketRight|Backslash|Minus|Equal|Backquote|F([1-9]|1[0-2])|Enter|Space|Escape|Arrow(Up|Down|Left|Right))$/;
 
 /** The characters each punctuation and digit key types, for a press that names no key (an engine with no `code`). */
@@ -194,6 +195,9 @@ function held(action: KeyAction, chords: readonly Chord[]): Chord[] {
 
 /** Why a chord cannot be set, or null: macOS or the window keep it, or text editing does. */
 export function reservedFor(c: Chord, mac: boolean): "system" | "editing" | null {
+  // Esc with a modifier held is the system's (⌘⌥Esc is Force Quit on a Mac, Ctrl+Esc opens Windows' Start menu, Alt+Esc steps through its
+  // windows), and the one Esc a key may be is Stop's bare Esc, which `chordFromEvent` never makes (the lead's review of item 99, 99c)
+  if (c.code === "Escape" && (c.meta || c.ctrl || c.alt || c.shift)) return "system";
   const mod = mac ? c.meta && !c.ctrl : c.ctrl && !c.meta;
   const only = mod && !c.alt;
   if (mac && only && !c.shift && ["KeyQ", "KeyW", "KeyH", "KeyM"].includes(c.code)) return "system";
