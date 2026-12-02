@@ -48,7 +48,7 @@ const text = (over: Record<string, unknown> = {}) => JSON.stringify({ ...nightly
 type Projects = Record<string, { real: string } | { why: string } | "throws">;
 
 async function setup(
-  o: { files?: ShellFile[]; agents?: { id: string; path?: string; off?: boolean }[]; on?: boolean; now?: number; lanes?: boolean | "throws"; allowed?: boolean; projects?: Projects; risky?: string; onProject?: () => void } = {},
+  o: { files?: ShellFile[]; agents?: { id: string; path?: string; off?: boolean }[]; on?: boolean; now?: number; lanes?: boolean | "throws"; allowed?: boolean; projects?: Projects; risky?: string; onProject?: () => void; onBranch?: () => void; onLane?: () => void } = {},
 ) {
   /** What each lane's start asked of the shell (`lane_worktree`'s `start`). */
   const starts: unknown[] = [];
@@ -67,7 +67,11 @@ async function setup(
     agents: async () => (o.agents ?? [{ id: "claude", path: "/bin/claude" }]).map((a) => ({ label: a.id, mode: "chat", ...a })),
     home: async () => "/w",
     pickFolder: async () => null,
-    branch: async (cwd: string) => (cwd === LANE ? "kit/nightly-tests" : "main"),
+    branch: async (cwd: string) => {
+      // item 109: what happens while the project's branch is read, as a lane's start reads it
+      if (cwd === DEV) o.onBranch?.();
+      return cwd === LANE ? "kit/nightly-tests" : "main";
+    },
     chatStart: async (_a: string, cwd: string, on: (e: ChatEvent) => void, _r?: string, _acc?: string, session?: string, _s?: boolean, mode?: string) => {
       started.push(cwd);
       modes.push(mode);
@@ -85,6 +89,8 @@ async function setup(
       : {
           laneWorktree: async (_cwd: string, names: string[], start?: { unattended?: boolean }) => {
             starts.push(start);
+            // item 109: what happens while the lane's folder is made
+            o.onLane?.();
             if (o.lanes === "throws") throw new Error("no_commit");
             // as lane.rs answers a lane made with nobody there in a repository whose own config names a program
             if (o.risky && start?.unattended) throw new Error(`config:${o.risky}`);
@@ -749,6 +755,44 @@ describe("a run a webhook's delivery starts (item 109)", () => {
     await atProject.settle();
     expect(atProject.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "withdrawn" });
     expect([...atProject.started, ...atProject.starts]).toEqual([]);
+  });
+
+  it("starts no lane folder or agent once the address is stopped inside the lane's own start: at the branch's read, or while its folder is made", async () => {
+    let stop: (() => void) | null = null;
+    const atBranch = await setup({ files: hooked(), onBranch: () => stop?.() });
+    bind(atBranch);
+    stop = () => atBranch.storage.set("manut.workflows.hooks", "{}");
+    await atBranch.wf.hookDesk.deliver(delivery());
+    await atBranch.settle();
+    expect(atBranch.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "withdrawn" });
+    // no folder was asked for, no agent started, and the lane's session is gone
+    expect(atBranch.starts).toEqual([]);
+    expect(atBranch.started).toEqual([]);
+    expect(atBranch.ss.getState().list.filter((r) => r.workflow)).toEqual([]);
+
+    let late: (() => void) | null = null;
+    const atLane = await setup({ files: hooked(), onLane: () => late?.() });
+    bind(atLane);
+    late = () => atLane.storage.set("manut.workflows.hooks", "{}");
+    await atLane.wf.hookDesk.deliver(delivery());
+    await atLane.settle();
+    expect(atLane.runs()[0]).toMatchObject({ by: "webhook", state: "skipped", why: "withdrawn" });
+    // the folder was being made when the address was stopped: no agent starts in it, and the session goes with it
+    expect(atLane.starts).toHaveLength(1);
+    expect(atLane.started).toEqual([]);
+    expect(atLane.ss.getState().list.filter((r) => r.workflow)).toEqual([]);
+    expect(atLane.live()).toBeUndefined();
+  });
+
+  it("leaves a run whose agent has started alone when the address is stopped after that", async () => {
+    const t = await setup({ files: hooked() });
+    bind(t);
+    await t.wf.hookDesk.deliver(delivery());
+    await t.settle();
+    t.storage.set("manut.workflows.hooks", "{}");
+    await t.turn(t.live()!.session!);
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
+    expect(t.runs()[0]).toMatchObject({ by: "webhook", state: "running", reached: 2 });
   });
 
   it("a run by a webhook in a project whose own git config names a program is skipped with the setting, as the clock's is", async () => {

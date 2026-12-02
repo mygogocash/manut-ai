@@ -3213,7 +3213,10 @@ Stripe. A delivery to it is checked at the API (its signature, its freshness, it
 day while the Mac is away, and handed to the Mac with nothing of its own but its event, id and time. The run then starts through
 `begin` as `by: "webhook"`: only while the file is exactly the text allowed and names that event, as nobody's press (item 114),
 careful, one at a time (a delivery while it runs is kept as skipped, "Its last run was still going"), and the steps it sends are
-the allowed ones, never a word of the delivery. Stop this address forgets it at the API. The design and its safety rules are
+the allowed ones, never a word of the delivery. Stop this address forgets it at the API; pressed while a delivery is still
+being started (the folder's read, the project's check, the lane's own branch read and folder), it starts no lane, and the run
+is kept as skipped ("Its webhook address was stopped before the run began."), while a run whose agent has started goes on
+until it ends, Stop after this step, or its lane closes. The design and its safety rules are
 `docs/remote-access.md`, "Threads started by a webhook (item 109)".
 
 **When it runs by itself.** Only while the app is open, the Mac is awake and Workflows is on: no service is installed and nothing

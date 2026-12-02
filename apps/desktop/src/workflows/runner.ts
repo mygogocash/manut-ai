@@ -304,8 +304,13 @@ export function createWorkflows(deps: WorkflowDeps) {
       // way a run starts (the clock, and whatever starts one later) makes its lane as the app's own doing, so the shell reads
       // the repository's own config first and makes nothing while it names a program or another address
       const unattended = by !== "person";
-      const started = await ss.startWorkflowLane({ agent: wf.agent as AgentId, cwd: project.real, workflow: wf.name, first: wf.steps[0], unattended, made });
-      if (started === "no_lane") {
+      // a webhook's run (item 109) is asked again inside the lane's own start, after its branch is read and before its agent
+      const started = await ss.startWorkflowLane({ agent: wf.agent as AgentId, cwd: project.real, workflow: wf.name, first: wf.steps[0], unattended, made, ...(still ? { still } : {}) });
+      if (started === "withdrawn") {
+        endRun(id, "skipped", "withdrawn");
+        setRefused(wf.file, "withdrawn");
+        refusal = "withdrawn";
+      } else if (started === "no_lane") {
         endRun(id, "skipped", "no_lane");
         setRefused(wf.file, "no_lane");
         refusal = "no_lane";

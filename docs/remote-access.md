@@ -584,7 +584,9 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 4. From then on each such event starts the workflow's run: a lane of its own at Kit's lowest level, the agent in its Ask
    mode, every public, costly or irreversible step asking through `packages/approval-core`, as every workflow's run does.
    While the Mac is away (asleep, the app closed, offline), the delivery waits at the API for up to 24 hours and the run
-   starts when the relay link comes back. Stop this address ends it.
+   starts when the relay link comes back. Stop this address means no delivery starts it again: one already being started
+   when the press lands starts no lane (it is asked again after each wait, the lane's own branch read and folder included),
+   and a run whose agent has started goes on until it ends, Stop after this step is pressed, or its lane is closed.
 
 **The safety rules, and where each is enforced.**
 
@@ -638,7 +640,8 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 
 **What remains.** Whoever controls the API (the relay operator, or someone with the Cloudflare account) holds every
 address's secret, so they could start a workflow that has an address, as often as one run at a time allows; that run is
-careful and asks before anything that matters, and Stop this address or Stop allowing ends it. Letting an address go at
+careful and asks before anything that matters. Stop this address, or Stop allowing, means no further run starts; a run
+already going is ended by Stop after this step or by closing its lane (Stop allowing alone lets it finish). Letting an address go at
 the server is best effort: an address's object that never hears its release keeps the secret until its next delivery,
 which it then refuses and forgets. A run is started at most once per delivery, never twice: a delivery the Mac noted and
 then could not start (the app closed in that moment) is not made up later, and a copy that arrived while the first was

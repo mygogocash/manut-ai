@@ -44,7 +44,8 @@
 >   anything, refuses a stale delivery as a forged one, remembers each delivery id for three days, and passes on only the
 >   delivery's id, event and time. What remains: whoever controls the API holds every address's secret, so the relay
 >   operator could start a workflow that has an address, one run at a time; that run asks the person before anything
->   public, costly or irreversible, as every run does, and Stop this address ends it. Section 6 gains rows below.
+>   public, costly or irreversible, as every run does. Stop this address keeps any further delivery from starting a run, and
+>   closing the lane ends one already going. Section 6 gains rows below.
 
 **Date:** 9 Nov 2026 · **Revision:** v1.1 · **Task:** A0.1 (M0) in [`phase1-track-a-remote-2026-11-09.md`](../plans/phase1-track-a-remote-2026-11-09.md)
 **Status:** Draft for the owner's security sign-off (gate G6). Nothing it describes is built yet unless a line says **Existing**, and none of it has been audited.
