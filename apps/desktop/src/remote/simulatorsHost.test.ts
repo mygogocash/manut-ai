@@ -7,7 +7,7 @@ import { decisionChallenge, fromBase64Url, toBase64Url } from "@manut/remote-cha
 import type { SimListing } from "@manut/machine-client";
 import { expect, it, vi } from "vitest";
 import { BESIDE_AT_ONCE } from "./host";
-import { besideLine } from "./serve";
+import { laneOf } from "./serve";
 import type { MachineSimulators } from "./simulators";
 import { ManualClock, settle } from "./testkit/clock";
 import { macHarness, pairPhone, RP, turnOn, waitFor } from "./testkit/harness";
@@ -66,8 +66,17 @@ async function setup() {
   const session = await phone.connect();
   await waitFor(() => h.remote.snapshot().phones[0]?.connected === true);
   const finishAll = () => { for (const finish of finishes.splice(0)) finish(); };
-  return { h, phone, session, sims, host, held, finishes, finishAll };
+  return { h, phone, session, sims, host, held, finishes, finishAll, viewClock };
 }
+
+/** Opens Work's grace on the session with a passkey's Shut down, so the views and acts after it ask for none. */
+async function graced(s: Awaited<ReturnType<typeof setup>>) {
+  const shutdown = { t: "sim_power", simulator: IPHONE, action: "shutdown" };
+  const challenge = await s.session.request(shutdown);
+  expect(await s.session.request({ ...shutdown, passkey: await proof(s.phone, challenge) })).toMatchObject({ t: "done" });
+}
+
+const picture = (view: unknown) => ({ t: "view_input", view, action: { kind: "picture", frame: null, offset: 0 } });
 
 it("a slow Start leaves the session answering its status, its list and its other acts, and answers the Start when it ends", async () => {
   const s = await setup();
@@ -115,17 +124,47 @@ it("a slow Shut down that carried the passkey leaves the same phone's Allow answ
   s.h.remote.turnOff();
 });
 
-it("lets only what waits on a simulator's tools, or only looks, beside the line; everything that acts in order keeps its place", () => {
-  for (const beside of [
-    { t: "sim_list" }, { t: "sim_power", simulator: PIXEL, action: "boot" }, { t: "view_open", simulator: IPHONE },
-    { t: "view_input", view: "v", action: { kind: "picture", frame: null, offset: 0 } },
-  ]) expect(besideLine(beside), JSON.stringify(beside)).toBe(true);
+it("answers beside the line what waits on a simulator's tools, in a place, and a picture, with none; everything that acts in order keeps its place", () => {
+  for (const tools of [{ t: "sim_list" }, { t: "sim_power", simulator: PIXEL, action: "boot" }, { t: "view_open", simulator: IPHONE }])
+    expect(laneOf(tools), JSON.stringify(tools)).toBe("tools");
+  for (const look of [picture("v"), { t: "view_input", view: "v", action: { kind: "picture", frame: "f", offset: 32_768 } }])
+    expect(laneOf(look), JSON.stringify(look)).toBe("look");
   for (const inLine of [
     { t: "status" }, { t: "list" }, { t: "allow", chat: "buddy", ask: "req-1", revision: 1 }, { t: "view_open", port: 3000 },
     { t: "view_input", view: "v", action: { kind: "control", held: true } }, { t: "view_input", view: "v", action: { kind: "text", text: "a" } },
     { t: "view_input", view: "v", action: null }, { t: "view_input", view: "v", action: "picture" }, { t: "view_close", view: "v" },
     { t: "term_input", terminal: "t", data: "ls" }, { t: "move_out", step: "open" }, { t: "start" },
-  ]) expect(besideLine(inLine), JSON.stringify(inLine)).toBe(false);
+  ]) expect(laneOf(inLine), JSON.stringify(inLine)).toBe("line");
+});
+
+it("answers a preview's picture and a simulator's while slow simulator work takes all four places, and a slow picture holds no one", async () => {
+  const s = await setup();
+  await graced(s);
+  const preview = await s.session.request({ t: "view_open", port: 3000 }), screen = await s.session.request({ t: "view_open", simulator: IPHONE });
+  expect([preview.t, screen.t]).toEqual(["done", "done"]);
+  // A slow picture of the simulator (adb may take 16 seconds): the phone's status is answered while it is taken, so it
+  // holds no line.
+  let shown!: () => void;
+  s.host.picture.mockImplementationOnce(() => new Promise<null>((resolve) => { shown = () => resolve(null); }));
+  await s.session.sendRaw({ ...picture(screen.view), id: 1300 });
+  await waitFor(() => s.host.picture.mock.calls.length === 1);
+  expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
+  // Nor a place: four slow listings after it are all begun at once.
+  s.held.list = true;
+  for (let id = 1301; id <= 1300 + BESIDE_AT_ONCE; id++) await s.session.sendRaw({ t: "sim_list", id });
+  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE);
+  // With every place taken by them, a preview's picture, which runs no simulator tool, is answered at once all the same
+  // (CodeRabbit on #154: it waited for a place, while its own 20 seconds ran).
+  expect(await s.session.request(picture(preview.view), 1_000)).toMatchObject({ t: "done", picture: null });
+  shown();
+  expect((await answers(s.session, 1)).get(1300)).toMatchObject({ t: "done", id: 1300 });
+  // And so is the simulator's next picture, read from the simulator a second later.
+  s.viewClock.advance(1_000);
+  expect(await s.session.request(picture(screen.view), 1_000)).toMatchObject({ t: "done", picture: null });
+  expect(s.host.picture).toHaveBeenCalledTimes(3);
+  s.finishAll();
+  expect((await answers(s.session, BESIDE_AT_ONCE)).size).toBe(BESIDE_AT_ONCE);
+  s.h.remote.turnOff();
 });
 
 it(`answers at most ${BESIDE_AT_ONCE} of a session's slow requests beside its line; the next waits for a place, unbegun, and the line goes on`, async () => {

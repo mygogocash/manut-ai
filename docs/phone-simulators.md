@@ -150,24 +150,29 @@ an iPhone simulator refuses control (`unsupported`), which ends that view, so a 
 Three rules came with item 110a's review. A session holds one view of each preview and each simulator: a second
 `view_open` of the same one, while the first is open or still opening, is refused as `busy` and opens nothing. Two phones
 may watch one simulator, but one at a time holds its control: another's Take control is refused as `busy` until the first
-lets go or its view ends, and the refused view stays to show pictures. A tap or typing the shell refuses as `busy` (the
-device is doing another press) or `too_long` is refused by that word, and the hold stands on the Mac and on the phone; any
-other failure is `not_taken`, and both let go (the phone tells the Mac it did). The phone says a `busy` view or Start is
-in use, never that too many answers are waiting.
+lets go or its view ends, and the refused view stays to show pictures. A tap or typing refused with one of four words is
+refused by that word, and the hold stands on the Mac and on the phone (`ViewWord` in `remote/views.ts`, `KEEPS_HOLD` in
+machine-client's `preview.ts`): `loading` (a preview's page is still loading, 108l), `uncertain` (typing reached the
+device and may have arrived in part, item 110), `busy` (the device is doing another press) and `too_long` (more `%s` than
+one typing takes). Any other failure is `not_taken`: the Mac lets go of its hold and tells the window, and the phone lets
+go and tells the Mac it did. The phone says a `busy` view or Start is in use, never that too many answers are waiting.
 
 A request that outlasts its deadline ends the phone's whole session, so the simulator requests wait as long as the Mac's
 own limits allow: `sim_list` and a simulator's `view_open` (which lists first) 90 seconds, `sim_power` five minutes (a
 cold boot may take three), both legs of each (within Work's session grace the first leg is the one that acts). The Mac
 answers a session's requests one after another, and the phone asks for `status` and `list` every five seconds with 20 to
 answer each, so a slow one would hold those polls past their deadline and end the session all the same. So `sim_list`,
-`sim_power`, a simulator's `view_open` and a view's picture are answered beside the session's line (`besideLine` in
-`serve.ts`, item 110a): the ones after each do not wait for it. At most four are answered beside one session's line at
-once (`BESIDE_AT_ONCE` in `host.ts`); one more waits for a place without being begun, beside the line still, and is begun
-when one is given back, first come first, so the line never waits for one and a session never runs more than four. A
-session that ends begins none still waiting. The phone sends one listing at a time: whatever asks while one is on its way
-is given that one (`listSimulators`), except after a Start or Shut down of its own, which asks again so the card never
-shows a device as it was before the act. The device's passkey chain holds each check but not the act after it, so a boot
-holds no Allow behind it.
+`sim_power`, a simulator's `view_open` and a view's picture are answered beside the session's line (`laneOf` in
+`serve.ts`, item 110a): the ones after each do not wait for it. At most four of those that run a simulator's tools are
+answered beside one session's line at once (`BESIDE_AT_ONCE` in `host.ts`); one more waits for a place without being
+begun, beside the line still, and is begun when one is given back, first come first, so the line never waits for one and
+a session never runs more than four. A session that ends begins none still waiting. A picture takes no place and waits for
+none: a preview's runs no simulator tool, and `MachineViews` reads at most one picture of a view at a time. The phone sends
+one listing at a time: whatever asks while one is on its way is given that one (`listSimulators`), except after a Start or
+Shut down of its own, which asks again. The card numbers its listings and its acts' answers, so a listing asked before the
+one it shows, or before an act's answer, never replaces what it shows, and after a Start or Shut down it offers nothing
+until a listing asked after the act has come. The device's passkey chain holds each check but not the act after it, so a
+boot holds no Allow behind it.
 
 An Android listing never overwrites what a Start or a Shut down set while it looked. Each device counts its Starts (Erase
 among them) and Shut downs; a listing reads the counts before it looks, and a device whose count has changed by the time

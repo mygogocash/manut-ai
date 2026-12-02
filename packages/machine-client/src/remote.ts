@@ -234,8 +234,9 @@ export class MacRemote {
    *  when Android consoles are slow: each would otherwise be one more `simctl` and `adb` run on the machine, and take one
    *  more of the four places a session has beside the machine's line (desktop host.ts `BESIDE_AT_ONCE`). It is kept with the
    *  link it went on, and with how many of this phone's Starts and Shut downs had been answered when it was asked
-   *  (`#simActs`): one asked after a newer act is asked again, so the card never shows a device as it was before the act it
-   *  just answered, with Start on it again. */
+   *  (`#simActs`): one asked after a newer act is asked again, so a read after the act is never given a listing that may have
+   *  looked before it. A listing asked before the act can still be answered after the act's answer; the web card, which
+   *  numbers its listings and its acts' answers, never shows such a one (web `Simulators.tsx`). */
   #listing: { link: MacLink; acts: number; answer: Promise<SimListing | null> } | null = null;
   #simActs = 0;
   readonly #terminals = new Map<string, MachineTerminal>();

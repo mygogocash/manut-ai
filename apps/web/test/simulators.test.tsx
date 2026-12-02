@@ -1,7 +1,7 @@
 // A machine's phone simulators on the phone (item 110, docs/phone-simulators.md): offered only with Work, listed once the
 // person opens the card, Start and Shut down through the machine, a screen on 108g's picture screen with control only for
 // an Android device, and no Erase anywhere.
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MachinePreview, type MacRemote, type SimListing } from "@manut/machine-client";
 import { MachineSimulatorsPanel } from "../src/app/mac/Simulators";
@@ -37,6 +37,21 @@ function stand(listing: SimListing | null = LISTING) {
   } as unknown as MacRemote & { listSimulators: ReturnType<typeof vi.fn>; powerSimulator: ReturnType<typeof vi.fn>; openSimulator: ReturnType<typeof vi.fn> };
   return { state, remote, preview };
 }
+
+/** Holds each listing the card asks for until the test answers it, in whatever order the test chooses. */
+function heldListings(s: ReturnType<typeof stand>) {
+  const answers: ((listing: SimListing | null) => void)[] = [];
+  s.remote.listSimulators.mockImplementation(() => new Promise<SimListing | null>((resolve) => { answers.push(resolve); }));
+  return answers;
+}
+/** Closes the card and opens it again, which asks for a listing at once. */
+const reopen = () => {
+  fireEvent.click(screen.getByRole("button", { name: m.sims.close }));
+  fireEvent.click(screen.getByRole("button", { name: m.sims.open }));
+};
+const rowOf = (name: string) => screen.getAllByTestId("machine-simulator").find((row) => row.textContent?.includes(name))!;
+const withState = (index: number, state: SimListing["devices"][number]["state"]): SimListing =>
+  ({ ...LISTING, devices: LISTING.devices.map((d, i) => (i === index ? { ...d, state } : d)) });
 
 it("is offered only with Work on a machine that has simulators to offer, and asks nothing until opened", () => {
   const s = stand();
@@ -99,6 +114,54 @@ it("offers Take control and typing on an Android device's screen", async () => {
   expect(await screen.findByText(m.sims.tooLong)).toBeTruthy();
   expect(screen.queryByText(m.sims.ascii)).toBeNull();
   expect(text).not.toHaveBeenCalled();
+});
+
+it("never lets a listing asked earlier replace one asked later, whichever comes first (item 110a)", async () => {
+  const s = stand(), answers = heldListings(s);
+  render(<MachineSimulatorsPanel m={m} remote={s.remote} />);
+  fireEvent.click(screen.getByRole("button", { name: m.sims.open }));
+  await waitFor(() => expect(answers).toHaveLength(1));
+  // The card is closed and opened again while the first is on its way, so a second is asked.
+  reopen();
+  await waitFor(() => expect(answers).toHaveLength(2));
+  await act(async () => { answers[1]!(withState(1, "on")); });
+  expect(rowOf("Pixel_Test_API_36").textContent).toContain("Android · On");
+  // The earlier one comes last, as it can now that the machine answers listings beside its line: it is not shown.
+  await act(async () => { answers[0]!(LISTING); });
+  expect(rowOf("Pixel_Test_API_36").textContent).toContain("Android · On");
+});
+
+it("after a Start, offers nothing until a listing asked after it has come, and shows none asked before it (item 110a)", async () => {
+  const s = stand(), answers = heldListings(s);
+  render(<MachineSimulatorsPanel m={m} remote={s.remote} />);
+  fireEvent.click(screen.getByRole("button", { name: m.sims.open }));
+  await waitFor(() => expect(answers).toHaveLength(1));
+  await act(async () => { answers[0]!(LISTING); });
+  // A listing asked before the Start that is still on its way when the Start is answered, as one held by slow Android
+  // consoles is.
+  reopen();
+  await waitFor(() => expect(answers).toHaveLength(2));
+  fireEvent.click(screen.getByRole("button", { name: m.sims.start }));
+  await waitFor(() => expect(answers).toHaveLength(3));
+  expect(s.remote.powerSimulator).toHaveBeenCalledWith(PIXEL, "boot");
+  // What the card shows was listed before the Start, so it offers nothing on it: not Start again on the Pixel, nor the
+  // iPhone's buttons.
+  const offered = () => screen.getAllByTestId("machine-simulator").flatMap((row) => within(row).getAllByRole("button"));
+  expect(offered().length).toBeGreaterThan(0);
+  expect(offered().every((button) => button.hasAttribute("disabled"))).toBe(true);
+  // The listing asked before the Start comes now, having seen the iPhone off: it is not shown.
+  await act(async () => { answers[1]!(withState(0, "off")); });
+  expect(rowOf("iPhone 18 Pro").textContent).toContain("iOS 27.2 · On");
+  // The one asked after the Start fails: still nothing is offered.
+  await act(async () => { answers[2]!(null); });
+  expect(screen.getByText(m.sims.failed)).toBeTruthy();
+  expect(offered().every((button) => button.hasAttribute("disabled"))).toBe(true);
+  // The next comes: the Pixel is starting, and Shut down is offered on it.
+  reopen();
+  await waitFor(() => expect(answers).toHaveLength(4));
+  await act(async () => { answers[3]!(withState(1, "starting")); });
+  expect(rowOf("Pixel_Test_API_36").textContent).toContain("Android · Starting");
+  expect(within(rowOf("Pixel_Test_API_36")).getByRole("button", { name: m.sims.stop }).hasAttribute("disabled")).toBe(false);
 });
 
 it("says plainly when the machine has no simulators, or did not list them", async () => {

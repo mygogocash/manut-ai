@@ -177,22 +177,28 @@ function bytes(value: unknown): Uint8Array | null {
   }
 }
 
-/** Whether a request may be answered beside its session's line (item 110a; the host's `#read`): one that waits on a phone
- *  simulator's tools, or only looks. The host answers a session's requests one after another, so a slow one held the phone's
- *  `status` and `list` behind it past their 20-second deadline, which ends the whole session: listing runs `simctl list`,
- *  `adb devices` and a console look of up to 3 seconds for each of 16 emulators; a simulator's view lists first; a cold
- *  iPhone boot takes minutes and a shut down may wait a minute for adb; and a simulator's picture may wait 16 seconds on
- *  adb. A picture only looks, and the rest are a listing, which changes nothing, and Start, Shut down and opening a
- *  simulator's screen, which the phone sends one at a time and whose order against a session's other requests does not
- *  matter, since the shell takes one press at a time for each device and the view's rules hold whatever comes between.
- *  Everything else, a preview's opening, Take control, a click, typing, a terminal's input and every move step among them,
- *  keeps its place in the line. */
-export function besideLine(request: Message): boolean {
-  if (request.t === "sim_list" || request.t === "sim_power") return true;
-  if (request.t === "view_open") return request.simulator !== undefined;
-  if (request.t !== "view_input") return false;
+/** Where a request is answered (item 110a; the host's `#read`). The host answers a session's requests one after another, so
+ *  a slow one held the phone's `status` and `list` behind it past their 20-second deadline, which ends the whole session.
+ *  - `tools`: beside the line, in one of the session's places for a phone simulator's tools (host.ts `BESIDE_AT_ONCE`).
+ *    Listing runs `simctl list`, `adb devices` and a console look of up to 3 seconds for each of 16 emulators; a simulator's
+ *    view lists first; a cold iPhone boot takes minutes and a shut down may wait a minute for adb. A listing changes nothing,
+ *    and the phone sends Start, Shut down and a simulator's opening one at a time; their order against the session's other
+ *    requests does not matter, since the shell takes one press at a time for each device and the view's rules hold whatever
+ *    comes between.
+ *  - `look`: a view's picture, beside the line with no place, so it never waits for one. It only looks, and a simulator's
+ *    may wait 16 seconds on adb. It needs no place: `MachineViews` reads at most one picture of a view at a time and one a
+ *    second, and a picture's later parts from memory, and a session has one view of each preview and each simulator. In a
+ *    place, a preview's picture, which runs no simulator tool, waited behind four slow simulator requests while its own 20
+ *    seconds ran (CodeRabbit on #154).
+ *  - `line`: everything else, a preview's opening, Take control, a click, typing, a terminal's input and every move step
+ *    among them, which keeps its place in the line. */
+export type Lane = "line" | "tools" | "look";
+export function laneOf(request: Message): Lane {
+  if (request.t === "sim_list" || request.t === "sim_power") return "tools";
+  if (request.t === "view_open") return request.simulator !== undefined ? "tools" : "line";
+  if (request.t !== "view_input") return "line";
   const action = request.action;
-  return action !== null && typeof action === "object" && (action as Message).kind === "picture";
+  return action !== null && typeof action === "object" && (action as Message).kind === "picture" ? "look" : "line";
 }
 
 function cursorOf(value: unknown): Cursor | null {
@@ -234,20 +240,20 @@ export class Server {
     return this.receive(deviceId, message, sessionId).begin();
   }
 
-  /** Reads one message from `deviceId`: whether it may be answered beside its session's line (`besideLine`), read once here
-   *  so the host never reads a request itself, and `begin`, which answers it as `handle` does. Nothing of it is begun until
-   *  `begin` is called, so a request the host keeps waiting for a place beside the line (host.ts `BESIDE_AT_ONCE`) has not
-   *  started any of its work meanwhile (item 110a's review). */
-  receive(deviceId: string, message: Uint8Array, sessionId = deviceId): { beside: boolean; begin: () => Promise<Message[]> } {
+  /** Reads one message from `deviceId`: where it is answered (`laneOf`), read once here so the host never reads a request
+   *  itself, and `begin`, which answers it as `handle` does. Nothing of it is begun until `begin` is called, so a request the
+   *  host keeps waiting for a place beside the line (host.ts `BESIDE_AT_ONCE`) has not started any of its work meanwhile
+   *  (item 110a's review). */
+  receive(deviceId: string, message: Uint8Array, sessionId = deviceId): { lane: Lane; begin: () => Promise<Message[]> } {
     let request: Message;
     try {
       const value: unknown = JSON.parse(decoder.decode(message));
       if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("not an object");
       request = value as Message;
     } catch {
-      return { beside: false, begin: () => Promise.resolve([{ t: "refused", id: null, request: null, reason: "malformed" }]) };
+      return { lane: "line", begin: () => Promise.resolve([{ t: "refused", id: null, request: null, reason: "malformed" }]) };
     }
-    return { beside: besideLine(request), begin: () => this.#answer(deviceId, request, sessionId) };
+    return { lane: laneOf(request), begin: () => this.#answer(deviceId, request, sessionId) };
   }
 
   async #answer(deviceId: string, request: Message, sessionId: string): Promise<Message[]> {

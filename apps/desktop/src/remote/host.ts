@@ -134,19 +134,22 @@ interface Stream {
   reading: Promise<void>;
   /** Messages are sent one at a time, in order. */
   sending: Promise<void>;
-  /** How many of this session's requests are being answered beside its line now (`BESIDE_AT_ONCE`). */
+  /** How many of this session's requests for a simulator's tools are being answered beside its line now (`BESIDE_AT_ONCE`).
+   *  Its pictures are not counted (serve.ts `laneOf`). */
   beside: number;
-  /** Requests for beside the line that came while all its places were taken, in the order they came. Each is begun when a
-   *  place is given back, and none once the session has ended. */
+  /** Requests for a simulator's tools that came while all the session's places were taken, in the order they came. Each is
+   *  begun when a place is given back, and none once the session has ended. */
   waiting: (() => Promise<void>)[];
 }
 
-/** How many of one session's requests may be answered beside its line at once (item 110a, serve.ts `besideLine`). A phone
- *  sends at most three such at a time: a Start, Shut down or simulator opening (one operation at a time), the simulators'
- *  listing, which it shares between everything that asks for one while one is on its way (machine-client `listSimulators`),
- *  and a picture of the one screen it shows. One more that would be beside the line waits for a place, beside the line
- *  still, and is begun only when one of these has been answered (`#besideLine`): a session never has more of them running
- *  than this, however many it sends, and its line, which answers its `status` and `list`, never waits for them. */
+/** How many of one session's requests for a phone simulator's tools may be answered beside its line at once (item 110a,
+ *  serve.ts `laneOf`). The phone's card has at most two such on their way: a Start, Shut down or simulator opening (one
+ *  operation at a time) and the simulators' listing, which it shares between everything that asks for one while one is on
+ *  its way (machine-client `listSimulators`); for a moment after its own Start or Shut down, two listings, since the one it
+ *  asks then does not share one asked before the act. Its pictures take no place. One more that would be beside the line
+ *  waits for a place, beside the line still, and is begun only when one of these has been answered (`#besideLine`): a
+ *  session never has more of them running than this, however many it sends, and its line, which answers its `status` and
+ *  `list`, never waits for them. */
 export const BESIDE_AT_ONCE = 4;
 
 const systemTimers: Timers = {
@@ -820,13 +823,18 @@ export class RemoteMac {
         if (message === null) return;
         const server = this.#server;
         if (!server) throw new Error("off");
-        const { beside, begin } = server.receive(state.deviceId, message, String(stream));
+        const { lane, begin } = server.receive(state.deviceId, message, String(stream));
         const answer = () => begin().then((list) => { for (const reply of list) this.#send(stream, s, reply); });
-        // A request that waits on a phone simulator's tools, or only looks (serve.ts `besideLine`), is answered beside the
-        // line (item 110a): the ones after it do not wait for it, so a cold boot never holds the phone's `status` and `list`
-        // past their 20-second deadline, which ends its session. Its own answer is sent when it is done; the phone matches
-        // each answer to its request by id.
-        if (beside) return this.#besideLine(stream, s, answer);
+        // A request that waits on a phone simulator's tools, or only looks (serve.ts `laneOf`), is answered beside the line
+        // (item 110a): the ones after it do not wait for it, so a cold boot never holds the phone's `status` and `list` past
+        // their 20-second deadline, which ends its session. Its own answer is sent when it is done; the phone matches each
+        // answer to its request by id.
+        if (lane === "tools") return this.#besideLine(stream, s, answer);
+        if (lane === "look") {
+          // A picture takes no place and waits for none: it is begun at once (`laneOf`).
+          void answer().catch(() => this.#endStream(stream));
+          return;
+        }
         await answer();
         return;
       }
