@@ -6,6 +6,11 @@ the spec. The item's row in `docs/plan.md` and the design section the brief name
 the lead's calls for that item. An item restarted by another helper keeps its first brief and gains one that says what
 changed (what was left, why the first one stopped). Remove an item's briefs once it merges.
 
+Each item merges through its own pull request into `alpha`, the working branch since 2 Dec 2026 (the owner: `main` is
+production, and `pilot/week-1` is frozen at 2e330d38, where alpha started). A brief written before then that says
+`pilot/week-1` for the working branch means `alpha`: merge `origin/alpha` into the item's branch, and open its pull
+request into alpha (`.claude/skills/lead-merge/scripts/open-pr.sh`).
+
 Helpers run on another signed-in Claude account (Codex was retired by the owner on 1 Dec; a brief named `-codex` is history)
 with `claude-run.sh` beside it, each with its brief on standard input.
 
@@ -13,4 +18,8 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 | --- | --- | --- | --- |
 | 99d | `fix/keys-review-2` | [99d-sonnet.md](99d-sonnet.md) | Sonnet on sub2, started 13:30 UTC |
 | 109b | `fix/hooks-review-2` | [109b-opus.md](109b-opus.md) | Opus on sub2, started 13:30 UTC |
-| The lead's routine: one pull request per ticket (the owner, 2 Dec) | `chore/one-pr-per-ticket` | [one-pr-per-ticket-opus.md](one-pr-per-ticket-opus.md) | Opus on sub4, started 10:07 UTC |
+| 202 | `fix/codeql-product` | [202-opus.md](202-opus.md) | Opus on sub4, started 16:01 UTC |
+| 203 | `fix/scanning-in-tests` | [203-sonnet.md](203-sonnet.md) | Sonnet on sub4, started 16:01 UTC |
+| 204 | `fix/dependabot-alerts` | [204-sonnet.md](204-sonnet.md) | Sonnet on sub4, started 16:01 UTC |
+| 205 | `fix/mask-in-rust` | [205-opus.md](205-opus.md) | Opus on sub2, started 16:15 UTC |
+| 209 | `chore/bun-measure` | [209-sonnet.md](209-sonnet.md) | Sonnet on sub2, started 16:10 UTC |
