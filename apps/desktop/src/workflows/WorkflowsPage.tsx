@@ -12,6 +12,8 @@
 // offers a webhook address (hooks.ts): GitHub's with a secret made here and shown once, Stripe's with the secret Stripe makes,
 // pasted in. The address rides the relay link of Settings › Sharing and access, so the card says when that is off, or when
 // the server takes no addresses. The secret is held in this page's state only while it is shown, and never stored.
+// Item 109b: an address whose secret the server can no longer open (the relay says so) turns every delivery away, so its
+// card says so and asks for a secret again: a new one for GitHub, Stripe's own pasted again.
 //
 // `WorkflowsView` draws a given state so a test can draw each one; `WorkflowsPage` reads the workflows store and acts.
 import { useEffect, useId, useState } from "react";
@@ -75,6 +77,8 @@ export interface WorkflowsViewProps {
   /** item 109: which webhook address starts which workflow file */
   hooks: HookBindings;
   relayHooks: RelayHooks;
+  /** item 109b: the addresses whose secret the server can no longer open, as the relay last said */
+  unreadableHooks: readonly string[];
   /** the API origin addresses are made at; null where none can be (Practice) */
   origin: string | null;
   /** what each card's webhook panel says now, by file */
@@ -199,18 +203,25 @@ function HookPanel(props: {
   // the file now names another webhook than the one the address was made for: its deliveries start nothing, and no new
   // secret repairs that, since an address checks one sender's signing
   const other = !!hit && hit.binding.event !== wf.webhook;
-  const askSecret = kind === "stripe" && !!hit && !other && (!hit.binding.kept || changing);
+  // item 109b: the server keeps the address but cannot open its secret, so a secret given again repairs it
+  const unreadable = up && !!hit && !lost && p.unreadableHooks.includes(hit.id);
+  const askSecret = kind === "stripe" && !!hit && !other && (!hit.binding.kept || changing || unreadable);
   let status: string | null = null;
   if (other) status = t("wf.hook.mismatch");
   else if (relay === "down") status = t("wf.hook.needsLink");
   else if (relay === null) status = t("wf.hook.serverOff");
   else if (!hit && !allowed) status = t("wf.hook.allowFirst");
   else if (lost) status = t("wf.hook.lost");
+  else if (unreadable) status = t(kind === "github" ? "wf.hook.unreadable.github" : "wf.hook.unreadable.stripe");
   // an address on a workflow not allowed as its file is now starts nothing: the card's standing line says why, not "Ready";
   // and nothing runs while Workflows is off
   else if (hit?.binding.kept && allowed) status = p.settings.on ? t("wf.hook.ready") : t("wf.off");
   return (
-    <div className="wf-hook" data-testid="workflow-hook" data-hook={hit ? (other ? "other" : lost ? "lost" : hit.binding.kept ? "kept" : "waiting") : "none"}>
+    <div
+      className="wf-hook"
+      data-testid="workflow-hook"
+      data-hook={hit ? (other ? "other" : lost ? "lost" : unreadable ? "unreadable" : hit.binding.kept ? "kept" : "waiting") : "none"}
+    >
       <div className="wf-hist-h">{t("wf.hook.title")}</div>
       <div className="wf-sub">{hookStartsWords(wf.webhook)}</div>
       {hit && address && <HookLine label={t("wf.hook.address")} value={address} testId="workflow-hook-address" onCopy={p.onCopy} />}
@@ -282,7 +293,7 @@ function HookPanel(props: {
             {t("wf.hook.newSecret")}
           </button>
         )}
-        {hit && kind === "stripe" && hit.binding.kept && !changing && !lost && !other && (
+        {hit && kind === "stripe" && hit.binding.kept && !changing && !lost && !other && !unreadable && (
           <button type="button" className="st-btn" onClick={() => setChanging(true)} data-testid="workflow-hook-stripe-change">
             {t("wf.hook.stripe.change")}
           </button>
@@ -498,6 +509,7 @@ export function WorkflowsPage() {
   const setting = readRuntimeSetting();
   const origin = setting.mode === "connected" ? setting.origin : null;
   const relayHooks: RelayHooks = remote.link === "ready" && remote.hooks !== undefined ? remote.hooks : "down";
+  const unreadableHooks = remote.unreadableHooks ?? [];
   const note = (file: string, next: HookNote | null) =>
     setHookNotes((all) => {
       const out = { ...all };
@@ -550,6 +562,7 @@ export function WorkflowsPage() {
       onDisallow={(file) => getWorkflows().disallow(file)}
       hooks={wf.hooks}
       relayHooks={relayHooks}
+      unreadableHooks={unreadableHooks}
       origin={origin}
       hookNotes={hookNotes}
       onMakeHook={(file) => {

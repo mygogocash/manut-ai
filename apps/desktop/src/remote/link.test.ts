@@ -73,15 +73,16 @@ async function setup(probe: "on" | "off" | "unknown" = "on") {
       onHooks: (ids) => events.push(`hooks ${ids === null ? "none" : ids.join(",")}`),
       onDelivery: (d) => events.push(`delivery ${d.hook} ${d.id} ${d.event} ${d.at}`),
       onHookAnswer: (id, answer) => events.push(`answer ${id} ${answer}`),
+      onUnreadable: (ids) => events.push(`unreadable ${ids.join(",")}`),
     },
   });
   const last = () => sockets.at(-1)!;
   /** Answers the newest socket's challenge and waits for its hello, then says `ready` with `devices` (and, item 109, the
-   *  webhook addresses the relay keeps, when it takes any). */
-  const handshake = async (devices: string[] = [], hooks?: unknown) => {
+   *  webhook addresses the relay keeps, when it takes any, and anything else the test adds). */
+  const handshake = async (devices: string[] = [], hooks?: unknown, more: Record<string, unknown> = {}) => {
     last().receive({ t: "challenge", v: 1, nonce: NONCE });
     for (let i = 0; i < 50 && last().sent.length === 0; i++) await settle(1);
-    last().receive({ t: "ready", v: 1, devices, ...(hooks === undefined ? {} : { hooks }) });
+    last().receive({ t: "ready", v: 1, devices, ...(hooks === undefined ? {} : { hooks }), ...more });
   };
   return { clock, sockets, events, frames, identity, link, last, handshake };
 }
@@ -307,7 +308,40 @@ describe("the relay link", () => {
     const before = t.last().sent.length;
     t.link.dropHook("A".repeat(42) + "w");
     t.link.taken("A".repeat(42) + "w", "evt_1");
+    t.link.confirmHook("A".repeat(42) + "w");
     expect(t.last().sent.length).toBe(before);
+  });
+
+  it("hears which addresses' secrets the server cannot open, at ready and whenever that changes, and confirms a new secret (item 109b)", async () => {
+    const ID = "A".repeat(42) + "w";
+    const OTHER_ID = "B".repeat(42) + "g";
+    const t = await setup();
+    // not up: a confirm is not kept to send later (the server then drops the old secret at the new one's first use)
+    t.link.confirmHook(ID);
+    t.link.start();
+    await t.handshake([], [ID, OTHER_ID], { unreadable: [ID, "not-an-address"] });
+    const said = () => t.events.filter((e) => e.startsWith("unreadable"));
+    expect(said()).toEqual([`unreadable ${ID}`]);
+    // after the list of addresses, which it names a part of
+    expect(t.events.indexOf(`unreadable ${ID}`)).toBeGreaterThan(t.events.indexOf(`hooks ${ID},${OTHER_ID}`));
+    // the relay says the whole list again when it changes; anything that is no address is left out, and no list is no word
+    t.last().receive({ t: "unreadable", v: 1, ids: [OTHER_ID, 7] });
+    t.last().receive({ t: "unreadable", v: 1, ids: [] });
+    t.last().receive({ t: "unreadable", v: 1 });
+    expect(said()).toEqual([`unreadable ${ID}`, `unreadable ${OTHER_ID}`, "unreadable "]);
+    t.link.confirmHook(ID);
+    t.link.confirmHook("short");
+    expect(t.last().texts().filter((m) => m.t === "confirm")).toEqual([{ t: "confirm", v: 1, id: ID }]);
+    // every ready says it again, none when it names none, and a relay that takes no addresses names none it cannot open
+    t.last().drop(1006);
+    t.clock.advance(1_000);
+    await t.handshake([], [ID]);
+    expect(said().at(-1)).toBe("unreadable ");
+    t.last().drop(1006);
+    t.clock.advance(2_000);
+    await t.handshake([], undefined, { unreadable: [ID] });
+    expect(said().at(-1)).toBe("unreadable ");
+    expect(said()).toHaveLength(5);
   });
 
   it("reaches only the API origin's relay, at the addresses the app's content policy allows", () => {

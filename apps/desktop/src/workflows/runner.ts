@@ -547,22 +547,27 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (after[id]) saveHooks({ ...after, [id]: { ...after[id], kept: true } });
       return { ok: true, id, secret };
     },
-    /** A GitHub address's new secret, made here and shown once: the old one stops working at the server as soon as it is kept. */
+    /** A GitHub address's new secret, made here and shown once. The old one stops working at the server once this Mac confirms
+     *  it holds the new one, which it does as the relay's answer comes (item 109b): an answer lost on the way leaves the
+     *  address taking the secret GitHub has, and a later new secret is again checked beside that one. */
     async newHookSecret(file: string, road: HookRoad): Promise<HookMade> {
       const hit = bindingOf(readHookBindings(), file);
       if (!hit || hookKind(hit.binding.event) !== "github") return { ok: false, why: "gone" };
       const secret = newGitHubSecret();
       const answer = await road.keep(hit.id, "github", secret);
       if (answer !== "kept") return { ok: false, why: answer };
+      road.confirm(hit.id);
       return { ok: true, id: hit.id, secret };
     },
-    /** The signing secret the person pasted from Stripe, for the Stripe address bound to `file`. */
+    /** The signing secret the person pasted from Stripe, for the Stripe address bound to `file`. Confirmed once kept, as a
+     *  GitHub one is: the person has Stripe's new secret in hand, so the one before it stops working at the server. */
     async keepStripeSecret(file: string, secret: string, road: HookRoad): Promise<HookRefusal | null> {
       const hit = bindingOf(readHookBindings(), file);
       if (!hit || hookKind(hit.binding.event) !== "stripe") return "gone";
       if (!stripeSecretOk(secret)) return "bad_secret";
       const answer = await road.keep(hit.id, "stripe", secret);
       if (answer !== "kept") return answer;
+      road.confirm(hit.id);
       const after = readHookBindings();
       if (after[hit.id]) saveHooks({ ...after, [hit.id]: { ...after[hit.id], kept: true } });
       return null;

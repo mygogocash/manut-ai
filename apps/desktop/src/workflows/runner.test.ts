@@ -811,14 +811,16 @@ describe("a workflow's webhook address (item 109)", () => {
   function road(answer: HookAnswer = "kept") {
     const kept: [string, string, string][] = [];
     const dropped: string[] = [];
+    const confirmed: string[] = [];
     const r: HookRoad = {
       keep: async (id, kind, secret) => {
         kept.push([id, kind, secret]);
         return answer;
       },
       drop: (id) => void dropped.push(id),
+      confirm: (id) => void confirmed.push(id),
     };
-    return { kept, dropped, road: r };
+    return { kept, dropped, confirmed, road: r };
   }
 
   it("is made only for an allowed workflow that names a webhook, kept by the relay with a secret shown once and stored nowhere", async () => {
@@ -890,6 +892,32 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(r.dropped).toEqual([made.id]);
     expect(t.wf.getState().hooks).toEqual({});
     expect(t.wf.hookDesk.wanted().has(made.id)).toBe(false);
+  });
+
+  it("confirms a new secret once the relay kept it, and only then, so the server stops taking the one before it (item 109b)", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const r = road();
+    const made = await t.wf.makeHook("nightly.json", r.road);
+    if (!made.ok) throw new Error("not made");
+    // a new address has no secret before it to stop
+    expect(r.confirmed).toEqual([]);
+    expect((await t.wf.newHookSecret("nightly.json", r.road)).ok).toBe(true);
+    expect(r.confirmed).toEqual([made.id]);
+    // an answer that did not come, or a refusal, confirms nothing: the server keeps taking the secret GitHub has
+    for (const answer of ["timeout", "down", "hook_failed"] as const) {
+      const quiet = road(answer);
+      expect(await t.wf.newHookSecret("nightly.json", quiet.road)).toEqual({ ok: false, why: answer });
+      expect(quiet.confirmed).toEqual([]);
+    }
+    const s = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PAY }) }] });
+    const sr = road();
+    const stripe = await s.wf.makeHook("nightly.json", sr.road);
+    if (!stripe.ok) throw new Error("not made");
+    expect(await s.wf.keepStripeSecret("nightly.json", "whsec_testOnlySigningSecret0123456789", sr.road)).toBeNull();
+    expect(sr.confirmed).toEqual([stripe.id]);
+    const late = road("timeout");
+    expect(await s.wf.keepStripeSecret("nightly.json", "whsec_testOnlySigningSecret9876543210", late.road)).toBe("timeout");
+    expect(late.confirmed).toEqual([]);
   });
 
   it("is marked kept when the relay lists it at a ready, and the relay hears which addresses this Mac keeps", async () => {

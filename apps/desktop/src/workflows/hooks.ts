@@ -196,6 +196,10 @@ export type HookAnswer = "kept" | "hooks_off" | "hook_limit" | "hook_taken" | "h
 export interface HookRoad {
   keep(id: string, kind: HookKind, secret: string): Promise<HookAnswer>;
   drop(id: string): void;
+  /** Item 109b: this Mac holds the new secret the relay just kept for address `id`, so the server stops taking the one
+   *  before it. Until then the server takes both, so a `kept` answer lost on the way never leaves an address whose only
+   *  secret nobody was shown. */
+  confirm(id: string): void;
 }
 
 /** What the Mac's relay link asks of the workflows (remote/host.ts): which addresses it keeps, a delivery to start, and the

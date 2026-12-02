@@ -120,6 +120,9 @@ export class FakeRelay {
   hooks: string[] | null = null;
   /** Item 109: whether a `hook` is answered at all, for the card's wait running out. */
   answerHooks = true;
+  /** Item 109b: those of `hooks` whose secret the server cannot open, said at `ready` when there is one; a `hook` kept
+   *  takes its address off, as the real relay's mark is cleared by a claim that holds. */
+  unreadable: string[] = [];
   #mac: MacEnd | null = null;
   #phones = new Set<PhoneEnd>();
   #nextStream = 7;
@@ -192,7 +195,9 @@ export class FakeRelay {
       this.#mac?.shut(4409, "replaced");
       socket.authed = true;
       this.#mac = socket;
-      socket.deliver(JSON.stringify({ t: "ready", v: 1, devices: [...this.devices.keys()], ...(this.hooks ? { hooks: [...this.hooks] } : {}) }));
+      const unreadable = this.hooks ? this.unreadable.filter((id) => this.hooks!.includes(id)) : [];
+      socket.deliver(JSON.stringify({ t: "ready", v: 1, devices: [...this.devices.keys()], ...(this.hooks ? { hooks: [...this.hooks] } : {}),
+        ...(unreadable.length > 0 ? { unreadable } : {}) }));
       return;
     }
     if (typeof data === "string") {
@@ -214,6 +219,7 @@ export class FakeRelay {
       } else if (message.t === "hook" && typeof message.id === "string" && this.answerHooks) {
         if (this.hooks === null) return socket.deliver(JSON.stringify({ t: "error", v: 1, code: "hooks_off", id: message.id }));
         if (!this.hooks.includes(message.id)) this.hooks.push(message.id);
+        this.unreadable = this.unreadable.filter((id) => id !== message.id);
         socket.deliver(JSON.stringify({ t: "hook", v: 1, id: message.id }));
       } else if (message.t === "unhook" && typeof message.id === "string" && this.hooks) {
         this.hooks = this.hooks.filter((id) => id !== message.id);

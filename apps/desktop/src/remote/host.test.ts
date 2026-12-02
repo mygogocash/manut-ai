@@ -469,7 +469,8 @@ describe("webhook addresses (item 109)", () => {
   }
 
   it("lets go at each ready an address the workflows no longer keep, and hears the relay's answer to the card's keep", async () => {
-    const { desk: hooks, listed } = desk([A]);
+    // C is the card's new address, which the workflows keep before the relay is asked (runner.ts `makeHook`)
+    const { desk: hooks, listed } = desk([A, C]);
     const h = macHarness({ hooks });
     h.relay.hooks = [A, B];
     await turnOn(h);
@@ -496,7 +497,7 @@ describe("webhook addresses (item 109)", () => {
     expect(h.remote.snapshot().hooks).toBeNull();
     expect(await h.remote.keepHook(A, "github", SECRET)).toBe("hooks_off");
     expect(h.relay.sent("hook")).toEqual([]);
-    const quiet = macHarness({ hooks: desk([]).desk });
+    const quiet = macHarness({ hooks: desk([A, B]).desk });
     quiet.relay.hooks = [];
     quiet.relay.answerHooks = false;
     await turnOn(quiet);
@@ -544,5 +545,51 @@ describe("webhook addresses (item 109)", () => {
     await turnOn(h);
     h.relay.tellMac({ t: "delivery", v: 1, hook: A, id: "d-1", event: PR, at: 1 });
     await waitFor(() => h.relay.sent("taken").length === 1);
+  });
+
+  it("lets go at once an address the relay kept after the workflows stopped wanting it (item 109b)", async () => {
+    const wanted = [A, B];
+    const { desk: hooks, listed } = desk(wanted);
+    const h = macHarness({ hooks });
+    h.relay.hooks = [A];
+    h.relay.answerHooks = false;
+    await turnOn(h);
+    const waiting = h.remote.keepHook(B, "github", SECRET);
+    await settle();
+    h.clock.advance(HOOK_ANSWER_MS);
+    expect(await waiting).toBe("timeout");
+    // the card forgot the new address its wait gave up on (runner.ts `makeHook`): nobody holds the secret it was kept with
+    wanted.splice(wanted.indexOf(B), 1);
+    h.relay.tellMac({ t: "hook", v: 1, id: B });
+    await waitFor(() => h.relay.sent("unhook").length === 1);
+    expect(h.relay.sent("unhook")).toEqual([{ t: "unhook", v: 1, id: B }]);
+    expect(h.remote.snapshot().hooks).toEqual([A]);
+    expect(listed).toEqual([[A]]);
+  });
+
+  it("says which addresses' secrets the server cannot open while the link is up, and a new secret kept opens one (item 109b)", async () => {
+    const h = macHarness({ hooks: desk([A, B]).desk });
+    h.relay.hooks = [A, B];
+    h.relay.unreadable = [A];
+    await turnOn(h);
+    await waitFor(() => h.remote.snapshot().unreadableHooks !== undefined);
+    expect(h.remote.snapshot().unreadableHooks).toEqual([A]);
+    // the relay says the whole list again when it changes
+    h.relay.tellMac({ t: "unreadable", v: 1, ids: [A, B] });
+    await waitFor(() => h.remote.snapshot().unreadableHooks?.length === 2);
+    // a secret the relay kept is sealed under the server's key of now, so that address opens again; the Mac confirms it
+    expect(await h.remote.keepHook(A, "github", SECRET)).toBe("kept");
+    expect(h.remote.snapshot().unreadableHooks).toEqual([B]);
+    h.remote.hookRoad().confirm(A);
+    await waitFor(() => h.relay.sent("confirm").length === 1);
+    expect(h.relay.sent("confirm")).toEqual([{ t: "confirm", v: 1, id: A }]);
+    h.relay.tellMac({ t: "unreadable", v: 1, ids: [] });
+    await waitFor(() => h.remote.snapshot().unreadableHooks === undefined);
+    // the list holds only while the link is up
+    h.relay.tellMac({ t: "unreadable", v: 1, ids: [B] });
+    await waitFor(() => h.remote.snapshot().unreadableHooks !== undefined);
+    h.relay.cut();
+    await waitFor(() => h.remote.snapshot().link !== "ready");
+    expect(h.remote.snapshot().unreadableHooks).toBeUndefined();
   });
 });

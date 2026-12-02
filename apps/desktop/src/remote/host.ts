@@ -27,7 +27,9 @@
 // Webhook addresses (item 109, workflows/hooks.ts) ride the relay's link: at every `ready` the relay lists the addresses it
 // keeps, and one the workflows no longer keep is let go (`unhook`), as Unpair revokes a phone the relay still lists. Each
 // delivery is handed to the workflows one at a time, in the order the relay sent them, and the relay hears `taken` once the
-// workflows started its run or kept it as skipped. The card asks the relay to keep an address through `hookRoad`.
+// workflows started its run or kept it as skipped. The card asks the relay to keep an address through `hookRoad`, and
+// confirms through it a new secret it holds (item 109b). The relay also says which addresses' secrets the server can no
+// longer open, which the snapshot carries for the card to ask for a secret again.
 import {
   type Channel,
   type MacSessionHandshake,
@@ -113,6 +115,10 @@ export interface RemoteSnapshot {
   /** Item 109: the webhook addresses the relay keeps for this Mac, as its last `ready` listed them while the link is up; null
    *  while the relay takes none (webhooks are off at the server); absent while the link is not up. */
   readonly hooks?: readonly string[] | null;
+  /** Item 109b: those of `hooks` whose secret the server can no longer open (its keys changed with no way back to the one
+   *  that sealed it), so they turn every delivery away until the person gives them a secret again; absent while there is
+   *  none, or while the link is not up. */
+  readonly unreadableHooks?: readonly string[];
 }
 
 const encoder = new TextEncoder();
@@ -195,6 +201,8 @@ export class RemoteMac {
   #relay: RelayLink | null = null;
   /** The relay's last list of addresses while its link is up (see RemoteSnapshot `hooks`). */
   #hooks: readonly string[] | null | undefined = undefined;
+  /** Item 109b: the relay's last word on which addresses' secrets the server cannot open, while its link is up. */
+  #unreadable: readonly string[] = [];
   /** The card's `hook` waiting for the relay's answer, by address. */
   readonly #hookWaits = new Map<string, (answer: HookAnswer) => void>();
   /** Deliveries are handed to the workflows one at a time. */
@@ -238,6 +246,7 @@ export class RemoteMac {
       tailscale: this.#tailscale,
       local: this.#local,
       ...(this.#hooks !== undefined ? { hooks: this.#hooks } : {}),
+      ...(this.#unreadable.length > 0 ? { unreadableHooks: this.#unreadable } : {}),
     };
   }
 
@@ -268,23 +277,51 @@ export class RemoteMac {
     this.#relay?.dropHook(id);
   }
 
+  /** Item 109b: this Mac holds the new secret the relay kept for address `id`; see HookRoad `confirm`. */
+  confirmHook(id: string): void {
+    this.#relay?.confirmHook(id);
+  }
+
   /** The road the Workflows card asks the relay through (item 109). */
   hookRoad(): HookRoad {
-    return { keep: (id, kind, secret) => this.keepHook(id, kind, secret), drop: (id) => this.dropHook(id) };
+    return {
+      keep: (id, kind, secret) => this.keepHook(id, kind, secret),
+      drop: (id) => this.dropHook(id),
+      confirm: (id) => this.confirmHook(id),
+    };
   }
 
   /** The relay's answer to a `hook`. A `kept` one adds its address to the relay's list as this page holds it (item 109a):
    *  the list otherwise changes only at a `ready`, so a card whose address was made, or given Stripe's secret, a moment ago
    *  read as lost at the server, and one who followed its advice stopped a working address. The workflows hear the list
-   *  again, so a binding whose answer came after its card stopped waiting is marked kept too. */
+   *  again, so a binding whose answer came after its card stopped waiting is marked kept too. Its seal is new, so it is no
+   *  longer one the server cannot open (the relay clears its own mark then, item 109b).
+   *
+   *  A `kept` that comes for an address the workflows no longer keep is let go at once (item 109b): a new address whose
+   *  answer came after the card stopped waiting was forgotten here, and nobody holds the secret it was kept with. Left, it
+   *  would stay at the server until the next `ready`. */
   #onHookAnswer(id: string, answer: HookAnswer): void {
     const listed = this.#hooks;
-    if (answer === "kept" && listed && !listed.includes(id)) {
-      this.#hooks = [...listed, id];
-      this.#deps.hooks?.listed(this.#hooks);
-      this.#changed();
+    const desk = this.#deps.hooks;
+    if (answer === "kept" && desk && !desk.wanted().has(id)) {
+      this.#relay?.dropHook(id);
+    } else if (answer === "kept") {
+      const added = !!listed && !listed.includes(id);
+      const opened = this.#unreadable.includes(id);
+      if (added) {
+        this.#hooks = [...listed, id];
+        desk?.listed(this.#hooks);
+      }
+      if (opened) this.#unreadable = this.#unreadable.filter((u) => u !== id);
+      if (added || opened) this.#changed();
     }
     this.#hookWaits.get(id)?.(answer);
+  }
+
+  /** Item 109b: the relay's whole list of addresses whose secret the server cannot open, at a `ready` and when it changes. */
+  #onUnreadable(ids: readonly string[]): void {
+    this.#unreadable = ids;
+    this.#changed();
   }
 
   /** The relay's list at a `ready`: an address the workflows no longer keep is let go there, then the workflows hear the list. */
@@ -388,6 +425,7 @@ export class RemoteMac {
           // the relay's list of addresses holds only while its link is up
           if (state !== "ready") {
             this.#hooks = undefined;
+            this.#unreadable = [];
             this.#endHookWaits();
           }
           this.#changed();
@@ -396,6 +434,7 @@ export class RemoteMac {
         onHooks: (ids) => this.#onHooks(ids),
         onDelivery: (delivery) => this.#onDelivery(relay, delivery),
         onHookAnswer: (id, answer) => this.#onHookAnswer(id, answer),
+        onUnreadable: (ids) => this.#onUnreadable(ids),
       },
     });
     link.setRoad("relay", relay);
@@ -508,6 +547,7 @@ export class RemoteMac {
     this.#link = null;
     this.#relay = null;
     this.#hooks = undefined;
+    this.#unreadable = [];
     this.#endHookWaits();
     if (link) {
       // The relay turns phones away with "off" rather than "offline" while the socket closes.

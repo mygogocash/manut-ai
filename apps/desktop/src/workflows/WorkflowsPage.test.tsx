@@ -49,6 +49,7 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onDisallow={noop}
       hooks={{}}
       relayHooks="down"
+      unreadableHooks={[]}
       origin="https://dev.manut.xyz"
       hookNotes={{}}
       onMakeHook={noop}
@@ -333,6 +334,34 @@ describe("Settings › Workflows", () => {
       }
     });
 
+    it("asks for a secret again when the server can no longer open the one it has, and says when to try again (item 109b)", () => {
+      const on = { ...WORKFLOW_DEFAULTS, on: true };
+      const github = { [ID]: { file: "pr.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const gh = card(draw({ settings: on, files: hookFiles, allowed: allowedHooks, hooks: github, relayHooks: [ID], unreadableHooks: [ID] }), "pr.json");
+      expect(gh).toContain('data-hook="unreadable"');
+      expect(words(gh)).toContain("The server can no longer read this address's secret, so it turns every delivery away. Press New secret");
+      expect(words(gh)).not.toContain("Ready.");
+      expect(gh).toContain('data-testid="workflow-hook-new-secret"');
+      // Stripe shows its endpoint's secret again, so the card asks for it, with no Change button beside the field
+      const B = "B".repeat(42) + "g";
+      const stripe = { [B]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: true } };
+      const pay = card(draw({ settings: on, files: hookFiles, allowed: allowedHooks, hooks: stripe, relayHooks: [B], unreadableHooks: [B] }), "pay.json");
+      expect(pay).toContain('data-hook="unreadable"');
+      expect(words(pay)).toContain("Paste the signing secret Stripe shows for this endpoint again.");
+      expect(pay).toMatch(/type="password"[^>]*data-testid="workflow-hook-stripe-secret"/);
+      expect(pay).not.toContain("workflow-hook-stripe-change");
+      // another address's word changes nothing here, and while the link is down the card says that instead
+      const fine = card(draw({ settings: on, files: hookFiles, allowed: allowedHooks, hooks: stripe, relayHooks: [B], unreadableHooks: [ID] }), "pay.json");
+      expect(fine).toContain('data-hook="kept"');
+      expect(fine).not.toContain("workflow-hook-stripe-secret");
+      const down = card(draw({ files: hookFiles, allowed: allowedHooks, hooks: stripe, relayHooks: "down", unreadableHooks: [B] }), "pay.json");
+      expect(down).not.toContain('data-hook="unreadable"');
+      expect(words(down)).not.toContain("can no longer read");
+      // the third read of item 109a: past the relay's allowance a refused secret is hook_failed, which says when to try again
+      const failed = card(draw({ files: hookFiles, allowed: allowedHooks, hooks: github, relayHooks: [ID], hookNotes: { "pr.json": { why: "hook_failed" } } }), "pr.json");
+      expect(words(failed)).toContain("The server could not keep the address. Try again. After many tries in one hour, wait until the next hour begins.");
+    });
+
     it("lists an address whose workflow is gone, so it can still be stopped", () => {
       const hooks = { [ID]: { file: "gone.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
       const text = words(draw({ files: hookFiles, hooks, relayHooks: [ID] }));
@@ -355,6 +384,9 @@ describe("Settings › Workflows", () => {
         const html = draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why: "timeout" } } });
         expect(words(html)).not.toMatch(/wf\.hook\./);
         expect(words(html)).toContain(t("wf.hook.starts.github"));
+        const unreadable = draw({ files: hookFiles, allowed: allowedHooks, hooks: { [ID]: { ...hooks[ID]!, kept: true } }, relayHooks: [ID], unreadableHooks: [ID] });
+        expect(words(unreadable)).not.toMatch(/wf\.hook\./);
+        expect(words(unreadable)).toContain(t("wf.hook.unreadable.stripe"));
       }
     });
   });
