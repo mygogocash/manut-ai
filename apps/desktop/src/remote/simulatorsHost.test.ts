@@ -4,7 +4,7 @@
 // adb, must hold neither those nor the device's other acts behind it. Item 110b: beside the line a session still runs one
 // listing at a time, as it did in it. The simulators and the view host are stand-ins that finish when the test lets them:
 // nothing real is started (docs/phone-simulators.md, "Tested how").
-import { decisionChallenge, fromBase64Url, toBase64Url } from "@manut/remote-channel";
+import { type Channel, decisionChallenge, fromBase64Url, toBase64Url } from "@manut/remote-channel";
 import type { SimListing } from "@manut/machine-client";
 import { expect, it, vi } from "vitest";
 import { BESIDE_AT_ONCE } from "./host";
@@ -281,5 +281,35 @@ it("says a failed listing as not taken to every read that shared it, and the nex
   // A failed listing is shared no more: the next read lists again.
   expect(await s.session.request({ t: "sim_list" }, 1_000)).toMatchObject({ t: "simulators", simulators: LISTING });
   expect(s.sims.list).toHaveBeenCalledTimes(2);
+  s.h.remote.turnOff();
+});
+
+it("begins nothing a phone sent as its session ended, though it carried its own passkey (item 110b)", async () => {
+  const s = await setup();
+  const boot = { t: "sim_power", simulator: PIXEL, action: "boot" };
+  const challenge = await s.session.request(boot);
+  expect(challenge).toMatchObject({ t: "challenge" });
+  const passkey = await proof(s.phone, challenge);
+  // The Mac's channel opens the Start, and the phone's session ends before the Mac reads it: its socket closed in that
+  // same turn. The challenge is still the device's to answer, so the passkey would verify for a Work session made anew.
+  const proto = Object.getPrototypeOf(s.session.channel) as Channel;
+  const open = proto.open;
+  const opened = vi.spyOn(proto, "open").mockImplementation(async function (this: Channel, frame: Uint8Array) {
+    const message = await open.call(this, frame);
+    if (this.role === "mac" && message !== null && (JSON.parse(new TextDecoder().decode(message)) as { t?: unknown }).t === "sim_power") {
+      s.session.close();
+      await waitFor(() => s.h.remote.snapshot().phones[0]?.connected === false);
+    }
+    return message;
+  });
+  try {
+    await s.session.sendRaw({ ...boot, passkey, id: 950 });
+    await waitFor(() => s.h.remote.snapshot().phones[0]?.connected === false);
+    await settle(100);
+  } finally {
+    opened.mockRestore();
+  }
+  // Nothing would carry its answer, and the person who sent it has gone: it is not begun.
+  expect(s.sims.power).not.toHaveBeenCalled();
   s.h.remote.turnOff();
 });
