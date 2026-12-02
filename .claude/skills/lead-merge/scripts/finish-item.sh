@@ -14,13 +14,28 @@
 # checked, and the script refuses otherwise. It does not push the lead's branch: mark the plan and the handoff first,
 # then push both commits together (git push origin HEAD:pilot/week-1 from the lead's worktree), so CI runs once.
 #
-# It never merges to main, never forces, and removes only this item's own worktree and branch, which the merge now holds.
+# The item's pull request (the owner, 2 Dec 2026: one pull request per ticket, never a merge train). Either way it
+# merges only an item whose branch has exactly one open pull request, into the base item-pr.sh names (pilot/week-1),
+# with its head at the commit that merges, and refuses otherwise, saying how to open one (open-pr.sh). It reads that
+# through GitHub's REST API with --ci before CI's wait, so a missing one is said at once, and both ways again just before
+# the merge (after the gate's own push GitHub may take a few seconds to show it). A draft is marked ready for review
+# (gh pr ready: GraphQL, as REST cannot) only after every check has passed, just before the merge. The pull request is
+# not merged on GitHub: the lead's push of pilot/week-1 with the marks carries its head into its base, and GitHub then
+# marks it merged, as GitHub's own command-line merge instructions rely on. So the item's branch stays on GitHub until
+# then, since deleting the branch of an open pull request closes it unmerged, and delete-merged.sh deletes it once
+# GitHub shows the pull request merged.
+#
+# It never merges to main, never forces, and removes only this item's own worktree and local branch, which the merge
+# now holds.
 set -eu
 ci=0
 if [ "${1:-}" = "--ci" ]; then ci=1; shift; fi
 wt=${1:?usage: finish-item.sh [--ci] <item worktree> <merge message file>}
 msg=${2:?merge message file}
 here=$(cd "$(dirname "$0")" && pwd)
+# The base of an item's pull request and the checks of it, shared with open-pr.sh, auto-merge.sh and delete-merged.sh.
+# shellcheck source=item-pr.sh
+. "$here/item-pr.sh"
 # The lead's worktree is named each time, in LEAD_WORKTREE. Until 27 Nov 2026 it was one fixed T3 Code folder written
 # here; since then each lead session works in a worktree of its own (a Paradev workspace, say), and a default such as
 # "the folder this runs from" would merge into whatever branch that folder had checked out.
@@ -42,6 +57,8 @@ lead_branch=$(git -C "$lead" branch --show-current)
 # security read, 27 Nov 2026, L6; auto-merge.sh has the same guard).
 [ -n "$branch" ] || { echo "the item's worktree is not on a branch: nothing merged or removed"; exit 1; }
 case "$branch" in main|pilot/*) echo "$branch is not an item branch: nothing merged or removed"; exit 1 ;; esac
+# Its name goes into the pull request's lookup as it is (item-pr.sh).
+pr_plain_branch "$branch" || { echo "$branch is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes): nothing merged or removed"; exit 1; }
 # The merge lands on whatever the lead's worktree has checked out, so that must be the lead's own branch: never main,
 # which only the owner merges to, and never a detached head, where the merge would belong to no branch and the push
 # afterwards would send it all the same (the seventh security read, 28 Nov 2026, item 173; auto-merge.sh checks too).
@@ -53,10 +70,13 @@ case "$branch" in main|pilot/*) echo "$branch is not an item branch: nothing mer
 git -C "$wt" merge-base --is-ancestor "$lead_branch" HEAD || { echo "merge $lead_branch into $branch, push, and let CI (or the gate) check it again first"; exit 1; }
 grep -q "^Co-Authored-By: " "$msg" || { echo "the merge message has no Co-Authored-By line"; exit 1; }
 head=$(git -C "$wt" rev-parse HEAD)
+pr_token
 
 if [ $ci -eq 1 ]; then
   remote=$(git -C "$wt" ls-remote origin "refs/heads/$branch" | cut -f1)
   [ "$remote" = "$head" ] || { echo "GitHub has $branch at ${remote:-nothing}, the worktree at $head: push it, so CI checks the commit that merges"; exit 1; }
+  # The item's pull request, before CI's wait, so a missing or wrong one is said now rather than after it.
+  pr_require "$branch" "$head" || { echo "nothing merged"; exit 1; }
   "$here/ci-wait.sh" "$branch" "$head" || { echo "CI is not green on ${head:0:7}: nothing merged"; exit 1; }
   # Nothing may have moved while it waited.
   [ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] || { echo "$branch moved here while CI ran: nothing merged"; exit 1; }
@@ -66,18 +86,31 @@ else
   git -C "$wt" push -q -u origin "$branch"
 fi
 
+# The item's pull request again, after CI's wait or the gate's push: still open, still the only one, still into the
+# base, its head still the commit that merges. After the gate's own push GitHub may take a few seconds to show it on the
+# pull request, so that way it is read up to ITEM_PR_TRIES times (10 by default).
+tries=1
+[ $ci -eq 1 ] || tries=${ITEM_PR_TRIES:-10}
+pr_require "$branch" "$head" "$tries" || { echo "nothing merged"; exit 1; }
 # Checked again right before merging, as CI's wait can be long and two sessions once shared one worktree: the lead's
 # worktree is still on the branch it was on, still clean, and what it has checked out is still in the checked commit.
 [ "$(git -C "$lead" branch --show-current)" = "$lead_branch" ] || { echo "the lead's worktree is no longer on $lead_branch: nothing merged"; exit 1; }
 [ -z "$(git -C "$lead" status --porcelain)" ] || { echo "the lead's worktree has uncommitted files: nothing merged"; exit 1; }
 git -C "$lead" merge-base --is-ancestor HEAD "$head" || { echo "$lead_branch moved: merge it into $branch again"; exit 1; }
+# Every check has passed, so a draft is marked ready for review now, just before the merge and never earlier: a refusal
+# above leaves it a draft. If GitHub refuses, nothing is merged.
+if [ "$pr_draft" = "true" ]; then
+  gh pr ready "$pr_number" --repo "$pr_repo" || { echo "could not mark #$pr_number ready for review: nothing merged. Mark it ready on GitHub, or wait for GitHub's GraphQL limit, and run this again"; exit 1; }
+fi
 # The commit itself, not the branch's name, so the merge is of the commit that was checked.
 git -C "$lead" merge -q --no-ff "$head" -F "$msg"
 [ -z "$(git -C "$lead" diff --stat HEAD "$head")" ] || { echo "the merged tree is not the checked tree"; exit 1; }
-echo "merged $branch (${head:0:7}) into $lead_branch at $(git -C "$lead" rev-parse --short HEAD)"
+echo "merged $branch (${head:0:7}) into $lead_branch at $(git -C "$lead" rev-parse --short HEAD), through #$pr_number"
 
 git -C "$repo" worktree remove "$wt"
 git -C "$repo" branch -q -D "$branch"
-git -C "$repo" push -q origin --delete "$branch"
-echo "removed the worktree and the branch $branch (local and remote); its commits are in the merge"
+# The branch stays on GitHub: deleting the branch of an open pull request closes it unmerged, and GitHub marks the pull
+# request merged only once the lead's push carries its head into its base. delete-merged.sh deletes it after that.
+echo "removed the worktree and the local branch $branch; its commits are in the merge, and the branch stays on GitHub until #$pr_number shows merged"
 echo "next: mark the plan and the handoff, commit, then: git -C $lead push origin HEAD:pilot/week-1"
+echo "then, once #$pr_number shows merged, delete its branch on GitHub: $here/delete-merged.sh $pr_number"

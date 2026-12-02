@@ -2,7 +2,10 @@
 // auto-merge-dependabot.sh, item 130). The rules that keep it safe are pinned: nothing merges unless the classifier
 // (the LEAD's copy of it) says low AND CI is green on the exact head, a `low` answer never skips CI, a dry run changes
 // nothing, and a branch cannot loosen the classifier that judges it. Everything runs against temporary git
-// repositories, a stand-in `gh` and a stand-in ci-wait.sh on PATH or beside the script; nothing reaches GitHub.
+// repositories, a stand-in `gh` and a stand-in ci-wait.sh on PATH or beside the script; nothing reaches GitHub. Since
+// 2 Dec 2026 an item merges only through its one open pull request (one per ticket): the stand-in gh of
+// .claude/skills/lead-merge/scripts/stand-in-gh.mjs answers that pull request, and GitHub showing it merged after the
+// push, for auto-merge.sh.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { ghCalls, pullRequest, pullState, setOpen, setPull, standInGh } from "../../.claude/skills/lead-merge/scripts/stand-in-gh.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scripts = join(here, "..", "..", ".claude", "skills", "lead-merge", "scripts");
@@ -65,19 +69,24 @@ describe("auto-merge.sh", () => {
     if (itemBranchFirst) commitFiles(env, lead, { "lead.txt": "moved\n" }, "lead moved");
     const bin = join(home, "scripts");
     mkdirSync(bin);
-    for (const f of ["auto-merge.sh", "finish-item.sh"]) copyFileSync(join(scripts, f), join(bin, f));
+    for (const f of ["auto-merge.sh", "finish-item.sh", "item-pr.sh", "delete-merged.sh"]) copyFileSync(join(scripts, f), join(bin, f));
+    // The item's one open pull request at its head, and GitHub showing it merged when asked after the push.
+    const gh = standInGh(join(home, "gh"));
+    setOpen(gh, [pullRequest({ sha: head })]);
+    setPull(gh, 41, pullState({ sha: head }));
     writeFileSync(join(bin, "ci-wait.sh"), `#!/bin/bash\necho "$@" >> "${bin}/asked"\nexit "\${WAIT_VERDICT:-0}"\n`);
     chmodSync(join(bin, "ci-wait.sh"), 0o755);
     const msg = join(home, "message");
     writeFileSync(msg, message);
     const merge = (extra = {}, ...args) => {
-      const out = spawnSync("bash", [join(bin, "auto-merge.sh"), ...args, item, msg], { env: { ...env, LEAD_WORKTREE: lead, ...extra }, encoding: "utf8" });
+      const out = spawnSync("bash", [join(bin, "auto-merge.sh"), ...args, item, msg], { env: { ...env, PATH: `${gh}:${env.PATH}`, ITEM_PR_POLL: "0", LEAD_WORKTREE: lead, ...extra }, encoding: "utf8" });
       return { status: out.status, out: out.stdout + out.stderr };
     };
     const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8") : "");
     const leadHead = () => git(env, lead, "rev-parse", "HEAD");
     const pilot = () => git(env, repo, "ls-remote", "origin", "refs/heads/pilot/week-1").split("\t")[0];
-    return { env, repo, lead, item, head, merge, asked, leadHead, pilot, msg };
+    const onGitHub = () => git(env, repo, "ls-remote", "origin", "refs/heads/feat/x");
+    return { env, repo, lead, item, head, gh, merge, asked, leadHead, pilot, msg, onGitHub };
   }
 
   it("merges a documentation change on a green run of the exact head, pushes the lead's branch, and clears the item", () => {
@@ -93,6 +102,24 @@ describe("auto-merge.sh", () => {
     assert.ok(!existsSync(w.item));
     // ci-wait ran for the exact head: once here, once inside finish-item --ci.
     assert.equal(w.asked(), `feat/x ${w.head}\nfeat/x ${w.head}\n`);
+    // After the push GitHub shows #41 merged, and only then is the branch deleted there.
+    assert.match(out, /deleted feat\/x, #41's branch, on GitHub; #41 shows merged/);
+    assert.equal(w.onGitHub(), "");
+  });
+
+  it("refuses an item with no open pull request before CI's wait, merging and pushing nothing", () => {
+    const w = world("no-pr", { "docs/a.md": "two\n" });
+    setOpen(w.gh, []);
+    const before = w.leadHead();
+    const pilotBefore = w.pilot();
+    const { status, out } = w.merge();
+    assert.equal(status, 1);
+    assert.match(out, /feat\/x has no open pull request/);
+    assert.match(out, /auto-merge refused: no pull request finish-item\.sh would merge feat\/x through/);
+    assert.equal(w.asked(), "");
+    assert.equal(w.leadHead(), before);
+    assert.equal(w.pilot(), pilotBefore);
+    assert.ok(existsSync(w.item));
   });
 
   it("never skips CI: a low change with a red run merges nothing and pushes nothing", () => {
@@ -159,6 +186,7 @@ describe("auto-merge.sh", () => {
     assert.match(out, /^low\n/);
     assert.match(out, /dry run: low risk; CI was not waited for and nothing was merged/);
     assert.equal(w.asked(), "");
+    assert.deepEqual(ghCalls(w.gh), []);
     assert.equal(w.leadHead(), before);
     assert.ok(existsSync(w.item));
     const refused = world("dry-review", { "src/a.ts": "export const a = 2;\n" }).merge({}, "--dry-run");
@@ -173,6 +201,9 @@ describe("auto-merge.sh", () => {
     assert.match(out, /not pushed \(--no-push\)/);
     assert.equal(w.pilot(), pilotBefore);
     assert.notEqual(w.leadHead(), pilotBefore);
+    // Not pushed, so #41 is still open on GitHub and its branch stays, for delete-merged.sh after the lead's push.
+    assert.match(out, /delete-merged\.sh 41\n$/);
+    assert.notEqual(w.onGitHub(), "");
   });
 
   it("refuses an item that does not hold the lead's newest commit, and a message with no Co-Authored-By", () => {
@@ -194,12 +225,13 @@ describe("auto-merge.sh", () => {
     assert.match(p.merge().out, /pilot\/other is not an item branch/);
   });
 
-  it("refuses a head that was never pushed, through finish-item's own check", () => {
+  it("refuses a head that was never pushed: its pull request's head is not the commit that would merge", () => {
     const w = world("unpushed", { "docs/a.md": "two\n" });
     commitFiles(w.env, w.item, { "docs/b.md": "late\n" }, "late");
     const before = w.leadHead();
-    const { status } = w.merge();
+    const { status, out } = w.merge();
     assert.equal(status, 1);
+    assert.match(out, /#41's head on GitHub is .*, not .*, the commit that merges/);
     assert.equal(w.leadHead(), before);
   });
 

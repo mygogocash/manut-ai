@@ -1,0 +1,86 @@
+// A stand-in for gh in the tests of the lead's merge scripts (item-pr.test.mjs beside it, and
+// .github/scripts/lead-merge.test.mjs and auto-merge.test.mjs). First on PATH, it answers from canned JSON in its own
+// folder and records every call, so no test reaches GitHub. It knows only the calls these scripts make; any other exits
+// 3 with "unexpected gh", which fails the test that made it.
+//
+//   api repos/<repo>/pulls?head=...            the n-th read answers open-<n>.json when there is one, else open.json
+//   api repos/<repo>/pulls/<N>                 the k-th read of N answers pr-<N>-<k>.json when there is one, else
+//                                              pr-<N>.json
+//   api -X POST repos/<repo>/pulls ...         answers created.json, or fails as gh does for a 422 when create.fail
+//                                              exists
+//   api -X POST repos/<repo>/issues/<N>/comments ...   fails when comment.fail exists
+//   pr ready <N> --repo <repo>                 fails when ready.fail exists; given a lead worktree, it first writes that
+//                                              worktree's HEAD to lead-at-ready, so a test sees it came before the merge
+//   auth token                                 fails, so the scripts keep the made-up GH_TOKEN the tests give
+// --jq is applied with jq, as gh applies it.
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export const REPO = "mygogocash/manut-ai";
+
+// Arguments are kept apart by \x1f and calls by \x1e, so a pull request's body with its new lines is recorded whole.
+const GH = String.raw`#!/bin/bash
+d=$(cd "$(dirname "$0")" && pwd)
+printf '%s\037' "$@" >> "$d/calls"; printf '\036' >> "$d/calls"
+q=""; prev=""
+for a in "$@"; do [ "$prev" = "--jq" ] && q=$a; prev=$a; done
+answer() { if [ -n "$q" ]; then jq -r "$q" < "$1"; else cat "$1"; fi; }
+count_read() { local n; n=$(cat "$d/$1" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$d/$1"; echo "$n"; }
+repo=mygogocash/manut-ai
+case "$1 $2" in
+  "auth token") exit 1 ;;
+  "pr ready")
+    [ -f "$d/lead" ] && git -C "$(cat "$d/lead")" rev-parse HEAD > "$d/lead-at-ready"
+    [ -f "$d/ready.fail" ] && exit 1
+    exit 0 ;;
+  "api -X")
+    case "$4" in
+      "repos/$repo/pulls")
+        [ -f "$d/create.fail" ] && { echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; }
+        answer "$d/created.json" ;;
+      "repos/$repo/issues/"*"/comments")
+        [ -f "$d/comment.fail" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        exit 0 ;;
+      *) echo "unexpected gh $*" >&2; exit 3 ;;
+    esac ;;
+  "api repos/$repo/pulls?"*)
+    n=$(count_read reads); f="$d/open-$n.json"; [ -f "$f" ] || f="$d/open.json"; answer "$f" ;;
+  "api repos/$repo/pulls/"*)
+    num=$(basename "$2"); k=$(count_read "reads-$num"); f="$d/pr-$num-$k.json"; [ -f "$f" ] || f="$d/pr-$num.json"; answer "$f" ;;
+  *) echo "unexpected gh $*" >&2; exit 3 ;;
+esac
+`;
+
+/** Makes the stand-in in `dir`, with no open pull request and #41 as the one a POST opens; returns `dir`. */
+export function standInGh(dir, { lead } = {}) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "gh"), GH);
+  chmodSync(join(dir, "gh"), 0o755);
+  setOpen(dir, []);
+  writeFileSync(join(dir, "created.json"), JSON.stringify({ number: 41, html_url: `https://github.com/${REPO}/pull/41` }));
+  if (lead) writeFileSync(join(dir, "lead"), lead);
+  return dir;
+}
+
+/** An open pull request as GitHub's REST API lists it, with only the fields the scripts read. */
+export const pullRequest = ({ number = 41, base = "pilot/week-1", branch = "feat/x", sha, draft = false, from = REPO } = {}) => ({
+  number, draft, html_url: `https://github.com/${REPO}/pull/${number}`, base: { ref: base }, head: { ref: branch, sha, repo: { full_name: from } },
+});
+
+/** One pull request as GitHub's REST API reads it, with the fields delete-merged.sh reads: merged by default. */
+export const pullState = ({ merged = true, open = false, base = "pilot/week-1", branch = "feat/x", sha, from = REPO } = {}) => ({
+  merged, state: open ? "open" : "closed", base: { ref: base }, head: { ref: branch, sha, repo: { full_name: from } },
+});
+
+/** What the read of a branch's open pull requests answers (only its `read`-th time, when given). */
+export const setOpen = (dir, list, read) => writeFileSync(join(dir, read ? `open-${read}.json` : "open.json"), JSON.stringify(list));
+
+/** What the read of one pull request answers (only its `read`-th time, when given). */
+export const setPull = (dir, number, pr, read) =>
+  writeFileSync(join(dir, read ? `pr-${number}-${read}.json` : `pr-${number}.json`), JSON.stringify(pr));
+
+/** Every call so far, each as its list of arguments; a stand-in ci-wait.sh may add its own as ["ci-wait", ...]. */
+export const ghCalls = (dir) =>
+  existsSync(join(dir, "calls"))
+    ? readFileSync(join(dir, "calls"), "utf8").split("\x1e").filter((c) => c !== "").map((c) => c.split("\x1f").slice(0, -1))
+    : [];

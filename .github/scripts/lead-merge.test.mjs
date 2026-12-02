@@ -3,6 +3,11 @@
 // exact commit that merges, so the rules that keep it exact are pinned: only a push's or a person's run counts, a failed
 // or cancelled job refuses, and a commit that moved, was never pushed, or is not on top of the lead's branch never merges.
 // They run against local repositories and a stand-in `gh`; nothing reaches GitHub.
+//
+// The rules of the item's pull request (one per ticket, the owner, 2 Dec 2026) are tested beside the scripts, in
+// .claude/skills/lead-merge/scripts/item-pr.test.mjs, and imported here, so everything that runs this file (the root
+// `pnpm test`, CI's Desktop tests job and gate.sh) runs them too, with no change to those lists: a change to
+// package.json or ci.yml would run every CI job.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +15,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { pullRequest, setOpen, standInGh } from "../../.claude/skills/lead-merge/scripts/stand-in-gh.mjs";
+import "../../.claude/skills/lead-merge/scripts/item-pr.test.mjs";
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".claude", "skills", "lead-merge", "scripts");
 const scratch = mkdtempSync(join(tmpdir(), "lead-merge-"));
@@ -130,7 +137,11 @@ describe("finish-item.sh --ci", () => {
     git(env, item, "push", "-q", "-u", "origin", "feat/x");
     const bin = join(home, "scripts");
     mkdirSync(bin);
-    copyFileSync(join(scripts, "finish-item.sh"), join(bin, "finish-item.sh"));
+    for (const f of ["finish-item.sh", "item-pr.sh"]) copyFileSync(join(scripts, f), join(bin, f));
+    // The item's one open pull request, into pilot/week-1 at its head, as a stand-in gh answers it (item-pr.test.mjs
+    // tests what finish-item.sh does without one).
+    const gh = standInGh(join(home, "gh"));
+    setOpen(gh, [pullRequest({ sha: head })]);
     writeFileSync(join(bin, "ci-wait.sh"), `#!/bin/bash
 echo "$@" >> "${bin}/asked"
 [ -n "\${WAIT_PUSHES:-}" ] && ( cd "${item}" && echo more > late.txt && git add late.txt && git commit -q -m late && git push -q origin feat/x )
@@ -145,7 +156,7 @@ exit "\${WAIT_VERDICT:-0}"
     // may hand the script another folder as the item's.
     const finish = (extra = {}, ...args) => {
       const at = extra.ITEM ?? item;
-      const out = spawnSync("bash", [join(bin, "finish-item.sh"), ...args, at, message], { env: { ...env, LEAD_WORKTREE: lead, ...extra }, encoding: "utf8" });
+      const out = spawnSync("bash", [join(bin, "finish-item.sh"), ...args, at, message], { env: { ...env, PATH: `${gh}:${process.env.PATH}`, LEAD_WORKTREE: lead, ...extra }, encoding: "utf8" });
       return { status: out.status, out: out.stdout + out.stderr };
     };
     const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8") : "");
@@ -153,7 +164,7 @@ exit "\${WAIT_VERDICT:-0}"
     return { env, repo, lead, item, head, finish, asked, leadHead };
   }
 
-  it("merges the exact commit CI passed, then removes the item's worktree and branch", () => {
+  it("merges the exact commit CI passed, then removes the item's worktree and local branch, keeping it on GitHub", () => {
     const w = world("green");
     const before = w.leadHead();
     const { status, out } = w.finish({}, "--ci");
@@ -162,7 +173,10 @@ exit "\${WAIT_VERDICT:-0}"
     assert.equal(git(w.env, w.lead, "rev-parse", "HEAD^2"), w.head);
     assert.equal(git(w.env, w.lead, "rev-parse", "HEAD^1"), before);
     assert.ok(!existsSync(w.item));
-    assert.equal(git(w.env, w.repo, "ls-remote", "origin", "refs/heads/feat/x"), "");
+    assert.equal(git(w.env, w.repo, "branch", "--list", "feat/x"), "");
+    // Deleting an open pull request's branch closes it unmerged, so the branch stays on GitHub until the lead's push has
+    // GitHub mark the pull request merged; delete-merged.sh deletes it then (item-pr.test.mjs).
+    assert.notEqual(git(w.env, w.repo, "ls-remote", "origin", "refs/heads/feat/x"), "");
   });
 
   it("merges nothing when CI is not green", () => {
