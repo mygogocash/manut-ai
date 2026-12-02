@@ -9,6 +9,7 @@
 //   keeps its own number when no other stream has it, and otherwise is given one that is free. A frame or a close the host
 //   sends goes back down the road its stream came by, under that road's own number.
 // - A road taken away closes every stream that came by it, as its phones see their socket close.
+import type { ApnsTarget } from "@manut/remote-channel";
 import type { LinkEvents, RelayPresence } from "./link";
 import type { RoadEvents } from "./door";
 
@@ -21,8 +22,9 @@ export interface Road {
   setPresence(state: RelayPresence, at: number): void;
   sendFrame(stream: number, payload: Uint8Array): boolean;
   closeStream(stream: number): void;
-  /** Push (item 78d) is the relay's alone: the door has neither. */
+  /** Push (items 78d and 241) is the relay's alone: the door has none of it. */
   setWebPush?(id: string, endpoint: string | null): void;
+  setApnsToken?(id: string, target: ApnsTarget | null): void;
   push?(devices: readonly string[]): boolean;
 }
 
@@ -33,6 +35,7 @@ export class Roads {
   readonly #roads = new Map<RoadName, Road>();
   readonly #devices = new Map<string, string>();
   readonly #webPush = new Map<string, string>();
+  readonly #apns = new Map<string, ApnsTarget>();
   #presence: [RelayPresence, number] | null = null;
   /** The host's number for each road's stream, and the way back. */
   readonly #local = new Map<string, number>();
@@ -87,6 +90,7 @@ export class Roads {
     this.#roads.set(name, road);
     for (const [id, hash] of this.#devices) road.allowDevice(id, hash);
     for (const [id, endpoint] of this.#webPush) road.setWebPush?.(id, endpoint);
+    for (const [id, target] of this.#apns) road.setApnsToken?.(id, target);
     if (this.#presence) road.setPresence(...this.#presence);
   }
 
@@ -130,6 +134,7 @@ export class Roads {
   revokeDevice(id: string): void {
     this.#devices.delete(id);
     this.#webPush.delete(id);
+    this.#apns.delete(id);
     for (const r of this.#roads.values()) r.revokeDevice(id);
   }
 
@@ -138,6 +143,13 @@ export class Roads {
     if (endpoint === null) this.#webPush.delete(id);
     else this.#webPush.set(id, endpoint);
     for (const r of this.#roads.values()) r.setWebPush?.(id, endpoint);
+  }
+
+  /** A phone's APNs token (item 241), as its push address goes: to every road that pushes, and to one added later. */
+  setApnsToken(id: string, target: ApnsTarget | null): void {
+    if (target === null) this.#apns.delete(id);
+    else this.#apns.set(id, target);
+    for (const r of this.#roads.values()) r.setApnsToken?.(id, target);
   }
 
   /** Asks every road that pushes to wake `devices`; true when one took it. */

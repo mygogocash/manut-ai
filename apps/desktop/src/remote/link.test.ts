@@ -69,7 +69,7 @@ async function setup(probe: "on" | "off" | "unknown" = "on") {
       onFrame: (stream, payload) => frames.push([stream, [...payload]]),
       onClose: (stream, reason) => events.push(`close ${stream} ${reason}`),
       onState: (state) => events.push(state),
-      onPushGone: (device) => events.push(`gone ${device}`),
+      onPushGone: (device, kind) => events.push(kind === "webpush" ? `gone ${device}` : `gone ${kind} ${device}`),
       onHooks: (ids) => events.push(`hooks ${ids === null ? "none" : ids.join(",")}`),
       onDelivery: (d) => events.push(`delivery ${d.hook} ${d.id} ${d.event} ${d.at}`),
       onHookAnswer: (id, answer) => events.push(`answer ${id} ${answer}`),
@@ -155,6 +155,38 @@ describe("the relay link", () => {
       { t: "webpush", v: 1, id: DEVICE, endpoint: APPLE },
       { t: "revoke", v: 1, id: DEVICE },
     ]);
+    s.link.allowDevice(DEVICE, HASH);
+    s.last().drop(1006);
+    s.clock.advance(1_000);
+    await s.handshake([DEVICE]);
+    expect(s.last().texts().slice(1).map((m) => m.t)).toEqual(["device"]);
+  });
+
+  it("gives each iPhone app's APNs token again at every ready, and hears a token the relay lost (item 241)", async () => {
+    const TOKEN = "a1".repeat(32);
+    const s = await setup();
+    s.link.allowDevice(DEVICE, HASH);
+    s.link.setApnsToken(DEVICE, { token: TOKEN, env: "sandbox" });
+    s.link.start();
+    await s.handshake([DEVICE]);
+    expect(s.last().texts().slice(1)).toEqual([
+      { t: "device", v: 1, id: DEVICE, tokenHash: HASH },
+      { t: "pushToken", v: 1, id: DEVICE, token: TOKEN, env: "sandbox" },
+    ]);
+    // Taken away while up, it goes at once with no token, and is not given at the next ready.
+    s.link.setApnsToken(DEVICE, null);
+    expect(s.last().texts().at(-1)).toEqual({ t: "pushToken", v: 1, id: DEVICE, token: null });
+    s.link.setApnsToken(DEVICE, { token: TOKEN, env: "production" });
+    // The relay forgot it, because APNs no longer knows it: it is not given again at the next ready.
+    s.last().receive({ t: "pushToken", v: 1, id: DEVICE, token: null });
+    expect(s.events.at(-1)).toBe(`gone pushToken ${DEVICE}`);
+    s.last().drop(1006);
+    s.clock.advance(1_000);
+    await s.handshake([DEVICE]);
+    expect(s.last().texts().slice(1).map((m) => m.t)).toEqual(["device"]);
+    // Given again, then the device revoked: never sent again either.
+    s.link.setApnsToken(DEVICE, { token: TOKEN, env: "production" });
+    s.link.revokeDevice(DEVICE);
     s.link.allowDevice(DEVICE, HASH);
     s.last().drop(1006);
     s.clock.advance(1_000);

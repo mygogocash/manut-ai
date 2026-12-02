@@ -4,13 +4,16 @@
 // Unpair forgets the address and the relay's `revoke` takes it there.
 import { describe, expect, it } from "vitest";
 import type { SourceApproval } from "./project";
-import { PUSH_GAP_MS, PUSH_KEY, PushPlan, localPushStore, memoryPushStore } from "./push";
+import { PUSH_GAP_MS, PUSH_KEY, PushPlan, localPushStore, memoryPushStore, sameTarget } from "./push";
 import { ToldLedger } from "../lib/askTold";
 import { settle } from "./testkit/clock";
 import { macHarness, pairPhone, turnOn, waitFor, type Harness } from "./testkit/harness";
 
 const APPLE = "https://web.push.apple.com/QGuQyavXutnMH8iVgwGGgVwKbd5Wfa1DXQWCeQGAkdaBJgJ1wUtklzp9KgAoWwPbIaHRdQ0v7gkTSDN";
 const GOOGLE = "https://fcm.googleapis.com/fcm/send/dpH5lCsTSSM:APA91bHqjZxM0VImWWqDRN7U0a3AycjUf4O-byuxb_wJsKRaKvV";
+/** The iPhone app's APNs device tokens (item 241), lower-case hex of 32 bytes. */
+const TOKEN = "a1".repeat(32);
+const OTHER_TOKEN = "b2".repeat(32);
 
 let asks = 0;
 
@@ -127,6 +130,109 @@ describe("a phone's push address", () => {
   });
 });
 
+describe("an iPhone app's APNs token (item 241)", () => {
+  it("comes inside the channel with `apns`, is kept, goes to the relay as pushToken, and again at every ready", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    expect(await session.request({ t: "notify", apns: { token: TOKEN, env: "production" } })).toEqual({ t: "done", id: 1 });
+    expect(h.pushes.book).toEqual({ [phone.deviceId!]: { token: TOKEN, env: "production" } });
+    expect(h.remote.snapshot().phones[0]?.push).toBe(true);
+    expect(h.relay.sent("pushToken")).toEqual([{ t: "pushToken", v: 1, id: phone.deviceId, token: TOKEN, env: "production" }]);
+    // The same target again changes nothing; a new token, or the same token in the other environment, replaces it.
+    expect(await session.request({ t: "notify", apns: { token: TOKEN, env: "production" } })).toMatchObject({ t: "done" });
+    expect(await session.request({ t: "notify", apns: { token: TOKEN, env: "sandbox" } })).toMatchObject({ t: "done" });
+    expect(await session.request({ t: "notify", apns: { token: OTHER_TOKEN, env: "sandbox" } })).toMatchObject({ t: "done" });
+    expect(h.relay.sent("pushToken").map((m) => `${m.token as string} ${m.env as string}`)).toEqual([
+      `${TOKEN} production`, `${TOKEN} sandbox`, `${OTHER_TOKEN} sandbox`,
+    ]);
+    // The relay comes back: the token goes again, after the device.
+    h.relay.cut();
+    await waitFor(() => h.remote.snapshot().link === "waiting");
+    h.clock.advance(1_000);
+    await waitFor(() => h.remote.snapshot().link === "ready");
+    await waitFor(() => h.relay.sent("pushToken").length === 4);
+    const order = h.relay.fromMacText.map((m) => m.t);
+    expect(order.lastIndexOf("pushToken")).toBeGreaterThan(order.lastIndexOf("device"));
+    expect(h.relay.sent("pushToken")[3]).toEqual({ t: "pushToken", v: 1, id: phone.deviceId, token: OTHER_TOKEN, env: "sandbox" });
+    // And an ask opening asks the relay to wake it.
+    session.close();
+    await waitFor(() => h.remote.snapshot().phones[0]?.connected === false);
+    await openAsk(h);
+    expect(h.relay.sent("push")).toEqual([{ t: "push", v: 1, kind: "decision", devices: [phone.deviceId] }]);
+  });
+
+  it("is refused unless the relay would take it, and kept nowhere", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    for (const apns of [{ token: TOKEN.toUpperCase(), env: "sandbox" }, { token: TOKEN.slice(2), env: "sandbox" }, { token: TOKEN, env: "development" }]) {
+      expect(await session.request({ t: "notify", apns }), JSON.stringify(apns)).toMatchObject({ t: "refused", request: "notify", reason: "push_token" });
+    }
+    expect(await session.request({ t: "notify", apns: { token: TOKEN } })).toMatchObject({ t: "refused", reason: "malformed" });
+    expect(h.pushes.book).toEqual({});
+    expect(h.relay.sent("pushToken")).toEqual([]);
+    expect(h.remote.snapshot().phones[0]?.push).toBe(false);
+  });
+
+  it("takes the other kind away at the relay when a phone moves between an address and a token, and null takes either", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    const id = phone.deviceId;
+    await session.request({ t: "notify", endpoint: APPLE });
+    await session.request({ t: "notify", apns: { token: TOKEN, env: "sandbox" } });
+    await session.request({ t: "notify", endpoint: GOOGLE });
+    expect(await session.request({ t: "notify", endpoint: null })).toMatchObject({ t: "done" });
+    expect(h.relay.fromMacText.filter((m) => m.t === "webpush" || m.t === "pushToken")).toEqual([
+      { t: "webpush", v: 1, id, endpoint: APPLE },
+      { t: "webpush", v: 1, id, endpoint: null },
+      { t: "pushToken", v: 1, id, token: TOKEN, env: "sandbox" },
+      { t: "pushToken", v: 1, id, token: null },
+      { t: "webpush", v: 1, id, endpoint: GOOGLE },
+      { t: "webpush", v: 1, id, endpoint: null },
+    ]);
+    expect(h.pushes.book).toEqual({});
+  });
+
+  it("is forgotten when the relay says APNs no longer knows it, but not when it speaks of an address", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    await session.request({ t: "notify", apns: { token: TOKEN, env: "sandbox" } });
+    session.close();
+    await waitFor(() => h.remote.snapshot().phones[0]?.connected === false);
+    // An address gone is not this phone's token.
+    h.relay.tellMac({ t: "webpush", v: 1, id: phone.deviceId, endpoint: null });
+    await settle();
+    expect(h.pushes.book).toEqual({ [phone.deviceId!]: { token: TOKEN, env: "sandbox" } });
+    h.relay.tellMac({ t: "pushToken", v: 1, id: phone.deviceId, token: null });
+    await waitFor(() => !(phone.deviceId! in h.pushes.book));
+    expect(h.remote.snapshot().phones[0]?.push).toBe(false);
+    await openAsk(h);
+    expect(h.relay.sent("push")).toEqual([]);
+  });
+
+  it("is forgotten at Unpair, and handed to the relay again when the switch turns on", async () => {
+    const h = macHarness();
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    await session.request({ t: "notify", apns: { token: TOKEN, env: "production" } });
+    h.remote.turnOff();
+    const before = h.relay.sent("pushToken").length;
+    await turnOn(h);
+    await waitFor(() => h.relay.sent("pushToken").length === before + 1);
+    expect(h.relay.sent("pushToken").at(-1)).toEqual({ t: "pushToken", v: 1, id: phone.deviceId, token: TOKEN, env: "production" });
+    await h.remote.unpair(phone.deviceId!);
+    expect(h.pushes.book).toEqual({});
+  });
+});
+
 describe("push", () => {
   it("is sent once for a new ask while no phone is connected, naming the phones with an address", async () => {
     const h = macHarness();
@@ -216,6 +322,23 @@ describe("the plan and the store on their own", () => {
     kept.set(PUSH_KEY, "not json");
     expect(store.read()).toEqual({});
     expect(memoryPushStore({ x: APPLE }).read()).toEqual({});
+  });
+
+  it("keeps an APNs target beside the addresses, its token and environment alone (item 241)", () => {
+    const one = "0B5C2D11-7E4A-4F0B-9C3D-2A1B3C4D5E6F";
+    const two = "E621E1F8-C36C-495A-93FC-0C247A3E6E5F";
+    const three = "11111111-2222-4333-8444-555555555555";
+    expect(memoryPushStore({ [one]: APPLE, [two]: { token: TOKEN, env: "sandbox", extra: 1 } as unknown as { token: string; env: "sandbox" } }).read())
+      .toEqual({ [one]: APPLE, [two]: { token: TOKEN, env: "sandbox" } });
+    const bad = { [one]: { token: TOKEN.toUpperCase(), env: "sandbox" }, [two]: { token: TOKEN, env: "dev" }, [three]: { token: TOKEN } };
+    expect(memoryPushStore(bad as never).read()).toEqual({});
+    expect(sameTarget({ token: TOKEN, env: "sandbox" }, { token: TOKEN, env: "sandbox" })).toBe(true);
+    expect(sameTarget({ token: TOKEN, env: "sandbox" }, { token: TOKEN, env: "production" })).toBe(false);
+    expect(sameTarget({ token: TOKEN, env: "sandbox" }, { token: OTHER_TOKEN, env: "sandbox" })).toBe(false);
+    expect(sameTarget(APPLE, APPLE)).toBe(true);
+    expect(sameTarget(APPLE, null)).toBe(false);
+    expect(sameTarget(null, null)).toBe(true);
+    expect(sameTarget(TOKEN, { token: TOKEN, env: "sandbox" })).toBe(false);
   });
 });
 
