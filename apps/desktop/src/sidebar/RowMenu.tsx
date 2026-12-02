@@ -112,7 +112,7 @@ export function RowMenu({ rowKey, kind, mark, name, at, onDismiss, extra, workin
     return () => document.removeEventListener("mousedown", onDown);
   }, [onDismiss]);
   // the first item takes focus again when the menu changes step (the date field, when picking a time)
-  useEffect(() => void ref.current?.querySelector<HTMLElement>(step === "pick" ? "input" : "button")?.focus(), [step]);
+  useEffect(() => ref.current?.querySelector<HTMLElement>(step === "pick" ? "input" : "button")?.focus(), [step]);
   const many = keys && keys.length > 1 ? keys : null;
   const done = (a: RowAction) => {
     actOnRows(many ?? [rowKey], a, name);

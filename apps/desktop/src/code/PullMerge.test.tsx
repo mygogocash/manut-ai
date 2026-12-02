@@ -9,6 +9,7 @@ import { setProjectSource, setSourceSettings } from "../lib/sourceControl";
 import { whyWords, type ReviewStep } from "./Review";
 import type { ReviewAsk } from "./source";
 import type { BoardRow } from "../tasks/board";
+import { retainedPull } from "../tasks/PullsView";
 
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
@@ -101,6 +102,39 @@ describe("a request's merge starts from its project's own source control choices
     expect(startFor(choiceRow(two, null, "/code/site-2"), all)).toBe("rebase");
     expect(startFor(choiceRow(two, "/lanes/site-2/qr", null), all)).toBe("rebase");
     expect(startFor(choiceRow(two, "/lanes/site-2/qr"), all)).toBe("rebase");
+  });
+
+  it("for a row that names no checkout follows every project's, and not the folder it was listed for, which may have left the map (item 99d)", () => {
+    stub();
+    setSourceSettings({ mergeMethod: "merge", dropCredits: false });
+    setProjectSource("/code/site", { mergeMethod: "squash", dropCredits: true });
+    // `folders` is the map's checkouts when the row was made or read: an empty list is none, and a row with no list at all is one made before
+    // the folders were found
+    expect(startFor({ folder: "/code/site", folders: [] }, all)).toBe("merge");
+    expect(creditsFor({ folder: "/code/site", folders: [] })).toBe(false);
+    expect(startFor({ folder: "/code/site" }, all)).toBe("squash");
+    expect(creditsFor({ folder: "/code/site" })).toBe(true);
+  });
+
+  it("for a retained request follows the checkouts the map has now: one that left it lends its choices to no merge (item 99d, CodeRabbit's finding on PR 151)", () => {
+    stub();
+    setSourceSettings({ mergeMethod: "merge", dropCredits: false });
+    setProjectSource("/code/gone", { mergeMethod: "squash", dropCredits: true });
+    setProjectSource("/code/site", { mergeMethod: "rebase" });
+    // the snapshot kept when the request was opened named both checkouts; the first has left the map since, its choices stored still
+    const selected: BoardRow = { ...ROW, folder: "/code/gone", folders: ["/code/gone", "/code/site"] };
+    const open = retainedPull([], selected, { "/code/site": "github:shop/site" })!;
+    // the checkout that is left follows its own method, and the credits are every project's: the one that set them is gone
+    expect(startFor(open, all)).toBe("rebase");
+    expect(creditsFor(open)).toBe(false);
+    // with no checkout left it is every project's, not the folder the row was listed for
+    const orphan = retainedPull([], selected, {})!;
+    expect(startFor(orphan, all)).toBe("merge");
+    expect(creditsFor(orphan)).toBe(false);
+    // a checkout added since is heard, as the rows the list publishes now hear it
+    setProjectSource("/code/site-2", { dropCredits: true });
+    const grown = retainedPull([], selected, { "/code/site": "github:shop/site", "/code/site-2": "github:shop/site" })!;
+    expect(creditsFor(grown)).toBe(true);
   });
 
   it("still starts on the first method the repository allows when the project's is not one of them", () => {

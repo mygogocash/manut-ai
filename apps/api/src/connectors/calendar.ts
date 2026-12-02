@@ -80,7 +80,7 @@ export async function readCalendar(
     });
     const page = await providerGet(
       fetchImpl,
-      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?${params}`,
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?${params.toString()}`,
       token,
       (payload) => {
         const root = payload as { items?: unknown };

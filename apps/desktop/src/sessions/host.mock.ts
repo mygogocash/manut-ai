@@ -571,7 +571,7 @@ export class MockHost implements SessionHost, BuddyHost {
       if (r) throw new Error(`why:${r.why}${r.what ? `:${r.what}` : ""}`);
       next.env = env;
     }
-    this.g.__manutProviders = { ...(this.g.__manutProviders ?? {}), [id]: next };
+    this.g.__manutProviders = { ...this.g.__manutProviders, [id]: next };
     return this.providerView((await this.agents()).find((x) => x.id === id)!);
   }
   /** Cursor's and Antigravity's sign-in as their status commands would say it: signed in, unless a test set
@@ -1238,7 +1238,7 @@ export class MockHost implements SessionHost, BuddyHost {
     const lane = (this.g.__manutLanes ?? []).find((l) => l.worktree === worktree);
     if (!lane) return { source: "github", repo: "", commits: [], refuse: "not_a_lane" };
     const name = lane.project.split("/").filter(Boolean).pop() ?? "project";
-    return { source: "github", repo: `you/${name}`, commits: ["Work in this lane"], ...(this.g.__manutReview?.[worktree] ?? {}) };
+    return { source: "github", repo: `you/${name}`, commits: ["Work in this lane"], ...this.g.__manutReview?.[worktree] };
   }
   /** What e2e says a title run answers (`__manutTitleRun`: words, or `{ error }`); none: a fixed title and body. */
   async titleRun(req: TitleRequest): Promise<TitleWords> {

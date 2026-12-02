@@ -36,7 +36,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /// handoff note (whom it passed the job to) and a spend report (its model, tokens and cost). The desktop and the
 /// operator's jobs list (workers.ts `jobOf`) read these and nothing else of the log.
 function listsRead(event: TaskEventJSON): boolean {
-  if (event.kind === "created" || /^attempt:claim:/.test(event.via ?? "")) return true;
+  if (event.kind === "created" || (event.via ?? "").startsWith("attempt:claim:")) return true;
   return event.kind === "agent" && isRecord(event.event) &&
     (event.event.type === "handoffNote" || event.event.type === "spend");
 }

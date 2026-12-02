@@ -173,6 +173,37 @@ describe("the list of every project's requests", () => {
     expect(board).toHaveBeenCalledTimes(4);
   });
 
+  it("names the folders on every row, none when the map no longer has the repository, and does not leave the field out (item 99d, CodeRabbit's finding on PR 151)", async () => {
+    const { host, board } = fakeHost(
+      { "github:shop/site": [pull(41)], "github:shop/app": [pull(7)] },
+      { "/a/site": { source: "github", repo: "shop/site" }, "/c/app": { source: "github", repo: "shop/app" } },
+    );
+    const w = new BoardWatch(host, () => true, () => 1);
+    await w.setProjects(["/a/site", "/c/app"]);
+    // the next read: the site's list waits
+    const answer = board.getMockImplementation()!;
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    board.mockImplementation(async (source, repo) => {
+      if (repo === "shop/site") await slow;
+      return answer(source, repo);
+    });
+    const running = w.read();
+    await new Promise((r) => setTimeout(r, 0));
+    // the folder that listed the site's request leaves the projects meanwhile, and the read that is running is the one joined
+    const leaving = w.setProjects(["/c/app"]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.get().folders).toEqual({ "/c/app": "github:shop/app" });
+    release();
+    await Promise.all([running, leaving]);
+    // the row is the one the read that was running made, for a repository no project has now: it names none, the folder it was listed
+    // for is not one of them, and so no choice kept for that folder is applied to it
+    const site = w.get().rows.find((r) => r.pull.number === 41)!;
+    expect(site.folder).toBe("/a/site");
+    expect(site.folders).toEqual([]);
+    expect(w.get().rows.find((r) => r.pull.number === 7)?.folders).toEqual(["/c/app"]);
+  });
+
   it("names a repository's folders from what was found, and none for a repository no project has", () => {
     const found = { "/z/site": "github:shop/site", "/a/site": "github:shop/site", "/c/app": "gitlab:shop/sub/app" };
     expect(foldersOfRepo(found, "github", "Shop/Site")).toEqual(["/a/site", "/z/site"]);

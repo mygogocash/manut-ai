@@ -130,17 +130,17 @@ describe("unsupported states stay in main without replacing the canonical engine
   it("refuses an engine that holds a picture rather than losing its pixels, and accepts it again once the picture scrolled out", async () => {
     vi.stubGlobal("window", globalThis); // the add-on reads window.ImageBitmap when it drops a picture
     const { term, owner, view, effects } = setup();
-    let addon: ImageAddon | null = null;
+    const made: ImageAddon[] = [];
     class Probe extends ImageAddon {
       constructor(o?: ConstructorParameters<typeof ImageAddon>[0]) {
         super(o);
-        addon = this;
+        made.push(this);
       }
     }
     expect(attachImages(term, Probe)).toBe(true);
     // A picture is handed to the add-on's own store as a size: decoding one needs a canvas. Its tiles, end marker and
     // eviction from the scrollback are the real add-on's.
-    const store = (addon as unknown as { _storage: { addImage(img: { width: number; height: number }, o: object): number } })._storage;
+    const store = (made.at(-1) as unknown as { _storage: { addImage(img: { width: number; height: number }, o: object): number } })._storage;
     await owner.output("before\r\n");
     store.addImage({ width: 14, height: 28 }, { scrolling: true, layer: "top", zIndex: 0, cursorPos: "vt340" });
     expect(holdsPicture(term)).toBe(true);

@@ -63,7 +63,7 @@ export function u32(value: number): Bytes {
 }
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-const LOOKUP = new Map([...ALPHABET].map((char, index) => [char, index]));
+const LOOKUP = new Map(Array.from(ALPHABET, (char, index): [string, number] => [char, index]));
 
 /// base64url (RFC 4648 section 5) with no padding, as the relay and WebAuthn's `challenge` use it.
 export function toBase64Url(bytes: Uint8Array): string {

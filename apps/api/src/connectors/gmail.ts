@@ -99,7 +99,7 @@ export async function readGmail(
   if (args.pageToken) params.set("pageToken", args.pageToken);
   const listing = await providerGet(
     fetchImpl,
-    `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`,
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`,
     token,
     (payload) => {
       const root = payload as { messages?: { id?: string }[]; nextPageToken?: string };

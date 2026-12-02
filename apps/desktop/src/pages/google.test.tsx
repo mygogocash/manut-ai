@@ -82,7 +82,7 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
 }
 const byTestId = (node: ReactNode, id: string) => drawn(node).filter((e) => e.props["data-testid"] === id);
-const press = (node: ReactNode, id: string) => (byTestId(node, id)[0]?.props.onClick as () => void)();
+const press = (node: ReactNode, id: string) => (byTestId(node, id)[0]!.props.onClick as () => void)();
 
 /** The page's state after each action, as `useReducer` keeps it. */
 const reduce = (...actions: GoogleAction[]): GoogleUi => actions.reduce(googleReduce, GOOGLE_START);
@@ -436,9 +436,9 @@ describe("the month picker", () => {
     const dispatched: GoogleAction[] = [];
     let sent = 0;
     const p = { ...open(), dispatch: (a: GoogleAction) => dispatched.push(a), onSend: () => sent++ };
-    (byTestId(GooglePane({ p }), "google-month")[0]?.props.onChange as (e: unknown) => void)({ target: { value: "2026-08" } });
-    (byTestId(GooglePane({ p }), "google-pick")[0]?.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
-    (byTestId(GooglePane({ p }), "google-pick")[0]?.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: false } });
+    (byTestId(GooglePane({ p }), "google-month")[0]!.props.onChange as (e: unknown) => void)({ target: { value: "2026-08" } });
+    (byTestId(GooglePane({ p }), "google-pick")[0]!.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+    (byTestId(GooglePane({ p }), "google-pick")[0]!.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: false } });
     press(GooglePane({ p }), "google-pick-cancel");
     expect(dispatched).toEqual([{ type: "month", month: "2026-08" }, { type: "cancel" }, { type: "cancel" }]);
     expect(sent).toBe(1);
@@ -448,11 +448,11 @@ describe("the month picker", () => {
     const dispatched: GoogleAction[] = [];
     let sent = 0;
     const busy = { ...open("2026-10", { busy: true }), dispatch: (a: GoogleAction) => dispatched.push(a), onSend: () => sent++ };
-    (byTestId(GooglePane({ p: busy }), "google-pick")[0]?.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+    (byTestId(GooglePane({ p: busy }), "google-pick")[0]!.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
     expect(sent).toBe(0);
     expect(byTestId(GooglePane({ p: busy }), "google-ask")[0]?.props.disabled).toBe(true);
     expect(byTestId(GooglePane({ p: busy }), "google-ask")[0]?.props.children).toBe("Asking Ton…");
-    (byTestId(GooglePane({ p: busy }), "google-pick")[0]?.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: true } });
+    (byTestId(GooglePane({ p: busy }), "google-pick")[0]!.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: true } });
     expect(dispatched).toEqual([]);
   });
 });
@@ -480,7 +480,7 @@ describe("the month that was sent before", () => {
     press(GooglePane({ p }), "google-again-yes");
     expect(sent).toBe(1);
     press(GooglePane({ p }), "google-again-keep");
-    (byTestId(GooglePane({ p }), "google-again")[0]?.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: false } });
+    (byTestId(GooglePane({ p }), "google-again")[0]!.props.onKeyDown as (e: unknown) => void)({ key: "Escape", preventDefault() {}, nativeEvent: { isComposing: false } });
     expect(dispatched).toEqual([{ type: "cancel" }, { type: "cancel" }]);
   });
 });

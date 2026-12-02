@@ -178,7 +178,7 @@ function lex(text: string): Reading {
     }
   }
   end(n);
-  const data: boolean[] = new Array<boolean>(n).fill(false);
+  const data: boolean[] = Array.from({ length: n }, () => false);
   const first = commands.findIndex((w) => w !== null);
   const firstWord = commands[first];
   if (!piped && typeof firstWord === "string" && spec.sinks.includes(firstWord)) {

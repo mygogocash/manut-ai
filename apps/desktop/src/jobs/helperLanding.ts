@@ -203,7 +203,7 @@ export function createHelperLandings(d: LandingDeps) {
   const pump = async (lead: string): Promise<void> => {
     if (busy.has(lead)) return;
     const queue = queues.get(lead) ?? [];
-    if (!queue.length) return void (await handOver(lead));
+    if (!queue.length) return handOver(lead);
     if (!leadIdle(lead)) return;
     const b = queue.shift()!;
     const key = keyOf(b.round, b.index);
