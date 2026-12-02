@@ -19,7 +19,6 @@ import {
 } from "@manut/machine-client";
 import { PasskeyCancelled, type Passkeys } from "../../web/src/app/mac/passkeys";
 import { memoryVault } from "../../web/src/app/mac/vault";
-import type { Env } from "../src/index";
 
 /// The phone's side of reaching the Mac (item 78c, apps/web/src/app/mac/), run against the REAL relay object in workerd
 /// and the desktop's own Mac (apps/desktop/src/remote/, item 78b). The phone is the web app's own code: its pairing, its
@@ -31,7 +30,6 @@ import type { Env } from "../src/index";
 ///
 /// Every key here is made for the test. The relay is on in the test configuration (wrangler.test.json).
 
-const bindings = env as unknown as Env;
 const ORIGIN = "https://dev.manut.xyz";
 const NAME = "iPhone, Safari";
 
@@ -567,14 +565,14 @@ describe("the phone and the Mac through the real relay", () => {
     expect(clear.map((c) => ({ side: c.side, way: c.way, message: JSON.parse(c.data as string) as unknown }))).toEqual([
       { side: "mac", way: "sent", message: { t: "pushToken", v: 1, id, token, env: "sandbox" } },
     ]);
-    const relay = bindings.RELAY.get(bindings.RELAY.idFromName(`relay:${mac.hostId!}`));
+    const relay = env.RELAY.get(env.RELAY.idFromName(`relay:${mac.hostId!}`));
     const kept = () => runInDurableObject(relay, async (_object, state) => (await state.storage.get<Record<string, Record<string, unknown>>>("devices"))?.[id]);
     await vi.waitFor(async () => expect(await kept()).toMatchObject({ pushToken: token, pushEnv: "sandbox" }), { timeout: 5_000 });
 
     // The owner's switch and key, as a deploy gives them to the relay and to the key's signing object; Apple is a
     // stand-in on the global fetch, and anything else goes where it was going.
     const settings = await apnsSettings();
-    for (const stub of [relay, bindings.APNS_TOKEN.get(bindings.APNS_TOKEN.idFromName(`apns:${settings.APNS_KEY_ID!}`))]) {
+    for (const stub of [relay, env.APNS_TOKEN.get(env.APNS_TOKEN.idFromName(`apns:${settings.APNS_KEY_ID!}`))]) {
       await runInDurableObject(stub, (object) => {
         const held = object as unknown as { env: Record<string, unknown> };
         held.env = { ...held.env, ...settings };

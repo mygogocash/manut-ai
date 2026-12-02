@@ -212,7 +212,8 @@ describe("an iPhone app's APNs token (item 241)", () => {
     await settle();
     expect(h.pushes.book).toEqual({ [phone.deviceId!]: { token: TOKEN, env: "sandbox" } });
     h.relay.tellMac({ t: "pushToken", v: 1, id: phone.deviceId, token: null });
-    await waitFor(() => !(phone.deviceId! in h.pushes.book));
+    const device = phone.deviceId!;
+    await waitFor(() => !(device in h.pushes.book));
     expect(h.remote.snapshot().phones[0]?.push).toBe(false);
     await openAsk(h);
     expect(h.relay.sent("push")).toEqual([]);
