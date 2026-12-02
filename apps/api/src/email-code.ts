@@ -31,16 +31,23 @@ export const DAILY_CODES = 10;
 /// an address's day now takes three sources, and the ceiling still bounds what one mailbox is sent.
 export const ADDRESS_DAILY_CODES = 30;
 /// Across every address, one source has at most twenty codes sent a day, so a script on one network cannot spend the
-/// day's codes for everyone, and all sources together at most three hundred (docs/decisions.md, 24 Nov 2026). The pilot
-/// needs a few dozen on its busiest day. Codes go out through Resend (2 Dec 2026), whose free plan sends 3,000 emails a
-/// month and at most 100 in a UTC day, and whose Pro plan, $20 a month, sends 50,000 with no daily limit
-/// (docs/sign-in-options.md). So the sending domain is never used for more than three hundred a day, whoever asks; but
-/// on the free plan Resend refuses every code past its hundredth of a UTC day while this cap still lets it be asked for,
-/// and the route still answers that it went out. Which plan is the owner's. docs/turning-on.md has this cap lowered to
-/// fifty or fewer before sign-in is turned on with the free one, since one UTC day can hold two Bangkok days' codes
-/// (docs/decisions/2026-12-02-resend-email.md).
+/// day's codes for everyone (docs/decisions.md, 24 Nov 2026)...
 export const SOURCE_DAILY_CODES = 20;
-export const ALL_DAILY_CODES = 300;
+/// ...and all sources together at most fifty a day, the most that fits Resend's free plan, which the owner chose for the
+/// pilot (2 Dec 2026): at most 100 emails in a UTC day and 3,000 in a month (docs/sign-in-options.md). The pilot needs a
+/// few dozen on its busiest day. This count's day is Bangkok's, which starts at 17:00 UTC, and Resend's is a UTC day, so
+/// one UTC day holds the last seventeen hours of one Bangkok day and the first seven of the next, and can take both
+/// days' codes: fifty and fifty are the hundred the free plan sends, with nothing else sent or received by the account,
+/// since both count. The count is one environment's, kept in its own auth object, and the quota is the account's, so one
+/// free account serves one environment. A month of 31 days touches 32 Bangkok days, at most 1,600 codes, inside the
+/// 3,000. The route answers that a code went out whether or not Resend sends it, so this cap is what keeps that true:
+/// past it an ask is refused out loud (503 `codes_paused`), where past Resend's hundredth the email would be refused and
+/// nobody would get a code. Three hundred suited Pro ($20 a month, no daily limit) and was the cap until 2 Dec 2026:
+/// change the plan in Resend first, then raise this and the free-plan tests in email-code.test.ts, which fail while it
+/// is more than the free plan sends (docs/turning-on.md, "Email sign-in (E1)"). The cost of fifty is that three sources,
+/// twenty, twenty and ten, can pause codes for everyone until midnight in Bangkok, where fifteen were needed
+/// (docs/decisions/2026-12-02-resend-email.md).
+export const ALL_DAILY_CODES = 50;
 export const DAY_SECONDS = 24 * 3600;
 /// The day the shared counts are for is Bangkok's, which is UTC+7 all year, so they start again at midnight where the
 /// shops are.

@@ -72,7 +72,11 @@ describe("front door security properties (items 41, 42 and 143)", () => {
   });
 
   it("the global and source email caps hold under arbitrary source order", () => {
-    fc.assert(fc.property(fc.array(fc.integer({ min: 0, max: 29 }), { minLength: 310, maxLength: 380 }), (sources) => {
+    // Asks run past the day's cap, and about half of them come from one busy source, so the property meets both limits, a
+    // source's own twenty and the day's fifty. Spread evenly over 30 sources, none would reach its twenty before the day
+    // reached its fifty.
+    const source = fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 29 }));
+    fc.assert(fc.property(fc.array(source, { minLength: ALL_DAILY_CODES + 10, maxLength: ALL_DAILY_CODES + 80 }), (sources) => {
       const now = 1_790_000_000;
       let today = readCodeDay(undefined, now);
       const counts = new Map<string, number>();

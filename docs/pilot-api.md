@@ -2230,14 +2230,15 @@ with the address's record, against the source the ingress limit counted:
 - An address gets at most ten in any 24 hours asked from one source, and thirty from every source together. A stranger
   asking ten times from their own network leaves the address's owner asking from theirs; filling an address's day takes
   three sources, and thirty is still all a mailbox can be sent in a day.
-- One source has at most twenty codes sent a day across every address, and every source together three hundred. The
-  day is Bangkok's: both start again at midnight there.
+- One source has at most twenty codes sent a day across every address, and every source together fifty (three hundred
+  until 2 Dec 2026, when it was lowered to fit Resend's free plan, which the owner chose: `docs/turning-on.md`, "Email
+  sign-in (E1)"). The day is Bangkok's: both start again at midnight there.
 
 | Status | Body | When |
 | --- | --- | --- |
 | 200 | `{ sent: true, expiresIn: 600, resendIn: 60 }` | A code went to the email service (Resend) for the address. The same for every address: nothing here looks the address up, so the answer cannot say whether Manut AI or any shop knows it, and it never waits for the email or says what the service did with it |
 | 429 | `{ error: "too_many_codes", retryAfter }`, with `retry-after` | The address had a code in the last minute, or ten in the last 24 hours asked from this source, or thirty from every source; or this source had twenty sent today. `retryAfter` is whole seconds until one may be sent, after every limit that holds |
-| 503 | `{ error: "codes_paused", retryAfter }`, with `retry-after` | Three hundred codes went out today across every address. Codes are paused for everyone until midnight in Bangkok, which `retryAfter` counts down to. Nothing is sent or kept |
+| 503 | `{ error: "codes_paused", retryAfter }`, with `retry-after` | Fifty codes went out today across every address. Codes are paused for everyone until midnight in Bangkok, which `retryAfter` counts down to. Nothing is sent or kept |
 | 400 | `{ error: "invalid_request" }` | The body is not exactly `{ email }` with an address, or the address holds a character of `<>()[]\,;:"` |
 | 400 | `{ error: "email_not_configured" }` | Email sign-in is off, above |
 | 411, 413 | `length_required`, `body_too_large` | As the exchange |

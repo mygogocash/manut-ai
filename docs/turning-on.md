@@ -19,7 +19,7 @@ in **dev** (`manut-api-dev`, https://dev.manut.xyz) from the owner's inputs alon
 config lines below from this page: `.github/scripts/check-dev-deploys.test.mjs` passes them through the dev deploy check,
 and `apps/api/scripts/one-origin-contract.mjs` starts a Worker with them and asks it for a sign-in code. Staging and
 production take the same steps in their own blocks and with `--env staging` or `--env prod`; the owner approves each of
-those deploys.
+those deploys, and email sign-in there needs a Resend account of its own ("Email sign-in (E1)", below).
 
 Where each input goes:
 
@@ -37,19 +37,28 @@ Where each input goes:
 ### Email sign-in (E1), the pilot's sign-in since 1 Dec 2026
 
 Codes go out through Resend (the owner, 2 Dec 2026; `docs/decisions/2026-12-02-resend-email.md`), which the Worker calls
-over HTTPS: no binding, and no Workers Paid plan for email. From the owner: a yes; a Resend account and which plan; a
+over HTTPS: no binding, and no Workers Paid plan for email. From the owner: a yes; a Resend account, on its free plan; a
 domain the owner controls, for Resend to send from; and the sender's address on it and the name owners see.
 
-The plan and the API's cap on codes must fit before step 4 turns sign-in on. The API answers that a code went out
-whether or not Resend sends it, so past what the plan sends, everyone who asks is told their code went out and none
-comes. With a cap that fits, the API's own cap is reached first, and an ask past it is refused out loud (503
-`codes_paused`, which the web pages and the desktop show as a failure). Either:
+**The plan is Resend's free plan, and the API's cap on codes already fits it** (the owner, 2 Dec 2026). The free plan sends
+at most 100 emails a UTC day and 3,000 a month, and `ALL_DAILY_CODES` in `apps/api/src/email-code.ts` is 50 codes a day in
+all. The API's day is Bangkok's, and one UTC day holds seventeen hours of one Bangkok day and seven of the next, so two
+Bangkok days' codes can land in one UTC day: 50 and 50 are the 100 the free plan sends, which is why 50 is the most that
+fits. A month of 31 days touches 32 Bangkok days, at most 1,600 codes, inside the 3,000. So nothing needs changing before
+step 4 turns sign-in on, on two conditions:
 
-- Pro, $20 a month with no daily limit, which fits the cap of 300 codes a day as it is; or
-- the free plan, at most 100 emails a UTC day and 3,000 a month, with `ALL_DAILY_CODES` in `apps/api/src/email-code.ts`
-  lowered to 50 or fewer first. The API's day is Bangkok's, and one UTC day holds seventeen hours of one Bangkok day and
-  seven of the next, so two Bangkok days' codes can land in it; fifty a day also stays under the 3,000 a month. That
-  holds while the Resend account sends nothing else: whatever else it sends comes out of the same 100.
+- The account sends and receives nothing else: whatever else it sends, and every email it receives, comes out of the same
+  100 and 3,000.
+- One environment sends through it. Each environment counts its own codes, in its own auth object, while the 100 and
+  3,000 are the account's, so one free-plan account serves one environment (dev, for the pilot). Staging and production,
+  when the owner turns them on, each need a Resend account of their own, free or Pro: on a shared free account two
+  environments can each send their 50 in one UTC day, past the 100, and each still answers that its code went out.
+
+The API answers that a code went out whether or not Resend sends it, so the cap is what keeps that true. Past it, an ask is
+refused out loud (503 `codes_paused`, which the web pages and the desktop show as a failure) until midnight in Bangkok,
+where without it everyone who asks past Resend's hundredth would be told their code went out and none would come. What
+the cap costs: three sources, twenty, twenty and ten, can pause codes for everyone for the rest of a Bangkok day, where the
+cap of 300 before 2 Dec 2026 took fifteen. Moving to Pro later is at the end of this section.
 
 1. Verify the domain in Resend: https://resend.com/domains › Add Domain, the domain (or a subdomain of it). Resend then
    lists its DNS records: an MX and a TXT record named `send` (SPF) and a TXT record named `resend._domainkey` (DKIM).
@@ -87,12 +96,20 @@ and why:
   4).
 - `E_RESEND_INVALID`: Resend refused a field of the email, most often the sender's address.
 - `E_RESEND_RATE_LIMITED`: more than Resend's 10 requests a second, or the plan's emails for the day or the month are
-  used up. The free plan's day ends at midnight UTC, 07:00 in Bangkok.
+  used up. The free plan's day ends at midnight UTC, 07:00 in Bangkok. At the API's cap of 50 codes a day, the plan's day
+  and month are used up only by something else the account sends or receives.
 - `E_RESEND_UNAVAILABLE`: Resend's own failure. Ask again later.
 - `E_RESEND_UNREACHABLE`: no answer from Resend within ten seconds.
 
 Resend's Logs page (https://resend.com/logs) shows each request and Resend's own words for it. A code is sent once and
 never tried again: the person asks for a new one after the minute.
+
+**Moving to Pro later** is the owner's call, since it spends money: $20 a month for 50,000 emails with no daily limit.
+Change the plan in Resend first, then raise `ALL_DAILY_CODES` in a pull request; 300, the cap before 2 Dec 2026, suits Pro.
+In the other order, everyone who asks past the free plan's day is told a code went out that Resend refused. The cap is a
+constant, so raising it is a Worker deploy. `apps/api/test/email-code.test.ts` pins it ("pauses every code once fifty went
+out today") and checks it against the free plan ("the cap against Resend's free plan"), which fails for any cap past what
+the free plan sends: change the pin and the plan's two figures in the same pull request.
 
 ### Real model calls (E2)
 
@@ -216,7 +233,7 @@ waits on the review any more: each waits only for what its row below needs from 
 
 | What | The switch | What it needs from the owner | Details |
 | --- | --- | --- | --- |
-| Sign-in by a code sent by email (the API, the desktop's Settings › Developer, the web's join page) | var `EMAIL_SIGN_IN` set to `"on"`, the secret `RESEND_API_KEY`, and vars `EMAIL_FROM_ADDRESS` and `EMAIL_FROM_NAME` | Chosen as the pilot's sign-in by the owner on 1 Dec 2026, sent through Resend since 2 Dec 2026. A yes; a Resend account and a domain verified in it, with the sender's address and name, and a key with sending access only; which Resend plan (Pro fits the API's cap of 300 codes a day; the free one, at most 100 a day, needs the cap lowered to 50 first); the Thai words for the email. Steps for dev: "Turning on for Cohort A", above | `docs/sign-in-options.md`; `docs/pilot-api.md`, "Signing in by email"; `docs/decisions/2026-12-02-resend-email.md` |
+| Sign-in by a code sent by email (the API, the desktop's Settings › Developer, the web's join page) | var `EMAIL_SIGN_IN` set to `"on"`, the secret `RESEND_API_KEY`, and vars `EMAIL_FROM_ADDRESS` and `EMAIL_FROM_NAME` | Chosen as the pilot's sign-in by the owner on 1 Dec 2026, sent through Resend since 2 Dec 2026. A yes; a Resend account for each environment that sends, on the free plan (the owner's choice of 2 Dec 2026, which the API's cap of 50 codes a day fits for one environment; moving to Pro later is the plan first, then the cap, "Email sign-in (E1)" above), and a domain verified in it, with the sender's address and name, and a key with sending access only; the Thai words for the email. Steps for dev: "Turning on for Cohort A", above | `docs/sign-in-options.md`; `docs/pilot-api.md`, "Signing in by email"; `docs/decisions/2026-12-02-resend-email.md` |
 | Sign in with Apple | var `APPLE_CLIENT_ID`; for revoking a deleted account's Apple token (item 124) also vars `APPLE_TEAM_ID` and `APPLE_KEY_ID` and the secret `APPLE_PRIVATE_KEY` (a Sign in with Apple key's `.p8`), and the app's sign-in must send Apple's `authorizationCode` with the identity token | The owner's Apple Developer account (the owner has one, the business's, an organization, 25 Nov 2026): the app's identifier and a Services ID for Sign in with Apple, and the Mac app signed by that team. Before it is turned on, Apple's sign-ins (`apple:`) must be refused on the lifted routes as email's are (`REFUSED_PERSON` in `apps/api/src/index.ts`), with the lifted routes' own tests moved off Apple tenants: anyone with an Apple ID could otherwise use them | `docs/sign-in-options.md`; `docs/pilot-api.md`, "What a person's own sign-in reaches" and "Deleting your own account" |
 | Self-serve onboarding (a person makes their own shop) | var `SELF_SERVE_SHOPS` set to `"on"` | Who may sign up; whether self-serve shops are their own cohort, and their price; the Thai words; whether 20 new shops a day, all accounts together, is right (`SELF_SERVE_MAKES_PER_DAY`); and someone to count each new shop in (the console's Count it) before its team does any work. Sign-in must be on first | `docs/several-shops.md`; `docs/pilot-api.md` |
 | Google Sheets for Ton's books | secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` | A Google Cloud project of the owner's: the Sheets API on; the consent screen named Manut AI and published out of Testing (in Testing, refresh tokens end after 7 days); a Web client whose one redirect is `https://<API host>/v1/google/callback` | `docs/connectors.md`, 4b |

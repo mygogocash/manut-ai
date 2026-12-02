@@ -361,10 +361,10 @@ describe("how often a code is sent", () => {
     expect((await askFrom(address(), "192.0.2.17")).status).toBe(200);
   });
 
-  it("pauses every code once three hundred went out today, until midnight in Bangkok", async () => {
+  it("pauses every code once fifty went out today, until midnight in Bangkok", async () => {
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-    // The day's count as three hundred sends across many sources would leave it.
+    // The day's count as fifty sends across several sources would leave it.
     await runInDurableObject(auth(), (_instance, state) =>
       state.storage.put(CODE_DAY_KEY, { day: codeDayOf(now / 1000), sent: ALL_DAILY_CODES, from: {} }));
     const email = address();
@@ -382,24 +382,32 @@ describe("how often a code is sent", () => {
     expect(sentTo(email)).toBe(1);
   });
 
-  it("counts three hundred a day through the auth object, each from where it was asked", async () => {
+  it("counts fifty a day through the auth object, each from where it was asked, and refuses the fifty-first", async () => {
     const stub = bindings.AUTH.get(bindings.AUTH.idFromName(`email-day-${crypto.randomUUID()}`));
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now);
+    // As many sources as a source's own twenty needs, taken in turn, so no source is past its own day: three at fifty.
+    const sources = Math.ceil(ALL_DAILY_CODES / SOURCE_DAILY_CODES);
     const statuses: number[] = [];
     for (let i = 0; i < ALL_DAILY_CODES; i++) {
-      // Fifteen sources, twenty each: no source past its own day.
-      const response = await authCall(stub, "/email-code", { email: address() }, { "x-code-source": `192.0.2.${i % 15}` });
+      const response = await authCall(stub, "/email-code", { email: address() },
+        { "x-code-source": `192.0.2.${i % sources}` });
       statuses.push(response.status);
     }
-    expect(statuses.every((status) => status === 200)).toBe(true);
-    const paused = await authCall(stub, "/email-code", { email: address() }, { "x-code-source": "198.51.100.1" });
+    expect(statuses).toEqual(Array<number>(ALL_DAILY_CODES).fill(200));
+    // The next ask is refused for everyone, from a source that has sent none too, and nothing is sent for it.
+    const email = address();
+    const paused = await authCall(stub, "/email-code", { email }, { "x-code-source": "198.51.100.1" });
     expect(paused.status).toBe(503);
     expect(await paused.json()).toMatchObject({ error: "codes_paused" });
+    expect(sentTo(email)).toBe(0);
     const day = await runInDurableObject(stub, (_instance, state) => state.storage.get<{ sent: number;
       from: Record<string, number> }>(CODE_DAY_KEY));
     expect(day!.sent).toBe(ALL_DAILY_CODES);
-    expect(Object.values(day!.from)).toEqual(Array<number>(15).fill(SOURCE_DAILY_CODES));
+    const counts = Object.values(day!.from);
+    expect(counts).toHaveLength(sources);
+    expect(counts.reduce((total, count) => total + count, 0)).toBe(ALL_DAILY_CODES);
+    expect(Math.max(...counts)).toBeLessThanOrEqual(SOURCE_DAILY_CODES);
     // The day's record names no source: only tags.
     for (const tagged of Object.keys(day!.from)) expect(tagged).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(JSON.stringify(day)).not.toContain("192.0.2");

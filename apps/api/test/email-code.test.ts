@@ -14,10 +14,10 @@ import {
 
 // The rules of signing in by email (email-code.ts) and its sender port (email-sender.ts), without storage: a code of six
 // digits with no bias; one send a minute to an address, ten a day to it from one source and thirty from all of them;
-// twenty a day from one source and three hundred in all; ten minutes per code, five tries, the HMACs a code and a source
-// are kept as, the one rule for an address, and when the route counts as configured. Resend is a stand-in for the
-// network here, which answers as Resend's docs say it does; nothing leaves the test. The routes are in
-// auth-email.test.ts.
+// twenty a day from one source and fifty in all, which is what Resend's free plan sends; ten minutes per code, five
+// tries, the HMACs a code and a source are kept as, the one rule for an address, and when the route counts as
+// configured. Resend is a stand-in for the network here, which answers as Resend's docs say it does; nothing leaves the
+// test. The routes are in auth-email.test.ts.
 
 const SECRET = "test-approval-link-secret-0123456789abcdef";
 /// A made-up Resend key, shaped like none of Resend's so no secret scanner reads it as one. Each test that sends with it
@@ -175,13 +175,17 @@ describe("the day's codes across every address", () => {
     expect(countCodeDay(day, THERE, T0).ok).toBe(true);
   });
 
-  it("pauses every code once three hundred went out today, until midnight in Bangkok", () => {
-    expect(ALL_DAILY_CODES).toBe(300);
+  it("pauses every code once fifty went out today, until midnight in Bangkok", () => {
+    expect(ALL_DAILY_CODES).toBe(50);
     expect(countCodeDay(today(ALL_DAILY_CODES - 1), HERE, T0).ok).toBe(true);
+    // From any source, one that has sent none included: the pause is the service's, not the source's.
     for (const from of [HERE, THERE]) {
       expect(countCodeDay(today(ALL_DAILY_CODES), from, T0)).toEqual({ ok: false, status: 503, error: "codes_paused",
         retryAfter: toMidnight });
     }
+    // A day that began under the old cap of three hundred and already holds more than fifty is paused too.
+    expect(countCodeDay(today(120), THERE, T0)).toEqual({ ok: false, status: 503, error: "codes_paused",
+      retryAfter: toMidnight });
     // The next day starts again.
     const tomorrow = T0 + toMidnight;
     expect(readCodeDay(today(ALL_DAILY_CODES), tomorrow)).toEqual({ day: codeDayOf(T0) + 1, sent: 0, from: {} });
@@ -206,6 +210,58 @@ describe("the day's codes across every address", () => {
 
   it("is kept under a key the alarm never reads as an address's record", () => {
     expect(CODE_DAY_KEY.startsWith(CODE_KEY_PREFIX)).toBe(false);
+  });
+});
+
+// The owner chose Resend's free plan for the pilot (2 Dec 2026), and the route answers that a code went out whether or
+// not Resend sends it, so the cap must keep what it lets out inside what the plan sends. The plan counts a UTC day and a
+// month; the cap counts a Bangkok day, which starts at 17:00 UTC. These two tests ask as fast as the rules allow and
+// count what goes out, so a cap raised past the plan fails here before it fails in a mailbox. On Pro (docs/turning-on.md,
+// "Email sign-in (E1)"), raise the cap and change the two figures and the two messages below with it.
+describe("the cap against Resend's free plan", () => {
+  /// What the free plan sends (docs/sign-in-options.md, R2): at most this many in a UTC day, and in a month.
+  const FREE_PER_UTC_DAY = 100;
+  const FREE_PER_MONTH = 3_000;
+  const HOUR = 3600;
+  const FIVE_MINUTES = 300;
+  /// Asks go to these in turn, so no source's own twenty gets in the way of the day's cap.
+  const SOURCES = 50;
+
+  /// When each code goes out if someone asks every five minutes from `start` until `end` (epoch seconds), with the day's
+  /// record kept as the auth object keeps it. That is the most the rules let the sender be asked for.
+  function sentBetween(start: number, end: number): number[] {
+    let day = readCodeDay(undefined, start);
+    const out: number[] = [];
+    for (let now = start, i = 0; now < end; now += FIVE_MINUTES, i++) {
+      const decision = countCodeDay(readCodeDay(day, now), tag(`source-${i % SOURCES}`), now);
+      if (decision.ok) {
+        day = decision.today;
+        out.push(now);
+      }
+    }
+    return out;
+  }
+
+  it("sends no more than its hundred in a UTC day, which can hold two Bangkok days' codes", () => {
+    // 3 Dec 2026 in UTC: 00:00 to 17:00 is the last seventeen hours of one Bangkok day, and 17:00 to 24:00, from midnight
+    // in Bangkok, the first seven of the next.
+    const start = Date.UTC(2026, 11, 3) / 1000;
+    const sent = sentBetween(start, start + DAY_SECONDS);
+    expect(sent.length, "ALL_DAILY_CODES is past what Resend's free plan sends in a UTC day: raise it only with a paid plan")
+      .toBeLessThanOrEqual(FREE_PER_UTC_DAY);
+    // Both Bangkok days really do fill inside the one UTC day, so the limit above was tested at its worst.
+    expect(sent.filter((at) => at < start + 17 * HOUR)).toHaveLength(ALL_DAILY_CODES);
+    expect(sent.filter((at) => at >= start + 17 * HOUR)).toHaveLength(ALL_DAILY_CODES);
+  });
+
+  it("sends fewer than its 3,000 in a month, which touches one Bangkok day more than it has days", () => {
+    // December 2026, 31 days in UTC: the Bangkok day that began on 30 Nov at 17:00 UTC is in it, and so is the one that
+    // begins on 31 Dec at 17:00 UTC, so 32 Bangkok days each send their fifty.
+    const start = Date.UTC(2026, 11, 1) / 1000;
+    const sent = sentBetween(start, start + 31 * DAY_SECONDS);
+    expect(sent.length, "ALL_DAILY_CODES is past what Resend's free plan sends in a month: raise it only with a paid plan")
+      .toBeLessThan(FREE_PER_MONTH);
+    expect(sent).toHaveLength(32 * ALL_DAILY_CODES);
   });
 });
 
