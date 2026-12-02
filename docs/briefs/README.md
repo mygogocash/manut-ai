@@ -13,4 +13,7 @@ with `claude-run.sh` beside it, each with its brief on standard input.
 | --- | --- | --- | --- |
 | 99d | `fix/keys-review-2` | [99d-sonnet.md](99d-sonnet.md) | Sonnet on sub2, started 13:30 UTC |
 | 109b | `fix/hooks-review-2` | [109b-opus.md](109b-opus.md) | Opus on sub2, started 13:30 UTC |
+| 202 | `fix/codeql-product` | [202-opus.md](202-opus.md) | Opus on sub4, started 16:20 UTC |
+| 203 | `fix/scanning-in-tests` | [203-sonnet.md](203-sonnet.md) | Sonnet on sub4, started 16:20 UTC |
+| 204 | `fix/dependabot-alerts` | [204-sonnet.md](204-sonnet.md) | Sonnet on sub4, started 16:20 UTC |
 | The lead's routine: one pull request per ticket (the owner, 2 Dec) | `chore/one-pr-per-ticket` | [one-pr-per-ticket-opus.md](one-pr-per-ticket-opus.md) | Opus on sub4, started 10:07 UTC |
