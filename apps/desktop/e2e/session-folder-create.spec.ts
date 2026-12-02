@@ -12,6 +12,9 @@
 // 7. a saved folder that is no longer on disk: New terminal here never lists the row under the dead folder's header.
 //    The shell runs where the host says (home), the row is listed there, the terminal and the folder's group say the
 //    folder no longer exists, and Remove from list still forgets it.
+// 8. Remove from list forgets the folder's source-control choices and the worktree choices that make the app do more (item 99d), and
+//    when storage refuses the list and then refuses to give the choices back, the folder stays and its header says so, in each
+//    language, until removing it again puts them back and removes it.
 // Shots: e2e/__shots__/ (git-ignored), or MANUT_SHOTS=<dir>: folder-create-menu-{en,ko}.png, folder-create-group.png,
 // folder-create-header-menu.png.
 import { expect, test, type Page } from "@playwright/test";
@@ -71,6 +74,23 @@ async function open(page: Page, lang = "en", folders: { collapsed: string[]; ord
 
 /** The source-control choices kept for projects (Settings › Source control › For one project), as the page keeps them. */
 const sourceChoices = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("manut.source.projects") ?? "{}") as Record<string, unknown>);
+/** The worktree choices kept for projects (Settings › Worktrees › For one project), as the page keeps them. */
+const laneChoices = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("manut.worktrees.projects") ?? "{}") as Record<string, unknown>);
+/** Storage that stops taking a key after the writes `window.__takes[key]` it still has (a key not named takes them all), as a full
+ *  disk does: the write throws, as the browser's does. */
+const refusingStorage = (page: Page) =>
+  page.addInitScript(() => {
+    const real = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string) {
+      const takes = (window as unknown as { __takes?: Record<string, number> }).__takes;
+      if (takes && k in takes) {
+        if (takes[k] <= 0) throw new DOMException("full", "QuotaExceededError");
+        takes[k]--;
+      }
+      return real.call(this, k, v);
+    };
+  });
+const setTakes = (page: Page, takes: Record<string, number>) => page.evaluate((t) => ((window as unknown as { __takes?: Record<string, number> }).__takes = t), takes);
 const pick = (page: Page, folder: string | null) => page.evaluate((f) => ((window as unknown as Record<string, unknown>).__manutPickFolder = f), folder);
 /** Right-click TERMINALS where no row, header or control is (its own label's line). */
 const background = (page: Page) => page.getByTestId("side-sessions").click({ button: "right", position: { x: 40, y: 8 } });
@@ -211,12 +231,15 @@ test("the background menu makes a folder group that survives a reload; the heade
   // so whatever is checked out at that path next starts on every project's (99c), but for an own "Automatically pull: off", which
   // a folder that stays on screen must not lose; another folder's stay
   await page.evaluate(([a, b, c]) => localStorage.setItem("manut.source.projects", JSON.stringify({ [a]: { dropCredits: true }, [b]: { mergeMethod: "squash", autoPull: false }, [c]: { autoPull: true } })), [NOTES, NEW, KEPT] as const);
+  // and the worktree choices that make the app do more, which go the same way (item 99d): a prefix stays, and so does an own no
+  await page.evaluate(([a, b, c]) => localStorage.setItem("manut.worktrees.projects", JSON.stringify({ [a]: { remote: true, cleanMerged: true, prefix: "notes/" }, [b]: { cleanMerged: true, remote: false }, [c]: { cleanMerged: true } })), [NOTES, NEW, KEPT] as const);
   await group(page, NOTES).getByTestId("term-group-head").click({ button: "right" });
   await page.getByTestId("term-folder-remove").click();
   await expect(group(page, NOTES)).toHaveCount(0);
   expect(await groups(page)).toEqual([NEW]);
   expect((await saved(page)).added).toEqual([NEW]);
   expect(await sourceChoices(page)).toEqual({ [NEW]: { mergeMethod: "squash", autoPull: false }, [KEPT]: { autoPull: true } });
+  expect(await laneChoices(page)).toEqual({ [NOTES]: { prefix: "notes/" }, [NEW]: { cleanMerged: true, remote: false }, [KEPT]: { cleanMerged: true } });
 
   // New terminal here: the Shell starts in the added folder and fills the main column; back on the Code page, its
   // row takes the quiet line's place
@@ -240,6 +263,8 @@ test("the background menu makes a folder group that survives a reload; the heade
   expect("added" in (await saved(page))).toBe(false);
   // its choices went with it, though its group stays, but for the off, which keeps its group from pulling; the other folder's stay
   expect(await sourceChoices(page)).toEqual({ [NEW]: { autoPull: false }, [KEPT]: { autoPull: true } });
+  // and its merged clean-up, which does more, with them, while its own no stays
+  expect(await laneChoices(page)).toEqual({ [NOTES]: { prefix: "notes/" }, [NEW]: { remote: false }, [KEPT]: { cleanMerged: true } });
   // a folder that is listed only by its session offers no Remove
   await head.click({ button: "right" });
   await expect(folderMenu.getByRole("menuitem")).toHaveText(["New terminal here", "Collapse others", /^Show in /, "New folder…"]);
@@ -433,5 +458,54 @@ for (const [lang, words] of Object.entries(WORDS)) {
     await page.getByTestId("term-folder-remove").click();
     await expect(made).toHaveCount(0);
     await expect(page.getByTestId("session-none")).toBeVisible();
+  });
+}
+
+/** What the folder's header says when its removal could not be put right, in each language (src/i18n/<lang>/term.ts). */
+const STUCK: Record<string, string> = {
+  en: "Could not remove this folder, and its own settings were reset. Right-click it and choose Remove from list to try again.",
+  ko: "이 폴더를 목록에서 빼지 못했고, 프로젝트별 설정도 처음 상태로 돌아갔어요. 우클릭해서 '목록에서 빼기'를 눌러 다시 해 보세요.",
+  ja: "このフォルダを外せず、プロジェクトごとの設定も初期状態に戻りました。右クリックして「リストから外す」でもう一度お試しください。",
+  zh: "未能移除此文件夹，它自己的设置也已恢复为默认值。请右键点击它并选择“从列表中移除”重试。",
+};
+
+for (const [lang, words] of Object.entries(STUCK)) {
+  test(`a removal whose choices could not be put back says so in the folder's header, and removing again finishes it (${lang}, item 99d)`, async ({ page }) => {
+    await refusingStorage(page);
+    await open(page, lang);
+    await background(page);
+    await page.getByTestId("sessions-new-folder").click();
+    const made = group(page, NEW);
+    await expect(made).toBeVisible();
+    await page.evaluate(
+      ([f]) => {
+        localStorage.setItem("manut.source.projects", JSON.stringify({ [f]: { dropCredits: true } }));
+        localStorage.setItem("manut.worktrees.projects", JSON.stringify({ [f]: { remote: true, prefix: "n/" } }));
+      },
+      [NEW] as const,
+    );
+    // storage takes the two writes that forget the choices and then no more: the list is refused, and so is the putting back
+    await setTakes(page, { "manut.term.folders": 0, "manut.source.projects": 1, "manut.worktrees.projects": 1 });
+    await made.getByTestId("term-group-head").click({ button: "right" });
+    await page.getByTestId("term-folder-remove").click();
+    // the folder stays, and its header says why, in place of the line that says it has no terminals
+    await expect(made).toBeVisible();
+    const line = made.getByTestId("term-group-stuck");
+    await expect(line).toHaveText(words);
+    await expect(made.getByTestId("term-group-empty")).toHaveCount(0);
+    const fit = await line.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    expect(fit.scroll).toBeLessThanOrEqual(fit.client);
+    // nothing is hidden: the choices read as forgotten, which is what the line says
+    expect(await sourceChoices(page)).toEqual({});
+    expect(await laneChoices(page)).toEqual({ [NEW]: { prefix: "n/" } });
+    if (lang === "en") await shot(page, "folder-removal-stuck");
+    // storage keeps what it is given again: removing it again puts them back, then removes the folder as asked
+    await setTakes(page, {});
+    await made.getByTestId("term-group-head").click({ button: "right" });
+    await page.getByTestId("term-folder-remove").click();
+    await expect(made).toHaveCount(0);
+    expect((await saved(page)).added ?? []).toEqual([]);
+    expect(await sourceChoices(page)).toEqual({});
+    expect(await laneChoices(page)).toEqual({ [NEW]: { prefix: "n/" } });
   });
 }

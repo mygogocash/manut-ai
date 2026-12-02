@@ -208,7 +208,8 @@ describe("a key pressed while a row waits", () => {
 
   it("says a bare key is not enough, and an F key alone is", () => {
     const out = recordPress(change("details"), press("b", "KeyB"), true);
-    expect(out).toMatchObject({ to: "refused", note: { action: "details", kind: "refused", text: "Hold ⌘, ⌃ or ⌥ with a key." } });
+    // on a Mac ⌥ alone is no way to hold a key for any action (item 99d), so the page does not ask for it
+    expect(out).toMatchObject({ to: "refused", note: { action: "details", kind: "refused", text: "Hold ⌘ or ⌃ with a key." } });
     expect(recordPress(change("details"), press("b", "KeyB"), false)).toMatchObject({ note: { text: "Hold Ctrl or Alt with a key." } });
     expect(recordPress(change("details"), press("F6", "F6"), true)).toEqual({ to: "done" });
   });
@@ -246,9 +247,25 @@ describe("a key pressed while a row waits", () => {
     expect(recordPress(change("member"), press("£", "Digit3", { altKey: true, shiftKey: true }), true)).toEqual({ to: "refused", note: { action: "member", kind: "refused", text: "⌥⇧3 types a character on a Mac. Hold ⌘ or ⌃ as well." } });
     expect(storage.has(KEYS_KEY)).toBe(false);
     expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
-    // it is a Mac's rule: off a Mac Alt and a number is a key, and another action's ⌥ key is still its own to set
+    // it is a Mac's rule: off a Mac Alt and a number is a key
     expect(recordPress(change("member"), press("4", "Digit4", { altKey: true }), false)).toEqual({ to: "done" });
-    expect(recordPress(change("details"), press("d", "KeyD", { altKey: true }), true)).toEqual({ to: "done" });
+  });
+
+  it("refuses ⌥ with no ⌘ or ⌃ for any other action on a Mac too, with the same words, and keeps the key it had: Details on ⌥E would stop é being typed (item 99d)", () => {
+    const text = "⌥E types a character on a Mac. Hold ⌘ or ⌃ as well.";
+    expect(recordPress(change("details"), press("é", "KeyE", { altKey: true }), true)).toEqual({ to: "refused", note: { action: "details", kind: "refused", text } });
+    // Add a key beside the ones it has is told the same way, and ⇧⌥ too
+    expect(recordPress(add("search"), press("E", "KeyE", { altKey: true }), true)).toEqual({ to: "refused", note: { action: "search", kind: "refused", text } });
+    expect(recordPress(change("stop"), press("Ø", "KeyO", { altKey: true, shiftKey: true }), true)).toEqual({ to: "refused", note: { action: "stop", kind: "refused", text: "⌥⇧O types a character on a Mac. Hold ⌘ or ⌃ as well." } });
+    expect(storage.has(KEYS_KEY)).toBe(false);
+    expect(currentKeys(true).details).toEqual(defaultKeys(true).details);
+    // nothing is offered to take, the key being nobody's
+    expect(recordPress(change("details"), press("é", "KeyE", { altKey: true }), true)).not.toHaveProperty("note.take");
+    // off a Mac it is a key, and ⌘ or ⌃ beside the ⌥ is one on a Mac, which types nothing
+    expect(recordPress(change("details"), press("e", "KeyE", { altKey: true }), false)).toEqual({ to: "done" });
+    expect(recordPress(change("search"), press("j", "KeyJ", { altKey: true, metaKey: true }), true)).toEqual({ to: "done" });
+    // an F key, Enter or an arrow types nothing, so ⌥ alone with one is a key as it was (⌥F9 is the pane split's default off a Mac)
+    expect(recordPress(change("stop"), press("F9", "F9", { altKey: true }), true)).toEqual({ to: "done" });
   });
 
   it("refuses ⇧⌘ for the team's nine and the scripts' nine on a Mac, naming the screenshot key that is one of them, and for another action just the key (99c)", () => {
@@ -287,17 +304,18 @@ describe("a key pressed while a row waits", () => {
     expect(recordPress(change("search"), press("3", "Digit3", held), false)).toEqual({ to: "done" });
   });
 
-  it("asks a family on a Mac for ⌘ or ⌃ when no modifier was held, and any other action for ⌘, ⌃ or ⌥ (99c)", () => {
+  it("asks for ⌘ or ⌃ on a Mac when no modifier was held, for a family and for any other action alike, since ⌥ alone is a key for none (99c, 99d)", () => {
     expect(recordPress(change("member"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘ or ⌃ with a key." } });
     expect(recordPress(change("script"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘ or ⌃ with a key." } });
-    expect(recordPress(change("details"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘, ⌃ or ⌥ with a key." } });
+    expect(recordPress(change("details"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "Hold ⌘ or ⌃ with a key." } });
     expect(recordPress(change("member"), press("4", "Digit4"), false)).toMatchObject({ note: { text: "Hold Ctrl or Alt with a key." } });
+    expect(recordPress(change("details"), press("4", "Digit4"), false)).toMatchObject({ note: { text: "Hold Ctrl or Alt with a key." } });
   });
 
   it("says in Japanese that one of the keys named is held, with いずれか, which reads right with two keys as with three (the review of 99c)", () => {
     setLang("ja");
     expect(recordPress(change("member"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "⌘、⌃ のいずれかを押しながらキーを押してください。" } });
-    expect(recordPress(change("details"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "⌘、⌃、⌥ のいずれかを押しながらキーを押してください。" } });
+    expect(recordPress(change("details"), press("4", "Digit4"), true)).toMatchObject({ note: { text: "⌘、⌃ のいずれかを押しながらキーを押してください。" } });
     expect(recordPress(change("details"), press("4", "Digit4"), false)).toMatchObject({ note: { text: "Ctrl、Alt のいずれかを押しながらキーを押してください。" } });
     // the line for a family's digit, which the page shows when the key pressed was not a digit
     expect(t("key.needsDigit", { mods: "⌘、⌃" })).toBe("⌘、⌃ のいずれかを押しながら 1〜9 の数字キーを押してください。");
