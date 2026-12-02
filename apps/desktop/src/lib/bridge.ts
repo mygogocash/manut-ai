@@ -101,7 +101,7 @@ export class BridgeClient implements RuntimeAdapter {
     const id = `r${++this.seq}`;
     return new Promise<OpResult<K>>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: never) => void, reject });
-      ws.send(JSON.stringify({ ...(params ?? {}), id, op }));
+      ws.send(JSON.stringify({ ...params, id, op }));
     });
   }
 

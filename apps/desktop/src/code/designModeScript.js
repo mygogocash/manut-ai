@@ -18,7 +18,7 @@
   if (address.port && (+address.port < 1 || +address.port > 65535)) return;
   if (window.location.origin !== address.origin || window.location.origin === config.parentOrigin) return;
   if (!/^(?:https?:\/\/(?:localhost|127\.0\.0\.1)(?::[0-9]+)?|tauri:\/\/localhost)$/.test(config.parentOrigin)) return;
-  if (/^Win/.test(navigator.platform)) return;
+  if (navigator.platform.startsWith("Win")) return;
 
   var patterns = secrets.whole.concat(secrets.kept).map(function (row) {
     return new RegExp(row[0].split('{names}').join(secrets.names).split('{prefixes}').join(secrets.prefixes), row[1] || '');
@@ -31,7 +31,7 @@
     if (value.length > policy.scanMax) return '[redacted]';
     var lower = value.toLowerCase();
     if (policy.secretPatterns.some(function (word) { return lower.indexOf(word) !== -1; }) ||
-        /data:|\bbearer\s+\S+|(?:[A-Za-z0-9_+\/-]{24,})/i.test(value) ||
+        /data:|\bbearer\s+\S+|(?:[A-Za-z0-9_+/-]{24,})/i.test(value) ||
         patterns.some(function (pattern) { return pattern.test(value); })) return '[redacted]';
     return value.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').slice(0, max);
   }

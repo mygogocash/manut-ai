@@ -40,7 +40,7 @@ describe("a page of a resource's text", () => {
   });
 
   it("ends a page at a line when one is near its end, so a line is not cut for nothing", () => {
-    const text = `${"abcdefghi\n".repeat(1000)}`;
+    const text = "abcdefghi\n".repeat(1000);
     const first = pageOf(bytes(text), 0, 1000, 10_000)!;
     expect(first.text.endsWith("\n")).toBe(true);
     // with no line end near, it is cut at the bytes the field allows
@@ -105,7 +105,7 @@ describe("a resource", () => {
     const r = resourceOf("diff", `token ${KEY} and \ud800 broken`);
     expect(r.text).not.toContain(KEY);
     expect(r.text).not.toMatch(/[\ud800-\udfff]/);
-    expect(clean(`${KEY}`)).not.toContain(KEY);
+    expect(clean(KEY)).not.toContain(KEY);
     expect(new TextDecoder().decode(r.bytes)).toBe(r.text);
   });
 });
