@@ -296,7 +296,8 @@ export function parseChord(s: unknown): Chord | null {
 }
 
 /** The person's own keys as kept (`{ action: ["Meta+KeyK"] }`, an empty list for none), each checked as it is read: an action
- *  or a chord that cannot be read is left out, and its default stays. */
+ *  or a chord that cannot be read, or that is refused now, is left out, and the action goes back to its default, except for a key
+ *  another action has now (below). */
 export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyAction, Chord[]>> {
   let v: unknown;
   try {
@@ -306,29 +307,42 @@ export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyA
   }
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   const out: Partial<Record<KeyAction, Chord[]>> = {};
+  // the actions whose kept keys are left out, whatever the reason: each goes back to its default (below)
   const dropped: KeyAction[] = [];
   for (const a of KEY_ACTIONS) {
     const list = (v as Record<string, unknown>)[a];
-    if (!Array.isArray(list) || list.length > MAX_KEYS) continue;
+    // nothing kept for it: it has its default, as it always did, and that is not a key given up
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.length > MAX_KEYS) {
+      dropped.push(a);
+      continue;
+    }
     // a family keeps its modifiers and the digit 1 only: any other digit read back is the same row of nine, written once
     const chords = list.map((s) => {
       const c = parseChord(s);
       return c && isFamily(a) ? familyChord(c) : c;
     });
     // every key the action stands for is checked, as the setters do (a family's nine, the lane switcher's chord with Shift added)
-    if (chords.some((c) => !c || held(a, [c]).some((k) => reservedFor(k, mac)) || bareKey(a, c) || typesCharacter(a, c, mac))) continue;
-    // a split key kept from before a fixed pane key was refused: left out, so the split goes back to its default (below)
-    if (PANE_ACTIONS.includes(a) && chords.some((c) => c && fixedPaneKey(c, mac))) {
+    const refused = chords.some((c) => !c || held(a, [c]).some((k) => reservedFor(k, mac)) || bareKey(a, c) || typesCharacter(a, c, mac));
+    // and a split key kept from before a fixed pane key was refused
+    if (refused || (PANE_ACTIONS.includes(a) && chords.some((c) => c && fixedPaneKey(c, mac)))) {
       dropped.push(a);
       continue;
     }
     out[a] = chords as Chord[];
   }
-  // a split that went back to its default has no key when another action has that key now, as a key is not shared
+  // An action that went back to its default has no key another action has now, as a key is not shared: a key the person gave up and
+  // someone took (a team on ⌥ that left ⌘3 to Maximise) is not taken back by the default, which would open member 3 from Maximise's
+  // key, or run a saved script from Search's. A family is looked at for all nine of its digits (`takenBy`, `held`), and an action with
+  // two defaults keeps the one nobody has, not neither. What is left of the defaults is kept only when something was taken, so an
+  // action nothing is in the way of stays on its default, whatever the default becomes.
   if (dropped.length) {
     const d = defaultKeys(mac);
     const effective = Object.fromEntries(KEY_ACTIONS.map((a) => [a, out[a] ?? d[a]])) as unknown as Keys;
-    for (const a of dropped) if (d[a].some((c) => takenBy(effective, a, c))) out[a] = [];
+    for (const a of dropped) {
+      const free = d[a].filter((c) => !takenBy(effective, a, c));
+      if (free.length < d[a].length) out[a] = free;
+    }
   }
   return out;
 }

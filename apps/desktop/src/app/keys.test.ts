@@ -524,6 +524,83 @@ describe("a split key is never a fixed pane key (item 99, CodeRabbit's finding o
   });
 });
 
+describe("an action whose kept keys are left out never gets back a key another action has now (the reviews of 99c, CodeRabbit's finding on PR 151)", () => {
+  const kept = (raw: unknown) => JSON.stringify(raw);
+  /** The keys as the app reads them from storage on a Mac (the machine the test runs on decides nothing). */
+  const readOnMac = (raw: unknown) => {
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    storage.set(KEYS_KEY, kept(raw));
+    forgetKeys();
+    return currentKeys(true);
+  };
+
+  it("leaves the team no key when it was on ⌥ and Maximise has ⌘3, so ⌘3 stays Maximise's and does not open member 3", () => {
+    // #129's page told the person to hold ⌥ for the team; with ⌘1 to ⌘9 free they gave Maximise ⌘3. ⌥ is refused now, and the team's
+    // default is ⌘1 to ⌘9, which Maximise has one of
+    const raw = { member: ["Alt+Digit1"], graph: ["Meta+Digit3"] };
+    expect(parseKeys(kept(raw), true)).toEqual({ graph: [c("Digit3", { meta: true })], member: [] });
+    const keys = readOnMac(raw);
+    expect(keys.member).toEqual([]);
+    expect(shortcutFor(press("3", "Digit3", { metaKey: true }), true)).toEqual({ kind: "graph" });
+    expect(shortcutFor(press("2", "Digit2", { metaKey: true }), true)).toBeNull();
+    // the row shows the team as changed and with no key, and Reset names the action that has the key, as for any key
+    expect(changedKeys(keys, defaultKeys(true))).toContain("member");
+    expect(resetKeys("member", true)).toEqual({ ok: false, why: "taken", by: "graph", chord: c("Digit1", { meta: true }) });
+    // once Maximise gives ⌘3 up, Reset gives the team its nine back
+    removeKey("graph", c("Digit3", { meta: true }), true);
+    expect(resetKeys("member", true)).toEqual({ ok: true });
+    expect(currentKeys(true).member).toEqual(defaultKeys(true).member);
+  });
+
+  it("leaves the scripts no key when they were on ⌥ and Search has ⌃3, so ⌃3 is Search's and runs no saved script", () => {
+    const raw = { script: ["Alt+Digit1"], search: ["Ctrl+Digit3"] };
+    expect(parseKeys(kept(raw), true)).toEqual({ search: [c("Digit3", { ctrl: true })], script: [] });
+    const keys = readOnMac(raw);
+    expect(keys.script).toEqual([]);
+    expect(terminalScriptIndex(press("3", "Digit3", { ctrlKey: true }))).toBeNull();
+    expect(shortcutFor(press("3", "Digit3", { ctrlKey: true }), true)).toEqual({ kind: "search" });
+  });
+
+  it("looks at all nine of a family's digits, and not only the one it keeps", () => {
+    for (let d = 1; d <= 9; d++) {
+      expect(parseKeys(kept({ member: ["Alt+Digit1"], graph: [`Meta+Digit${d}`] }), true), `⌘${d}`).toEqual({ graph: [c(`Digit${d}`, { meta: true })], member: [] });
+      expect(parseKeys(kept({ script: ["Alt+Digit1"], search: [`Ctrl+Digit${d}`] }), true), `⌃${d}`).toEqual({ search: [c(`Digit${d}`, { ctrl: true })], script: [] });
+    }
+  });
+
+  it("does so whatever the reason the kept keys were left out", () => {
+    // Search's default is ⌘K, which Details has now; Search's own kept keys were left out for one reason or another
+    const reasons: [string, unknown][] = [
+      ["a key macOS keeps", ["Meta+KeyQ"]],
+      ["a key text editing keeps", ["Meta+KeyC"]],
+      ["a key that is none", ["Hyper+KeyK"]],
+      ["a bare key", ["KeyK"]],
+      ["more keys than an action may have", ["Meta+KeyU", "Meta+KeyI", "Meta+KeyO", "Meta+KeyY", "Meta+KeyB"]],
+      ["a value that is no list", "Meta+KeyU"],
+      ["a null", null],
+    ];
+    for (const [why, search] of reasons) expect(parseKeys(kept({ search, details: ["Meta+KeyK"] }), true), why).toEqual({ details: [c("KeyK", { meta: true })], search: [] });
+    // a split's key that is a fixed pane key, as before; the lane switcher on ⌘5, whose Shift variant is the screenshot's
+    expect(parseKeys(kept({ "terminal-split-right": ["Meta+Shift+Enter"], details: ["Meta+KeyD"] }), true)).toEqual({ details: [c("KeyD", { meta: true })], "terminal-split-right": [] });
+    expect(parseKeys(kept({ "lane-switcher": ["Meta+Digit5"], search: ["Meta+Alt+KeyL"] }), true)).toEqual({ search: [c("KeyL", { meta: true, alt: true })], "lane-switcher": [] });
+  });
+
+  it("gives the default back when no other action has it, and an action with nothing kept stays on its default", () => {
+    expect(parseKeys(kept({ member: ["Alt+Digit1"], graph: ["Meta+KeyU"] }), true)).toEqual({ graph: [c("KeyU", { meta: true })] });
+    // another action on a digit with other modifiers is in nobody's way
+    expect(parseKeys(kept({ member: ["Alt+Digit1"], graph: ["Ctrl+Digit3"] }), true)).toEqual({ graph: [c("Digit3", { ctrl: true })] });
+    // the team and the scripts may share their keys, so a team on ⌃ is not in the scripts' way
+    expect(parseKeys(kept({ script: ["Alt+Digit1"], member: ["Ctrl+Digit1"] }), true)).toEqual({ member: [c("Digit1", { ctrl: true })] });
+    // an action nothing was kept for is not read as one that was given up: it has its default whoever has the key too
+    expect(parseKeys(kept({ graph: ["Meta+Digit3"] }), true)).toEqual({ graph: [c("Digit3", { meta: true })] });
+  });
+
+  it("keeps the default nobody has when an action has two (New chat: ⌘N and ⌘T), and not neither", () => {
+    expect(parseKeys(kept({ "new-session": ["Meta+KeyQ"], details: ["Meta+KeyT"] }), true)).toEqual({ details: [c("KeyT", { meta: true })], "new-session": [c("KeyN", { meta: true })] });
+    expect(parseKeys(kept({ "new-session": ["Meta+KeyQ"], details: ["Meta+KeyU"] }), true)).toEqual({ details: [c("KeyU", { meta: true })] });
+  });
+});
+
 describe("AltGr is never a Ctrl+Alt shortcut (item 99, CodeRabbit's finding on PR 129)", () => {
   const withAltGr = (e: P): P => ({ ...e, getModifierState: (k: string) => k === "AltGraph" });
 
