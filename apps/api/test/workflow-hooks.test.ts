@@ -2164,4 +2164,90 @@ describe("what CodeRabbit's fourth review of #161 left (item 109b)", () => {
     expect((await copy).status).toBe(200);
     expect((await storedIn(hookStub(id))).seenCount).toBe(1);
   });
+
+  it("settles a new secret a delivery was signed with though the secret was sealed again while the delivery was checked", async () => {
+    const { mac, id } = await macWithHook();
+    const renewed = "a-new-secret-sealed-again-while-a-delivery-is-checked";
+    expect(await keepHook(mac, id, "github", renewed)).toEqual({ t: "hook", v: 1, id });
+    expect((await claimOf(id)).before).toBeDefined();
+    // the operator's rotation: the new key in CRED_KEY, the old one moved to CRED_KEY_PREVIOUS
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: VAULT_KEY });
+    // held where the delivery tells its relay the seal opens: after it read the claim, before it checks the signature
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("sealTold", true));
+    let reached = false;
+    const answered = gate();
+    await relayStandIn(id, async (request, real) => {
+      if (new URL(request.url).pathname !== "/hook-check") return real.fetch(request);
+      reached = true;
+      await answered.wait;
+      return new Response(null, { status: 200 });
+    });
+    // signed with the new secret, which shows GitHub holds it now
+    const delivery = deliverGitHub(id, pullRequest(), { secret: renewed });
+    await vi.waitFor(() => expect(reached).toBe(true));
+    try {
+      // The operator's walk seals both secrets again under the new key meanwhile. Its body was made while another request
+      // was in the object, so only its status is read.
+      const walked = await hookStub(id).fetch(new Request("https://hook/reseal", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }),
+      }));
+      expect(walked.status).toBe(200);
+      expect((await claimOf(id)).sealed.keyTag).toBe(await keyTag(NEW_KEY));
+    } finally {
+      answered.open();
+    }
+    expect((await delivery).status).toBe(200);
+    expect(((await mac.next()) as Message).t).toBe("delivery");
+    // Settled, as it would have been with no re-seal (CodeRabbit on #161): the secret before is no longer kept, so GitHub's
+    // old secret no longer opens the address.
+    const claim = await claimOf(id);
+    expect(claim.before).toBeUndefined();
+    expect(claim.fresh).toBeFalsy();
+    await bare(await deliverGitHub(id, pullRequest()), 401);
+  });
+
+  it("settles nothing when a new secret was kept while a delivery signed with the one it replaced was checked", async () => {
+    const { mac, id } = await macWithHook();
+    // held where the delivery tells its relay the seal opens: after it read the claim, before it checks the signature
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("sealTold", true));
+    let reached = false;
+    const answered = gate();
+    await relayStandIn(id, async (request, real) => {
+      if (new URL(request.url).pathname !== "/hook-check") return real.fetch(request);
+      reached = true;
+      await answered.wait;
+      return new Response(null, { status: 200 });
+    });
+    // signed with the secret GitHub holds, the address's own when the delivery came
+    const delivery = deliverGitHub(id, pullRequest());
+    await vi.waitFor(() => expect(reached).toBe(true));
+    try {
+      // the person presses New secret meanwhile: the secret the delivery was signed with becomes the one before
+      expect(await keepHook(mac, id, "github", "a-new-secret-kept-while-a-delivery-is-checked")).toEqual({ t: "hook", v: 1, id });
+    } finally {
+      answered.open();
+    }
+    // Taken, under the secret before, which settles nothing: nothing shows GitHub holds the new one yet. Its body was made
+    // while another request was in the object, so only its status is read.
+    expect((await delivery).status).toBe(200);
+    expect(((await mac.next()) as Message).t).toBe("delivery");
+    const claim = await claimOf(id);
+    expect(claim.before).toBeDefined();
+    expect(claim.fresh).toBe(true);
+    await bare(await deliverGitHub(id, pullRequest()), 200);
+  });
+
+  it("settles a new secret on GitHub's ping signed with it, though the ping is taken by nothing", async () => {
+    const { mac, id } = await macWithHook();
+    const renewed = "a-new-secret-github-pinged-with";
+    expect(await keepHook(mac, id, "github", renewed)).toEqual({ t: "hook", v: 1, id });
+    expect((await claimOf(id)).before).toBeDefined();
+    await bare(await deliverGitHub(id, JSON.stringify({ zen: "Keep it logically awesome.", hook_id: 1 }), { event: "ping", secret: renewed }), 200);
+    const claim = await claimOf(id);
+    expect(claim.before).toBeUndefined();
+    expect(claim.fresh).toBeFalsy();
+    expect(Object.keys(await storedIn(hookStub(id))).filter((key) => key.startsWith("seen:"))).toEqual([]);
+    // GitHub's old secret no longer opens the address
+    await bare(await deliverGitHub(id, pullRequest()), 401);
+  });
 });

@@ -242,6 +242,9 @@ function signedWith(checked: Checked): boolean {
   return !("answer" in checked) || checked.answer !== 401;
 }
 
+/// Where a claim keeps the secret a delivery was signed with (`keeps`): as its secret now, or as the one before it.
+type Kept = { claim: Claim; slot: "sealed" | "before" };
+
 export class HookObject extends DurableObject {
   /// At most this many deliveries taken by one address in a clock hour (item 109b), static so tests can shorten it. A host
   /// id needs no account (threat model RT-1), so anyone can own an address with a secret they chose and sign unique
@@ -710,21 +713,29 @@ export class HookObject extends DurableObject {
       ? checkGitHub(key, raw, request.headers, now)
       : checkStripe(key, raw, request.headers, now);
     let checked = await check(secret);
+    const current = signedWith(checked);
     // The secret the delivery was signed with, and the seal it was opened from, which the claim must still keep when the
     // delivery is taken.
     let signed = secret;
     let matched: SealedSecret = claim.sealed;
-    if (signedWith(checked)) {
-      if (claim.before !== undefined || claim.fresh) await this.settle(claim);
-    } else if (previous !== null && claim.before !== undefined) {
+    if (!current && previous !== null && claim.before !== undefined) {
       checked = await check(previous);
       signed = previous;
       matched = claim.before;
     }
+    // Signed with neither secret, or with the one before and answered without being taken: nothing to settle or take.
+    if ("answer" in checked && !current) return empty(checked.answer);
+    const kept = await this.keeps(matched, signed);
+    // Signed with the secret the claim holds now, which settles it, however the delivery is answered (GitHub's ping too).
+    // The secret is followed, not its seal, so one sealed again while the delivery was checked is settled as well
+    // (CodeRabbit on #161). One signed with the secret before settles nothing, nor one whose secret a new one replaced
+    // meanwhile: the new one is not shown to be held.
+    if (typeof kept === "object" && kept.slot === "sealed" && (kept.claim.before !== undefined || kept.claim.fresh)) {
+      await this.ctx.storage.put("claim", settled(kept.claim));
+    }
     if ("answer" in checked) return empty(checked.answer);
     const seen = `seen:${checked.delivery}`;
-    const kept = await this.keeps(matched, signed);
-    if (kept !== "kept") {
+    if (typeof kept !== "object") {
       // A copy of a delivery taken is a repeat, whatever became of the secret it was signed with since. Otherwise an
       // address let go meanwhile answers as one nobody keeps, and a secret no longer kept 503 rather than 401: the sender
       // signed with what the address held when the delivery came.
@@ -779,35 +790,28 @@ export class HookObject extends DurableObject {
     }
   }
 
-  /// Settles the secret now (item 109b), if the claim still holds `claim`'s: no longer fresh, and the one before it no longer
-  /// kept.
-  private async settle(claim: Claim): Promise<void> {
-    const held = await this.ctx.storage.get<StoredClaim>("claim");
-    if (held && isSealedClaim(held) && (held.before !== undefined || held.fresh) && sameSeal(held.sealed, claim.sealed)) {
-      await this.ctx.storage.put("claim", settled(held));
-    }
-  }
-
-  /// Whether the claim as it is now still keeps `secret`, which `seal` held when a delivery was checked with it: "gone"
-  /// when the address was let go meanwhile, "dropped" when the claim no longer keeps that secret (CodeRabbit on #161).
-  /// Opening the secrets and checking the signature let other requests in. A confirm or a new secret meanwhile drops a
-  /// secret; a re-seal (the operator's walk, the daily check, or another delivery mending a seal under the previous key)
-  /// seals the same secret again, and only opening the claim's seals tells the two apart. So a seal that changed is
-  /// opened, and the claim read again: the secret is kept if the claim still holds the seal it was found under. A claim
-  /// that changes under every try is taken as one that dropped it. "kept" comes straight after a read of the claim, with
-  /// nothing awaited after it.
-  private async keeps(seal: SealedSecret, secret: string): Promise<"kept" | "gone" | "dropped"> {
+  /// Where the claim as it is now keeps `secret`, which `seal` held when a delivery was checked with it, and the claim as
+  /// read then: "gone" when the address was let go meanwhile, "dropped" when the claim no longer keeps that secret
+  /// (CodeRabbit on #161). Opening the secrets and checking the signature let other requests in. A confirm or a new
+  /// secret meanwhile drops a secret; a re-seal (the operator's walk, the daily check, or another delivery mending a seal
+  /// under the previous key) seals the same secret again, and only opening the claim's seals tells the two apart. So a
+  /// seal that changed is opened, and the claim read again: the secret is kept if the claim still holds the seal it was
+  /// found under. A claim that changes under every try is taken as one that dropped it. A claim it hands back was read
+  /// with nothing awaited after it.
+  private async keeps(seal: SealedSecret, secret: string): Promise<Kept | "gone" | "dropped"> {
     const env = this.hookEnv;
     let held = seal;
     for (let tries = 0; tries < 3; tries++) {
       const live = await this.ctx.storage.get<StoredClaim>("claim");
       if (!live || !isSealedClaim(live)) return "gone";
-      const seals = [live.sealed, live.before].filter((kept): kept is SealedSecret => kept !== undefined);
-      if (seals.some((kept) => sameSeal(kept, held))) return "kept";
-      const opened = await Promise.all(seals.map((kept) => openSecret(kept, env.CRED_KEY ?? "", env.CRED_KEY_PREVIOUS).catch(() => null)));
+      const seals: Array<[Kept["slot"], SealedSecret]> = [["sealed", live.sealed]];
+      if (live.before !== undefined) seals.push(["before", live.before]);
+      const same = seals.find(([, kept]) => sameSeal(kept, held));
+      if (same !== undefined) return { claim: live, slot: same[0] };
+      const opened = await Promise.all(seals.map(([, kept]) => openSecret(kept, env.CRED_KEY ?? "", env.CRED_KEY_PREVIOUS).catch(() => null)));
       const found = seals[opened.indexOf(secret)];
       if (found === undefined) return "dropped";
-      held = found;
+      held = found[1];
     }
     return "dropped";
   }
