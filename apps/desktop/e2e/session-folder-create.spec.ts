@@ -24,6 +24,7 @@ const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 const NEW = "/home/you/code/new-app";
 const NOTES = "/home/you/notes";
+const KEPT = "/home/you/code/kept-app";
 
 async function mock(op: string): Promise<void> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -68,6 +69,8 @@ async function open(page: Page, lang = "en", folders: { collapsed: string[]; ord
   await openCode(page);
 }
 
+/** The source-control choices kept for projects (Settings › Source control › For one project), as the page keeps them. */
+const sourceChoices = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("manut.source.projects") ?? "{}") as Record<string, unknown>);
 const pick = (page: Page, folder: string | null) => page.evaluate((f) => ((window as unknown as Record<string, unknown>).__manutPickFolder = f), folder);
 /** Right-click TERMINALS where no row, header or control is (its own label's line). */
 const background = (page: Page) => page.getByTestId("side-sessions").click({ button: "right", position: { x: 40, y: 8 } });
@@ -204,12 +207,15 @@ test("the background menu makes a folder group that survives a reload; the heade
   expect(await groups(page)).toEqual([NOTES, NEW]);
   expect((await saved(page)).added).toEqual([NOTES, NEW]);
 
-  // Remove from list: the empty folder leaves the list, the other stays
+  // Remove from list: the empty folder leaves the list, the other stays. The choices kept for a folder's source control go with it,
+  // so whatever is checked out at that path next starts on every project's (99c); another folder's stay
+  await page.evaluate(([a, b, c]) => localStorage.setItem("manut.source.projects", JSON.stringify({ [a]: { dropCredits: true }, [b]: { mergeMethod: "squash" }, [c]: { autoPull: true } })), [NOTES, NEW, KEPT] as const);
   await group(page, NOTES).getByTestId("term-group-head").click({ button: "right" });
   await page.getByTestId("term-folder-remove").click();
   await expect(group(page, NOTES)).toHaveCount(0);
   expect(await groups(page)).toEqual([NEW]);
   expect((await saved(page)).added).toEqual([NEW]);
+  expect(await sourceChoices(page)).toEqual({ [NEW]: { mergeMethod: "squash" }, [KEPT]: { autoPull: true } });
 
   // New terminal here: the Shell starts in the added folder and fills the main column; back on the Code page, its
   // row takes the quiet line's place
@@ -231,6 +237,8 @@ test("the background menu makes a folder group that survives a reload; the heade
   await expect(group(page, NEW).locator(".ss-row.tr")).toHaveCount(1);
   // the record is as it was before any folder was added: no `added` field
   expect("added" in (await saved(page))).toBe(false);
+  // its choices went with it, though its group stays, and the other folder's did not
+  expect(await sourceChoices(page)).toEqual({ [KEPT]: { autoPull: true } });
   // a folder that is listed only by its session offers no Remove
   await head.click({ button: "right" });
   await expect(folderMenu.getByRole("menuitem")).toHaveText(["New terminal here", "Collapse others", /^Show in /, "New folder…"]);

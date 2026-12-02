@@ -2,7 +2,7 @@
 // hand-edited value is read, that a project follows every project's choice for what it leaves out, and that its choices reach what
 // reads them with the project. The global choices are code/AutoPull.test.tsx's.
 import { beforeEach, describe, expect, it } from "vitest";
-import { parseProjectSource, projectSource, projectsWithOwnSource, setProjectSource, setSourceSettings, SOURCE_DEFAULTS, sourceSettings, startMethod } from "./sourceControl";
+import { forgetProjectSource, parseProjectSource, projectSource, projectsWithOwnSource, setProjectSource, setSourceSettings, SOURCE_DEFAULTS, sourceSettings, sourceSettingsOf, startMethod } from "./sourceControl";
 
 const store = new Map<string, string>();
 beforeEach(() => {
@@ -128,5 +128,64 @@ describe("a project's choices", () => {
     expect(sourceSettings("/w/shop")).toEqual(sourceSettings());
     store.set("manut.source.projects", "{broken");
     expect(projectsWithOwnSource()).toEqual([]);
+  });
+});
+
+describe("a repository that several project folders hold (the lead's review of item 99, 99c)", () => {
+  it("takes each choice from the first of its folders, in path order, that set its own, and every project's where none did", () => {
+    setSourceSettings({ autoPull: false, mergeMethod: "merge", dropCredits: false });
+    setProjectSource("/w/site-b", { mergeMethod: "squash", dropCredits: true });
+    setProjectSource("/w/site-a", { mergeMethod: "rebase" });
+    // the method is site-a's (first in path order), the credits are site-b's (the only one that set them), the pull is every project's
+    expect(sourceSettingsOf(["/w/site-b", "/w/site-a"])).toEqual({ ...sourceSettings(), mergeMethod: "rebase", dropCredits: true });
+    expect(sourceSettingsOf(["/w/site-b", "/w/site-a"]).autoPull).toBe(false);
+    // the same answer whichever clone the app listed first
+    expect(sourceSettingsOf(["/w/site-a", "/w/site-b"])).toEqual(sourceSettingsOf(["/w/site-b", "/w/site-a"]));
+    // and every project's choice reaches what no clone set
+    setSourceSettings({ autoPull: true });
+    expect(sourceSettingsOf(["/w/site-a", "/w/site-b"]).autoPull).toBe(true);
+  });
+
+  it("counts a choice set to off as set, so it wins over every project's on and over a later clone's on", () => {
+    setSourceSettings({ dropCredits: true });
+    setProjectSource("/w/site-b", { dropCredits: false });
+    expect(sourceSettingsOf(["/w/site-a", "/w/site-b"]).dropCredits).toBe(false);
+    setProjectSource("/w/site-c", { dropCredits: true });
+    expect(sourceSettingsOf(["/w/site-a", "/w/site-b", "/w/site-c"]).dropCredits).toBe(false);
+  });
+
+  it("is that project's alone for one folder and every project's for none, and a folder spelled two ways is one", () => {
+    setSourceSettings({ mergeMethod: "merge" });
+    setProjectSource("/w/site-a", { mergeMethod: "squash" });
+    expect(sourceSettingsOf(["/w/site-a"])).toBe(sourceSettings("/w/site-a"));
+    expect(sourceSettingsOf([])).toBe(sourceSettings());
+    expect(sourceSettingsOf(["/w/site-a", "/w/site-a/"])).toEqual(sourceSettings("/w/site-a"));
+    // a project that set none beside one that did takes the one that did
+    expect(startMethod(sourceSettingsOf(["/w/site-z", "/w/site-a"]))).toBe("squash");
+  });
+});
+
+describe("forgetting a project's choices (the lead's review of item 99, 99c)", () => {
+  it("drops that project's and no other's, however its folder is spelled, and the project follows every project's again", () => {
+    setSourceSettings({ mergeMethod: "merge" });
+    setProjectSource("/w/shop", { mergeMethod: "squash", dropCredits: true });
+    setProjectSource("/w/other", { autoPull: true });
+    expect(sourceSettings("/w/shop").mergeMethod).toBe("squash");
+    forgetProjectSource("/w/shop/");
+    expect(JSON.parse(store.get("manut.source.projects")!)).toEqual({ "/w/other": { autoPull: true } });
+    expect(projectsWithOwnSource()).toEqual(["/w/other"]);
+    // whatever is checked out at that path next starts with none of them: the same object as every project's, not the one kept for it
+    expect(sourceSettings("/w/shop")).toBe(sourceSettings());
+    expect(startMethod(sourceSettings("/w/shop"))).toBe("merge");
+    expect(projectSource("/w/other")).toEqual({ autoPull: true });
+  });
+
+  it("does nothing, and writes nothing, for a project that set none of its own", () => {
+    setProjectSource("/w/other", { autoPull: true });
+    const before = store.get("manut.source.projects");
+    forgetProjectSource("/w/never-set");
+    expect(store.get("manut.source.projects")).toBe(before);
+    forgetProjectSource("");
+    expect(store.get("manut.source.projects")).toBe(before);
   });
 });

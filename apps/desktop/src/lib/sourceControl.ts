@@ -137,6 +137,19 @@ export function sourceSettings(project?: string): SourceSettings {
   return value;
 }
 
+/** The choices for a request of a repository that more than one project folder holds: two checkouts of one repository are two
+ *  projects, each with choices of its own, and a Tasks row is the repository's, not one checkout's (item 99c). Each of the three is the
+ *  first of `projects`, in path order, that set its own, else every project's, so a choice set for one clone is not lost because another
+ *  clone was listed first, and two clones that disagree give the same answer whichever the app listed first this run. One project is
+ *  that project's alone, and none is every project's. */
+export function sourceSettingsOf(projects: readonly string[]): SourceSettings {
+  if (projects.length < 2) return sourceSettings(projects[0]);
+  const every = sourceSettings();
+  const owns = [...new Set(projects.map(pathKey))].sort().map(projectSource);
+  const first = <K extends keyof ProjectSource>(field: K): ProjectSource[K] | undefined => owns.find((o) => o[field] !== undefined)?.[field];
+  return { ...every, autoPull: first("autoPull") ?? every.autoPull, mergeMethod: first("mergeMethod") ?? every.mergeMethod, dropCredits: first("dropCredits") ?? every.dropCredits };
+}
+
 export function setSourceSettings(patch: Partial<SourceSettings>): void {
   write(KEY, JSON.stringify(parseSource(JSON.stringify({ ...sourceSettings(), ...patch }))));
   listeners.emit();
@@ -159,6 +172,18 @@ export function setProjectSource(project: string, patch: { [K in keyof ProjectSo
   listeners.emit();
   const kept = projectSource(project) as Record<string, unknown>;
   return Object.entries(patch).every(([k, v]) => (v === null || v === undefined ? kept[k] === undefined : kept[k] === v));
+}
+
+/** Forgets project `project`'s own choices, as when its folder is removed from the list (sessions/removeFromList.ts): they are kept by
+ *  the folder's path, so ones left behind would be inherited by whatever is checked out at that path next (item 99c). Nothing else changes. */
+export function forgetProjectSource(project: string): void {
+  const all = { ...allProjectSource() };
+  const key = pathKey(project);
+  if (!all[key]) return;
+  delete all[key];
+  write(PROJECTS_KEY, JSON.stringify(all));
+  merged.delete(key);
+  listeners.emit();
 }
 
 /** The settings now, drawn again when they change: every project's, or project `project`'s. */

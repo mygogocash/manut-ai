@@ -1,7 +1,7 @@
 // Tasks › Pull requests (item 100): the readiness order with every state, the list of every project's repository read once each,
 // what is noted for the lanes' rows, and when the list is read again (at most once a minute while shown, never while hidden).
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BoardWatch, due, readiness, READINESS, REFRESH_MS, rowOf, sortRows, type BoardRow } from "./board";
+import { BoardWatch, due, foldersOfRepo, readiness, READINESS, REFRESH_MS, rowOf, sortRows, type BoardRow } from "./board";
 import { MaskingTaskHost, type TaskHost } from "./host";
 import { pullFor, resetPulls } from "./pulls";
 import type { PullRow, TaskChecks } from "./types";
@@ -122,6 +122,33 @@ describe("the list of every project's requests", () => {
     now += 1;
     await w.tick();
     expect(board).toHaveBeenCalledTimes(4);
+  });
+
+  it("gives each row every folder that is a checkout of its repository, in path order, whichever order the projects came in (99c)", async () => {
+    const { host } = fakeHost(
+      { "github:shop/site": [pull(41)], "github:Shop/Site": [pull(41)], "gitlab:shop/sub/app": [pull(7)] },
+      { "/b/site-copy": { source: "github", repo: "shop/site" }, "/a/site": { source: "github", repo: "Shop/Site" }, "/c/app": { source: "gitlab", repo: "shop/sub/app" }, "/d/notes": null },
+    );
+    const w = new BoardWatch(host, () => true, () => 1);
+    await w.setProjects(["/b/site-copy", "/a/site", "/c/app", "/d/notes"]);
+    const site = w.get().rows.find((r) => r.pull.number === 41)!;
+    // the row is listed for the first project found, where the shell is asked, and names both clones for their own choices
+    expect(site.folder).toBe("/b/site-copy");
+    expect(site.folders).toEqual(["/a/site", "/b/site-copy"]);
+    expect(w.get().rows.find((r) => r.pull.number === 7)?.folders).toEqual(["/c/app"]);
+    // another order of the same projects, the clone that spells the name with capitals now first, names them in the same order
+    await w.setProjects(["/c/app", "/a/site", "/b/site-copy"]);
+    const again = w.get().rows.find((r) => r.pull.number === 41)!;
+    expect(again.folder).toBe("/a/site");
+    expect(again.folders).toEqual(["/a/site", "/b/site-copy"]);
+  });
+
+  it("names a repository's folders from what was found, and none for a repository no project has", () => {
+    const found = { "/z/site": "github:shop/site", "/a/site": "github:shop/site", "/c/app": "gitlab:shop/sub/app" };
+    expect(foldersOfRepo(found, "github", "Shop/Site")).toEqual(["/a/site", "/z/site"]);
+    expect(foldersOfRepo(found, "gitlab", "shop/sub/app")).toEqual(["/c/app"]);
+    expect(foldersOfRepo(found, "github", "shop/other")).toEqual([]);
+    expect(foldersOfRepo({}, "github", "shop/site")).toEqual([]);
   });
 
   it("never reads while hidden, and reads at once on coming back when the last read is a minute old", async () => {

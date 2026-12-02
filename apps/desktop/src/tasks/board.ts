@@ -52,7 +52,11 @@ export const reviewWord = (p: { review?: PullRow["review"] }): string => (p.revi
 export interface BoardRow {
   source: CliSource;
   repo: string;
+  /** The first project folder of the repository, where the shell is asked to act for the request. */
   folder: string;
+  /** Every project folder that is a checkout of the repository, in path order (two clones of one repository are two projects, each with
+   *  source-control choices of its own, lib/sourceControl.ts), which `folder` is one of. A row made before the folders were found has none. */
+  folders?: readonly string[];
   pull: PullRow;
 }
 
@@ -95,6 +99,15 @@ const EMPTY: BoardState = { rows: [], others: [], errors: [], repos: null, other
 
 /** A repository as `BoardState.folders` names it. */
 export const repoKey = (source: CliSource, repo: string): string => `${source}:${repo.toLowerCase()}`;
+
+/** Every project folder of `folders` (`BoardState.folders`) that is a checkout of `repo` of `source`, in path order, so the same
+ *  folders come first whichever the app listed first this run. */
+export const foldersOfRepo = (folders: Readonly<Record<string, string>>, source: CliSource, repo: string): string[] => {
+  const key = repoKey(source, repo);
+  return Object.keys(folders)
+    .filter((f) => folders[f] === key)
+    .sort();
+};
 
 /** The list of every project's open requests, and when to read it again. It uses the host it is given and keeps nothing on disk. */
 export class BoardWatch {
@@ -182,7 +195,9 @@ export class BoardWatch {
         ...repos.map(async (r) => {
           try {
             const b = await board(r.source, r.repo);
-            for (const pull of b.items) rows.push({ ...r, pull });
+            // the row is the repository's, which every clone of it holds: each keeps its own source-control choices (code/PullMerge.tsx)
+            const clones = foldersOfRepo(this.state.folders, r.source, r.repo);
+            for (const pull of b.items) rows.push({ ...r, ...(clones.length ? { folders: clones } : {}), pull });
             notePulls(r.source, r.repo, b.items, at, !b.more);
           } catch (e) {
             errors.push({ source: r.source, repo: r.repo, error: e instanceof Error ? e.message : String(e) });
