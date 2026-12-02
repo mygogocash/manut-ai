@@ -272,6 +272,15 @@ describe("forgetting a project's choices (the lead's review of item 99, 99c)", (
     expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash", dropCredits: true });
   });
 
+  it("gives back nothing that it did not take, whoever cleared what stayed: another window's setters write the same storage and are not seen here (CodeRabbit's finding on PR 160)", () => {
+    setProjectSource("/w/shop", { autoPull: false, mergeMethod: "squash" });
+    const forgot = forgetProjectSource("/w/shop");
+    // another window clears the own off, which this window's setters never saw
+    store.set("manut.source.projects", JSON.stringify({}));
+    expect(forgot!.undo()).toBe(true);
+    expect(projectSource("/w/shop")).toEqual({ mergeMethod: "squash" });
+  });
+
   it("does not put back a choice the person reset to every project's meanwhile, which leaves no trace in what is stored, and puts back the others (CodeRabbit's finding on PR 160)", () => {
     setProjectSource("/w/shop", { mergeMethod: "squash", dropCredits: true });
     const forgot = forgetProjectSource("/w/shop");
