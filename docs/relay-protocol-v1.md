@@ -333,7 +333,8 @@ The rules:
   whether its card should ask for a secret (item 109b; an internal call, never on a socket): when its seal opens under
   no configured key, or when the only secret it keeps is a new one nobody confirmed. The relay answers 410 for an
   address it does not keep, and the object forgets it only on that answer: a release that never arrived (the relay
-  forgot the Mac after 30 days, or the release failed) leaves an address for at most a day. A 404 is no such answer: a
+  forgot the Mac after 30 days, or the release failed) leaves an address for at most a day while the relay answers, and
+  a day more for each daily check it does not. A 404 is no such answer: a
   relay object still running code from before item 109b gives it for a path it does not know, and the address stays. A
   delivery asks the same once that state changes. While webhooks are off the relay answers 503, which leaves the address
   as it is. A change is kept with the address under `hooks` and sent to the Mac as `unreadable`, the whole list. A `hook`

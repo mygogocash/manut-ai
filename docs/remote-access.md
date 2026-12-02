@@ -692,9 +692,10 @@ careful and asks before anything that matters. Stop this address, or Stop allowi
 already going is ended by Stop after this step or by closing its lane (Stop allowing alone lets it finish). Letting an address go at
 the server is best effort: an address's object that never hears its release keeps the secret, sealed, until its next
 delivery or its next daily check, whichever comes first, when its Mac's relay object says it no longer keeps it and the
-address forgets everything (item 109b). So an address outlives its release by at most a day, and one whose Mac the
-relay forgot (after 30 days) by at most a day after that; a relay object that does not answer then, or answers 503
-because webhooks are off there, leaves it for another day. A relay object stopped while a new
+address forgets everything (item 109b), on that relay object's 410 and no other answer. So an address outlives its
+release by at most a day while its Mac's relay object answers, and one whose Mac the relay forgot (after 30 days) by at
+most a day after that; a relay object that does not answer, or answers 503 because webhooks are off there, leaves it for
+another day each time, until one check hears 410. A relay object stopped while a new
 address's claim is out (a deploy at that moment) leaves it marked `claiming`: `ready` leaves it out, its deliveries are
 answered 503, and the relay's next alarm, within the hour, lets it go as a failed claim, so a Stripe card asks for its
 secret again, and Stripe's next retry once it is pasted is taken. A first claim whose address's object does not answer
@@ -720,7 +721,8 @@ own retries bring it in over the next hours, while GitHub's deliveries past 100 
 refused delivery is taken only if its sender tries again while it is still fresh (Stripe's own retries, for three
 days; GitHub's Redeliver, within a day), so one refused longer than that is lost. One host id, which needs no account,
 holds at most 20 addresses and makes at most 30 a clock hour (its `hook` allowance), so what one can leave behind is
-bounded: 200,000 ids at most, each address gone within a day of its relay no longer keeping it. What many host ids can
+bounded: 200,000 ids at most, each address gone within a day of its relay no longer keeping it while that relay
+answers its daily check, and a day later for each check it does not. What many host ids can
 do together is bounded by the Worker's per-source limits on Mac sockets and deliveries, not by an account (item 109b).
 Stripe's resends of an event more than three days and an hour old are refused. An address whose seal no configured key
 opens answers 503, and its Mac hears so at its next delivery or daily check, so its card asks for the secret again
