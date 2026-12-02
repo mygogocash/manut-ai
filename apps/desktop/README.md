@@ -14,7 +14,7 @@ screens is the next pass.
 ```bash
 pnpm --filter @manut/desktop dev         # the front end in a browser, http://localhost:5207
 pnpm --filter @manut/desktop typecheck
-pnpm --filter @manut/desktop test        # vitest
+pnpm --filter @manut/desktop test        # vitest, then the ACP registry pin script's node tests
 pnpm --filter @manut/desktop tauri dev   # the desktop app (needs Rust; compiles src-tauri)
 ```
 
