@@ -161,9 +161,18 @@ cold boot may take three), both legs of each (within Work's session grace the fi
 answers a session's requests one after another, and the phone asks for `status` and `list` every five seconds with 20 to
 answer each, so a slow one would hold those polls past their deadline and end the session all the same. So `sim_list`,
 `sim_power`, a simulator's `view_open` and a view's picture are answered beside the session's line (`besideLine` in
-`serve.ts`, item 110a): each is begun in its turn, once the requests before it are answered, and the ones after it do not
-wait for it. At most four are beside one session's line at once (`BESIDE_AT_ONCE` in `host.ts`); one more takes its place
-in the line. The device's passkey chain holds each check but not the act after it, so a boot holds no Allow behind it.
+`serve.ts`, item 110a): the ones after each do not wait for it. At most four are answered beside one session's line at
+once (`BESIDE_AT_ONCE` in `host.ts`); one more waits for a place without being begun, beside the line still, and is begun
+when one is given back, first come first, so the line never waits for one and a session never runs more than four. A
+session that ends begins none still waiting. The phone sends one listing at a time: whatever asks while one is on its way
+is given that one (`listSimulators`), except after a Start or Shut down of its own, which asks again so the card never
+shows a device as it was before the act. The device's passkey chain holds each check but not the act after it, so a boot
+holds no Allow behind it.
+
+An Android listing never overwrites what a Start or a Shut down set while it looked. Each device counts its Starts (Erase
+among them) and Shut downs; a listing reads the counts before it looks, and a device whose count has changed by the time
+it writes keeps its serial and marks as the act left them and is listed as stopping, starting or, once those have lapsed,
+busy. It is never listed as off on a guess, since Start and Erase, which wipes, are offered only then.
 
 Two requests are added to the shared table (`packages/remote-channel/src/levels.ts`):
 
@@ -253,4 +262,7 @@ answers in the shape of this Mac's own (every value made up), and the scaler on 
 host and the two requests run through the real `Server` and `MachineViews` with a stand-in simulator host, and the phone's
 screens against the web demo's pretend Mac. The dial's new names run through `readCommand` and `kitDecide` at every level.
 A session outliving a slow act runs through the real `RemoteMac`, `Server` and test phone, with a Start and a listing that
-end only when the test lets them (`remote/simulatorsHost.test.ts`, item 110a).
+end only when the test lets them (`remote/simulatorsHost.test.ts`, item 110a), and so do the four places beside the line
+and the requests that wait for one. The phone's one listing at a time runs through the real `MacRemote` with a link that
+answers a listing only when the test lets it (machine-client's `test/simulators.test.ts`). An Android listing that looked
+before a Start or a Shut down is held at its console look while the act runs (`simulators.rs`' tests).

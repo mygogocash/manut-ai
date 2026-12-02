@@ -136,13 +136,17 @@ interface Stream {
   sending: Promise<void>;
   /** How many of this session's requests are being answered beside its line now (`BESIDE_AT_ONCE`). */
   beside: number;
+  /** Requests for beside the line that came while all its places were taken, in the order they came. Each is begun when a
+   *  place is given back, and none once the session has ended. */
+  waiting: (() => Promise<void>)[];
 }
 
 /** How many of one session's requests may be answered beside its line at once (item 110a, serve.ts `besideLine`). A phone
  *  sends at most three such at a time: a Start, Shut down or simulator opening (one operation at a time), the simulators'
- *  listing it reads every five seconds, and a picture of the one screen it shows. One more that would be beside the line
- *  takes its place in the line instead, so a phone that asks for many listings at once runs at most this many of them
- *  beside the one in the line, rather than as many `simctl` and `adb` programs as it sends requests. */
+ *  listing, which it shares between everything that asks for one while one is on its way (machine-client `listSimulators`),
+ *  and a picture of the one screen it shows. One more that would be beside the line waits for a place, beside the line
+ *  still, and is begun only when one of these has been answered (`#besideLine`): a session never has more of them running
+ *  than this, however many it sends, and its line, which answers its `status` and `list`, never waits for them. */
 export const BESIDE_AT_ONCE = 4;
 
 const systemTimers: Timers = {
@@ -767,7 +771,7 @@ export class RemoteMac {
 
   #onOpen(stream: number, device: string): void {
     const door = this.#pairing?.takeStream(stream, device) ?? false;
-    this.#streams.set(stream, { state: door ? { kind: "door" } : { kind: "hello" }, claimed: device, reading: Promise.resolve(), sending: Promise.resolve(), beside: 0 });
+    this.#streams.set(stream, { state: door ? { kind: "door" } : { kind: "hello" }, claimed: device, reading: Promise.resolve(), sending: Promise.resolve(), beside: 0, waiting: [] });
   }
 
   #onFrame(stream: number, payload: Uint8Array): void {
@@ -816,23 +820,38 @@ export class RemoteMac {
         if (message === null) return;
         const server = this.#server;
         if (!server) throw new Error("off");
-        const { beside, replies } = server.receive(state.deviceId, message, String(stream));
-        const answered = replies.then((list) => { for (const reply of list) this.#send(stream, s, reply); });
+        const { beside, begin } = server.receive(state.deviceId, message, String(stream));
+        const answer = () => begin().then((list) => { for (const reply of list) this.#send(stream, s, reply); });
         // A request that waits on a phone simulator's tools, or only looks (serve.ts `besideLine`), is answered beside the
-        // line (item 110a): it was begun after the ones before it were answered, and the ones after it do not wait for it, so
-        // a cold boot never holds the phone's `status` and `list` past their 20-second deadline, which ends its session. Its
-        // own answer is sent when it is done; the phone matches each answer to its request by id.
-        if (beside && s.beside < BESIDE_AT_ONCE) {
-          s.beside += 1;
-          void answered.catch(() => this.#endStream(stream)).finally(() => { s.beside -= 1; });
-          return;
-        }
-        await answered;
+        // line (item 110a): the ones after it do not wait for it, so a cold boot never holds the phone's `status` and `list`
+        // past their 20-second deadline, which ends its session. Its own answer is sent when it is done; the phone matches
+        // each answer to its request by id.
+        if (beside) return this.#besideLine(stream, s, answer);
+        await answer();
         return;
       }
       default:
         throw new Error("closed");
     }
+  }
+
+  /** Answers a request beside its session's line: at once while fewer than `BESIDE_AT_ONCE` are being answered so, or else
+   *  when a place is given back, after the ones that came before it. One that waits is not begun meanwhile: begun at once and
+   *  then awaited in the line, as it was (CodeRabbit on #154), it was a fifth running beside four, and it held the line, so
+   *  the phone's `status` waited for a slow listing. */
+  #besideLine(stream: number, s: Stream, answer: () => Promise<void>): void {
+    if (s.beside >= BESIDE_AT_ONCE) {
+      s.waiting.push(answer);
+      return;
+    }
+    s.beside += 1;
+    void answer()
+      .catch(() => this.#endStream(stream))
+      .finally(() => {
+        s.beside -= 1;
+        const next = s.waiting.shift();
+        if (next) this.#besideLine(stream, s, next);
+      });
   }
 
   #send(stream: number, s: Stream, message: Record<string, unknown>): Promise<void> {
@@ -872,6 +891,8 @@ export class RemoteMac {
     this.#streams.delete(stream);
     const state = s.state;
     s.state = { kind: "dead" };
+    // Requests still waiting for a place beside the line are never begun: nothing would carry their answers.
+    s.waiting.length = 0;
     if (state.kind === "open") {
       this.#server?.endSession(state.deviceId, String(stream));
       state.channel.close();

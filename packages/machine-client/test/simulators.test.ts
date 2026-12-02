@@ -5,7 +5,7 @@ import { answerOption, importSharedSecret, toBase64Url, type Grant } from "@manu
 import { describe, expect, it } from "vitest";
 import { Machines } from "../src/machines";
 import { MachinePreview } from "../src/preview";
-import type { MacBackend } from "../src/remote";
+import { RETRY_FIRST_MS, type MacBackend } from "../src/remote";
 import type { MacLink, Message } from "../src/session";
 import { SIM_ID, SIM_LIST_MS, SIM_POWER_MS, SIM_TEXT_PARTS, readSimDevice, readSimListing, simTakesInput, simTextRefusal, simTypable } from "../src/simulators";
 import { memoryVault } from "../src/vault";
@@ -85,7 +85,18 @@ async function setup(requests = ["list", "status", "view_open", "view_input", "v
     return { ok: true, link };
   } };
   const machines = new Machines(backend); await machines.start(); await settle();
-  return { machines, remote: machines.entries[0]!.remote, state, sent, waits, passkeys, link: () => link, status };
+  return { machines, remote: machines.entries[0]!.remote, state, sent, waits, passkeys, link: () => link, status, clock };
+}
+
+/** Holds each `sim_list` on the link open now until the test answers it; everything else is answered as before. */
+function holdListings(s: Awaited<ReturnType<typeof setup>>) {
+  const link = s.link(), asked = link.request.bind(link), held: ((m: Message) => void)[] = [];
+  link.request = async (m, ms) => {
+    if (m.t !== "sim_list") return asked(m, ms);
+    s.sent.push(m);
+    return new Promise<Message>((resolve) => { held.push(resolve); });
+  };
+  return { held, answerAll: () => { for (const answer of held.splice(0)) answer({ t: "simulators", simulators: LISTING }); } };
 }
 
 describe("on a machine", () => {
@@ -105,6 +116,66 @@ describe("on a machine", () => {
       expect(await old.remote.listSimulators()).toBeNull();
       expect(old.sent).toHaveLength(count);
     } finally { old.machines.dispose(); }
+  });
+
+  it("shares the listing on its way with whatever asks for one meanwhile, and asks anew once it is answered (item 110a)", async () => {
+    const s = await setup();
+    try {
+      const listings = holdListings(s), asked = () => s.sent.filter((m) => m.t === "sim_list").length;
+      // The card's tick, the card opened again and a second card, while a slow listing is on its way: the machine is asked
+      // once, so they take one of its places beside the line, not three.
+      const reads = [s.remote.listSimulators(), s.remote.listSimulators(), s.remote.listSimulators()];
+      await settle();
+      expect(asked()).toBe(1);
+      listings.answerAll();
+      expect(await Promise.all(reads)).toEqual([LISTING, LISTING, LISTING]);
+      const later = s.remote.listSimulators();
+      await settle();
+      expect(asked()).toBe(2);
+      listings.answerAll();
+      expect(await later).toEqual(LISTING);
+    } finally { s.machines.dispose(); }
+  });
+
+  it("asks again after a Start or Shut down rather than give the listing asked before it was answered (item 110a)", async () => {
+    for (const action of ["boot", "shutdown"] as const) {
+      const s = await setup();
+      try {
+        const listings = holdListings(s), asked = () => s.sent.filter((m) => m.t === "sim_list").length;
+        const before = s.remote.listSimulators();
+        await settle();
+        expect(await s.remote.powerSimulator(PIXEL, action)).toMatchObject({ t: "done" });
+        // The card's read after the act: the listing on its way may have looked before the act, so it is not shared.
+        const after = s.remote.listSimulators();
+        await settle();
+        expect(asked(), action).toBe(2);
+        // Reads after that share the new one.
+        const again = s.remote.listSimulators();
+        await settle();
+        expect(asked(), action).toBe(2);
+        listings.answerAll();
+        expect(await Promise.all([before, after, again])).toEqual([LISTING, LISTING, LISTING]);
+      } finally { s.machines.dispose(); }
+    }
+  });
+
+  it("asks again on a new session rather than share a listing asked on one that has ended (item 110a)", async () => {
+    const s = await setup();
+    try {
+      const listings = holdListings(s), asked = () => s.sent.filter((m) => m.t === "sim_list").length;
+      const lost = s.remote.listSimulators();
+      await settle();
+      s.link().onEnd?.({ why: "lost" });
+      s.clock.advance(RETRY_FIRST_MS); await settle();
+      expect(s.remote.view).toMatchObject({ phase: "paired", link: "live" });
+      // The new session answers at once; the listing held on the old one is not waited for.
+      const fresh = s.remote.listSimulators();
+      await settle();
+      expect(asked()).toBe(2);
+      expect(await fresh).toEqual(LISTING);
+      listings.answerAll();
+      expect(await lost).toBeNull();
+    } finally { s.machines.dispose(); }
   });
 
   it("starts or shuts down a simulator signed for exactly that device and that act, and never names an erase", async () => {

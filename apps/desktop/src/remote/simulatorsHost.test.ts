@@ -128,22 +128,32 @@ it("lets only what waits on a simulator's tools, or only looks, beside the line;
   ]) expect(besideLine(inLine), JSON.stringify(inLine)).toBe(false);
 });
 
-it(`answers at most ${BESIDE_AT_ONCE} of a session's slow requests beside its line, and the next waits its turn in the line`, async () => {
+it(`answers at most ${BESIDE_AT_ONCE} of a session's slow requests beside its line; the next waits for a place, unbegun, and the line goes on`, async () => {
   const s = await setup();
   s.held.list = true;
-  // Six listings at once, which the phone's own card never sends: four run beside the line and the fifth in it, and the
-  // sixth waits behind that one, so one session never has more than five listings of `simctl` and `adb` running.
+  // Six listings at once, which the phone's own card never sends (it shares the one on its way): four are begun beside the
+  // line, and the other two wait for a place without being begun, so one session never has more than four listings of
+  // `simctl` and `adb` running (CodeRabbit on #154: the fifth was begun at once and then awaited in the line).
   for (let id = 1001; id <= 1006; id++) await s.session.sendRaw({ t: "sim_list", id });
+  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE);
+  await settle(40);
+  expect(s.sims.list).toHaveBeenCalledTimes(BESIDE_AT_ONCE);
+  // The line waits for none of them: the phone's status is answered while all six wait, as it must be within 20 seconds.
+  expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
+  // One answered gives its place to the first that waits, which is begun only then: finished at once, it answers 1005.
+  s.finishes.shift()!();
   await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE + 1);
   await settle(40);
   expect(s.sims.list).toHaveBeenCalledTimes(BESIDE_AT_ONCE + 1);
-  // Once they finish, the line moves on and the sixth is begun.
+  s.finishes.pop()!();
+  const first = await answers(s.session, 2);
+  expect([...first.keys()].sort()).toEqual([1001, 1005]);
   s.finishAll();
-  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE + 2);
+  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === 6);
   s.finishAll();
-  const got = await answers(s.session, 6);
-  expect([...got.keys()].sort()).toEqual([1001, 1002, 1003, 1004, 1005, 1006]);
-  expect([...got.values()].every((m) => m.t === "simulators")).toBe(true);
+  const rest = await answers(s.session, 4);
+  expect([...rest.keys()].sort()).toEqual([1002, 1003, 1004, 1006]);
+  expect([...first.values(), ...rest.values()].every((m) => m.t === "simulators")).toBe(true);
   // Each place is given back once its answer is sent: as many slow listings again all run beside the line, which still
   // answers the phone's status meanwhile.
   for (let id = 1007; id < 1007 + BESIDE_AT_ONCE; id++) await s.session.sendRaw({ t: "sim_list", id });
@@ -151,5 +161,22 @@ it(`answers at most ${BESIDE_AT_ONCE} of a session's slow requests beside its li
   expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
   s.finishAll();
   expect((await answers(s.session, BESIDE_AT_ONCE)).size).toBe(BESIDE_AT_ONCE);
+  s.h.remote.turnOff();
+});
+
+it("begins none of the requests still waiting for a place once their session has ended", async () => {
+  const s = await setup();
+  s.held.list = true;
+  for (let id = 1101; id <= 1106; id++) await s.session.sendRaw({ t: "sim_list", id });
+  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE);
+  // The line reads in order, so the status sent after them is answered only once the six have been read.
+  expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
+  // The phone goes, with four listings running and two waiting.
+  s.session.close();
+  await waitFor(() => s.h.remote.snapshot().phones[0]?.connected === false);
+  // The four end and give their places back: nothing would carry the other two's answers, so neither is begun.
+  s.finishAll();
+  await settle(40);
+  expect(s.sims.list).toHaveBeenCalledTimes(BESIDE_AT_ONCE);
   s.h.remote.turnOff();
 });

@@ -229,6 +229,15 @@ export class MacRemote {
   readonly #previews = new Map<string, MachinePreview>();
   #openingPreview = false;
   #previewGeneration = 0;
+  /** The simulators' listing on its way, which whatever asks for one meanwhile shares (item 110a's review). The card reads
+   *  one every five seconds, again each time it is opened, and after each Start or Shut down, and one takes tens of seconds
+   *  when Android consoles are slow: each would otherwise be one more `simctl` and `adb` run on the machine, and take one
+   *  more of the four places a session has beside the machine's line (desktop host.ts `BESIDE_AT_ONCE`). It is kept with the
+   *  link it went on, and with how many of this phone's Starts and Shut downs had been answered when it was asked
+   *  (`#simActs`): one asked after a newer act is asked again, so the card never shows a device as it was before the act it
+   *  just answered, with Start on it again. */
+  #listing: { link: MacLink; acts: number; answer: Promise<SimListing | null> } | null = null;
+  #simActs = 0;
   readonly #terminals = new Map<string, MachineTerminal>();
   #openingTerminal = false;
   readonly #earlyTerminals = new Map<string, MachineTerminal>();
@@ -863,14 +872,27 @@ export class MacRemote {
   /** The machine's phone simulators (item 110), or null when it has none to offer or this connection lacks Work. */
   async listSimulators(): Promise<SimListing | null> {
     if (!this.may("sim_list")) return null;
-    const answer = await this.#ask({ t: "sim_list" }, SIM_LIST_MS);
-    return answer?.t === "simulators" ? readSimListing(answer.simulators) : null;
+    const link = this.#link;
+    if (!link) return null;
+    const shared = this.#listing;
+    if (shared && shared.link === link && shared.acts === this.#simActs) return shared.answer;
+    const answer = this.#ask({ t: "sim_list" }, SIM_LIST_MS).then((m) => (m?.t === "simulators" ? readSimListing(m.simulators) : null));
+    const mine = { link, acts: this.#simActs, answer };
+    this.#listing = mine;
+    const settled = () => { if (this.#listing === mine) this.#listing = null; };
+    answer.then(settled, settled);
+    return answer;
   }
   /** Starts or shuts down one of the machine's simulators, with Work's passkey; erasing one stays on the machine. */
   async powerSimulator(id: string, action: SimAction): Promise<Message | null> {
     if (!SIM_ID.test(id) || !SIM_ACTIONS.includes(action)) return null;
-    // Both legs wait as long: within Work's session grace the first request is the one that acts.
-    return this.#operate("sim_power", { simulator: id, action }, false, SIM_POWER_MS, SIM_POWER_MS);
+    try {
+      // Both legs wait as long: within Work's session grace the first request is the one that acts.
+      return await this.#operate("sim_power", { simulator: id, action }, false, SIM_POWER_MS, SIM_POWER_MS);
+    } finally {
+      // Whatever its answer, a listing asked before it is shared no more (`#listing`).
+      this.#simActs += 1;
+    }
   }
   async #openView(target: { port: number } | { simulator: string }, ms?: number): Promise<MachinePreview | null> {
     if (!this.#visible || this.#openingPreview) return null;

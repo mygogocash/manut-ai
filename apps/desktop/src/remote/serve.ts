@@ -231,21 +231,23 @@ export class Server {
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
   handle(deviceId: string, message: Uint8Array, sessionId = deviceId): Promise<Message[]> {
-    return this.receive(deviceId, message, sessionId).replies;
+    return this.receive(deviceId, message, sessionId).begin();
   }
 
-  /** `handle`, and whether the request may be answered beside its session's line (`besideLine`), read once here so the host
-   *  never reads a request itself. The request is begun before this returns, as `handle` begins it. */
-  receive(deviceId: string, message: Uint8Array, sessionId = deviceId): { beside: boolean; replies: Promise<Message[]> } {
+  /** Reads one message from `deviceId`: whether it may be answered beside its session's line (`besideLine`), read once here
+   *  so the host never reads a request itself, and `begin`, which answers it as `handle` does. Nothing of it is begun until
+   *  `begin` is called, so a request the host keeps waiting for a place beside the line (host.ts `BESIDE_AT_ONCE`) has not
+   *  started any of its work meanwhile (item 110a's review). */
+  receive(deviceId: string, message: Uint8Array, sessionId = deviceId): { beside: boolean; begin: () => Promise<Message[]> } {
     let request: Message;
     try {
       const value: unknown = JSON.parse(decoder.decode(message));
       if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("not an object");
       request = value as Message;
     } catch {
-      return { beside: false, replies: Promise.resolve([{ t: "refused", id: null, request: null, reason: "malformed" }]) };
+      return { beside: false, begin: () => Promise.resolve([{ t: "refused", id: null, request: null, reason: "malformed" }]) };
     }
-    return { beside: besideLine(request), replies: this.#answer(deviceId, request, sessionId) };
+    return { beside: besideLine(request), begin: () => this.#answer(deviceId, request, sessionId) };
   }
 
   async #answer(deviceId: string, request: Message, sessionId: string): Promise<Message[]> {
