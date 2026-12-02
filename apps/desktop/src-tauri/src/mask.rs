@@ -73,10 +73,16 @@ const UNIT: &str = "\u{E000}\u{E000}";
 /// what the core already had (item 205): where this matched less than the package, a key reached the page.
 struct Pattern {
     rx: Regex,
-    /// The `m` flag. JavaScript's `^` and `$` stand at `\n`, `\r`, U+2028 and U+2029. Rust's multi-line CRLF mode stands
-    /// them at `\n` and `\r`, so the text is matched one stretch between U+2028 and U+2029 at a time ([`Pattern::replace_all`]).
-    /// That finds what JavaScript finds only because no such pattern can match either character, which [`js`] checks.
+    /// The `m` flag. JavaScript's `^` and `$` stand at `\n`, `\r`, U+2028 and U+2029. Rust's multi-line modes stand them at
+    /// `\n` and `\r` only, so the text is matched one stretch between U+2028 and U+2029 at a time ([`Pattern::replace_all`]).
+    /// That finds what JavaScript finds only because no such pattern can match either character, which [`js`] checks. `$`
+    /// is written as either of Rust's two kinds of line end, which together stand where JavaScript's does ([`js`]).
     lines: bool,
+    /// Whether such a pattern has a `^`. JavaScript's `^` also stands between a `\r` and the `\n` after it, where Rust's
+    /// CRLF mode never stands one and its LF mode stands none after a `\r`. Such a pattern can match no `\n` ([`js`] checks),
+    /// so the text is cut at each `\n` after a `\r` as well, which makes that place the end of a stretch, where Rust's
+    /// CRLF `^` stands.
+    starts: bool,
     /// Set when a count stands on something a character outside the BMP can match: JavaScript counts that character as
     /// two (its two UTF-16 units) and Rust as one. `rx` then has the count halved, so it finds every match JavaScript would
     /// and some it would not, and this, the pattern with its own counts, judges each one found with each such character
@@ -92,15 +98,17 @@ impl Pattern {
     /// RegExp finds them. `f` is also given where in `t` the stretch the match was found in starts, so the match's own
     /// offsets plus that are its place in `t`.
     fn replace_all(&self, t: &str, mut f: impl FnMut(&regex::Captures, usize) -> String) -> String {
-        if !self.lines || !t.contains(['\u{2028}', '\u{2029}']) {
+        if !self.lines || !(t.contains(['\u{2028}', '\u{2029}']) || (self.starts && t.contains("\r\n"))) {
             return self.replace_in(t, 0, &mut f);
         }
+        let b = t.as_bytes();
+        let cut = |&(at, ch): &(usize, char)| matches!(ch, '\u{2028}' | '\u{2029}') || (self.starts && ch == '\n' && at > 0 && b[at - 1] == b'\r');
         let mut out = String::with_capacity(t.len());
         let mut from = 0;
-        for (at, end) in t.match_indices(['\u{2028}', '\u{2029}']) {
+        for (at, ch) in t.char_indices().filter(cut) {
             out += &self.replace_in(&t[from..at], from, &mut f);
-            out += end;
-            from = at + end.len();
+            out.push(ch);
+            from = at + ch.len_utf8();
         }
         out + &self.replace_in(&t[from..], from, &mut f)
     }
@@ -139,9 +147,9 @@ fn pattern(p: &str, flags: &str, names: &str, prefixes: &str) -> Pattern {
     let p = p.replace("{names}", names).replace("{prefixes}", prefixes);
     let (fold, lines) = (flags.contains('i'), flags.contains('m'));
     let build = |p: &str| RegexBuilder::new(p).multi_line(lines).crlf(lines).build().expect("secrets.json pattern");
-    let (loose, halved) = js(&p, fold, lines, true);
+    let (loose, halved, starts) = js(&p, fold, lines, true);
     let units = halved.then(|| build(&format!(r"\A(?:{})\z", js(&p, fold, lines, false).0)));
-    Pattern { rx: build(&loose), lines, units }
+    Pattern { rx: build(&loose), lines, starts, units }
 }
 
 /// A pattern of secrets.json that is only tested or searched, never used to replace: one with no `m` flag and no count
@@ -154,19 +162,24 @@ fn regex(p: &str, flags: &str, names: &str, prefixes: &str) -> Regex {
 
 /// `p` rewritten so Rust's regex matches what JavaScript's RegExp matches with the same source and no `u` flag (item 205):
 /// `\s`, `\S`, `\d`, `\D`, `\w` and `\W` as JavaScript's own sets; `\b` and `\B` as ASCII word boundaries, so a token right
-/// after Thai text, which JavaScript sees as no word, is masked by both; `.` as anything but a line terminator; with `fold`
+/// after Thai text, which JavaScript sees as no word, is masked by both; `.` as anything but a line terminator; with `lines`
+/// (the `m` flag), `$` as either of Rust's line ends, LF and CRLF, so it stands before every `\r` and `\n`; with `fold`
 /// (the `i` flag) each ASCII letter as its two cases and nothing more, where Rust's own folding also lets `k` match the
 /// Kelvin sign and `s` the long s; and a `{` that starts no count, or a `}` or `]` outside a class, as itself. With
 /// `halve`, a count of two or more on something a character outside the BMP can match is halved, rounded up
-/// ([`Pattern::units`]); the second value says whether one was. A form the package's patterns do not use and this does
+/// ([`Pattern::units`]); the second value says whether one was, and the third whether a `^` stands in a pattern with
+/// `lines` ([`Pattern::starts`]). A form the package's patterns do not use and this does
 /// not read (a back reference, a group other than `(` and `(?:`, a bounded count on such a thing, a count on a group that
 /// holds one) panics, so a new pattern fails the tests rather than matching otherwise than the package. So does a set or a
 /// character that can match U+2028 or U+2029 in a pattern with `lines` (the `m` flag): [`Pattern::replace_all`] matches
-/// such a pattern a line at a time, so it would miss a match JavaScript makes across one.
-fn js(p: &str, fold: bool, lines: bool, halve: bool) -> (String, bool) {
+/// such a pattern a line at a time, so it would miss a match JavaScript makes across one; and so does one with `lines` and a
+/// `^` that can match `\n`, which is matched a line at a time where a line ends in `\r\n`.
+fn js(p: &str, fold: bool, lines: bool, halve: bool) -> (String, bool, bool) {
     let c: Vec<char> = p.chars().collect();
     let mut out = String::new();
     let mut halved = false;
+    // whether the pattern has a `^`, and whether anything in it can match `\n` (both read only with `lines`)
+    let (mut starts, mut newline) = (false, false);
     // whether the last atom, or the group just closed, can match a character outside the BMP, and whether it was a group
     let (mut wide, mut group) = (false, false);
     // whether a quantifier was the last thing read, so a `?` after it makes it lazy and is no quantifier of its own
@@ -261,7 +274,19 @@ fn js(p: &str, fold: bool, lines: bool, halve: bool) -> (String, bool) {
                 out.push('?');
                 continue;
             }
-            '*' | '+' | '|' | '^' | '$' => {
+            '$' if lines => {
+                // Rust's CRLF mode, the builder's, refuses the place between a `\r` and its `\n`, which JavaScript's `$`
+                // takes, so `blocks`' unended block kept its last line's `\r` out of the mask (item 205). Its LF mode takes
+                // that place and none before a `\r`, so the two together are JavaScript's `$`.
+                out += r"(?:$|(?-R:$))";
+                continue;
+            }
+            '^' => {
+                starts |= lines;
+                out.push('^');
+                continue;
+            }
+            '*' | '+' | '|' | '$' => {
                 out.push(ch);
                 continue;
             }
@@ -274,12 +299,13 @@ fn js(p: &str, fold: bool, lines: bool, halve: bool) -> (String, bool) {
                 (regex::escape(&ch.to_string()), false)
             }
         };
-        if lines && matches!(ch, '\\' | '[' | '.' | '\u{2028}' | '\u{2029}') {
+        if lines && matches!(ch, '\\' | '[' | '.' | '\n' | '\u{2028}' | '\u{2029}') {
             let one = Regex::new(&format!(r"\A(?:{atom})\z")).expect("an atom");
             assert!(
                 !one.is_match("\u{2028}") && !one.is_match("\u{2029}"),
                 "secrets.json: a pattern with the m flag can match U+2028 or U+2029, which mask.rs matches a line at a time"
             );
+            newline |= one.is_match("\n");
         }
         out += &atom;
         (wide, group) = (w, false);
@@ -288,7 +314,11 @@ fn js(p: &str, fold: bool, lines: bool, halve: bool) -> (String, bool) {
         }
     }
     assert!(open.is_empty(), "secrets.json: a ( with no )");
-    (out, halved)
+    assert!(
+        !(starts && newline),
+        "secrets.json: a pattern with the m flag and a ^ can match a line feed, which mask.rs matches a line at a time where lines end in CRLF"
+    );
+    (out, halved, starts)
 }
 
 /// A count at `c[i..]`, just after its `{`: `{n}`, `{n,}` or `{n,m}`, as where it ends (after its `}`), its least and its
@@ -1018,6 +1048,10 @@ mod tests {
         // with `m`, `^` and `$` stand at a carriage return, U+2028 and U+2029 as at a line feed
         assert_eq!(marked("^x$", "m", "x\rx\u{2028}x\u{2029}x\nx"), "#\r#\u{2028}#\u{2029}#\n#");
         assert_eq!(marked("^x$", "", "x\u{2028}x"), "x\u{2028}x");
+        // and both stand between a carriage return and its line feed: `\r?$` takes the `\r` of a `\r\n`, and `^` stands
+        // after it, where Rust's CRLF mode stands neither
+        assert_eq!(marked(r"x\r?$", "m", "x\r\nx\rx\n"), "#\n#\r#\n");
+        assert_eq!(marked(r"\r^", "m", "a\r\nb\rc"), "a#\nb#c");
         // `i` folds ASCII letters only: the Kelvin sign is no `k` and the long s no `s`
         assert_eq!(marked("ks", "i", "KS kS \u{212A}s k\u{17F}"), "# # \u{212A}s k\u{17F}");
         assert_eq!(marked("[a-z]+", "i", "AbC\u{212A}"), "#\u{212A}");
@@ -1035,7 +1069,8 @@ mod tests {
     /// A form the translator cannot keep exact fails here, at build, rather than matching otherwise than the package
     /// (item 205): a back reference, a lookaround, a bounded count or a `?` on what a character outside the BMP can match,
     /// such a character itself, an escape JavaScript reads otherwise; and, in a pattern with `m`, anything that can match
-    /// U+2028 or U+2029, since such a pattern is matched a line at a time.
+    /// U+2028 or U+2029, since such a pattern is matched a line at a time, and a `^` in one that can match a line feed,
+    /// since that is matched a line at a time where lines end in `\r\n`.
     #[test]
     fn a_form_the_translator_cannot_keep_exact_is_refused() {
         let refused = |p: &str, lines: bool| std::panic::catch_unwind(|| js(p, false, lines, true)).is_err();
@@ -1047,6 +1082,14 @@ mod tests {
             assert!(!refused(p, false), "{p}");
         }
         for p in [r"a\Sb", r"a[^\s]b", "a.b", r"#[^\r\n\u2028\u2029]*"] {
+            assert!(!refused(p, true), "{p}");
+        }
+        for p in [r"^a\nb", r"(?:^|x)[\r\n]", r"a\u000a^"] {
+            assert!(refused(p, true), "{p}");
+            assert!(!refused(p, false), "{p}");
+        }
+        // a line feed with no `^` (`blocks`' unended block), and a `^` with no line feed (`kept`'s YAML line)
+        for p in [r"a\r?\nb\r?$", r"^a\r?$"] {
             assert!(!refused(p, true), "{p}");
         }
     }
