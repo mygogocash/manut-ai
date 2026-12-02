@@ -19,11 +19,12 @@
 //   run and then starts that command.
 //
 // Nothing here runs anything the registry names. Read-only requests: GitHub's API and release download, raw.githubusercontent.com
-// and registry.npmjs.org.
+// and registry.npmjs.org. The parts that decide what is asked for are exported and tested (pin-acp-registry.test.mjs, run
+// in CI's desktop job); importing the script for them fetches and writes nothing.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = "agentclientprotocol/registry";
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -37,13 +38,33 @@ async function get(url, json = true) {
 }
 
 /** `@scope/name@1.2.3` -> [`@scope/name`, `1.2.3`]; `name@1.2.3` -> [`name`, `1.2.3`]; no version -> [spec, ""]. */
-function splitSpec(spec) {
+export function splitSpec(spec) {
   const at = spec.lastIndexOf("@");
   return at > 0 ? [spec.slice(0, at), spec.slice(at + 1)] : [spec, ""];
 }
 
+/** A package name as npm writes one: an optional `@scope/`, then the name; letters, digits and `-._~`, neither part starting
+ *  with a dot or an underscore. So it holds at most one `/`, no `%`, and no part that a URL reads as `.` or `..`. */
+const NPM_NAME = /^(?:@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$/;
+/** A version or a dist-tag, as the registry's address for one takes it: no `/`, no `%`, not starting with a dot. */
+const NPM_VERSION = /^[A-Za-z0-9][A-Za-z0-9.+_-]*$/;
+
+/**
+ * Where registry.npmjs.org keeps the manifest of `spec` at its version (or `latest`), or null for a spec npm would not take.
+ * The address is made from the registry's own text, so it is checked first: until item 202 a name with a second `/`, or a
+ * version with one, reached another package's manifest (`@a/b/../../x@1.0.0` was read at `/x/1.0.0`, since a URL's `..`
+ * parts are resolved), and that package's command would have been pinned under this spec (CodeQL #23 saw only that
+ * `replace` changed the first `/`). A spec with no such address is not offered, as one npm would not pick a command from.
+ */
+export function manifestUrl(spec) {
+  const [name, version] = splitSpec(spec);
+  if (name.length > 214 || !NPM_NAME.test(name) || (version !== "" && (version.length > 256 || !NPM_VERSION.test(version)))) return null;
+  // A scoped name's one `/` is written `%2f`, as every scoped package in pin.json was looked up.
+  return `https://registry.npmjs.org/${name.replaceAll("/", "%2f")}/${version || "latest"}`;
+}
+
 /** The command `npm exec <package>` runs (npm help exec), or null when npm itself would refuse to pick one. */
-function npmBin(manifest) {
+export function npmBin(manifest) {
   let bin = manifest.bin ?? {};
   const bare = String(manifest.name ?? "").replace(/^@[^/]+\//, "");
   if (typeof bin === "string") bin = { [bare]: bin };
@@ -55,64 +76,72 @@ function npmBin(manifest) {
   return names.includes(bare) ? bare : null;
 }
 
-const want = process.argv[2];
-if (want && !TAG.test(want)) throw new Error(`not a registry release tag: ${want}`);
-const release = await get(`https://api.github.com/repos/${REPO}/releases/${want ? `tags/${want}` : "latest"}`);
-const tag = release.tag_name;
-if (!TAG.test(tag)) throw new Error(`unexpected tag ${tag}`);
-let ref = (await get(`https://api.github.com/repos/${REPO}/git/ref/tags/${tag}`)).object;
-if (ref.type === "tag") ref = (await get(ref.url)).object;
-const commit = ref.sha;
-if (!commit.startsWith(tag.split("-").pop())) throw new Error(`tag ${tag} names commit ${commit}`);
+async function main() {
+  const want = process.argv[2];
+  if (want && !TAG.test(want)) throw new Error(`not a registry release tag: ${want}`);
+  const release = await get(`https://api.github.com/repos/${REPO}/releases/${want ? `tags/${want}` : "latest"}`);
+  const tag = release.tag_name;
+  if (!TAG.test(tag)) throw new Error(`unexpected tag ${tag}`);
+  let ref = (await get(`https://api.github.com/repos/${REPO}/git/ref/tags/${tag}`)).object;
+  if (ref.type === "tag") ref = (await get(ref.url)).object;
+  const commit = ref.sha;
+  if (!commit.startsWith(tag.split("-").pop())) throw new Error(`tag ${tag} names commit ${commit}`);
 
-const source = `https://github.com/${REPO}/releases/download/${tag}/registry.json`;
-const bytes = await get(source, false);
-const registry = JSON.parse(new TextDecoder().decode(bytes));
-const sha256 = createHash("sha256").update(bytes).digest("hex");
-let quarantine = {};
-try {
-  quarantine = await get(`https://raw.githubusercontent.com/${REPO}/${commit}/quarantine.json`);
-} catch (e) {
-  console.warn(`no quarantine.json at ${commit}: ${e.message}`);
-}
-
-const bins = {};
-for (const agent of registry.agents ?? []) {
-  const spec = agent?.distribution?.npx?.package;
-  if (typeof spec !== "string" || bins[spec] !== undefined) continue;
-  const [name, version] = splitSpec(spec);
+  const source = `https://github.com/${REPO}/releases/download/${tag}/registry.json`;
+  const bytes = await get(source, false);
+  const registry = JSON.parse(new TextDecoder().decode(bytes));
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  let quarantine = {};
   try {
-    const manifest = await get(`https://registry.npmjs.org/${name.replace("/", "%2f")}/${version || "latest"}`);
-    const bin = npmBin(manifest);
-    if (bin) bins[spec] = bin;
-    else console.warn(`${agent.id}: npm would not pick one command from ${spec}; it is not offered`);
+    quarantine = await get(`https://raw.githubusercontent.com/${REPO}/${commit}/quarantine.json`);
   } catch (e) {
-    console.warn(`${agent.id}: ${spec}: ${e.message}; it is not offered`);
+    console.warn(`no quarantine.json at ${commit}: ${e.message}`);
   }
+
+  const bins = {};
+  for (const agent of registry.agents ?? []) {
+    const spec = agent?.distribution?.npx?.package;
+    if (typeof spec !== "string" || bins[spec] !== undefined) continue;
+    const address = manifestUrl(spec);
+    if (!address) {
+      console.warn(`${agent.id}: ${spec} is not a package npm would take; it is not offered`);
+      continue;
+    }
+    try {
+      const manifest = await get(address);
+      const bin = npmBin(manifest);
+      if (bin) bins[spec] = bin;
+      else console.warn(`${agent.id}: npm would not pick one command from ${spec}; it is not offered`);
+    } catch (e) {
+      console.warn(`${agent.id}: ${spec}: ${e.message}; it is not offered`);
+    }
+  }
+
+  // what changed since the copy in the repository, so nothing is kept unread
+  const before = existsSync(join(OUT, "registry.json")) ? JSON.parse(readFileSync(join(OUT, "registry.json"), "utf8")) : { agents: [] };
+  const was = new Map((before.agents ?? []).map((a) => [a.id, a]));
+  const now = new Map((registry.agents ?? []).map((a) => [a.id, a]));
+  for (const [id, a] of now) {
+    const old = was.get(id);
+    if (!old) console.log(`+ ${id} ${a.version}`);
+    else if (JSON.stringify(old) !== JSON.stringify(a)) console.log(`~ ${id} ${old.version} -> ${a.version}`);
+  }
+  for (const id of was.keys()) if (!now.has(id)) console.log(`- ${id}`);
+
+  writeFileSync(join(OUT, "registry.json"), bytes);
+  const pin = {
+    source,
+    tag,
+    commit,
+    published: release.published_at,
+    sha256,
+    license: "Apache-2.0",
+    quarantine,
+    bins,
+  };
+  writeFileSync(join(OUT, "pin.json"), `${JSON.stringify(pin, null, 2)}\n`);
+  console.log(`pinned ${tag} (${commit.slice(0, 7)}, ${release.published_at}), ${now.size} agents, sha256 ${sha256}`);
+  console.log("Then: UPDATE_ACP_REGISTRY_MOCK=1 cargo test acp_registry (the mock host's copy), and read `git diff`.");
 }
 
-// what changed since the copy in the repository, so nothing is kept unread
-const before = existsSync(join(OUT, "registry.json")) ? JSON.parse(readFileSync(join(OUT, "registry.json"), "utf8")) : { agents: [] };
-const was = new Map((before.agents ?? []).map((a) => [a.id, a]));
-const now = new Map((registry.agents ?? []).map((a) => [a.id, a]));
-for (const [id, a] of now) {
-  const old = was.get(id);
-  if (!old) console.log(`+ ${id} ${a.version}`);
-  else if (JSON.stringify(old) !== JSON.stringify(a)) console.log(`~ ${id} ${old.version} -> ${a.version}`);
-}
-for (const id of was.keys()) if (!now.has(id)) console.log(`- ${id}`);
-
-writeFileSync(join(OUT, "registry.json"), bytes);
-const pin = {
-  source,
-  tag,
-  commit,
-  published: release.published_at,
-  sha256,
-  license: "Apache-2.0",
-  quarantine,
-  bins,
-};
-writeFileSync(join(OUT, "pin.json"), `${JSON.stringify(pin, null, 2)}\n`);
-console.log(`pinned ${tag} (${commit.slice(0, 7)}, ${release.published_at}), ${now.size} agents, sha256 ${sha256}`);
-console.log("Then: UPDATE_ACP_REGISTRY_MOCK=1 cargo test acp_registry (the mock host's copy), and read `git diff`.");
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();
