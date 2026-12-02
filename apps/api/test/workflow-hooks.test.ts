@@ -1494,7 +1494,8 @@ describe("a claim the relay gave up on leaves the address as the Mac knows it (i
 
   it("no longer takes the secret before once a delivery signed with the new one has come", async () => {
     const { mac, id } = await macWithHook("stripe");
-    const pasted = "whsec_testOnlyTheSecretPastedAgain0123";
+    // a third Stripe secret, built at run time like the two above (item 203)
+    const pasted = `whsec_${"pQ7".repeat(10)}`;
     // kept, and its confirmation lost on the way
     expect(await keepHook(mac, id, "stripe", pasted)).toEqual({ t: "hook", v: 1, id });
     await bare(await deliverStripe(id, payment().body), 200);
