@@ -58,6 +58,15 @@ class BoardNow(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 gb.board_now()
 
+    def test_without_a_total_a_listing_at_the_limit_stops_the_sync_and_a_shorter_one_is_whole(self):
+        item = {"content": {"url": A}, "backlog": READY, "status": "Todo"}
+        with mock.patch.object(gb, "BOARD_LIMIT", 2):
+            with mock.patch.object(gb, "gh", return_value={"items": [item, dict(item)]}):
+                with self.assertRaises(SystemExit):
+                    gb.board_now()
+            with mock.patch.object(gb, "gh", return_value={"items": [item]}):
+                self.assertEqual(gb.board_now(), {A: (READY, "Todo")})
+
 
 if __name__ == "__main__":
     unittest.main()

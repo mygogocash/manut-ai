@@ -409,14 +409,21 @@ def project_sync(wanted, by_id, done, checks):
 STATUS = {GROUPS["started"][2]: "In Progress", DONE_OPTION: "Done"}
 
 
+BOARD_LIMIT = 5000
+
+
 def board_now():
     """The board as it stands, from one listing: each issue's URL to its (Backlog, Status). gh names a field's key after
     the field, so the keys are matched without case; a draft has no URL and is left out. A listing cut short would make
-    every item past the cut look missing, so it stops the sync instead."""
-    listing = gh("project", "item-list", PROJECT, "--owner", ORG, "--format", "json", "--limit", "5000", parse=True)
+    every item past the cut look missing, so it stops the sync instead: short of `totalCount` when gh gives one, and at
+    the limit when it does not (gh pages until the limit or the end, so a shorter listing is whole)."""
+    listing = gh("project", "item-list", PROJECT, "--owner", ORG, "--format", "json", "--limit", str(BOARD_LIMIT),
+                 parse=True)
     found = listing.get("items", [])
-    if listing.get("totalCount", len(found)) > len(found):
-        raise SystemExit(f"project {PROJECT}: the listing stopped at {len(found)} of {listing['totalCount']} items")
+    total = listing.get("totalCount")
+    if (total > len(found)) if total is not None else (len(found) >= BOARD_LIMIT):
+        raise SystemExit(f"project {PROJECT}: the listing stopped at {len(found)} items of "
+                         f"{total if total is not None else 'an unknown number'}")
     now = {}
     for it in found:
         url = (it.get("content") or {}).get("url")
