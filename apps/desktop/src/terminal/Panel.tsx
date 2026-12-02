@@ -120,7 +120,11 @@ function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & {
     // after the panel is laid out: the terminal is measured, then takes the keyboard
     const r = requestAnimationFrame(() => focusTerm(pane.id));
     return () => cancelAnimationFrame(r);
-  }, [shown, focus, focused, away, pane.id]);
+    // `away` is read but is not a trigger (item 163p): a pane that comes back by itself must not take the keyboard from the chat box just
+    // because its terminal is on the page again. A return the person asked for, or one that finds the keyboard free, moves `focus`
+    // (state.ts `setPaneAway`), and that is what runs this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, focus, focused, pane.id]);
   return (
     <div
       className={`term-wrap termpanel-body${split && focused ? " focused" : ""}${split && !focused ? " dim" : ""}`}

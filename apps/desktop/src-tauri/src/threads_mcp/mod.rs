@@ -3,22 +3,28 @@
 //!
 //! - `relay.rs`: `manut --threads-mcp`, the stdio MCP server another program starts from the address the person copied.
 //! - `door.rs`: the app's one socket for it, in `~/.manut/threads`, and who may ask.
-//! - Here: the switch, off by default and kept in `~/.manut/threads-mcp.json`; the page's side of the door, an app-wide
-//!   event for each call (`threads-mcp-call`) and for each call that is gone (`threads-mcp-gone`); and the commands the
-//!   page answers with.
+//! - Here: the switch, off by default and kept in `~/.manut/threads-mcp.json`; the page's side of the door, each call and each
+//!   call that is gone handed to the page on a channel it gave (`threads_mcp_listen`), never as an app event (item 163p); and the
+//!   commands the page answers with.
 //!
 //! Slice 103a builds the shell's side alone. Until the page listens (`threads_mcp_listen`, slice 103b), a call is answered
 //! that the window is not ready, so nothing reaches a chat.
+//!
+//! **Why a channel and not an event.** An app event reaches every window whose page listens for its name (a listener's target
+//! `Any` matches every `emit_to` too), and a call carries a program's name, its path and what it asked for. The second window
+//! (item 163f) may listen for the shell's hints, so a call sent as an event could be heard there. A channel is made by the page
+//! that calls `threads_mcp_listen`, which only the main window may call (`app_invoke`: a registered secondary reaches the bridge's
+//! commands and no other), and the shell sends on it to that page alone.
 
 pub mod door;
 pub mod relay;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Serialize;
 use serde_json::Value;
+use tauri::ipc::Channel;
 
 /// The server's name in a program's MCP settings and in `initialize`.
 pub const SERVER: &str = "manut-threads";
@@ -80,20 +86,44 @@ pub fn available() -> bool {
     cfg!(target_os = "macos") && !crate::app_store::APP_STORE
 }
 
-/// The page's side of the door: an event to the window for each call, while the page has said it listens.
+/// What the shell sends the page on its channel: a call to show a card for, or the news that a call is gone. Tagged as `{ "event": "call",
+/// "data": { ... } }` and `{ "event": "gone", "data": "tm-1" }`, which `src/threadsMcp/shell.ts` reads.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "event", content = "data", rename_all = "camelCase")]
+pub enum PageEvent {
+    /// A call (`door::Call`).
+    Call(door::Call),
+    /// The call of this id is gone.
+    Gone(String),
+}
+
+/// The page's side of the door: each call, on the channel the page gave `threads_mcp_listen`, which is main's page alone. With no channel
+/// the page is not ready and a call is answered so, and a channel that cannot be sent on (its page is gone) is no page either.
+#[derive(Default)]
 pub struct TauriPage {
-    app: tauri::AppHandle,
-    listening: AtomicBool,
+    channel: Mutex<Option<Channel<PageEvent>>>,
+}
+
+impl TauriPage {
+    /// The page listens on `channel` from now on, in place of any it gave before (a reloaded page gives a new one).
+    fn listen(&self, channel: Channel<PageEvent>) {
+        if let Ok(mut held) = self.channel.lock() {
+            *held = Some(channel);
+        }
+    }
+
+    fn send(&self, event: PageEvent) -> bool {
+        let Ok(held) = self.channel.lock() else { return false };
+        held.as_ref().is_some_and(|channel| channel.send(event).is_ok())
+    }
 }
 
 impl door::Page for TauriPage {
     fn call(&self, call: &door::Call) -> bool {
-        use tauri::Emitter;
-        self.listening.load(Ordering::SeqCst) && self.app.emit("threads-mcp-call", call).is_ok()
+        self.send(PageEvent::Call(call.clone()))
     }
     fn gone(&self, id: &str) {
-        use tauri::Emitter;
-        let _ = self.app.emit("threads-mcp-gone", id);
+        let _ = self.send(PageEvent::Gone(id.to_string()));
     }
 }
 
@@ -107,9 +137,9 @@ static HOME: OnceLock<PathBuf> = OnceLock::new();
 
 /// Starts the door for the app: the folder and the socket. Once, on the Mac app only ([`available`]).
 #[cfg(target_os = "macos")]
-pub fn start(home: &Path, app: tauri::AppHandle) -> Result<(), String> {
+pub fn start(home: &Path) -> Result<(), String> {
     let _ = HOME.set(home.to_path_buf());
-    let page = Arc::new(TauriPage { app, listening: AtomicBool::new(false) });
+    let page = Arc::new(TauriPage::default());
     let switch_home = home.to_path_buf();
     let d = door::Door::new(
         &dir(home),
@@ -159,12 +189,18 @@ pub fn threads_mcp_set(on: bool) -> Result<Shown, String> {
     Ok(shown())
 }
 
-/// The page is ready to show the cards: from now on a call is handed to it.
+/// The page is ready to show the cards: from now on a call is handed to it on `on_event`. A command of main's alone (the caller guard
+/// gives a registered secondary the bridge and no other), so the channel is always main's page's.
 #[tauri::command]
-pub fn threads_mcp_listen() -> bool {
-    match STARTED.get() {
-        Some(s) => {
-            s.page.listening.store(true, Ordering::SeqCst);
+pub fn threads_mcp_listen(on_event: Channel<PageEvent>) -> bool {
+    listen_on(STARTED.get().map(|s| &s.page), on_event)
+}
+
+/// The page's side given the channel, or false when the door has not started and there is no page to give it to.
+fn listen_on(page: Option<&Arc<TauriPage>>, on_event: Channel<PageEvent>) -> bool {
+    match page {
+        Some(page) => {
+            page.listen(on_event);
             true
         }
         None => false,
@@ -223,7 +259,104 @@ mod tests {
         assert!(!s.on && !s.available);
         assert_eq!(s.args, [relay::FLAG]);
         assert!(threads_mcp_set(true).is_err());
-        assert!(!threads_mcp_listen());
+        assert!(!threads_mcp_listen(Channel::new(|_| Ok(()))));
         assert!(!threads_mcp_reply("tm-1".into(), "Sent".into(), false));
+    }
+
+    // ---- the page's side: a channel, never an event (item 163p) ---------------------------------------------------------------
+
+    use door::Page as _;
+    use tauri::ipc::InvokeResponseBody;
+
+    /// The page's end of a channel, stood in for: what the shell sent it, read back as JSON, and a switch that makes sending fail, as it does
+    /// when the page that made the channel is gone.
+    fn page_end() -> (Channel<PageEvent>, Arc<Mutex<Vec<Value>>>, Arc<std::sync::atomic::AtomicBool>) {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (sink, down) = (heard.clone(), gone.clone());
+        let channel = Channel::new(move |body| {
+            if down.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(tauri::Error::WebviewNotFound);
+            }
+            let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
+            sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
+            Ok(())
+        });
+        (channel, heard, gone)
+    }
+
+    fn a_call(id: &str) -> door::Call {
+        door::Call {
+            id: id.into(),
+            tool: "send_to_chat".into(),
+            args: serde_json::json!({"chat": 2, "message": "hello"}),
+            program: door::Program { name: "Cursor".into(), path: "/Applications/Cursor.app".into(), calls_itself: Some("cursor".into()) },
+        }
+    }
+
+    /// With no page listening a call is answered as not ready, and one that is gone is nobody's news. Once a page gives a channel, a call and
+    /// a call that is gone each reach it as one message, and the page reads the event and its data by name.
+    #[test]
+    fn a_call_reaches_the_page_on_the_channel_it_gave_and_nowhere_else() {
+        let page = TauriPage::default();
+        assert!(!page.call(&a_call("tm-1")), "no page is listening");
+        page.gone("tm-1");
+        let (channel, heard, _) = page_end();
+        page.listen(channel);
+        assert!(page.call(&a_call("tm-2")));
+        page.gone("tm-2");
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.len(), 2, "what was sent before the page listened is not replayed");
+        assert_eq!(heard[0]["event"], "call");
+        assert_eq!(heard[0]["data"]["id"], "tm-2");
+        assert_eq!(heard[0]["data"]["tool"], "send_to_chat");
+        assert_eq!(heard[0]["data"]["args"], serde_json::json!({"chat": 2, "message": "hello"}));
+        assert_eq!(heard[0]["data"]["program"]["name"], "Cursor");
+        assert_eq!(heard[0]["data"]["program"]["callsItself"], "cursor");
+        assert_eq!(heard[1], serde_json::json!({"event": "gone", "data": "tm-2"}));
+    }
+
+    /// A reloaded page gives a new channel and the old one is let go, so a call is never shown twice; and a channel whose page has gone is
+    /// no page, so a call is answered as not ready and not left waiting for an answer that cannot come.
+    #[test]
+    fn a_page_that_listens_again_replaces_the_first_and_a_page_that_has_gone_is_not_ready() {
+        let page = TauriPage::default();
+        let (first, first_heard, _) = page_end();
+        let (second, second_heard, second_gone) = page_end();
+        page.listen(first);
+        page.listen(second);
+        assert!(page.call(&a_call("tm-1")));
+        assert_eq!((first_heard.lock().unwrap().len(), second_heard.lock().unwrap().len()), (0, 1));
+        second_gone.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(!page.call(&a_call("tm-2")));
+        page.gone("tm-2");
+        assert_eq!(second_heard.lock().unwrap().len(), 1);
+    }
+
+    /// The command that gives the page's channel stores it for the page that asked, and says no when the door has not started.
+    #[test]
+    fn the_command_keeps_the_channel_it_is_given_for_the_page_that_asked() {
+        let (channel, heard, _) = page_end();
+        assert!(!listen_on(None, channel), "no door, no page to give it to");
+        let page = Arc::new(TauriPage::default());
+        let (channel, heard_by_page, _) = page_end();
+        assert!(listen_on(Some(&page), channel));
+        assert!(page.call(&a_call("tm-1")));
+        assert_eq!(heard_by_page.lock().unwrap().len(), 1);
+        assert_eq!(heard.lock().unwrap().len(), 0, "a channel that was refused hears nothing");
+    }
+
+    /// The page's side holds no handle on the app, so it has no way to emit an event: nothing that listens for an event name, in any window,
+    /// can hear a call. The module's own source names no emitter, which is what a later change has to add to break this.
+    #[test]
+    fn nothing_in_the_door_emits_an_app_event() {
+        let source = include_str!("mod.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        assert!(!code.contains("Emitter"), "the door's page side must not use Tauri's emitter");
+        assert!(!code.contains("AppHandle"), "the door's page side must hold no app handle");
+        assert!(!code.contains("threads-mcp-call"), "a call is not an event any more");
+        assert!(!code.contains("threads-mcp-gone"));
+        let door_source = include_str!("door.rs");
+        assert!(!door_source.split("#[cfg(test)]").next().unwrap().contains("Emitter"));
     }
 }

@@ -686,6 +686,9 @@ pub struct Registry {
     secondary: Option<Slot>,
     display_generation: u64,
     focus: focus::Focus,
+    /// A page of main has asked who it is (item 163m). The first page of the app claims the owner epoch the registry began with; every
+    /// page of main after it is a new owner (`owner_start`).
+    started: bool,
 }
 impl Default for Registry {
     fn default() -> Self {
@@ -702,6 +705,7 @@ impl Default for Registry {
             secondary: None,
             display_generation: 1,
             focus: focus::Focus::default(),
+            started: false,
         }
     }
 }
@@ -732,6 +736,51 @@ impl Registry {
             Ok(self.main.clone())
         } else {
             Ok(self.child(caller)?.registration.clone())
+        }
+    }
+    /// A page of main has started: its `windows_bootstrap`, which `bootstrap.ts` asks once per page load (item 163m). The first page of
+    /// the app claims the epoch the registry began with. A page of main that starts after another (a reload, a crashed view WebKit loaded
+    /// again, a change of runtime, which reloads the page) is a new owner: everything the page before it held in memory went with it,
+    /// the display that moved a lane or a terminal and the operation it was running included. So the owner epoch moves on, which every
+    /// old identity is refused by (`stale_owner`), and the second window that page made is ended (`end_secondary`). True when there was
+    /// an earlier page, so the caller closes the window it may have left. Main's own call alone: a secondary's page that loads again
+    /// finds its registration as it was (items 163g and 163j), and never moves the epoch.
+    fn owner_start(&mut self, caller: &str) -> Result<(Registration, bool)> {
+        self.owner(caller)?;
+        let restarted = std::mem::replace(&mut self.started, true);
+        if restarted {
+            // never reached in practice (one more than a safe integer of reloads); a capped epoch still ends the old window below
+            self.main.owner_epoch = self.main.owner_epoch.saturating_add(1).min(SAFE_INTEGER);
+            self.end_secondary(Refusal::StaleOwner);
+        }
+        Ok((self.main.clone(), restarted))
+    }
+    /// Main's window is gone for good (item 163m): its close set to quit, or a system with no tray to hide it in. Nothing may act as the
+    /// owner from here, and the second window it made has no one to give anything back to, so it is ended as for an owner whose page
+    /// started again. The caller destroys that window (`main_gone`), so it does not keep the app alive with no owner.
+    fn main_gone(&mut self) {
+        self.main.lifecycle = Lifecycle::Revoked;
+        self.end_secondary(Refusal::StaleOwner);
+    }
+    /// The second window of an owner that is gone (a page of main that started again, or main's window destroyed), item 163m. Its
+    /// registration is revoked, what waited is refused with `reason`, and the operation main had started for it is let go: the page that
+    /// ran it is gone and nothing can complete it now, and held it would keep the one slot, so no later window could be made. Its
+    /// receipt is unknown (`owner_timeout`) where main had not completed it, and is never made accepted or refused: whether it took effect
+    /// is not known, and its id is never run again (the high-water mark stays). Main's own give-back (`close_secondary`) differs: there
+    /// the owner lives on and its own completion of an operation it still runs is what frees the slot.
+    fn end_secondary(&mut self, reason: Refusal) {
+        self.revoke_with(reason);
+        if let Some(s) = &mut self.secondary {
+            if let Some(id) = s.active.take() {
+                if let Some(e) = s.entries.get_mut(&id) {
+                    if e.delivery.receipt.state == "pending" {
+                        let seen = e.delivery.receipt.identity.clone();
+                        e.delivery.receipt =
+                            Receipt::new(&e.delivery.intent, &seen, "unknown", "owner_timeout");
+                    }
+                    e.finished = true;
+                }
+            }
         }
     }
     // This is a native registration seam for 163f, not a page command or a window constructor.
@@ -805,6 +854,11 @@ impl Registry {
         Ok(())
     }
     pub(crate) fn revoke_secondary(&mut self) {
+        self.revoke_with(Refusal::StaleDisplay);
+    }
+    /// Revokes the secondary, refusing what waited with `reason`: the display's end (`stale_display`), or the owner's (`stale_owner`,
+    /// item 163m).
+    fn revoke_with(&mut self, reason: Refusal) {
         // a window that is going has neither the keyboard nor a request waiting for it (item 163l)
         self.focus.forget_secondary();
         if let Some(s) = &mut self.secondary {
@@ -816,7 +870,7 @@ impl Registry {
                     &e.delivery.intent,
                     &e.delivery.intent.seen,
                     "refused",
-                    "stale_display",
+                    reason.name(),
                 );
                 e.finished = true;
             }
@@ -1094,12 +1148,31 @@ fn now() -> Result<u64> {
 }
 
 // Locked Tauri 2.12.7 src/webview/mod.rs:2604 injects this actual message webview, ignoring payload labels.
+// Main's call is the start of an owner (item 163m, `Registry::owner_start`): a page of main that starts after another ends the second
+// window the page before it made, and that window is closed here, with no lock held. Async for the reason `windows_close_secondary` is:
+// a window is not touched from a synchronous command. A secondary's call only reads its registration.
 #[tauri::command]
-pub fn windows_bootstrap<R: Runtime>(
+pub async fn windows_bootstrap<R: Runtime>(
     webview: Webview<R>,
+    app: AppHandle<R>,
     state: State<'_, Windows>,
 ) -> Result<Registration> {
-    state.lock()?.bootstrap(webview.label())
+    if webview.label() != crate::MAIN {
+        return state.lock()?.bootstrap(webview.label());
+    }
+    let (registration, restarted) = state.lock()?.owner_start(webview.label())?;
+    if restarted {
+        close_window(&app);
+    }
+    Ok(registration)
+}
+
+/// Closes the second window, if one is there: the ordinary close, which raises its close request, and a destroy for one that will not
+/// close, which no page can stop. Never with the registry's lock held, since a window's last events run on the main thread and reach it.
+fn close_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(SECONDARY) {
+        let _ = window.close().or_else(|_| window.destroy());
+    }
 }
 #[tauri::command]
 pub fn windows_publish<R: Runtime>(
@@ -1176,8 +1249,9 @@ pub fn windows_focus<R: Runtime>(webview: Webview<R>, state: State<'_, Windows>)
 }
 
 /// Tells the other window to read again (item 163o), by command and not by an event the page emits itself. The secondary's capability
-/// (`capabilities/secondary.json`) grants no `emit`, so a script bug in that window cannot put any event of the app on the wire, and
-/// above all not `threads-mcp-call`, which main's handler takes as a real call from a program. Here the shell names both the event and
+/// (`capabilities/secondary.json`) grants no `emit`, so a script bug in that window cannot put any event of the app on the wire (an event
+/// does not say who sent it; the door's calls and the snapshot are carried by channels since item 163p, so none is an event at all).
+/// Here the shell names both the event and
 /// the recipient: a page chooses neither, and no data goes with it, so a hint is only a reason to read sooner than the timer would. The
 /// caller must be main or the registered secondary (as for every bridge command), and `to` must be the other one: a window cannot hint
 /// itself, and nothing can hint a label that is no window of the pair.
@@ -1283,12 +1357,15 @@ pub async fn windows_close_secondary<R: Runtime>(
 
 /// A secondary that is gone, closed or crashed, loses its registration, so a later open is not refused for a window that no
 /// longer exists. Work it had started keeps its slot until main settles it (`revoke_secondary`). Main is told with a hint, which
-/// carries no data and no authority, so that it reads the display at once and not at its next timer. Its end is 163m's, and so is
-/// main's own.
+/// carries no data and no authority, so that it reads the display at once and not at its next timer. Main's own end is `main_gone`
+/// (item 163m); main hidden to the tray is not its end, and changes nothing here.
 pub fn window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
     // which window has the keyboard, for the menu's Close Window and for main's notifications (item 163l)
     focus::window_focus(window, event);
-    if window.label() == SECONDARY && matches!(event, WindowEvent::Destroyed) {
+    if !matches!(event, WindowEvent::Destroyed) {
+        return;
+    }
+    if window.label() == SECONDARY {
         if let Some(state) = window.try_state::<Windows>() {
             if let Ok(mut registry) = state.0.lock() {
                 registry.revoke_secondary();
@@ -1298,6 +1375,25 @@ pub fn window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) 
         let _ = window
             .app_handle()
             .emit_to(crate::MAIN, "windows-changed", ());
+    } else if window.label() == crate::MAIN {
+        main_gone(window.app_handle());
+    }
+}
+
+/// Main's window is gone for good (item 163m): its close set to quit, or a system with no tray to hide it in. The second window has no
+/// owner from here, so it is ended (`Registry::main_gone`) and destroyed, as the outpost's and the previews' windows are closed when
+/// main is gone (outpost/mod.rs, preview_view.rs). A second window left open would keep the app running with no owner, since the
+/// runtime asks to exit only when its last window is gone; with it destroyed, the app ends as it did with one window, through
+/// `ExitRequested` and `RunEvent::Exit`, where the doors, the outpost and every program are cleaned up once (lib.rs). Destroyed rather
+/// than closed: no page may hold it open now, and there is nothing left to give back to. No lock is held while it goes.
+pub(crate) fn main_gone<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<Windows>() {
+        if let Ok(mut registry) = state.0.lock() {
+            registry.main_gone();
+        }
+    }
+    if let Some(window) = app.get_webview_window(SECONDARY) {
+        let _ = window.destroy();
     }
 }
 
@@ -2427,10 +2523,11 @@ mod tests {
             webview.window()
         };
         assert!(held());
-        // other kinds of event of the secondary, and the end of main (163m's to handle), change nothing here
+        // other kinds of event of the secondary, and main losing the keyboard (as it does when it is hidden to the tray), change nothing
+        // here; main's own end is item 163m's, below
         window_event(&window_of(&secondary), &WindowEvent::Focused(false));
         window_event(&window_of(&secondary), &WindowEvent::Focused(true));
-        window_event(&window_of(&main), &WindowEvent::Destroyed);
+        window_event(&window_of(&main), &WindowEvent::Focused(false));
         assert!(held());
         window_event(&window_of(&secondary), &WindowEvent::Destroyed);
         assert!(!held());
@@ -2648,9 +2745,14 @@ mod tests {
             let webview: &tauri::Webview<Mock> = view.as_ref();
             webview.window()
         };
-        // the end of another window tells main nothing (a focus change of the secondary does, once: windows/focus.rs, item 163l)
-        window_event(&window_of(&main), &WindowEvent::Destroyed);
+        // the end of another window tells main nothing (a focus change of the secondary does, once: windows/focus.rs, item 163l; main's
+        // own end is item 163m's, below)
+        let outpost = tauri::WebviewWindowBuilder::new(&app, "outpost", Default::default())
+            .build()
+            .unwrap();
+        window_event(&window_of(&outpost), &WindowEvent::Destroyed);
         assert_eq!(heard.load(Ordering::SeqCst), 0);
+        assert!(windows.lock().unwrap().is_secondary(SECONDARY));
         window_event(&window_of(&secondary), &WindowEvent::Destroyed);
         assert_eq!(heard.load(Ordering::SeqCst), 1);
         assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
@@ -2726,5 +2828,256 @@ mod tests {
         assert_eq!(heard(), (2, 1));
         // and the secondary may call it at all only because it is on the bridge (lib.rs holds the list and the handler equal)
         assert!(BRIDGE_COMMANDS.contains(&"windows_hint"));
+    }
+
+    // ---- item 163m: a page of main that starts again, and main's own end ----
+
+    fn receipt_of(r: &Registry, id: u64) -> (String, String) {
+        let e = &r.secondary.as_ref().unwrap().entries[&id];
+        (
+            e.delivery.receipt.state.clone(),
+            e.delivery.receipt.reason.clone(),
+        )
+    }
+    fn pair(state: &str, reason: &str) -> (String, String) {
+        (state.into(), reason.into())
+    }
+
+    #[test]
+    fn a_page_of_main_that_starts_again_is_a_new_owner_and_ends_the_window_the_page_before_it_made()
+    {
+        let mut r = Registry::default();
+        // the app's first page claims the epoch the registry began with, and ends nothing
+        let (first, restarted) = r.owner_start(crate::MAIN).unwrap();
+        assert_eq!((first.owner_epoch, restarted), (1, false));
+        // that page moved a lane to the window, which asked for three things: main started the first, and two wait
+        r.register_secondary(target()).unwrap();
+        let old = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, snapshot(&old)).unwrap();
+        for id in [1, 2, 3] {
+            r.enqueue(SECONDARY, intent(&old, id), 1000).unwrap();
+        }
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_some());
+        // a secondary, an outpost, an unregistered and a forged label start no owner, and move nothing
+        for caller in [SECONDARY, "outpost", "unknown", "main-forged"] {
+            assert_eq!(
+                r.owner_start(caller).unwrap_err(),
+                Refusal::NotAvailable,
+                "{caller:?}"
+            );
+        }
+        assert!(r.is_secondary(SECONDARY));
+        // main's page loads again (a reload, a crashed view loaded again, a change of runtime): a new owner
+        let (next, restarted) = r.owner_start(crate::MAIN).unwrap();
+        assert_eq!((next.owner_epoch, restarted), (2, true));
+        // the window the page before it made is over: it reads, asks and is told nothing
+        assert!(!r.is_secondary(SECONDARY));
+        assert_eq!(
+            r.snapshot(SECONDARY, &old).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&old, 4), 1000).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert_eq!(
+            r.receipt(SECONDARY, &old, 1).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        // What waited is refused as an old owner's and never runs. The one main had started is unknown, never accepted or refused: the
+        // page that ran it is gone, so nobody knows whether it took effect. And the one slot is free.
+        assert_eq!(receipt_of(&r, 2), pair("refused", "stale_owner"));
+        assert_eq!(receipt_of(&r, 3), pair("refused", "stale_owner"));
+        assert_eq!(receipt_of(&r, 1), pair("unknown", "owner_timeout"));
+        let s = r.secondary.as_ref().unwrap();
+        assert!(s.active.is_none() && s.queue.is_empty());
+        // what the old page still sends in its last moment changes nothing: its operation cannot be completed, nothing is drained for it,
+        // and nothing is published to its window
+        assert_eq!(
+            r.complete(crate::MAIN, completed(&old, 1)).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_none());
+        assert_eq!(
+            r.publish(crate::MAIN, snapshot(&old)),
+            Err(Refusal::NotAvailable)
+        );
+        // The new owner makes its own window, under the new epoch. An identity of the old owner is refused there as the old owner's,
+        // even one that names the new window's display.
+        let made = r.register_secondary(target()).unwrap();
+        assert_eq!(made.owner_epoch, 2);
+        assert!(made.display_generation > old.display_generation);
+        let new = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, snapshot(&new)).unwrap();
+        let mut forged = old.clone();
+        forged.display_generation = new.display_generation;
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&forged, 10), 1000).unwrap_err(),
+            Refusal::StaleOwner
+        );
+        assert_eq!(
+            r.snapshot(SECONDARY, &forged).unwrap_err(),
+            Refusal::StaleOwner
+        );
+
+        // An operation main had already completed as unknown keeps that word (only main's own reconciling ever changes it), and one it
+        // completed keeps its outcome; either way the next start frees the slot.
+        r.enqueue(SECONDARY, intent(&new, 11), 1000).unwrap();
+        r.drain(crate::MAIN, 1000).unwrap();
+        let mut unknown = completed(&new, 11);
+        unknown["state"] = json!("unknown");
+        unknown["reason"] = json!("outcome_unknown");
+        r.complete(crate::MAIN, unknown).unwrap();
+        let (third, restarted) = r.owner_start(crate::MAIN).unwrap();
+        assert_eq!((third.owner_epoch, restarted), (3, true));
+        assert_eq!(receipt_of(&r, 11), pair("unknown", "outcome_unknown"));
+        assert!(r.secondary.as_ref().unwrap().active.is_none());
+        assert!(r.register_secondary(target()).is_ok());
+    }
+
+    #[test]
+    fn mains_bootstrap_starts_an_owner_and_closes_the_window_an_earlier_page_left_and_a_secondarys_moves_nothing(
+    ) {
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        // the app's first page of main
+        let first = call(&main, "windows_bootstrap", json!({})).unwrap();
+        assert_eq!(
+            (first["role"].clone(), first["ownerEpoch"].clone()),
+            (json!("main"), json!(1))
+        );
+        call(
+            &main,
+            "windows_open_secondary",
+            json!({"target": {"kind": "lane", "laneId": "lane-a"}}),
+        )
+        .unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        // The window's own page asks who it is as often as it loads (a reload, a crash WebKit loads again): it is the same window each
+        // time, and no epoch moves. A body that claims to be main, an owner or a restart decides nothing.
+        let claim = json!({"label": "main", "owner": true, "restart": true, "ownerEpoch": 9});
+        for _ in 0..2 {
+            let role = call(&secondary, "windows_bootstrap", claim.clone()).unwrap();
+            assert_eq!(
+                (
+                    role["role"].clone(),
+                    role["ownerEpoch"].clone(),
+                    role["lifecycle"].clone()
+                ),
+                (json!("secondary"), json!(1), json!("ready"))
+            );
+        }
+        assert!(windows.lock().unwrap().is_secondary(SECONDARY));
+        // main's page loads again: it is a new owner, and the window of the page before it is let in no more
+        let again = call(&main, "windows_bootstrap", json!({})).unwrap();
+        assert_eq!(again["ownerEpoch"], 2);
+        assert_eq!(
+            call(&secondary, "windows_bootstrap", json!({})),
+            Err(json!("not allowed"))
+        );
+        assert_eq!(
+            call(&main, "windows_display", json!({})).unwrap()["lifecycle"],
+            "revoked"
+        );
+        // A mock runtime never carries out a close, so that the command closes the window, after the registry has ended it and with no
+        // lock held, is read from its source (as for main's give-back, item 163g). The real close is 163n's to see in a built app.
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("pub async fn windows_bootstrap").unwrap()
+            ..source.find("fn close_window").unwrap()];
+        assert!(
+            body.find(".owner_start(webview.label())?").unwrap()
+                < body.find("close_window(&app)").unwrap()
+        );
+        assert!(!body.contains("let mut registry") && !body.contains("let registry"));
+        let close = &source[source.find("fn close_window").unwrap()..];
+        let close = &close[..close.find("\n}\n").unwrap()];
+        assert!(close.contains("window.close().or_else(|_| window.destroy())"));
+    }
+
+    #[test]
+    fn main_that_is_gone_leaves_no_owner_and_ends_the_window_it_made_so_the_app_ends_with_it() {
+        let (mut r, i) = registry();
+        r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap();
+        r.enqueue(SECONDARY, intent(&i, 2), 1000).unwrap();
+        r.drain(crate::MAIN, 1000).unwrap();
+        r.main_gone();
+        // no owner any more: nothing is published, drained, completed, released, read, given back or made
+        assert_eq!(r.bootstrap(crate::MAIN).unwrap_err(), Refusal::NotAvailable);
+        assert_eq!(
+            r.owner_start(crate::MAIN).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert_eq!(
+            r.publish(crate::MAIN, snapshot(&i)),
+            Err(Refusal::NotAvailable)
+        );
+        assert_eq!(
+            r.drain(crate::MAIN, 1000).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert_eq!(
+            r.complete(crate::MAIN, completed(&i, 1)).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        assert_eq!(r.forget(crate::MAIN, &i, 1), Err(Refusal::NotAvailable));
+        assert_eq!(r.display(crate::MAIN).unwrap_err(), Refusal::NotAvailable);
+        assert_eq!(
+            r.close_secondary(crate::MAIN).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        // and no window is elected in its place: the one main made can neither publish nor drain, nor even read its own view
+        assert!(!r.is_secondary(SECONDARY));
+        assert_eq!(
+            r.publish(SECONDARY, snapshot(&i)),
+            Err(Refusal::NotAvailable)
+        );
+        assert_eq!(r.drain(SECONDARY, 1000).unwrap_err(), Refusal::NotAvailable);
+        assert_eq!(
+            r.snapshot(SECONDARY, &i).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        // what waited was refused, and what main had started is unknown, never accepted or refused
+        assert_eq!(receipt_of(&r, 2), pair("refused", "stale_owner"));
+        assert_eq!(receipt_of(&r, 1), pair("unknown", "owner_timeout"));
+
+        // In the app: main hidden to the tray only loses the keyboard, which changes nothing; main's window being destroyed (its close set to
+        // quit) is what ends the window it made.
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        open_secondary(app.handle(), &windows, crate::MAIN, target()).unwrap();
+        let main_window = {
+            let webview: &tauri::Webview<Mock> = main.as_ref();
+            webview.window()
+        };
+        window_event(&main_window, &WindowEvent::Focused(false));
+        assert!(windows.lock().unwrap().is_secondary(SECONDARY));
+        assert!(windows.lock().unwrap().display(crate::MAIN).is_ok());
+        window_event(&main_window, &WindowEvent::Destroyed);
+        assert!(!windows.lock().unwrap().is_secondary(SECONDARY));
+        assert_eq!(
+            windows.lock().unwrap().display(crate::MAIN).unwrap_err(),
+            Refusal::NotAvailable
+        );
+        // The window is destroyed after the registry has ended it, and with no lock held, which a mock runtime does not carry out: read
+        // from the source. Every app window's event reaches `window_event` exactly once (lib.rs pins it).
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("pub(crate) fn main_gone").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let ended = body.find("registry.main_gone();").unwrap();
+        let destroyed = body.find("window.destroy()").unwrap();
+        assert!(ended < destroyed);
+        // the lock is the `if let` block's, which closes before the window is looked up
+        assert!(body[ended..destroyed].contains("}\n    }\n    if let Some(window)"));
+        let events = &source[source.find("pub fn window_event").unwrap()..];
+        let events = &events[..events.find("\n}\n").unwrap()];
+        assert!(events.contains(
+            "} else if window.label() == crate::MAIN {\n        main_gone(window.app_handle());"
+        ));
     }
 }

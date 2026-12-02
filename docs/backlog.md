@@ -6,17 +6,16 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 3, ready to build 0, waiting on another item 1, waiting on the owner 12, later 6, parked 4.
+In flight 2, ready to build 0, waiting on another item 0, waiting on the owner 11, later 6, parked 4.
 
-## In flight (3)
+## In flight (2)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 108n | `fix/probe-test` | 108m's probe test isolated: its shadow server could not bind on CI's macOS runner ("127.0.0.1 36000 is taken", run 46724927412); a port no other test holds, and waits ... | Sonnet |
-| 163m | `feat/window-lifecycle` | Implement main hide/quit, owner-loss/reload and shop/runtime-switch lifecycle handling, preserving tray/outpost shutdown and owner-held buffers. No window restore. Done ... | Opus |
-| 163p | `feat/window-review-points` | The second window's remaining review points, before 163n opens it: a pane that comes back on its own never takes the keyboard from the chat box; a held Command+W, a lane ... | Sonnet |
+| 163n | `feat/window-final` | Final native/security/accessibility pass, packaged CSP checks, documentation/credits and release enablement after the lead's review. No new capability or scope. Done ... | Opus |
+| 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 
 ## Ready to build (0)
 
@@ -25,13 +24,12 @@ Everything each depends on is done, and nothing waits on the owner.
 | Item | What | Model |
 | --- | --- | --- |
 
-## Waiting on another item (1)
+## Waiting on another item (0)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 163n | Final native/security/accessibility pass, packaged CSP checks, documentation/credits and release enablement after the lead's review. No new capability or scope. Done ... | 163m | Opus |
 
-## Waiting on the owner (12)
+## Waiting on the owner (11)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -45,7 +43,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 183 | Confirm the dev console behind Cloudflare Access: open the console's `/ops` on dev, sign in with the emailed code, paste the operator key; the shop list should load | the owner |
 | 184 | The coding agents on the owner's Mac for item 101's checks: Grok signed in with `permission_mode = "ask"` under `[ui]` in `~/.grok/config.toml`, Muse Code's CLI ... | the owner |
 | 185 | The Notion Agent Brief: authorize the Notion connector so agents can read and update the brief, and say whether `CLAUDE.md`'s link to it goes into the repository (it ... | the owner |
-| 186 | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | the owner |
 | 187 | The cloud outpost, once the owner approves its cost (`docs/browser-control.md`) | the owner |
 
 ## Later (6)

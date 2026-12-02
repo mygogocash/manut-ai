@@ -43,5 +43,8 @@ function put(next: PaneState): void {
 export const setPaneWidth = (width: number | null) => put({ ...paneState(), width: width === null ? null : clampPaneWidth(width) });
 export const togglePane = () => put({ ...paneState(), hidden: !paneState().hidden });
 export const setPaneView = (id: string, view: PaneView) => put({ ...paneState(), hidden: false, views: { ...paneState().views, [id]: view } });
+/** Sets lane `id`'s chip and nothing else: the pane is neither shown nor hidden by it. The chip of a lane whose pane is in the second window is set
+ *  this way (windows/owner.ts, item 163p), so that main's pane is not opened for what the window opens. */
+export const setPaneChip = (id: string, view: PaneView) => put({ ...paneState(), views: { ...paneState().views, [id]: view } });
 export const usePane = () => useSyncExternalStore((l) => listeners.subscribe(l), paneState, paneState);
 export function forgetPane(): void { state = null; listeners.emit(); }

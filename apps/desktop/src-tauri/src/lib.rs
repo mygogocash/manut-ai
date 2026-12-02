@@ -2413,7 +2413,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if threads_mcp::available() {
                 if let Ok(home) = user_home() {
-                    if let Err(e) = threads_mcp::start(&home, app.handle().clone()) {
+                    if let Err(e) = threads_mcp::start(&home) {
                         eprintln!("Manut AI: no threads server: {e}");
                     }
                 }
@@ -2775,6 +2775,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         computer::computer_open,
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
+        computer::snap::snapshot_listen,
         threads_mcp::threads_mcp_settings,
         threads_mcp::threads_mcp_set,
         threads_mcp::threads_mcp_listen,
@@ -3043,7 +3044,8 @@ mod tests {
     fn run_installs_the_guard_the_hook_and_the_command_and_builds_main_through_the_one_builder() {
         // main's to call: the caller guard gives a registered secondary only the bridge, and none of these is on it (item 163g adds the
         // two that give the display back and read it, and item 163l the two that bring a window forward)
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main"] {
+        // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }
@@ -3070,10 +3072,13 @@ mod tests {
 
     /// The page's grants: one capability file for each of the app's two windows, and nothing else. Main has exactly the nine
     /// permissions it had before the second window existed. The secondary (item 163o) may only listen for the shell's hints: no
-    /// `emit`, since an event does not say who sent it and main's handler of `threads-mcp-call` takes one as a real call from a
-    /// program, and no window, dialog, notification, process or updater permission, which only main's own page uses. A permission
-    /// added for either window, a third label, a pattern, a `webviews` or `remote` key, one window named by both files or a third
-    /// capability file fails here, so a grant is a deliberate change of this list and not a side effect.
+    /// `emit`, since an event does not say who sent it (before item 163p main's handler of `threads-mcp-call` took one as a real call
+    /// from a program; the door's calls and the snapshot now go by a channel main's page made, so no event of that name is heard
+    /// by anyone), no `unlisten` (item 163p), since Tauri's `unlisten_js` removes an id from every window's listeners and the ids come
+    /// from one app-wide counter, so a script bug there could remove main's (Tauri drops a closed window's listeners itself), and no
+    /// window, dialog, notification, process or updater permission, which only main's own page uses. A permission added for either
+    /// window, a third label, a pattern, a `webviews` or `remote` key, one window named by both files or a third capability file
+    /// fails here, so a grant is a deliberate change of this list and not a side effect.
     #[test]
     fn two_capabilities_name_one_window_each_and_the_secondary_may_only_listen() {
         use serde_json::json;
@@ -3094,8 +3099,9 @@ mod tests {
             "core:default", "notification:default", "dialog:allow-open", "process:allow-restart", "updater:default",
             "core:window:allow-set-badge-count", "core:window:allow-unminimize", "core:window:allow-show", "core:window:allow-set-focus",
         ]));
-        // The page of the second window listens for the shell's hint (`windows-changed`) and stops listening: those two commands and no more.
-        assert_eq!(read("secondary.json")["permissions"], json!(["core:event:allow-listen", "core:event:allow-unlisten"]));
+        // The page of the second window listens for the shell's hint (`windows-changed`): that one command and no more. It does not stop
+        // listening by command (item 163p): its page drops its own handler and ignores the refusal (`quietListen.ts`).
+        assert_eq!(read("secondary.json")["permissions"], json!(["core:event:allow-listen"]));
         // Nothing in tauri.conf.json adds a capability of its own either.
         let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("tauri.conf.json")).unwrap()).unwrap();
         assert!(config["app"]["security"].get("capabilities").is_none());
@@ -3103,10 +3109,11 @@ mod tests {
     }
 
     /// What Tauri's own ACL makes of those files (the same resolution the built app uses, in the mock runtime), asked as a page asks
-    /// it: the secondary may listen and stop listening, and emit nothing, to anyone, and reaches no other plugin command; main is as it
-    /// was. A page that could emit could put `threads-mcp-call` on the wire, and main's handler would take it for a program's call.
+    /// it: the secondary may listen, may not stop listening (item 163p: that command removes an id from every window's listeners), and
+    /// emits nothing, to anyone, and reaches no other plugin command; main is as it was. An event does not say who sent it, so no page
+    /// of the second window may put one on the wire, whatever listens for its name.
     #[test]
-    fn the_acl_lets_the_secondary_listen_and_stop_listening_and_emit_nothing() {
+    fn the_acl_lets_the_secondary_listen_and_nothing_else_of_the_event_module() {
         use serde_json::json;
         use tauri::ipc::{CallbackFn, InvokeBody};
         use tauri::webview::InvokeRequest;
@@ -3123,10 +3130,10 @@ mod tests {
         let listen = json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7});
         let emit = json!({"event": "threads-mcp-call", "payload": {"id": "forged"}});
         let emit_to = json!({"target": {"kind": "AnyLabel", "label": "main"}, "event": "threads-mcp-call", "payload": {"id": "forged"}});
-        for (command, body) in [("plugin:event|listen", listen.clone()), ("plugin:event|unlisten", json!({"event": "windows-changed", "eventId": 1}))] {
-            assert!(!refused(call(&secondary, command, body)), "the secondary may use {command}");
-        }
+        assert!(!refused(call(&secondary, "plugin:event|listen", listen.clone())), "the secondary may listen");
         for (command, body) in [
+            // another window's listeners are not the secondary's to remove, whatever id it names (a closed window's are dropped by Tauri)
+            ("plugin:event|unlisten", json!({"event": "windows-changed", "eventId": 1})), ("plugin:event|unlisten", json!({"event": "threads-mcp-call", "eventId": 7})),
             ("plugin:event|emit", emit.clone()), ("plugin:event|emit_to", emit_to.clone()),
             ("plugin:app|version", json!({})), ("plugin:window|show", json!({"label": "main"})), ("plugin:window|set_focus", json!({"label": "main"})),
             ("plugin:window|unminimize", json!({"label": "main"})), ("plugin:window|set_badge_count", json!({"value": 1})),
@@ -3140,6 +3147,7 @@ mod tests {
         assert!(!refused(call(&main, "plugin:event|emit", emit)));
         assert!(!refused(call(&main, "plugin:event|emit_to", json!({"target": {"kind": "AnyLabel", "label": "secondary"}, "event": "windows-changed", "payload": null}))));
         assert!(!refused(call(&main, "plugin:event|listen", listen)));
+        assert!(!refused(call(&main, "plugin:event|unlisten", json!({"event": "windows-changed", "eventId": 1}))));
         assert!(call(&main, "plugin:app|version", json!({})).is_ok());
     }
 
@@ -3207,18 +3215,16 @@ mod tests {
         // does not hold, may fail after that, but not as "not allowed".
         let granted = |view, cmd: &str| call(view, cmd).map(|_| true).unwrap_or_else(|e| !e.to_string().contains("not allowed"));
         // what main's file grants reaches main; the second window has a file of its own since item 163o and is given only what its page uses,
-        // which is to listen for the shell's hint and stop listening (`the_acl_lets_the_secondary_listen_and_stop_listening_and_emit_nothing`
-        // asks what it is refused)
+        // which is to listen for the shell's hint (`the_acl_lets_the_secondary_listen_and_nothing_else_of_the_event_module` asks what it is
+        // refused, which since item 163p includes stopping to listen)
         assert!(call(&main, "plugin:app|version").is_ok());
         for cmd in ["plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
             "plugin:event|listen", "plugin:event|emit", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
             assert!(granted(&main, cmd), "main: {cmd}");
         }
-        for cmd in ["plugin:event|listen", "plugin:event|unlisten"] {
-            assert!(granted(&secondary, cmd), "secondary: {cmd}");
-        }
+        assert!(granted(&secondary, "plugin:event|listen"), "secondary: plugin:event|listen");
         for cmd in ["plugin:app|version", "plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
-            "plugin:event|emit", "plugin:event|emit_to", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
+            "plugin:event|unlisten", "plugin:event|emit", "plugin:event|emit_to", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
             assert!(refused(&secondary, cmd), "secondary: {cmd}");
         }
         // Window creation, closing and destruction, other plugins' commands and anything the file never named: refused to both.

@@ -91,25 +91,22 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 
 ## 163n
 
-- From the lead's review of 163l (1 Dec): a held Command+W that outlives the second window reaches main as repeats, each a
-  request (`app/menuClose.ts`; main's guard arms only on a keydown that is not a repeat); a link to a lane the window holds
-  raises the window and then main over it (`sessions/termLinkOpen.tsx`); `notifySessionNote` (`state/store.ts`) never asks
-  `secondaryWatching`, so a lane's bell notifies while the person watches it in the window; and both pages hear every
-  `menu-close` (a JS `listen` defaults to target `Any`), which the take still gates.
-- From the lead's review of 163o (1 Dec): the secondary's `allow-unlisten` lets a script bug there remove main's listeners
-  (Tauri's `unlisten_js` removes the id from every window, and ids come from one app-wide counter): drop it, since Tauri
-  removes a closed window's listeners itself. Its `listen` hears every app event, `threads-mcp-call` with its tool and
-  arguments and `app-snapshot` included (a listener's target `Any` matches every `emit_to`): carry those to main by a
-  Channel, not an event. Smaller: Discard is not tied to the version the person confirmed (`paneActions.ts`, rebuilt on a
-  runner retry), and opening a file in the window opens main's hidden pane at once, not at the return (`owner.ts`).
-- From the lead's review of 163k (1 Dec): a pane that comes back to main on its own (its program prints an inline
-  picture, or the window stops answering) takes the keyboard (`Panel.tsx`, the focus effect keyed on `away`), so the rest
-  of what the person was typing in the chat box, Enter included, runs in the shell. Take the keyboard back only when it is
-  on the page body or in the panel, or when the person pressed the placeholder's button: 163l's \"no background focus
-  theft\", or 163n before the window opens. Smaller: the \"press Return for a new shell\" line now shows in the window, where
-  Return does nothing.
-
-- The points the reviews of 163g and 163h left were fixed in 163o (merged 2 Dec).
+- The reviews of 163g to 163l and 163o were fixed in 163o and 163p (merged 2 Dec). What is left:
+- From the lead's review of 163m (2 Dec): a refused shop switch holds for one press only (`display.ts` gives the operation
+  up, and on the next press the lane is already back, so the switch goes ahead while the given-up operation may still run);
+  nothing reaches the other shop (the scope was checked before it started, and its late result is dropped), but the comment,
+  the "Try again in a moment" words and design row 679 of `docs/second-window.md` promise a wait: keep the promise with a
+  limit, or reword them. Smaller: an open sent just before main reloads can leave a blank, revoked window (`windows.rs`
+  checks the display generation once, before the window is built); a given-up operation's flag is set before any tell
+  succeeds, so when every tell fails the slot stays held and the late result that used to free it is dropped. Terminal
+  windows stay open across a shop switch (sessions are not a shop's): keep that, and correct the design row.
+- From the lead's review of 163p (2 Dec): `keyboardIsFree` (`terminal/state.ts`) counts anything in the panel as free,
+  the find bar and the script fields included, so a pane that comes back can still take the keyboard from a search being
+  typed there: count only the page body or a panel terminal's own textarea. And, true before 163p and in main today: after
+  a main reload a Tauri channel still sends into the old page (`Channel::send` evals into whatever page the webview holds),
+  so a program's tool call already handed over, or one whose card showed during the reload, waits until the program gives
+  up (ten minutes), and a snapshot pressed in that gap is dropped: when a new listen replaces a channel, answer the waiting
+  calls with `NO_WINDOW` or send them again.
 
 ## 177
 

@@ -22,11 +22,11 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   place a person can turn the terminal helper on), and train 19 (108l, the API suite's `rows.filter` line, and the
   daemon's proof deadline that failed the S2 test in most macOS runs), 163k (the bottom panel's shells in the second
   window), 163l (focus, menus and keys for the second window), 163o (the second window's review follow-ups), and train 20 (108m, three network points the
-  reviews left; 153l, the daemon's startup under load), and 153m (the daemon opens a program that ends at once).
-- In flight: 163m (the second window's lifecycle) on `sub2`, 163p (the second window's remaining review points) on
-  `sub4`, and 108n (108m's probe test isolated), queued for the next free account.
-- Next: 163n after 163m, with the conditions under 163n in `docs/backlog-notes.md`. Everything else left waits on the
-  owner. Every item gets the lead's review, a fresh read on another account, before it merges.
+  reviews left; 153l, the daemon's startup under load), 153m (the daemon opens a program that ends at once), 163m (the second window's lifecycle), and train 21 (163p, the second window's remaining review
+  points; 108n, 108m's probe tests isolated; gated on this Mac for macOS Rust when CI's macOS runners never started).
+- In flight: 163n (the second window's final pass, its opening behind a setting that is off) on `sub4`.
+- Next: 163n, the last second-window item: its conditions under 163n in `docs/backlog-notes.md` (163p takes most of
+  them), then the real two-window checks on a Mac by the owner or the lead. Everything else left waits on the owner.
 - Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
   helpers run with `claude-run.sh` on `sub2` and `sub4`, never on Fronk's account (`~/.claude-fronk`; the owner, 1 Dec).
   The `~/.claude-info` folder is signed in as `sub3`, so `info` and `sub3` share one five-hour limit, and since the evening
@@ -948,7 +948,7 @@ Every switch that turns a built part on, and what each needs from the owner, is 
 - Rust `preview_view::tests::probe::the_bind_finds_a_socket_on_exactly_the_address_beside_a_wildcard_in_either_family_and_nothing_else`
   (item 108m): on CI's macOS runner (run 46724927412, 2 Dec, on 153m's branch) the test's own shadow server could not bind
   `127.0.0.1:36000` ("is taken"). Passed in 108m's and train 20's runs. Likely a socket a child of another test kept for a
-  moment (CI's macOS runner ignores close-on-fork, as 108m's report says) or two tests on one port; a fix is queued.
+  moment (CI's macOS runner ignores close-on-fork, as 108m's report says) or two tests on one port; fixed in 108n (2 Dec): each test's preview on a port of its own, and a wait for a let-go socket.
 - Rust 153h lane test (a stand-in agent in Python slower than its 6 s wait on CI's macOS runner, run 46682129394): the wait
   is 30 s since 153l. If it fails at 30 s, the stand-in is stuck, not slow.
 - Rust `term_daemon` tombstones test (item 153e): failed under load in 108m's local run and on CI's macOS runner in 163k's

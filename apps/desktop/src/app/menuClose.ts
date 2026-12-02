@@ -28,6 +28,8 @@ const paneJustClosed = (): boolean => performance.now() - lastPaneClose < SAME_P
 // One press, one close: a held ⌘W repeats, and the menu hears every repeat. Without this each repeat would close the
 // next session that comes to the front, then the window. While ⌘W stays down after it closed something, the menu's
 // Close Window does nothing; letting go of W or ⌘ (or the window losing focus) ends the press.
+// A hold that began in the other window and outlives it reaches this page as repeats with no key-down before them: the first repeat counts
+// as the press, so it closes at most one thing here (item 163p).
 const MENU_FIRST_MS = 60;
 let wHeld = false;
 let closedThisPress = false;
@@ -38,7 +40,11 @@ function watchCloseKey(): void {
   addEventListener(
     "keydown",
     (e) => {
-      if (!isCloseKey(e) || e.repeat) return;
+      // A repeat of a press this page saw begin is the same press. A repeat with no press held is a hold that began in the other window and
+      // outlived it (item 163p, the lead's review of 163l): the key went down there, so this page never saw it go down, and the menu's
+      // Close Window reaches main for each repeat from now on. The first repeat arms the guard as a press would, so that hold closes at
+      // most one thing here and the rest of its repeats close nothing.
+      if (!isCloseKey(e) || (e.repeat && wHeld)) return;
       wHeld = true;
       // the menu may have heard this press a moment before the page did (a few ms; a second press is slower)
       closedThisPress = performance.now() - lastMenuClose < MENU_FIRST_MS;

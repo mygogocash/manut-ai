@@ -848,3 +848,81 @@ describe("the pane beside the lane (item 163h)", () => {
     expect(p.stopped).toBe(1);
   });
 });
+
+describe("what main publishes and runs when an answer is lost or never comes (item 163m)", () => {
+  it("publishes above a snapshot the shell took whose answer was lost, so the window is shown newer words and its next request is carried out", async () => {
+    const t = setup();
+    const inner = shell.bridgeFor("main");
+    let lose = 0;
+    // the shell takes the snapshot, and its answer never reaches main (163d left this for 163m)
+    const lossy: WindowBridge = {
+      ...inner,
+      publish: async (snapshot) => {
+        const taken = await inner.publish(snapshot);
+        if (taken.ok && lose > 0) {
+          lose -= 1;
+          return { ok: false, reason: "not_available" };
+        }
+        return taken;
+      },
+    };
+    await ownerFor(t.access, lossy);
+    const client = await viewOf();
+    lose = 1;
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, say("taken, its answer lost")] });
+    t.emit();
+    await flush(PUBLISH_MS);
+    expect(shell.published.map((s) => s.identity.sequence)).toEqual([1, 2]);
+    // main does not know the shell holds 2: the next try is not offered at 2 again, which the shell would refuse for good, but above it
+    await flush(POLL_MS);
+    expect(shell.published.map((s) => s.identity.sequence)).toEqual([1, 2, 3]);
+    t.change("lane-1", { items: [...t.lanes["lane-1"].items, say("newer words")] });
+    t.emit();
+    await flush(PUBLISH_MS);
+    expect(shell.published.map((s) => s.identity.sequence)).toEqual([1, 2, 3, 4]);
+    await client.resync();
+    expect(texts(client.getSnapshot().snapshot as never)).toContain("newer words");
+    // and what the person asks of the view they now see is carried out, once
+    const id = await ask(client, { kind: "send", text: "after the lost answer" });
+    await flush(POLL_MS);
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "after the lost answer" }]);
+  });
+
+  it("gives up as unknown an operation that never ends when the display stops waiting for it, and tells nobody what it comes to later", async () => {
+    let finish!: (sent: boolean) => void;
+    const t = setup({ sendResult: () => new Promise<boolean>((resolve) => (finish = resolve)) });
+    const inner = shell.bridgeFor("main");
+    const complete = vi.fn(inner.complete);
+    const binding = await ownerFor(t.access, { ...inner, complete });
+    const client = await viewOf();
+    // with nothing running there is nothing to give up, and the shell is told nothing
+    await binding.abandon();
+    expect(complete).not.toHaveBeenCalled();
+    const sending = intentFor(client, { kind: "send", text: "never answered" });
+    await client.send(sending);
+    await flush();
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "never answered" }]);
+    // The display waited for it and it has not ended: the return gives it up. The shell does not take the first telling, so it is told
+    // again a poll apart, as a binding that is ending tells.
+    void binding.quiesce();
+    shell.failNext.set("complete", 1);
+    const giving = binding.abandon();
+    await flush(POLL_MS);
+    await giving;
+    // held by the shell as unknown (owner_timeout), which main's give-back lets go of (windows.rs `close_secondary`): never read as taken
+    // or as not taken
+    expect(finalOf(sending.operationId)).toEqual({ state: "unknown", reason: "owner_timeout" });
+    expect(complete).toHaveBeenCalledTimes(2);
+    // giving it up again is the same one time
+    await binding.abandon();
+    expect(complete).toHaveBeenCalledTimes(2);
+    binding.stop();
+    // what it comes to later is told to nobody, and it is never run again
+    finish(true);
+    await flush(POLL_MS * 5);
+    expect(finalOf(sending.operationId)).toEqual({ state: "unknown", reason: "owner_timeout" });
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(t.calls).toHaveLength(1);
+  });
+});

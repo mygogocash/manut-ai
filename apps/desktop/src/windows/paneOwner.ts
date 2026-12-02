@@ -65,6 +65,9 @@ export interface PanePort {
    *  kept when it is being edited or saved (`releaseBuffer`), so an unsaved edit is never lost to a window that closed. A port that does not
    *  say has no buffers to let go of. */
   release?(path: string, flow: FileEditorFlow): void;
+  /** The pane's owner has ended: the lane is main's again (item 163p). What the window left for main to show, a file it opened, is shown now and
+   *  not when it was opened, since main's pane is not the window's to open while the lane is away. A port that does not say leaves nothing. */
+  end?(): void;
   /** `wake` is called when anything the pane shows may have changed; returns how to stop. */
   subscribe(wake: () => void): () => void;
 }
@@ -548,6 +551,7 @@ export function createPaneOwner(port: PanePort): PaneOwner {
       buffers.clear();
       byPath.clear();
       wakes.clear();
+      port.end?.();
     },
   };
 }

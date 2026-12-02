@@ -1609,6 +1609,7 @@ mod tests {
         use std::os::unix::net::UnixStream;
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
+        use std::sync::atomic::AtomicU32;
 
         // From the SDK's sys/fileport.h and mach/mach_port.h, which the libc crate does not bind.
         extern "C" {
@@ -1620,12 +1621,31 @@ mod tests {
         /// A listening TCP socket of this test's on `addr` and `port`, made as a server makes one: SO_REUSEADDR, as Node
         /// sets it on every server, and SO_REUSEPORT as well when `share`. It is made as the probe makes its own
         /// (`lone_socket`), so that no program another test starts meanwhile keeps it open after the test lets it go.
+        ///
+        /// It waits, up to five seconds, for the address to be bindable (`until`), since a test that has just seen the
+        /// address free (`free`) still cannot count on it: the probe that saw it free made a socket there and let it go
+        /// a moment before, and where macOS does not keep `FD_CLOFORK` a program another test of the crate started in
+        /// that moment holds the socket until it runs its own program (item 108n: CI's run 46724927412 failed here, at
+        /// 127.0.0.1 and port 36000, where it had not waited). An address that is still taken after the wait is held.
         fn server(addr: IpAddr, port: u16, share: bool) -> std::net::TcpListener {
-            try_server(addr, port, share).unwrap_or_else(|| panic!("{addr} {port} is taken"))
+            let mut made = None;
+            until(|| {
+                made = try_server(addr, port, share);
+                made.is_some()
+            });
+            made.unwrap_or_else(|| panic!("{addr} {port} is taken"))
         }
 
         /// `server`, or None when the address and port are taken.
         fn try_server(addr: IpAddr, port: u16, share: bool) -> Option<std::net::TcpListener> {
+            let listener = try_bound(addr, port, share)?;
+            assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 8) }, 0, "listen: {}", std::io::Error::last_os_error());
+            Some(listener)
+        }
+
+        /// `try_server`'s socket as far as its bind, which never listens: it holds `addr` and `port` as a server does, and
+        /// is no listener that a read of the sockets on the port could count. None when the address and port are taken.
+        fn try_bound(addr: IpAddr, port: u16, share: bool) -> Option<std::net::TcpListener> {
             let listener = std::net::TcpListener::from(lone_socket(if addr.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 }).unwrap());
             let fd = listener.as_raw_fd();
             unsafe {
@@ -1640,20 +1660,53 @@ mod tests {
                     assert_eq!(e.raw_os_error(), Some(libc::EADDRINUSE), "bind {addr} {port}: {e}");
                     return None;
                 }
-                assert_eq!(libc::listen(fd, 8), 0, "listen: {}", std::io::Error::last_os_error());
-                Some(listener)
             }
+            Some(listener)
         }
 
-        /// A preview's server on `wildcard`, on a port below the range macOS hands out for port 0 (49152 and up): another
-        /// test's socket bound to port 0 on exactly a loopback address could otherwise be given this very port, which a
-        /// wildcard does not keep from it, and stand where the probe looks.
+        /// The ports the tests' previews stand on, each given to one test and no other. They are below the range macOS hands
+        /// out for port 0 (49152 and up): another test's socket bound to port 0 on exactly a loopback address could
+        /// otherwise be given this very port, which a wildcard does not keep from it, and stand where the probe looks.
+        ///
+        /// A clock cannot choose them (item 108n): macOS's reads in whole microseconds, so a choice of `nanos % 25000` had
+        /// 25 first choices, and tests that started together took the same one. A bind does not keep two of them apart
+        /// either: a preview on `::` binds beside one on `0.0.0.0` (the other order is refused), and a test that counts the
+        /// listeners on its port then counts the other's too. So a run takes its ports from a block of a hundred that its
+        /// process id picks (runs side by side have ids close together, and ids less than 250 apart pick different
+        /// blocks), and every test of the run takes the next.
+        struct Ports(AtomicU32);
+        impl Ports {
+            /// The first port of the first block, and how many blocks of a hundred there are: the last port is 44,999.
+            const FIRST: u32 = 20_000;
+            const BLOCK: u32 = 100;
+            const BLOCKS: u32 = 250;
+
+            /// The next port of this run's block, or None once all of them are given.
+            fn take(&self) -> Option<u16> {
+                let n = self.0.fetch_add(1, Ordering::Relaxed);
+                (n < Self::BLOCK).then(|| (Self::FIRST + std::process::id() % Self::BLOCKS * Self::BLOCK + n) as u16)
+            }
+        }
+        static PORTS: Ports = Ports(AtomicU32::new(0));
+
+        /// A preview's server on `wildcard`, on a port of this run's block (`Ports`) that nothing else holds.
         fn preview(wildcard: IpAddr) -> (std::net::TcpListener, u16) {
-            let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
-            (0..256u32)
-                .map(|n| 20_000 + (start.wrapping_add(n.wrapping_mul(7_919)) % 25_000) as u16)
-                .find_map(|port| try_server(wildcard, port, false).map(|server| (server, port)))
-                .expect("a free port below 45000")
+            preview_from(wildcard, std::iter::from_fn(|| PORTS.take()))
+        }
+
+        /// `preview`, on the first of `ports` that is clear: no socket of any program on this Mac is bound to it at the
+        /// wildcards or the loopback addresses the tests use, as a dev server on `localhost` or a run of these tests beside
+        /// this one would be. Each is found by binding there, as the probe finds one, with a socket that never listens.
+        fn preview_from(wildcard: IpAddr, mut ports: impl Iterator<Item = u16>) -> (std::net::TcpListener, u16) {
+            const ADDRESSES: [IpAddr; 4] = [IpAddr::V4(Ipv4Addr::UNSPECIFIED), IpAddr::V6(Ipv6Addr::UNSPECIFIED), IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)];
+            ports
+                .find_map(|port| {
+                    if !ADDRESSES.iter().all(|&addr| try_bound(addr, port, false).is_some()) {
+                        return None;
+                    }
+                    try_server(wildcard, port, false).map(|server| (server, port))
+                })
+                .expect("a port of this run's block that nothing else holds")
         }
 
         /// The port a socket is bound to, 0 for one bound to nothing.
@@ -1688,7 +1741,7 @@ mod tests {
         }
 
         /// Waits up to five seconds for `check`, so a test does not depend on how busy the machine is.
-        fn until(check: impl Fn() -> bool) -> bool {
+        fn until(mut check: impl FnMut() -> bool) -> bool {
             for _ in 0..500 {
                 if check() { return true; }
                 std::thread::sleep(Duration::from_millis(10));
@@ -1699,7 +1752,8 @@ mod tests {
         /// Whether nothing holds exactly `addr` and `port`, waiting up to five seconds for it. Where macOS does not keep
         /// `FD_CLOFORK` (the system on CI's runner takes the flag and drops it), a program another test starts holds every
         /// socket of this process, close-on-exec ones too, until it runs its own program, so a socket the test let go of
-        /// can stay a moment longer.
+        /// can stay a moment longer. The probe's own is such a socket, so an address that `free` has found free can be
+        /// taken again a moment later, and the test that binds there next waits for that too (`server`).
         fn free(addr: IpAddr, port: u16) -> bool {
             until(|| bound_at(addr, port) == Ok(false))
         }
@@ -1883,6 +1937,56 @@ mod tests {
             assert!(answer.is_ok(), "{answer:?}");
             waiting.join().unwrap();
             assert!(free(v6, port));
+            drop(preview);
+        }
+
+        /// Every port the previews stand on is given once (item 108n: two tests that took the same one each counted the
+        /// other's listener), from one block, below the ports macOS hands out for port 0, and the block ends.
+        #[test]
+        fn no_two_tests_are_given_the_same_port_and_every_port_is_below_those_macos_hands_out() {
+            let ports = Ports(AtomicU32::new(0));
+            // Asked from four threads at once, as the tests ask.
+            let given: Vec<u16> = std::thread::scope(|s| {
+                let threads: Vec<_> = (0..4).map(|_| s.spawn(|| std::iter::from_fn(|| ports.take()).collect::<Vec<_>>())).collect();
+                threads.into_iter().flat_map(|t| t.join().unwrap()).collect()
+            });
+            let distinct: std::collections::HashSet<_> = given.iter().collect();
+            assert_eq!((given.len(), distinct.len()), (Ports::BLOCK as usize, Ports::BLOCK as usize), "{given:?}");
+            let (low, high) = (u32::from(*given.iter().min().unwrap()), u32::from(*given.iter().max().unwrap()));
+            assert_eq!(high - low, Ports::BLOCK - 1, "one block");
+            assert_eq!((low - Ports::FIRST) % Ports::BLOCK, 0, "a block starts at a multiple of its size");
+            assert!(low >= Ports::FIRST && high < Ports::FIRST + Ports::BLOCKS * Ports::BLOCK && high < 49_152, "{low} to {high}");
+            assert_eq!(ports.take(), None, "a block ends");
+        }
+
+        /// A preview is never put on a port that something else holds at an address the tests use, though a wildcard of its
+        /// own would bind there: a program on exactly a loopback address, or on either family's wildcard.
+        #[test]
+        fn a_preview_passes_over_a_port_something_else_holds_at_any_address_the_tests_use() {
+            for holder in ["0.0.0.0", "::", "127.0.0.1", "::1"] {
+                let holder: IpAddr = holder.parse().unwrap();
+                // Ports of this round's own, since the previews of earlier rounds may be held a moment longer.
+                let taken = PORTS.take().unwrap();
+                let held = server(holder, taken, false);
+                let (preview, port) = preview_from(IpAddr::V6(Ipv6Addr::UNSPECIFIED), std::iter::once(taken).chain(std::iter::from_fn(|| PORTS.take())));
+                assert_ne!(port, taken, "a port that {holder} holds was used");
+                drop((preview, held));
+            }
+        }
+
+        /// A bind that is refused is tried again until the socket in the way is let go (item 108n): a program another test
+        /// started holds the probe's socket for a moment after the probe lets it go, and `server` binds there next.
+        #[test]
+        fn a_server_waits_for_the_socket_still_in_its_way_to_be_let_go() {
+            let v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
+            let (preview, port) = preview(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+            let in_the_way = server(v6, port, false);
+            let waiting = std::thread::spawn(move || server(v6, port, false));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!waiting.is_finished(), "a server bound, or gave up, while the address was still held");
+            drop(in_the_way);
+            // A server that gave up has panicked, which `join` reports.
+            drop(waiting.join().expect("the server never bound after the socket in its way was let go"));
             drop(preview);
         }
     }

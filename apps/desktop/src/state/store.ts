@@ -241,15 +241,17 @@ export function notifyWatchMissed(bot: string, rows: Msg[], state: AppState): vo
 }
 
 /** A system notification for what session `id` did outside its chat (its program ended badly, it could not start, its
- *  terminal rang), unless the person is looking at that session. A clean exit only marks the row. A click opens the
- *  session. */
+ *  terminal rang), unless the person is looking at that session, in this window or in the second window that holds its lane (item
+ *  163p, as `watchingChat` asks for every chat event). A clean exit only marks the row. A click opens the session. */
 export function notifySessionNote(id: string, n: SessionNote, state: AppState): void {
   if (!notifyEnabled() || !sessionRings(n)) return;
   if (n.told && notifyErrorsEnabled()) return; // the failed turn's own notification said it
   if (windowWatched() && state.ui.view === "session" && state.ui.session === id) return;
+  const chat = sessionKeyOf?.(id) ?? null;
+  if (chat && secondaryWatching(chat)) return;
   const fire = () => void showNote(sessionNote(id, n), () => singleton?.actions.openSession(id));
   // a session with a chat can follow its ring with the question itself; a bare terminal never says more than the ring
-  const key = n.kind === "bell" ? (sessionKeyOf?.(id) ?? null) : null;
+  const key = n.kind === "bell" ? chat : null;
   if (key) noteGate.offer(key, "empty", fire);
   else fire();
 }
