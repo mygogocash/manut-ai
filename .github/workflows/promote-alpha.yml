@@ -17,7 +17,9 @@
 # CodeRabbit's finding on #194.
 #
 # To hold a release, turn its pull request back into a draft: the workflow leaves a draft alone, where turning auto-merge
-# off would only last until the next green alpha turned it on again. Mark it ready for review to let it go.
+# off would only last until the next green alpha turned it on again. To let it go, mark it ready for review: the next
+# green alpha turns auto-merge on again, or press Enable auto-merge on it (a merge commit) to let it go at once. Marking
+# it ready does not turn auto-merge back on by itself, and this workflow acts only after a push run of alpha.
 #
 # It runs from main: GitHub runs a workflow_run workflow from the default branch, so it acts only once a release has
 # carried it there. Nothing deploys from main today. CI and CodeQL run there, desktop releases come from desktop-v* tags,
