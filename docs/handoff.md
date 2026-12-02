@@ -39,6 +39,8 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   helper stopped by one account's five-hour limit resumes on another, since every account's `projects` links to
   `~/.claude/projects`. In flight: 202, 204 (every open GitHub security alert), 205, 207, 209, 197, 208 (#178), 196a (#180), 110b, 109b (#161), 102l-4, 220, 240 and 241. Each merges alone on green CI with no
   blocker in its review; nothing of Claude's merges into `main`. The other lead session's tickets (195, 201, 200) are all in.
+- `pilot/week-1` is read-only since 3 Dec ("Freeze pilot", ruleset 28602524; `docs/decisions/2026-12-03-pilot-frozen.md`).
+  Until the first release, retarget any Dependabot pull request into pilot to `alpha`.
 - The owner's morning steps (3 Dec): `docs/owner-setup.md` (two seats, the signing key, Apple, the Anthropic key, the
   Actions switch, the dismissal requests, the release into `main`).
 - Merged into alpha (2 Dec): #143, the backlog sync editing only the board items that differ, since a sync ran out the
