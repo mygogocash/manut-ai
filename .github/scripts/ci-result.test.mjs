@@ -1,14 +1,15 @@
 // Tests for ci.yml's `result` job (item 194), run by `node --test` (the root `pnpm test` does, and CI's script-test step).
 // It is the one check the "Protect main" ruleset requires, so a pull request into main merges, by hand or by GitHub's
 // auto-merge, only once it is green. It must therefore wait for every other job, run even when the run is cancelled,
-// and pass only when each job passed or was skipped. This reads the job out of ci.yml and runs its own script against
-// stand-in results.
+// and pass only when each job passed or was skipped, and (item 197) no job was skipped while What changed answered true
+// for its area. This reads the job out of ci.yml and runs its own script against stand-in results.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { AREAS } from "./changed-areas.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ci = readFileSync(join(here, "..", "workflows", "ci.yml"), "utf8");
@@ -108,5 +109,80 @@ describe("ci.yml's result job, the check main requires (item 194)", () => {
     }
     // a key deeper in a job, a key with a value on its line, and the next top-level key are not jobs
     assert.deepEqual(jobIdsOf("on: push\njobs:\n  a:\n    name: x\n    steps:\n      - run: y\n  b: # c\n  c: d\nenv:\n  e:\n"), ["a", "b"]);
+  });
+});
+
+// Item 197. A job is skipped when What changed answers false for its area. One skipped although the answer was true
+// never ran what it should have (a wrong condition, a flag that was not passed on), and used to pass here as a skip.
+// The script keeps a table of the area each job waits on; these hold it to the conditions of the jobs, so a job added
+// without a row fails this file, and run the check once for every area.
+describe("ci.yml's result job reads each area's flag beside its job's state (item 197)", () => {
+  /** Every job that waits on an area: all but What changed, which answers them. */
+  const gated = others.filter((id) => id !== "changes");
+
+  /** A job's text, up to the next job or the end of the jobs map. */
+  function jobText(id) {
+    const starts = [...jobsText.matchAll(JOB_KEY)].map((m) => ({ id: m[2], at: m.index }));
+    const i = starts.findIndex((each) => each.id === id);
+    assert.notEqual(i, -1, `ci.yml has a ${id} job`);
+    return jobsText.slice(starts[i].at, starts[i + 1]?.at ?? jobsText.length);
+  }
+
+  /** The areas a job's own `if` reads from What changed's outputs, which is what decides whether the job runs. */
+  function areasRead(id) {
+    const condition = jobText(id).match(/^ {4}if: (.*)$/m)?.[1] ?? "";
+    return [...condition.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)/g)].map((m) => m[1]);
+  }
+  // Read without asserting, so a job that breaks the rule fails the test that says so and not the whole file.
+  const areaOf = Object.fromEntries(gated.map((id) => [id, areasRead(id)[0]]));
+
+  /** `needs` as GitHub gives it to a run where What changed answered true for the areas in `on` and false for the
+   *  rest, and each job went as it should: passed when its area is on, skipped when it is off. `results` changes
+   *  single jobs. */
+  const answered = (on, results = {}) => ({
+    changes: { result: "success", outputs: Object.fromEntries(AREAS.map((area) => [area, String(on.includes(area))])) },
+    ...Object.fromEntries(gated.map((id) => [id, { result: results[id] ?? (on.includes(areaOf[id]) ? "success" : "skipped"), outputs: {} }])),
+  });
+
+  it("has each job wait on one area's flag, each area waited on, and each flag passed on from the script by its own name", () => {
+    for (const id of gated) {
+      const read = areasRead(id);
+      assert.equal(read.length, 1, `${id}'s if reads one area of What changed (it reads ${read.join(", ") || "none"})`);
+      assert.ok(AREAS.includes(read[0]), `${id}'s area, ${read[0]}, is one that changed-areas.mjs answers`);
+    }
+    const changes = jobText("changes");
+    for (const area of AREAS) {
+      assert.ok(gated.some((id) => areaOf[id] === area), `a job waits on ${area}`);
+      // the flag this job reads from the job's outputs is the one changed-areas.mjs printed for that area
+      assert.match(changes, new RegExp(`^ {6}${area}: \\$\\{\\{ steps\\.areas\\.outputs\\.${area} \\}\\}$`, "m"), `What changed passes ${area} on as ${area}`);
+    }
+  });
+
+  for (const area of AREAS) {
+    it(`${area}: a job skipped while ${area} is true fails the result, and one skipped while it is false passes`, () => {
+      const jobs = gated.filter((id) => areaOf[id] === area);
+      assert.ok(jobs.length > 0, `a job waits on ${area}`);
+      // the run as it should go: this area's jobs ran and every other job was skipped for its own false flag, which
+      // passes although one area is true
+      assert.equal(run(answered([area])).status, 0);
+      for (const job of jobs) {
+        const out = run(answered([area], { [job]: "skipped" }));
+        assert.equal(out.status, 1, `${job} skipped`);
+        assert.match(out.stdout, new RegExp(`^::error::${job} skipped although ${area} is true$`, "m"));
+      }
+      // every other area true and this one false: its jobs skipped is what that run looks like
+      assert.equal(run(answered(AREAS.filter((each) => each !== area))).status, 0);
+    });
+  }
+
+  it("fails in a run into main too, and names the missed job beside any that failed", () => {
+    // every job runs into main, so a skip fails there with or without the flag (item 194); with it, it says why
+    assert.equal(run(answered(AREAS), true).status, 0);
+    const main = run(answered(AREAS, { rust: "skipped" }), true);
+    assert.equal(main.status, 1);
+    assert.match(main.stdout, /^::error::rust skipped although rust is true$/m);
+    const two = run(answered(AREAS, { api: "failure", rust: "skipped" }));
+    assert.equal(two.status, 1);
+    assert.match(two.stdout, /^::error::api failure, rust skipped although rust is true$/m);
   });
 });
