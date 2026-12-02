@@ -129,11 +129,21 @@ interface Stream {
   /** The device the relay's `open` named. Never who is speaking (that is the handshake's), only which streams to end at
    *  that device's Unpair while its handshake is still under way. */
   readonly claimed: string;
-  /** Frames are read one at a time, in order. */
+  /** Frames are read one at a time, in order, and each request is begun in that order and answered before the next is
+   *  begun, but for those answered beside the line (`#read`). */
   reading: Promise<void>;
   /** Messages are sent one at a time, in order. */
   sending: Promise<void>;
+  /** How many of this session's requests are being answered beside its line now (`BESIDE_AT_ONCE`). */
+  beside: number;
 }
+
+/** How many of one session's requests may be answered beside its line at once (item 110a, serve.ts `besideLine`). A phone
+ *  sends at most three such at a time: a Start, Shut down or simulator opening (one operation at a time), the simulators'
+ *  listing it reads every five seconds, and a picture of the one screen it shows. One more that would be beside the line
+ *  takes its place in the line instead, so a phone that asks for many listings at once runs at most this many of them
+ *  beside the one in the line, rather than as many `simctl` and `adb` programs as it sends requests. */
+export const BESIDE_AT_ONCE = 4;
 
 const systemTimers: Timers = {
   set: (run, ms) => setTimeout(run, ms),
@@ -757,7 +767,7 @@ export class RemoteMac {
 
   #onOpen(stream: number, device: string): void {
     const door = this.#pairing?.takeStream(stream, device) ?? false;
-    this.#streams.set(stream, { state: door ? { kind: "door" } : { kind: "hello" }, claimed: device, reading: Promise.resolve(), sending: Promise.resolve() });
+    this.#streams.set(stream, { state: door ? { kind: "door" } : { kind: "hello" }, claimed: device, reading: Promise.resolve(), sending: Promise.resolve(), beside: 0 });
   }
 
   #onFrame(stream: number, payload: Uint8Array): void {
@@ -801,11 +811,23 @@ export class RemoteMac {
         return;
       }
       case "open": {
+        // Opened in order, as the channel's records must be.
         const message = await state.channel.open(payload);
         if (message === null) return;
         const server = this.#server;
         if (!server) throw new Error("off");
-        for (const reply of await server.handle(state.deviceId, message, String(stream))) this.#send(stream, s, reply);
+        const { beside, replies } = server.receive(state.deviceId, message, String(stream));
+        const answered = replies.then((list) => { for (const reply of list) this.#send(stream, s, reply); });
+        // A request that waits on a phone simulator's tools, or only looks (serve.ts `besideLine`), is answered beside the
+        // line (item 110a): it was begun after the ones before it were answered, and the ones after it do not wait for it, so
+        // a cold boot never holds the phone's `status` and `list` past their 20-second deadline, which ends its session. Its
+        // own answer is sent when it is done; the phone matches each answer to its request by id.
+        if (beside && s.beside < BESIDE_AT_ONCE) {
+          s.beside += 1;
+          void answered.catch(() => this.#endStream(stream)).finally(() => { s.beside -= 1; });
+          return;
+        }
+        await answered;
         return;
       }
       default:

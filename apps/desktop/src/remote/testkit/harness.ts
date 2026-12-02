@@ -14,6 +14,7 @@ import type { MachineWork } from "../work";
 import type { MachineTerminals } from "../terminals";
 import type { MachineViews } from "../views";
 import type { MachineMoves } from "../moves";
+import type { MachineSimulators } from "../simulators";
 import type { HookDesk } from "../../workflows/hooks";
 
 export const ORIGIN = "https://dev.manut.xyz";
@@ -27,7 +28,7 @@ export async function waitFor(check: () => boolean, rounds = 400): Promise<void>
   throw new Error("waited too long");
 }
 
-export function macHarness(options: { origin?: string | null; door?: DoorShell; localDoor?: DoorShell<string[]>; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals; moves?: MachineMoves; views?: MachineViews; hooks?: HookDesk } = {}) {
+export function macHarness(options: { origin?: string | null; door?: DoorShell; localDoor?: DoorShell<string[]>; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals; moves?: MachineMoves; views?: MachineViews; simulators?: MachineSimulators; hooks?: HookDesk } = {}) {
   const relay = new FakeRelay();
   const clock = new ManualClock();
   const keyring = memoryKeyring();
@@ -48,6 +49,7 @@ export function macHarness(options: { origin?: string | null; door?: DoorShell; 
     views: options.views,
     ...(options.terminals ? { terminals: options.terminals } : {}),
     ...(options.moves ? { moves: options.moves } : {}),
+    ...(options.simulators ? { simulators: options.simulators } : {}),
     now: () => clock.now,
     timers: clock,
     pushes,

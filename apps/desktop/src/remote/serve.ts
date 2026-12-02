@@ -177,6 +177,24 @@ function bytes(value: unknown): Uint8Array | null {
   }
 }
 
+/** Whether a request may be answered beside its session's line (item 110a; the host's `#read`): one that waits on a phone
+ *  simulator's tools, or only looks. The host answers a session's requests one after another, so a slow one held the phone's
+ *  `status` and `list` behind it past their 20-second deadline, which ends the whole session: listing runs `simctl list`,
+ *  `adb devices` and a console look of up to 3 seconds for each of 16 emulators; a simulator's view lists first; a cold
+ *  iPhone boot takes minutes and a shut down may wait a minute for adb; and a simulator's picture may wait 16 seconds on
+ *  adb. A picture only looks, and the rest are a listing, which changes nothing, and Start, Shut down and opening a
+ *  simulator's screen, which the phone sends one at a time and whose order against a session's other requests does not
+ *  matter, since the shell takes one press at a time for each device and the view's rules hold whatever comes between.
+ *  Everything else, a preview's opening, Take control, a click, typing, a terminal's input and every move step among them,
+ *  keeps its place in the line. */
+export function besideLine(request: Message): boolean {
+  if (request.t === "sim_list" || request.t === "sim_power") return true;
+  if (request.t === "view_open") return request.simulator !== undefined;
+  if (request.t !== "view_input") return false;
+  const action = request.action;
+  return action !== null && typeof action === "object" && (action as Message).kind === "picture";
+}
+
 function cursorOf(value: unknown): Cursor | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const { journal, seq } = value as Record<string, unknown>;
@@ -212,15 +230,25 @@ export class Server {
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
-  async handle(deviceId: string, message: Uint8Array, sessionId = deviceId): Promise<Message[]> {
+  handle(deviceId: string, message: Uint8Array, sessionId = deviceId): Promise<Message[]> {
+    return this.receive(deviceId, message, sessionId).replies;
+  }
+
+  /** `handle`, and whether the request may be answered beside its session's line (`besideLine`), read once here so the host
+   *  never reads a request itself. The request is begun before this returns, as `handle` begins it. */
+  receive(deviceId: string, message: Uint8Array, sessionId = deviceId): { beside: boolean; replies: Promise<Message[]> } {
     let request: Message;
     try {
       const value: unknown = JSON.parse(decoder.decode(message));
       if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("not an object");
       request = value as Message;
     } catch {
-      return [{ t: "refused", id: null, request: null, reason: "malformed" }];
+      return { beside: false, replies: Promise.resolve([{ t: "refused", id: null, request: null, reason: "malformed" }]) };
     }
+    return { beside: besideLine(request), replies: this.#answer(deviceId, request, sessionId) };
+  }
+
+  async #answer(deviceId: string, request: Message, sessionId: string): Promise<Message[]> {
     const id = typeof request.id === "number" && Number.isSafeInteger(request.id) && request.id >= 0 ? request.id : null;
     const name = typeof request.t === "string" ? request.t : null;
     const refuse = (reason: Refusal): Message[] => [{ t: "refused", id, request: name !== null && /^[a-z_.]{1,32}$/.test(name) ? name : null, reason }];
@@ -466,15 +494,18 @@ export class Server {
       // The exact request and the channel session are signed, so an assertion can authorize neither changed words nor a reconnect.
       const optionId = await answerOption(JSON.stringify(name === "update" ? [name, payload, expectedVersion] : [name, payload]));
       const bound = { chat: "machine-work", askId: sessionKey, revision: 1, optionId };
-      if (request.passkey !== undefined) return await this.#oneAtATime(device, async () => {
-        const why = await this.#checkPasskey(device, bound, request.passkey);
-        if (why) return refuse(why);
-        return perform();
-      });
-      if (rule.passkey === "session" && current.last !== null && this.#deps.now() >= current.last && this.#deps.now() - current.last < WORK_IDLE_MS) return await this.#oneAtATime(device, async () => {
-        if (current.last === null || this.#deps.now() < current.last || this.#deps.now() - current.last >= WORK_IDLE_MS) return refuse("passkey_required");
-        return perform();
-      });
+      // The device's chain holds the check, and the act runs once it is through (item 110a). The chain is there so a device's
+      // passkey counters are stored in the order checked; an act inside it held every later passkey answer and every act in
+      // Work's grace of that device behind it, a phone simulator's cold boot for minutes, past each one's 20-second deadline,
+      // which ends the phone's session. Every act still checks the device's level again after each wait (`may`).
+      if (request.passkey !== undefined) {
+        const why = await this.#oneAtATime(device, () => this.#checkPasskey(device, bound, request.passkey));
+        return why ? refuse(why) : await perform();
+      }
+      if (rule.passkey === "session" && current.last !== null && this.#deps.now() >= current.last && this.#deps.now() - current.last < WORK_IDLE_MS) {
+        const lapsed = await this.#oneAtATime(device, async () => current.last === null || this.#deps.now() < current.last || this.#deps.now() - current.last >= WORK_IDLE_MS);
+        return lapsed ? refuse("passkey_required") : await perform();
+      }
       // A picture only looks, so once the 15 minutes have passed it is refused here and never challenged: nobody answers a
       // challenge for a poll, and each one issued would hold one of the four places that this device's Allow and Start share
       // (`DECISION_DEVICE_LIMIT`) for a whole minute.
@@ -763,7 +794,7 @@ export class Server {
   }
 
   /** Runs one device's step two after its earlier ones, so its passkey counters are stored in the order checked. */
-  #oneAtATime(deviceId: string, step: () => Promise<Message[]>): Promise<Message[]> {
+  #oneAtATime<T>(deviceId: string, step: () => Promise<T>): Promise<T> {
     const previous = this.#decisionChains.get(deviceId) ?? Promise.resolve();
     const run = previous.then(step);
     this.#decisionChains.set(deviceId, run.catch(() => undefined));

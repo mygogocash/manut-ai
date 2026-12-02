@@ -1,0 +1,155 @@
+// Item 110a: a phone's session survives a slow simulator act, through the real RemoteMac (host.ts), the real Server and the
+// test phone. A phone ends its whole session when a request is not answered within 20 seconds (machine-client
+// `REQUEST_MS`), and it polls `status` and `list` every 5, so a cold boot of minutes, or a shut down that waits a minute for
+// adb, must hold neither those nor the device's other acts behind it. The simulators and the view host are stand-ins that
+// finish when the test lets them: nothing real is started (docs/phone-simulators.md, "Tested how").
+import { decisionChallenge, fromBase64Url, toBase64Url } from "@manut/remote-channel";
+import type { SimListing } from "@manut/machine-client";
+import { expect, it, vi } from "vitest";
+import { BESIDE_AT_ONCE } from "./host";
+import { besideLine } from "./serve";
+import type { MachineSimulators } from "./simulators";
+import { ManualClock, settle } from "./testkit/clock";
+import { macHarness, pairPhone, RP, turnOn, waitFor } from "./testkit/harness";
+import type { PhoneSession, TestPhone } from "./testkit/phone";
+import { MachineViews, type ViewTarget } from "./views";
+import type { MachineWork } from "./work";
+
+const IPHONE = "ios:0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9";
+const PIXEL = "android:Pixel_Test_API_36";
+const LISTING: SimListing = {
+  ios: "ready",
+  android: "ready",
+  devices: [
+    { id: IPHONE, name: "iPhone 18 Pro", platform: "ios", system: "iOS 27.2", state: "on" },
+    { id: PIXEL, name: "Pixel_Test_API_36", platform: "android", system: "Android", state: "off" },
+  ],
+};
+
+async function proof(phone: TestPhone, challenge: Record<string, unknown>) {
+  const signed = await decisionChallenge(fromBase64Url(String(challenge.nonce)), { deviceId: phone.deviceId!, requestId: String(challenge.binding), revision: 1, optionId: String(challenge.option) });
+  const got = await phone.authenticator.get(RP, signed);
+  return { challengeId: challenge.nonce, credentialId: toBase64Url(got.credentialId), clientDataJSON: toBase64Url(got.clientDataJSON), authenticatorData: toBase64Url(got.authenticatorData), signature: toBase64Url(got.signature) };
+}
+
+/** The Mac's answers to `count` requests on `session`, by id, in whatever order they came. */
+async function answers(session: PhoneSession, count: number): Promise<Map<number, Record<string, unknown>>> {
+  const got = new Map<number, Record<string, unknown>>();
+  while (got.size < count) {
+    const message = await session.receive();
+    if (message === null) break;
+    if (typeof message.id === "number") got.set(message.id, message);
+  }
+  return got;
+}
+
+/** A Mac with Work, the simulators and a view host that opens any simulator, and a phone paired at Work with a session
+ *  open. A listing or an act is held until the test calls `finishAll` while `held` says so. */
+async function setup() {
+  const work: MachineWork = {
+    start: async () => ({ ok: true, chat: "agent:s1" }), send: async () => null, picture: async () => null, projects: async () => [],
+    status: async () => ({ name: "Mini", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok", free: 100 }, agents: [] }),
+  };
+  const held = { power: false, list: false };
+  const finishes: (() => void)[] = [];
+  const hold = <T>(value: T, now: boolean): Promise<T> => (now ? new Promise<T>((resolve) => { finishes.push(() => resolve(value)); }) : Promise.resolve(value));
+  const sims: MachineSimulators = {
+    list: vi.fn(() => hold(LISTING, held.list)),
+    power: vi.fn((_id: string, _action: string, may: () => string | null) => hold(null, held.power).then(() => may())),
+  };
+  const viewClock = new ManualClock();
+  const host = { open: vi.fn(async (target: ViewTarget) => ({ view: "simulator" in target ? `${target.simulator}#1` : `port-${target.port}` })), picture: vi.fn(async () => null), control: vi.fn(async () => {}), input: vi.fn(async () => true), close: vi.fn(async () => {}) };
+  const h = macHarness({ work, simulators: sims, views: new MachineViews(host, viewClock, () => viewClock.now) });
+  await turnOn(h);
+  const { phone } = await pairPhone(h);
+  await h.remote.setLevel(phone.deviceId!, "work");
+  const session = await phone.connect();
+  await waitFor(() => h.remote.snapshot().phones[0]?.connected === true);
+  const finishAll = () => { for (const finish of finishes.splice(0)) finish(); };
+  return { h, phone, session, sims, host, held, finishes, finishAll };
+}
+
+it("a slow Start leaves the session answering its status, its list and its other acts, and answers the Start when it ends", async () => {
+  const s = await setup();
+  // The first act asks for the passkey, which opens Work's grace on this session: the next acts ask for none.
+  const shutdown = { t: "sim_power", simulator: IPHONE, action: "shutdown" };
+  const challenge = await s.session.request(shutdown);
+  expect(challenge).toMatchObject({ t: "challenge" });
+  expect(await s.session.request({ ...shutdown, passkey: await proof(s.phone, challenge) })).toMatchObject({ t: "done" });
+  // A Start the shell takes minutes over, as an iPhone simulator's first boot after an Xcode update does.
+  s.held.power = true;
+  await s.session.sendRaw({ t: "sim_power", simulator: PIXEL, action: "boot", id: 900 });
+  await waitFor(() => vi.mocked(s.sims.power).mock.calls.length === 2);
+  // Meanwhile the phone's own polls are answered, as they must be within 20 seconds or the phone ends the session.
+  expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
+  expect(await s.session.request({ t: "list" }, 1_000)).toMatchObject({ t: "chats" });
+  expect(await s.session.request({ t: "sim_list" }, 1_000)).toMatchObject({ t: "simulators", simulators: LISTING });
+  // An act in Work's grace is not held behind the Start either: the device's chain holds the check, not the act.
+  expect(await s.session.request({ t: "view_open", simulator: IPHONE }, 1_000)).toMatchObject({ t: "done", view: expect.any(String) });
+  expect(s.host.open).toHaveBeenCalledWith({ simulator: IPHONE });
+  // The Start is still going, and nothing has answered it.
+  expect(s.finishes).toHaveLength(1);
+  // It ends: its own answer comes then, on the same session, which was never closed.
+  s.finishAll();
+  expect((await answers(s.session, 1)).get(900)).toMatchObject({ t: "done", id: 900 });
+  expect(s.session.inbox.closed).toBeNull();
+  expect(s.h.remote.snapshot().phones[0]?.connected).toBe(true);
+  s.h.remote.turnOff();
+});
+
+it("a slow Shut down that carried the passkey leaves the same phone's Allow answered while it waits", async () => {
+  const s = await setup();
+  const shutdown = { t: "sim_power", simulator: IPHONE, action: "shutdown" };
+  const challenge = await s.session.request(shutdown);
+  // A shut down that waits for adb: its passkey is checked in the device's chain, and its act runs after the check.
+  s.held.power = true;
+  await s.session.sendRaw({ ...shutdown, passkey: await proof(s.phone, challenge), id: 901 });
+  await waitFor(() => vi.mocked(s.sims.power).mock.calls.length === 1);
+  // An Allow from the same phone meanwhile: its step two is checked in that chain too, and is not held behind the act.
+  await s.session.request({ t: "open", chat: "buddy" }, 1_000);
+  expect(await s.phone.allow(s.session, { chat: "buddy", ask: "req-1", revision: 1 })).toMatchObject({ t: "done" });
+  expect(s.h.chats.done).toEqual([{ action: "allowOnce", chat: "buddy", ask: "req-1", by: s.phone.deviceId }]);
+  expect(s.finishes).toHaveLength(1);
+  s.finishAll();
+  expect((await answers(s.session, 1)).get(901)).toMatchObject({ t: "done", id: 901 });
+  s.h.remote.turnOff();
+});
+
+it("lets only what waits on a simulator's tools, or only looks, beside the line; everything that acts in order keeps its place", () => {
+  for (const beside of [
+    { t: "sim_list" }, { t: "sim_power", simulator: PIXEL, action: "boot" }, { t: "view_open", simulator: IPHONE },
+    { t: "view_input", view: "v", action: { kind: "picture", frame: null, offset: 0 } },
+  ]) expect(besideLine(beside), JSON.stringify(beside)).toBe(true);
+  for (const inLine of [
+    { t: "status" }, { t: "list" }, { t: "allow", chat: "buddy", ask: "req-1", revision: 1 }, { t: "view_open", port: 3000 },
+    { t: "view_input", view: "v", action: { kind: "control", held: true } }, { t: "view_input", view: "v", action: { kind: "text", text: "a" } },
+    { t: "view_input", view: "v", action: null }, { t: "view_input", view: "v", action: "picture" }, { t: "view_close", view: "v" },
+    { t: "term_input", terminal: "t", data: "ls" }, { t: "move_out", step: "open" }, { t: "start" },
+  ]) expect(besideLine(inLine), JSON.stringify(inLine)).toBe(false);
+});
+
+it(`answers at most ${BESIDE_AT_ONCE} of a session's slow requests beside its line, and the next waits its turn in the line`, async () => {
+  const s = await setup();
+  s.held.list = true;
+  // Six listings at once, which the phone's own card never sends: four run beside the line and the fifth in it, and the
+  // sixth waits behind that one, so one session never has more than five listings of `simctl` and `adb` running.
+  for (let id = 1001; id <= 1006; id++) await s.session.sendRaw({ t: "sim_list", id });
+  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE + 1);
+  await settle(40);
+  expect(s.sims.list).toHaveBeenCalledTimes(BESIDE_AT_ONCE + 1);
+  // Once they finish, the line moves on and the sixth is begun.
+  s.finishAll();
+  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === BESIDE_AT_ONCE + 2);
+  s.finishAll();
+  const got = await answers(s.session, 6);
+  expect([...got.keys()].sort()).toEqual([1001, 1002, 1003, 1004, 1005, 1006]);
+  expect([...got.values()].every((m) => m.t === "simulators")).toBe(true);
+  // Each place is given back once its answer is sent: as many slow listings again all run beside the line, which still
+  // answers the phone's status meanwhile.
+  for (let id = 1007; id < 1007 + BESIDE_AT_ONCE; id++) await s.session.sendRaw({ t: "sim_list", id });
+  await waitFor(() => vi.mocked(s.sims.list).mock.calls.length === 6 + BESIDE_AT_ONCE);
+  expect(await s.session.request({ t: "status" }, 1_000)).toMatchObject({ t: "status" });
+  s.finishAll();
+  expect((await answers(s.session, BESIDE_AT_ONCE)).size).toBe(BESIDE_AT_ONCE);
+  s.h.remote.turnOff();
+});
