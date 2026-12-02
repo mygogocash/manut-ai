@@ -38,10 +38,7 @@ import { modLabel, setAfterSend, setFollowUp, useAfterSend, usePickedFollowUp, t
 import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
 import { TITLE_EFFORTS, TITLE_MODELS, setTitleModel, useTitleModel } from "../lib/titleModel";
 import { Icon, type IconName } from "../ui/icons";
-import { KeysRows } from "./KeysRows";
 import { Row } from "./DevRow";
-import { fixedKeys, membersKey } from "../app/keyList";
-import { openKeySheet } from "../keysheet/state";
 import { availableChannels, isNightlyBuild, parseChannel, setUpdateChannel, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
 import { SEARCH_PAGES } from "./search/entries";
 import { searchSettings } from "./search/find";
@@ -475,8 +472,6 @@ function BotCard({ bot }: { bot: Bot }) {
   );
 }
 
-/** Whether this keyboard is a Mac's: the Keyboard list writes its fixed keys for it (keyList.ts). */
-const ON_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 function NotifySeg() {
   const [on, setOn] = useState(notifyEnabled());
   return (
@@ -889,32 +884,6 @@ function GeneralPage() {
             <UpdateChannelSeg />
           </Row>
         )}
-      </div>
-      <div className="st-gh" data-testid="keyboard-head">
-        {t("set.keyboard")}
-      </div>
-      <div className="st-note">{t("key.ownHint")}</div>
-      <div className="st-grp" data-testid="shortcuts">
-        <Row title={t(membersKey(ON_MAC).what)}>
-          <Value>
-            <kbd className="st-kbd">{membersKey(ON_MAC).keys}</kbd>
-          </Value>
-        </Row>
-        <KeysRows />
-        {/* the fixed keys (keyList.ts), the same list the key sheet shows, as they were listed here before it */}
-        {fixedKeys(ON_MAC).map(({ keys, what }) => (
-          <Row key={keys} title={t(what)}>
-            <Value>
-              <kbd className="st-kbd">{keys}</kbd>
-            </Value>
-          </Row>
-        ))}
-        {/* the key sheet lists all of these, and the fixed ones, by group with a search (item 167d) */}
-        <Row>
-          <button type="button" className="st-btn" onClick={() => openKeySheet()} data-testid="keys-sheet-open">
-            {t("key.sheet")}
-          </button>
-        </Row>
       </div>
       <div className="st-gh">{t("set.runtime")}</div>
       <div className="st-grp">

@@ -108,6 +108,11 @@ const isOpen = (view: ChatView) => view.asks.some((a) => a.open);
 /// The preview the pretend Mac shows (item 108g): a small PNG of a shop page, made once, sent as the one picture of a window that
 /// never changes. Its frame is a UUID, as the real machine's is.
 const PREVIEW_VIEW = "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f";
+/** The pretend machine's phone simulators (item 110), as a real machine's `sim_list` names them. */
+const PRACTICE_SIMULATORS = [
+  { id: "ios:0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9", name: "iPhone 18 Pro", platform: "ios", system: "iOS 27.2", state: "on" },
+  { id: "android:Pixel_9_API_36", name: "Pixel_9_API_36", platform: "android", system: "Android", state: "off" },
+] as const;
 const PREVIEW_PNG = "iVBORw0KGgoAAAANSUhEUgAAAMAAAAB4CAIAAAArJ2pIAAABRUlEQVR42u3coQ2FQBBF0SmAFqiBAlB0jEYgKAeLwNLChgSGXU5yPQn_iBHvE_04SLcLr0AACSABJIAkgASQABJAEkACSAAJIAkgASSABJAEkABSMqDz2Atbl1kfrPwXfKLIfbxqDyABJIAEkACSABJAAkgASQAJIAEkgCSAlAjI8sYeCCCAAJJFohzREkACSAAJIAEkASSABJAAkgASQAJIAEn2QPZAAAkgWSRKAAkgASSABJAEkAASQAJIAkgACSABJAEkeyAZlAkgAeQGEkACSH8DtE1dk0EAEEAAAQQQQAABJIAAAggggAACCCABBBBAAAEEEECtArIHAggggAACyA3kBgJIAAEEEEAAAQQQQAIIIIAAAggggAASQAD5a7MAEkASQHoTkG-B2QMBBBBA8o1EOaIlgASQABJAAkgCSACpqi6B1PtYLd87OQAAAABJRU5ErkJggg";
 const PREVIEW_BYTES = 382;
 
@@ -128,6 +133,7 @@ class PracticeLink implements MacLink {
   /// The pretend preview window: open or not, and whether its one picture was sent.
   #view = false;
   #shown = false;
+  #simulators = new Map<string, string>();
   constructor(chats: ChatView[], timers: Timers, mac: PairedMac, grant: () => Grant) {
     this.#mac = mac; this.#grant = grant;
     this.#chats = chats;
@@ -183,7 +189,7 @@ class PracticeLink implements MacLink {
     const chat = typeof message.chat === "string" ? this.#chats.find((c) => c.chat === message.chat) : undefined;
     const refuse = (reason: string) => ({ t: "refused", request: message.t, reason });
     switch (message.t) {
-      case "status": return { t: "status", status: { name: this.#mac.hostId.startsWith("P") ? "Practice Mac" : "Practice Mac mini", memory: null, atOnce: 2, working: this.#chats.filter((c) => c.state === "working").length, waiting: 0, disk: { level: "ok", free: 100_000_000_000 }, agents: [{ id: "claude", name: "Claude Code", ready: true }] }, grant: this.#grant(), requests: ["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke", "view_open", "view_input", "view_close"], binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]) };
+      case "status": return { t: "status", status: { name: this.#mac.hostId.startsWith("P") ? "Practice Mac" : "Practice Mac mini", memory: null, atOnce: 2, working: this.#chats.filter((c) => c.state === "working").length, waiting: 0, disk: { level: "ok", free: 100_000_000_000 }, agents: [{ id: "claude", name: "Claude Code", ready: true }] }, grant: this.#grant(), requests: ["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke", "view_open", "view_input", "view_close", "sim_list", "sim_power"], binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]) };
       case "projects": return { t: "projects", projects: [{ id: "shop", name: "Shop website", identity: { remote: "github.com/practice/shop", first: "first" } }] };
       case "start":
       case "send":
@@ -228,6 +234,22 @@ class PracticeLink implements MacLink {
           return { t: "done", picture: { frame: PREVIEW_VIEW, mime: "image/png", data: PREVIEW_PNG, total: PREVIEW_BYTES, offset: 0, width: 192, height: 120 } };
         }
         this.#workAt = Date.now();
+        return { t: "done" };
+      }
+      // This pretend machine's phone simulators (item 110): two devices, started and shut down with the session's passkey as
+      // the real machine asks for one; a simulator's screen opens as the pretend preview's view above does.
+      case "sim_list": {
+        if (this.#grant().level !== "work") return refuse("level");
+        return { t: "simulators", simulators: { ios: "ready", android: "ready", devices: PRACTICE_SIMULATORS.map((d) => ({ ...d, state: this.#simulators.get(d.id) ?? d.state })) } };
+      }
+      case "sim_power": {
+        if (this.#grant().level !== "work") return refuse("level");
+        const { t, passkey: _proof, id: _id, ...payload } = message;
+        const needs = this.#workAt === null || Date.now() - this.#workAt >= 15 * 60_000;
+        if (needs && message.passkey === undefined) return { t: "challenge", binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]), revision: 1, option: await answerOption(JSON.stringify([t, payload])), nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))), expiresAt: Date.now() + 60_000 };
+        if (!PRACTICE_SIMULATORS.some((d) => d.id === message.simulator)) return refuse("unknown_device");
+        this.#workAt = Date.now();
+        this.#simulators.set(String(message.simulator), message.action === "boot" ? "on" : "off");
         return { t: "done" };
       }
       case "picture": return { t: "picture", picture: { mime: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8_x8AAwMCAO-5l9sAAAAASUVORK5CYII", offset: 0, total: 68 } };

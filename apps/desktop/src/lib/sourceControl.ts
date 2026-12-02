@@ -11,9 +11,16 @@
 // - Remove agent credits when merging: default OFF. Whose name goes in a merge's message is the person's call, and a co-author
 //   line is a credit someone wrote on purpose; the person who wants them out turns it on. It changes only the message the app
 //   proposes for its own merge (shown in the ask as sent), never a commit that exists (src-tauri/src/credits.rs).
+//
+// One project can set its own of the three (item 99, "settings for one project"), each left out to follow every project's choice:
+// they are the habits of one repository, as the worktree choices are (`lib/worktrees.ts`). Kept on this computer beside the rest
+// (`manut.source.projects`, by the project's folder as `pathKey` spells it) and read with the project the code acts for. A project
+// can only choose what the ask STARTS with, and whether the proposed message drops credits: no choice here merges anything, and
+// every merge is still asked (code/Review.tsx).
 import { readStorage as read, writeStorage as write } from "./storage";
 import { useSyncExternalStore } from "react";
 import { MERGE_METHODS, type MergeMethod } from "../code/source";
+import { pathKey } from "../sessions/folders";
 import { changes } from "./changes";
 
 export interface SourceSettings {
@@ -62,10 +69,72 @@ export const startMethod = (s: SourceSettings): MergeMethod => (s.mergeMethod ==
 const listeners = changes();
 let cache: { text: string | null; value: SourceSettings } | null = null;
 
-export function sourceSettings(): SourceSettings {
+/** What one project sets for itself; each field it leaves out follows every project's choice. */
+export type ProjectSource = Partial<Pick<SourceSettings, "autoPull" | "mergeMethod" | "dropCredits">>;
+const PROJECTS_KEY = "manut.source.projects";
+/** At most this many projects keep their own choices. */
+const MAX_PROJECTS = 100;
+
+/** The projects' own choices as kept, each checked as it is read: a value that is not usable is left out, so the project follows
+ *  every project's choice there. */
+export function parseProjectSource(text: string | null): Record<string, ProjectSource> {
+  let v: unknown;
+  try {
+    v = text ? JSON.parse(text) : {};
+  } catch {
+    return {};
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out: Record<string, ProjectSource> = {};
+  for (const [project, o] of Object.entries(v as Record<string, unknown>).slice(0, MAX_PROJECTS)) {
+    // an absolute folder: POSIX, a drive letter, or a Windows network share (`pathKey` writes one as \\server\share)
+    if (!/^([/]|[A-Za-z]:[\\/]|\\\\)/.test(project) || !o || typeof o !== "object") continue;
+    const r = o as Record<string, unknown>;
+    const method = r.mergeMethod === "last" ? "last" : MERGE_METHODS.find((m) => m === r.mergeMethod);
+    const own: ProjectSource = {
+      ...(typeof r.autoPull === "boolean" ? { autoPull: r.autoPull } : {}),
+      ...(method ? { mergeMethod: method } : {}),
+      ...(typeof r.dropCredits === "boolean" ? { dropCredits: r.dropCredits } : {}),
+    };
+    if (Object.keys(own).length) out[project] = own;
+  }
+  return out;
+}
+
+let projectsCache: { text: string | null; value: Record<string, ProjectSource> } | null = null;
+function allProjectSource(): Record<string, ProjectSource> {
+  const text = read(PROJECTS_KEY);
+  if (!projectsCache || projectsCache.text !== text) projectsCache = { text, value: parseProjectSource(text) };
+  return projectsCache.value;
+}
+
+/** A project with none of its own: one object, so a view that reads it (`useSyncExternalStore`) sees the same value each time and
+ *  does not draw itself again without end. */
+const NONE: ProjectSource = Object.freeze({});
+
+/** Project `project`'s own choices (none: it follows every project's). */
+export const projectSource = (project: string): ProjectSource => allProjectSource()[pathKey(project)] ?? NONE;
+
+/** The projects that set any of their own. */
+export const projectsWithOwnSource = (): string[] => Object.keys(allProjectSource());
+
+/** The merged settings of each project, kept while neither its own choices nor every project's change: `useSyncExternalStore` needs
+ *  the same object for the same state. */
+const merged = new Map<string, { base: SourceSettings; own: ProjectSource; value: SourceSettings }>();
+
+/** Every project's choices, or project `project`'s: its own where it set them, every project's where it did not. */
+export function sourceSettings(project?: string): SourceSettings {
   const text = read(KEY);
   if (!cache || cache.text !== text) cache = { text, value: parseSource(text) };
-  return cache.value;
+  if (!project) return cache.value;
+  const own = projectSource(project);
+  if (own === NONE) return cache.value;
+  const key = pathKey(project);
+  const had = merged.get(key);
+  if (had && had.base === cache.value && had.own === own) return had.value;
+  const value = { ...cache.value, ...own };
+  merged.set(key, { base: cache.value, own, value });
+  return value;
 }
 
 export function setSourceSettings(patch: Partial<SourceSettings>): void {
@@ -73,14 +142,34 @@ export function setSourceSettings(patch: Partial<SourceSettings>): void {
   listeners.emit();
 }
 
-export function useSourceSettings(): SourceSettings {
-  return useSyncExternalStore(
-    (l) => {
-      return listeners.subscribe(l);
-    },
-    sourceSettings,
-    sourceSettings,
-  );
+/** Sets project `project`'s own choices: a value sets it, `null` puts it back to every project's choice. True when the project has the
+ *  choices afterwards; false when this Mac did not keep them (more than `MAX_PROJECTS` projects with choices of their own, or storage
+ *  that is full or blocked), so the page can say so and not show a switch that springs back without a word. */
+export function setProjectSource(project: string, patch: { [K in keyof ProjectSource]?: ProjectSource[K] | null }): boolean {
+  const all = { ...allProjectSource() };
+  const key = pathKey(project);
+  const own: Record<string, unknown> = { ...all[key] };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null || v === undefined) delete own[k];
+    else own[k] = v;
+  }
+  if (Object.keys(own).length) all[key] = own as ProjectSource;
+  else delete all[key];
+  write(PROJECTS_KEY, JSON.stringify(parseProjectSource(JSON.stringify(all))));
+  listeners.emit();
+  const kept = projectSource(project) as Record<string, unknown>;
+  return Object.entries(patch).every(([k, v]) => (v === null || v === undefined ? kept[k] === undefined : kept[k] === v));
+}
+
+/** The settings now, drawn again when they change: every project's, or project `project`'s. */
+export function useSourceSettings(project?: string): SourceSettings {
+  const get = () => sourceSettings(project);
+  return useSyncExternalStore((l) => listeners.subscribe(l), get, get);
+}
+
+export function useProjectSource(project: string): ProjectSource {
+  const get = () => projectSource(project);
+  return useSyncExternalStore((l) => listeners.subscribe(l), get, get);
 }
 
 /** Whether a pull of project `root` is due: never ran, or the last run was at least [`PULL_EVERY_MS`] ago (or the clock went

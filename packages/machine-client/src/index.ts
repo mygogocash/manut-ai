@@ -32,4 +32,5 @@ export * from "./work";
 
 export * from "./terminal";
 export * from "./preview";
+export * from "./simulators";
 export * from "./terminalIo";

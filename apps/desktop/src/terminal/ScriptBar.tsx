@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { Popover } from "../ui/Popover";
 import { KeyCaps } from "../ui/KeyCaps";
-import { keyedProps } from "../app/keyHints";
-import { isMacHere } from "../app/keys";
+import { keyedProps, useKeys } from "../app/keyHints";
+import { isMacHere, type Keys } from "../app/keys";
 import { composing } from "../lib/ime";
 import { formKeys } from "../pages/formKeys";
 import { runScript, saveScript, removeScript, scriptFolders, loadScriptFolders, scriptKey, useScripts, useScriptError, type TerminalScript } from "./scripts";
@@ -52,11 +52,11 @@ export function ScriptSheet({ scripts, folders, onClose }: { scripts: TerminalSc
   </form>;
 }
 
-export function ScriptBarView({ scripts, error, onRun, onManage, mac }: { scripts: TerminalScript[]; error: string; onRun(id: string): void; onManage(): void; mac: boolean }) {
+export function ScriptBarView({ scripts, error, onRun, onManage, mac, keys }: { scripts: TerminalScript[]; error: string; onRun(id: string): void; onManage(): void; mac: boolean; keys?: Keys }) {
   return <>
     <div className="script-bar" role="group" aria-label={t("scripts.title")} data-testid="script-bar">
       <div className="script-buttons">{scripts.map((s, index) => {
-        const shown = scriptKey(index, mac);
+        const shown = scriptKey(index, mac, keys);
         return <button type="button" className="st-btn script-run" key={s.id} data-testid="script-run" data-script={s.id} {...keyedProps(t("scripts.run", { name: s.name }), shown)} onClick={() => onRun(s.id)}>{s.name}{shown && <KeyCaps shown={shown} />}</button>;
       })}</div>
       <button type="button" className="st-btn" data-testid="script-manage" onClick={onManage}>{t("scripts.manage")}</button>
@@ -68,11 +68,13 @@ export function ScriptBarView({ scripts, error, onRun, onManage, mac }: { script
 export function ScriptBar() {
   const scripts = useScripts();
   const error = useScriptError();
+  // each script names the key the person set for the scripts, and follows it when they change it
+  const keys = useKeys();
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const close = () => { setOpen(false); anchor.current?.querySelector<HTMLButtonElement>('[data-testid="script-manage"]')?.focus(); };
   return <div className="script-anchor" ref={anchor}>
-    <ScriptBarView scripts={scripts} error={error} onRun={(id) => { void runScript(id); }} onManage={() => setOpen(!open)} mac={isMacHere()} />
+    <ScriptBarView scripts={scripts} error={error} onRun={(id) => { void runScript(id); }} onManage={() => setOpen(!open)} mac={isMacHere()} keys={keys} />
     <Popover open={open} onClose={close} side="top" width="min(420px, calc(100vw - 24px))" label={t("scripts.manage")}>
       {open && <ScriptSheet scripts={scripts} folders={scriptFolders()} onClose={close} />}
     </Popover>

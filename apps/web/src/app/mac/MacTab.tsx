@@ -19,6 +19,7 @@ import { MachineTelemetry, MachineManagement, UpdateAll } from "./Management";
 import { MachinePreviewPanel } from "./Preview";
 import { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./MachineWork";
 import { MachineTerminalPanel } from "./Terminal";
+import { MachineSimulatorsPanel } from "./Simulators";
 import "./machines.css";
 import { BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon } from "../../ui/marks";
 import { Loading, Notice, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../../ui/owner";
@@ -84,6 +85,7 @@ const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
   forgotten: "err",
   level: "warn",
   no_answer: "warn",
+  uncertain: "warn",
 };
 
 /// One `MacRemote` for as long as the tab is shown: made and started when it mounts, and its session closed and what
@@ -183,6 +185,7 @@ function SingleMachine({ s, remote, view, practice, opened, scanner, now }: {
     case "paired": return <>
       <Paired s={s} view={view} remote={remote} now={now} />
       <MachineTerminalPanel m={m} remote={remote} name={view.machine?.status.name ?? m.machine} />
+      <MachineSimulatorsPanel m={m} remote={remote} />
       <OperationNote m={m} operation={view.operation} />
       <MachineActions m={m} remote={remote} forget={<Forget m={m} remote={remote} forgetting={view.forgetting} />} />
     </>;

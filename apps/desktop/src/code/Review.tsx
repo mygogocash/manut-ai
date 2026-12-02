@@ -351,9 +351,12 @@ export class ReviewFlow {
   title = "";
   pull: LanePull | null = null;
 
+  /** `root` is the lane's project, whose own source-control choices (Settings › Source control › For one project, item 99) the merge
+   *  starts from; without one, every project's are. */
   constructor(
     readonly host: FlowHost,
     readonly worktree: string,
+    readonly root?: string,
   ) {}
 
   get = (): ReviewStep => this.step;
@@ -393,7 +396,7 @@ export class ReviewFlow {
   };
 
   /** Merge: the method, starting from Settings › Source control. Asks nothing. */
-  mergeStart = (): void => this.set({ at: "method", method: startMethod(sourceSettings()), busy: false, why: null });
+  mergeStart = (): void => this.set({ at: "method", method: startMethod(sourceSettings(this.root)), busy: false, why: null });
 
   /** The lane's top bar's one button (item 167e): it opens the step it names, the draft or the method, exactly as the row's quiet link
    *  does. A press asks the shell for nothing that writes and answers no ask: the push, the pull request and the merge wait for Ask
@@ -435,7 +438,7 @@ export class ReviewFlow {
     // the method the person chose is the one "the last one I chose" starts with next time
     setSourceSettings({ lastMethod: method });
     this.set({ ...s, busy: true, why: null });
-    await this.asking(() => host.reviewMerge!(this.worktree, pull.number, method, sourceSettings().dropCredits), { at: "method", method, busy: false, why: null });
+    await this.asking(() => host.reviewMerge!(this.worktree, pull.number, method, sourceSettings(this.root).dropCredits), { at: "method", method, busy: false, why: null });
   };
 
   /** The person's Yes or No to the ask shown: approval-core settles it, and only then does the shell hear of it, once. */
@@ -475,7 +478,7 @@ export class ReviewFlow {
     if (s.at !== "ask") return;
     this.drop();
     const a = s.ask;
-    this.set(a.kind === "merge" ? { at: "method", method: a.method || startMethod(sourceSettings()), busy: false, why: null } : { at: "draft", title: a.title, body: a.body, busy: false, why: null });
+    this.set(a.kind === "merge" ? { at: "method", method: a.method || startMethod(sourceSettings(this.root)), busy: false, why: null } : { at: "draft", title: a.title, body: a.body, busy: false, why: null });
   };
 
   /** Suggest: the person's chosen model writes a title and a description from the lane's commits and changed files, and they go into
@@ -500,12 +503,12 @@ export class ReviewFlow {
 
 /** The steps of the lane whose own folder is `worktree`, kept while it is shown: a new lane gets new steps, and an ask left waiting is
  *  taken back when the lane or the page that shows it goes. */
-export function useReviewFlow(worktree: string, title: string, pull: LanePull | null): ReviewFlow {
-  const [held, setHeld] = useState(() => new ReviewFlow(getHost(), worktree));
+export function useReviewFlow(worktree: string, title: string, pull: LanePull | null, root?: string): ReviewFlow {
+  const [held, setHeld] = useState(() => new ReviewFlow(getHost(), worktree, root));
   let flow = held;
-  if (held.worktree !== worktree) {
+  if (held.worktree !== worktree || held.root !== root) {
     // another lane in the same place: its own steps, from closed (React's own way to start over from what a render was given)
-    flow = new ReviewFlow(getHost(), worktree);
+    flow = new ReviewFlow(getHost(), worktree, root);
     setHeld(flow);
   }
   flow.title = title;
@@ -541,11 +544,13 @@ interface ReviewProps {
   title: string;
   /** The open pull request made from the branch, when the app has read one (tasks/pulls.ts). */
   pull?: LanePull | null;
+  /** The lane's project, whose own source-control choices a merge starts from. */
+  root?: string;
 }
 
 /** The panel of one lane: closed with its link, a draft or a method, or an ask, and what the last answer did. */
-function Review({ worktree, title, pull = null }: ReviewProps) {
-  const flow = useReviewFlow(worktree, title, pull);
+function Review({ worktree, title, pull = null, root }: ReviewProps) {
+  const flow = useReviewFlow(worktree, title, pull, root);
   const words = useTitleModel();
   if (!flow.can) return null;
   return <ReviewView {...flowProps(flow, !!flow.host.titleRun && titlesFor("claude", words))} pull={pull} />;
@@ -555,5 +560,5 @@ function Review({ worktree, title, pull = null }: ReviewProps) {
  *  one (the same cache the lane's row reads, tasks/pulls.ts), so the row and the pane offer the same thing. */
 export function LaneReview({ root, worktree, branch, title }: { root: string; worktree: string; branch: string; title: string }) {
   const pulls = usePullRequests(root, [branch]);
-  return <Review worktree={worktree} title={title} pull={pulls.get(branch) ?? null} />;
+  return <Review worktree={worktree} title={title} pull={pulls.get(branch) ?? null} root={root} />;
 }

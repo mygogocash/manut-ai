@@ -6,9 +6,15 @@ import type { MacStrings } from "../strings";
 
 const COLUMN: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
 
-/** Only the current raster has an object address, released on replacement, close, hiding and unmount. */
-export function PreviewScreen({ m, preview, close }: { m: MacStrings; preview: MachinePreview; close: () => void }) {
+/** Only the current raster has an object address, released on replacement, close, hiding and unmount. Without `controls`
+ *  (an iPhone simulator's screen, item 110, whose machine takes no tap or typing) it offers no Take control and no typing. */
+export function PreviewScreen({ m, preview, close, controls = true, closeLabel, typable }: {
+  m: MacStrings; preview: MachinePreview; close: () => void; controls?: boolean; closeLabel?: string;
+  /** What the machine can type, checked before sending, with the words that say why not (an Android device, item 110). */
+  typable?: { accepts: (text: string) => boolean; note: string };
+}) {
   const [url, setUrl] = useState<string | null>(null), [held, setHeld] = useState(false), [failed, setFailed] = useState<false | "unavailable" | "idle">(false), [text, setText] = useState("");
+  const [textNote, setTextNote] = useState<string | null>(null);
   const holdPointer = useRef<number | null>(null), holdKey = useRef<string | null>(null);
   const screenLease = useRef<{ preview: MachinePreview; turn: number } | null>(null);
   const failedRef = useRef(false);
@@ -60,22 +66,29 @@ export function PreviewScreen({ m, preview, close }: { m: MacStrings; preview: M
     {!url && !failed && <p className="hint" role="status">{m.preview.loading}</p>}
     {url && <img src={url} alt={m.preview.picture} style={{ maxWidth: "100%", maxHeight: "60vh", objectFit: "contain", alignSelf: "flex-start" }}
       onError={() => { failedRef.current = true; setFailed("unavailable"); void preview.close(); }}
-      onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); if (r.width && r.height) void preview.click((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }} />}
+      onClick={(e) => { if (!controls) return; const r = e.currentTarget.getBoundingClientRect(); if (r.width && r.height) void preview.click((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }} />}
     <div className="chips">
-      <button type="button" className={held ? "btn dark" : "btn"} style={TAP} disabled={failed !== false || preview.closed} aria-pressed={held}
+      {controls && <button type="button" className={held ? "btn dark" : "btn"} style={TAP} disabled={failed !== false || preview.closed} aria-pressed={held}
         onPointerDown={(e) => { if (holdPointer.current !== null) return; holdPointer.current = e.pointerId; e.currentTarget.setPointerCapture?.(e.pointerId); take(); }}
         onPointerUp={(e) => { if (e.pointerId === holdPointer.current) release(); }} onPointerCancel={(e) => { if (e.pointerId === holdPointer.current) release(); }} onLostPointerCapture={(e) => { if (e.pointerId === holdPointer.current) release(); }}
         onKeyDown={(e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); holdKey.current = e.key; take(); } }}
         onKeyUp={(e) => { if (e.key === holdKey.current) { e.preventDefault(); release(); } }}>
         {m.preview.take}
-      </button>
-      <button type="button" className="btn" style={TAP} onClick={() => { void preview.close(); close(); }}>{m.preview.close}</button>
+      </button>}
+      <button type="button" className="btn" style={TAP} onClick={() => { void preview.close(); close(); }}>{closeLabel ?? m.preview.close}</button>
     </div>
-    <p className="hint" role="status">{held ? m.preview.held : m.preview.hold}</p>
-    <form style={COLUMN} onSubmit={(e) => { e.preventDefault(); if (held) void preview.text(text).then((ok) => { if (ok) setText(""); }); }}>
-      <div className="field"><label htmlFor={textId}>{m.preview.text}</label><input id={textId} className="input" value={text} maxLength={4096} onChange={(e) => setText(e.target.value)} /></div>
-      <div><button type="submit" className="btn" style={TAP} disabled={!held || !text || failed !== false}>{m.preview.send}</button></div>
-    </form>
+    {controls && <>
+      <p className="hint" role="status">{held ? m.preview.held : m.preview.hold}</p>
+      <form style={COLUMN} onSubmit={(e) => {
+        e.preventDefault();
+        if (typable && !typable.accepts(text)) { setTextNote(typable.note); return; }
+        if (held) void preview.text(text).then((ok) => { if (ok) setText(""); });
+      }}>
+        <div className="field"><label htmlFor={textId}>{m.preview.text}</label><input id={textId} className="input" value={text} maxLength={4096} onChange={(e) => { setText(e.target.value); setTextNote(null); }} /></div>
+        <div><button type="submit" className="btn" style={TAP} disabled={!held || !text || failed !== false}>{m.preview.send}</button></div>
+        {textNote && <p role="alert" style={{ margin: 0 }}>{textNote}</p>}
+      </form>
+    </>}
   </div>;
 }
 

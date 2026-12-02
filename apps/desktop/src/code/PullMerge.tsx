@@ -26,6 +26,15 @@ export function firstMethod(want: MergeMethod, allowed: readonly MergeMethod[]):
   return allowed.length === 0 || allowed.includes(want) ? want : allowed[0];
 }
 
+/** The method a request's merge starts on: its project's own choice (Settings › Source control › For one project, item 99) or every
+ *  project's, when the repository allows it, else the first it allows. It only starts the ask: the person changes it there. */
+export function startFor(row: Pick<BoardRow, "folder">, allowed: readonly MergeMethod[]): MergeMethod {
+  return firstMethod(startMethod(sourceSettings(row.folder)), allowed);
+}
+
+/** Whether the message the app proposes for `row`'s merge leaves agent credits out: its project's choice, else every project's. */
+export const creditsFor = (row: Pick<BoardRow, "folder">): boolean => sourceSettings(row.folder).dropCredits;
+
 /** The ask for `row`'s request with `method`: the lane's own when it is a lane's, else the project's. */
 export function askFor(host: MergeHost, row: BoardRow, worktree: string | null, method: MergeMethod, credits: boolean): Promise<ReviewAsk> {
   if (worktree && host.reviewMerge) return host.reviewMerge(worktree, row.pull.number, method, credits);
@@ -117,7 +126,7 @@ export function PullMerge({ host, row, worktree, methods, onMerged }: PullMergeP
 
   if (!host.reviewSettle || (!host.reviewMergePull && !(worktree && host.reviewMerge))) return null;
 
-  const start = () => setStep({ at: "method", method: firstMethod(startMethod(sourceSettings()), methods), busy: false, why: null });
+  const start = () => setStep({ at: "method", method: startFor(row, methods), busy: false, why: null });
   const ask = async () => {
     if (step.at !== "method") return;
     const { method } = step;
@@ -125,7 +134,7 @@ export function PullMerge({ host, row, worktree, methods, onMerged }: PullMergeP
     setSourceSettings({ lastMethod: method });
     setStep({ ...step, busy: true, why: null });
     try {
-      const got = await askFor(host, row, worktree, method, sourceSettings().dropCredits);
+      const got = await askFor(host, row, worktree, method, creditsFor(row));
       await openReviewAsk(got);
       asked.current = got.id;
       setStep({ at: "ask", ask: got, busy: false, why: null });
@@ -152,7 +161,7 @@ export function PullMerge({ host, row, worktree, methods, onMerged }: PullMergeP
   const change = () => {
     if (step.at !== "ask") return;
     drop();
-    setStep({ at: "method", method: step.ask.method || firstMethod(startMethod(sourceSettings()), methods), busy: false, why: null });
+    setStep({ at: "method", method: step.ask.method || startFor(row, methods), busy: false, why: null });
   };
   return (
     <PullMergeView

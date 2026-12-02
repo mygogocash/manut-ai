@@ -394,6 +394,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!r?.cwd || !host.laneWorktree) return false;
     try {
       const current = await host.branch(r.cwd);
+      // a workflow's run no longer wanted while the branch was read (item 109: its webhook's address was stopped): no folder
+      if (!stillWanted(id)) {
+        withdrawn.add(id);
+        return false;
+      }
       // the project's own choices where it set them (item 99), every project's elsewhere
       const ws = worktreeSettings(r.cwd);
       const plan = planLaneBranch({ title: r.title || r.promptTitle || "", current, prefix: ws.prefix });
@@ -1405,6 +1410,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * no agent was started and the session is gone, since a lane working in the project's own folder is not one a workflow may
    * have. `unattended` (item 114): nobody is there, so the shell reads the repository's own config before it makes anything;
    * when that names a program or another address the answer is `{ why: "config", setting }`, with nothing started either.
+   * `still` (item 109) is asked after the branch is read and again before the agent starts: once it says no, no folder is
+   * made, or no agent starts in the one made, the session goes, and the answer is `withdrawn`.
    */
   const startWorkflowLane = async (p: {
     agent: AgentId;
@@ -1413,7 +1420,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     first: string;
     unattended?: boolean;
     made?: (id: string) => void;
-  }): Promise<"started" | "failed" | "no_lane" | { why: "config"; setting: string }> => {
+    still?: () => boolean;
+  }): Promise<"started" | "failed" | "no_lane" | "withdrawn" | { why: "config"; setting: string }> => {
     // an agent that cannot ask before a tool runs has no lane of the app's (item 139); the runner offers none, so this only holds
     if (!asksFirst(p.agent)) return "failed";
     const id = `s${++seq}`;
@@ -1432,10 +1440,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       ...(ask && modesOf(p.agent).includes(ask) ? { mode: ask } : {}),
     };
     set({ list: [r, ...state.list] });
+    if (p.still) workflowStill.set(id, p.still);
     p.made?.(id);
-    const started = await start(id, p.first).finally(() => unattended.delete(id));
+    const started = await start(id, p.first).finally(() => {
+      unattended.delete(id);
+      workflowStill.delete(id);
+    });
     const setting = laneConfig.get(id);
     laneConfig.delete(id);
+    if (withdrawn.delete(id)) {
+      laneless.delete(id);
+      return "withdrawn";
+    }
     if (laneless.delete(id)) return setting !== undefined ? { why: "config", setting } : "no_lane";
     const key = keys.get(id);
     if (started && key) store().dispatch({ type: "system.note", bot: key, text: tr("wf.lane.note", { name: p.workflow }), now: Date.now() });
@@ -1979,6 +1995,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Workflow lanes being made with nobody there (item 114), and, for those the shell refused, the setting it named. */
   const unattended = new Set<string>();
   const laneConfig = new Map<string, string>();
+  /** Item 109: workflow lanes whose run is asked at each wait of its start whether it is still wanted (a webhook's delivery whose
+   *  address the person may stop meanwhile), and those it no longer was: they made no lane folder, or started no agent in the one
+   *  made, and are gone. A lane with no such question starts as it always did. */
+  const workflowStill = new Map<string, () => boolean>();
+  const withdrawn = new Set<string>();
+  const stillWanted = (id: string): boolean => workflowStill.get(id)?.() !== false;
+  /** A workflow's lane no longer wanted before its agent started: it goes (`close` lets a lane folder with nothing in it go). */
+  const withdraw = (id: string): false => {
+    withdrawn.add(id);
+    close(id);
+    return false;
+  };
   /** Only the scheduler's invocation may start a queued draft. The permit is checked before start first awaits. */
   const taskStart = Symbol("taskStart");
   /** A workflow's lane with no branch and folder of its own: it never starts its agent, and goes (`close`, nothing is in it). */
@@ -2063,6 +2091,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       openChat(id);
       if (!text && !withFiles) {
         if (!r.lane && !(await startLane(id)) && (own || r.laneSource)) return refuseLaneless(id);
+        if (!stillWanted(id)) return withdraw(id);
         await startAgentChat(id);
         await setWanted(id);
         return true;
@@ -2075,6 +2104,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // the lane's own branch is there before the agent has a chance to change a file; a workflow's agent starts only in one. A
       // chat made by Continue with already has the lane it shares (item 97): no second folder or branch is made
       if (!r.lane && !(await startLane(id)) && (own || r.laneSource)) return refuseLaneless(id);
+      // the lane's folder took a while to make: a workflow's run no longer wanted meanwhile starts no agent (item 109)
+      if (!stillWanted(id)) return withdraw(id);
       await startAgentChat(id);
       await setWanted(id);
       try {

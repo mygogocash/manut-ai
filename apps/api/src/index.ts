@@ -23,6 +23,8 @@ import { readLinear } from "./connectors/linear";
 import { CredObject } from "./cred-object";
 import { googleRoute } from "./google-connect";
 import { receiveLinearWebhook } from "./inbound";
+import { hookAddress, hooksEnabled, receiveHook } from "./hooks";
+import { HookObject } from "./hook-object";
 import { chatRoute, isChatPath } from "./chat";
 import { memoryRoute } from "./memory";
 import { modelAdminRoute } from "./model-gateway";
@@ -48,7 +50,7 @@ import { isValidCompanyId, isValidSharedItemId, isValidTenant, GRANTS } from "./
 import { workersAdminRoute } from "./workers";
 import { webSessionRoute } from "./web-session";
 
-export { AuthObject, CompanyObject, CredObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
+export { AuthObject, CompanyObject, CredObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
 
 export interface Env {
   TASK: DurableObjectNamespace;
@@ -59,6 +61,8 @@ export interface Env {
   COMPANY: DurableObjectNamespace;
   /// One RelayObject per Mac, named `relay:<hostID>` (docs/relay-protocol-v1.md).
   RELAY: DurableObjectNamespace;
+  /// One HookObject per webhook address, named `hook:<id>` (item 109, hook-object.ts).
+  HOOK: DurableObjectNamespace;
   /// Public ingress limits. Missing bindings fail closed before body or object work.
   AUTH_EXCHANGE_LIMITER?: RateLimit;
   /// Asking for a sign-in code by email (email-code.ts), keyed and configured as the exchange's limit.
@@ -68,6 +72,12 @@ export interface Env {
   /// Relay upgrade gates, keyed per source group: an IPv4 address or an IPv6 /64.
   RELAY_HOST_LIMITER?: RateLimit;
   RELAY_PHONE_LIMITER?: RateLimit;
+  /// Webhook deliveries (item 109, hooks.ts), keyed per source group like the rest.
+  HOOK_INBOUND_LIMITER?: RateLimit;
+  /// Webhook addresses' switch (item 109, hooks.ts). Only exactly "1", with RELAY_ENABLED also on, opens
+  /// `/v1/inbound/hook/<id>` and lets the relay keep an address; no environment sets it until the owner turns webhooks
+  /// on (scripts/one-origin-contract.mjs fails a config that does).
+  HOOKS_ENABLED?: string;
   /// The relay's kill switch. Only exactly "1" opens a relay route; every real
   /// environment leaves it unset until the owner turns the relay on (gate G3).
   RELAY_ENABLED?: string;
@@ -254,6 +264,8 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   }
   else if (request.method === "POST" && pathname === "/v1/inbound/linear") binding = env.LINEAR_INBOUND_LIMITER;
   else if (request.method === "POST" && pathname.startsWith("/v1/inbound/line/")) binding = env.LINE_INBOUND_LIMITER;
+  // A webhook delivery (item 109) counts before a switch, the body or the address's object is read, whatever its address.
+  else if (request.method === "POST" && pathname.startsWith("/v1/inbound/hook/")) binding = env.HOOK_INBOUND_LIMITER;
   // Manut AI's own LINE webhook (owner-line.ts) shares the shops' limit: LINE delivers both.
   else if (request.method === "POST" && pathname === OWNER_LINE_WEBHOOK) binding = env.LINE_INBOUND_LIMITER;
   // Stripe's webhook (stripe-payments.ts) reads the switch, which wakes AUTH, before it checks a signature: so it counts
@@ -788,6 +800,8 @@ export default {
         service: "manut-api",
         relay: relayEnabled(env) ? "on" : "off",
         webPush: relayEnabled(env) ? webPushKey(env) : null,
+        // Whether webhook addresses are taken (item 109): both switches on. Anyone could learn it from the route itself.
+        hooks: hooksEnabled(env) ? "on" : "off",
         families: [
           "tasks",
           "work",
@@ -880,6 +894,12 @@ export default {
         return receiveLinearWebhook(request, env, Date.now());
       }
     }
+
+    // Webhook addresses (item 109, hooks.ts). Public, because a sender holds no session: the signature is the credential,
+    // checked by the address's own object. While either switch is off the request falls through to the final not_found,
+    // as the Linear route does, so a scanner cannot tell the route is there, and nothing in the request is read.
+    const hook = request.method === "POST" ? hookAddress(url.pathname) : null;
+    if (hook !== null && hooksEnabled(env)) return receiveHook(request, env, hook);
 
     // Owner messages on LINE (owner-line.ts): Manut AI's own webhook and its
     // operator routes. They sit under the pilot's admin path, so they are

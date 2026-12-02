@@ -74,12 +74,12 @@ keeps them:
 | One-click updates everywhere | no (this Mac's app only) | 108 |
 | Copy an MCP address | no | 103 |
 | Permissions for each remote connection | part: one fixed set for every phone, Face ID for each Allow | 108 |
-| Threads started by a webhook, held up to a day | no (earlier decided against; now planned, starting only a workflow the person allowed) | 109 |
+| Threads started by a webhook, held up to a day | off (item 109): an address on an allowed workflow's card starts that workflow, in its careful lane, when a pull request opens on GitHub or a payment succeeds on Stripe; checked at the API (signature, freshness, the delivery's id) and held there up to a day while the Mac is away; nothing of a delivery reaches the agent. Built switched off: the owner turns on `HOOKS_ENABLED` beside the relay | 109 |
 | Move a project to another machine | no | 108 |
 | Open in VS Code, remote too | no | 107 (local), 108 (remote) |
 | A remote browser in the app | no (outposts drive a browser for the shop's team, not shown in the app) | 108 |
 | Pictures and video over a remote link | no | 108 |
-| Phone simulators in the app | no (item 79 said not planned) | 110 |
+| Phone simulators in the app | has, never run against a real simulator (item 110, `docs/phone-simulators.md`): Code, Phone simulators lists this Mac's iPhone simulators and Android virtual devices when Xcode's or Android's tools are here (a plain line when neither is), starts one with no window, shows its screen, takes taps and typing on an Android device, shuts it down and erases it while off; a paired phone with Work lists, starts and shuts them down and sees a screen over 108g's pictures, and erasing stays on the Mac. An iPhone simulator is pictures only: `simctl` has no tap | 110 |
 
 ## The sidebar as an inbox
 
@@ -121,8 +121,8 @@ keeps them:
 | Limits left for each account | has | |
 | Send when the limit resets | has (item 95): a coding chat on a limited account offers Send at <time>; sent once when the account is usable, within the hour, else it asks first | 95 |
 | Themes, VS Code themes, chat width and fonts | part (item 99b, the owner's choice of 27 Nov): light and dark, text size, chat width (narrow, medium, wide), themes of the person's own (made from the look in force, six main colours edited, renamed, deleted, kept on this Mac) and VS Code themes imported from their JSON file, the terminal's colours included; each refused with why when its text reads under 4.5 to 1. Fonts not done | 99b |
-| Keybindings you set | has (item 99a): the app-wide shortcuts set in Settings › General › Keyboard, kept on this Mac (item 150 added find in a chat, ⌘F; item 167d the key sheet, ⌘/, which lists every key by group and shows each where its action is; item 167k adds Go back and Go forward, ⌘[ and ⌘], Ctrl+[ and Ctrl+] elsewhere, through this run's pages and lanes, leaving fields, terminals and the code pane their keys) | 99 |
-| Settings for a project or an environment | part: Kit's level, rules and folders for a project, and its worktree choices (item 99a) | 99 |
+| Keybindings you set | has (items 99a and 99): Settings › Shortcuts, a page of its own, lists every shortcut by group and sets it, kept on this Mac only: Change, Add a key, a mark to remove a key and Reset for each, Reset all; a key another action has is refused with why and can be used here instead; the team's ⌘1 to ⌘9, the saved scripts' ⌃1 to ⌃9 and Stop (Esc) are set like the rest (the modifiers are the person's, the numbers stay), and the two terminal splits are one pair for the panel's terminals and a session's; what stays fixed is listed with why (an approval card's 1, 2 and 3, and the terminal's own pane and text keys). Item 150 added find in a chat, ⌘F; item 167d the key sheet, ⌘/, which lists every key by group and shows each where its action is; item 167k adds Go back and Go forward, ⌘[ and ⌘], Ctrl+[ and Ctrl+] elsewhere, through this run's pages and lanes, leaving fields, terminals and the code pane their keys | 99 |
+| Settings for a project or an environment | part: Kit's level, rules and folders for a project; its worktree choices (item 99a); and, in Settings › Source control › For one project (item 99), whether it pulls its default branch by itself, the method a merge's ask starts with and whether agent credits are left out of the message it proposes, each as all projects' or its own. The editor "Open in" uses, the terminal's look and the chat box stay for all projects | 99 |
 | A command that gathers what is wrong for an agent to fix | no | 105 |
 | Computer use (T3 Code has none) | has, never run against a real window | |
 | Voice | has, never tried with a real microphone | |

@@ -70,14 +70,18 @@ async function setup(probe: "on" | "off" | "unknown" = "on") {
       onClose: (stream, reason) => events.push(`close ${stream} ${reason}`),
       onState: (state) => events.push(state),
       onPushGone: (device) => events.push(`gone ${device}`),
+      onHooks: (ids) => events.push(`hooks ${ids === null ? "none" : ids.join(",")}`),
+      onDelivery: (d) => events.push(`delivery ${d.hook} ${d.id} ${d.event} ${d.at}`),
+      onHookAnswer: (id, answer) => events.push(`answer ${id} ${answer}`),
     },
   });
   const last = () => sockets.at(-1)!;
-  /** Answers the newest socket's challenge and waits for its hello, then says `ready` with `devices`. */
-  const handshake = async (devices: string[] = []) => {
+  /** Answers the newest socket's challenge and waits for its hello, then says `ready` with `devices` (and, item 109, the
+   *  webhook addresses the relay keeps, when it takes any). */
+  const handshake = async (devices: string[] = [], hooks?: unknown) => {
     last().receive({ t: "challenge", v: 1, nonce: NONCE });
     for (let i = 0; i < 50 && last().sent.length === 0; i++) await settle(1);
-    last().receive({ t: "ready", v: 1, devices });
+    last().receive({ t: "ready", v: 1, devices, ...(hooks === undefined ? {} : { hooks }) });
   };
   return { clock, sockets, events, frames, identity, link, last, handshake };
 }
@@ -257,6 +261,53 @@ describe("the relay link", () => {
     expect(s.link.state).toBe("stopped");
     s.clock.advance(OFF_RETRY_MS * 4);
     expect(s.sockets).toHaveLength(1);
+  });
+
+  it("carries webhook addresses (item 109): the relay's list at ready, a hook's answer, deliveries, and what the Mac says back", async () => {
+    const ID = "A".repeat(42) + "w";
+    const t = await setup();
+    // a hook asked for before the socket is up is not sent, and not kept to send later: the secret goes once or not at all
+    expect(t.link.keepHook(ID, "github", "test-only-secret-0123456789")).toBe(false);
+    t.link.start();
+    await t.handshake([], [ID, "not-an-address"]);
+    expect(t.events).toContain(`hooks ${ID}`);
+    // the list comes after the link is up, so an address the Mac no longer keeps can be let go at once
+    expect(t.events.indexOf(`hooks ${ID}`)).toBeGreaterThan(t.events.indexOf("ready"));
+    expect(t.link.keepHook(ID, "github", "test-only-secret-0123456789")).toBe(true);
+    expect(t.link.keepHook("short", "github", "test-only-secret-0123456789")).toBe(false);
+    t.link.dropHook(ID);
+    t.link.taken(ID, "evt_1");
+    expect(t.last().texts().slice(-3)).toEqual([
+      { t: "hook", v: 1, id: ID, kind: "github", secret: "test-only-secret-0123456789" },
+      { t: "unhook", v: 1, id: ID },
+      { t: "taken", v: 1, hook: ID, id: "evt_1" },
+    ]);
+    t.last().receive({ t: "hook", v: 1, id: ID });
+    t.last().receive({ t: "error", v: 1, code: "hook_limit", id: ID });
+    // an error that names no address, or one this link does not know, is not a hook's answer
+    t.last().receive({ t: "error", v: 1, code: "device_limit" });
+    t.last().receive({ t: "error", v: 1, code: "anything_else", id: ID });
+    t.last().receive({ t: "delivery", v: 1, hook: ID, id: "evt_1", event: "stripe.payment_intent.succeeded", at: 1_800_000_000 });
+    // a delivery that is not exactly one is dropped
+    t.last().receive({ t: "delivery", v: 1, hook: ID, id: "evt 2", event: "stripe.payment_intent.succeeded", at: 1 });
+    t.last().receive({ t: "delivery", v: 1, hook: ID, id: "evt_3", event: "github.push", at: 1 });
+    expect(t.events.filter((e) => e.startsWith("answer") || e.startsWith("delivery"))).toEqual([
+      `answer ${ID} kept`,
+      `answer ${ID} hook_limit`,
+      `delivery ${ID} evt_1 stripe.payment_intent.succeeded 1800000000`,
+    ]);
+  });
+
+  it("hears no list of addresses from a relay that takes none, and sends nothing for them while down", async () => {
+    const t = await setup();
+    t.link.start();
+    await t.handshake([]);
+    expect(t.events).toContain("hooks none");
+    t.last().drop(1006);
+    const before = t.last().sent.length;
+    t.link.dropHook("A".repeat(42) + "w");
+    t.link.taken("A".repeat(42) + "w", "evt_1");
+    expect(t.last().sent.length).toBe(before);
   });
 
   it("reaches only the API origin's relay, at the addresses the app's content policy allows", () => {

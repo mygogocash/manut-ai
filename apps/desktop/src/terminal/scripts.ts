@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
 import { t } from "../i18n";
-import { chordAria, chordCaps, chordText, type Chord } from "../app/keys";
+import { chordAria, chordCaps, chordText, currentKeys, type Chord, type Keys } from "../app/keys";
 import type { KeyShown } from "../app/keyHints";
 import { getShellHost } from "./host";
 import { addScriptTab, getTermPanel } from "./state";
@@ -135,8 +135,12 @@ export async function runScript(id: string): Promise<void> {
   } finally { running.delete(id); changed.emit(); }
 }
 
-export function scriptKey(index: number, mac: boolean): KeyShown | null {
-  if (index < 0 || index > 8) return null;
-  const c: Chord = { code: `Digit${index + 1}`, ctrl: true, meta: false, alt: false, shift: false };
+/** The key that runs saved script `index` (0 for the first), as the person has set the scripts' keys (Settings › Shortcuts, item 99): the
+ *  first key they gave them, with this script's digit, which is Control and the digit until they change it. None past the ninth
+ *  script, and none when they gave the scripts no key. */
+export function scriptKey(index: number, mac: boolean, keys: Keys = currentKeys(mac)): KeyShown | null {
+  const main = keys.script[0];
+  if (index < 0 || index > 8 || !main) return null;
+  const c: Chord = { ...main, code: `Digit${index + 1}` };
   return { caps: chordCaps(c, mac), text: chordText(c, mac), aria: chordAria(c) };
 }

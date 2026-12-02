@@ -56,7 +56,6 @@ export const set: Record<keyof typeof en, string> = {
   "set.off": "オフ",
   "set.appearance": "外観",
   "set.notifications": "通知",
-  "set.keyboard": "キーボード",
   "set.system": "システム",
   "set.updates": "アップデート",
   "set.updatesHint": "このエディションは Mac App Store から届き、アップデートも Mac App Store が行います。アプリ自身はアップデートしません。",
@@ -86,4 +85,5 @@ export const set: Record<keyof typeof en, string> = {
   "set.updatesStableNote": "ナイトリービルドは github.com/mygogocash/manut-ai/releases の最新の nightly-<date> リリースからダウンロードできます。",
   "set.channelStable": "安定版",
   "set.channelNightly": "ナイトリー",
+  "set.shortcuts": "ショートカット",
 };

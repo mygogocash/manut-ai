@@ -12,6 +12,7 @@ vi.mock("../state/store", () => ({ getStore: () => ({ getState: () => ({ ui: { p
 import { forgetScripts, getScripts, loadScriptFolders, parseScripts, readScript, removeScript, runScript, saveScript, scriptFolders, scriptKey, SCRIPTS_KEY, type TerminalScript } from "./scripts";
 import { addTerminalTab, getTermPanel, parseSavedTabs, resetTermPanel, setTerminalCwd, TABS_KEY } from "./state";
 import { setLang } from "../i18n";
+import { defaultKeys, resetKeys, setKeys, type Chord, type Keys } from "../app/keys";
 const memory = new Map<string, string>();
 const script = (id = "test", mode: TerminalScript["mode"] = "sequence"): TerminalScript => ({ id, name: id, mode, commands: ["echo first", "pwd"], folder: { kind: "folder", path: "/project" } });
 beforeEach(() => {
@@ -40,6 +41,22 @@ describe("the person's saved terminal scripts", () => {
     expect(getScripts().map((s) => s.id)).toEqual(["two"]);
     expect(scriptKey(0, true)).toEqual({ caps: ["⌃", "1"], text: "⌃1", aria: "Control+1" });
     expect(scriptKey(8, false)?.text).toBe("Ctrl+9"); expect(scriptKey(9, true)).toBeNull();
+  });
+  it("names the key the person set for the scripts, with each script's own digit, and none when they gave the scripts none (item 99)", () => {
+    const own = (script: Chord[]): Keys => ({ ...defaultKeys(true), script });
+    const alt: Chord = { code: "Digit1", ctrl: false, meta: false, alt: true, shift: false };
+    expect(scriptKey(0, true, own([alt]))).toEqual({ caps: ["⌥", "1"], text: "⌥1", aria: "Alt+1" });
+    expect(scriptKey(4, true, own([{ ...alt, ctrl: true, shift: true }]))?.text).toBe("⌃⌥⇧5");
+    expect(scriptKey(8, false, own([alt]))?.text).toBe("Alt+9");
+    // the first of the keys the scripts have is the one shown
+    expect(scriptKey(1, true, own([alt, { ...alt, alt: false, meta: true }]))?.text).toBe("⌥2");
+    expect(scriptKey(0, true, own([]))).toBeNull();
+    expect(scriptKey(9, true, own([alt]))).toBeNull();
+    // with no keys passed, the keys now: what the person set a moment ago
+    expect(setKeys("script", [alt], true)).toEqual({ ok: true });
+    expect(scriptKey(2, true)?.text).toBe("⌥3");
+    resetKeys();
+    expect(scriptKey(2, true)?.text).toBe("⌃3");
   });
   it("runs once in a new tab or one pane per command, and saves no launch to replay", async () => {
     for (const mode of ["sequence", "split"] as const) {

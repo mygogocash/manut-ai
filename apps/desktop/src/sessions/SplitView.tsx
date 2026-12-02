@@ -22,7 +22,8 @@ import { getSessions, useSessions, type SessionsStore } from "./sessions";
 import { SHELL, termFallbackName, tildePath, type SessionRec } from "./agents";
 import { pickTitle } from "./titles";
 import { termActs } from "./termActivity";
-import { clampRatio, isPane, MAX_PANES, paneKey, panesOf, paneRects, PANE_MIN_ROWS, PANE_MIN_W, type Layout, type PaneKey } from "../terminal/layout";
+import { clampRatio, isPane, MAX_PANES, panesOf, paneRects, PANE_MIN_ROWS, PANE_MIN_W, type Layout, type PaneKey } from "../terminal/layout";
+import { panelPaneKey } from "../terminal/panelKeys";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import { isMac } from "../app/shortcuts";
 import { composing } from "../lib/ime";
@@ -102,7 +103,7 @@ export function useSplitKeys(wrap: RefObject<HTMLElement | null>, id: string, on
     if (!el || !on) return;
     const handle = (e: globalThis.KeyboardEvent) => {
       if (composing(e)) return;
-      const k = paneKey(e, isMac());
+      const k = panelPaneKey(e, isMac());
       if (!k) return;
       const inSplit = !!groupOf(getSplit().groups, id);
       // a held key repeats only the moves between panes; the others happen once per press

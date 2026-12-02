@@ -162,6 +162,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.note.busy": "The machine is busy. Try again in a moment.",
   "machines.note.late": "That took too long, so the machine let it go. Try again.",
   "machines.note.not_taken": "The machine did not take it.",
+  "machines.note.uncertain": "可能只输入了一部分。再次发送前请先看一下屏幕。",
   "machines.note.no_turn": "Nothing is running to stop.",
   "machines.note.passkey_refused": "The machine did not accept the key's answer. Nothing was done.",
   "machines.note.forgotten": "The machine no longer knows this Mac. Forget it in Settings and pair again.",

@@ -1,0 +1,96 @@
+/* The Code page's phone simulators (SimulatorsBand.tsx, item 110): the page's grey band and quiet lines (menuPages.css's
+   .band and .none), a row for each device, and the shown device's screen at a phone's width, never wider than the column.
+   Scoped under .mpage .sims, as the page's other sections are, so nothing here reaches the rest of the app. */
+.mpage .sims {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mpage .sims .none[data-tone="err"] {
+  color: var(--aui-danger);
+}
+.mpage .sims-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mpage .sims-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+}
+.mpage .sims-name {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mpage .sims-name small {
+  display: block;
+  color: var(--aui-muted);
+  font-size: 12px;
+}
+.mpage .sims-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mpage .sims-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 10px 6px;
+  padding: 8px 10px;
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+}
+.mpage .sims-ask p {
+  flex: 1 1 240px;
+  margin: 0;
+  font-size: 13px;
+}
+.mpage .sims-note {
+  margin: 0;
+  padding: 0 10px 6px;
+  color: var(--aui-muted);
+  font-size: 13px;
+}
+.mpage .sims-note[data-tone="err"] {
+  color: var(--aui-danger);
+}
+.mpage .sims-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 10px 10px;
+}
+.mpage .sims-screen .sims-note {
+  padding: 0;
+}
+.mpage .sims-screen img {
+  display: block;
+  max-width: min(100%, 360px);
+  max-height: 70vh;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+}
+.mpage .sims-screen img[data-taps="true"] {
+  cursor: pointer;
+}
+.mpage .sims-type {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 13px;
+}
+.mpage .sims-type .input {
+  flex: 1 1 200px;
+  min-width: 0;
+}

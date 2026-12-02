@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
 import type { MockCall } from "../sessions/host";
-import { lastPull, markPull, parseSource, PULL_EVERY_MS, pullDue, setSourceSettings, SOURCE_DEFAULTS, sourceSettings, startMethod } from "../lib/sourceControl";
+import { lastPull, markPull, parseSource, PULL_EVERY_MS, pullDue, setProjectSource, setSourceSettings, SOURCE_DEFAULTS, sourceSettings, startMethod } from "../lib/sourceControl";
 import { AutoPullView, pullIfDue, pullLine, resetAutoPull } from "./AutoPull";
 import { PULL_CODES, readPulled, type Pulled } from "./source";
 
@@ -67,6 +67,23 @@ describe("asking the shell", () => {
     expect(await pullIfDue("/w/shop", 1_000_000)).toMatchObject({ done: true, count: 3 });
     expect(await pullIfDue("/w/shop", 1_000_000 + 60_000)).toBeNull();
     expect(await pullIfDue("/w/shop", 1_000_000 + PULL_EVERY_MS)).toMatchObject({ why: "pulled" });
+    expect(calls.map((c) => [c.op, c.cwd])).toEqual([
+      ["source.pull", "/w/shop"],
+      ["source.pull", "/w/shop"],
+    ]);
+  });
+
+  it("follows the project's own switch where it set one, and every project's where it did not (item 99)", async () => {
+    const calls = host({ "/w/shop": { done: true, why: "current", branch: "main", remote: "origin" }, "/w/site": { done: true, why: "current", branch: "main", remote: "origin" } });
+    // off for every project, on for the shop alone
+    setProjectSource("/w/shop", { autoPull: true });
+    expect(await pullIfDue("/w/shop", 1_000_000)).toMatchObject({ why: "current" });
+    expect(await pullIfDue("/w/site", 1_000_000)).toBeNull();
+    // on for every project, off for the site alone
+    setSourceSettings({ autoPull: true });
+    setProjectSource("/w/site", { autoPull: false });
+    expect(await pullIfDue("/w/site", 2_000_000)).toBeNull();
+    expect(await pullIfDue("/w/shop", 2_000_000 + PULL_EVERY_MS)).toMatchObject({ why: "current" });
     expect(calls.map((c) => [c.op, c.cwd])).toEqual([
       ["source.pull", "/w/shop"],
       ["source.pull", "/w/shop"],

@@ -17,7 +17,8 @@ import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
 import type { DoorEvent, DoorShell } from "./door";
 import { MachineViews } from "./views";
-import { previewViewHost } from "./viewsShell";
+import { previewViewHost, simulatorViewHost, viewHosts } from "./viewsShell";
+import { machineSimulators } from "./simulators";
 import { MachineTerminals } from "./terminals";
 import { getShellHost } from "../terminal/host";
 import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
@@ -35,6 +36,7 @@ import { accountHost } from "../settings/accounts/native";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { ACCOUNT_CLI, accountFor } from "../sessions/sessionPure";
 import type { ProjectIdentity } from "./work";
+import { appHookDesk } from "../workflows/hooks";
 
 const REMOTE_KEY = "manut.remote";
 /** The version of the consent sheet's words. Raise it whenever their promise changes. */
@@ -229,7 +231,10 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       connect: pageSocket,
       probe: origin ? healthProbe(origin) : async () => "unknown",
       terminals,
-      ...(inTauri() ? { views: new MachineViews(previewViewHost(), { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) }) } : {}),
+      // A preview's window (108g) and a phone simulator's screen (item 110) are both views; the simulators' own list and
+      // power are served beside them while the shell has the tools' commands.
+      ...(inTauri() ? { views: new MachineViews(viewHosts(previewViewHost(), simulatorViewHost()), { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) }) } : {}),
+      ...(inTauri() ? { simulators: machineSimulators() } : {}),
       ...(localMoves() ? { moves: localMoves()! } : {}),
       chats: fromStore(store),
       actions: storeActions(store),
@@ -262,6 +267,8 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       door: shellDoor(),
       localDoor: shellLocalDoor(),
       pushes: localPushStore(),
+      // Webhook addresses (item 109): a delivery the relay held starts its workflow only through the workflows' own checks.
+      hooks: appHookDesk,
     });
     let wasOn = false;
     made.subscribe((value) => {
@@ -358,10 +365,18 @@ function subscribe(listener: () => void): () => void {
   return listeners.subscribe(listener);
 }
 
+/** What a page drawn away from the app (react-dom/server, as Settings' own tests draw every page) is given: switched off, with
+ *  nothing made. Item 109's Workflows page reads the relay link too, and is drawn that way. */
+const SERVER_SNAPSHOT: RemoteSnapshot = { on: false, link: "stopped", pairing: { phase: "idle" }, phones: [], tailscale: { state: "off" } };
+
 /** The Settings page's view, kept the same object until something changes. */
 export function useRemote(): RemoteSnapshot {
-  return useSyncExternalStore(subscribe, () => {
-    if (!snapshot) remoteMac();
-    return snapshot as RemoteSnapshot;
-  });
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      if (!snapshot) remoteMac();
+      return snapshot as RemoteSnapshot;
+    },
+    () => SERVER_SNAPSHOT,
+  );
 }

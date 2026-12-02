@@ -160,6 +160,7 @@ export const machines = {
   "machines.note.busy": "The machine is busy. Try again in a moment.",
   "machines.note.late": "That took too long, so the machine let it go. Try again.",
   "machines.note.not_taken": "The machine did not take it.",
+  "machines.note.uncertain": "It may have typed part of that. Look at the screen before sending it again.",
   "machines.note.no_turn": "Nothing is running to stop.",
   "machines.note.passkey_refused": "The machine did not accept the key's answer. Nothing was done.",
   "machines.note.forgotten": "The machine no longer knows this Mac. Forget it in Settings and pair again.",

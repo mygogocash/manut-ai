@@ -4,7 +4,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
-import { askFor, firstMethod, PullMergeView, type MergeHost, type PullMergeViewProps } from "./PullMerge";
+import { askFor, creditsFor, firstMethod, PullMergeView, startFor, type MergeHost, type PullMergeViewProps } from "./PullMerge";
+import { setProjectSource, setSourceSettings } from "../lib/sourceControl";
 import { whyWords, type ReviewStep } from "./Review";
 import type { ReviewAsk } from "./source";
 import type { BoardRow } from "../tasks/board";
@@ -46,6 +47,34 @@ describe("which ask a request reaches", () => {
     expect(firstMethod("merge", ["merge", "squash", "rebase"])).toBe("merge");
     expect(firstMethod("merge", ["squash"])).toBe("squash");
     expect(firstMethod("rebase", [])).toBe("rebase");
+  });
+});
+
+describe("a request's merge starts from its project's own source control choices (item 99)", () => {
+  const kept = new Map<string, string>();
+  const all = ["merge", "squash", "rebase"] as const;
+  afterEach(() => vi.unstubAllGlobals());
+  const stub = () => {
+    kept.clear();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+  };
+
+  it("takes the project's method and credits choice, where the request's folder is a project that set its own", () => {
+    stub();
+    setSourceSettings({ mergeMethod: "rebase", dropCredits: false });
+    setProjectSource("/code/site", { mergeMethod: "squash", dropCredits: true });
+    expect(startFor(ROW, all)).toBe("squash");
+    expect(creditsFor(ROW)).toBe(true);
+    // another project follows every project's
+    expect(startFor({ folder: "/code/other" }, all)).toBe("rebase");
+    expect(creditsFor({ folder: "/code/other" })).toBe(false);
+  });
+
+  it("still starts on the first method the repository allows when the project's is not one of them", () => {
+    stub();
+    setProjectSource("/code/site", { mergeMethod: "rebase" });
+    expect(startFor(ROW, ["merge", "squash"])).toBe("merge");
+    expect(startFor(ROW, [])).toBe("rebase");
   });
 });
 

@@ -5,6 +5,8 @@
 // each coding tool's plan is used (src/sidebar/Usage.tsx), which sat in the side menu's foot until item 85i and is one
 // click from it here. A session opened from here fills the main column, and the menu keeps marking Code while it does.
 // New project (item 100b) sits in the page's top bar: it opens its panel at the top of the column (src/code/NewProject.tsx).
+// Under the Tasks row, Phone simulators (item 110, src/simulators/SimulatorsBand.tsx) shows this Mac's iPhone simulators and
+// Android virtual devices when Xcode's or Android's tools are here.
 import { useCallback, useState } from "react";
 import { t } from "../i18n";
 import "../sessions/sessions.css";
@@ -27,6 +29,7 @@ import { useSessions } from "../sessions/sessions";
 import { CodePreferences } from "../code/FirstVisit";
 import { useCodePreferences } from "../code/codeVisitState";
 import { HelperCard } from "../terminal/HelperCard";
+import { SimulatorsBand } from "../simulators/SimulatorsBand";
 
 /** A press on the section itself, not on a row, a control or a menu: what opens the section's own menu. */
 const sessionBackground = (target: EventTarget) =>
@@ -96,6 +99,8 @@ export function CodePage() {
           </section>
         )}
         <TasksBar />
+        {/* This Mac's phone simulators (item 110): closed until opened, and absent where there is no shell to ask. */}
+        <SimulatorsBand />
         {/* The coding CLIs' subscription usage, which only a runtime that reads their logins has. */}
         {can("accounts") && (
           <section className="code-plans" aria-labelledby="code-plans-h" data-testid="code-plans">

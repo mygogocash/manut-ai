@@ -142,7 +142,12 @@ published `registry.json` is pinned byte for byte in `apps/desktop/src-tauri/acp
 read into `pin.json`, and its `FORMAT.md` read for the fields and platform targets; its licence is in
 `apps/desktop/THIRD_PARTY_NOTICES.md`. Each agent it lists keeps its own licence. T3 Code again (MIT, at `ae945dd`) for the
 registry's search: `searchRank` in `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts`, lifted as `searchRank`
-in `apps/desktop/src/settings/agents/acpRegistry.ts`; its live fetch, downloads and `npx` runs were read and left out.
+in `apps/desktop/src/settings/agents/acpRegistry.ts`; its live fetch, downloads and `npx` runs were read and left out. T3 Code again
+(MIT, `pingdotgg/t3code` at `6baa47d7d49ca200134c38bb16a9fa3de83f8e92`) for Settings › Shortcuts (item 99): the shape of its
+Settings › Keybindings page (`apps/web/src/components/settings/KeybindingsSettings.tsx` and `KeybindingsSettings.logic.ts`), which
+lists every command by group with its binding, records a pressed key, and offers Unassign, Reset to default and a warning that
+names the command that already has the key. It was read and written again over this app's own keys in
+`apps/desktop/src/settings/ShortcutsPage.tsx` and `src/app/keys.ts`; its `when` conditions, its key file and its code were not used.
 
 Paradev (MIT, Copyright (c) 2025-2026 Superset Inc., `paradevai/paradev` at `2db3bbaf37ffbe24b78c8cdb974bf34632e6fb20`)
 for item 138's study of the code mode (`docs/paradev-parity.md`), and for the code item 148 lifted from it, each file with its tests
@@ -299,3 +304,11 @@ uses its chain walk and layer mapping over a snapshot the shell reads; its GitHu
 `stackMergeTargets` and stack maker are carried unchanged and unused. The verdict, Restack, the Merge stack ask and its
 shell ledger (`src-tauri/src/pull_stacks.rs`) are this app's own. MIT, Copyright (c) 2025-2026 Superset Inc.; the Paradev
 licence notice in `apps/desktop/THIRD_PARTY_NOTICES.md` applies to this lift too.
+
+Item 110 (phone simulators, `docs/phone-simulators.md`) ports two small pieces of T3 Code (MIT, Copyright (c) 2026 T3 Tools
+Inc., `pingdotgg/t3code` at `1194aa4d915fa82b5354bf49f43124deecd89187`, read through `gh api`) to Rust in
+`apps/desktop/src-tauri/src/simulators.rs`: `extractPng` (`packages/shared/src/png.ts`) as `first_png`, the first whole PNG
+in a program's output, since `screencap` can print a warning around its picture; and `androidShellWord`
+(`apps/server/src/device/DeviceActions.ts`) as `shell_word`, which quotes a word for the device's shell that `adb shell`
+hands it unquoted. Nothing else of T3 Code's device code was taken; its iPhone input helper (`serve-sim`) was read and left
+out. The T3 Code notice in `apps/desktop/THIRD_PARTY_NOTICES.md` names both.

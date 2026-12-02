@@ -54,7 +54,6 @@ export const set = {
   "set.off": "Off",
   "set.appearance": "Appearance",
   "set.notifications": "Notifications",
-  "set.keyboard": "Keyboard",
   "set.system": "System",
   "set.updates": "Updates",
   "set.updatesHint": "This edition comes from the Mac App Store, which keeps it up to date. It does not update itself.",
@@ -86,4 +85,5 @@ export const set = {
   "set.updatesStableNote": "Get the nightly build from the newest nightly-<date> release at github.com/mygogocash/manut-ai/releases.",
   "set.channelStable": "Stable",
   "set.channelNightly": "Nightly",
+  "set.shortcuts": "Shortcuts",
 };

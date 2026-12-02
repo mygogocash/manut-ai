@@ -133,6 +133,7 @@ import { setfind } from "./ko/setfind";
 import { several } from "./ko/several";
 import { shops } from "./ko/shops";
 import { side } from "./ko/side";
+import { sims } from "./ko/sims";
 import { skills } from "./ko/skills";
 import { skl } from "./ko/skl";
 import { snap } from "./ko/snap";
@@ -309,6 +310,7 @@ export const ko: Record<Key, string> = {
   ...several,
   ...shops,
   ...side,
+  ...sims,
   ...skills,
   ...skl,
   ...snap,

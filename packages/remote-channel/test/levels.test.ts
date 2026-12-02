@@ -41,6 +41,9 @@ const CELLS: [string, Form, string, Passkey][] = [
   ["view_open", {}, "001111", "session"],
   ["view_input", {}, "001111", "session"],
   ["view_close", {}, "001111", "session"],
+  // item 110's phone simulators (docs/phone-simulators.md)
+  ["sim_list", {}, "001111", "none"],
+  ["sim_power", {}, "001111", "session"],
   ["move_list", {}, "001111", "none"],
   ["move_out", {}, "001111", "each"],
   ["move_in", {}, "001111", "each"],
@@ -94,9 +97,9 @@ describe("the request table (part 11)", () => {
 });
 
 describe("what stays on the machine", () => {
-  it("is part 11's fifteen names, each with no rule at any level", () => {
+  it("is part 11's fifteen names and item 110's erase of a simulator, each with no rule at any level", () => {
     expect([...STAYS_ON_MACHINE].sort()).toEqual(
-      ["always", "allow_always", "session", "allow_session", "folder", "dial", "mode", "pair", "unpair", "switch", "consent", "road", "sign_in", "vault", "settings"].sort(),
+      ["always", "allow_always", "session", "allow_session", "folder", "dial", "mode", "pair", "unpair", "switch", "consent", "road", "sign_in", "vault", "settings", "sim_erase"].sort(),
     );
     for (const name of STAYS_ON_MACHINE) {
       for (const own of [false, true]) expect(ruleFor(name, { no: true }, own), name).toBeNull();

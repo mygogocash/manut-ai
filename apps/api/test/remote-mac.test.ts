@@ -8,6 +8,8 @@ import { FakeChats, PLAIN } from "../../desktop/src/remote/testkit/chats";
 import { type PhoneSocket, TestPhone } from "../../desktop/src/remote/testkit/phone";
 import { MachineTerminals } from "../../desktop/src/remote/terminals";
 import { MachineViews } from "../../desktop/src/remote/views";
+import type { MachineSimulators } from "../../desktop/src/remote/simulators";
+import { newGitHubSecret, newHookId, type HookDelivery, type HookDesk } from "../../desktop/src/workflows/hooks";
 
 /// The Mac's side of reaching it from a phone (item 78b, apps/desktop/src/remote/), run against the REAL relay object in
 /// workerd: the Mac is the desktop's own RemoteMac, with a keyring in memory and chats a test controls, and the phone is
@@ -90,7 +92,7 @@ const toB64Url = (bytes: Uint8Array) => {
 };
 
 /// A Mac on the real relay, switched on and through its hello.
-async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews) {
+async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews, simulators?: MachineSimulators, hooks?: HookDesk) {
   const keyring = memoryKeyring();
   const chats = new FakeChats();
   const remote = new RemoteMac({
@@ -102,6 +104,8 @@ async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals,
     actions: chats.actions,
     ...(terminals ? { terminals } : {}),
     ...(views ? { views } : {}),
+    ...(simulators ? { simulators } : {}),
+    ...(hooks ? { hooks } : {}),
     now: () => Date.now(),
   });
   await remote.turnOn();
@@ -254,7 +258,7 @@ describe("the Mac and a phone through the real relay", () => {
     // A raster by its signature, with words in it that no frame may carry readable: its bytes are the screen the person sees.
     const picture = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, ...new TextEncoder().encode("private-picture-marker"));
     const host = {
-      open: vi.fn(async (_port: number) => ({ view: "native-view" })),
+      open: vi.fn(async (_target: unknown) => ({ view: "native-view" })),
       picture: vi.fn(async (_view: string) => ({ mime: "image/png", data: toB64Url(picture), width: 8, height: 8 })),
       control: vi.fn(async () => {}), input: vi.fn(async () => true), close: vi.fn(async () => {}),
     };
@@ -282,7 +286,7 @@ describe("the Mac and a phone through the real relay", () => {
       authenticatorData: toB64Url(proof.authenticatorData), signature: toB64Url(proof.signature) } });
     expect(opened.t).toBe("done");
     const view = String(opened.view);
-    expect(host.open).toHaveBeenCalledWith(5173);
+    expect(host.open).toHaveBeenCalledWith({ port: 5173 });
     // The viewer's own name is not the shell's (the shell's never leaves the machine).
     expect(view).not.toBe("native-view");
 
@@ -313,6 +317,65 @@ describe("the Mac and a phone through the real relay", () => {
         const raw = new TextEncoder().encode(marker);
         for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
       }
+    }
+  });
+
+  it("a phone simulator's list and screen cross only sealed, and erasing one stays on the Mac (item 110)", async () => {
+    const carried: Carried[] = [];
+    const picture = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, ...new TextEncoder().encode("private-simulator-screen"));
+    const SIM = "android:Private_Sim_Marker";
+    const host = {
+      open: vi.fn(async (_target: unknown) => ({ view: `${SIM}#1` })),
+      picture: vi.fn(async (_view: string) => ({ mime: "image/png", data: toB64Url(picture), width: 8, height: 8 })),
+      control: vi.fn(async () => {}), input: vi.fn(async () => true), close: vi.fn(async () => {}),
+    };
+    const simulators: MachineSimulators = {
+      list: async () => ({ ios: "missing", android: "ready", devices: [{ id: SIM, name: "Private_Sim_Marker", platform: "android", system: "Android", state: "on" }] }),
+      power: vi.fn(async () => null),
+    };
+    const views = new MachineViews(host, { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) });
+    const { remote } = await macOnRelay(carried, undefined, views, simulators);
+    const phone = new TestPhone({ name: "Somchai's iPhone", connect: (hostId) => socketTo(`/relay/v1/hosts/${hostId}/phone`, "phone", carried) });
+    expect(await remote.startPairing()).toBe(true);
+    const code = remote.snapshot().pairing;
+    if (code.phase !== "showing") throw new Error("no code");
+    expect(await phone.pair(code.link, (digits) => remote.typeCode(digits), { rp: RP })).toBe("paired");
+    const id = phone.deviceId!;
+    const session = await phone.connect();
+    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+
+    // At Answer the simulators are refused whole; at Work they are listed, readable only inside the channel.
+    expect(await session.request({ t: "sim_list" })).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setLevel(id, "work");
+    expect(await session.request({ t: "sim_list" })).toMatchObject({ t: "simulators", simulators: { devices: [{ id: SIM, state: "on" }] } });
+    expect(await session.request({ t: "sim_erase", simulator: SIM })).toMatchObject({ t: "refused", reason: "stays_on_mac" });
+
+    // A simulator's screen opens after a passkey for exactly that simulator, and its picture is the machine's.
+    const open = { t: "view_open", simulator: SIM };
+    const challenge = await session.request(open);
+    expect(challenge.t).toBe("challenge");
+    const bytes = await decisionChallenge(fromBase64Url(String(challenge.nonce)), { deviceId: id, requestId: String(challenge.binding), revision: 1, optionId: String(challenge.option) });
+    const proof = await phone.authenticator.get(RP, bytes);
+    const opened = await session.request({ ...open, passkey: { challengeId: challenge.nonce, credentialId: toB64Url(proof.credentialId), clientDataJSON: toB64Url(proof.clientDataJSON),
+      authenticatorData: toB64Url(proof.authenticatorData), signature: toB64Url(proof.signature) } });
+    expect(opened.t).toBe("done");
+    expect(host.open).toHaveBeenCalledWith({ simulator: SIM });
+    const shown = await session.request({ t: "view_input", view: String(opened.view), action: { kind: "picture", frame: null, offset: 0 } });
+    expect(new TextDecoder().decode(fromBase64Url(String((shown.picture as { data: string }).data)))).toContain("private-simulator-screen");
+    session.close();
+    await vi.waitFor(() => expect(host.close).toHaveBeenCalled(), { timeout: 5_000 });
+    remote.turnOff();
+
+    // Neither the simulator's name nor its screen crossed the relay readable, as sent or as base64url or hex of it.
+    expect(carried.length).toBeGreaterThan(10);
+    for (const { data } of carried) {
+      const frame = typeof data === "string" ? new TextEncoder().encode(data) : data;
+      for (const marker of ["Private_Sim_Marker", "private-simulator-screen"]) {
+        const raw = new TextEncoder().encode(marker);
+        for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
+      }
+      // and not the picture whole as the machine encoded it, whose marker sits after the PNG's signature
+      expect(contains(frame, new TextEncoder().encode(toB64Url(picture))), "the encoded picture").toBe(false);
     }
   });
 
@@ -352,5 +415,49 @@ describe("the Mac and a phone through the real relay", () => {
     // At `ready` the relay still listed the phone, and the Mac revoked it: its token no longer opens the door.
     await vi.waitFor(async () => expect(await dialAs(remote.hostId!, phone.deviceId!, token)).toBe(4401), { timeout: 5_000 });
     remote.turnOff();
+  });
+});
+
+describe("a webhook address made on the Mac, through the real relay and the real address object (item 109)", () => {
+  it("is kept with the Mac's own secret, takes a signed delivery, and the Mac hears only its address, id, event and time", async () => {
+    const id = newHookId();
+    const secret = newGitHubSecret();
+    const delivered: HookDelivery[] = [];
+    const listed: (readonly string[] | null)[] = [];
+    const desk: HookDesk = { wanted: () => new Set([id]), deliver: async (d) => void delivered.push(d), listed: (ids) => void listed.push(ids) };
+    const carried: Carried[] = [];
+    const { remote } = await macOnRelay(carried, undefined, undefined, undefined, desk);
+    // the test configuration turns webhooks on, so the relay's ready lists this Mac's addresses: none yet
+    await vi.waitFor(() => expect(listed).toEqual([[]]), { timeout: 5_000 });
+    expect(await remote.keepHook(id, "github", secret)).toBe("kept");
+
+    const body = JSON.stringify({ action: "opened", number: 3, pull_request: { created_at: new Date().toISOString(), title: "TITLE-SENTINEL", body: "BODY-SENTINEL" } });
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const signature = toHex(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body))));
+    const post = (sig: string) => SELF.fetch(`https://relay.test/v1/inbound/hook/${id}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-github-event": "pull_request", "x-github-delivery": "e2e-delivery-1", "x-hub-signature-256": sig, "cf-connecting-ip": source() },
+      body,
+    });
+    expect((await post(`sha256=${"0".repeat(64)}`)).status).toBe(401);
+    expect((await post(`sha256=${signature}`)).status).toBe(200);
+    await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 5_000 });
+    // GitHub signs the body and not its headers, so the delivery's id is the SHA-256 of the signed body
+    const bodyId = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))));
+    expect(delivered[0]).toEqual({ hook: id, id: bodyId, event: "github.pull_request.opened", at: expect.any(Number) });
+    // the Mac said it took it, so the relay sends it no more
+    const sentTexts = () => carried.flatMap((c) => (c.side === "mac" && c.way === "sent" && typeof c.data === "string" ? [c.data] : []));
+    await vi.waitFor(() => expect(sentTexts().some((text) => text.includes('"t":"taken"'))).toBe(true), { timeout: 5_000 });
+    // a redelivery, or the same body replayed with any X-GitHub-Delivery, is taken at the door and never reaches the Mac
+    expect((await post(`sha256=${signature}`)).status).toBe(200);
+    remote.turnOff();
+    expect(delivered).toHaveLength(1);
+    // nothing of the delivery's words crossed the relay, and the secret crossed once: in the Mac's own `hook`, to the relay
+    for (const { data } of carried) {
+      const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+      for (const word of ["TITLE-SENTINEL", "BODY-SENTINEL"]) expect(contains(bytes, new TextEncoder().encode(word)), word).toBe(false);
+    }
+    const withSecret = carried.filter(({ data }) => contains(typeof data === "string" ? new TextEncoder().encode(data) : data, new TextEncoder().encode(secret)));
+    expect(withSecret.map((c) => [c.side, c.way])).toEqual([["mac", "sent"]]);
   });
 });

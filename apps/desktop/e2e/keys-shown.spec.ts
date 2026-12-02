@@ -1,12 +1,12 @@
 // Item 167d: each key is taught where its action is. The palette's rows, a button's tooltip and an empty state beside what it
-// opens show the key the person set on Settings › General › Keyboard, drawn for this keyboard; the palette's foot says what
+// opens show the key the person set on Settings › Shortcuts, drawn for this keyboard; the palette's foot says what
 // Return and Esc do; and the key sheet (⌘/) lists every key by group with a search, read only, each settable one opening its row
 // on the key page. Against the mock bridge. MANUT_SHOTS=<folder> also takes the pictures, dark and light.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen, openCode } from "./start";
+import { chatOpen, openCode, shortcutsPage } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -117,7 +117,7 @@ test("the sheet holds the keyboard while it is open: nothing opens behind it, Ta
   await expect(page.getByTestId("keysheet")).toHaveCount(0);
 });
 
-test("Change on a row opens Settings › General › Keyboard at that action, with its Change focused; the foot opens the list", async ({ page }) => {
+test("Change on a row opens Settings › Shortcuts at that action, with its Change focused; the foot opens the page", async ({ page }) => {
   const { mod } = await open(page);
   await page.keyboard.press(`${mod}+/`);
   await page.getByTestId("keysheet-input").fill("details");
@@ -125,7 +125,7 @@ test("Change on a row opens Settings › General › Keyboard at that action, wi
   await expect(page.getByTestId("keysheet")).toHaveCount(0);
   await expect(page.getByTestId("settings-view")).toBeVisible();
   await expect(page.getByTestId("keys-details").getByTestId("keys-change")).toBeFocused();
-  // from Settings itself, the sheet's link takes the eye to the list's head
+  // from Settings itself, the sheet's link takes the eye to the page's head
   await page.keyboard.press(`${mod}+/`);
   await page.getByTestId("keysheet-settings").click();
   await expect(page.getByTestId("keysheet")).toHaveCount(0);
@@ -145,6 +145,7 @@ test("the key the person set is the key every place shows: the menu's tooltips, 
   await expect(page.getByTestId("panel-button")).toHaveAttribute("aria-label", endsWith(shown(".")));
   // set the palette's key to ⌘B on the key page, and Details' to ⌘J's free neighbour ⌘U
   await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
   await page.getByTestId("keys-search").getByTestId("keys-change").click();
   await page.keyboard.press(`${mod}+b`);
   await expect(page.getByTestId("keys-search").getByTestId("keys-now")).toHaveText(shown("B"));
@@ -170,6 +171,7 @@ test("the key the person set is the key every place shows: the menu's tooltips, 
   await expect(page.getByTestId("keysheet-keys")).toHaveText(shown("B"));
   await page.keyboard.press("Escape");
   await page.keyboard.press(`${mod}+,`);
+  await shortcutsPage(page);
   await page.getByTestId("keys-reset-all").click();
   await expect(search).toHaveAttribute("title", `Search (${shown("K")})`);
   await page.keyboard.press(`${mod}+,`);
@@ -245,9 +247,10 @@ test.describe("shots", () => {
       await page.waitForTimeout(350);
       await page.screenshot({ path: join(SHOTS, `code-empty-${theme}.png`) });
       await page.keyboard.press(`${mod}+,`);
+      await shortcutsPage(page);
       await page.getByTestId("keys-sheet-open").scrollIntoViewIfNeeded();
       await page.waitForTimeout(200);
-      await page.screenshot({ path: join(SHOTS, `settings-keyboard-${theme}.png`) });
+      await page.screenshot({ path: join(SHOTS, `settings-shortcuts-${theme}.png`) });
     });
   }
 });

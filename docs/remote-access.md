@@ -155,7 +155,8 @@ it as this section describes.
   (`chat`). The Mac answers `chats`, `chat` (a view and a cursor), `events`, `challenge`, `done` or `refused`
   (`request`, `reason`), and pushes `event` for each change of a chat the phone has open. Anything else is refused by
   name: `stays_on_mac` for Always allow, the session, a folder, the dial, a mode, pairing, Unpair, the switch, the
-  consent, a road, a sign-in, the vault and Settings (`STAYS_ON_MACHINE` in `levels.ts` since item 108b);
+  consent, a road, a sign-in, the vault and Settings (`STAYS_ON_MACHINE` in `levels.ts` since item 108b), and since item
+  110 erasing a phone simulator (`sim_erase`, `docs/phone-simulators.md`);
   `unknown_request` for the rest, the requests later phases of item 108 will serve included. Since item 108b each phone
   holds a level in its record: Watch may `list`, `open`, `catchup`, say No, `stop` and send `notify`; Answer, which every
   phone paired before then holds and every new pairing gets, may also `allow` and answer. A request the phone's level
@@ -563,6 +564,94 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   a native app removes; and a passkey also accepts the phone's passcode and syncs through iCloud, which is weaker than
   GoSpark's key that needs Face ID alone.
 
+## Threads started by a webhook (item 109)
+
+This design first left webhooks out ("What should not be built", below): LINE and Linear already wait at the API, and
+nothing on the Mac took one. The owner asked for them on 26 Nov 2026 (`docs/t3code-parity.md`), so item 109 adds one
+narrow thing, built switched off: an address that starts one workflow the person allowed (item 91), in its careful lane,
+when a pull request opens on GitHub or a payment succeeds on Stripe, held at the API for up to a day while the Mac is
+away. The calls are in `docs/decisions/109-webhook-thread.md`.
+
+**What a person does.**
+
+1. Writes a workflow (`docs/code-editor.md`, "Workflows") whose file names its webhook: `"webhook":
+   "github.pull_request.opened"` or `"stripe.payment_intent.succeeded"`. The card shows "Starts when a pull request opens
+   on GitHub" under Steps and project, so Allow allows the trigger with the steps.
+2. With Reach this Mac from your phone on, presses Make a webhook address on the allowed workflow's card, under a
+   sentence that says what the server keeps.
+3. GitHub: the card shows the address and a secret the app made, once, and where they go (the repository's Settings ›
+   Webhooks, content type `application/json`, only Pull requests). Stripe: the card shows the address; the person adds it
+   in Stripe as an endpoint for `payment_intent.succeeded` and pastes the signing secret Stripe shows into the card.
+4. From then on each such event starts the workflow's run: a lane of its own at Kit's lowest level, the agent in its Ask
+   mode, every public, costly or irreversible step asking through `packages/approval-core`, as every workflow's run does.
+   While the Mac is away (asleep, the app closed, offline), the delivery waits at the API for up to 24 hours and the run
+   starts when the relay link comes back. Stop this address means no delivery starts it again: one already being started
+   when the press lands starts no lane (it is asked again after each wait, the lane's own branch read and folder included),
+   and a run whose agent has started goes on until it ends, Stop after this step is pressed, or its lane is closed.
+
+**The safety rules, and where each is enforced.**
+
+- **Signed, and checked at the door.** The address's own object checks each delivery's signature with that address's
+  secret before it reads anything else: GitHub's `X-Hub-Signature-256` (`sha256=` and the hex HMAC-SHA256 of the exact
+  body), Stripe's `Stripe-Signature` (any `v1` HMAC-SHA256 of `<t>.<body>`), each compared in constant time by
+  `crypto.subtle.verify`. Missing, malformed or wrong is 401 with no body, and so is an address that does not exist, so a
+  stranger cannot tell the two apart.
+- **Replays.** Each delivery's id is signed content, remembered at the address for 3 days and written before the delivery
+  goes on, so a second copy is an empty 200 that starts nothing: Stripe's event id, which its retries keep, and for GitHub
+  the SHA-256 of the signed body, which a redelivery keeps. GitHub signs no header, so its `X-GitHub-Delivery` is never
+  read: a captured body sent again with a new one is the same delivery (found by CodeRabbit's review of this item). Freshness covers the time after: GitHub signs no time, but a pull request's `created_at`
+  is inside the signed body, and one more than 24 hours old is refused; Stripe's signed `t` must be within 5 minutes.
+  Both windows are inside the 3 days, so a replayed delivery meets either the record or the window. The relay keeps a
+  held delivery under its address and id, and the Mac writes each id as seen before it starts anything (in storage, and in
+  memory for the app's run, should storage refuse the write), so neither of them starts a run twice either.
+- **The exact workflow allowed, and nothing else.** An address belongs to one workflow file, and that is kept on the Mac
+  (`manut.workflows.hooks`), never at the server. A delivery starts a run only through the `begin` that Run now and the
+  clock use: Workflows on, the file exactly the text allowed (whose `webhook` names this delivery's event), its project
+  still the repository's top folder allowed, one run at a time. Nobody pressed anything, so the lane is made as the app's
+  own doing (item 114) and is careful (item 77b). Nothing from the delivery reaches the agent: the Mac hears the address,
+  the delivery's id, its event (one of two names) and the time, and the run sends exactly the allowed steps. A pull
+  request's title or a payment's note never leaves the address's object, which keeps none of it.
+- **No secret in a URL.** The address is `https://<api>/v1/inbound/hook/<id>`, the id 32 random bytes the Mac makes. It
+  names no Mac, since host ids stay unpublished (threat model RT-2), and it is no credential: knowing it gets a stranger
+  only 401s. The secret goes to the server once, over the Mac's authenticated relay socket, and for GitHub it is shown
+  to the person once; the app keeps it nowhere.
+- **Asks.** No new ask path, no Allow from a webhook, no answer to an ask. A run waits at its first ask until the person
+  answers on the Mac, or on a paired phone with Face ID, as every workflow's run does.
+- **Off by default.** The route answers only while `RELAY_ENABLED` and `HOOKS_ENABLED` are both exactly `"1"`; otherwise
+  it falls through to what a path that does not exist answers, reading nothing. No environment sets `HOOKS_ENABLED`, and
+  `scripts/one-origin-contract.mjs` fails a config that does: the owner turns it on. While it is off the relay keeps no
+  new address (`hooks_off`) and its `ready` lists none, so the card says the server does not take webhooks yet.
+
+**The pieces.**
+
+- The Worker (`index.ts`): `POST /v1/inbound/hook/<id>`, counted by `HOOK_INBOUND_LIMITER` per source group before
+  anything is read, a body of at most 256 KB, handed to the address's object with only the headers its checks read.
+- `HookObject` (`hook-object.ts`), one for each address, named `hook:<id>`: `claim` (the Mac's host id, the kind and
+  the secret, written only by that Mac's relay object) and `seen:<delivery id>` for 3 days. It checks the signature,
+  the freshness and the event, and passes on the delivery's id, event and time. An address its Mac no longer keeps is
+  forgotten there and then.
+- `RelayObject` (`relay-object.ts`): the Mac's `hook` (claims the address's object for this Mac and keeps the id and kind
+  under `hooks`, never the secret), `unhook` and `taken`; `held:<address>:<delivery id>` for up to 24 hours, 10 for
+  each address; `delivery` to the Mac while its socket is up, and every held one after each `ready`, which lists the
+  addresses it keeps. Forgetting a Mac after 30 days lets its addresses go.
+- The Mac: `remote/link.ts` carries the messages, `remote/host.ts` keeps the relay's addresses in step with the
+  workflows' (one the Mac no longer keeps is `unhook`ed at the next `ready`, as Unpair revokes a phone), and
+  `workflows/hooks.ts` keeps which address starts which workflow and the ids seen, and hands a delivery to the runner.
+  Settings › Workflows shows it on each card.
+
+**What remains.** Whoever controls the API (the relay operator, or someone with the Cloudflare account) holds every
+address's secret, so they could start a workflow that has an address, as often as one run at a time allows; that run is
+careful and asks before anything that matters. Stop this address, or Stop allowing, means no further run starts; a run
+already going is ended by Stop after this step or by closing its lane (Stop allowing alone lets it finish). Letting an address go at
+the server is best effort: an address's object that never hears its release keeps the secret until its next delivery,
+which it then refuses and forgets. A run is started at most once per delivery, never twice: a delivery the Mac noted and
+then could not start (the app closed in that moment) is not made up later, and a copy that arrived while the first was
+still being passed to the relay was answered 200, so a sender that does not retry by itself (GitHub) does not send it
+again; GitHub's own log shows the first one's failure, and Redeliver sends it again. A redelivery more than
+24 hours after a pull request opened is refused. GitHub and Stripe send from addresses all their customers share, so the
+per-source limit counts every address's deliveries from one of them together. One payment service, chosen for its
+documented signing, until the owner names the one the shops use.
+
 ## Phases
 
 | Item | What it delivers | Needs the owner |
@@ -593,6 +682,9 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   forgets a Mac 30 days after it last saw it.
 - **Push key:** one key pair for Web Push, made by us and kept as a Wrangler secret. No outside account.
 - **Apple:** nothing for this version. Web Push works on iOS 16.4 and later from the Home Screen.
+- **Webhooks (item 109):** turning `HOOKS_ENABLED` on beside the relay, in dev first; and, if a payment should start a
+  workflow, which payment service the shops use (Stripe is built because its signing is documented; payments stay
+  parked, item 189).
 
 ## What should not be built
 
@@ -604,7 +696,9 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   announced and on private addresses alone: `docs/multi-machine.md`, part 3.
 - **A hosted connect service with a count of tunnels.** That is the other app's paid tunnel for each machine. This
   relay has no slots to count.
-- **Webhooks held while offline.** LINE and Linear already arrive at the Worker (`/v1/inbound/`) and wait there.
+- **Webhooks held while offline.** LINE and Linear already arrive at the Worker (`/v1/inbound/`) and wait there. Item
+  109 later built one narrow kind at the owner's ask, switched off: an address that starts one allowed workflow ("Threads
+  started by a webhook", above).
 - **Live Activities.** Only a native iPhone app can have them.
 - **The preview as a public address.** It would make a page with sample secrets public and the relay a free tunnel.
   Later it could open only on a paired phone.

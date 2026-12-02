@@ -13,7 +13,7 @@ const ROOT = "/home/you/code/baanmali-preorder";
 test.beforeEach(async ({ page }) => {
   await usePlatform(page);
   await page.addInitScript((root) => {
-    for (const k of ["manut.workflows", "manut.workflows.runs", "manut.workflows.clock", "manut.workflows.seen", "manut.kit.projects"]) localStorage.removeItem(k);
+    for (const k of ["manut.workflows", "manut.workflows.runs", "manut.workflows.clock", "manut.workflows.seen", "manut.kit.projects", "manut.workflows.hooks"]) localStorage.removeItem(k);
     (window as any).__manutBranches = { [root]: "main" };
     (window as any).__manutMockWorkflows = {
       path: "/home/you/.manut/workflows",
@@ -123,4 +123,36 @@ test("the palette offers Run workflow only while Workflows is on and for a workf
   await expect(page.getByTestId("workflows-page")).toBeVisible();
   await expect(page.getByTestId("workflow-run").first()).toHaveAttribute("data-state", "done", { timeout: 15_000 });
   expect((await laneSaid(page))?.said).toEqual(["Run the tests.", "Tidy the README."]);
+});
+
+test("a workflow whose file names a webhook says what starts it, its address needs the relay link, and an address whose workflow is gone can still be stopped (item 109)", async ({ page }) => {
+  await page.evaluate((root) => {
+    (window as any).__manutMockWorkflows.files.push({
+      name: "pr.json",
+      text: JSON.stringify({ name: "Review new pull requests", project: root, agent: "claude", steps: ["Review the newest pull request."], webhook: "github.pull_request.opened" }),
+    });
+    // an address left from a workflow file that is no longer in the folder
+    localStorage.setItem("manut.workflows.hooks", JSON.stringify({ ["G".repeat(42) + "w"]: { file: "gone.json", event: "github.pull_request.opened", at: 1, kept: true } }));
+  }, ROOT);
+  await openWorkflows(page);
+  const card = page.getByTestId("workflow").filter({ hasText: "Review new pull requests" });
+  // the trigger is part of what is read before Allow
+  await expect(card.getByTestId("workflow-trigger")).toHaveText("Starts when a pull request opens on GitHub.");
+  const hook = card.getByTestId("workflow-hook");
+  await expect(hook).toBeVisible();
+  // in the browser no relay link is up, so the card says where to turn it on, and no address can be made yet
+  await expect(hook.getByTestId("workflow-hook-status")).toContainText("turn on Reach this Mac from your phone in Sharing and access first");
+  await expect(hook.getByTestId("workflow-hook-make")).toBeDisabled();
+  await card.getByTestId("workflow-allow").click();
+  await expect(card).toHaveAttribute("data-standing", "allowed");
+  await expect(hook.getByTestId("workflow-hook-make")).toBeDisabled();
+  await card.screenshot({ path: test.info().outputPath("webhook-card.png") });
+  // a workflow with no webhook has no address at all
+  await expect(page.getByTestId("workflow").filter({ hasText: "Nightly tests" }).getByTestId("workflow-hook")).toHaveCount(0);
+  // the address whose workflow is gone is listed, and Stop forgets it
+  const orphan = page.getByTestId("workflow-hook-orphan");
+  await expect(orphan).toContainText("gone.json");
+  await orphan.getByTestId("workflow-hook-orphan-stop").click();
+  await expect(orphan).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("manut.workflows.hooks"))).toBe("{}");
 });
