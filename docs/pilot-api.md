@@ -91,11 +91,15 @@ webhook"). Off unless `HOOKS_ENABLED` and `RELAY_ENABLED` are both `"1"`: while 
 does not exist answers, reading nothing. Counted per source address by `HOOK_INBOUND_LIMITER` first; a body of at most
 256 KB. The address's own object verifies GitHub's `X-Hub-Signature-256` or Stripe's `Stripe-Signature` with the address's
 secret before reading anything, refuses a stale delivery like a forged one, takes only a pull request that opened or a
-`payment_intent.succeeded`, and remembers each delivery id for three days (Stripe's event id; for GitHub the SHA-256 of
-the signed body, since GitHub signs no header). Answers with no body: 200 for any correctly
+`payment_intent.succeeded`, and remembers each delivery id for four days (Stripe's event id; for GitHub the SHA-256 of
+the signed body, since GitHub signs no header). A pull request must have opened within a day, a Stripe event made within
+three days and an hour, since Stripe retries an event that was not taken for up to three days (item 109a). Answers
+with no body: 200 for any correctly
 signed delivery (a ping, another event and a repeat included), 401 for a bad or missing signature, a stale delivery or
-an address nobody keeps, 400 for a signed body it cannot read, 413 for one too big, 503 when it could not be held. The
-public health answer says `hooks: "on" | "off"`.
+an address nobody keeps, 400 for a signed body it cannot read, 413 for one too big, 429 when the address remembers as
+many ids as it may (1,000), 503 when it could not be held (as while the address's first claim is still out, item 109a,
+so the sender tries again once it is kept) or its secret cannot be opened. The public health answer says
+`hooks: "on" | "off"`.
 
 ### `GET /v1/pilot/approvals/{token}`
 
@@ -1296,14 +1300,34 @@ revoked, removed or given a new secret while it was being sealed is left as it n
 when the vault has no key, 503 `vault_unavailable` when it did not answer. Writes `vault.resealed`, by the operator,
 with no ids (it is the shop's whole vault; the counts are in the answer).
 
+### `POST /v1/admin/hooks/reseal`
+
+`{}` for the first page, then `{ after }` with the last answer's `next` (item 109a). Seals the signing secret of every
+webhook address on one page of the index of addresses that hold a claim (`hook-index.ts`, 40 to a page) again under the
+vault's current key, and answers `{ addresses, resealed, current, unreadable, remaining, next }`: how many addresses on
+the page hold a claim or did not answer, how many it sealed again, how many already were under the current key, how
+many neither configured key opens, and how many still need the previous key. An address that did not answer counts in
+`remaining`, so a page is never read as done by mistake; one sealed under a key neither setting holds counts in
+`unreadable` only, since no key that is set opens it. `next` is the id to go on after, or null after the last page.
+Addresses that hold no claim any more leave the index on the way; one whose first claim is out at that moment can leave
+too, and writes itself back at its next daily check, within a day (row 109b). 400 `invalid_request` for any other body, 503
+`vault_not_configured` when the vault has no usable key, 503 `hooks_unavailable` when the index did not answer. Writes
+no audit event: nothing it names is a shop's, and it answers counts only.
+
 **Re-sealing the vault after a key rotation.** A secret opens under `CRED_KEY`, or under `CRED_KEY_PREVIOUS` while
 that is set, and nothing else. To rotate:
 
 1. Set `CRED_KEY_PREVIOUS` to the current key, then `CRED_KEY` to a new one (`wrangler secret put`). Every secret
    still opens.
 2. Send `POST /v1/admin/vault/reseal` for every shop, and send it again for any shop whose `remaining` is not 0.
-3. Only when every shop answers `remaining` 0 in both, delete `CRED_KEY_PREVIOUS`. A secret listed in `unreadable` was
-   sealed under a key neither setting holds: its owner gives it again.
+3. Walk the webhook addresses (item 109a): send `POST /v1/admin/hooks/reseal` with `{}`, then with `{ after: next }`
+   until `next` is null, and walk again from `{}` until every page of one whole walk answers `remaining` 0. An address
+   also seals its own secret again at its next delivery or its daily check, but only the walk says that all of them
+   have.
+4. Only when every shop answers `remaining` 0 in both and one whole walk of the addresses answers `remaining` 0 on
+   every page, delete `CRED_KEY_PREVIOUS`. A secret listed in `unreadable` was sealed under a key neither setting holds:
+   its owner gives it again. A webhook address counted in `unreadable` answers its deliveries 503 until its Mac gives it
+   a new secret.
 
 ### `POST /v1/admin/outposts`
 

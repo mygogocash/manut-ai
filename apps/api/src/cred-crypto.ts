@@ -56,16 +56,19 @@ export async function sealSecret(plaintext: string, hex: string): Promise<Sealed
 }
 
 /// Decrypts with whichever configured key matches the seal's tag: current
-/// first, then the previous one after a rotation. An unknown tag fails
+/// first, then the previous one after a rotation. A setting that is missing
+/// or not a key matches nothing, so a current key set wrongly never keeps the
+/// previous one from opening what it sealed (item 109a). An unknown tag fails
 /// closed without attempting decryption.
 export async function openSecret(
   sealed: SealedSecret,
   currentHex: string,
   previousHex?: string,
 ): Promise<string> {
+  const tagOf = (hex: string) => keyTag(hex).catch(() => null);
   let hex: string | null = null;
-  if (sealed.keyTag === (await keyTag(currentHex))) hex = currentHex;
-  else if (previousHex && sealed.keyTag === (await keyTag(previousHex))) hex = previousHex;
+  if (sealed.keyTag === (await tagOf(currentHex))) hex = currentHex;
+  else if (previousHex && sealed.keyTag === (await tagOf(previousHex))) hex = previousHex;
   if (!hex) throw new Error("key");
   try {
     const plaintext = await crypto.subtle.decrypt(
