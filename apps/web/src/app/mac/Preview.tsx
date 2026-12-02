@@ -10,8 +10,9 @@ const COLUMN: CSSProperties = { display: "flex", flexDirection: "column", gap: 8
  *  (an iPhone simulator's screen, item 110, whose machine takes no tap or typing) it offers no Take control and no typing. */
 export function PreviewScreen({ m, preview, close, controls = true, closeLabel, typable }: {
   m: MacStrings; preview: MachinePreview; close: () => void; controls?: boolean; closeLabel?: string;
-  /** What the machine can type, checked before sending, with the words that say why not (an Android device, item 110). */
-  typable?: { accepts: (text: string) => boolean; note: string };
+  /** Why the machine cannot type a text, checked before sending, as the words to show; null when it can (an Android device,
+   *  items 110 and 110a). A function, so each reason has its own words. */
+  typable?: (text: string) => string | null;
 }) {
   const [url, setUrl] = useState<string | null>(null), [held, setHeld] = useState(false), [failed, setFailed] = useState<false | "unavailable" | "idle">(false), [text, setText] = useState("");
   const [textNote, setTextNote] = useState<string | null>(null);
@@ -81,7 +82,8 @@ export function PreviewScreen({ m, preview, close, controls = true, closeLabel, 
       <p className="hint" role="status">{held ? m.preview.held : m.preview.hold}</p>
       <form style={COLUMN} onSubmit={(e) => {
         e.preventDefault();
-        if (typable && !typable.accepts(text)) { setTextNote(typable.note); return; }
+        const why = typable?.(text) ?? null;
+        if (why !== null) { setTextNote(why); return; }
         if (held) void preview.text(text).then((ok) => { if (ok) setText(""); });
       }}>
         <div className="field"><label htmlFor={textId}>{m.preview.text}</label><input id={textId} className="input" value={text} maxLength={4096} onChange={(e) => { setText(e.target.value); setTextNote(null); }} /></div>

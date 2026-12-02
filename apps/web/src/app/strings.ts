@@ -235,6 +235,7 @@ export const simWords = {
   "closeScreen": "Close screen",
   "screenOnly": "An iPhone simulator shows its screen only. Taps and typing work on an Android device.",
   "ascii": "Only English letters, digits and punctuation can be typed into an Android device from here.",
+  "tooLong": "Up to seven %s can be typed into an Android device in one go. Send the rest separately.",
   "openFailed": "The simulator's screen could not open. Check that it is on, then try again."
 };
 
@@ -412,7 +413,9 @@ export type MacStrings = {
     | "forgotten"
     | "level"
     | "no_answer"
-    | "uncertain",
+    | "uncertain"
+    | "in_use"
+    | "too_long",
     string
   >;
   outcomes: { allowed: string; declined: string; expired: string; answered: string };
@@ -792,6 +795,8 @@ export const en: AppStrings = {
       late: "That took too long. Try again.",
       not_taken: "Your Mac could not do it. Look on your Mac.",
       uncertain: "It may have typed part of that. Look at the picture before sending it again.",
+      in_use: "Another phone has control of that, or your Mac is busy with it. Try again in a moment.",
+      too_long: "That has too many %s to type in one go. Send it in parts.",
       no_turn: "Nothing is running in this chat now.",
       passkey_refused: "Your Mac did not accept this phone's passkey. Answer it on your Mac instead.",
       forgotten: "Your Mac doesn't know this phone any more.",

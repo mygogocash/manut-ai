@@ -496,6 +496,9 @@ struct Marks {
     stopping: HashMap<String, Instant>,
     /// Each running Android device's serial and adb's word for it (`device`, `offline`), from the newest listing.
     serials: HashMap<String, (String, String)>,
+    /// How many Starts (Erase included) and Shut downs each Android device has had. A listing reads these before it looks
+    /// and leaves alone a device whose count has changed by the time it writes (`list_android`).
+    acts: HashMap<String, u64>,
 }
 
 pub struct Simulators {
@@ -589,6 +592,11 @@ impl Simulators {
     }
 
     fn list_android(&self, android: &Android) -> Option<Vec<Device>> {
+        // Each device's count of Starts and Shut downs as this look begins. A listing takes seconds, up to one console look
+        // for each emulator, and since item 110a it may run beside a Start or a Shut down of the same session. What it saw of
+        // a device acted on meanwhile is older than the marks that act set, so it writes nothing of that device: not its
+        // serial, not the clearing of a mark, which would call a device that is starting off, or one that is closing on.
+        let acts_before = self.marks().acts.clone();
         let avds = self.run.run(&android.emulator, &strings(&["-list-avds"]), &[], LIST_LIMIT, SMALL_CAP).ok()?;
         if avds.code != Some(0) {
             return None;
@@ -618,11 +626,14 @@ impl Simulators {
         }
         let now = (self.now)();
         let mut marks = self.marks();
-        marks.serials = by_name.clone();
+        let acted: HashSet<String> = marks.acts.iter().filter(|(name, count)| acts_before.get(*name) != Some(*count)).map(|(name, _)| name.clone()).collect();
+        let kept: Vec<(String, (String, String))> = marks.serials.iter().filter(|(name, _)| acted.contains(*name)).map(|(n, s)| (n.clone(), s.clone())).collect();
+        marks.serials = by_name.iter().filter(|(name, _)| !acted.contains(*name)).map(|(n, s)| (n.clone(), s.clone())).chain(kept).collect();
         let devices = names
             .into_iter()
             .map(|name| {
                 let state = match by_name.get(&name).map(|(_, s)| s.as_str()) {
+                    _ if acted.contains(&name) => Self::since_act(&marks, &name, now),
                     Some(_) if marks.stopping.get(&name).is_some_and(|t| now.duration_since(*t) < STOPPING_FOR) => Power::Stopping,
                     Some("device") => {
                         marks.started.remove(&name);
@@ -646,6 +657,18 @@ impl Simulators {
             })
             .collect();
         Some(devices)
+    }
+
+    /// A device started or shut down while a listing looked, as that act's own marks say it: closing or starting while
+    /// they last, and otherwise busy, which offers nothing until the next listing looks again.
+    fn since_act(marks: &Marks, name: &str, now: Instant) -> Power {
+        if marks.stopping.get(name).is_some_and(|t| now.duration_since(*t) < STOPPING_FOR) {
+            Power::Stopping
+        } else if marks.started.get(name).is_some_and(|(t, _, _)| now.duration_since(*t) < STARTING_FOR) {
+            Power::Starting
+        } else {
+            Power::Busy
+        }
     }
 
     pub fn list(&self) -> Listing {
@@ -726,6 +749,7 @@ impl Simulators {
             let launch = marks.next_launch;
             marks.started.insert(name.to_string(), (now, launch, None));
             marks.stopping.remove(name);
+            *marks.acts.entry(name.to_string()).or_default() += 1;
             launch
         };
         let forget = move |marks: &mut Marks, name: &str| {
@@ -792,6 +816,7 @@ impl Simulators {
                 marks.stopping.insert(name.clone(), now);
                 marks.started.remove(&name);
                 marks.serials.remove(&name);
+                *marks.acts.entry(name.clone()).or_default() += 1;
                 Ok(())
             }
         }
@@ -1013,8 +1038,18 @@ mod tests {
         terminated: Mutex<Vec<u32>>,
         /// Run on every call with its argv, before it answers (a test's way to let time pass during one).
         on_call: Mutex<Option<Box<dyn Fn(&str) + Send>>>,
+        /// Calls held once each: the first call with that argv says it has come and waits until the test lets it go, with
+        /// no lock held, so a Start or a Shut down can run beside a listing that is still looking.
+        holds: Mutex<HashMap<String, (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
     }
     impl Stand {
+        /// Holds the next call with `argv`: the receiver hears when it has come, and the call goes on when the sender sends.
+        fn hold(&self, argv: &str) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+            let (came, heard) = std::sync::mpsc::channel();
+            let (go, wait) = std::sync::mpsc::channel();
+            self.holds.lock().unwrap().insert(argv.to_string(), (came, wait));
+            (heard, go)
+        }
         fn answer(&self, argv: &str, code: i32, out: impl Into<Vec<u8>>) {
             self.answers.lock().unwrap().insert(argv.to_string(), (code, out.into()));
         }
@@ -1045,6 +1080,11 @@ mod tests {
             let key = format!("{} {}", exe.file_name().unwrap().to_string_lossy(), argv.join(" "));
             if let Some(hook) = self.on_call.lock().unwrap().as_ref() {
                 hook(&key);
+            }
+            let held = self.holds.lock().unwrap().remove(&key);
+            if let Some((came, wait)) = held {
+                let _ = came.send(());
+                let _ = wait.recv();
             }
             if let Some((code, out)) = self.queued.lock().unwrap().get_mut(&key).and_then(|q| q.pop_front()) {
                 return Ok(Output { code: Some(code), out });
@@ -1591,6 +1631,79 @@ mod tests {
         assert!(r.stand.terminated.lock().unwrap().is_empty());
     }
 
+    /// A listing looks for seconds and may run beside a Start (item 110a). What it saw of a device started meanwhile is
+    /// older than the Start, so it keeps the Start's mark, brings back no serial, and says the device is starting
+    /// (item 110a's review, from CodeRabbit on #154).
+    #[test]
+    fn a_listing_that_looked_before_a_start_leaves_what_the_start_set() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        running(&r, "device");
+        // The listing has seen the device running and is asking its console which device it is.
+        let (came, go) = r.stand.hold("adb -s emulator-5554 emu avd name");
+        std::thread::scope(|s| {
+            let looking = s.spawn(|| r.sims.list());
+            came.recv().unwrap();
+            // Meanwhile the device is closed outside the app and started again here.
+            r.stand.answer("adb devices", 0, "List of devices attached\n\n");
+            r.sims.start(&id).unwrap();
+            go.send(()).unwrap();
+            let seen = looking.join().unwrap();
+            assert_eq!(seen.devices.iter().find(|d| d.id == id).map(|d| d.state), Some(Power::Starting));
+        });
+        assert_eq!(r.sims.marks().serials.get(AVD), None);
+        // The Start's mark stands, so the next listing still says starting while adb has not yet listed the device.
+        assert_eq!(state_of(&r, &id), Some(Power::Starting));
+    }
+
+    /// A device acted on while a listing looked, whose act's marks are already gone (its emulator ended at once), is said
+    /// busy by that listing and never off: its look is older than the act, and Start and Erase (which wipes) are offered
+    /// only for a device seen to be off. The next listing looks after the act.
+    #[test]
+    fn a_listing_that_looked_before_a_start_that_already_ended_never_says_off() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        running(&r, "device");
+        let (came, go) = r.stand.hold("adb -s emulator-5554 emu avd name");
+        std::thread::scope(|s| {
+            let looking = s.spawn(|| r.sims.list());
+            came.recv().unwrap();
+            r.stand.answer("adb devices", 0, "List of devices attached\n\n");
+            r.sims.start(&id).unwrap();
+            let end = r.stand.ends.lock().unwrap().remove(0);
+            end();
+            go.send(()).unwrap();
+            assert_eq!(looking.join().unwrap().devices.iter().find(|d| d.id == id).map(|d| d.state), Some(Power::Busy));
+        });
+        assert_eq!(state_of(&r, &id), Some(Power::Off));
+    }
+
+    /// The same for a Shut down: a listing that looked while the device was starting, before adb listed it, keeps the Shut
+    /// down's mark when it ends after it, so a device adb still lists as it closes is said to be stopping, not on.
+    #[test]
+    fn a_listing_that_looked_before_a_shut_down_leaves_what_the_shut_down_set() {
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        r.sims.start(&id).unwrap();
+        // Another emulator runs beside it, whose console the listing is asking when the Shut down comes.
+        r.stand.answer("adb devices", 0, "List of devices attached\nemulator-5556\tdevice\n\n");
+        r.stand.answer("adb -s emulator-5556 emu avd name", 0, "Other_Device\r\nOK\r\n");
+        let (came, go) = r.stand.hold("adb -s emulator-5556 emu avd name");
+        std::thread::scope(|s| {
+            let looking = s.spawn(|| r.sims.list());
+            came.recv().unwrap();
+            // adb never lists it within the wait, so the Shut down ends the process this app started.
+            r.sims.stop(&id).unwrap();
+            assert_eq!(*r.stand.terminated.lock().unwrap(), vec![4001]);
+            go.send(()).unwrap();
+            let seen = looking.join().unwrap();
+            assert_eq!(seen.devices.iter().find(|d| d.id == id).map(|d| d.state), Some(Power::Stopping));
+        });
+        // The Shut down's mark stands: adb now lists the device as it closes, and it is said to be stopping.
+        running(&r, "device");
+        assert_eq!(state_of(&r, &id), Some(Power::Stopping));
+    }
+
     #[test]
     fn more_emulators_than_the_console_ports_allow_leave_no_device_off() {
         let r = rig(false, true);
@@ -1705,20 +1818,19 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_real_runner_passes_a_pngs_bytes_through_and_leaves_a_started_program_running() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::test_programs::write_program;
         let dir = std::env::temp_dir().join(format!("manut-sims-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let picture = dir.join("picture.png");
         std::fs::write(&picture, png()).unwrap();
         let tool = dir.join("tool");
-        std::fs::write(&tool, format!("#!/bin/sh\n[ \"$DEVELOPER_DIR\" = /X ] || exit 3\ncat '{}'\n", picture.display())).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written so no other test's program can hold it busy as it starts (test_programs.rs, item 110a).
+        write_program(&tool, format!("#!/bin/sh\n[ \"$DEVELOPER_DIR\" = /X ] || exit 3\ncat '{}'\n", picture.display()), 0o755);
         let out = Processes.run(&tool, &[], &[("DEVELOPER_DIR", "/X")], Duration::from_secs(10), SHOT_CAP).unwrap();
         assert_eq!((out.code, out.out), (Some(0), png()));
         let marker = dir.join("started");
         let starter = dir.join("starter");
-        std::fs::write(&starter, format!("#!/bin/sh\nsleep 0.2\necho \"$ANDROID_SDK_ROOT\" > '{}'\n", marker.display())).unwrap();
-        std::fs::set_permissions(&starter, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&starter, format!("#!/bin/sh\nsleep 0.2\necho \"$ANDROID_SDK_ROOT\" > '{}'\n", marker.display()), 0o755);
         let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let e = ended.clone();
         Processes.spawn(&starter, &[], &[("ANDROID_SDK_ROOT", "/S")], Box::new(move || e.store(true, std::sync::atomic::Ordering::SeqCst))).unwrap();

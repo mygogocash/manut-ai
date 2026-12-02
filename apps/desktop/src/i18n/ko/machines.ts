@@ -163,6 +163,8 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.note.late": "That took too long, so the machine let it go. Try again.",
   "machines.note.not_taken": "The machine did not take it.",
   "machines.note.uncertain": "일부만 입력되었을 수 있어요. 다시 보내기 전에 화면을 확인하세요.",
+  "machines.note.in_use": "다른 기기가 조작하고 있거나 머신이 처리 중입니다. 잠시 후 다시 시도하세요.",
+  "machines.note.too_long": "%s가 너무 많아 한 번에 입력할 수 없습니다. 나누어 보내세요.",
   "machines.note.no_turn": "Nothing is running to stop.",
   "machines.note.passkey_refused": "The machine did not accept the key's answer. Nothing was done.",
   "machines.note.forgotten": "The machine no longer knows this Mac. Forget it in Settings and pair again.",

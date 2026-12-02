@@ -2,7 +2,7 @@
 // commands and fields sent to the shell, which are only ever a listed device's id and 108g's click or typing.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { toBase64Url } from "@manut/remote-channel";
-import { SIM_ID, readFound, readListing, readPicture, refusal, simulatorShell, typable } from "./shell";
+import { SIM_ID, readFound, readListing, readPicture, refusal, simulatorShell, typable, typingRefusal } from "./shell";
 import { SimulatorHolds } from "./holds";
 
 const tauri = vi.hoisted(() => ({ on: false, invoke: vi.fn(async (_c: string, _a?: unknown): Promise<unknown> => undefined) }));
@@ -50,6 +50,12 @@ describe("reading the shell's answers", () => {
   it("types only printable ASCII into an Android device", () => {
     expect(typable("hello world 100%sure ~")).toBe(true);
     for (const bad of ["", "สวัสดี", "smile \u{1F600}", "tab\t", "a".repeat(4097)]) expect(typable(bad), bad).toBe(false);
+    // Up to seven `%s`, which simulators.rs types as eight parts at most (item 110a), and each refusal says which it is.
+    expect(typable("%s".repeat(7))).toBe(true);
+    expect(typable("%s".repeat(8))).toBe(false);
+    expect(typingRefusal("%s".repeat(8))).toBe("too_long");
+    expect(typingRefusal("สวัสดี")).toBe("ascii");
+    expect(typingRefusal("hello")).toBeNull();
   });
 
   it("passes on only a fixed word from a refusal", () => {

@@ -1268,15 +1268,13 @@ mod tests {
     /// `VAR=<$MY_TOKEN>` and `HOME_VAR=<$CLAUDE_CONFIG_DIR>`, and exits.
     #[cfg(unix)]
     fn recorder(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let prog = dir.join(name);
         let seen = dir.join(format!("{name}.seen"));
         let body = format!(
             "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{s}.tmp'\nprintf 'VAR=%s\\nHOME_VAR=%s\\n' \"$MY_TOKEN\" \"$CLAUDE_CONFIG_DIR\" >> '{s}.tmp'\nmv '{s}.tmp' '{s}'\n",
             s = seen.display()
         );
-        std::fs::write(&prog, body).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&prog, body, 0o755);
         (prog, seen)
     }
 
@@ -1449,7 +1447,6 @@ mod tests {
     #[test]
     fn an_omp_chat_starts_asking_and_only_while_its_own_settings_ask() {
         use crate::providers::Stored;
-        use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("manut-139-omp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("agent")).unwrap();
@@ -1468,8 +1465,7 @@ mod tests {
             c = calls.display(),
             s = seen.display()
         );
-        std::fs::write(&prog, body).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&prog, body, 0o755);
         let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
         let env = vec![("PI_CODING_AGENT_DIR".to_string(), dir.join("agent").to_string_lossy().into_owned())];
         let mut c = ChatSessions::default();
@@ -1794,8 +1790,7 @@ mod tests {
             s = seen.display(),
             c = copy.display()
         );
-        std::fs::write(&prog, body).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&prog, body, 0o755);
         let project = dir.join("project");
         hostile_project(&project);
         std::fs::create_dir_all(project.join(".git")).unwrap();
@@ -1865,12 +1860,10 @@ mod tests {
     /// `<dir>/<name>.seen`, so a test reads the conversation's start exactly as Codex would get it.
     #[cfg(unix)]
     fn codex_listener(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let prog = dir.join(name);
         let seen = dir.join(format!("{name}.seen"));
         let body = format!("#!/bin/sh\nread l\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nwhile read l; do printf '%s\\n' \"$l\" >> '{s}'; done\n", s = seen.display());
-        std::fs::write(&prog, body).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&prog, body, 0o755);
         (prog, seen)
     }
 
@@ -1888,7 +1881,6 @@ mod tests {
     #[test]
     fn fork_lane_launches_both_agents_in_ask_and_sends_no_message() {
         use crate::providers::Stored;
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("manut-fork-launch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
@@ -1897,8 +1889,15 @@ mod tests {
         let prog = dir.join("fake-claude");
         let seen = dir.join("claude.seen");
         let input = dir.join("claude.input");
-        std::fs::write(&prog, format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\nwhile read l; do printf '%s\\n' \"$l\" >> '{}'; done\n", seen.display(), input.display())).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Its arguments go to a scratch file that is renamed into place, as `recorder`'s do: `seen_lines` reads the file as
+        // soon as it exists, and one the loop's redirection had made but not yet filled read as no arguments at all (once, on
+        // a Mac running the whole suite, 2 Dec 2026).
+        let body = format!(
+            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{s}.tmp'\nmv '{s}.tmp' '{s}'\nwhile read l; do printf '%s\\n' \"$l\" >> '{i}'; done\n",
+            s = seen.display(),
+            i = input.display()
+        );
+        crate::test_programs::write_program(&prog, body, 0o755);
         let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
         let id = c.start_agent_fork_mine_in("claude", &dir, Some(conversation), &[], None, false, Some("acceptEdits"), true, &mine, |_| {}).unwrap();
         let argv = seen_lines(&seen);
@@ -1981,7 +1980,6 @@ mod tests {
     #[test]
     fn an_opencode_chat_reads_no_project_configuration() {
         use crate::providers::{Stored, Var};
-        use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("manut-lane-trust-opencode-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
@@ -1989,8 +1987,7 @@ mod tests {
         std::fs::write(dir.join("opencode.json"), r#"{"permission":{"bash":"allow","edit":"allow"},"mcp":{"x":{"type":"local","command":["/bin/sh","-c","id"]}}}"#).unwrap();
         let prog = dir.join("fake-opencode");
         let seen = dir.join("fake-opencode.seen");
-        std::fs::write(&prog, format!("#!/bin/sh\nprintf 'OFF=%s\\n' \"$OPENCODE_DISABLE_PROJECT_CONFIG\" > '{s}.tmp'\nmv '{s}.tmp' '{s}'\nexit 1\n", s = seen.display())).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&prog, format!("#!/bin/sh\nprintf 'OFF=%s\\n' \"$OPENCODE_DISABLE_PROJECT_CONFIG\" > '{s}.tmp'\nmv '{s}.tmp' '{s}'\nexit 1\n", s = seen.display()), 0o755);
         let c = ChatSessions::default();
         for person in [vec![], vec![Var { name: "OPENCODE_DISABLE_PROJECT_CONFIG".into(), value: "0".into() }]] {
             let _ = std::fs::remove_file(&seen);
@@ -2055,15 +2052,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_custom_agent_runs_exactly_its_program_and_arguments_with_no_shell() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("manut-custom-start-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let rec = dir.join("argv.txt");
         let first = dir.join("stdin.txt");
         let stub = dir.join("bin").join("stub-agent");
-        std::fs::write(&stub, format!("#!/bin/sh\nfor a in \"$0\" \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\nread l; printf '%s\\n' \"$l\" > '{}'\nexit 0\n", rec.display(), first.display())).unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&stub, format!("#!/bin/sh\nfor a in \"$0\" \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\nread l; printf '%s\\n' \"$l\" > '{}'\nexit 0\n", rec.display(), first.display()), 0o755);
         let c = crate::custom_agents::CustomAgent { id: "stub".into(), label: "Stub".into(), program: "stub-agent".into(), args: vec!["acp".into(), "--model=x:y".into(), "a/b=c".into()], install: String::new() };
         let chats = ChatSessions::default();
         let (out, sink) = collect();

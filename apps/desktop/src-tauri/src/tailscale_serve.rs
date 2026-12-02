@@ -224,7 +224,6 @@ pub(crate) mod tests {
     /// `on.json` there, `off` writes `off.json`, and every call is logged one line each.
     #[cfg(unix)]
     pub(crate) fn stub(tag: &str, now: &Value, on: &Value, off: &Value) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("manut-serve-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -239,8 +238,7 @@ case "$*" in
   *) exit 2 ;;
 esac
 "#;
-        std::fs::write(d.join("tailscale"), script).unwrap();
-        std::fs::set_permissions(d.join("tailscale"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(d.join("tailscale"), script, 0o755);
         for (f, v) in [("now.json", now), ("on.json", on), ("off.json", off)] {
             std::fs::write(d.join(f), v.to_string()).unwrap();
         }
