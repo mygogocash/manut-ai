@@ -251,9 +251,11 @@ export class HookObject extends DurableObject {
   /// (relay-object.ts).
   static perHour = 100;
   /// At most this many ids remembered at once by one address (item 109a), static so tests can shorten it; without a bound
-  /// its records would grow with every delivery. It is above what `perHour` lets in while an id is remembered (100 an
-  /// hour for SEEN_MS, 96 hours, is 9,600), so an address that keeps within the hour's allowance never reaches it, and a
-  /// burst is refused for the rest of its hour, not for the days until its ids are forgotten (item 109b). Ten thousand
+  /// its records would grow with every delivery. It is above what `perHour` lets in while an id is remembered: an id is
+  /// kept SEEN_MS, 96 hours, and the sweep may leave it up to SWEEP_GAP_MS longer, so the ids remembered at once came in
+  /// over at most 97 hours, which touch at most 98 clock hours of 100 each, 9,800 (CodeRabbit on #161). So an address
+  /// that keeps within the hour's allowance never reaches it, and a burst is refused for the rest of its hour, not for
+  /// the days until its ids are forgotten (item 109b). Ten thousand
   /// ids are under a megabyte, and the hourly sweep reads them in at most 79 pages. Past it a new delivery is answered
   /// 429 too. No id is ever forgotten early to make room, so every copy of a delivery that was taken still meets its
   /// record, and the one refused started nothing: a delivery still starts at most one run.
@@ -330,7 +332,10 @@ export class HookObject extends DurableObject {
     // With no key to seal under, the vault cannot say whether the seal opens, so the relay is told what it was told last.
     const asks = count === null ? null : count.unreadable.includes("sealed") || unshown(claim);
     const heard = await this.tellRelay(claim, asks, true);
-    if (heard === "gone") return this.forgetIfStill(claim);
+    if (heard === "gone") {
+      await this.forgetIfStill(claim);
+      return;
+    }
     await this.reindex(claim.id, now);
   }
 
@@ -513,18 +518,24 @@ export class HookObject extends DurableObject {
 
   /// The Mac holds the secret its `hook` `ask` gave (item 109b): its relay object passes on the Mac's `confirm`, sent once
   /// its page showed the secret, so the secret is no longer fresh and the one before it is no longer taken. 200 once the
-  /// claim holds that secret settled; 404 for an address that holds no claim; 409 for another Mac's, or when the claim now
-  /// holds another secret, which its own `confirm` settles. A settled secret's seal is new, so the relay object takes the
-  /// 200 as saying it opens, and so does `sealTold` here.
+  /// claim holds that secret settled, and its seal opens under a configured key; 404 for an address that holds no claim;
+  /// 409 for another Mac's, when the claim now holds another secret, which its own `confirm` settles, or when no
+  /// configured key opens its seal. The relay object takes the 200 as saying the seal opens, and stops the card asking for
+  /// a secret, so a seal that does not open is never answered 200: a confirm sent again after a key was lost (its first
+  /// acknowledgement lost on the way) would otherwise stop a card that must go on asking (CodeRabbit on #161). Nor is it
+  /// settled then, so the secret before it stays while it may be the only one that opens.
   private async confirm(request: Request): Promise<Response> {
     const body = (await request.json().catch(() => null)) as { host?: unknown; ask?: unknown } | null;
     if (typeof body?.host !== "string" || !RELAY_DIGEST.test(body.host) || typeof body.ask !== "string" ||
         !HOOK_ASK.test(body.ask)) {
       return empty(400);
     }
+    // Before the claim is read: working out the keys' tags lets other requests in, and the claim must not change between
+    // its read and the write below.
+    const open = await this.openTags();
     const held = await this.ctx.storage.get<StoredClaim>("claim");
     if (!held || !isSealedClaim(held)) return empty(404);
-    if (held.host !== body.host || held.ask !== body.ask) return empty(409);
+    if (held.host !== body.host || held.ask !== body.ask || !open.has(held.sealed.keyTag)) return empty(409);
     if (held.before !== undefined || held.fresh) {
       await this.ctx.storage.put("claim", settled(held));
       await this.ctx.storage.delete(SEAL_TOLD);
@@ -575,10 +586,12 @@ export class HookObject extends DurableObject {
   }
 
   /// Forgets the address only if it still holds `claim`'s secret: a new claim written while the relay was asked is one
-  /// the Mac's relay object keeps now.
-  private async forgetIfStill(claim: Claim): Promise<void> {
+  /// the Mac's relay object keeps now. Says whether it forgot it.
+  private async forgetIfStill(claim: Claim): Promise<boolean> {
     const now = await this.ctx.storage.get<StoredClaim>("claim");
-    if (now && isSealedClaim(now) && sameSeal(now.sealed, claim.sealed)) await this.forget();
+    if (!now || !isSealedClaim(now) || !sameSeal(now.sealed, claim.sealed)) return false;
+    await this.forget();
+    return true;
   }
 
   /// Tells the Mac's relay object whether the address's card should ask for a secret (item 109b): its seal opens under no
@@ -705,8 +718,12 @@ export class HookObject extends DurableObject {
     if (answer?.status === HOOK_NOT_KEPT) {
       // The Mac no longer keeps this address, and its release never arrived: it is forgotten now, and from now on answers
       // as an address nobody keeps; unless its Mac kept it again with a new secret while the relay was asked (item 109b).
-      await this.forgetIfStill(claim);
-      return empty(401);
+      if (await this.forgetIfStill(claim)) return empty(401);
+      // Kept again, so this delivery was taken by nobody: its id and its place in the hour go back, as for any delivery
+      // the relay did not take, or the sender's retry would meet the id and be answered 200 with nothing sent on
+      // (CodeRabbit on #161).
+      await this.unsee(seen, hour);
+      return empty(503);
     }
     if (!answer?.ok) {
       // Not held, so not taken: a retry (Stripe's) or a redelivery (GitHub's) is taken then.

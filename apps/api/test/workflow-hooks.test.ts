@@ -4,7 +4,7 @@ import worker, { type Env } from "../src/index";
 import { SIGNATURE_TOLERANCE_SECONDS } from "../src/connectors/stripe";
 import { keyTag, openSecret, type SealedSecret } from "../src/cred-crypto";
 import { HOOK_INDEX_NAME, HookIndexObject } from "../src/hook-index";
-import { AHEAD_MS, CLAIM_CHECK_MS, GITHUB_FRESH_MS, HookObject, SEEN_MS, STRIPE_FRESH_MS } from "../src/hook-object";
+import { AHEAD_MS, CLAIM_CHECK_MS, GITHUB_FRESH_MS, HookObject, SEEN_MS, STRIPE_FRESH_MS, SWEEP_GAP_MS } from "../src/hook-object";
 import { HOOKS_AUDIT_TENANT, hooksResealRoute } from "../src/hooks-reseal";
 import { RelayObject } from "../src/relay-object";
 import { adminFetch } from "./authenticated-fixtures";
@@ -1657,7 +1657,11 @@ describe("what a free host id can leave behind is bounded (item 109b, threat mod
   });
 
   it("remembers more ids than an address can take within its hourly allowance while an id is kept, so no burst fills it for days", () => {
-    expect(HookObject.maxSeen).toBeGreaterThanOrEqual(HookObject.perHour * (SEEN_MS / 3_600_000));
+    // An id is kept SEEN_MS and swept up to SWEEP_GAP_MS later, so the ids remembered at once came in over at most 97
+    // hours, which touch at most 98 clock hours, each with its own allowance (CodeRabbit on #161).
+    const clockHours = (SEEN_MS + SWEEP_GAP_MS) / 3_600_000 + 1;
+    expect(clockHours).toBe(98);
+    expect(HookObject.maxSeen).toBeGreaterThanOrEqual(HookObject.perHour * clockHours);
   });
 });
 
@@ -1821,23 +1825,31 @@ describe("the relay's own word that its Mac no longer keeps an address (item 109
   });
 
   it("lets an address go at a delivery its relay no longer keeps, but not a new secret its Mac gave it while the relay was asked", async () => {
-    const { host, id } = await macWithHook();
+    const { host, mac, id } = await macWithHook();
     const reached = gate();
     const answered = gate();
+    let standIn = true;
     await relayStandIn(id, async (request, real) => {
-      if (new URL(request.url).pathname !== "/hook-delivery") return real.fetch(request);
+      if (!standIn || new URL(request.url).pathname !== "/hook-delivery") return real.fetch(request);
       reached.open();
       await answered.wait;
       return new Response(null, { status: 410 });
     });
-    const delivery = deliverGitHub(id, pullRequest());
+    const opened = pullRequest();
+    const delivery = deliverGitHub(id, opened);
     await reached.wait;
     const renewed = "a-new-secret-given-while-the-relay-was-asked-0123";
     expect((await claimAt(id, host.hostID, renewed)).status).toBe(200);
     answered.open();
-    // its body was made while another request was in the object, so only its status is read
-    expect((await delivery).status).toBe(401);
+    // Its body was made while another request was in the object, so only its status is read. Kept again, the address
+    // took this delivery for nobody, so it answers 503 and gives its id back (CodeRabbit on #161).
+    expect((await delivery).status).toBe(503);
     expect(await openSecret((await claimOf(id)).sealed, VAULT_KEY)).toBe(renewed);
+    // so the same delivery sent again, signed with the secret its sender holds now, is sent on to the Mac rather than met
+    // as one already taken
+    standIn = false;
+    await bare(await deliverGitHub(id, opened, { secret: renewed }), 200);
+    expect(((await mac.next()) as Message).t).toBe("delivery");
   });
 });
 
@@ -1910,5 +1922,23 @@ describe("what the fourth read left (item 109b)", () => {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }),
     }));
     expect(await again.json()).toEqual({ held: true, resealed: 2, current: 0, unreadable: 0, remaining: 0 });
+  });
+});
+
+describe("what CodeRabbit's second review of #161 left (item 109b)", () => {
+  it("answers a confirm sent again after its seal stopped opening without saying it opens, so the card goes on asking", async () => {
+    const { host, mac, id } = await macWithHook("stripe");
+    const ask = newAsk();
+    expect(await keepHook(mac, id, "stripe", STRIPE_SECRET, ask)).toEqual({ t: "hook", v: 1, id, ask });
+    mac.send({ t: "confirm", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+    // the key its seal was made under is lost, and the next delivery tells the relay so
+    await setSwitches(hookStub(id), { CRED_KEY: NEW_KEY, CRED_KEY_PREVIOUS: undefined });
+    await bare(await deliverStripe(id, payment().body), 503);
+    expect(await mac.next()).toEqual({ t: "unreadable", v: 1, ids: [id] });
+    // the Mac sends the same confirm again, as it does when the acknowledgement was lost: acknowledged, and the mark stays
+    mac.send({ t: "confirm", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "stripe", unreadable: true } });
   });
 });
