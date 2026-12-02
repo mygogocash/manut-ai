@@ -32,7 +32,8 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   also takes the ETXTBSY test flake below); and `chore/one-pr-per-ticket` (Opus on sub4), the lead's routine under the
   owner's rule of 2 Dec, one pull request per ticket: each item merges alone through its own pull request, no trains.
   The board sync's fix (`chore/board-sync-diff`, #143) edits only the project items that differ, since one sync ran out
-  the owner's hourly GraphQL limit, which every session shares.
+  the owner's hourly GraphQL limit, which every session shares. And 194 (`ci/ci-result`), built by the other lead
+  session: one `CI result` job that `main`'s ruleset can require, so auto-merge waits for CI (the owner's yes, 2 Dec).
 - Next: everything else waits on the owner (`docs/backlog.md`, "Waiting on the owner"): 191 (turn on the
   second window after its checks), 192 (turn on threads started by a webhook), 193 (phone simulators checked on a real
   Mac), 181 (release signing, which frees 141b and 153j), and the rest; and the
