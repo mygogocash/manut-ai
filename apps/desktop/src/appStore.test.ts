@@ -4,12 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isAppStore, sandboxSaid, TERMINAL_REFUSED } from "./appStore";
+import { withoutComments } from "./testkit/html";
 
 const shellText = (name: string) => readFileSync(fileURLToPath(new URL(`../src-tauri/${name}`, import.meta.url)), "utf8");
 
 /** The plist's top-level keys with their value: true, a string, or the strings of an array. Comments are dropped. */
 function entitlements(): Record<string, true | string | string[]> {
-  const xml = shellText("AppStore.entitlements").replace(/<!--[\s\S]*?-->/g, "");
+  const xml = withoutComments(shellText("AppStore.entitlements"));
   const out: Record<string, true | string | string[]> = {};
   for (const m of xml.matchAll(/<key>([^<]+)<\/key>\s*(<true\/>|<string>([^<]*)<\/string>|<array>([\s\S]*?)<\/array>)/g)) {
     out[m[1]] = m[2] === "<true/>" ? true : m[3] !== undefined ? m[3] : [...m[4].matchAll(/<string>([^<]*)<\/string>/g)].map((s) => s[1]);

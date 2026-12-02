@@ -49,6 +49,27 @@ export const pushRuns = (branch) => branch === "main" || branch === "alpha" || P
  *  before it are frozen, and alpha holds their green commits, so they stay starting points. */
 export const integrates = (branch) => branch === "main" || branch === "alpha" || branch.startsWith("pilot/");
 
+/** The Desktop Rust job's legs, which ci.yml's `rust` job reads from What changed's `rust_matrix`: Linux runs every test
+ *  in one job, and macOS runs them in two halves side by side (item 180). */
+export const RUST_LEGS = [
+  { label: "ubuntu-latest", os: "ubuntu-latest", half: "all" },
+  { label: "macos-latest, 1 of 2", os: "macos-latest", half: "named" },
+  { label: "macos-latest, 2 of 2", os: "macos-latest", half: "rest" },
+];
+
+/** The legs a run checks Rust on (item 201, the owner, 2 Dec 2026). Every leg runs on a push to main, alpha or a pilot
+ *  branch, on a pull request into main, and on a run started by hand. Linux alone runs anywhere else: an item branch's
+ *  push, or a pull request into alpha. GitHub often never gave the macOS halves a runner, so an item's run waited 15
+ *  minutes and then failed. A Mac-only break still shows on alpha's own push run, and on every pull request into main,
+ *  before anything reaches production. A job's `if` cannot read its matrix, and a macOS leg whose steps are all skipped
+ *  still waits for a runner, so the legs themselves are chosen here. */
+export function rustLegs(run, payload) {
+  const everyLeg = (run.event === "push" && integrates(run.branch)) ||
+    (run.event === "pull_request" && payload?.pull_request?.base?.ref === "main") ||
+    run.event === "workflow_dispatch";
+  return everyLeg ? RUST_LEGS : RUST_LEGS.filter((leg) => leg.os === "ubuntu-latest");
+}
+
 /** What one changed file needs, or null for a file no rule names, which needs everything. The first rule that matches
  *  decides. */
 function areasOfPath(path) {
@@ -123,6 +144,9 @@ export async function decide(run, payload, api) {
     let head = run.sha;
     // A comparison already made while looking for a new branch's starting point, and where that point is.
     let known;
+    // On a push to main or alpha, the comparison with the branch's own last green commit, kept when a nearer one is taken.
+    let own;
+    let ownBase = "";
     let from = "the last commit CI passed on";
     if (run.event === "pull_request") {
       const pr = payload?.pull_request;
@@ -149,6 +173,8 @@ export async function decide(run, payload, api) {
       else if (integrates(run.branch)) {
         known = await api(`/repos/${run.repository}/compare/${base}...${head}`);
         if (known?.status === "ahead") {
+          own = known;
+          ownBase = base;
           const closer = await closerPoint(run, base, known, api);
           if (closer) ({ base, diff: known, from } = closer);
         }
@@ -164,9 +190,22 @@ export async function decide(run, payload, api) {
     // A renamed file changed where it was as well as where it is.
     const paths = files.flatMap((file) => [file.filename, file.previous_filename].filter((name) => typeof name === "string"));
     const areas = areasOf(paths);
+    // Rust is still measured from the branch's own last green commit when a nearer one was taken (item 201). An item
+    // branch's run checks Rust on Linux alone, so a Rust change it carried is new to the macOS halves here, where every leg
+    // runs (CodeRabbit's finding on #191). A list too long to trust counts as a change.
+    let rustSinceOwn = "";
+    if (own && own !== diff && !areas.rust) {
+      const ownFiles = own.files;
+      const ownPaths = Array.isArray(ownFiles) ? ownFiles.flatMap((file) => [file.filename, file.previous_filename].filter((name) => typeof name === "string")) : [];
+      if (!Array.isArray(ownFiles) || ownFiles.length >= MOST_FILES || areasOf(ownPaths).rust) {
+        areas.rust = true;
+        rustSinceOwn = ` Rust runs too: Rust changed since ${ownBase.slice(0, 7)}, its own last green commit, whose run checked every leg, and the nearer commit's run checked Linux alone.`;
+      }
+    }
     const on = AREAS.filter((area) => areas[area]);
     const since = `${paths.length} path${paths.length === 1 ? "" : "s"} changed since ${base.slice(0, 7)}, ${from}`;
-    return { areas, why: on.length === AREAS.length ? `Every job runs: ${since}, and they reach every area.` : on.length ? `Runs ${on.join(", ")}: ${since}.` : `No job runs: ${since}, and no job can see them.` };
+    const said = on.length === AREAS.length ? `Every job runs: ${since}, and they reach every area.` : on.length ? `Runs ${on.join(", ")}: ${since}.` : `No job runs: ${since}, and no job can see them.`;
+    return { areas, why: said + rustSinceOwn };
   } catch (error) {
     return all(`what changed could not be read (${error instanceof Error ? error.message : "an error"})`);
   }
@@ -248,12 +287,10 @@ async function github(path) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const env = process.env;
   const payload = env.GITHUB_EVENT_PATH ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")) : {};
-  const { areas, why } = await decide(
-    { event: env.GITHUB_EVENT_NAME ?? "", repository: env.GITHUB_REPOSITORY ?? "", sha: env.GITHUB_SHA ?? "", branch: env.GITHUB_REF_NAME ?? "" },
-    payload,
-    github,
-  );
+  const run = { event: env.GITHUB_EVENT_NAME ?? "", repository: env.GITHUB_REPOSITORY ?? "", sha: env.GITHUB_SHA ?? "", branch: env.GITHUB_REF_NAME ?? "" };
+  const { areas, why } = await decide(run, payload, github);
   // The answer for $GITHUB_OUTPUT on stdout, and why on stderr, where the job's log and its summary step read it.
   for (const area of AREAS) console.log(`${area}=${areas[area]}`);
+  console.log(`rust_matrix=${JSON.stringify(rustLegs(run, payload))}`);
   console.error(why);
 }

@@ -11,7 +11,8 @@ import { forgetIndex, hasLine } from "./find";
 import { clearSettingsQuery } from "./state";
 
 const noop = () => {};
-const text = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+// `&amp;` is read last: the text `&lt;` is drawn as `&amp;lt;`, and read first it would come out as `<` (item 203).
+const text = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /** The name each row of a page draws: its bold title, else its note when it has no title. */
 function drawnRows(html: string): string[] {
