@@ -1,0 +1,22 @@
+[package]
+name = "manut-phone"
+version = "0.1.0"
+description = "Manut AI on the iPhone and iPad (item 240): the web app's Your Mac pages in Tauri 2's iOS shell."
+edition = "2021"
+publish = false
+
+[lib]
+name = "manut_phone_lib"
+# A static library is what the Xcode project (gen/apple) links for iOS; rlib lets `cargo test` run on the Mac.
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[features]
+# The spike build's one extra command (src/lib.rs, `spike_report`): it prints the spike page's results to standard output
+# for scripts/ios-sim.mjs to read. Only that script turns it on, and never for a build that is installed by a person.
+spike = []
