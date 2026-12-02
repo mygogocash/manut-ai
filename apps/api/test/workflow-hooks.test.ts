@@ -828,7 +828,7 @@ describe("an address remembers a bounded number of ids (item 109a)", () => {
 });
 
 describe("the relay lists an address before it claims it (item 109a)", () => {
-  it("holds a delivery that comes while the claim is out, and the address's object keeps the claim", async () => {
+  it("refuses with 503 a delivery that comes while the first claim is out, so its sender tries again, and takes the retry once the claim has answered", async () => {
     const host = await freshHost();
     const { mac } = await connectMac(host);
     const id = newAddress();
@@ -842,19 +842,25 @@ describe("the relay lists an address before it claims it (item 109a)", () => {
       return answer;
     });
     mac.send({ t: "hook", v: 1, id, kind: "stripe", secret: STRIPE_SECRET });
-    // held until the claim answered, then sent after its `hook`
     expect(await mac.next()).toEqual({ t: "hook", v: 1, id });
-    expect(await mac.next()).toEqual({ t: "delivery", v: 1, hook: id, id: event, event: "stripe.payment_intent.succeeded", at: expect.any(Number) });
-    expect(gap).toBe(200);
+    expect(gap).toBe(503);
+    // kept nowhere: not held by the relay, and not remembered as taken by the address, so the retry is not a repeat
+    expect(Object.keys(await storedIn(relayStub(host.hostID))).filter((key) => key.startsWith("held:"))).toEqual([]);
+    const address = await storedIn(hookStub(id));
+    expect(Object.keys(address).filter((key) => key.startsWith("seen:"))).toEqual([]);
+    expect(address.seenCount ?? 0).toBe(0);
     expect((await claimOf(id)).id).toBe(id);
     expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "stripe" } });
+    // Stripe's next try, after the claim answered, is taken as any delivery is
+    await bare(await deliverStripe(id, body), 200);
+    expect(await mac.next()).toEqual({ t: "delivery", v: 1, hook: id, id: event, event: "stripe.payment_intent.succeeded", at: expect.any(Number) });
   });
 
-  it("sends the Mac nothing held for a new address whose claim's answer is lost, and drops it with the address", async () => {
+  it("refuses with 503 a delivery for a new address whose claim's answer is lost, so it is taken once the Mac keeps the address again", async () => {
     const host = await freshHost();
     const { mac } = await connectMac(host);
     const id = newAddress();
-    const { body } = payment();
+    const { event, body } = payment();
     let gap = 0;
     let first = true;
     await standIn(host, async (request, real) => {
@@ -867,15 +873,17 @@ describe("the relay lists an address before it claims it (item 109a)", () => {
     });
     mac.send({ t: "hook", v: 1, id, kind: "stripe", secret: STRIPE_SECRET });
     expect(await mac.next()).toEqual({ t: "error", v: 1, code: "hook_failed", id });
-    expect(gap).toBe(200);
+    expect(gap).toBe(503);
     const stored = await storedIn(relayStub(host.hostID));
     expect(stored.hooks).toEqual({});
     expect(Object.keys(stored).filter((key) => key.startsWith("held:"))).toEqual([]);
     await vi.waitFor(async () => expect(await storedIn(hookStub(id))).toEqual({}));
     await bare(await deliverStripe(id, body), 401);
-    // nothing for it came after the error either: the next thing the Mac hears answers its next address
-    const other = newAddress();
-    expect(await keepHook(mac, other)).toEqual({ t: "hook", v: 1, id: other });
+    // The card still asks for the secret. Pasted again, the address is kept, and Stripe's next try of the same event (it
+    // tries for three days) is taken, so the refusal lost nothing; and nothing for it came after the error.
+    expect(await keepHook(mac, id, "stripe")).toEqual({ t: "hook", v: 1, id });
+    await bare(await deliverStripe(id, body), 200);
+    expect(await mac.next()).toEqual({ t: "delivery", v: 1, hook: id, id: event, event: "stripe.payment_intent.succeeded", at: expect.any(Number) });
   });
 
   it("leaves an address out of a ready while its first claim is out, and tells the Mac's socket as it is then how the claim ended", async () => {
@@ -908,22 +916,20 @@ describe("the relay lists an address before it claims it (item 109a)", () => {
     }
   });
 
-  it("lets go at its next alarm an address whose claim's answer never came, with what was held for it", async () => {
+  it("lets go at its next alarm an address whose claim's answer never came, having refused its deliveries meanwhile", async () => {
     const { host, id } = await macWithHook("stripe");
     // As if the instance that asked went (a deploy) after the claim was stored there and before its answer came.
     await runInDurableObject(relayStub(host.hostID), (_instance, state) => state.storage.put("hooks", { [id]: { kind: "stripe", claiming: true } }));
     const { body } = payment();
-    await bare(await deliverStripe(id, body), 200);
+    await bare(await deliverStripe(id, body), 503);
     const back = await connectMac(host);
     expect(back.ready.hooks).toEqual([]);
-    expect(Object.keys(await storedIn(relayStub(host.hostID))).filter((key) => key.startsWith("held:"))).toHaveLength(1);
+    expect(Object.keys(await storedIn(relayStub(host.hostID))).filter((key) => key.startsWith("held:"))).toEqual([]);
     expect(await runDurableObjectAlarm(relayStub(host.hostID))).toBe(true);
-    const stored = await storedIn(relayStub(host.hostID));
-    expect(stored.hooks).toEqual({});
-    expect(Object.keys(stored).filter((key) => key.startsWith("held:"))).toEqual([]);
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({});
     expect(await storedIn(hookStub(id))).toEqual({});
     await bare(await deliverStripe(id, body), 401);
-    // nothing held for it was sent, before the alarm or after: the next thing the Mac hears answers its next address
+    // nothing for it was sent, before the alarm or after: the next thing the Mac hears answers its next address
     const other = newAddress();
     expect(await keepHook(back.mac, other)).toEqual({ t: "hook", v: 1, id: other });
   });

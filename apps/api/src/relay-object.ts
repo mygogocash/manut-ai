@@ -59,8 +59,8 @@ type Pushes = { hour: number; count: number };
 type Status = { state: Presence; at: number };
 type Usage = { day: string; stored: number; unflushed: number };
 /// The Mac's webhook addresses by id (item 109): the kind only. The secret is the address's object's. A new address is
-/// `claiming` while its first claim is out (item 109a): `ready` leaves it out and its deliveries wait here, so the Mac
-/// hears of it only from the claim's own answer.
+/// `claiming` while its first claim is out (item 109a): `ready` leaves it out and its deliveries are refused with 503,
+/// so the Mac hears of it only from the claim's own answer, and its senders try again once that has come.
 type Hooks = Record<string, { kind: HookKind; claiming?: true }>;
 /// One delivery held for the Mac: which address, the sender's id for it, its event, and when the API took it (seconds).
 type Held = { hook: string; id: string; event: string; at: number };
@@ -445,12 +445,12 @@ export class RelayObject extends DurableObject {
     const devices = (await this.ctx.storage.get<Devices>("devices")) ?? {};
     // Item 109: while webhooks are on, `ready` lists the Mac's addresses (no list says this relay keeps none now), and
     // every delivery still held follows it, oldest first, for the Mac to take. An address whose first claim is still out
-    // is left out, with what is held for it (item 109a): a Mac that reconnects meanwhile hears of it only from the claim's
-    // answer, which comes to this socket, so an address that then fails is never shown as kept.
+    // is left out (item 109a): a Mac that reconnects meanwhile hears of it only from the claim's answer, which comes to
+    // this socket, so an address that then fails is never shown as kept. Nothing is held for it (`holdDelivery`).
     const hooksOn = hooksEnabled(this.relayEnv);
     const stored = hooksOn ? (await this.ctx.storage.get<Hooks>("hooks")) ?? {} : null;
     const hooks = stored ? Object.keys(stored).filter((id) => !stored[id]!.claiming) : null;
-    const held = hooksOn ? (await this.heldNow(Date.now())).filter((delivery) => !stored?.[delivery.hook]?.claiming) : [];
+    const held = hooksOn ? await this.heldNow(Date.now()) : [];
     ws.send(JSON.stringify({ t: "ready", v: 1, devices: Object.keys(devices), ...(hooks ? { hooks } : {}) }));
     for (const delivery of held) ws.send(JSON.stringify({ t: "delivery", v: 1, ...delivery }));
     await this.alarmBy(Date.now() + SWEEP_MS);
@@ -643,9 +643,9 @@ export class RelayObject extends DurableObject {
   /// claim is out, the object may already have stored it and pass on a delivery (Stripe's endpoint exists before its
   /// secret is pasted, so its retries come), and an address this object did not list would answer that 404, which makes
   /// the address's object forget the claim it had just stored, leaving an address that answers every delivery 401. A new
-  /// address is kept marked `claiming` until the claim answers: `ready` leaves it out, and a delivery for it is held but
-  /// not sent, so nothing reaches the Mac for an address whose claim may yet fail. The answer, then what was held, goes to
-  /// the Mac's socket as it is then.
+  /// address is kept marked `claiming` until the claim answers: `ready` leaves it out, and a delivery for it is refused
+  /// with 503 (`holdDelivery`), so nothing reaches the Mac, or is told to its sender as taken, for an address whose claim
+  /// may yet fail. The answer goes to the Mac's socket as it is then.
   private async keepHook(ws: WebSocket, message: Record<string, unknown>): Promise<void> {
     const { id, kind, secret } = message;
     if (typeof id !== "string" || !HOOK_ID.test(id) || typeof kind !== "string" || !HOOK_KINDS.has(kind) ||
@@ -679,21 +679,17 @@ export class RelayObject extends DurableObject {
     }
     const now = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
     if (status === 200) {
-      let waiting: Held[] = [];
       if (before === undefined && Object.hasOwn(now, id)) {
         now[id] = { kind: kind as HookKind };
         await this.ctx.storage.put("hooks", now);
-        waiting = [...(await this.ctx.storage.list<Held>({ prefix: `held:${id}:` })).values()].sort((a, b) => a.at - b.at);
       }
       this.tellHost({ t: "hook", v: 1, id });
-      for (const held of waiting) this.tellHost({ t: "delivery", v: 1, ...held });
       return;
     }
-    // Undone: an address new to this Mac goes again, with anything held for it meanwhile; one it had keeps its kind.
+    // Undone: an address new to this Mac goes again (nothing was held for it); one it had keeps its kind.
     if (before === undefined) {
       delete now[id];
       await this.ctx.storage.put("hooks", now);
-      await this.deleteKeys([...(await this.ctx.storage.list({ prefix: `held:${id}:` })).keys()]);
       // A 409 left nothing in an object another Mac holds. Any other failure may have come after the object stored the
       // claim, so it is let go there too.
       if (status !== 409) await this.releaseHooks([id], host);
@@ -706,15 +702,15 @@ export class RelayObject extends DurableObject {
 
   /// Lets go every address still marked `claiming` (item 109a), run as a turn of its own, so no claim of this instance is
   /// out meanwhile: each one's claim was asked by an instance that went before its answer came (a deploy at that moment).
-  /// The Mac heard no answer, so the address goes as a failed claim does, with what was held for it, and its object
-  /// forgets it. A Stripe card then still asks for its secret, and a GitHub address the Mac dropped is gone here too.
+  /// The Mac heard no answer, so the address goes as a failed claim does, and its object forgets it. Nothing was held for
+  /// it: its deliveries were answered 503, so their senders try again. A Stripe card then still asks for its secret, and
+  /// a GitHub address the Mac dropped is gone here too.
   private async settleClaims(): Promise<void> {
     const hooks = (await this.ctx.storage.get<Hooks>("hooks")) ?? {};
     const stale = Object.keys(hooks).filter((id) => hooks[id]!.claiming);
     if (stale.length === 0) return;
     for (const id of stale) delete hooks[id];
     await this.ctx.storage.put("hooks", hooks);
-    for (const id of stale) await this.deleteKeys([...(await this.ctx.storage.list({ prefix: `held:${id}:` })).keys()]);
     await this.releaseHooks(stale);
   }
 
@@ -761,7 +757,7 @@ export class RelayObject extends DurableObject {
 
   /// Item 109: an address's object passes on a delivery it checked. It is held for the Mac, under its address and id
   /// (one Stripe event sent to two addresses is two deliveries), and sent at once while the Mac's socket is up. 404 says
-  /// the Mac no longer keeps the address; 503 that webhooks are off.
+  /// the Mac no longer keeps the address; 503 that webhooks are off, or that the address's first claim is still out.
   private async holdDelivery(request: Request): Promise<Response> {
     if (!hooksEnabled(this.relayEnv)) return new Response(null, { status: 503 });
     const body = (await request.json().catch(() => null)) as Partial<Record<keyof Held, unknown>> | null;
@@ -774,6 +770,11 @@ export class RelayObject extends DurableObject {
     const kept = Object.hasOwn(hooks, body.hook) ? hooks[body.hook] : undefined;
     if (kept === undefined) return new Response(null, { status: 404 });
     if (HOOK_EVENTS[kept.kind] !== body.event) return new Response(null, { status: 400 });
+    // A new address whose first claim is still out takes nothing (item 109a). The claim may yet fail, and a delivery held
+    // for it would then go with it, after its sender had been told it was taken and so never sent it again. Refused, the
+    // address's object forgets its id and answers 503, and the sender tries again once the claim has answered: Stripe by
+    // itself, for three days.
+    if (kept.claiming) return new Response(null, { status: 503 });
     const held: Held = { hook: body.hook, id: body.id, event: body.event, at: body.at };
     const key = `held:${held.hook}:${held.id}`;
     if ((await this.ctx.storage.get(key)) !== undefined) return new Response(null, { status: 200 });
@@ -783,9 +784,7 @@ export class RelayObject extends DurableObject {
       await this.deleteKeys(oldest.map(([stale]) => stale));
     }
     await this.ctx.storage.put(key, held);
-    // A new address whose claim is still out keeps it until the claim's answer, which sends it after the `hook` (item
-    // 109a); a claim that fails drops it, so the Mac never starts anything for an address that was not kept.
-    if (!kept.claiming) this.tellHost({ t: "delivery", v: 1, ...held });
+    this.tellHost({ t: "delivery", v: 1, ...held });
     await this.alarmBy(Date.now() + SWEEP_MS);
     return new Response(null, { status: 200 });
   }
