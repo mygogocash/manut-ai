@@ -3,8 +3,8 @@
 The study for plan item 207 (`docs/plan.md`, issue #168), written on 2 Dec 2026 for the lead and the owner. The owner noted
 that many AI tools move their engines to Rust, OpenAI's Codex CLI among them (`codex-rs`), and agreed to study it for
 Manut AI. Nothing in the product changes with this document. Its calls are rows in
-`docs/decisions/207-session-core-rust.md`; the moves it proposes are plan rows 212 to 223 at the end, for the lead to add;
-"What was checked, and what was not" closes it. A claim that could not be checked here is marked **to verify**.
+`docs/decisions/207-session-core-rust.md`; the moves it proposes are plan rows 212 to 219 and 221 to 224 at the end, for
+the lead to add (220 has been the lead's own row since 3 Dec); "What was checked, and what was not" closes it. A claim that could not be checked here is marked **to verify**.
 
 ## In short
 
@@ -33,7 +33,7 @@ Manut AI. Nothing in the product changes with this document. Its calls are rows 
   for commands and an outbox of effects. From `codex-rs` (Apache-2.0, its licence and notice read) little code is worth
   taking: the way its app server keeps a pending approval for a client that goes away and puts it to the next one, and
   `ts-rs` for writing the protocol's types once. Its process handling repeats what the core already does, and its Seatbelt
-  profiles belong to a separate, later sandbox item (row 223).
+  profiles belong to a separate, later sandbox item (row 224).
 - **Measure before and after** (row 212): a reload mid-turn, memory, start time, and a phone's session with the window
   hidden, plus how often the page reloads or crashes at all and how many asks reach a person that Kit's dial would have
   answered.
@@ -159,7 +159,7 @@ message or reconstruct an application owner from them" (`docs/second-window.md:9
 keep a second owner from growing beside main. Here each ticket makes the core the one owner of its domain and takes that
 domain from the page in the same change, so two stores of the same thing never exist. The core records the person's
 answer and settles it once; it does not answer for the person. Kit's dial, the one thing that does, stays in the page
-until its own cases are shared (row 222).
+until its own cases are shared (row 223).
 
 ### What moves, and where
 
@@ -172,9 +172,9 @@ until its own cases are shared (row 222).
 | A chat's events live only in the store; the resume snapshot keeps 40 messages | `session_core::journal`: every event with its sequence, in memory and on disk; subscriptions by cursor | 217 |
 | The session list in `sessions.ts` and `manut.resume` | `session_core::table`: the records on disk, and the restore at start | 218 |
 | Held messages, the Rewind snapshot's trigger, the work at a turn's end | the steer queue and the trigger in the core; an outbox of the page's effects | 219 |
-| Main owns the second window's sessions | windows read the core | 220 |
-| The phone's host reads the store | the phone's host reads the core | 221 |
-| Kit's dial | its cases shared; a port only if the numbers ask for one | 222 |
+| Main owns the second window's sessions | windows read the core | 221 |
+| The phone's host reads the store | the phone's host reads the core | 222 |
+| Kit's dial | its cases shared; a port only if the numbers ask for one | 223 |
 
 ### What stays in the page
 
@@ -182,7 +182,7 @@ until its own cases are shared (row 222).
   drafts, navigation, xterm, Settings and the four dictionaries.
 - The 163e guard in `respond.ts`, which "decides nothing" and only keeps a second request from being made while the
   first is on its way. It then calls the core instead of `chat_input`.
-- Kit's dial until row 222, answering through the core like any other surface.
+- Kit's dial until row 223, answering through the core like any other surface.
 - The work at a turn's end that only adds to the view (a title, the branch, a lane's test lines, a pull request's link),
   taken from the core's outbox by one page, never on a replay.
 - The connected runtime (`runtime/http/`): what it shows already lives on the API, and a phone reaches shop asks through
@@ -322,10 +322,10 @@ Read and not taken:
   naming and flushing are worth reading when it is built.
 - **`execpolicy` and `execpolicy-rules`**: prefix rules that allow, ask or refuse a command, with Starlark in the first.
   Kit's dial already reads commands more closely (the command reader in `code/command/`, with fuzz tests and a zsh
-  oracle). If the dial ever moves (row 222) its own cases come first, and these are a reference.
+  oracle). If the dial ever moves (row 223) its own cases come first, and these are a reference.
 - **`sandboxing/src/seatbelt.rs`** and its four `.sbpl` profiles (about 53 KB together): `sandbox-exec` with a policy of
   read only, workspace write or full access. It is the sandbox Codex puts on its own commands, which it already does when
-  it runs here. A profile of this app's own around a lane's agent is another question, for row 223. The crate needs
+  it runs here. A profile of this app's own around a lane's agent is another question, for row 224. The crate needs
   `codex-protocol`, `codex-utils-pty` and `codex-network-proxy`, so only the file and its profiles would be copied.
 - **The engine and its front end** (`core`, its `ThreadManager`, the `app-server` crates), **`protocol` as a dependency**
   (ICU crates, gix-url, schemars and an HTTP client come with it) and **the MCP crates** (`codex-mcp`, `rmcp-client`, tied
@@ -373,10 +373,10 @@ first move and again after each.
 | 217 | The journal | The resume snapshot's tests, the replay rule (`sessions.ts:659`) | A reload mid-turn draws the whole chat; memory of the core and of the page |
 | 218 | The session list in the core | `app/resume.test.ts`, `restore` in `sessions.ts` | Start time to the list and to each continuing chat |
 | 219 | Turn-end work in the core | The steer queue's tests, Rewind's, a workflow's next step | A turn that ends during a reload: its held message goes, its Rewind point exists, its title comes once |
-| 220 | The second window reads the core | 163's window tests and specs | A main reload no longer closes the window |
-| 221 | The phone's host reads the core | Row 206's tests | A phone's list, open and Allow with the window hidden for an hour |
-| 222 | Kit's dial: its cases shared | `code/command` and `kitAsks` tests | None of its own: whether to port the dial reads row 212's count of asks the dial would have answered, after rows 216 and 221 |
-| 223 | A Seatbelt profile around a lane's agent: a study and a spike, apart from the moves above | (none; a switch that stays off) | What Claude Code and Codex can still do inside it |
+| 221 | The second window reads the core | 163's window tests and specs | A main reload no longer closes the window |
+| 222 | The phone's host reads the core | Row 206's tests | A phone's list, open and Allow with the window hidden for an hour |
+| 223 | Kit's dial: its cases shared | `code/command` and `kitAsks` tests | None of its own: whether to port the dial reads row 212's count of asks the dial would have answered, after rows 216 and 222 |
+| 224 | A Seatbelt profile around a lane's agent: a study and a spike, apart from the moves above | (none; a switch that stays off) | What Claude Code and Codex can still do inside it |
 
 **Between rows 213 and 219, a turn that ends while no page listens.** Row 213 replays to an adopting page under 153h's
 rule, so nothing automatic runs twice: a replayed event rebuilds state only (`sessions.ts:659-661`), and neither a helper
@@ -418,7 +418,7 @@ What row 212 measures, on a built app, with the same steps before and after each
   after row 216. For each, the verdict of the dial's rules is worked out and never used, as `savesAlone` works one out
   (`readIn` and `decideAsk`, `code/kitAsks.ts` and `code/ask.ts:215`), never through `kitAnswer`, which records the
   chat's folders and moves as it reads. Counted on this computer only from row 212 on, shown in Report a problem, and read
-  before the first move and after rows 213, 216 and 221. Row 222 decides on it.
+  before the first move and after rows 213, 216 and 222. Row 223 decides on it.
 
 These numbers need the built app. Helpers do not open the app's window on the owner's Mac (the helper's rules), so row 212
 builds the counters and the stand-ins, and the owner runs the steps, or lets a helper run them on the Paradev Mac.
@@ -448,7 +448,7 @@ builds the counters and the stand-ins, and the owner runs the steps, or lets a h
   with `cargo test` on a busy 8 GB Mac. Moving only ownership (the process, the journal, the asks, the list) and leaving
   the views keeps that small: of the page's 180,889 lines outside tests, the moves touch the session engine
   (`sessions.ts`'s 3,092 and what it calls to own things), not the screens.
-- **The second window and the phone change twice.** 163 and 206 are built on main as owner; rows 220 and 221 change them
+- **The second window and the phone change twice.** 163 and 206 are built on main as owner; rows 221 and 222 change them
   again. Doing 206 after 216 and 217 would build it once.
 - **A bug in the core costs more than a bug in the page.** A reload clears the page's state today; a bug in the core needs
   the app restarted, with every chat in it. The core is written to go on past a lock a panicking thread left behind (as
@@ -463,14 +463,15 @@ builds the counters and the stand-ins, and the owner runs the steps, or lets a h
 1. **Sessions with the app quit.** Should agents and a phone keep working while the app is quit, which needs a session
    process that outlives it? *Recommend:* no, keep 153's promise that nothing is answered while the app is closed; the
    daemon's kept lanes already keep the work running.
-2. **Kit's dial with no page.** While no page listens (during a reload, or after rows 216 and 221 with the window hidden
+2. **Kit's dial with no page.** While no page listens (during a reload, or after rows 216 and 222 with the window hidden
    and the page slowed), should asks the dial would answer wait for the person? *Recommend:* yes; a person asked more is
-   safe, and row 212's count of asks the dial would have answered says whether to port it (row 222).
+   safe, and row 212's count of asks the dial would have answered says whether to port it (row 223).
 3. **How far to go.** *Recommend:* build rows 212 to 216, then decide on 217 onward from row 212's numbers.
 
 ## Proposed plan rows
 
-For the lead to add to `docs/plan.md`, in its table's form. Each is one helper's ticket with its own tests.
+For the lead to add to `docs/plan.md`, in its table's form. Each is one helper's ticket with its own tests. They skip 220,
+which the plan gave to the desktop's feature coverage on 3 Dec.
 
 | Order | Work | Waits on | Model |
 | --- | --- | --- | --- |
@@ -482,10 +483,10 @@ For the lead to add to `docs/plan.md`, in its table's form. Each is one helper's
 | later | 217. The journal (item 207): every event of a session kept by the core with its sequence and a cursor across sessions, bounded in memory and written to a file of its own per session (0600, masked by 205's Rust masking, with a version), read by a window through `core_subscribe` after the cursor it has. The page folds the journal into the timeline, so a reload or a restart draws the whole chat rather than the snapshot's last 40 messages. The protocol's types are written once in Rust and generated for the page (`ts-rs` as codex-rs does, or `schemars`), and golden journals are what the mock host plays. Built once row 212's numbers say it is worth it | 205, 213 | Opus |
 | later | 218. The session list in the core (item 207): the records `sessions.ts` keeps (agent, folder, account, mode, model, conversation id, lane, status, the kept flag) held and saved by the core, which restores them at start and starts the chats that continue before the page draws; `manut.resume` keeps only the view (the chat shown, the panel, drafts); `sessions.ts` reads the list and sends commands | 217 | Opus |
 | later | 219. A turn's end in the core (item 207): the steer queue (held messages sent one per turn), the trigger of a turn's Rewind point (`turn_files.rs` is Rust already) and the row's end marks move to the core; the page's effects (a title, the branch, a lane's test runs, a pull request's link, helper lanes, Kit's reach, a workflow's next step) are taken from an outbox in the core, each once, by one page, never on a replay, so a turn that ended during a reload runs them too and row 213's line on it goes | 216, 217, 218 | Opus |
-| later | 220. The second window reads the core (item 207): a window subscribes to the core for the sessions it shows and sends their commands to it; main's drain and publish stay for the window's place, focus and layout; a main reload no longer closes the window. 163's tests and specs move with it | 217 | Opus |
-| later | 221. The phone's host reads the core (items 206 and 207): list, open and catch-up from the core's summaries and journal (the cursor is the journal's), Allow and answers through `core_answer` after the passkey check, so a phone works through a reload and with the window closed; best built as part of 206 once 216 and 217 are in | 206, 216, 217 | Opus |
-| later | 222. Kit's dial, its cases shared (item 207): the dial's decisions from `code/kitAsks.ts` and the command reader's tests (`code/command/`) exported as one case file, so a port could be checked; whether to move the dial into the core is decided by row 212's count of asks a person answered that the dial would have answered, read after rows 216 and 221 | 216 | Sonnet |
-| later | 223. A Seatbelt profile around a lane's agent (item 207; a study and a spike behind a switch that stays off): codex-rs's `sandboxing/src/seatbelt.rs` and its `.sbpl` profiles (Apache-2.0, read at `1396b2e0`; its licence, `NOTICE` and changed-file marks carried, credited in `CREDITS.md`) as the base of a profile that lets a lane's agent write only in its lane and its own folders, measured against what Claude Code and Codex need (their own sandboxes, the keychain, the network, git); the owner decides whether to go on. Beside row 210's containers | | Opus |
+| later | 221. The second window reads the core (item 207): a window subscribes to the core for the sessions it shows and sends their commands to it; main's drain and publish stay for the window's place, focus and layout; a main reload no longer closes the window. 163's tests and specs move with it | 217 | Opus |
+| later | 222. The phone's host reads the core (items 206 and 207): list, open and catch-up from the core's summaries and journal (the cursor is the journal's), Allow and answers through `core_answer` after the passkey check, so a phone works through a reload and with the window closed; best built as part of 206 once 216 and 217 are in | 206, 216, 217 | Opus |
+| later | 223. Kit's dial, its cases shared (item 207): the dial's decisions from `code/kitAsks.ts` and the command reader's tests (`code/command/`) exported as one case file, so a port could be checked; whether to move the dial into the core is decided by row 212's count of asks a person answered that the dial would have answered, read after rows 216 and 222 | 216 | Sonnet |
+| later | 224. A Seatbelt profile around a lane's agent (item 207; a study and a spike behind a switch that stays off): codex-rs's `sandboxing/src/seatbelt.rs` and its `.sbpl` profiles (Apache-2.0, read at `1396b2e0`; its licence, `NOTICE` and changed-file marks carried, credited in `CREDITS.md`) as the base of a profile that lets a lane's agent write only in its lane and its own folders, measured against what Claude Code and Codex need (their own sandboxes, the keychain, the network, git); the owner decides whether to go on. Beside row 210's containers | | Opus |
 
 ## What was checked, and what was not
 
