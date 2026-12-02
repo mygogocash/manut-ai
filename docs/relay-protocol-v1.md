@@ -298,7 +298,8 @@ The rules:
   within 30 seconds (twice the Mac's own wait for the answer), and past the hour's allowance of `hook` messages
   (section 9), `hook_failed` (item 109a); each names the id, and the `hook`'s `ask` when it named one (item 109b). The
   Mac takes only the answer naming the `ask` it waits on, so an answer that came late for an earlier `hook` is never
-  taken as a later one's. The same id again with a new secret replaces the secret, and the address's object takes the
+  taken as a later one's; an answer naming no `ask`, which only a relay from before item 109b gives, it takes as that
+  relay's answer to the `hook` waiting, as it did then. The same id again with a new secret replaces the secret, and the address's object takes the
   one before it too, kept sealed beside it, until the Mac sends `confirm` naming that `hook`'s `ask` or a delivery
   signed with the new one comes (item 109b): a `hook` answer lost on the way, or one no page showed, leaves the address
   taking the secret its sender still has. The one kept beside it is the last secret settled: a secret replaced before
@@ -319,7 +320,8 @@ The rules:
   names the `ask` of the `hook` whose answer reached the Mac in time, and is sent once the Workflows page has shown a
   GitHub secret (a page closed meanwhile showed nobody anything, so nothing is confirmed), and once a Stripe secret the
   person pasted is kept. The relay passes it to the address's object, which settles the secret only when its claim is
-  the one that `ask` made, and then no longer takes the secret before it. The relay answers `confirmed` with the id and
+  the one that `ask` made and a configured key opens its seal, and then no longer takes the secret before it; only that
+  answer (200) says the seal opens, so a `confirm` sent again after a key was lost leaves the card asking. The relay answers `confirmed` with the id and
   the `ask`: at once for an id the Mac does not keep or whose first claim is still out, and otherwise once the object
   answered, whatever it answered. A `confirm` the object did not answer, or that came past the hour's allowance or while
   webhooks are off, gets no answer: the Mac keeps it, for as long as the app runs, and sends it again at each `ready`
@@ -420,7 +422,7 @@ threat model's rows RT-1 and RT-2 and its section 6.
 | Phone sockets per Mac | 8 | A further phone's `hello` gets close 4429 |
 | Bytes per Mac per UTC day, counting every message the object receives on an authenticated socket, so a stranger who knows the host id cannot spend it | 1 GiB (1,073,741,824 bytes), counted approximately | Every phone socket closes with 4429, and each new phone's `hello` gets 4429 until the next UTC day. The Mac's socket stays open |
 | `push` messages sent on per Mac (item 78d) | 30 per clock hour, counted only for a `push` that names at least one device with a push address while the key is set | `error` with the code `push_limit`, and nothing is sent |
-| `hook` messages per Mac (item 109a) | 30 per clock hour, counting every `hook` while webhooks are on, and every `confirm` that reaches an address's object (item 109b), since each costs a call there; no `unhook`. A Mac sends a `hook` only when its person makes an address, gives one a new secret or pastes Stripe's, and a `confirm` once for each new secret its person was shown or pasted, so its person can make all 20 addresses in an hour and try some again | A `hook` gets `error` with the code `hook_failed`, naming the address, and its object is not asked. The Mac's card says to try again, and after many tries to wait for the next hour (item 109b). A `confirm` gets no answer, so the Mac sends it again at its next `ready`; the object meanwhile goes on taking the secret before |
+| `hook` messages per Mac (item 109a) | 30 per clock hour, counting every `hook` while webhooks are on, and every `confirm` that reaches an address's object (item 109b), since each costs a call there; no `unhook`. A Mac sends a `hook` only when its person makes a GitHub address, gives one a new secret or pastes Stripe's, and a `confirm` once for each new secret its person was shown or pasted. So its person can make all 20 GitHub addresses in an hour (a `hook` each) and try some again, or 15 Stripe ones (a `hook` and a `confirm` each, when the secret is pasted); the rest wait for the next hour | A `hook` gets `error` with the code `hook_failed`, naming the address, and its object is not asked. The Mac's card says to try again, and after many tries to wait for the next hour (item 109b). A `confirm` gets no answer, so the Mac sends it again at its next `ready`; the object meanwhile goes on taking the secret before |
 | Mac socket upgrades | 10 per 60 seconds per source group | 429 |
 | Phone socket upgrades | 60 per 60 seconds per source group | 429 |
 | Stored state | Deleted once no Mac socket is open and the relay last saw the Mac more than 30 days ago. Byte counts older than two days are pruned | The object forgets the Mac's key, devices and status |

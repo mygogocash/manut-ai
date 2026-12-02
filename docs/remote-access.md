@@ -677,7 +677,8 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   workflows' (one the Mac no longer keeps is `unhook`ed at the next `ready`, as Unpair revokes a phone, and one the relay
   answers kept joins its list at once, item 109a, or is `unhook`ed at once if the workflows no longer keep it, item
   109b). It holds the relay's list of addresses whose card should ask for a secret, names each `hook` with a version of
-  its own and takes only the answer naming it, and sends a `confirm` again at each `ready` until the relay says
+  its own and takes only the answer naming it (or naming none, as a relay from before item 109b answers), and sends a
+  `confirm` again at each `ready` until the relay says
   `confirmed` (item 109b). `workflows/hooks.ts` keeps which address starts which workflow and the ids seen, and hands a
   delivery to the runner, which confirms a Stripe secret once the relay kept it (item 109b). Settings › Workflows shows
   it on each card, which confirms a new GitHub secret once it has shown it, and asks for a secret again for an address
