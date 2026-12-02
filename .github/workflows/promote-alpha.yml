@@ -1,0 +1,102 @@
+# Promotes alpha, the early-access branch, into main, production, whenever CI passes on alpha (item 200; the owner, 2 Dec
+# 2026: "Every green alpha"). It opens the release pull request from alpha into main, or finds the open one, and turns on
+# GitHub's auto-merge with a merge commit, never a squash, so main keeps alpha's history.
+#
+# The gate is main's ruleset, which requires "CI result". Only a pull request's own run into main gives that check: it
+# tests the merge itself and runs every job, every Rust leg included (ci.yml's `result` job). Auto-merge waits for it and
+# merges once it passes, never before. Auto-merge waits only for checks a ruleset requires, so the workflow refuses
+# without that rule. It also refuses if the rule wants the branch up to date with main: alpha never takes main's merge
+# commits, so every later release would wait for ever.
+#
+# The pull request is opened, and its auto-merge turned on, with PROMOTE_TOKEN: the owner's fine-grained token, or an
+# app's, kept in the `promote` environment, which only main may use. Its rights: this repository only; Contents, Pull
+# requests and Workflows, read and write. A release often changes .github/workflows, and GitHub refuses that merge to a
+# token without Workflows. Actions' own token cannot do it. A pull request it
+# opens starts no run at all, and a check from a run started by hand does not count for a ruleset (GitHub's
+# "Troubleshooting required status checks": "they do not satisfy a required status check in a branch ruleset"). That was
+# CodeRabbit's finding on #194.
+#
+# To hold a release, turn its pull request back into a draft: the workflow leaves a draft alone, where turning auto-merge
+# off would only last until the next green alpha turned it on again. To let it go, mark it ready for review: the next
+# green alpha turns auto-merge on again, or press Enable auto-merge on it (a merge commit) to let it go at once. Marking
+# it ready does not turn auto-merge back on by itself, and this workflow acts only after a push run of alpha.
+#
+# It runs from main: GitHub runs a workflow_run workflow from the default branch, so it acts only once a release has
+# carried it there. Nothing deploys from main today. CI and CodeQL run there, desktop releases come from desktop-v* tags,
+# and the dev deploy is started by hand, so a promotion ships no build. A workflow that deployed from main would make
+# every green alpha ship. Disabling this workflow stops new promotions, but an auto-merge already turned on stays on its
+# pull request: turn it off there, or close the pull request, to stop one in flight.
+name: Promote alpha
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [alpha]
+
+# One promotion at a time: a newer one waits rather than stopping one halfway.
+concurrency:
+  group: promote-alpha
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    name: Promote alpha into main
+    # Only a green run of a push to alpha: not a pull request's run, nor one that failed or was cancelled.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # PROMOTE_TOKEN lives here, and this environment admits main alone, so no other branch's workflow can read it.
+    environment: promote
+    steps:
+      - name: Open the release pull request and let it merge itself once CI passes
+        env:
+          GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
+          REPO: ${{ github.repository }}
+          GREEN: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::PROMOTE_TOKEN is not set in the promote environment, so nothing was promoted. Make a fine-grained token for this repository only, with Contents, Pull requests and Workflows read and write (docs/owner-setup.md)."
+            exit 1
+          fi
+          # The green run must be of alpha as it is now. An older commit's run promotes nothing; the newer commit's run will.
+          now=$(gh api "repos/$REPO/git/ref/heads/alpha" --jq .object.sha)
+          if [ "$now" != "$GREEN" ]; then
+            echo "alpha moved on from $GREEN to $now; the newer commit's own run promotes it."
+            exit 0
+          fi
+          if [ "$(gh api "repos/$REPO/compare/main...$GREEN" --jq .ahead_by)" = "0" ]; then
+            echo "main already holds alpha at $GREEN."
+            exit 0
+          fi
+          # Every rule that requires checks on main, from every active ruleset and every page of the answer, read together.
+          rules=$(gh api --paginate "repos/$REPO/rules/branches/main?per_page=100" --jq '.[] | select(.type == "required_status_checks") | .parameters' | jq -s .)
+          if [ "$(jq '[.[].required_status_checks[]? | select(.context == "CI result")] | length > 0' <<<"$rules")" != "true" ]; then
+            echo "::error::main's ruleset does not require \"CI result\", so auto-merge would not wait for CI. Nothing was promoted."
+            exit 1
+          fi
+          # Any strict one, for "CI result" or another check, wants the branch up to date with main, which alpha never is
+          # after a release: every later promotion would wait for ever.
+          if [ "$(jq '[.[] | select(.strict_required_status_checks_policy == true)] | length > 0' <<<"$rules")" = "true" ]; then
+            echo "::error::a rule on main wants the branch up to date with main, which alpha never is after a release. Nothing was promoted."
+            exit 1
+          fi
+          open=$(gh api "repos/$REPO/pulls?state=open&base=main&head=${REPO%%/*}:alpha" --jq '.[0] | select(. != null) | "\(.number) \(.draft)"')
+          pr=${open%% *}
+          # A release pull request turned back into a draft is held: auto-merge is left off until a person marks it ready.
+          if [ -n "$open" ] && [ "${open##* }" = "true" ]; then
+            echo "Release pull request #$pr is a draft, so it is held; mark it ready for review to let it merge."
+            exit 0
+          fi
+          if [ -z "$pr" ]; then
+            pr=$(gh api -X POST "repos/$REPO/pulls" -f title="Release: alpha into main" -f head=alpha -f base=main \
+              -f body="Opened by Promote alpha (item 200) after CI passed on alpha at $GREEN. It merges by itself, as a merge commit, once its own CI run passes: main requires \"CI result\"." \
+              --jq .number)
+            echo "Opened #$pr; its own run checks it."
+          fi
+          gh pr merge "$pr" --repo "$REPO" --auto --merge
+          echo "Auto-merge is on for #$pr: a merge commit, once CI result passes."
