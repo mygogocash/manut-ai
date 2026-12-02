@@ -660,23 +660,28 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   nothing out of it, and writes each page to the audit log of `platform:hooks`, with its counts and no id (item 109b).
 - `RelayObject` (`relay-object.ts`): the Mac's `hook` (keeps the id and kind under `hooks`, never the secret, then claims
   the address's object for this Mac, and undoes the first when the claim fails, so a delivery that comes while the claim
-  is out finds its address kept), `unhook`, `confirm` (passed on to the address's object, item 109b) and `taken`, each
-  `hook`, `unhook` and `confirm` in turn; an address's daily question whether it is still kept (404 when not), with its
-  word on whether its seal opens, which the relay keeps as `unreadable` and tells the Mac (item 109b);
+  is out finds its address kept), `unhook`, `confirm` (passed on to the address's object with the version of the `hook`
+  it confirms, then answered `confirmed`, item 109b) and `taken`, each `hook`, `unhook` and `confirm` in turn; an
+  address's daily question whether it is still kept (410 when not, the relay's own answer, so a 404 from code that does
+  not know the question lets nothing go, item 109b), with its word on whether its card should ask for a secret, which the
+  relay keeps as `unreadable` and tells the Mac (item 109b);
   `held:<address>:<delivery id>`
   for up to 24 hours, 10 for each address; `delivery` to the Mac while its socket is up, and every held one after each
   `ready`, which lists the addresses it keeps. A new address is marked `claiming` until its claim answers (item 109a):
   `ready` leaves it out, a delivery for it is refused, so the sender is answered 503 and tries again, and the answer
-  goes to the Mac's socket as it is then. A Mac may send 30 `hook` messages a clock hour (`hookAsks`; past that
-  `hook_failed`), and an address's object that does not answer a claim or a release within 30 seconds, twice the Mac's
+  goes to the Mac's socket as it is then. A Mac may send 30 `hook` messages a clock hour, a `confirm` that reaches an
+  address's object counting as one (`hookAsks`; past that `hook_failed`, and a `confirm` goes unanswered, item 109b),
+  and an address's object that does not answer a claim or a release within 30 seconds, twice the Mac's
   own wait, is taken as having failed (item 109a). Forgetting a Mac after 30 days lets its addresses go.
 - The Mac: `remote/link.ts` carries the messages, `remote/host.ts` keeps the relay's addresses in step with the
   workflows' (one the Mac no longer keeps is `unhook`ed at the next `ready`, as Unpair revokes a phone, and one the relay
   answers kept joins its list at once, item 109a, or is `unhook`ed at once if the workflows no longer keep it, item
-  109b) and holds the relay's list of addresses whose secret the server cannot open, and
-  `workflows/hooks.ts` keeps which address starts which workflow and the ids seen, and hands a delivery to the runner,
-  which confirms a new secret once the relay kept it (item 109b). Settings › Workflows shows it on each card, which asks
-  for a secret again for an address the server cannot open (item 109b).
+  109b). It holds the relay's list of addresses whose card should ask for a secret, names each `hook` with a version of
+  its own and takes only the answer naming it, and sends a `confirm` again at each `ready` until the relay says
+  `confirmed` (item 109b). `workflows/hooks.ts` keeps which address starts which workflow and the ids seen, and hands a
+  delivery to the runner, which confirms a Stripe secret once the relay kept it (item 109b). Settings › Workflows shows
+  it on each card, which confirms a new GitHub secret once it has shown it, and asks for a secret again for an address
+  the server cannot open (item 109b).
 
 **What remains.** Whoever controls the API's code and its vault key (the relay operator, or someone with the Cloudflare
 account) can open every address's secret, though its storage alone shows none, so they could start a workflow that has
@@ -696,10 +701,16 @@ go, and a claim the release overtakes is not written after it (item 109b); shoul
 object forgets the claim at its first delivery or daily check, as above. A new secret whose answer is lost or late
 after the object kept it leaves the Mac saying the change failed, so the card never shows it, and the object goes on
 taking the secret before it, which GitHub still signs with, until the Mac confirms a newer one or a delivery signed
-with the new one comes (item 109b): the card's Ready stays true. Should the Mac's `confirm` be lost, the old secret is
-taken until the first delivery signed with the new one; and should a later new secret's answer be lost too before any
-such delivery, the address keeps the last secret the Mac confirmed beside the newest, not the one the card showed in
-between, so its deliveries are refused until the person makes a new secret again. An address takes at most 100
+with the new one comes (item 109b): the card's Ready stays true. So it does when the person opened another page before
+the answer came, since only a page that showed the secret confirms it; and a late answer is never taken as a later New
+secret's, since each names the version of its own `hook`. Should the Mac's `confirm` be lost, the Mac sends it again at
+each `ready` and before the next new secret for that address, until the relay says `confirmed`, but only while the app
+runs: an app quit before then leaves the old secret taken until the first delivery signed with the new one, with no end
+date (row 109c). Should a later new secret's answer be lost too before then, the address keeps the last secret the Mac
+confirmed beside the newest, not the one the card showed in between, so its deliveries are refused until the person
+makes a new secret again. An address whose seal no configured key opened, given a new secret whose answer came late,
+goes on asking for a secret until a page shows one and confirms it, since its deliveries are still refused. An
+address takes at most 100
 deliveries in a clock hour and remembers at most 10,000 ids: a burst is refused for the rest of its hour, and Stripe's
 own retries bring it in over the next hours, while GitHub's deliveries past 100 in an hour wait for Redeliver. A
 refused delivery is taken only if its sender tries again while it is still fresh (Stripe's own retries, for three
