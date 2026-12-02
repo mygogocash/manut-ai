@@ -74,4 +74,9 @@ export const key: Record<keyof typeof en, string> = {
   "key.changedTag": "已更改",
   "key.pressAdd": "请按下要添加的按键。按 Esc 取消。",
   "key.reserved.pane": "{keys} 是终端分屏用的键，保持原样。",
+  "key.mods.mac": "⌘、⌃ 或 ⌥",
+  "key.mods.macFamily": "⌘ 或 ⌃",
+  "key.mods.other": "Ctrl 或 Alt",
+  "key.reserved.types": "{keys} 在 Mac 上会输入字符。请同时按住 ⌘ 或 ⌃。",
+  "key.familyHintMac": "选择要一起按住的键。在 Mac 上只按 ⌥ 会输入字符，所以需要 ⌘ 或 ⌃。数字 1 到 9 保持不变。",
 };

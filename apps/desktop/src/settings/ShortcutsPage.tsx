@@ -55,8 +55,13 @@ export interface ShortcutsViewProps {
   onSheet: () => void;
 }
 
-/** The note under a row that says what a family's or Stop's keys are (their rows say it themselves, since a key is not enough). */
-const hintOf = (a: KeyAction): Key | undefined => (isFamily(a) ? "key.familyHint" : a === "stop" ? "key.stopHint" : undefined);
+/** The note under a row that says what a family's or Stop's keys are (their rows say it themselves, since a key is not enough). A
+ *  family's says on macOS that ⌥ alone does not do, as it types a character there (app/keys.ts `typesCharacter`). */
+const hintOf = (a: KeyAction, mac: boolean): Key | undefined => (isFamily(a) ? (mac ? "key.familyHintMac" : "key.familyHint") : a === "stop" ? "key.stopHint" : undefined);
+
+/** What a key needs held, in words, for the refusals that say it: ⌘, ⌃ or ⌥ on macOS, Ctrl or Alt elsewhere. A family's on macOS is ⌘ or
+ *  ⌃ only, since ⌥ alone is refused there. */
+const modsWords = (mac: boolean, family: boolean): string => t(mac ? (family ? "key.mods.macFamily" : "key.mods.mac") : "key.mods.other");
 
 function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
   const a = row.action!;
@@ -64,8 +69,9 @@ function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
   const waiting = p.recording?.action === a;
   const changed = !sameKeys(chords, p.defaults[a]);
   const note = p.note?.action === a ? p.note : null;
+  const hint = hintOf(a, p.mac);
   return (
-    <Row title={t(ACTION_WORDS[a])} hint={hintOf(a) ? t(hintOf(a)!) : undefined}>
+    <Row title={t(ACTION_WORDS[a])} hint={hint ? t(hint) : undefined}>
       <span className="keys-cell">
         <span className="st-pair keys-row" data-testid={`keys-${a}`} data-changed={changed || undefined}>
           {waiting ? (
@@ -172,7 +178,8 @@ export function refusalWords(r: Exclude<SetResult, { ok: true }>, c: Chord, mac:
   const keys = action ? chordLabel(action, c, mac) : chordText(c, mac);
   if (r.why === "taken" && r.by) return t("key.taken", { keys, action: t(ACTION_WORDS[r.by]) });
   if (r.why === "count") return t("key.limit", { n: MAX_KEYS });
-  if (r.why === "digit") return t("key.needsDigit", { mods: mac ? "⌘, ⌃ or ⌥" : "Ctrl or Alt" });
+  // `digit` is only ever a family's refusal, so it names the modifiers a family takes
+  if (r.why === "digit") return t("key.needsDigit", { mods: modsWords(mac, true) });
   return t(`key.reserved.${r.why}` as Key, { keys });
 }
 
@@ -195,7 +202,7 @@ export function recordPress(rec: Recording, e: Pressed, mac: boolean): { to: "ke
   if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) return { to: "keep" };
   const refused = (text: string, take?: Chord): { to: "refused"; note: Note } => ({ to: "refused", note: { action: rec.action, kind: "refused", text, ...(take ? { take } : {}) } });
   const c = chordFromEvent(e);
-  if (!c) return refused(t("key.needsMod", { mods: mac ? "⌘, ⌃ or ⌥" : "Ctrl or Alt" }));
+  if (!c) return refused(t("key.needsMod", { mods: modsWords(mac, isFamily(rec.action)) }));
   const r = rec.add ? addKey(rec.action, c, mac) : setKeys(rec.action, [c], mac);
   if (r.ok) return { to: "done" };
   return refused(refusalWords(r, c, mac), r.why === "taken" && canTakeKey(rec.action, c, mac) ? c : undefined);
