@@ -6,32 +6,33 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 1, ready to build 3, waiting on another item 0, waiting on the owner 14, later 4, parked 4.
+In flight 5, ready to build 0, waiting on another item 0, waiting on the owner 13, later 4, parked 4.
 
-## In flight (1)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
+| 99c | `fix/keys-review` | The rest of the lead's review of item 99 (#129, `docs/backlog-notes.md`): on macOS a team's or the scripts' key on ⌥ alone types a character (⌥3 is £, and # on a British ... | Sonnet |
+| 109a | `fix/hooks-review` | Before threads started by a webhook are turned on (192), the points of the lead's review of item 109 (#130, `docs/backlog-notes.md`): each address's signing secret ... | Opus |
+| 110a | `fix/sims-review` | The lead's review of item 110 (#131, `docs/backlog-notes.md`): a phone's session survives a slow Start or Shut down (today the phone's `status` and `list` wait behind ... | Opus |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
+| 194 | `ci/ci-result` | One check that stands for CI's whole result, so `main`'s ruleset can require it and auto-merge waits for CI (the owner's yes, 2 Dec): a `CI result` job in `ci.yml` that ... | Opus |
 
-## Ready to build (3)
+## Ready to build (0)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 99c | The rest of the lead's review of item 99 (#129, `docs/backlog-notes.md`): on macOS a team's or the scripts' key on ⌥ alone types a character (⌥3 is £, and # on a British ... | Sonnet |
-| 109a | Before threads started by a webhook are turned on (192), the points of the lead's review of item 109 (#130, `docs/backlog-notes.md`): each address's signing secret ... | Opus |
-| 110a | The lead's review of item 110 (#131, `docs/backlog-notes.md`): a phone's session survives a slow Start or Shut down (today the phone's `status` and `list` wait behind ... | Opus |
 
 ## Waiting on another item (0)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 
-## Waiting on the owner (14)
+## Waiting on the owner (13)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -41,7 +42,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 141b | Signing apart from the build (the sixth read's M3, its first fix): the release and the nightly build with `tauri build --no-sign` and no secret, then one job on a fresh ... | the first signed release |
 | 153j | Hardening and the owner's check: the code requirement on a peer's audit token on signed builds (`SecCode`), the keychain's access list (no longer a gate: the owner, 30 ... | a signed build |
 | 181 | Release signing: make the GitHub Environments `release` and `nightly` and move the signing secrets (item 141's steps in `docs/releasing.md`), and say whether a stable ... | the owner |
-| 182 | Merge pull request #1 (`pilot/week-1`) into `main` when happy, which turns on Dependabot, the weekly CodeQL scan and the Deploy dev and Release desktop buttons; then the ... | the owner |
 | 183 | Confirm the dev console behind Cloudflare Access: open the console's `/ops` on dev, sign in with the emailed code, paste the operator key; the shop list should load | the owner |
 | 184 | The coding agents on the owner's Mac for item 101's checks: Grok signed in with `permission_mode = "ask"` under `[ui]` in `~/.grok/config.toml`, Muse Code's CLI ... | the owner |
 | 185 | The Notion Agent Brief: authorize the Notion connector so agents can read and update the brief, and say whether `CLAUDE.md`'s link to it goes into the repository (it ... | the owner |
