@@ -4,7 +4,7 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
-## Now (1 Dec 2026, evening): trains 16 to 19 merged; 163k and 108m being built
+## Now (2 Dec 2026, morning): train 22 merged (99, 109, 110 and two Dependabot bumps); its reviews' points are 99c, 109a and 110a
 
 The owner moved to a Mac with 18 cores and 64 GB (an M5 Max) and asked to use all of it and every AI account to go as fast
 as possible, to be asked whenever something is a bottleneck, and (later that night) to run every command without asking.
@@ -24,10 +24,12 @@ Everything is on GitHub: `pilot/week-1` holds every merge and these docs, each i
   window), 163l (focus, menus and keys for the second window), 163o (the second window's review follow-ups), and train 20 (108m, three network points the
   reviews left; 153l, the daemon's startup under load), 153m (the daemon opens a program that ends at once), 163m (the second window's lifecycle), and train 21 (163p, the second window's remaining review
   points; 108n, 108m's probe tests isolated; gated on this Mac for macOS Rust when CI's macOS runners never started)), and 163n (the second window's final pass: its
-  opening behind `manut.secondWindow`, off; the owner turns it on after `docs/second-window-checks.md`, item 191).
+  opening behind `manut.secondWindow`, off; the owner turns it on after `docs/second-window-checks.md`, item 191), the owner's #134 to #136 on GitHub (sign-in codes through Resend, Stripe's payment links, off), and train 22 (pull requests #129 to #131 and Dependabot's #71 and #72: 99's Shortcuts page and source control for one project, 109's threads started by a webhook, off, and 110's phone simulators; the webhook limiter moved off the namespace ids Stripe's had taken, to 2026112365 to 68; 163n's window spec reads Settings › Shortcuts; macOS Rust gated on this Mac while CI's macOS runners waited).
 - In flight: 186 (the owner's deletion rules, on `docs/deletion-rules-options`). No item of the lead's is in flight.
-- Next: everything left waits on the owner (`docs/backlog.md`, "Waiting on the owner"): 191 (turn on the second window
-  after its checks), 181 (release signing, which frees 141b and 153j), 182 (pilot into `main`), and the rest; and the
+- Next: 99c, 109a and 110a, the points the lead's reviews of train 22 left (none a blocker; 109a comes before webhooks
+  are turned on). Everything else waits on the owner (`docs/backlog.md`, "Waiting on the owner"): 191 (turn on the
+  second window after its checks), 192 (turn on threads started by a webhook), 193 (phone simulators checked on a real
+  Mac), 181 (release signing, which frees 141b and 153j), 182 (pilot into `main`), and the rest; and the
   owner's call on CI's macOS runners (helper branches without macOS Rust, trains and pilot keeping it).
 - Capacity on 1 Dec: Codex is retired (the owner: "ok so dont need to use codex anymore"):
   helpers run with `claude-run.sh` on `sub2` and `sub4`, never on Fronk's account (`~/.claude-fronk`; the owner, 1 Dec).

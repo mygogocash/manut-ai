@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 1, ready to build 0, waiting on another item 0, waiting on the owner 12, later 6, parked 4.
+In flight 1, ready to build 3, waiting on another item 0, waiting on the owner 14, later 4, parked 4.
 
 ## In flight (1)
 
@@ -16,19 +16,22 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 186 | `docs/deletion-rules-options` | Deletion: whether a shop mid-deletion still counts in the pilot gate, and whether a deletion run through the session route keeps a pilot deletion record (left by item ... | Opus |
 
-## Ready to build (0)
+## Ready to build (3)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
+| 99c | The rest of the lead's review of item 99 (#129, `docs/backlog-notes.md`): on macOS a team's or the scripts' key on ⌥ alone types a character (⌥3 is £, and # on a British ... | Sonnet |
+| 109a | Before threads started by a webhook are turned on (192), the points of the lead's review of item 109 (#130, `docs/backlog-notes.md`): each address's signing secret ... | Opus |
+| 110a | The lead's review of item 110 (#131, `docs/backlog-notes.md`): a phone's session survives a slow Start or Shut down (today the phone's `status` and `list` wait behind ... | Opus |
 
 ## Waiting on another item (0)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 
-## Waiting on the owner (12)
+## Waiting on the owner (14)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -44,15 +47,15 @@ Everything each depends on is done, and nothing waits on the owner.
 | 185 | The Notion Agent Brief: authorize the Notion connector so agents can read and update the brief, and say whether `CLAUDE.md`'s link to it goes into the repository (it ... | the owner |
 | 187 | The cloud outpost, once the owner approves its cost (`docs/browser-control.md`) | the owner |
 | 191 | Turn on the second window: run `docs/second-window-checks.md` on a Mac (focus, VoiceOver, IME, Reduce Motion, reload, crash, quit, run as a machine, a pane coming back ... | the owner |
+| 192 | Turn on threads started by a webhook (item 109), once 109a is merged: `HOOKS_ENABLED` with the relay on, in dev first (`docs/remote-access.md`, "Threads started by a ... | the owner |
+| 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
 
-## Later (6)
+## Later (4)
 
 | Item | What |
 | --- | --- |
 | 78e | From the same list and not in the first version, each for the reason `docs/remote-access.md` gives: guest links, linked environments, a preview a paired phone can open ... |
 | 79 | Not planned from that list: a pool of device simulators (another company's alpha service), and Jujutsu (not shipped in T3 Code either) |
-| 109 | A thread started by a webhook (`docs/t3code-parity.md`, the owner's list of 26 Nov): an address that starts one workflow the person allowed (item 91), in its careful ... |
-| 110 | Phone simulators in the app (`docs/t3code-parity.md`, the owner's list of 26 Nov): an iOS or Android simulator on a Mac shown in the app and on the phone. After 108, and ... |
 | 153k | A daemon key outside the keychain, so an update between unsigned builds keeps terminals: a 0600 file, and only with a defense for threat 2 (a program a lane runs must ... |
 | 190 | The keychain's part on Windows and Linux, for the session and the sealed cache; CI has no Windows runner, so it would be built untested there (the first release is Mac ... |
 
@@ -65,7 +68,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (7)
+## Checks left on merged items (9)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -77,4 +80,6 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 108f | the browser's terminal (the owner's yes to `@xterm/xterm` in apps/web), a real shell from afar |
 | 108h | a real update and a real pairing from afar |
 | 108i | a real second Mac, the relay at 256 MiB, the browser page's screen |
+| 109 | a webhook-only mode, and a redelivery more than a day after a pull request opened |
+| 110 | another machine's simulators on the desktop, and iPhone taps |
 | 163e | a question's answer from a window, Look first focusing it |

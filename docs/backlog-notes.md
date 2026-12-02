@@ -19,7 +19,24 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 ## 99
 
 - Waits on the owner. Fonts stay the owner's choice (the handoff: "Fonts stay 99, the owner's"); themes and chat width
-  were done in 99b.
+  were done in 99b, and the Shortcuts page and source control for one project merged on 2 Dec (#129, train 22).
+- Left by #129, not the owner's: the terminal's pane and text keys stay fixed (the chord model has no Tab, arrow families
+  or the engine's matchers), and there is no editor for one project (no map from a folder to a project).
+
+## 99c
+
+- From the lead's review of #129 (2 Dec; `/tmp/lead-cc/reviews/r99-findings.md` on the Mac). Its first point was fixed
+  in train 22: a key with no ⌘, Ctrl or ⌥ is refused by the setters and left out when read back.
+- ⌥ for a family on macOS: the page's refusal says "Hold ⌘, ⌃ or ⌥" (`settings/ShortcutsPage.tsx:175`). Team keys on
+  ⌥ open member 3 when £ is typed in the composer (`app/shortcuts.ts` team path, no text-field check). Scripts on ⌥
+  run script N from ⌥N in a field, the editor or a terminal (`shortcuts.ts:154`). The AltGr rule (`keys.ts`) covers
+  Windows only. `ShortcutsPage.test.tsx` sets ⌥4 for the team on macOS, so the test moves with the fix.
+- Esc is in `CODE`, so ⌘⌥Esc, Ctrl+Esc and Alt+Esc can be recorded; only a bare Esc cancels Change. ⌘⇧3, ⌘⇧4 and ⌘⇧5
+  are macOS's screenshots, so a ⌘⇧ team key never reaches members 3 to 5.
+- Taking Esc from Stop also takes Esc's restore of a maximised panel (`shortcuts.ts`), which `key.stopHint` does not say.
+- Two folders cloned from one repository share one Tasks row folder (`tasks/board.ts:155`), so `startFor` and
+  `creditsFor` (`code/PullMerge.tsx:31-36`) read the first folder's choices; a removed folder's choices pass to the
+  next checkout at that path. The ask still shows the method and the message.
 
 ## 102l-4
 
@@ -36,6 +53,42 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
   yes, 30 Nov). The web app's content policy is unchanged: it already allows the inline styles xterm adds.
 - Not reviewed by the lead. Read closely: `apps/web/src/app/mac/Terminal.tsx` (its lifetime under React's StrictMode, the
   scrollback wiped when it closes), the helpers moved into `packages/machine-client`, and the phone specs, which only CI runs.
+
+## 109a
+
+- From the lead's review of #130 (2 Dec; `/tmp/lead-cc/reviews/r109-findings.md` on the Mac). No blocker, and nothing
+  here can be reached while `HOOKS_ENABLED` is off; all of it comes before 192 turns it on.
+- The secret: `apps/api/src/hook-object.ts` `claim` puts each address's GitHub or Stripe secret into the object's storage
+  as plain text. `CLAUDE.md` allows Wrangler secrets or the credential vault; LINE's are sealed with `CRED_KEY`. Seal it
+  with `sealSecret` and open it with `openSecret` (`cred-crypto.ts`, with `CRED_KEY_PREVIOUS`), and reseal on rotation
+  (`reseal.ts`).
+- A new address shown as lost: `#hooks` changes only at `ready` (`apps/desktop/src/remote/host.ts`); a `kept` answer
+  never adds the new id, so right after Make (or saving Stripe's secret) `WorkflowsPage.tsx` says the address no longer
+  works at the server, and a person who follows its advice stops a working address.
+- No cap on `seen:` records: a host id needs no account (RT-1), so anyone can own an address with a secret they chose and
+  sign unique deliveries at 300 a minute per source group; each record lives 3 days and `alarm()` loads all of them in
+  one call. Cap the records per address and page the alarm's list.
+- A race: while `keepHook` waits for the claim (`relay-object.ts`), a delivery can get 404 and make the object forget the
+  claim it just stored; write `hooks[id]` before claiming. Stripe can hit it, since its endpoint exists before the
+  secret is pasted.
+- Smaller: Stripe's own resend of an event more than 3 days old starts a second run (its signed `created` is not
+  read); use pilot's `verifyStripeSignature` (`connectors/stripe.ts`) for the check.
+
+## 110a
+
+- From the lead's review of #131 (2 Dec; `/tmp/lead-cc/reviews/r110-findings.md` on the Mac). No blocker.
+- A slow act ends the phone's session: the Mac answers one session's messages one at a time
+  (`apps/desktop/src/remote/host.ts`), and the phone asks for `status` and `list` every 5 seconds with a 20-second
+  deadline (`packages/machine-client/src/remote.ts`); a missed one ends the session (`session.ts`). Shut down on an
+  Android device started seconds before waits up to 60 seconds for adb (`simulators.rs`), and an iPhone simulator's
+  first boot after an Xcode update takes minutes. `SIM_POWER_MS` covers only the act's own request. Answer once the
+  act has begun and show its progress in `sim_list`, or stop polling while it runs.
+- Views: 108g's preview allows one view (`preview_view.rs`); the simulator host (`remote/viewsShell.ts`) and
+  `MachineViews.open` (`remote/views.ts`) allow any number, each holding a picture of up to 4 MiB and running
+  `simctl io` or `adb screencap` per request. Two phones can also both control one Android device. One view per device
+  per session, more refused as busy.
+- An input refused as `busy` or `too_long` (more than seven `%s`, which `simTypable` does not check) reaches the phone as
+  `not_taken` (`views.ts`): the phone drops its hold and the Mac keeps it, so the band still says a phone has control.
 
 ## 141b
 
