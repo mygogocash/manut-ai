@@ -106,8 +106,9 @@ Why each is as it is:
   only printable ASCII is taken, and anything else is refused before anything runs. Within one argument it reads `%s`
   as a space, so a text is split between a `%` and an `s` that follows it, each part its own `input text`, all in one
   `adb shell` call joined by `&&` (the device stops at the first that fails, and the typing is bounded as one), and what
-  the person typed arrives exactly. A text of more than eight parts is refused as too long. One input at a time for each
-  device, and none while it starts, shuts down or is erased. The whole input, its check included, is bounded by 15
+  the person typed arrives exactly. A text of more than eight parts (more than seven `%s`) is refused as too long; the
+  band and the phone count them before sending (`simTextRefusal`) and say so in their own words (item 110a). One input at
+  a time for each device, and none while it starts, shuts down or is erased. The whole input, its check included, is bounded by 15
   seconds, so the answer comes inside a phone's 20; with under two seconds left after the check nothing is sent. Typing
   that reached adb and did not finish is `uncertain`, not "not delivered": the band and the phone say some of it may have
   arrived and to look at the screen before sending it again.
@@ -146,9 +147,23 @@ level. A simulator view's host (`remote/viewsShell.ts`) checks that the device i
 close stops only the pictures: the simulator keeps running. Take control and input go through the same held-control rules;
 an iPhone simulator refuses control (`unsupported`), which ends that view, so a phone offers no control there.
 
+Three rules came with item 110a's review. A session holds one view of each preview and each simulator: a second
+`view_open` of the same one, while the first is open or still opening, is refused as `busy` and opens nothing. Two phones
+may watch one simulator, but one at a time holds its control: another's Take control is refused as `busy` until the first
+lets go or its view ends, and the refused view stays to show pictures. A tap or typing the shell refuses as `busy` (the
+device is doing another press) or `too_long` is refused by that word, and the hold stands on the Mac and on the phone; any
+other failure is `not_taken`, and both let go (the phone tells the Mac it did). The phone says a `busy` view or Start is
+in use, never that too many answers are waiting.
+
 A request that outlasts its deadline ends the phone's whole session, so the simulator requests wait as long as the Mac's
 own limits allow: `sim_list` and a simulator's `view_open` (which lists first) 90 seconds, `sim_power` five minutes (a
-cold boot may take three), both legs of each (within Work's session grace the first leg is the one that acts).
+cold boot may take three), both legs of each (within Work's session grace the first leg is the one that acts). The Mac
+answers a session's requests one after another, and the phone asks for `status` and `list` every five seconds with 20 to
+answer each, so a slow one would hold those polls past their deadline and end the session all the same. So `sim_list`,
+`sim_power`, a simulator's `view_open` and a view's picture are answered beside the session's line (`besideLine` in
+`serve.ts`, item 110a): each is begun in its turn, once the requests before it are answered, and the ones after it do not
+wait for it. At most four are beside one session's line at once (`BESIDE_AT_ONCE` in `host.ts`); one more takes its place
+in the line. The device's passkey chain holds each check but not the act after it, so a boot holds no Allow behind it.
 
 Two requests are added to the shared table (`packages/remote-channel/src/levels.ts`):
 
@@ -215,13 +230,18 @@ first-run window.
    refreshed about every second. Shut down: it says off.
 3. Start the Android device. No emulator window appears, and no camera or microphone prompt. Within two minutes it says
    on; Show shows it. Tap an app icon: it opens. Type `hello world 100%sure` into a search field: it arrives exactly.
-   Type a Thai letter: the band says only English letters, digits and punctuation can be typed. Shut down.
+   Type a Thai letter: the band says only English letters, digits and punctuation can be typed. Type `%s` eight times: it
+   says up to seven can be typed in one go, and nothing reaches the device. Shut down.
 4. Erase the iPhone simulator while it is off: it starts fresh next time. Erase the Android device: it starts with its
    data reset (the setup screens of a new phone).
 5. With a phone paired at Work (Settings, Sharing and access), open the machine on the phone: Phone simulators lists the
    same devices. Start one (Face ID), Show it, Take control of the Android device and tap: the Mac's band says a phone is
    in control. Try Erase from the phone: it is not offered.
-6. In a lane, ask an agent to run `adb install app.apk`: the card says it installs on a phone or sends an app to a store,
+6. From the phone, Start an iPhone simulator that has not booted since Xcode was updated (its first boot takes minutes)
+   and stay on the machine's page: the phone stays connected and its chats keep updating until the row says on. With a
+   second phone paired at Work, Show the same Android device and press Take control while the first phone holds it: the
+   second says another phone has control, and gets it once the first lets go.
+7. In a lane, ask an agent to run `adb install app.apk`: the card says it installs on a phone or sends an app to a store,
    it asks at every level of Kit's dial, and it offers no Always allow.
 
 ## Tested how
@@ -232,3 +252,5 @@ test runs the real runner against a stand-in script, for the bytes of a PNG and 
 answers in the shape of this Mac's own (every value made up), and the scaler on a real PNG with no window. The page's band runs against a stand-in shell; the view
 host and the two requests run through the real `Server` and `MachineViews` with a stand-in simulator host, and the phone's
 screens against the web demo's pretend Mac. The dial's new names run through `readCommand` and `kitDecide` at every level.
+A session outliving a slow act runs through the real `RemoteMac`, `Server` and test phone, with a Start and a listing that
+end only when the test lets them (`remote/simulatorsHost.test.ts`, item 110a).
