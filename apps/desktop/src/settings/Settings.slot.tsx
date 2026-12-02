@@ -118,6 +118,8 @@ export default function Settings({ page }: SlotProps["settings"]) {
   // The search over every page's rows (item 167i): the list keeps the pages that have a result, each with its count, and the page
   // shown keeps the rows that match. A page the search does not cover (a team member's, the shop's people) has no result to show.
   const query = useSettingsQuery();
+  // The search does not read the language itself, but the words it searches are the language's, so a new language searches again.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const found = useMemo(() => searchSettings(query), [query, s.ui.lang]);
   const covered = SEARCH_PAGES[current] ? current : null;
   // the rows drawn below read it (state.ts): set as the page is drawn, so a row knows its page the moment it draws

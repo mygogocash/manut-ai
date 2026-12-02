@@ -1,12 +1,139 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Item 211. `pnpm lint` is a gate: it runs type-aware over the three apps and the packages, every rule that is on is an
+  // error, and the run is clean. A rule is turned off only with its reason beside it, and its counts are in
+  // docs/decisions/211-oxlint-clean.md. A finding that is right but should stay is allowed on its own line with
+  // `// oxlint-disable-next-line <rule>` and a sentence saying why. Never weaken a test to satisfy a rule.
   "plugins": ["eslint", "typescript", "react", "unicorn", "oxc"],
-  "rules": {
-    "typescript/no-floating-promises": "warn",
-    "typescript/no-misused-promises": "warn",
-    "react/exhaustive-deps": "warn",
-    "eslint/no-unused-vars": ["warn", { "ignoreRestSiblings": true, "argsIgnorePattern": "^_", "varsIgnorePattern": "^_", "caughtErrorsIgnorePattern": "^_" }],
-    "react/rules-of-hooks": "error"
+  "categories": {
+    // Code that is outright wrong or useless: all of it, in every plugin above.
+    "correctness": "error",
+    // Code that is most likely wrong. The rules that do not fit this codebase are off below.
+    "suspicious": "error",
+    // Code that could be faster. Same.
+    "perf": "error"
   },
+  "rules": {
+    // ---- On, with a setting or because no category above holds them ----
+    "typescript/no-misused-promises": ["error", {
+      // An async onSubmit or onClick is how handlers are written here, and the tests await the handler's own promise to know
+      // its work is done. A rejection is the handler's business. The rule's other checks stay on.
+      "checksVoidReturn": { "attributes": false }
+    }],
+    "typescript/no-misused-spread": ["error", {
+      // `[...text]` is how this codebase counts and cuts text by code point (a name of at most 80 characters, a title cut at
+      // 120): `.length` splits an emoji in two, and Intl.Segmenter would change every limit the tests pin. Spreading anything
+      // else (a class instance, a promise, a function) is still an error.
+      "allow": ["string", "String"]
+    }],
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "eslint/no-unused-vars": ["error", { "ignoreRestSiblings": true, "argsIgnorePattern": "^_", "varsIgnorePattern": "^_", "caughtErrorsIgnorePattern": "^_" }],
+
+    // ---- Correctness rules that do not fit this codebase ----
+    // Stores, hosts and callbacks here are closures that never read `this`, typed with method signatures (`subscribe(): void`,
+    // `onCancel(): void`), so `useSyncExternalStore(store.subscribe, ...)` and `onClick={p.onCancel}` are how React is wired.
+    // All 233 findings were that; none was a class method that needs its receiver (FromBranch.tsx uses `.call` where one does).
+    "typescript/unbound-method": "off",
+    // The code refuses control characters in what it is given on purpose (`/[\u0000-\u001f\u007f]/` on a name, a site or a
+    // path) and reads terminal escapes. All 53 findings were that.
+    "eslint/no-control-regex": "off",
+    // `for (const fn of [...listeners]) fn()` copies the collection so a listener that unsubscribes itself, or adds another,
+    // does not change what is being walked: without the copy a listener is skipped, repeated or looped on for ever. Most of
+    // the 87 findings were that.
+    "unicorn/no-useless-spread": "off",
+    // The next five are the React Compiler's rules. The app does not use the compiler, and what they flag is deliberate and
+    // pinned by tests: a ref that holds the latest callback, state reset in an effect when a prop changes, `Date.now()` for a
+    // relative time. 195 findings, each fix a change in how a component behaves, not a lint fix.
+    "react/set-state-in-effect": "off",
+    "react/refs": "off",
+    "react/purity": "off",
+    "react/immutability": "off",
+    "react/preserve-manual-memoization": "off",
+    // Every one of the 28 findings was `String(value ?? "")` on an `unknown` (an error that was thrown, an agent's event, a tool
+    // call's arguments): how the code turns whatever it is handed into text for a message. A `${object}` mistake is still
+    // caught by restrict-template-expressions.
+    "typescript/no-base-to-string": "off",
+
+    // ---- Suspicious rules that do not fit this codebase ----
+    // The tsconfigs use the automatic JSX runtime ("jsx": "react-jsx"), so React is never imported. 10,613 findings.
+    "react/react-in-jsx-scope": "off",
+    // Partial fixtures and host replies are cast on purpose (`as never`, `as unknown as T`) and the code checks the shape by
+    // hand where it reads from outside. 2,314 findings.
+    "typescript/no-unsafe-type-assertion": "off",
+    // Real, but 968 redundant casts in 324 files is one mechanical change for a quiet moment (`oxlint --fix`), not a gate to
+    // add while other branches edit the same files.
+    "typescript/no-unnecessary-type-assertion": "off",
+    // Helpers are written inside the closure that uses them (these modules are closure factories), and a helper that moves
+    // out would only need its state passed in. 806 findings.
+    "unicorn/consistent-function-scoping": "off",
+    // `_` marks a name as unused or as private, which no-unused-vars above relies on. 447 findings.
+    "eslint/no-underscore-dangle": "off",
+    // They ask for toSorted and toReversed, which are ES2023, and the tsconfigs target ES2022. The arrays sorted here are
+    // fresh copies. 453 findings.
+    "unicorn/no-array-sort": "off",
+    "unicorn/no-array-reverse": "off",
+    // TypeScript's own noImplicitReturns already covers it, and this one reports a switch that TypeScript knows is exhaustive
+    // as a missing return. 208 findings.
+    "typescript/consistent-return": "off",
+    // A short name reused in a nested callback (`e`, `t`, `s`) is how these files are written. 181 findings.
+    "eslint/no-shadow": "off",
+    // The fakes in tests and the code that wraps one socket or reader use `onmessage =` and `onclose =` on purpose: there is
+    // one handler, and addEventListener would stack a second. 83 findings.
+    "unicorn/prefer-add-event-listener": "off",
+    // They repeat react/exhaustive-deps, which stays on, and flag the reset-on-prop-change effect
+    // (`useEffect(() => setOpen(false), [at])`) and stable state setters. 66 findings.
+    "react/exhaustive-effect-dependencies": "off",
+    "react/memo-dependencies": "off",
+    // `String(x)` and `!!x` at a boundary are there because the host's data is not trusted to be what its type says. 28 findings.
+    "typescript/no-unnecessary-type-conversion": "off",
+    // `map[key] === true` is how a missing key (undefined) is told from false when the index signature does not say so. 27 findings.
+    "typescript/no-unnecessary-boolean-literal-compare": "off",
+    // The loops flagged here wait on a flag (`disposed`, `stopped`, `dirty`) that a callback sets while the loop is awaiting.
+    // The rule cannot see across an await. 16 findings.
+    "eslint/no-unmodified-loop-condition": "off",
+    // The 13 findings are render props (`buttons={(primary) => ...}`) and react-markdown's component map, not components.
+    "react/no-unstable-nested-components": "off",
+    // `class {}` stands in for a constructor in tests (`Channel: class {}`). 12 findings, all in tests.
+    "typescript/no-extraneous-class": "off",
+    // A generic used once is how `field<T>(data, key)` and a typed `invoke<T>` are written, to give the caller its type. 9 findings.
+    "typescript/no-unnecessary-type-parameters": "off",
+    // Test keys are split (`"ghp_" + "a1B2..."`) so a secret scanner does not read the fixture as a real key. 7 findings.
+    "eslint/no-useless-concat": "off",
+    // `new Intl.DateTimeFormat(zone)` is called to find out whether the zone is valid: it throws when it is not. 2 findings.
+    "eslint/no-new": "off",
+    // The only enums are CharCode in two files lifted from VS Code (fuzzy-scorer.ts, link-parsing.ts), whose switches set a plain
+    // number, which is what charCodeAt gives, against the enum's members. 9 findings in one file.
+    "typescript/no-unsafe-enum-comparison": "off",
+    "typescript/no-unsafe-enum-assignment": "off",
+
+    // ---- Perf rules that do not fit this codebase ----
+    // The awaits in loops are in order on purpose (a host call, then the next; a test advancing time step by step), and the
+    // lists are short. 1,146 findings, 889 of them in tests.
+    "eslint/no-await-in-loop": "off",
+    // `rows.map((row) => ({ ...row, done: true }))` on lists of a few dozen. 88 findings.
+    "oxc/no-map-spread": "off",
+    // The lists keyed by position are fixed or only appended to (a diff's lines, a crumb trail, steps), and have no id to use. 63 findings.
+    "react/no-array-index-key": "off",
+    // The constant arrays it wants as Sets have 3 to 10 entries, where includes is as fast. Its fix is marked dangerous. 50 findings.
+    "unicorn/prefer-set-has": "off",
+    // `.filter(...).at(-1)` wants findLast, which is ES2023, and the targets are ES2022. 34 findings, 28 in tests.
+    "unicorn/prefer-array-find": "off",
+    // The defaults are on view functions (`LanesView`, `RunningPanelView`) called with the props a test gives them, and are not
+    // memoised children. 12 findings.
+    "react/no-object-type-as-default-prop": "off"
+  },
+  "overrides": [
+    {
+      // In a test a bare `.sort()` puts both sides of a comparison in the same order, an assertion's message may print any
+      // value, and a model test copies its state on every step. The rules stay on in source, where they decide what a person sees.
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/test/**/*.ts"],
+      "rules": {
+        "typescript/require-array-sort-compare": "off",
+        "typescript/restrict-template-expressions": "off",
+        "oxc/no-accumulating-spread": "off"
+      }
+    }
+  ],
   "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/target/**", "**/gen/**", "**/.wrangler/**"]
 }

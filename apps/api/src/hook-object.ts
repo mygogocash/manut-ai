@@ -195,10 +195,6 @@ export class HookObject extends DurableObject {
   /// when its Redeliver is pressed), so an address kept full longer than that loses it.
   static maxSeen = 1_000;
 
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
-    super(ctx, env);
-  }
-
   private get hookEnv(): HookEnv {
     return this.env as unknown as HookEnv;
   }

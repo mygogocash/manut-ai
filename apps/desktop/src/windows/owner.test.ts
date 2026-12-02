@@ -92,7 +92,7 @@ describe("reading a lane by its id", () => {
     const a = await t.start("Fix A");
     const draft = t.sessions.draft("claude" as never);
     for (const id of ["nope", "", draft]) expect(t.access.read({ kind: "lane", laneId: id }), id).toBeNull();
-    await t.sessions.close(a);
+    t.sessions.close(a);
     expect(t.access.read({ kind: "lane", laneId: a })).toBeNull();
   });
 

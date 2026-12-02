@@ -53,7 +53,7 @@ export function MakeRoutineForm({ shop, team, review, locked, busy, onReview, on
 }) {
   const [values, setValues] = useState<FormValues>(blankForm);
   const [problems, setProblems] = useState<Problems>({});
-  const zones = useMemo(zoneNames, []);
+  const zones = useMemo(() => zoneNames(), []);
   // While the question is open the fields are locked, so what the question says is what is sent.
   const off = locked || review !== null;
   const asksLocked = mustAskFirst(values.action);

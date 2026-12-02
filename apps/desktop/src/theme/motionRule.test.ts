@@ -220,7 +220,7 @@ describe("every stylesheet moves only by the Motion board", () => {
 
   it("lets motion.css alone type the moves, and every move there that plays once stays under a second", () => {
     for (const [name, value] of Object.entries(TOKENS)) {
-      if (!/^--move-/.test(name) || ["--move-shimmer", "--move-pulse", "--move-roll", "--move-loading", "--move-spin"].includes(name)) continue;
+      if (!name.startsWith("--move-") || ["--move-shimmer", "--move-pulse", "--move-roll", "--move-loading", "--move-spin"].includes(name)) continue;
       expect(secondsOf(value), name).toBeLessThanOrEqual(1);
     }
     for (const [name, own] of Object.entries(OWN_MOVES)) {

@@ -774,6 +774,8 @@ export function Composer({
 
   // the controls in the box's row read and write the draft through this (chat/box/boxDraft.ts): the effort card's
   // Ultrathink row puts its visible line into the text, as a person's own edit would
+  // A new object each render is fine here: the controls that read it re-render with this box in any case, and `edit` is a new function each render too.
+  // oxlint-disable-next-line react/jsx-no-constructed-context-values
   const toolsEl = tools ? <BoxDraftContext.Provider value={{ text, set: edit }}>{tools}</BoxDraftContext.Provider> : null;
 
   return (

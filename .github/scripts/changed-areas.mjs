@@ -11,17 +11,17 @@
 //   list too long for one answer from GitHub, a file no rule names, a request that failed.
 //
 // A branch CI has not passed on yet (a helper's, at its first push: the owner, 26 Nov 2026, wanted many agents' branches
-// checked at once) is measured from the newest commit CI passed on main or a pilot branch that is in its history, as
+// checked at once) is measured from the newest commit CI passed on main, alpha or a pilot branch that is in its history, as
 // GitHub's comparison says ("ahead": that commit is an ancestor of the head). That commit's green run saw every file
 // up to it, so only the branch's own changes are new. When none of the last few such commits is an ancestor, every job
 // runs.
 //
-// A push to main or a pilot branch is measured from nearer still when it can be: from a commit another branch's green run
-// checked that the push holds, when fewer files changed since it. That is the head of an item the lead just merged, so the
-// pilot branch does not check the item again (the owner, 30 Nov 2026). Any green commit in a head's history is as safe a
-// starting point as the branch's own.
+// A push to main or alpha (or a pilot branch, frozen since 2 Dec 2026) is measured from nearer still when it can be:
+// from a commit another branch's green run checked that the push holds, when fewer files changed since it. That is the
+// head of an item the lead just merged, so the branch it went into does not check the item again (the owner, 30 Nov
+// 2026). Any green commit in a head's history is as safe a starting point as the branch's own.
 //
-// One run per commit: a branch that CI runs on its pushes (main, pilot/*, cloud/*, and the helpers' feat/*, fix/*,
+// One run per commit: a branch that CI runs on its pushes (main, alpha, pilot/*, cloud/*, and the helpers' feat/*, fix/*,
 // refactor/*, test/*, docs/*, ci/* and chore/*) is checked by that run, so the pull request's run of the same commit
 // skips every job instead of doing the work twice. A pull request from any other branch, or from a fork, has no push
 // run and is checked by its own. A pull request into main runs every job, whatever its branch: main's ruleset requires
@@ -36,14 +36,16 @@ export const AREAS = ["typecheck", "api", "web", "phones", "desktop", "e2e", "ru
 const flags = (on) => Object.fromEntries(AREAS.map((area) => [area, on]));
 const only = (...areas) => ({ ...flags(false), ...Object.fromEntries(areas.map((area) => [area, true])) });
 
-/** The branch prefixes ci.yml runs on a push of (its `on.push.branches`, besides main). */
+/** The branch prefixes ci.yml runs on a push of (its `on.push.branches`, besides main and alpha). */
 export const PUSH_PREFIXES = ["pilot/", "cloud/", "feat/", "fix/", "refactor/", "test/", "docs/", "ci/", "chore/"];
 
 /** The branches ci.yml runs on a push of (its `on.push.branches`). */
-export const pushRuns = (branch) => branch === "main" || PUSH_PREFIXES.some((prefix) => branch.startsWith(prefix));
+export const pushRuns = (branch) => branch === "main" || branch === "alpha" || PUSH_PREFIXES.some((prefix) => branch.startsWith(prefix));
 
-/** The branches items are merged into: a commit CI passed on here is where a new helper's branch is measured from. */
-export const integrates = (branch) => branch === "main" || branch.startsWith("pilot/");
+/** The branches items are merged into: a commit CI passed on here is where a new helper's branch is measured from. Items
+ *  go into alpha since 2 Dec 2026 (the owner: main is production, alpha the early access before it); the pilot branches
+ *  before it are frozen, and alpha holds their green commits, so they stay starting points. */
+export const integrates = (branch) => branch === "main" || branch === "alpha" || branch.startsWith("pilot/");
 
 /** What one changed file needs, or null for a file no rule names, which needs everything. The first rule that matches
  *  decides. */
@@ -169,7 +171,7 @@ export async function decide(run, payload, api) {
 }
 
 /**
- * Where a branch CI has not passed on yet is measured from: the newest commit CI passed on main or a pilot branch that
+ * Where a branch CI has not passed on yet is measured from: the newest commit CI passed on main, alpha or a pilot branch that
  * is an ancestor of the head, with GitHub's comparison of the two, or why every job runs instead.
  *
  * @returns {Promise<string | { base: string, diff: any, from: string }>}
@@ -185,7 +187,7 @@ async function startingPoint(run, api) {
     seen.add(sha);
     candidates.push({ sha, branch: each.head_branch });
   }
-  if (candidates.length === 0) return `${none}, nor on main or a pilot branch lately, so there is nothing to measure from`;
+  if (candidates.length === 0) return `${none}, nor on main, alpha or a pilot branch lately, so there is nothing to measure from`;
   for (const { sha, branch } of candidates.slice(0, MOST_TRIES)) {
     if (sha === run.sha) return `${none}, and this commit is one CI passed on ${branch}, asked for again here`;
     const diff = await api(`/repos/${run.repository}/compare/${sha}...${run.sha}`);
@@ -193,15 +195,15 @@ async function startingPoint(run, api) {
     // it is not a starting point, and an older one is tried.
     if (diff?.status === "ahead") return { base: sha, diff, from: `the newest commit CI passed on ${branch} that ${run.branch} holds` };
   }
-  return `${none}, and none of the last ${Math.min(candidates.length, MOST_TRIES)} commits CI passed on main or a pilot branch is in its history`;
+  return `${none}, and none of the last ${Math.min(candidates.length, MOST_TRIES)} commits CI passed on main, alpha or a pilot branch is in its history`;
 }
 
 /**
- * A nearer starting point for a push to main or a pilot branch: a commit another branch's green run checked that this
+ * A nearer starting point for a push to main, alpha or a pilot branch: a commit another branch's green run checked that this
  * push holds, with fewer files changed since it than since the branch's own last green commit. This is the lead's merge
  * (.claude/skills/lead-merge): an item's branch holds the lead's newest commit and CI passed on its head, and merging it
  * leaves a tree CI already checked, so measured from that head only what came after it (the plan marked, the handoff) is
- * new, where measured from the pilot branch's own last green commit the whole item counted again (the owner, 30 Nov 2026:
+ * new, where measured from the branch's own last green commit the whole item counted again (the owner, 30 Nov 2026:
  * do not check a tree CI already passed). Any commit CI passed on that the head holds is as safe a starting point as the
  * branch's own: its run saw every file up to it, and the comparison lists everything after it. The newest green runs are
  * tried, a few at most, and the one with the fewest changed files wins; with none nearer, the branch's own stays.

@@ -680,13 +680,13 @@ describe("a test run's output", () => {
     it("are not slowed by lines made to look like their summaries, each as long as a line may be", () => {
       const lines = [
         `  ${"1 passing ".repeat(190)}(`,
-        `${"1) ".repeat(600)}`,
-        `${"Ran 1 tests in ".repeat(130)}`,
-        `${"=".repeat(1_999)}`,
-        `${"FAIL: ".repeat(330)}`,
+        "1) ".repeat(600),
+        "Ran 1 tests in ".repeat(130),
+        "=".repeat(1_999),
+        "FAIL: ".repeat(330),
         `  ${"1 failed ".repeat(220)}`,
         `    ${"a › ".repeat(480)}`,
-        `${"OK (".repeat(480)}`,
+        "OK (".repeat(480),
         `${"x ".repeat(300)}test: ${"y ".repeat(300)}`,
       ];
       const out = Array.from({ length: 60 }, () => lines.join("\n")).join("\n");
@@ -759,7 +759,7 @@ describe("a test run's output", () => {
     });
 
     it("is not slowed by lines made to look like a summary, each as long as a line may be", () => {
-      const lines = [`Tests ${"1 passed | ".repeat(170)}`, "= ".repeat(950), `${"1 passed, ".repeat(190)}in`, "ok  ".repeat(480), `${"FAIL ".repeat(380)}`, `● ${"a ".repeat(900)}`];
+      const lines = [`Tests ${"1 passed | ".repeat(170)}`, "= ".repeat(950), `${"1 passed, ".repeat(190)}in`, "ok  ".repeat(480), "FAIL ".repeat(380), `● ${"a ".repeat(900)}`];
       const out = Array.from({ length: 60 }, () => lines.join("\n")).join("\n");
       const at = performance.now();
       readTestOutput(out);
