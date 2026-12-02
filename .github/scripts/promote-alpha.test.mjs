@@ -33,7 +33,7 @@ echo "$*" >> "$GH_LOG"
 case "$1 $2" in
   "api repos/o/r/git/ref/heads/alpha") echo "$ALPHA_NOW" ;;
   "api repos/o/r/compare/main...$GREEN") echo "$AHEAD" ;;
-  "api repos/o/r/rules/branches/main") echo "$RULES" ;;
+  "api --paginate") printf "%s" "$RULE_LINES" ;;
   "api repos/o/r/pulls?state=open&base=main&head=o:alpha") echo "$OPEN_PR" ;;
   "api -X") echo "$NEW_PR" ;;
   "pr merge") ;;
@@ -44,7 +44,9 @@ chmodSync(gh, 0o755);
 
 const GREEN = "a".repeat(40);
 const ciResult = (strict = false) => ({ strict_required_status_checks_policy: strict, required_status_checks: [{ context: "CI result", integration_id: 15368 }] });
-const RULES = JSON.stringify([ciResult()]);
+/** What gh prints for the rules after --jq: one rule's parameters a line, from every page. */
+const lines = (rules) => rules.map((rule) => JSON.stringify(rule)).join("\n");
+const RULES = lines([ciResult()]);
 /** Runs the script as the step would (bash -e) in one scenario, and returns its exit, output and the gh calls made. */
 function promote({ token = "t", alphaNow = GREEN, ahead = "3", rules = RULES, openPr = "", newPr = "8" } = {}) {
   const log = join(scratch, `log-${Math.random().toString(36).slice(2)}`);
@@ -52,7 +54,7 @@ function promote({ token = "t", alphaNow = GREEN, ahead = "3", rules = RULES, op
   const out = spawnSync("bash", ["-e", "-c", script()], {
     encoding: "utf8",
     env: { ...process.env, PATH: `${scratch}:${process.env.PATH}`, GH_LOG: log, GH_TOKEN: token, REPO: "o/r", GREEN,
-      ALPHA_NOW: alphaNow, AHEAD: ahead, RULES: rules, OPEN_PR: openPr, NEW_PR: newPr },
+      ALPHA_NOW: alphaNow, AHEAD: ahead, RULE_LINES: rules, OPEN_PR: openPr, NEW_PR: newPr },
   });
   const calls = readFileSync(log, "utf8").split("\n").filter(Boolean);
   return { status: out.status, stdout: out.stdout, calls };
@@ -78,6 +80,8 @@ describe("promote-alpha.yml (item 200)", () => {
     const { status, calls } = promote();
     assert.equal(status, 0);
     assert.ok(did(calls, "api -X POST repos/o/r/pulls -f title=Release: alpha into main -f head=alpha -f base=main"), calls.join("\n"));
+    // the rules are read from every page, a hundred to a page
+    assert.ok(did(calls, "api --paginate repos/o/r/rules/branches/main?per_page=100 --jq"), calls.join("\n"));
     assert.ok(calls.includes("pr merge 8 --repo o/r --auto --merge"), calls.join("\n"));
     assert.ok(!calls.some((call) => /--squash|--rebase/.test(call)), "never a squash or a rebase");
   });
@@ -106,14 +110,15 @@ describe("promote-alpha.yml (item 200)", () => {
     assert.notEqual(tokenless.status, 0);
     assert.match(tokenless.stdout, /::error::PROMOTE_TOKEN is not set .*Contents, Pull requests and Workflows read and write/);
     assert.deepEqual(tokenless.calls, []);
-    const ruleless = promote({ rules: "[]" });
+    const ruleless = promote({ rules: "" });
     assert.notEqual(ruleless.status, 0);
     assert.match(ruleless.stdout, /::error::main's ruleset does not require "CI result"/);
     assert.ok(untouched(ruleless.calls), ruleless.calls.join("\n"));
     // any strict rule on main, for CI result or another check, in any ruleset, holds every later release (CodeRabbit on #194)
     const lint = { strict_required_status_checks_policy: true, required_status_checks: [{ context: "lint" }] };
+    // lines from every page of the answer, so a strict rule on a later page counts (CodeRabbit on #194)
     for (const rules of [[ciResult(true)], [ciResult(), lint], [ciResult(), ciResult(true)]]) {
-      const strict = promote({ rules: JSON.stringify(rules) });
+      const strict = promote({ rules: lines(rules) });
       assert.notEqual(strict.status, 0, JSON.stringify(rules));
       assert.match(strict.stdout, /::error::a rule on main wants the branch up to date/);
       assert.ok(untouched(strict.calls), strict.calls.join("\n"));

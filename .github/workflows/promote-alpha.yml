@@ -71,8 +71,8 @@ jobs:
             echo "main already holds alpha at $GREEN."
             exit 0
           fi
-          # Every rule that requires checks on main, from every active ruleset, read together.
-          rules=$(gh api "repos/$REPO/rules/branches/main" --jq '[.[] | select(.type == "required_status_checks") | .parameters]')
+          # Every rule that requires checks on main, from every active ruleset and every page of the answer, read together.
+          rules=$(gh api --paginate "repos/$REPO/rules/branches/main?per_page=100" --jq '.[] | select(.type == "required_status_checks") | .parameters' | jq -s .)
           if [ "$(jq '[.[].required_status_checks[]? | select(.context == "CI result")] | length > 0' <<<"$rules")" != "true" ]; then
             echo "::error::main's ruleset does not require \"CI result\", so auto-merge would not wait for CI. Nothing was promoted."
             exit 1
