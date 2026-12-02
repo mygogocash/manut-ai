@@ -107,10 +107,10 @@ jobs:
 
   lint:
     # Oxlint with type information over the three apps' sources and the packages (`pnpm lint`, .oxlintrc.json; item 208,
-    # the owner, 2 Dec 2026: "please maximize Bun, oxlint, orbstack for our project"). An error fails the job, and so CI
-    # result. A warning does not: the tree still has hundreds, and --quiet leaves them out of the log, so a red run shows
-    # the errors alone (in Actions oxlint prints each as an annotation on its line) and the last lines still count
-    # the warnings.
+    # the owner, 2 Dec 2026: "please maximize Bun, oxlint, orbstack for our project"). Since item 211 the tree is clean
+    # and every rule that is on is an error, so any finding fails the job, and so CI result; in Actions oxlint prints
+    # each one as an annotation on its line. There is no --quiet or --deny-warnings: nothing is a warning, and a rule
+    # someone sets to warn later should show in the log, not hide in it.
     #
     # It runs when the type check does, not on every run (the owner, 25 Nov 2026: skip what is not used). Type-aware
     # oxlint reads the same sources and tsconfig files the type check reads, and what else decides its answer, its config
@@ -128,7 +128,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      - run: pnpm lint --quiet
+      - run: pnpm lint
 
   api:
     # vitest in real workerd, then the admin Access contract and the one-origin contract on a local Worker that
