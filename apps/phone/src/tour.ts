@@ -1,0 +1,81 @@
+// The tour (item 240): the app as people get it, driven through the pairing screen and Practice mode with the taps a
+// person makes, and a line at each stop for the Simulator script (scripts/ios-sim.mjs --tour) to take its screenshot.
+// It is in a build only with `VITE_PHONE_TOUR=1`, and it prints through the shell's `spike_report`, which only the
+// shell's `spike` feature has: the app people install has neither.
+import { invoke } from "@tauri-apps/api/core";
+import type { AppStrings } from "../../web/src/app/strings";
+import type { PhoneWords } from "./strings";
+
+const say = (line: string) => invoke("spike_report", { line: `MANUT_TOUR ${line}` }).catch(() => undefined);
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Waits until `find` finds something, or fails naming what it waited for. */
+async function until<T>(find: () => T | null | undefined, what: string, ms = 15_000): Promise<T> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const found = find();
+    if (found) return found;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+/** A stop's line, then a pause long enough for the script to see it in the log and take its screenshot. */
+async function stop(name: string): Promise<void> {
+  await say(`STOP ${name}`);
+  await sleep(2_500);
+}
+
+function button(within: ParentNode, name: string | RegExp): HTMLButtonElement | undefined {
+  return [...within.querySelectorAll("button")].find((b) => {
+    const text = b.textContent?.trim() ?? "";
+    return typeof name === "string" ? text === name : name.test(text);
+  });
+}
+
+function heading(within: ParentNode, name: string): Element | undefined {
+  return [...within.querySelectorAll("h1,h2,h3,h4")].find((h) => h.textContent?.trim() === name);
+}
+
+/** Types into a field as the keyboard does, so React hears it: the value through the element's own setter, then `input`. */
+function type(input: HTMLInputElement, text: string): void {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+export async function runTour(root: HTMLElement, s: AppStrings, words: PhoneWords): Promise<void> {
+  const m = s.mac;
+  const leave = () => root.querySelector<HTMLButtonElement>('[data-testid="phone-leave-practice"]');
+  try {
+    await say(`START ${location.origin} ${innerWidth}x${innerHeight}`);
+    // The first screen of an app with no Mac paired: the code form, and Practice mode offered under it. Reaching it means
+    // the vault plugin answered the page's read (an empty Keychain item, so no Mac).
+    const offer = await until(() => root.querySelector<HTMLElement>('[data-testid="phone-try"]'), "the pairing screen with Try without a Mac");
+    await stop("pairing");
+    (await until(() => button(offer, words.tryWithoutMac), "Try without a Mac")).click();
+    await until(leave, "Leave practice");
+    const field = () => root.querySelector<HTMLInputElement>("#mac-link");
+    await until(field, "practice's code form");
+    await stop("practice");
+    // The field is found again just before typing: React draws a screen after the tap that asked for it returns, so a
+    // field found earlier can be one that has since left the page (the live pages' own, at first).
+    type(await until(field, "practice's code form"), "practice");
+    (await until(() => button(root, m.pair), "Pair")).click();
+    await until(() => root.querySelector('[data-testid="mac-digits"]'), "the four digits");
+    await stop("digits");
+    (await until(() => button(root, m.practiceTypeDigits), "Type them for me")).click();
+    (await until(() => button(root, m.makePasskey), "Make a passkey")).click();
+    // On a phone the Mac's own box fills the first screen, so each stop scrolls to what it shows.
+    (await until(() => heading(root, m.states.needs_you), "the chats")).scrollIntoView({ block: "start" });
+    await stop("chats");
+    (await until(() => button(root, /Shop launch plan/), "the launch chat")).click();
+    (await until(() => button(root, m.allowOnce), "the chat's ask")).scrollIntoView({ block: "center" });
+    await stop("chat");
+    (await until(leave, "Leave practice")).click();
+    await until(() => root.querySelector('[data-testid="phone-try"]'), "the pairing screen again");
+    await stop("left");
+  } catch (error) {
+    await say(`FAIL ${error instanceof Error ? error.message : String(error)}`);
+  }
+  await say("DONE");
+}

@@ -1,6 +1,7 @@
 // The spike build's page (`VITE_PHONE_SPIKE=1`, scripts/ios-sim.mjs): runs the checks in spike/checks.ts in the iOS web
 // view, shows each result on the screen, and hands each to the shell as one line (`spike_report`, src-tauri's feature
-// `spike`), which prints it to the app's standard output, where the Simulator's launch writes it to a file on the Mac.
+// `spike`), which prints it to the app's standard output. Tauri's iOS entry point sends that to the Simulator's system
+// log, where the script reads it.
 // Nothing here is in the app people install: the release build has neither this page nor that command.
 import { runChecks } from "./checks";
 

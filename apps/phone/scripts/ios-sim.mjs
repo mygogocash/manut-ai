@@ -5,7 +5,8 @@
 //
 //   node apps/phone/scripts/ios-sim.mjs [--spike | --tour] [--device <name or UDID>] [--no-build] [--keep-booted]
 //
-// - No mode: the app as people get it; one screenshot once it has settled.
+// - No mode: the app as people get it, for the API in `VITE_API_ORIGIN` (practice only without one); one screenshot once
+//   it has settled.
 // - `--spike`: the spike page (spike/checks.ts) in place of the app. Prints each check's line and fails unless all pass.
 // - `--tour`: the app, driven by its tour (src/tour.ts) through the pairing screen and Practice mode, with a screenshot
 //   at each stop the tour names.
@@ -62,6 +63,9 @@ if (!flag("--no-build")) {
     CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? join(homedir(), "Library/Caches/manut-ai-cargo-target-phone"),
     VITE_PHONE_SPIKE: mode === "spike" ? "1" : "",
     VITE_PHONE_TOUR: mode === "tour" ? "1" : "",
+    // The tour starts where a person with no Mac starts, on the live pairing screen, which a build has only with an API
+    // to reach: the dev API unless another is given. It reads nothing there but the public health answer.
+    VITE_API_ORIGIN: process.env.VITE_API_ORIGIN ?? (mode === "tour" ? "https://dev.manut.xyz" : ""),
   };
   const build = ["--config.verify-deps-before-run=false", "tauri", "ios", "build", "--debug", "--target", "aarch64-sim", "--ci"];
   if (mode !== "app") build.push("--features", "spike");
