@@ -367,7 +367,7 @@ export interface DroppedFile {
   read: () => Promise<Uint8Array>;
 }
 const fileIn = (f: File): DroppedFile => ({ name: f.name || "pasted.png", read: async () => new Uint8Array(await f.arrayBuffer()) });
-export const isWindows = (): boolean => typeof navigator !== "undefined" && /^Win/.test(navigator.platform);
+export const isWindows = (): boolean => typeof navigator !== "undefined" && navigator.platform.startsWith("Win");
 
 /** A file dropped on `el`, or a picture pasted there, goes to `onFiles` (as a system terminal types a dropped file's
  *  path). Plain text pastes stay xterm's own. Shared by TERMINALS (SessionView) and the bottom panel's panes. */

@@ -144,7 +144,7 @@ export const projectsWithOwnWorktrees = (): string[] => Object.keys(allProjectWo
 export function setProjectWorktrees(project: string, patch: { [K in keyof ProjectWorktrees]?: ProjectWorktrees[K] | null }): void {
   const all = { ...allProjectWorktrees() };
   const key = pathKey(project);
-  const own: Record<string, unknown> = { ...(all[key] ?? {}) };
+  const own: Record<string, unknown> = { ...all[key] };
   for (const [k, v] of Object.entries(patch)) {
     if (v === null || v === undefined) delete own[k];
     else own[k] = v;

@@ -162,7 +162,7 @@ export function chordFromEvent(e: Press): Chord | null {
   const code = e.code ?? "";
   if (!CODE.test(code)) return null;
   const c = chord(code, { meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
-  if (!c.meta && !c.ctrl && !c.alt && !/^F/.test(code)) return null;
+  if (!c.meta && !c.ctrl && !c.alt && !code.startsWith("F")) return null;
   return c;
 }
 

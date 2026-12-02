@@ -34,7 +34,7 @@ export function isLaneBranch(name: string): boolean {
 /** A branch returned by git, including an existing branch outside Kit's naming convention. */
 function isBranch(name: string): boolean {
   return !!name && !name.startsWith("-") && name !== "HEAD" && !name.endsWith(".") && !name.includes("..") && !name.includes("@{")
-    && !/[\x00-\x20\x7f~^:?*\[\\]/.test(name) && name.split("/").every((p) => !!p && !p.startsWith(".") && !p.endsWith(".lock"));
+    && !/[\x00-\x20\x7f~^:?*[\\]/.test(name) && name.split("/").every((p) => !!p && !p.startsWith(".") && !p.endsWith(".lock"));
 }
 
 /** What a lane knows of its branch: the one it works on, the branch it was made from, and its own working folder: `dir`, where
