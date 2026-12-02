@@ -42,11 +42,15 @@
   // straight into the encrypted credential vault. The LINE webhook stays
   // unreachable while officeInbound is off, like the Linear one.
   // The model gateway (docs/model-gateway.md): ANTHROPIC_API_KEY is a Wrangler
-  // secret the owner adds (`wrangler secret put ANTHROPIC_API_KEY`); until then
-  // every model call answers 503 not_configured and nothing is sent. Two
-  // optional vars, both the owner's decision: MODEL_SATANG_PER_USD (whole
-  // satang per US dollar, 3500 when unset) and MODEL_DEFAULT_CAP_SATANG (each
-  // shop's monthly cap in satang, 20000 when unset). None is set here yet.
+  // secret the owner adds (`wrangler secret put ANTHROPIC_API_KEY --env dev`);
+  // until then every model call answers 503 not_configured and nothing is
+  // sent. It is never a var, and scripts/one-origin-contract.mjs fails a config
+  // that makes it one. Two optional vars, both the owner's decision:
+  // MODEL_SATANG_PER_USD (whole satang per US dollar, 3500 when unset) and
+  // MODEL_DEFAULT_CAP_SATANG (each shop's monthly cap in satang, 20000 when
+  // unset). Only dev sets one, the cap: 350000, the owner's $100 a month at
+  // 3500 satang a dollar (the owner, 3 Dec 2026, item 102l-4). The rate is set
+  // in no environment, and staging and production set neither.
   // Signing in by email (docs/pilot-api.md, "Signing in by email") is built
   // and off: both of its routes answer email_not_configured until the var
   // EMAIL_SIGN_IN is "on", RESEND_API_KEY is set, EMAIL_FROM_ADDRESS is an
@@ -84,11 +88,12 @@
   // skillLinks as well (default the var SKILL_LINKS, which no environment
   // sets), so pages can be allowed and skills not.
   // Buddy's chat on the owner's session (docs/pilot-api.md, "Chat") is built
-  // and off: POST /v1/chat/messages answers feature_disabled until the
-  // operator turns buddyChat on. Its default, the var BUDDY_CHAT, is unset in
-  // every environment, dev included, as the other switches are: each message
-  // is a model call billed to the shop's cap, so turning it on is the owner's
-  // call. With it on and no ANTHROPIC_API_KEY, a message answers
+  // and answers feature_disabled until the operator's buddyChat switch is on.
+  // Its default, the var BUDDY_CHAT, is "1" in dev only (the owner, 3 Dec 2026,
+  // item 102l-4: real answers in dev, each message a model call billed to the
+  // shop's cap) and unset in staging and production, where turning it on stays
+  // the owner's call. The API reads exactly "1" as on, never "on" (src/index.ts,
+  // featureFlags). With it on and no ANTHROPIC_API_KEY, a message answers
   // not_configured. Its limiter, CHAT_LIMITER, is bound everywhere and counts
   // every call under /v1/chat/ per source address before the owner's session is
   // read, even while the switch is off, since the reads stay open.
@@ -151,6 +156,19 @@
         // The phone relay's kill switch, on in dev only (the owner, 27 Nov
         // 2026, item 78d). Exactly "1" turns it on; anything else is off.
         "RELAY_ENABLED": "1",
+        // Buddy's chat on, in dev only (the owner, 3 Dec 2026, item 102l-4: real
+        // answers in dev). This is the default of the operator's buddyChat
+        // switch, which reads exactly "1" as on; a value saved on the console's
+        // Switches page wins over it. Until the owner puts ANTHROPIC_API_KEY
+        // (`wrangler secret put ANTHROPIC_API_KEY --env dev`) a message answers
+        // not_configured and nothing is sent.
+        "BUDDY_CHAT": "1",
+        // Each shop's monthly model cap in dev, in whole satang (the owner, 3 Dec
+        // 2026, item 102l-4): 350000 is $100 a month at the default rate of 3500
+        // satang a dollar, which is why MODEL_SATANG_PER_USD stays unset here.
+        // The cap is per shop, so the key's own Anthropic workspace, with a $100
+        // monthly spend limit (docs/turning-on.md), is what holds dev as a whole.
+        "MODEL_DEFAULT_CAP_SATANG": "350000",
         // The audience of the Access application "Manut AI dev console"
         // (dev.manut.xyz/ops and dev.manut.xyz/v1/admin, allowing only the
         // owner's email). An audience tag identifies the application and is
