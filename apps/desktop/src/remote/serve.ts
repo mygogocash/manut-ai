@@ -363,6 +363,9 @@ export class Server {
         if (!views) return refuse("not_offered");
         if (name === "view_open") {
           const view = await views.open(device, sessionId, payload as ViewTarget, may);
+          // This session has a view of that preview or simulator already, or one opening (item 110a). Nothing was opened, so
+          // it renews nothing.
+          if (view === null) return refuse("busy");
           current.last = this.#deps.now();
           return [{ t: "done", id, view }];
         }
@@ -370,11 +373,11 @@ export class Server {
         const result = name === "view_input" ? await views.action(device, sessionId, p.view, p.action)
           : await views.closeOwned(device, sessionId, p.view) ? {} : null;
         if (may()) return refuse("level");
-        // A page that was still loading took none of it, and the hold stands: its own word, which the viewer reads as keep your
-        // hold, where `not_taken` says that none stands. Like any refusal it renews nothing.
-        if (result === "loading") return refuse("loading");
-        // Typing into a phone simulator that did not finish (item 110): said by its own word, and it renews nothing.
-        if (result === "uncertain") return refuse("uncertain");
+        // A page still loading, typing that may have arrived in part (item 110), a simulator doing another press or held by
+        // another view, and typing with too many `%s` (item 110a) each took none of it: said by its own word (views.ts
+        // `ViewWord`), which the viewer reads as keep your hold where the machine kept it, where `not_taken` says that none
+        // stands. Like any refusal it renews nothing.
+        if (typeof result === "string") return refuse(result);
         if (result === null) return refuse("not_taken");
         // Looking at a page does not extend permission to act, and neither does letting go of it, which asks nobody: only an
         // opening, Take control, a click and typing renew Work's session grace, or a release would re-arm a lapsed one.
