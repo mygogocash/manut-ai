@@ -62,6 +62,12 @@ for (const env of [undefined, "dev", "staging", "prod"]) {
   // until the owner turns it on.
   assert.deepEqual(api.triggers?.crons, ["0,30 1 * * *"], `${where}: the morning brief's cron trigger`);
   assert.equal(api.vars?.OWNER_LINE, undefined, `${where}: owner messages on LINE stay off until the owner says so`);
+  // Stripe payment links (src/stripe-payments.ts): the switch's default stays unset until the owner says so, and Stripe's
+  // two keys are Wrangler secrets, never vars a config file would show.
+  assert.equal(api.vars?.STRIPE_PAYMENTS, undefined, `${where}: Stripe payment links stay off until the owner says so`);
+  for (const secret of ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"]) {
+    assert.equal(api.vars?.[secret], undefined, `${where}: ${secret} is a Wrangler secret, never a var`);
+  }
   checked++;
 }
 // The owner's choice of host for dev (docs/decisions.md): the API Worker owns dev.manut.xyz as its custom domain.
@@ -88,6 +94,9 @@ for (const [where, limiters] of limiterSets) {
   // Buddy's chat counts 60 calls a minute per source address, as docs/pilot-api.md, "Chat", says.
   assert.deepEqual(limiters.find((limiter) => limiter.name === "CHAT_LIMITER")?.simple, { limit: 60, period: 60 },
     `${where}: CHAT_LIMITER is bound at 60 a minute`);
+  // Stripe's webhook counts 300 deliveries a minute per source address, as LINE's and Linear's do.
+  assert.deepEqual(limiters.find((limiter) => limiter.name === "STRIPE_INBOUND_LIMITER")?.simple, { limit: 300, period: 60 },
+    `${where}: STRIPE_INBOUND_LIMITER is bound at 300 a minute`);
   checked++;
 }
 
@@ -167,7 +176,9 @@ try {
   // 2. The pages Worker on its own.
   const pagesBase = await pages.url;
   let home = "";
-  for (const path of ["/approve/tok_123", "/delete/tok_123", "/join/inv_123", "/ops", "/", "/no-such-page"]) {
+  // `/paid` is where Stripe sends an owner back after paying (docs/pilot-api.md, "Stripe payment links"): a page of the
+  // app like the others, served whether or not Stripe payments are on.
+  for (const path of ["/approve/tok_123", "/delete/tok_123", "/join/inv_123", "/paid", "/ops", "/", "/no-such-page"]) {
     for (const headers of NAVIGATIONS) {
       const html = await assertPage(await pages.fetch(new URL(path, pagesBase), { headers }), `pages ${path}`,
         path.startsWith("/join/"));

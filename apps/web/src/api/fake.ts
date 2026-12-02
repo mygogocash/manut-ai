@@ -50,6 +50,7 @@ import {
   type SignIn,
   type SignInRemoval,
   type SubscriptionPayment,
+  type CheckoutLink,
   type Team,
   type UnlinkedOwner,
   type WebSession,
@@ -229,7 +230,8 @@ type FakeConnection = {
 /// nothing in practice that is not so (Qodo's review of 1 Dec 2026).
 function practiceFlags(): FeatureFlags {
   return { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
-    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: true };
+    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: true,
+    stripePayments: false };
 }
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };
 type FakeAction = Omit<ReplyAction, "approvalUrl"> & {
@@ -1520,6 +1522,15 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
           db.subscriptionPayments.filter((p) => p.tenant === tenant),
           (p) => p.confirmedAt,
         );
+      }),
+
+    // As the API with no Stripe key set: the switch first, then 503 `not_configured` naming the key, before the shop is read.
+    // Practice mode has no Stripe to ask, and a made-up link an operator might hand to a real owner would be worse than none.
+    createSubscriptionCheckout: () =>
+      run((): CheckoutLink => {
+        admin();
+        needsSwitch("stripePayments");
+        throw new ApiError(503, "not_configured", undefined, { setting: "STRIPE_SECRET_KEY" });
       }),
 
     // As the API: only a shop its owner made is added or left out, and asking for what holds records nothing.

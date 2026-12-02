@@ -31,6 +31,7 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     decideDeletion: missing("decideDeletion"),
     recordSubscriptionPayment: missing("recordSubscriptionPayment"),
     listSubscriptionPayments: missing("listSubscriptionPayments"),
+    createSubscriptionCheckout: missing("createSubscriptionCheckout"),
     getGate: missing("getGate"),
     setGateCohort: missing("setGateCohort"),
     listAudit: missing("listAudit"),

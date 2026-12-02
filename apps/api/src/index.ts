@@ -31,6 +31,7 @@ import { peopleRoute, queryNamesSession } from "./people";
 import { timingSafeEqual } from "./timing-safe";
 import { ownerCardOnProposal, ownerLineRoute, OWNER_LINE_WEBHOOK, pruneOwnerLine, runMorningBriefs } from "./owner-line";
 import { pilotRoute } from "./pilot";
+import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
 import { webPushKey } from "./web-push";
@@ -183,6 +184,15 @@ export interface Env {
   TEST_GOOGLE_ORIGIN?: string;
   /// The Google callback, which the owner's browser reaches with no session: one bucket per address.
   GOOGLE_CALLBACK_LIMITER?: RateLimit;
+  /// Stripe payment links for the shop's subscription (stripe-payments.ts; docs/pilot-api.md, "Stripe payment links";
+  /// docs/turning-on.md). Built and off: STRIPE_PAYMENTS is the default of `stripePayments`, which no environment sets.
+  /// STRIPE_SECRET_KEY makes the links and STRIPE_WEBHOOK_SECRET checks Stripe's webhook, two Wrangler secrets
+  /// (`wrangler secret put`), never in config; no environment sets them yet. STRIPE_INBOUND_LIMITER counts the webhook
+  /// per source address before anything is read, as LINE's and Linear's are counted.
+  STRIPE_PAYMENTS?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_INBOUND_LIMITER?: RateLimit;
 }
 
 /// The paths this Worker answers itself. Everything else is a page of the web app.
@@ -246,6 +256,9 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   else if (request.method === "POST" && pathname.startsWith("/v1/inbound/line/")) binding = env.LINE_INBOUND_LIMITER;
   // Manut AI's own LINE webhook (owner-line.ts) shares the shops' limit: LINE delivers both.
   else if (request.method === "POST" && pathname === OWNER_LINE_WEBHOOK) binding = env.LINE_INBOUND_LIMITER;
+  // Stripe's webhook (stripe-payments.ts) reads the switch, which wakes AUTH, before it checks a signature: so it counts
+  // in a bucket of its own first, as LINE's and Linear's do.
+  else if (request.method === "POST" && pathname === STRIPE_WEBHOOK) binding = env.STRIPE_INBOUND_LIMITER;
   // Keep the retired deletion route in its existing ingress bucket, shared with account deletion below. The route
   // itself returns 410 without reading a session or touching tenant data.
   else if (request.method === "DELETE" && pathname === "/v1/tenant/data") binding = env.TENANT_DELETE_LIMITER;
@@ -357,6 +370,8 @@ const ADMIN_METHODS = new Set([
   // The Phase 1 gate: the shop's own subscription payments, and the measurement.
   "POST /v1/admin/pilot/subscription-payments", "GET /v1/admin/pilot/subscription-payments",
   "GET /v1/admin/pilot/gate",
+  // A Stripe payment link for a shop's subscription (stripe-payments.ts), behind stripePayments. The tenant is in the body.
+  "POST /v1/admin/pilot/subscription-checkouts",
   // An operator adds a shop its owner made to the gate's cohort, or leaves it out again (pilot.ts). The tenant is in the body.
   "POST /v1/admin/pilot/gate/cohort",
   // The model gateway (model-gateway.ts): read a shop's month of model spend,
@@ -452,6 +467,10 @@ export type FeatureFlags = {
   /// and Manut AI's LINE Official Account exists; while off, the webhook
   /// answers 404 and nothing is sent.
   ownerLine: boolean;
+  /// Stripe payment links for the shop's subscription (stripe-payments.ts, docs/pilot-api.md "Stripe payment links"): until
+  /// it is on, making a link answers 403 `feature_disabled` and asks Stripe nothing, Stripe's webhook answers 404 and
+  /// records nothing, and the console hides the action. The operator's slip form works either way.
+  stripePayments: boolean;
 };
 
 async function featureFlags(env: Env): Promise<FeatureFlags> {
@@ -466,6 +485,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
     skillLinks: env.SKILL_LINKS === "1",
     buddyChat: env.BUDDY_CHAT === "1",
     ownerLine: env.OWNER_LINE === "1",
+    stripePayments: env.STRIPE_PAYMENTS === "1",
   };
   try {
     const response = await authCall(env, "/flags");
@@ -488,6 +508,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
       skillLinks: typeof dynamic.skillLinks === "boolean" ? dynamic.skillLinks : defaults.skillLinks,
       buddyChat: typeof dynamic.buddyChat === "boolean" ? dynamic.buddyChat : defaults.buddyChat,
       ownerLine: typeof dynamic.ownerLine === "boolean" ? dynamic.ownerLine : defaults.ownerLine,
+      stripePayments: typeof dynamic.stripePayments === "boolean" ? dynamic.stripePayments : defaults.stripePayments,
     };
   } catch {
     return defaults;
@@ -866,6 +887,12 @@ export default {
     const flags = () => featureFlags(env);
     const owner = await ownerLineRoute(request, url, env, ctx, flags);
     if (owner) return owner;
+
+    // Stripe payment links for the shop's subscription (stripe-payments.ts): the operator's link, under the pilot's admin
+    // path, so answered before the pilot's own routes, and Stripe's webhook. The ingress limit and the admin gate already
+    // ran above; both read the stripePayments switch first.
+    const stripe = await stripePaymentsRoute(request, url, env, ctx, flags);
+    if (stripe) return stripe;
 
     // Manut AI pilot (pilot.ts): the LINE webhook, the owner's signed
     // approval link, and the operator console. Its ingress limits and the

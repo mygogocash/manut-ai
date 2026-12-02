@@ -174,6 +174,7 @@ type DeletionView = {
 | `POST /v1/admin/pilot/deletions` | `{ tenant, confirmName }` | A shop that never went live: `DeletedShop`. A live shop: 202 `AwaitingOwner`, deleting nothing. Either way 409 `{ "error": "name_mismatch" }`, deleting nothing, unless `confirmName` is the shop's exact name |
 | `POST /v1/admin/pilot/subscription-payments` | `{ tenant, amountSatang, slipRef, slipNote? }` | `SubscriptionPayment`. 409 `{ "error": "slip_already_recorded" }`, recording nothing, for a slip already recorded for the shop |
 | `GET /v1/admin/pilot/subscription-payments` | `?tenant=` | `{ payments: SubscriptionPayment[] }`, newest first |
+| `POST /v1/admin/pilot/subscription-checkouts` | `{ tenant }` | `CheckoutLink`: a Stripe payment link for the shop's subscription, behind `stripePayments`. 403 `feature_disabled` while it is off, asking Stripe nothing ("Stripe payment links", below) |
 | `GET /v1/admin/pilot/gate` | none | `PilotGate`: every shop's trial, payment and activity, and the cohort against the gate's two lines (below) |
 | `POST /v1/admin/pilot/gate/cohort` | `{ tenant, counted }` | `{ tenant, counted }`: a shop its owner made counted in the gate's cohort, or left out again (below). 409 `{ "error": "not_self_serve" }` for a shop an operator made, which is always counted; 400 `invalid_request` for a body that is not exactly that with a boolean `counted` |
 | `GET /v1/admin/audit` | `?tenant=&before=&limit=` | `AuditPage`: one page of the shop's audit log, newest first ("Audit log", below) |
@@ -328,20 +329,25 @@ type Payment = {
   confirmedAt: string;      // the operator confirms the slip against the shop's bank app
 };
 
-// The shop's own payment to Manut AI, recorded by an operator once the money is seen in Manut AI's bank account.
-// `slipRef` is the reference printed on the bank slip; one slip is recorded once per shop (compared without spaces
-// or capitals). Money is a positive whole number of satang; anything else is refused with 400, never rounded.
+// The shop's own payment to Manut AI, recorded by an operator once the money is seen in Manut AI's bank account, or by
+// Stripe's webhook once Stripe says a payment link was paid ("Stripe payment links", below). `slipRef` is the reference
+// printed on the bank slip, or a Stripe payment's PaymentIntent id (`pi_…`); one slip is recorded once per shop, whichever
+// way it arrived (compared without spaces or capitals). Money is a positive whole number of satang; anything else is
+// refused with 400, never rounded.
 type SubscriptionPayment = {
   id: string;
   tenant: string;
   amountSatang: number;
   slipRef: string;          // trimmed, 1 to 128 characters
   slipNote?: string;        // up to 1,000 characters
+  source?: "stripe";        // only for a payment Stripe's webhook recorded
+  checkoutId?: string;      // and the Stripe payment link it paid (`cs_…`)
   confirmedAt: string;
 };
 
 // The backend's tenant export: tasks with their histories, LINE connection metadata, schedules, consent,
-// attention items and `pilot: { shop, messages, replies, payments, subscriptionPayments, briefs, displayNames }`, where
+// attention items and `pilot: { shop, messages, replies, payments, subscriptionPayments, subscriptionCheckouts, briefs,
+// displayNames }`, where `subscriptionCheckouts` is the shop's Stripe payment links ("Stripe payment links", below), and
 // `shop` carries `trialStartedAt` once the trial has started (and `ownerLineUserId` with `ownerLinkedAt` once its owner
 // linked on LINE), `briefs` is the owner's morning briefs by date ("Owner messages on LINE", below), and `displayNames` is
 // the LINE display names cached for the shop's customers, `{ lineUserId, displayName }[]`. `audit: { entries, missed }`
@@ -548,6 +554,105 @@ type GateLeftOut = {
 };
 ```
 
+## Stripe payment links
+
+The owner's decision of 2 Dec 2026: a shop's ฿499 subscription is paid through Stripe. An operator makes a payment link for
+a shop, the owner pays on Stripe's own page by PromptPay or card, and Stripe's webhook tells the API, which records it as a
+`SubscriptionPayment`. The gate counts it as it counts a slip: what the owner paid, ฿499, whatever Stripe's fee. The slip
+form stays as the fallback. The code is `apps/api/src/stripe-payments.ts` and `apps/api/src/connectors/stripe.ts`; the
+decisions are in `docs/decisions/2026-12-02-stripe-subscription-payments.md`; turning it on is in `docs/turning-on.md`,
+"Stripe payments (test mode first)".
+
+- **The switch.** Everything sits behind `stripePayments` (the Worker var `STRIPE_PAYMENTS`, unset in every environment,
+  and the dynamic flag through `PUT /v1/admin/flags`). While it is off, the operator route answers 403 `feature_disabled`
+  and asks Stripe nothing, the webhook answers an empty 404 and records nothing, and the console hides the action.
+- **Secrets.** `STRIPE_SECRET_KEY`, Stripe's secret API key, travels only in the Authorization header to
+  `api.stripe.com`. `STRIPE_WEBHOOK_SECRET` is the webhook endpoint's signing secret. Both are Wrangler secrets, never in
+  config, a log, a test or a URL.
+- **What moves money.** Nothing here: the owner pays by their own hand on Stripe's page, and making a link sends it to
+  nobody. There are no refunds. One built later is an owner's approval through `packages/approval-core`.
+
+### Operator route
+
+`POST /v1/admin/pilot/subscription-checkouts` with exactly `{ tenant }` makes one Stripe Checkout Session and answers its
+link. The price, the currency and what the owner pays for are the API's, never the request's. The shop keeps the checkout
+(never the link) before the link is answered, so a payment can only arrive for a checkout the shop holds.
+
+| Answer | When |
+| --- | --- |
+| 200 `CheckoutLink` | Stripe made the session asked for, and the shop keeps it |
+| 400 `tenant_required`, `invalid_request` or `invalid_json` | No tenant, anything beside it, or a body that is not JSON |
+| 413 `body_too_large` | The body is over 256 KiB, as the other pilot routes |
+| 403 `{ "error": "feature_disabled", "feature": "stripePayments" }` | The switch is off. Nothing is read and Stripe is not asked |
+| 404 `shop_not_found` or `tenant_deleted` | As the other operator routes |
+| 503 `{ "error": "not_configured", "setting": "STRIPE_SECRET_KEY" }`, or `"WEB_ORIGIN"` | The setting is unset. Stripe is not asked |
+| 502 `stripe_key_rejected` | Stripe answered 401 or 403 to the key |
+| 502 `stripe_refused`, with Stripe's own `stripeCode` when it gave one | Stripe refused the request (another 4xx), for example a payment method the account cannot take. Stripe's message is never passed on |
+| 502 `stripe_unexpected` | Stripe answered with a session other than the one asked for: another amount, currency, mode or shop, or no https page |
+| 503 `stripe_unavailable` | No answer within 10 seconds, a 429 or a 5xx |
+| 503 `checkout_unavailable` | The shop could not keep the checkout, so no link is answered. Nobody has the session's address, and it expires unpaid |
+
+What Stripe is asked: `POST https://api.stripe.com/v1/checkout/sessions`, form-encoded, with a fresh `Idempotency-Key` and
+no `Stripe-Version` (the account's default applies): `mode=payment`; one line of `price_data` in `thb` with `unit_amount`
+49900 (satang: THB has two decimals in Stripe) named "Manut AI subscription"; `payment_method_types` `promptpay` and
+`card`; `metadata[tenant]` on the session and `payment_intent_data[metadata][tenant]` on its PaymentIntent; and
+`success_url` `WEB_ORIGIN/paid`, a page that thanks the owner and reads nothing. No `expires_at`: Stripe's default, 24
+hours.
+
+```ts
+// A Stripe payment link for a shop's subscription. Making one sends it to nobody.
+type CheckoutLink = {
+  checkoutId: string;       // Stripe's Checkout Session id, `cs_…`
+  tenant: string;
+  url: string;              // Stripe's hosted page; the API does not keep it
+  amountSatang: number;     // 49900
+  currency: string;         // "thb"
+  createdAt: string;
+  expiresAt: string;
+};
+
+// What the shop keeps for each link, in the export's `pilot.subscriptionCheckouts`. Never the link itself.
+type SubscriptionCheckout = {
+  id: string;               // `cs_…`
+  tenant: string;
+  amountSatang: number;
+  currency: string;
+  createdAt: string;
+  expiresAt: string;
+  paymentId?: string;       // the SubscriptionPayment Stripe's webhook recorded for it
+  paidAt?: string;
+};
+```
+
+### Public route
+
+`POST /v1/inbound/stripe` is Stripe's webhook: one endpoint for every shop, since each event names its shop in the
+session's metadata. Its answers carry no body. In order:
+
+- `STRIPE_INBOUND_LIMITER`, 300 a minute per source address, before anything is read, as the other webhooks' limits.
+- An empty 404 while the switch is off. Stripe retries a delivery that is not answered 2xx, so a payment made just before
+  the switch went off counts once it is on.
+- An empty 503 while `STRIPE_WEBHOOK_SECRET` is unset, and 413 for a body over 256 KiB.
+- An empty 401 unless `Stripe-Signature` holds a `v1` signature that matches: HMAC-SHA256, in hex, of `t`, `.` and the raw
+  body under `STRIPE_WEBHOOK_SECRET`, compared in constant time with every `v1` (two while a secret is being rolled), with
+  `t` within 300 seconds of now either way. `v0` and every other entry are ignored.
+- An empty 200, recording nothing, for a signed event that carries no paid session of a shop's: another type, a session
+  not paid yet, another mode, no tenant or one not shaped as a shop's, or a body that is not JSON. Stripe may send other
+  integrations' events on the same account here.
+- For `checkout.session.completed` with `payment_status: "paid"`, or `checkout.session.async_payment_succeeded`: the shop
+  records one `SubscriptionPayment`, with `slipRef` the session's PaymentIntent, `source: "stripe"` and `checkoutId`, in
+  one write with the checkout marked paid and the audit entry, then an empty 200. At most once per checkout and once per
+  PaymentIntent: the second of the two events, Stripe's retries, a replayed copy and a slip typed by hand with the same
+  reference record nothing.
+- A paid session counts only for a checkout the shop keeps, in that checkout's currency and amount. Otherwise nothing is
+  recorded and the shop's audit log gets `subscription_payment.refused`, with `reason` `unknown_checkout`, `wrong_currency`
+  or `wrong_amount` and the amount Stripe reported. The answer is still 200: a retry cannot change a signed event. A shop
+  that is gone is 200 as well.
+- An empty 503 when the shop's records could not be reached, so Stripe tries again.
+
+The webhook reads Stripe's classic (snapshot) events, `{ id, object: "event", type, data: { object } }`. An endpoint made
+for thin events gets nothing recorded.
+
 ## Audit log
 
 Each shop has one append-only log of who did what and when, kept in the shop's TenantObject beside its other
@@ -609,7 +714,9 @@ What is written, and by whom:
 | `shop.made_by_owner` | the owner's linked account, by its id, in the write that makes the shop, beside `owner.linked` and `owner.session_opened` by the same account ("Making a shop of your own") | `ownerAccountId` | `ok` |
 | `line.connected` | operator | `connectionId`, and `previousConnectionId` when it replaced one | `ok` |
 | `reply.proposed` | operator | `taskId`, `actionId`, `messageId` | `ok` |
-| `payment.recorded`, `subscription_payment.recorded` | operator | `paymentId`, with `amountSatang` | `ok` |
+| `payment.recorded`, `subscription_payment.recorded` | operator; system for a payment Stripe's webhook recorded | `paymentId`, with `amountSatang`; and `checkoutId` for a Stripe payment | `ok` |
+| `subscription_checkout.created` | operator, when a Stripe payment link is made ("Stripe payment links") | `checkoutId`, with `amountSatang` | `ok` |
+| `subscription_payment.refused` | system, for a signed paid session that cannot count | `checkoutId`, with the `amountSatang` Stripe reported | `refused`, with `reason` `unknown_checkout`, `wrong_currency` or `wrong_amount` |
 | `model.cap_set`, `model.cap_cleared` | operator | none; a cap set carries `amountSatang` | `ok` |
 | `model.cap_near`, `model.cap_reached` | system, when a Bangkok month's charged model spend first reaches 80% of the shop's cap, and 100%, in the same write as the charge or cap change that got it there (`docs/model-gateway.md`, "Alerts near the cap") | `month`; carries the cap it was measured against as `amountSatang` | `ok` |
 | `deletion.requested` | operator | `confirmationId` for a live shop | `awaiting_owner` for a live shop; `ok` for one deleted at once, which the deletion then wipes with the rest |

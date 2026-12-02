@@ -103,6 +103,18 @@ describe("capability flags and kill switches", () => {
     expect(((await (await adminGet()).json()) as { ownerLine?: boolean }).ownerLine).toBe(false);
   });
 
+  it("keeps stripePayments off by default, and only the operator turns it on", async () => {
+    // wrangler.test.json sets no STRIPE_PAYMENTS, and scripts/one-origin-contract.mjs checks that no deployed environment
+    // does, so no payment link is made and Stripe's webhook records nothing until the operator turns it on.
+    const initial = (await (await adminGet()).json()) as { stripePayments?: boolean };
+    expect(initial.stripePayments).toBe(false);
+    expect((await admin({ stripePayments: "yes" } as unknown as Record<string, unknown>)).status).toBe(400);
+    expect((await admin({ stripePayments: true })).status).toBe(200);
+    expect(((await (await adminGet()).json()) as { stripePayments?: boolean }).stripePayments).toBe(true);
+    expect((await admin({ stripePayments: false })).status).toBe(200);
+    expect(((await (await adminGet()).json()) as { stripePayments?: boolean }).stripePayments).toBe(false);
+  });
+
   it("reads back routine and write flags", async () => {
     expect((await admin({ officeRoutines: false, officeExternalWrites: false })).status).toBe(200);
     const view = (await (await adminGet()).json()) as {
