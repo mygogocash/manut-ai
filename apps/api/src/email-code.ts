@@ -14,8 +14,8 @@
 /// many codes went out today across every address, and how many from each source.
 
 import { usableSecret } from "./approval-link";
-import { normalizeEmail, sha256Hex } from "./auth";
-import { senderFor, type CodeEmail, type EmailSender, type SenderEnv } from "./email-sender";
+import { sha256Hex } from "./auth";
+import { plainAddress, senderFor, type CodeEmail, type EmailSender, type SenderEnv } from "./email-sender";
 import { hasExactly } from "./people";
 
 /// A code works for ten minutes from when it was sent.
@@ -99,20 +99,22 @@ export function codeKey(account: string): string {
 }
 
 /// The address a code request names, normalized as Apple's verified email is (auth.ts), when the body is exactly
-/// `{ email }`. Null for anything else, which the route answers `invalid_request`.
+/// `{ email }` and the address can stand alone as one mailbox (email-sender.ts, `plainAddress`). Null for anything else,
+/// which the route answers `invalid_request`: an address such as "x<victim@example.org>" would reach someone else's
+/// mailbox at Resend while every limit counted it as an address of its own.
 export function codeRequestAddress(body: unknown): string | null {
   if (!isRecord(body) || !hasExactly(body, ["email"])) return null;
-  return normalizeEmail(body.email) ?? null;
+  return plainAddress(body.email);
 }
 
 /// What an exchange by email names, when the body is exactly `{ provider: "email", email, code, deviceId }` with an
-/// address, six digits and a device id. Null for anything else: a code that is not six digits cannot be right, so it is
-/// refused as a request and never counts as a wrong try.
+/// address a code can be asked for (`codeRequestAddress`), six digits and a device id. Null for anything else: a code
+/// that is not six digits cannot be right, so it is refused as a request and never counts as a wrong try.
 export function emailExchange(body: unknown): { address: string; code: string; deviceId: string } | null {
   if (!isRecord(body) || !hasExactly(body, ["provider", "email", "code", "deviceId"]) || body.provider !== "email") {
     return null;
   }
-  const address = normalizeEmail(body.email);
+  const address = plainAddress(body.email);
   if (!address || typeof body.code !== "string" || !CODE_SHAPE.test(body.code)) return null;
   const deviceId = body.deviceId;
   if (typeof deviceId !== "string" || deviceId.length === 0 || deviceId.length > DEVICE_ID_MAX) return null;

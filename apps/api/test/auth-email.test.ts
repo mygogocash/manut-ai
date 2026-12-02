@@ -405,6 +405,31 @@ describe("how often a code is sent", () => {
     expect(JSON.stringify(day)).not.toContain("192.0.2");
   });
 
+  it("refuses an address a mail header would read as someone else's mailbox, and keeps and sends nothing", async () => {
+    const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "never" }));
+    const outbox = testOutbox().length;
+    for (const email of ["x<victim@baanmali.example>", "a,victim@baanmali.example", "\"a\"@baanmali.example"]) {
+      // Through the Worker, which answers before waking the auth object...
+      const asked = await askCode(email);
+      expect(asked.status, email).toBe(400);
+      expect(await asked.json()).toEqual({ error: "invalid_request" });
+      const exchanged = await signInWith(email, "123456");
+      expect(exchanged.status, email).toBe(400);
+      expect(await exchanged.json()).toEqual({ error: "invalid_request" });
+      // ...and in the auth object, which checks for itself, with Resend as the sender.
+      const stub = bindings.AUTH.get(bindings.AUTH.idFromName(`email-decorated-${crypto.randomUUID()}`));
+      const answer = await runInDurableObject(stub, async (_instance, state) => {
+        const object = new AuthObject(state, envWith({ TEST_EMAIL_OUTBOX: undefined, RESEND_API_KEY: RESEND_KEY }));
+        const response = await object.fetch(new Request("https://auth/email-code", { method: "POST",
+          headers: { "x-code-source": "192.0.2.60" }, body: JSON.stringify({ email }) }));
+        return { status: response.status, body: await response.json(), kept: (await state.storage.list()).size };
+      });
+      expect(answer, email).toEqual({ status: 400, body: { error: "invalid_request" }, kept: 0 });
+    }
+    expect(fetched).not.toHaveBeenCalled();
+    expect(testOutbox().length).toBe(outbox);
+  });
+
   it("refuses an ask the Worker names no source for, and keeps nothing", async () => {
     const stub = bindings.AUTH.get(bindings.AUTH.idFromName(`email-sourceless-${crypto.randomUUID()}`));
     for (const headers of [{}, { "x-code-source": "" }, { "x-code-source": "x".repeat(65) }]) {

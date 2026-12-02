@@ -96,7 +96,7 @@ Resend account and a domain verified in it (`docs/turning-on.md`); until then bo
   LINE Login (a LINE Login channel on the owner's LINE account), and LINE work is parked by the owner.
 - An email invite works only for a helper whose Apple ID verifies that same address. Someone who chose Apple's "Hide My
   Email" signs in with a relay address and sees `wrong_account`. Signing in by email itself is built, off until the
-  owner turns it on (above): it needs the owner's yes, the Workers Paid plan and a sending domain the owner controls.
+  owner turns it on (above): it needs the owner's yes, a Resend account and a domain verified in it.
 
 ## The helper's session
 

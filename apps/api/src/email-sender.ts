@@ -48,16 +48,25 @@ export type SenderEnv = {
 /// The name an email comes from when the owner sets an address but no name: the product's own.
 const DEFAULT_SENDER_NAME = "Manut AI";
 const SENDER_NAME_MAX = 64;
-/// Characters that end or reshape an address inside Resend's `from`, "Name <address>". The address check below refuses
-/// them, as normalizeEmail does a blank or a second `@`, so the address in `from` is the one the owner set.
+/// Characters that end or reshape an address in a mail header, where Resend reads `from` and `to`.
 const ADDRESS_BREAKERS = /[<>()[\]\\,;:"]/;
+
+/// An address as it may stand alone as one mailbox in a header: normalized as Apple's verified email is (auth.ts), and
+/// holding none of the characters above, as normalizeEmail already refuses a blank or a second `@`. Null for anything
+/// else. Resend reads `to` and `from` as header text, where "x<victim@example.org>" is a name and someone else's mailbox,
+/// so both the sender's address and every address a code goes to must pass this (email-code.ts, `codeRequestAddress`
+/// and `emailExchange`). Cloudflare's binding took the address as a field of its own, so this had no need to exist.
+export function plainAddress(value: unknown): string | null {
+  const email = normalizeEmail(value);
+  return email && !ADDRESS_BREAKERS.test(email) ? email : null;
+}
 
 /// Who codes come from, or null until the owner's address is an address. An unset name is the product's; a name that is
 /// too long or holds a control character (a line break would end a mail header) leaves sending unconfigured rather than
 /// sending under a name nobody chose.
 export function senderOf(env: SenderEnv): Sender | null {
-  const email = normalizeEmail(env.EMAIL_FROM_ADDRESS);
-  if (!email || ADDRESS_BREAKERS.test(email)) return null;
+  const email = plainAddress(env.EMAIL_FROM_ADDRESS);
+  if (!email) return null;
   if (env.EMAIL_FROM_NAME === undefined) return { email, name: DEFAULT_SENDER_NAME };
   const name = env.EMAIL_FROM_NAME.trim();
   if (!name || name.length > SENDER_NAME_MAX || /[\u0000-\u001f\u007f]/.test(name)) return null;

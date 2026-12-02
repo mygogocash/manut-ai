@@ -2112,7 +2112,9 @@ Body exactly `{ email }`. It is limited per source address, an IPv4 address or a
 before anything is read (`AUTH_CODE_LIMITER`, 10 a minute, keyed and configured as the exchange's limiter): 429
 `rate_limited` with `retry-after: 60`, or 503 `rate_limit_unavailable` without the binding or a source. The address is
 normalized as Apple's verified email is: trimmed and lower-cased, at most 254 characters, one `@` between two parts with
-no spaces.
+no spaces. It must also hold none of `<>()[]\,;:"`, as the exchange's must: Resend reads the recipient as header text,
+where `x<victim@example.org>` is a name and someone else's mailbox, which every limit here would have counted as an
+address of its own (`plainAddress`, `apps/api/src/email-sender.ts`).
 
 How many codes go out (24 Nov 2026; `docs/decisions.md`), each counted when it is sent, in one auth object transaction
 with the address's record, against the source the ingress limit counted:
@@ -2129,7 +2131,7 @@ with the address's record, against the source the ingress limit counted:
 | 200 | `{ sent: true, expiresIn: 600, resendIn: 60 }` | A code went to the email service (Resend) for the address. The same for every address: nothing here looks the address up, so the answer cannot say whether Manut AI or any shop knows it, and it never waits for the email or says what the service did with it |
 | 429 | `{ error: "too_many_codes", retryAfter }`, with `retry-after` | The address had a code in the last minute, or ten in the last 24 hours asked from this source, or thirty from every source; or this source had twenty sent today. `retryAfter` is whole seconds until one may be sent, after every limit that holds |
 | 503 | `{ error: "codes_paused", retryAfter }`, with `retry-after` | Three hundred codes went out today across every address. Codes are paused for everyone until midnight in Bangkok, which `retryAfter` counts down to. Nothing is sent or kept |
-| 400 | `{ error: "invalid_request" }` | The body is not exactly `{ email }` with an address |
+| 400 | `{ error: "invalid_request" }` | The body is not exactly `{ email }` with an address, or the address holds a character of `<>()[]\,;:"` |
 | 400 | `{ error: "email_not_configured" }` | Email sign-in is off, above |
 | 411, 413 | `length_required`, `body_too_large` | As the exchange |
 | 415 | `{ error: "json_required" }` | The body is not sent as `application/json` ("Security rules", above), as another site can make a browser send it. Nothing is counted or sent |

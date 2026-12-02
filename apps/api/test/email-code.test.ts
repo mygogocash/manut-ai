@@ -8,7 +8,8 @@ import {
   sixDigitCode, SOURCE_DAILY_CODES, tryCode, type CodeDay, type CodeRecord, type EmailSignInEnv,
 } from "../src/email-code";
 import {
-  deliver, EmailSendError, failureOf, fromField, RESEND_EMAILS_URL, senderFor, senderOf, testOutbox, type EmailSender,
+  deliver, EmailSendError, failureOf, fromField, plainAddress, RESEND_EMAILS_URL, senderFor, senderOf, testOutbox,
+  type EmailSender,
 } from "../src/email-sender";
 
 // The rules of signing in by email (email-code.ts) and its sender port (email-sender.ts), without storage: a code of six
@@ -324,6 +325,21 @@ describe("the address and the identity", () => {
     }
   });
 
+  /// Addresses with one `@` and no blank, which normalizeEmail takes, that a mail header reads as a name and a mailbox,
+  /// two mailboxes, a comment or a quoted part (Qodo's review of PR #134).
+  const DECORATED = ["x<victim@example.org>", "victim@example.org>", "<victim@example.org", "a,victim@example.org",
+    "a;victim@example.org", "a:victim@example.org", "(note)victim@example.org", "\"a\"@example.org",
+    "victim@[192.0.2.1]", "a\\b@example.org"];
+
+  it("asks no code for an address a mail header would read as more than one plain mailbox", () => {
+    for (const email of DECORATED) {
+      expect(normalizeEmail(email), email).toBe(email);
+      expect(plainAddress(email), email).toBeNull();
+      expect(codeRequestAddress({ email }), email).toBeNull();
+    }
+    expect(plainAddress(" Mint+Shop@BaanMali.Example ")).toBe("mint+shop@baanmali.example");
+  });
+
   it("takes exactly a provider, an address, six digits and a device id to sign in", () => {
     const good = { provider: "email", email: "Mint@BaanMali.Example", code: "012345", deviceId: "device-1" };
     expect(emailExchange(good)).toEqual({ address: "mint@baanmali.example", code: "012345", deviceId: "device-1" });
@@ -331,6 +347,7 @@ describe("the address and the identity", () => {
       { ...good, provider: "apple" }, { ...good, code: "12345" }, { ...good, code: "1234567" }, { ...good, code: "12 345" },
       { ...good, code: 12345 }, { ...good, code: "١٢٣٤٥٦" }, { ...good, deviceId: "" }, { ...good, deviceId: "d".repeat(129) },
       { ...good, email: "nobody" }, { ...good, tenant: "email:x" }, { provider: "email", email: good.email, code: good.code },
+      ...DECORATED.map((email) => ({ ...good, email })),
     ]) {
       expect(emailExchange(body)).toBeNull();
     }
