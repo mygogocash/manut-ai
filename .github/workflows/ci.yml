@@ -510,11 +510,16 @@ jobs:
       - name: Every job that ran passed
         env:
           RESULTS: ${{ toJSON(needs) }}
+          # Into main every job runs (changed-areas.mjs), so there a skipped job fails it too: a cancel arriving after
+          # the shards passed skips the Playwright summary, whose report check must not be lost (CodeRabbit's third
+          # review of #145). The same condition as the job's name: this is the run named "CI result".
+          EVERY_JOB: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
         run: |
           node -e '
             const jobs = Object.entries(JSON.parse(process.env.RESULTS));
+            const passed = process.env.EVERY_JOB === "true" ? ["success"] : ["success", "skipped"];
             for (const [job, { result }] of jobs) console.log(`${job}: ${result}`);
-            const bad = jobs.filter(([, { result }]) => result !== "success" && result !== "skipped");
+            const bad = jobs.filter(([, { result }]) => !passed.includes(result));
             if (bad.length) {
               console.log(`::error::${bad.map(([job, { result }]) => `${job} ${result}`).join(", ")}`);
               process.exit(1);

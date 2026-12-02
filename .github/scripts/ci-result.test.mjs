@@ -49,9 +49,10 @@ function script() {
   return m[1];
 }
 
-/** Runs the job's script with `needs` as GitHub gives it (each job's result), and says how it ended. */
-function run(needs) {
-  return spawnSync(process.execPath, ["-e", script()], { env: { ...process.env, RESULTS: JSON.stringify(needs) }, encoding: "utf8" });
+/** Runs the job's script with `needs` as GitHub gives it (each job's result), as a run into main or any other, and says how
+ *  it ended. */
+function run(needs, intoMain = false) {
+  return spawnSync(process.execPath, ["-e", script()], { env: { ...process.env, RESULTS: JSON.stringify(needs), EVERY_JOB: String(intoMain) }, encoding: "utf8" });
 }
 const each = (result) => Object.fromEntries(others.map((id) => [id, { result, outputs: {} }]));
 
@@ -84,6 +85,17 @@ describe("ci.yml's result job, the check main requires (item 194)", () => {
     const two = run({ ...each("success"), changes: { result: "failure", outputs: {} }, rust: { result: "cancelled", outputs: {} } });
     assert.equal(two.status, 1);
     assert.match(two.stdout, /::error::changes failure, rust cancelled/);
+  });
+
+  it("into main, where every job runs, fails on a skipped job too, as on a cancel that skipped the Playwright summary", () => {
+    // the run named "CI result" (a pull request into main) is the run that sets EVERY_JOB
+    assert.match(resultJob(), /^ {10}EVERY_JOB: \$\{\{ github\.event_name == 'pull_request' && github\.base_ref == 'main' \}\}$/m);
+    assert.equal(run(each("success"), true).status, 0);
+    const skipped = run({ ...each("success"), "e2e-summary": { result: "skipped", outputs: {} } }, true);
+    assert.equal(skipped.status, 1);
+    assert.match(skipped.stdout, /::error::e2e-summary skipped/);
+    // elsewhere a skipped job could not see the change, and passes
+    assert.equal(run({ ...each("success"), "e2e-summary": { result: "skipped", outputs: {} } }, false).status, 0);
   });
 
   it("sees a job however its key is written, so a job left out of needs cannot hide", () => {
