@@ -286,6 +286,22 @@ describe("a pull request", () => {
   it("runs everything when its commits cannot be read", async () => {
     assert.deepEqual(on((await decide(run, {}, github().api)).areas), every);
   });
+
+  // main's ruleset requires this run's CI result (item 194), and GitHub reads a pull request's test merge commit first, so a
+  // run that skipped everything would pass the rule whether or not the push run did (CodeRabbit's finding on #145).
+  it("into main, is checked by its own run even from a branch CI runs on a push of", async () => {
+    const changed = files("apps/web/src/App.tsx");
+    for (const ref of ["alpha", "pilot/week-1", "feat/lane-diff"]) {
+      const { api, asked } = github({ changed });
+      const { areas, why } = await decide(run, pr({ sha: HEAD, ref, repo: { full_name: REPO } }, { sha: BASE, ref: "main", repo: { full_name: REPO } }), api);
+      assert.deepEqual(on(areas), ["api", "phones", "typecheck", "web"], ref);
+      assert.deepEqual(asked, [`/repos/${REPO}/compare/${BASE}...${HEAD}`], ref);
+      assert.doesNotMatch(why, /would repeat it/, ref);
+    }
+    // into any other branch the push run still checks it, so this run does not repeat the work
+    const { api } = github({ changed });
+    assert.deepEqual(on((await decide(run, pr({ sha: HEAD, ref: "feat/lane-diff", repo: { full_name: REPO } }, { sha: BASE, ref: "alpha", repo: { full_name: REPO } }), api)).areas), []);
+  });
 });
 
 describe("any other start", () => {

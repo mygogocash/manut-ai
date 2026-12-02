@@ -23,8 +23,9 @@
 //
 // One run per commit: a branch that CI runs on its pushes (main, pilot/*, cloud/*, and the helpers' feat/*, fix/*,
 // refactor/*, test/*, docs/*, ci/* and chore/*) is checked by that run, so the pull request's run of the same commit
-// skips every job instead of doing the work twice. A pull request from any other branch, or from a fork, has no push run
-// and is checked by its own.
+// skips every job instead of doing the work twice. A pull request from any other branch, or from a fork, has no push
+// run and is checked by its own. A pull request into main is checked by its own run too, whatever its branch: main's
+// ruleset requires that run's CI result (item 194).
 
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -122,7 +123,11 @@ export async function decide(run, payload, api) {
     if (run.event === "pull_request") {
       const pr = payload?.pull_request;
       if (!pr?.head?.sha || !pr?.base?.sha) return all("the pull request's commits could not be read");
-      if (pr.head.repo?.full_name === run.repository && pushRuns(pr.head.ref ?? "")) {
+      // A pull request into main is checked by its own run, never left to the push run of its branch. main's ruleset
+      // requires this run's CI result (item 194), and GitHub reads the checks of a pull request's test merge commit
+      // before its head's. A run that skipped every job here would pass the rule whether or not the push run did
+      // (CodeRabbit's finding on #145). Measured from main's commit, it runs what the pull request changes.
+      if (pr.base.ref !== "main" && pr.head.repo?.full_name === run.repository && pushRuns(pr.head.ref ?? "")) {
         return { areas: flags(false), why: `No job runs here: the push to ${pr.head.ref} runs CI for this commit, and this run would repeat it.` };
       }
       base = pr.base.sha;
