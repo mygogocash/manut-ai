@@ -20,7 +20,9 @@ Manut AI. Nothing in the product changes with this document. Its calls are rows 
   for now, and every screen.
 - **The first move is small: adopt, do not reset.** A page that loads takes up the chats the app's process still runs,
   through the replay protocol item 153h built for kept lanes, instead of stopping them. That alone keeps an agent, its turn
-  and its ask through a reload or a crash of the page.
+  and its ask through a reload or a crash of the page. A turn that ends during the reload keeps its answer; until row 219
+  only its follow-ups that are safe late run (the finished mark, the notification, the title), and the chat says the rest
+  did not.
 - **Asks still settle once, through one rule set.** The core holds each agent ask as an approval-core record, settles it
   once, and only then tells the agent, as kept lanes already do in the page (`sessions/daemonLaneAsks.ts`).
   `packages/approval-core` stays TypeScript for the web app and the API; a Rust port of its 321 lines of rules and the
@@ -33,7 +35,8 @@ Manut AI. Nothing in the product changes with this document. Its calls are rows 
   `ts-rs` for writing the protocol's types once. Its process handling repeats what the core already does, and its Seatbelt
   profiles belong to a separate, later sandbox item (row 223).
 - **Measure before and after** (row 212): a reload mid-turn, memory, start time, and a phone's session with the window
-  hidden, plus how often the page reloads or crashes at all.
+  hidden, plus how often the page reloads or crashes at all and how many asks reach a person that Kit's dial would have
+  answered.
 - **Not worth it if** the numbers show the page seldom reloads or crashes and a hidden page keeps serving the phone well,
   or if the adapters cannot keep their state through an adoption. The first moves (212 to 216) are worth having even
   then; the rest should wait for the numbers.
@@ -162,7 +165,7 @@ until its own cases are shared (row 222).
 
 | Today in the page | In the core | Row |
 | --- | --- | --- |
-| Every chat stopped on load (`reset()`); the page's `Channel` as the only listener | `session_core::live`: a chat's listener can be replaced, a bounded record of what it sent, `chat_list` and `chat_adopt` | 213 |
+| Every chat stopped on load (`reset()`); the page's `Channel` as the only listener | `session_core::live`: a chat's listener can be replaced, a bounded record of what it sent and of where the part no page saw begins, `chat_list` and `chat_adopt` | 213 |
 | Every terminal the page started stopped on load | the same for pseudo-terminals, with the ring and modes the daemon already has (153c) | 214 |
 | approval-core's rules exist only in TypeScript | `session_core::asks`: the rules in Rust, passing the package's own exported cases | 215 |
 | An agent's ask is a card, and a request in its adapter's map | each ask an approval-core record in the core, settled once and then delivered; the `power_busy` edges and the end-of-turn notification from the core | 216 |
@@ -363,7 +366,7 @@ first move and again after each.
 | Row | The move | Pins first | Measure after |
 | --- | --- | --- | --- |
 | 212 | Measures, and nothing moved | (none) | The baseline below |
-| 213 | Adopt, do not reset: chats | A reload stops every chat (the `reset` tests, `e2e/window-bootstrap.spec.ts`); a kept lane's replay shows one card and only a press answers (`e2e/daemon-lanes.spec.ts`) | A reload mid-turn: the same process, the turn goes on, the ask shows once |
+| 213 | Adopt, do not reset: chats | A reload stops every chat (the `reset` tests, `e2e/window-bootstrap.spec.ts`); a kept lane's replay shows one card and only a press answers (`e2e/daemon-lanes.spec.ts`); a replay runs no follow-up (`sessions.ts:630`, `659-661`) | A reload mid-turn: the same process, the turn goes on, the ask shows once; a turn that ends during the reload is marked finished once and says what did not run |
 | 214 | Adopt, do not reset: terminals | What `session_close_all` stops today, and the daemon's attach tests | A terminal redrawn after a reload, its program still running |
 | 215 | approval-core's rules in Rust, one case file | The package's own suite, unchanged | Both suites green on the one file; a mutant of each side fails |
 | 216 | Asks in the core | 163e's guard (`settleOnce.test.ts`), the phone's Allow, Kit's answers, the kept lane's replay | An ask answered from the card, the phone and a window settles once; a reload mid-ask keeps it |
@@ -372,8 +375,20 @@ first move and again after each.
 | 219 | Turn-end work in the core | The steer queue's tests, Rewind's, a workflow's next step | A turn that ends during a reload: its held message goes, its Rewind point exists, its title comes once |
 | 220 | The second window reads the core | 163's window tests and specs | A main reload no longer closes the window |
 | 221 | The phone's host reads the core | Row 206's tests | A phone's list, open and Allow with the window hidden for an hour |
-| 222 | Kit's dial: its cases shared | `code/command` and `kitAsks` tests | How many asks a phone sees that the dial would have answered |
+| 222 | Kit's dial: its cases shared | `code/command` and `kitAsks` tests | None of its own: whether to port the dial reads row 212's count of asks the dial would have answered, after rows 216 and 221 |
 | 223 | A Seatbelt profile around a lane's agent: a study and a spike, apart from the moves above | (none; a switch that stays off) | What Claude Code and Codex can still do inside it |
+
+**Between rows 213 and 219, a turn that ends while no page listens.** Row 213 replays to an adopting page under 153h's
+rule, so nothing automatic runs twice: a replayed event rebuilds state only (`sessions.ts:659-661`), and neither a helper
+lane's run nor a workflow hears it (`sessions.ts:630`). A turn that ended during the reload would then lose, without a
+word, every follow-up a live turn's end runs (`sessions.ts:849-894`). So the core also keeps, for each chat, the last
+event it sent before the page began loading; no page saw what came after it. For a turn that ended in that part, the
+adopting page runs once only what is safe late and needs no memory of the turn: the finished mark, the notification, the
+agent's title and branch, and a title run. The rest waits for row 219, and the turn says so in one line (it ended while
+Manut AI reloaded, so its follow-ups did not run): it has no Rewind point of its own, no Start helpers or reach card, no
+test lines or pull request link read from it, and a helper lane's end and a workflow's next step go unheard. Held messages
+are back in the box unsent, as after any reload today. None of this is worse than today, where the reload stops the agent
+in the middle of the turn.
 
 What row 212 measures, on a built app, with the same steps before and after each move:
 
@@ -390,6 +405,12 @@ What row 212 measures, on a built app, with the same steps before and after each
   108's machine client), beside the second window's check 5.2 (how often a hidden page's timers run).
 - **How often the page loads again in a launch**, counted on this computer only (main's `PageLoadEvent::Started` after the
   first), and shown in Settings' Report a problem.
+- **Asks the dial would have answered.** Each ask a person answers on any surface, the phone included, that reached them
+  without Kit's dial: a replayed one today (a kept lane's), an adopted chat's after row 213, one held with no page
+  after row 216. For each, the verdict of the dial's rules is worked out and never used, as `savesAlone` works one out
+  (`readIn` and `decideAsk`, `code/kitAsks.ts` and `code/ask.ts:215`), never through `kitAnswer`, which records the
+  chat's folders and moves as it reads. Counted on this computer only from row 212 on, shown in Report a problem, and read
+  before the first move and after rows 213, 216 and 221. Row 222 decides on it.
 
 These numbers need the built app. Helpers do not open the app's window on the owner's Mac (the helper's rules), so row 212
 builds the counters and the stand-ins, and the owner runs the steps, or lets a helper run them on the Paradev Mac.
@@ -436,7 +457,7 @@ builds the counters and the stand-ins, and the owner runs the steps, or lets a h
    daemon's kept lanes already keep the work running.
 2. **Kit's dial with no page.** While no page listens (during a reload, or after rows 216 and 221 with the window hidden
    and the page slowed), should asks the dial would answer wait for the person? *Recommend:* yes; a person asked more is
-   safe, and row 222's numbers say whether to port the dial.
+   safe, and row 212's count of asks the dial would have answered says whether to port it (row 222).
 3. **How far to go.** *Recommend:* build rows 212 to 216, then decide on 217 onward from row 212's numbers.
 
 ## Proposed plan rows
@@ -445,28 +466,30 @@ For the lead to add to `docs/plan.md`, in its table's form. Each is one helper's
 
 | Order | Work | Waits on | Model |
 | --- | --- | --- | --- |
-| next | 212. Measures before the session core moves (item 207, `docs/session-core-rust.md`): counters kept on this computer only and shown in Report a problem, for how often main's page loads again in a launch and for start time (the first paint, the session list drawn, each continuing chat's first event); a stand-in agent that waits on an ask, and a stand-in phone on the local road; and steps for the owner (or a helper on the Paradev Mac, with the owner's go) to record on a built app a reload mid-turn (the same process or not, the turn, the ask, held messages, the time to a usable chat), memory (the app's process, main's content process and the daemon, through `running.rs`'s counters, idle and with 5 and 20 chats) and a phone's list, open and Allow with the window closed (hidden) for 1, 15 and 60 minutes. The numbers go in the study | | Sonnet |
-| next | 213. Adopt, do not reset: chats (item 207): a page that loads takes up the chats the app's process still runs instead of stopping them (`chat_close_all` in `reset()`). The core keeps what each chat sent, bounded as a kept lane is (16 MiB), lets a new page's `Channel` replace the old one (`chat_list`, `chat_adopt`), drops a webview's listeners on `PageLoadEvent::Started`, and replays through 153h's markers (`replay`, an ordinal, `session.kept` and `session.live`), so a replay runs no dial, watcher, title or notification; past the bound the chat says Running without history, with Stop and Resume. Kept lanes and every other start behave as today, and Settings' line beside the runtime switch changes. A Rust test with a stand-in agent reloads mid-turn and mid-ask; a browser spec reloads with a turn and an ask (one card, only a press answers) | 212 | Opus |
+| next | 212. Measures before the session core moves (item 207, `docs/session-core-rust.md`): counters kept on this computer only and shown in Report a problem, for how often main's page loads again in a launch, for start time (the first paint, the session list drawn, each continuing chat's first event) and for asks a person answered that Kit's dial would have answered (an ask that reached them without the dial, with the verdict of the dial's rules worked out as `savesAlone` does and never through `kitAnswer`, which records the chat's folders as it reads); a stand-in agent that waits on an ask, and a stand-in phone on the local road; and steps for the owner (or a helper on the Paradev Mac, with the owner's go) to record on a built app a reload mid-turn (the same process or not, the turn, the ask, held messages, the time to a usable chat), memory (the app's process, main's content process and the daemon, through `running.rs`'s counters, idle and with 5 and 20 chats) and a phone's list, open and Allow with the window closed (hidden) for 1, 15 and 60 minutes. The numbers go in the study | | Sonnet |
+| next | 213. Adopt, do not reset: chats (item 207): a page that loads takes up the chats the app's process still runs instead of stopping them (`chat_close_all` in `reset()`). The core keeps what each chat sent, bounded as a kept lane is (16 MiB), lets a new page's `Channel` replace the old one (`chat_list`, `chat_adopt`), drops a webview's listeners on `PageLoadEvent::Started`, and replays through 153h's markers (`replay`, an ordinal, `session.kept` and `session.live`), so a replay runs no dial, watcher, title or notification; past the bound the chat says Running without history, with Stop and Resume. The core also keeps the last event each chat sent before its page began loading: for a turn that ended after it, which no page saw, the adopting page runs once only what is safe late (the finished mark, the notification, the agent's title and branch, a title run) and says on that turn that its other follow-ups did not run, until row 219 (the study's section 4). Kept lanes and every other start behave as today, and Settings' line beside the runtime switch changes. A Rust test with a stand-in agent reloads mid-turn, mid-ask and as a turn ends; a browser spec reloads with a turn and an ask (one card, only a press answers), and with a turn that ends during the reload (marked finished once, the line shown, no held message sent, nothing run twice, the next turn's end as usual) | 212 | Opus |
 | next | 214. Adopt, do not reset: terminals the page started (item 207): `session_close_all` on load gives way to an adoption, with a ring of each terminal's output and its modes kept in the app (153c's `TerminalModes` and scanner, as the daemon keeps them), so a reload redraws a terminal whose program kept running. Rust tests on the ring and the adoption; a browser spec reloads with a terminal running | 213 | Sonnet |
 | next | 215. approval-core's rules in Rust, with one case file (item 207): a script exports `packages/approval-core`'s contract suite (`test/store-contract.ts`) and model check (`test/model-check.test.ts`) as `test/cases.json`; vitest runs the package against it; `src-tauri/src/session_core/asks.rs` ports the rules (`transitions.ts`, `standing.ts`, `roles.ts`, `binding.ts`) and passes the same file under `cargo test`, with a mutant on each side that fails; CI fails when the file is not current. Nothing uses the Rust store yet, and the package is unchanged for the web app and the API, as 205 did for `mask-secrets` | | Opus |
 | next | 216. Asks in the core (item 207): each agent ask (`approval.request`, `clarify.request`) is opened as an approval-core record in the core when its adapter emits it, decided there once, and only then delivered (`DaemonLaneAsks`'s rule: a failed delivery stays decided). `respond.ts` calls `core_answer` (a command id, the request, the option, the revision seen, who) instead of `chat_input`, so the card, Home, a notification, the phone, a window and Kit's dial all reach one store; an adopting page gets each open ask once; the `power_busy` edges and the end-of-turn notification come from the core. 163e's tests and `settleOnce.test.ts` stay, with `core_answer` among the names a window may not use | 213, 215 | Opus |
 | later | 217. The journal (item 207): every event of a session kept by the core with its sequence and a cursor across sessions, bounded in memory and written to a file of its own per session (0600, masked by 205's Rust masking, with a version), read by a window through `core_subscribe` after the cursor it has. The page folds the journal into the timeline, so a reload or a restart draws the whole chat rather than the snapshot's last 40 messages. The protocol's types are written once in Rust and generated for the page (`ts-rs` as codex-rs does, or `schemars`), and golden journals are what the mock host plays. Built once row 212's numbers say it is worth it | 205, 213 | Opus |
 | later | 218. The session list in the core (item 207): the records `sessions.ts` keeps (agent, folder, account, mode, model, conversation id, lane, status, the kept flag) held and saved by the core, which restores them at start and starts the chats that continue before the page draws; `manut.resume` keeps only the view (the chat shown, the panel, drafts); `sessions.ts` reads the list and sends commands | 217 | Opus |
-| later | 219. A turn's end in the core (item 207): the steer queue (held messages sent one per turn), the trigger of a turn's Rewind point (`turn_files.rs` is Rust already) and the row's end marks move to the core; the page's effects (a title, the branch, a lane's test runs, a pull request's link, helper lanes, Kit's reach, a workflow's next step) are taken from an outbox in the core, each once, by one page, never on a replay | 216, 217, 218 | Opus |
+| later | 219. A turn's end in the core (item 207): the steer queue (held messages sent one per turn), the trigger of a turn's Rewind point (`turn_files.rs` is Rust already) and the row's end marks move to the core; the page's effects (a title, the branch, a lane's test runs, a pull request's link, helper lanes, Kit's reach, a workflow's next step) are taken from an outbox in the core, each once, by one page, never on a replay, so a turn that ended during a reload runs them too and row 213's line on it goes | 216, 217, 218 | Opus |
 | later | 220. The second window reads the core (item 207): a window subscribes to the core for the sessions it shows and sends their commands to it; main's drain and publish stay for the window's place, focus and layout; a main reload no longer closes the window. 163's tests and specs move with it | 217 | Opus |
 | later | 221. The phone's host reads the core (items 206 and 207): list, open and catch-up from the core's summaries and journal (the cursor is the journal's), Allow and answers through `core_answer` after the passkey check, so a phone works through a reload and with the window closed; best built as part of 206 once 216 and 217 are in | 206, 216, 217 | Opus |
-| later | 222. Kit's dial, its cases shared (item 207): the dial's decisions from `code/kitAsks.ts` and the command reader's tests (`code/command/`) exported as one case file, so a port could be checked; whether to move the dial into the core is decided by row 212's count of asks a phone saw that the dial would have answered | 216 | Sonnet |
+| later | 222. Kit's dial, its cases shared (item 207): the dial's decisions from `code/kitAsks.ts` and the command reader's tests (`code/command/`) exported as one case file, so a port could be checked; whether to move the dial into the core is decided by row 212's count of asks a person answered that the dial would have answered, read after rows 216 and 221 | 216 | Sonnet |
 | later | 223. A Seatbelt profile around a lane's agent (item 207; a study and a spike behind a switch that stays off): codex-rs's `sandboxing/src/seatbelt.rs` and its `.sbpl` profiles (Apache-2.0, read at `1396b2e0`; its licence, `NOTICE` and changed-file marks carried, credited in `CREDITS.md`) as the base of a profile that lets a lane's agent write only in its lane and its own folders, measured against what Claude Code and Codex need (their own sandboxes, the keychain, the network, git); the owner decides whether to go on. Beside row 210's containers | | Opus |
 
 ## What was checked, and what was not
 
 Checked, on 2 Dec 2026, in this worktree (made from `alpha` at `79607d69`), by reading:
 
-- The page: `sessions/sessions.ts` (its head, its outline, and the event handler at lines 577 to 906),
+- The page: `sessions/sessions.ts` (its head, its outline, the event handler at lines 577 to 906, and on 3 Dec the
+  wrapper that feeds it, `onAgentEvent`, and `kitAsk`),
   `sessions/host.ts`, `sessions/host.tauri.ts`, `sessions/sessionTypes.ts`, `sessions/daemonLaneAsks.ts`,
   `sessions/steerQueue.ts`'s head, `windows/main.tsx`, `windows/bridge.ts`, `app/resume.ts`, `app/resumeBoot.ts`,
   `app/hidden.ts`, `state/createStore.ts`'s head, `state/reducer.ts`'s approval cases, `chat/cards/respond.ts`,
-  `chat/cards/settleOnce.test.ts`'s window rule, `code/kitAsks.ts`'s head and `code/command.ts`, the heads of
+  `chat/cards/settleOnce.test.ts`'s window rule, `code/kitAsks.ts`'s head (and on 3 Dec its `kitAnswer`, `savesAlone` and
+  `readIn`) and `code/command.ts`, the heads of
   `runtime/http/host.ts`, `runtime/http/session.ts` and `runtime/index.ts`, `runtime/link.ts`'s `restartApp`, the heads of
   `remote/host.ts`, `remote/serve.ts` and `remote/fromStore.ts`, and `e2e/daemon-lanes.spec.ts`. Line counts by `wc -l`.
 - The core: a reader's map of `sessions.rs`, `agent_chat/`, `acp_chat.rs`, `term_daemon/`, `windows.rs`, the doors and
