@@ -34,6 +34,7 @@ export const sims = {
   "sims.text": "Type into it",
   "sims.send": "Send",
   "sims.ascii": "Only English letters, digits and punctuation can be typed into an Android device from here.",
+  "sims.tooLong": "Up to seven %s can be typed into an Android device in one go. Send the rest separately.",
   "sims.held": "A paired phone is in control of this simulator.",
   "sims.failed.list": "The simulators could not be listed.",
   "sims.failed.start": "It did not start.",

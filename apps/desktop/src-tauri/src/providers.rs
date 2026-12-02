@@ -1624,13 +1624,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_set_path_is_the_program_and_the_apps_arguments_stay() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("manut-prov-launch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let prog = dir.join("my-claude");
-        std::fs::write(&prog, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&prog, "#!/bin/sh\n", 0o755);
         let st = Stored { path: prog.to_string_lossy().into_owned(), args: s(&["--model=opus"]), ..Stored::default() };
         let (argv, path_env) = crate::sessions::launch_with("claude", &st).unwrap();
         // the path is only where the program is: nothing else is added to the launch, and its folder leads PATH

@@ -209,22 +209,19 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn no_program_the_repository_names_runs_to_count() {
-        use std::os::unix::fs::PermissionsExt;
         let Some((home, d, _, wt)) = lane_with_origin("lr-programs") else { return };
         // the commit is made first: git run by the test itself would run the hooks below, and only the app's own read is on trial
         commit_in(&wt, "one.txt", "1\n");
         let marker = home.join("ran");
         let script = home.join("spy.sh");
-        fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\n", marker.display())).unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&script, format!("#!/bin/sh\necho ran >> '{}'\n", marker.display()), 0o755);
         let s = script.to_string_lossy().into_owned();
         // a file monitor and hooks, in the repository's own config and hooks
         sh(&d, &["config", "core.fsmonitor", &s]);
         for hook in ["post-index-change", "reference-transaction", "post-checkout"] {
             let h = d.join(".git/hooks").join(hook);
             fs::create_dir_all(h.parent().unwrap()).unwrap();
-            fs::write(&h, format!("#!/bin/sh\necho ran >> '{}'\n", marker.display())).unwrap();
-            fs::set_permissions(&h, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_programs::write_program(&h, format!("#!/bin/sh\necho ran >> '{}'\n", marker.display()), 0o755);
         }
         assert_eq!(at(&home, &wt).unwrap().ahead, 1);
         assert!(!marker.exists(), "a program ran: {}", fs::read_to_string(&marker).unwrap_or_default());

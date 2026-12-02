@@ -47,8 +47,8 @@ it("a Take control the machine refused is not held, so no click or typing is sen
 });
 it("input the machine refuses means no hold stands there, so it is not delivered and the local hold is dropped to match", async () => {
   for (const send of ["click", "text"] as const) {
-    const sent: string[] = []; let refuse = false;
-    const p = new MachinePreview(ID, async (_, f) => { sent.push((f.action as Message).kind as string); return refuse ? { t: "refused", reason: "not_taken" } : { t: "done" }; });
+    const sent: Message[] = []; let refuse = false;
+    const p = new MachinePreview(ID, async (_, f) => { sent.push(f.action as Message); return refuse ? { t: "refused", reason: "not_taken" } : { t: "done" }; });
     let changes = 0; p.subscribe(() => { changes++; });
     await p.control(true); expect(p.held).toBe(true); changes = 0;
     refuse = true;
@@ -56,8 +56,47 @@ it("input the machine refuses means no hold stands there, so it is not delivered
     // The screen is told, so it stops offering a hold that does nothing, and nothing more is sent from it.
     expect([p.held, changes], send).toEqual([false, 1]);
     expect(await p.click(0.5, 0.5)).toBe(false); expect(await p.text("x")).toBe(false);
-    expect(sent).toEqual(["control", send]);
+    // The machine is told too, with a release (item 110a): one that kept its hold would go on saying a phone is in control.
+    expect(sent.map((a) => a.kind)).toEqual(["control", send, "control"]);
+    expect(sent.at(-1)).toEqual({ kind: "control", held: false });
   }
+});
+it("a hold the machine kept through a refused input stands here too, and nothing lets go of it (item 110a)", async () => {
+  // Busy (the simulator was doing another press) and too long (more `%s` than one typing takes) leave the machine's hold as it
+  // was, as loading and uncertain do: the person tries again with the hold they have.
+  for (const reason of ["busy", "too_long", "loading", "uncertain"]) {
+    const sent: Message[] = []; let refuse = true;
+    const p = new MachinePreview(ID, async (_, f) => {
+      const action = f.action as Message; sent.push(action);
+      return action.kind !== "control" && refuse ? { t: "refused", reason } : { t: "done" };
+    });
+    await p.control(true);
+    expect(await p.text("hello"), reason).toBe(false);
+    expect(p.held, reason).toBe(true);
+    refuse = false;
+    expect(await p.click(0.5, 0.5), reason).toBe(true);
+    // No release went: the only control sent is the first Take control.
+    expect(sent.filter((a) => a.kind === "control"), reason).toEqual([{ kind: "control", held: true }]);
+  }
+});
+it("a release sent for a refused input makes a Take control still on its way stale (item 110a)", async () => {
+  // Take control was pressed again while held, and its answer is still on its way when an input is refused: the hold ends here
+  // and is let go of on the machine. The press's late `done` is of the hold that ended, so it arms nothing here, and the machine
+  // is told to let go after it as well.
+  let answerTake!: (m: Message) => void; const sent: Message[] = []; let takes = 0;
+  const p = new MachinePreview(ID, async (_, f) => {
+    const action = f.action as Message; sent.push(action);
+    if (action.kind === "control" && action.held === true && ++takes === 2) return new Promise<Message>((r) => { answerTake = r; });
+    return action.kind === "control" ? { t: "done" } : { t: "refused", reason: "not_taken" };
+  });
+  await p.control(true);
+  const again = p.control(true);
+  expect(await p.text("hello")).toBe(false);
+  expect(p.held).toBe(false);
+  answerTake({ t: "done" });
+  expect(await again).toBe(false);
+  expect(p.held).toBe(false);
+  expect(sent.map((a) => (a.kind === "control" ? `control:${String(a.held)}` : a.kind))).toEqual(["control:true", "control:true", "text", "control:false", "control:false"]);
 });
 it("typing a phone simulator may have taken in part keeps the hold, which the machine kept too (item 110)", async () => {
   let first = true;

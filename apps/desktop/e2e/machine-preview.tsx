@@ -77,8 +77,10 @@ const remote = {
   may: (name: string) => ["view_open", "view_input", "view_close"].includes(name),
   async openPreview(port: number) {
     probe.opened.push(port);
-    let id: string;
-    try { id = await views.open("device", "session", port, () => null); } catch { return null; }
+    // A target as the machine's server passes it (src/remote/serve.ts). A refused opening, thrown or answered as busy (a
+    // second view of one port on one session, item 110a), opens nothing.
+    const id = await views.open("device", "session", { port }, () => null).catch(() => null);
+    if (id === null) return null;
     const preview = new MachinePreview(id, async (name, fields) => {
       probe.sent.push([name, fields]);
       if (name === "view_close") { await views.closeOwned("device", "session", id); return { t: "done" }; }
@@ -86,7 +88,9 @@ const remote = {
       if (!action) return { t: "refused", reason: "malformed" };
       if (probe.idle && action.kind === "picture") return { t: "refused", reason: "passkey_required" };
       const reply = await views.action("device", "session", id, action);
-      return reply === null ? { t: "refused", reason: "not_taken" } : { t: "done", ...reply };
+      // As the server answers: nothing done is not taken, and one of the view's own words is refused under that word.
+      if (reply === null) return { t: "refused", reason: "not_taken" };
+      return typeof reply === "string" ? { t: "refused", reason: reply } : { t: "done", ...reply };
     });
     probe.preview = preview;
     return preview;

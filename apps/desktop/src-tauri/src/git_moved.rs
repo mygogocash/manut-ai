@@ -605,13 +605,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn says_nothing_by_itself_where_the_repository_s_own_config_names_a_clean_filter() {
-        use std::os::unix::fs::PermissionsExt;
         let d = moved("filter");
         let spy = tmp("filter-spy");
         let marker = spy.join("ran");
         let script = spy.join("spy.sh");
-        std::fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat\n", marker.display())).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat\n", marker.display()), 0o755);
         git(&d, &["config", "filter.spy.clean", script.to_str().unwrap()]);
         std::fs::create_dir_all(d.join(".git/info")).unwrap();
         std::fs::write(d.join(".git/info/attributes"), "*.txt filter=spy\n").unwrap();

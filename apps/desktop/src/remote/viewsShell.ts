@@ -26,8 +26,11 @@ export function previewViewHost(): ViewHost {
 
 /** A phone simulator as a view (item 110, docs/phone-simulators.md). It opens only on a device the shell lists as on, and
  *  its pictures are the shell's (`simulators_picture`). Control and input are an Android device's alone: an iPhone
- *  simulator refuses control as `unsupported` (`simctl` has no tap or key), which ends that view. Closing stops only the
- *  pictures, since the simulator is the person's and keeps running. While a phone holds control the band says so. */
+ *  simulator refuses control as `unsupported` (`simctl` has no tap or key), which ends that view. One view holds a device's
+ *  control at a time (item 110a): another view's Take control of it is refused as busy, which arms nothing and leaves that
+ *  view watching, since two phones tapping and typing into one device would interleave and the band could not say whose
+ *  they are. Closing stops only the pictures, since the simulator is the person's and keeps running. While a phone holds
+ *  control the band says so. */
 export function simulatorViewHost(shell: SimulatorShell | null = simulatorShell(), holds: SimulatorHolds = simulatorHolds): ViewHost {
   let opened = 0;
   const device = (view: string): string => {
@@ -52,6 +55,8 @@ export function simulatorViewHost(shell: SimulatorShell | null = simulatorShell(
     },
     control: async (view, held) => {
       if (held && !simTakesInput(device(view))) throw new Error("unsupported");
+      // Checked and taken with nothing awaited between, so two presses can never both win.
+      if (held && holds.heldElsewhere(view)) throw new Error("busy");
       holds.set(view, held);
     },
     input: async (view, input) => {

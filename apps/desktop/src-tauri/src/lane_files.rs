@@ -545,14 +545,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn list_and_grep_use_the_lanes_runner_with_exact_arguments_and_environment() {
-        use std::os::unix::fs::PermissionsExt;
         let home = tmp("files-runner");
         fs::write(home.join("a.txt"), "x").unwrap();
         let spy = home.join("git-spy");
         let argv = home.join("argv");
         let env = home.join("env");
-        fs::write(&spy, format!("#!/bin/sh\nprintf '%s\\0' \"$@\" > '{}'\nprintf '%s\\n' \"$GIT_TERMINAL_PROMPT\" \"$GIT_OPTIONAL_LOCKS\" \"$GIT_LITERAL_PATHSPECS\" \"$GIT_PAGER\" \"$GIT_LFS_SKIP_SMUDGE\" > '{}'\nprintf 'a.txt\\0'\n", argv.display(), env.display())).unwrap();
-        fs::set_permissions(&spy, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&spy, format!("#!/bin/sh\nprintf '%s\\0' \"$@\" > '{}'\nprintf '%s\\n' \"$GIT_TERMINAL_PROMPT\" \"$GIT_OPTIONAL_LOCKS\" \"$GIT_LITERAL_PATHSPECS\" \"$GIT_PAGER\" \"$GIT_LFS_SKIP_SMUDGE\" > '{}'\nprintf 'a.txt\\0'\n", argv.display(), env.display()), 0o755);
         let mut git = Git::automatic(&home).unwrap();
         git.exe = spy;
         assert_eq!(
@@ -593,18 +591,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn list_stops_at_twenty_thousand_paths_and_says_cut() {
-        use std::os::unix::fs::PermissionsExt;
         let home = tmp("files-cap");
         fs::write(home.join("a"), "x").unwrap();
         // Repeated output exercises the input bound independently of duplicate removal and without 20,001 disk files.
         fs::write(home.join("names"), "a\0".repeat(MAX_PATHS + 1)).unwrap();
         let spy = home.join("git-spy");
-        fs::write(
-            &spy,
-            format!("#!/bin/sh\ncat '{}'\n", home.join("names").display()),
-        )
-        .unwrap();
-        fs::set_permissions(&spy, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_programs::write_program(&spy, format!("#!/bin/sh\ncat '{}'\n", home.join("names").display()), 0o755);
         let mut git = Git::automatic(&home).unwrap();
         git.exe = spy;
         let files = listed(&git, &home, Instant::now()).unwrap();
@@ -755,7 +747,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_full_runner_buffer_with_a_nonzero_exit_still_says_the_list_was_cut() {
-        use std::os::unix::fs::PermissionsExt;
         let home = tmp("files-pipe-cap");
         fs::write(home.join("a"), "x").unwrap();
         fs::write(
@@ -764,15 +755,14 @@ mod tests {
         )
         .unwrap();
         let spy = home.join("git-spy");
-        fs::write(
+        crate::test_programs::write_program(
             &spy,
             format!(
                 "#!/bin/sh\ncat '{}'\nexit 7\n",
                 home.join("names").display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&spy, fs::Permissions::from_mode(0o755)).unwrap();
+            0o755,
+        );
         let mut git = Git::automatic(&home).unwrap();
         git.exe = spy;
         let got = listed(&git, &home, Instant::now()).unwrap();
