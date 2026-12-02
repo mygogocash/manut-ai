@@ -109,4 +109,5 @@ export const term: Record<keyof typeof en, string> = {
   "term.folderEmpty": "暂无终端 · 右键新建",
   "term.folderGone": "此文件夹已不存在",
   "term.folderGoneRan": "{folder} 已不存在，已在 {at} 中打开",
+  "term.folderStuck": "未能移除此文件夹，它自己的设置也已恢复为默认值。请右键点击它并选择“从列表中移除”重试。",
 };
