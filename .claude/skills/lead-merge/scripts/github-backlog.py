@@ -183,21 +183,31 @@ def commits_on(branch: str):
     return _commits[branch]
 
 
+def open_pr(branch) -> str:
+    """The step that opens the item's one pull request, which finish-item.sh requires before it merges (one per ticket,
+    the owner, 2 Dec 2026). CodeRabbit reviews a pull request once, when asked, so a later push asks it again."""
+    return (f"Open the item's pull request once, from its worktree: `.claude/skills/lead-merge/scripts/open-pr.sh {branch} "
+            f"<this issue's number> \"<this issue's title>\" <body file>` (a draft into `{WORKING}`, and it asks CodeRabbit "
+            "to review it). After each later push of fixes, ask CodeRabbit again with a comment on it, `@coderabbitai review`.")
+
+
 def how_to(r, group, why_words) -> str:
     item, branch = r["id"], r.get("branch", "")
     steps = {
         "started": [
             f"Check out `{branch}` in a worktree of your own (`git fetch origin && git worktree add ../manut-ai-{item} {branch}`)"
             f" and merge `origin/{WORKING}` into it.",
-            "Read the notes and the lead's brief below, then finish what is left: the build, its tests and mutants, the words, "
-            "the docs and decision rows.",
+            "Read `.claude/skills/helper/SKILL.md`, the notes and the lead's brief below, then finish what is left: the build, "
+            "its tests and mutants, the words, the docs and decision rows.",
             "Run the tests and the type check, push, and let CI check the branch's head.",
+            open_pr(branch),
         ],
         "ready": [
             f"From the newest `{WORKING}`: `.claude/skills/lead-merge/scripts/start-item.sh {item} <short-name> <branch>`.",
             "Whoever builds reads `.claude/skills/helper/SKILL.md` and `CLAUDE.md` first, then builds to the spec below; the "
             "lead writes a brief for any call the design leaves open.",
             f"Run the tests and the type check, merge `origin/{WORKING}`, push, and let CI check the branch's head.",
+            open_pr("<branch>"),
         ],
         "waiting": [f"It starts once {why_words} merges; then it is built as any ready item."],
         "owner": ["The owner does or decides what the notes say, and says so here in a comment or to the lead.",

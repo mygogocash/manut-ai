@@ -105,6 +105,20 @@ class WorkingBranch(unittest.TestCase):
         self.assertIn("merge `origin/alpha`, push", ready)
         self.assertNotIn("pilot", started + ready)
 
+    def test_a_builder_opens_the_item_s_one_pull_request_with_open_pr_after_pushing(self):
+        # finish-item.sh merges an item only through its own pull request (one per ticket, the owner, 2 Dec 2026), and
+        # CodeRabbit reviews a pull request once, when asked.
+        started = gb.how_to({"id": "196", "branch": "chore/one-pr-per-ticket"}, "started", "")
+        ready = gb.how_to({"id": "196"}, "ready", "")
+        self.assertIn("`.claude/skills/lead-merge/scripts/open-pr.sh chore/one-pr-per-ticket <this issue's number>", started)
+        self.assertIn("`.claude/skills/lead-merge/scripts/open-pr.sh <branch> <this issue's number>", ready)
+        self.assertIn("Read `.claude/skills/helper/SKILL.md`", started)
+        for text in (started, ready):
+            self.assertIn("a draft into `alpha`", text)
+            self.assertIn("ask CodeRabbit again with a comment on it, `@coderabbitai review`", text)
+            self.assertLess(text.index("push, and let CI"), text.index("open-pr.sh"))
+            self.assertLess(text.index("open-pr.sh"), text.index("finish-item.sh --ci"))
+
     def test_a_branch_s_own_commits_are_counted_from_alpha(self):
         answer = mock.Mock(returncode=0, stdout="")
         with mock.patch.object(gb, "_commits", {}), mock.patch.object(gb.subprocess, "run", return_value=answer) as run:
