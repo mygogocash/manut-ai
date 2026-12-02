@@ -638,3 +638,20 @@ describe("Use it here instead takes only what the other action has of its own (i
     expect(currentKeys(true).search).toEqual([]);
   });
 });
+
+describe("a key with no ⌘, Ctrl or ⌥ is never one, however it comes (the lead's review of item 99)", () => {
+  it("is refused when set and left out when read back, but an F key and Stop's own Esc", () => {
+    for (const mac of [true, false]) {
+      // kept for the scripts, a bare 2 would run a script while an approval card has the focus, and the card would never see it
+      expect(setKeys("script", [c("Digit3")], mac)).toMatchObject({ ok: false, why: "editing" });
+      expect(setKeys("member", [c("Digit1", { shift: true })], mac)).toMatchObject({ ok: false, why: "editing" });
+      expect(setKeys("search", [c("KeyK")], mac)).toMatchObject({ ok: false, why: "editing" });
+      expect(setKeys("stop", [c("KeyQ")], mac)).toMatchObject({ ok: false, why: "editing" });
+      expect(parseKeys(JSON.stringify({ script: ["Digit3"], member: ["Shift+Digit1"], search: ["KeyK"], stop: ["KeyQ"] }), mac)).toEqual({});
+      expect(currentKeys(mac).script).toEqual(defaultKeys(mac).script);
+      expect(setKeys("search", [c("F7")], mac)).toEqual({ ok: true });
+      expect(setKeys("stop", [c("Escape")], mac)).toEqual({ ok: true });
+      expect(parseKeys(JSON.stringify({ search: ["F7"], stop: ["Escape"] }), mac)).toEqual({ search: [c("F7")], stop: [c("Escape")] });
+    }
+  });
+});

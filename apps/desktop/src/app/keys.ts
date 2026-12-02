@@ -303,7 +303,7 @@ export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyA
       const c = parseChord(s);
       return c && isFamily(a) ? familyChord(c) : c;
     });
-    if (chords.some((c) => !c || reservedFor(c, mac))) continue;
+    if (chords.some((c) => !c || reservedFor(c, mac) || bareKey(a, c))) continue;
     // a split key kept from before a fixed pane key was refused: left out, so the split goes back to its default (below)
     if (PANE_ACTIONS.includes(a) && chords.some((c) => c && fixedPaneKey(c, mac))) {
       dropped.push(a);
@@ -380,11 +380,20 @@ function fixedPaneKey(c: Chord, mac: boolean): boolean {
   return !!k && k.kind !== "split";
 }
 
+/** A key with no ⌘, Ctrl or ⌥, which is never one of `action`'s however it comes (Settings, a kept value, a later build): only an F key,
+ *  or Stop's own Esc, may stand alone. A bare digit is an approval card's 1, 2 and 3, which the card reads only with no modifier
+ *  held, and any other bare key, or Shift and a key, types. The recorder never makes one (`chordFromEvent`); this holds the setters
+ *  and the kept keys to the same rule (the lead's review of item 99). */
+function bareKey(action: KeyAction, c: Chord): boolean {
+  return !c.meta && !c.ctrl && !c.alt && !/^F([1-9]|1[0-2])$/.test(c.code) && !(action === "stop" && c.code === "Escape");
+}
+
 /** Why chord `c` can never be given to `action`, whoever has it: a family's chord with no digit, a key macOS or text editing keep, or
  *  a fixed pane key for a split. A family's chord is made the one chord it keeps (`familyChord`) before it is looked at, so its nine
  *  digits are what is checked. */
 function invalid(action: KeyAction, c: Chord, mac: boolean): Exclude<SetResult, { ok: true }> | null {
   if (isFamily(action) && !familyChord(c)) return { ok: false, why: "digit" };
+  if (bareKey(action, c)) return { ok: false, why: "editing" };
   const reserved = held(action, [c]).map((k) => reservedFor(k, mac)).find(Boolean);
   if (reserved) return { ok: false, why: reserved };
   if (PANE_ACTIONS.includes(action) && fixedPaneKey(c, mac)) return { ok: false, why: "pane" };

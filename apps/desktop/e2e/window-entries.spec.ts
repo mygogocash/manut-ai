@@ -111,8 +111,9 @@ test("with the switch off, as it is by default, nothing offers to open a lane or
   // Settings › Under the hood › Developer has the switch, and it is off
   await store(page, "openSettings", "developer");
   await expect(page.getByTestId("dev-second-window")).toHaveAttribute("aria-checked", "false");
-  // Settings › General's Keyboard list has no row for the key (the row of the search key, `keys-search`, is there)
-  await store(page, "openSettings", "general");
+  // Settings › Shortcuts (item 99, where General's Keyboard list went) has no row for the key (the row of the search key,
+  // `keys-search`, is there)
+  await store(page, "openSettings", "shortcuts");
   await expect(page.getByTestId("keys-search")).toBeVisible();
   await expect(page.getByTestId("keys-open-window")).toHaveCount(0);
   expect(await opened(page)).toEqual([]);
