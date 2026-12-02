@@ -272,6 +272,11 @@ export class HookObject extends DurableObject {
   /// The address's writes into the index of addresses, one at a time in the order they were asked (item 109b), so a
   /// removal (`resealNow`, `forget`) and a claim's addition cannot cross on the way and leave a held claim out of it.
   private indexTurn: Promise<unknown> = Promise.resolve();
+  /// By id remembered, the delivery now waiting on the relay that wrote it (CodeRabbit on #161), so a delivery the relay did
+  /// not take gives back only its own: a release while the relay was asked forgets every id, and a retry signed with a
+  /// secret given since may write the same id again, which the first must then leave as it is. It goes with the instance,
+  /// and so do the deliveries it names.
+  private readonly holders = new Map<string, object>();
 
   private get hookEnv(): HookEnv {
     return this.env as unknown as HookEnv;
@@ -296,6 +301,9 @@ export class HookObject extends DurableObject {
   /// the ids no sooner than SWEEP_GAP_MS, and while it holds a claim at least every CLAIM_CHECK_MS and when the next
   /// daily check is due, which a sweep in between does not put off.
   override async alarm(): Promise<void> {
+    // Noted first (CodeRabbit on #161): a release while the daily check waits on the relay queues the address's removal
+    // from the index, and the check's own write there must not be queued after it (`dailyCheck`).
+    const forgets = this.forgets;
     const now = Date.now();
     const next = await this.sweepSeen(now);
     const claim = await this.ctx.storage.get<StoredClaim>("claim");
@@ -319,7 +327,7 @@ export class HookObject extends DurableObject {
     // Read again: the re-seal may have written the claim under the new key, and the daily check's guards compare seals with
     // the claim as it is stored now (CodeRabbit on #161). One let go meanwhile is not checked.
     const held = await this.ctx.storage.get<StoredClaim>("claim");
-    if (held && isSealedClaim(held)) await this.dailyCheck(held, count, now);
+    if (held && isSealedClaim(held)) await this.dailyCheck(held, count, now, forgets);
   }
 
   /// The daily check's calls out (items 109a and 109b). The relay object of the address's Mac says whether it still keeps
@@ -327,8 +335,9 @@ export class HookObject extends DurableObject {
   /// within a day, so none wakes daily for ever or stays in the index (threat model RT-1). It hears too whether the seal
   /// opens, so the Mac's card asks for the secret again while it does not, or while the secret is one nobody may hold
   /// (`unshown`). A relay that does not answer leaves the address as it is, to ask again the next day. Then the address
-  /// writes itself into the index of addresses again.
-  private async dailyCheck(claim: Claim, count: ResealCount | null, now: number): Promise<void> {
+  /// writes itself into the index of addresses again, unless it was let go since the alarm began (`forgets`, the count it
+  /// noted then).
+  private async dailyCheck(claim: Claim, count: ResealCount | null, now: number, forgets: number): Promise<void> {
     // With no key to seal under, the vault cannot say whether the seal opens, so the relay is told what it was told last.
     const asks = count === null ? null : count.unreadable.includes("sealed") || unshown(claim);
     const heard = await this.tellRelay(claim, asks, true);
@@ -336,6 +345,10 @@ export class HookObject extends DurableObject {
       await this.forgetIfStill(claim);
       return;
     }
+    // Let go while the relay answered (CodeRabbit on #161): the release queued the address's removal from the index, and a
+    // write queued after it would put back an address that holds no claim. Nothing is awaited between this and the write
+    // being queued, so a release that comes later queues its removal after the write.
+    if (this.forgets !== forgets) return;
     await this.reindex(claim.id, now);
   }
 
@@ -518,28 +531,35 @@ export class HookObject extends DurableObject {
 
   /// The Mac holds the secret its `hook` `ask` gave (item 109b): its relay object passes on the Mac's `confirm`, sent once
   /// its page showed the secret, so the secret is no longer fresh and the one before it is no longer taken. 200 once the
-  /// claim holds that secret settled, and its seal opens under a configured key; 404 for an address that holds no claim;
-  /// 409 for another Mac's, when the claim now holds another secret, which its own `confirm` settles, or when no
-  /// configured key opens its seal. The relay object takes the 200 as saying the seal opens, and stops the card asking for
-  /// a secret, so a seal that does not open is never answered 200: a confirm sent again after a key was lost (its first
-  /// acknowledgement lost on the way) would otherwise stop a card that must go on asking (CodeRabbit on #161). Nor is it
-  /// settled then, so the secret before it stays while it may be the only one that opens.
+  /// claim holds that secret settled, and its seal opens; 404 for an address that holds no claim; 409 for another Mac's,
+  /// when the claim now holds another secret, which its own `confirm` settles, or when its seal does not open. The relay
+  /// object takes the 200 as saying the seal opens, and stops the card asking for a secret, so a seal that does not open
+  /// is never answered 200: a confirm sent again after a key was lost (its first acknowledgement lost on the way) would
+  /// otherwise stop a card that must go on asking (CodeRabbit on #161). The seal is opened, not only matched by the tag
+  /// of its key (CodeRabbit's third review): one whose stored bytes no longer open under the key its tag names fails every
+  /// delivery just the same. Nor is a seal that does not open settled, so the secret before it stays while it may be the
+  /// only one that opens.
   private async confirm(request: Request): Promise<Response> {
     const body = (await request.json().catch(() => null)) as { host?: unknown; ask?: unknown } | null;
     if (typeof body?.host !== "string" || !RELAY_DIGEST.test(body.host) || typeof body.ask !== "string" ||
         !HOOK_ASK.test(body.ask)) {
       return empty(400);
     }
-    // Before the claim is read: working out the keys' tags lets other requests in, and the claim must not change between
-    // its read and the write below.
-    const open = await this.openTags();
+    const env = this.hookEnv;
     const held = await this.ctx.storage.get<StoredClaim>("claim");
     if (!held || !isSealedClaim(held)) return empty(404);
-    if (held.host !== body.host || held.ask !== body.ask || !open.has(held.sealed.keyTag)) return empty(409);
-    if (held.before !== undefined || held.fresh) {
-      await this.ctx.storage.put("claim", settled(held));
-      await this.ctx.storage.delete(SEAL_TOLD);
-    }
+    if (held.host !== body.host || held.ask !== body.ask) return empty(409);
+    const opens = await openSecret(held.sealed, env.CRED_KEY ?? "", env.CRED_KEY_PREVIOUS).then(() => true, () => false);
+    // Opening lets other requests in, so the claim is read again, and from here to the write only storage is awaited. A
+    // claim that still names this version holds the secret just opened: every new secret comes with a version of its
+    // own, and a re-seal meanwhile keeps both the version and the secret.
+    const now = await this.ctx.storage.get<StoredClaim>("claim");
+    if (!now || !isSealedClaim(now)) return empty(404);
+    if (now.host !== body.host || now.ask !== body.ask || !opens) return empty(409);
+    if (now.before !== undefined || now.fresh) await this.ctx.storage.put("claim", settled(now));
+    // The relay object lifts its mark at this 200, so what it was last told goes too: a seal that stops opening later is
+    // told again at its next delivery.
+    await this.ctx.storage.delete(SEAL_TOLD);
     return empty(200);
   }
 
@@ -703,34 +723,40 @@ export class HookObject extends DurableObject {
     // Written before anything outside storage is awaited, so a second copy arriving meanwhile finds it, and in one write
     // with the counts.
     await this.ctx.storage.put({ [seen]: now + SEEN_MS, [SEEN_COUNT]: count + 1, [TAKEN_IN_HOUR]: { hour, count: taken + 1 } satisfies HourCount });
-    // The daily check, not the id's own time, so a delivery also mends a check that was lost (item 109a).
-    await this.alarmBy(now + CLAIM_CHECK_MS);
-    let answer: Response | null = null;
+    const mine = {};
+    this.holders.set(seen, mine);
     try {
-      answer = await env.RELAY.get(env.RELAY.idFromName(`relay:${claim.host}`)).fetch(new Request("https://relay/hook-delivery", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ hook: claim.id, id: checked.delivery, event: HOOK_EVENTS[claim.kind], at: Math.floor(now / 1000) }),
-      }));
-    } catch {
-      answer = null;
+      // The daily check, not the id's own time, so a delivery also mends a check that was lost (item 109a).
+      await this.alarmBy(now + CLAIM_CHECK_MS);
+      let answer: Response | null = null;
+      try {
+        answer = await env.RELAY.get(env.RELAY.idFromName(`relay:${claim.host}`)).fetch(new Request("https://relay/hook-delivery", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ hook: claim.id, id: checked.delivery, event: HOOK_EVENTS[claim.kind], at: Math.floor(now / 1000) }),
+        }));
+      } catch {
+        answer = null;
+      }
+      if (answer?.status === HOOK_NOT_KEPT) {
+        // The Mac no longer keeps this address, and its release never arrived: it is forgotten now, and from now on answers
+        // as an address nobody keeps; unless its Mac kept it again with a new secret while the relay was asked (item 109b).
+        if (await this.forgetIfStill(claim)) return empty(401);
+        // Kept again, so this delivery was taken by nobody: its id and its place in the hour go back, as for any delivery
+        // the relay did not take, or the sender's retry would meet the id and be answered 200 with nothing sent on
+        // (CodeRabbit on #161).
+        await this.unsee(seen, hour, mine);
+        return empty(503);
+      }
+      if (!answer?.ok) {
+        // Not held, so not taken: a retry (Stripe's) or a redelivery (GitHub's) is taken then.
+        await this.unsee(seen, hour, mine);
+        return empty(503);
+      }
+      return empty(200);
+    } finally {
+      if (this.holders.get(seen) === mine) this.holders.delete(seen);
     }
-    if (answer?.status === HOOK_NOT_KEPT) {
-      // The Mac no longer keeps this address, and its release never arrived: it is forgotten now, and from now on answers
-      // as an address nobody keeps; unless its Mac kept it again with a new secret while the relay was asked (item 109b).
-      if (await this.forgetIfStill(claim)) return empty(401);
-      // Kept again, so this delivery was taken by nobody: its id and its place in the hour go back, as for any delivery
-      // the relay did not take, or the sender's retry would meet the id and be answered 200 with nothing sent on
-      // (CodeRabbit on #161).
-      await this.unsee(seen, hour);
-      return empty(503);
-    }
-    if (!answer?.ok) {
-      // Not held, so not taken: a retry (Stripe's) or a redelivery (GitHub's) is taken then.
-      await this.unsee(seen, hour);
-      return empty(503);
-    }
-    return empty(200);
   }
 
   /// Settles the secret now (item 109b), if the claim still holds `claim`'s: no longer fresh, and the one before it no longer
@@ -742,10 +768,12 @@ export class HookObject extends DurableObject {
     }
   }
 
-  /// Forgets one id written a moment ago, with its counts, in one write, so a delivery the relay did not take uses none of
-  /// the hour's allowance. An address released while the relay was asked has forgotten all of them already, and is left
-  /// empty.
-  private async unsee(seen: string, hour: number): Promise<void> {
+  /// Forgets one id this delivery wrote a moment ago (`mine`, its mark in `holders`), with its counts, in one write, so a
+  /// delivery the relay did not take uses none of the hour's allowance. An address released while the relay was asked has
+  /// forgotten all of them already, and is left empty; and an id another delivery wrote since is left as it is (CodeRabbit
+  /// on #161), or a later copy of that delivery would be taken a second time, and charged again.
+  private async unsee(seen: string, hour: number, mine: object): Promise<void> {
+    if (this.holders.get(seen) !== mine) return;
     if ((await this.ctx.storage.get(seen)) === undefined) return;
     const count = (await this.ctx.storage.get<number>(SEEN_COUNT)) ?? 1;
     const spent = await this.ctx.storage.get<HourCount>(TAKEN_IN_HOUR);

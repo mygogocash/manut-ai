@@ -1393,26 +1393,40 @@ describe("the walk and a claim never cross (item 109b)", () => {
     const id = newAddress();
     await runInDurableObject(indexStub(), (_instance, state) => state.storage.put(`addr:${id}`, 1));
     let removing = false;
-    let written!: () => void;
-    const claimWritten = new Promise<void>((resolve) => (written = resolve));
-    // The removal is held until the claim's write has reached the index, or for long enough that it would have. Only the
-    // address's own requests settle what it waits on, and the test only polls a flag, so no request's body is read from
-    // another request's context (workerd forbids it).
+    let putReached = false;
+    const removed = gate();
+    // The removal is held until the claim is known to be behind it (CodeRabbit on #161: not for a time, which a slow start
+    // of the claim could outlast): its write has reached the index, which only an address whose writes there do not go one
+    // at a time lets happen, or it waits for the address's turn there (`indexTurn`), which then is no longer the
+    // removal's. Only the address's own requests settle what it waits on, and the test only polls, so no request's body is
+    // read from another request's context (workerd forbids it).
     await indexStandIn(id, async (request, real) => {
       if (request.method === "PUT") {
-        const answer = await real.fetch(request);
-        written();
-        return answer;
+        putReached = true;
+        return real.fetch(request);
       }
       removing = true;
-      await Promise.race([claimWritten, new Promise((resolve) => setTimeout(resolve, 300))]);
+      await removed.wait;
       return real.fetch(request);
     });
     const walked = hookStub(id).fetch(new Request("https://hook/reseal", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }),
     }));
     await vi.waitFor(() => expect(removing).toBe(true));
+    type Turns = { indexTurn: unknown };
+    let removal: unknown = null;
+    await runInDurableObject(hookStub(id), (instance) => {
+      removal = (instance as unknown as Turns).indexTurn;
+    });
     const claiming = claimAt(id, (await freshHost()).hostID);
+    try {
+      await vi.waitFor(async () => {
+        const queued = await runInDurableObject(hookStub(id), (instance) => (instance as unknown as Turns).indexTurn !== removal);
+        expect(putReached || queued).toBe(true);
+      }, { timeout: 5_000 });
+    } finally {
+      removed.open();
+    }
     expect(await (await walked).json()).toEqual({ held: false });
     expect((await claiming).status).toBe(200);
     expect(await indexed()).toEqual([id]);
@@ -1940,5 +1954,97 @@ describe("what CodeRabbit's second review of #161 left (item 109b)", () => {
     mac.send({ t: "confirm", v: 1, id, ask });
     expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
     expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "stripe", unreadable: true } });
+  });
+});
+
+describe("what CodeRabbit's third review of #161 left (item 109b)", () => {
+  beforeEach(emptyIndex);
+
+  it("opens the seal before it answers a confirm, so a seal whose bytes do not open under its own key's tag goes on asking", async () => {
+    const { host, mac, id } = await macWithHook("stripe");
+    const ask = newAsk();
+    expect(await keepHook(mac, id, "stripe", STRIPE_SECRET, ask)).toEqual({ t: "hook", v: 1, id, ask });
+    mac.send({ t: "confirm", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+    // the seal's stored bytes are damaged, while it still names the configured key's tag
+    const claim = await claimOf(id);
+    const data = `${claim.sealed.data.startsWith("AAAA") ? "BBBB" : "AAAA"}${claim.sealed.data.slice(4)}`;
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("claim", { ...claim, sealed: { ...claim.sealed, data } }));
+    await bare(await deliverStripe(id, payment().body), 503);
+    expect(await mac.next()).toEqual({ t: "unreadable", v: 1, ids: [id] });
+    // the Mac sends the same confirm again, as it does when the acknowledgement was lost: acknowledged, and the mark stays
+    mac.send({ t: "confirm", v: 1, id, ask });
+    expect(await mac.next()).toEqual({ t: "confirmed", v: 1, id, ask });
+    expect((await storedIn(relayStub(host.hostID))).hooks).toEqual({ [id]: { kind: "stripe", unreadable: true } });
+  });
+
+  it("does not write itself back into the index at a daily check whose relay answered after its Mac let it go", async () => {
+    const { host, id } = await macWithHook();
+    expect(await indexed()).toEqual([id]);
+    const reached = gate();
+    const answered = gate();
+    await relayStandIn(id, async (request, real) => {
+      if (new URL(request.url).pathname !== "/hook-check") return real.fetch(request);
+      reached.open();
+      await answered.wait;
+      return new Response(null, { status: 200 });
+    });
+    await runInDurableObject(hookStub(id), (_instance, state) => state.storage.put("indexedAt", Date.now() - CLAIM_CHECK_MS));
+    const alarm = runDurableObjectAlarm(hookStub(id));
+    await reached.wait;
+    try {
+      // its Mac stops it while the relay is asked, which takes it out of the index
+      const release = await hookStub(id).fetch(new Request("https://hook/claim", {
+        method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ host: host.hostID }),
+      }));
+      expect(release.status).toBe(200);
+      expect(await indexed()).toEqual([]);
+    } finally {
+      answered.open();
+    }
+    expect(await alarm).toBe(true);
+    expect(await indexed()).toEqual([]);
+    expect(await storedIn(hookStub(id))).toEqual({});
+  });
+
+  it("gives back only an id it wrote itself, not one a redelivery signed with a secret given since wrote again", async () => {
+    const { host, mac, id } = await macWithHook();
+    const reached = gate();
+    const answered = gate();
+    let standIn = true;
+    await relayStandIn(id, async (request, real) => {
+      if (!standIn || new URL(request.url).pathname !== "/hook-delivery") return real.fetch(request);
+      reached.open();
+      await answered.wait;
+      return new Response(null, { status: 503 });
+    });
+    const opened = pullRequest();
+    const first = deliverGitHub(id, opened);
+    await reached.wait;
+    const renewed = "a-new-secret-given-after-the-address-was-let-go-01";
+    try {
+      // while the relay is asked, the address is let go, which forgets every id, and kept again with a new secret; GitHub's
+      // redelivery, signed with it, is taken
+      const release = await hookStub(id).fetch(new Request("https://hook/claim", {
+        method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ host: host.hostID }),
+      }));
+      expect(release.status).toBe(200);
+      expect((await claimAt(id, host.hostID, renewed)).status).toBe(200);
+      standIn = false;
+      await bare(await deliverGitHub(id, opened, { secret: renewed }), 200);
+      expect(((await mac.next()) as Message).t).toBe("delivery");
+    } finally {
+      answered.open();
+    }
+    // The first was taken by nobody, and gives back nothing that is not its own: the redelivery's id and counts stay. Its
+    // body was made while another request was in the object, so only its status is read.
+    expect((await first).status).toBe(503);
+    const stored = await storedIn(hookStub(id));
+    expect(stored[`seen:${await idOf(opened)}`]).toBeTypeOf("number");
+    expect(stored.seenCount).toBe(1);
+    expect(stored.takenInHour).toMatchObject({ count: 1 });
+    // so a third copy is met as one already taken, and starts nothing
+    await bare(await deliverGitHub(id, opened, { secret: renewed }), 200);
+    expect((await storedIn(hookStub(id))).seenCount).toBe(1);
   });
 });
