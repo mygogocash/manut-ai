@@ -372,7 +372,7 @@ first move and again after each.
 | 216 | Asks in the core | 163e's guard (`settleOnce.test.ts`), the phone's Allow, Kit's answers, the kept lane's replay | An ask answered from the card, the phone and a window settles once; a reload mid-ask keeps it; a turn that ends during a reload notifies once |
 | 217 | The journal | The resume snapshot's tests, the replay rule (`sessions.ts:659`) | A reload mid-turn draws the whole chat; memory of the core and of the page |
 | 218 | The session list in the core | `app/resume.test.ts`, `restore` in `sessions.ts` | Start time to the list and to each continuing chat |
-| 219 | Turn-end work in the core | The steer queue's tests, Rewind's, a workflow's next step | A turn that ends during a reload: its held message goes, its Rewind point exists, its title comes once |
+| 219 | Turn-end work in the core | The steer queue's tests, Rewind's, a workflow's next step | A turn that ends during a reload: its held message goes, its Rewind point exists, its title comes once; a page that goes between taking an effect and finishing it leaves no workflow step run twice |
 | 221 | The second window reads the core | 163's window tests and specs | A main reload no longer closes the window |
 | 222 | The phone's host reads the core | Row 206's tests | A phone's list, open and Allow with the window hidden for an hour |
 | 223 | Kit's dial: its cases shared | `code/command` and `kitAsks` tests | None of its own: the lead decides on a port once row 222 has shipped, from row 212's count of asks the dial would have answered |
@@ -390,10 +390,20 @@ core), the agent's title and branch, and a title run. The rest waits for row 219
 ended while Manut AI reloaded, so its other follow-ups may not have run): it has no Rewind point of its own, no Start
 helpers or reach card, no test lines or pull request link read from it, and a helper lane's end and a workflow's next step
 go unheard. A turn the old page handled but whose acknowledgement was lost runs the safe part again: the mark and the reads
-change nothing and a title run is skipped once the chat has a title (`wantsTitle`, `sessions/titleWords.ts:31-36`), so at
-most a notification comes twice. Held messages are back in the box unsent, as after any reload today. Row 219's outbox
-replaces the acknowledgement, since each effect is then taken and marked done in the core. None of this is worse than
+change nothing and a title run is skipped once the chat has a title (`wantsTitle`, `sessions/titleWords.ts:31-36`), so only
+the notification can repeat, once for each page that handled the turn's end without acknowledging it, until row 216 sends
+every one from the core. Held messages are back in the box unsent, as after any reload today. None of this is worse than
 today, where the reload stops the agent in the middle of the turn.
+
+**Row 219's outbox, when a page goes between taking an effect and finishing it.** The outbox replaces row 213's
+acknowledgement. The core marks an effect taken, with the page that took it, before handing it over, and the page reports
+it done once it has run; an effect no page took is run once by the next page. An effect taken and not done when its page
+went is uncertain, and the next page treats it by what it does. One that only reads or records what is already so runs
+again: the title and branch reads, a title run (which `wantsTitle` skips once there is a title), a lane's test lines, and a
+pull request's link, which records the same request again (`link`, `code/chatPull.ts:83`). A card the person still has to
+press (Start helpers, a reach) is shown again under its effect's id, so a second showing replaces the first. One that acts
+(a workflow's next step, or anything that sends, starts or changes something) never runs again by itself: the turn says
+the step may not have run and offers it to the person, the rule `DaemonLaneAsks` keeps for an uncertain delivery.
 
 What row 212 measures, on a built app, with the same steps before and after each move:
 
@@ -483,7 +493,7 @@ which the plan gave to the desktop's feature coverage on 3 Dec.
 | next | 216. Asks in the core (item 207): each agent ask (`approval.request`, `clarify.request`) is opened as an approval-core record in the core when its adapter emits it, decided there once, and only then delivered (`DaemonLaneAsks`'s rule: a failed delivery stays decided). `respond.ts` calls `core_answer` (a command id, the request, the option, the revision seen, who) instead of `chat_input`, so the card, Home, a notification, the phone, a window and Kit's dial all reach one store; an adopting page gets each open ask once; the `power_busy` edges and the end-of-turn notification come from the core, which sends one for every turn's end, a turn that ended during a reload included, while the page sends none from then on (row 213's late one goes), with a test that such a turn notifies once. 163e's tests and `settleOnce.test.ts` stay, with `core_answer` among the names a window may not use | 213, 215 | Opus |
 | later | 217. The journal (item 207): every event of a session kept by the core with its sequence and a cursor across sessions, bounded in memory and written to a file of its own per session (0600, masked by 205's Rust masking, with a version), read by a window through `core_subscribe` after the cursor it has. The page folds the journal into the timeline, so a reload or a restart draws the whole chat rather than the snapshot's last 40 messages. The protocol's types are written once in Rust and generated for the page (`ts-rs` as codex-rs does, or `schemars`), and golden journals are what the mock host plays. Built once row 212's numbers say it is worth it | 205, 213 | Opus |
 | later | 218. The session list in the core (item 207): the records `sessions.ts` keeps (agent, folder, account, mode, model, conversation id, lane, status, the kept flag) held and saved by the core, which restores them at start and starts the chats that continue before the page draws; `manut.resume` keeps only the view (the chat shown, the panel, drafts); `sessions.ts` reads the list and sends commands | 217 | Opus |
-| later | 219. A turn's end in the core (item 207): the steer queue (held messages sent one per turn), the trigger of a turn's Rewind point (`turn_files.rs` is Rust already) and the row's end marks move to the core; the page's effects (a title, the branch, a lane's test runs, a pull request's link, helper lanes, Kit's reach, a workflow's next step) are taken from an outbox in the core, each once, by one page, never on a replay, so a turn that ended during a reload runs them too and row 213's line on it goes | 216, 217, 218 | Opus |
+| later | 219. A turn's end in the core (item 207): the steer queue (held messages sent one per turn), the trigger of a turn's Rewind point (`turn_files.rs` is Rust already) and the row's end marks move to the core; the page's effects (a title, the branch, a lane's test runs, a pull request's link, helper lanes, Kit's reach, a workflow's next step) are taken from an outbox in the core, each once, by one page, never on a replay. The core marks an effect taken before a page runs it and done when the page says so; an effect a page took and did not finish runs again only if it reads or records what is already so (a title, the branch, test lines, a pull request's link), shows again under its id if it is a card the person presses, and is offered to the person, never run again by itself, if it acts (a workflow's next step) (the study's section 4). So a turn that ended during a reload runs them too and row 213's line on it goes | 216, 217, 218 | Opus |
 | later | 221. The second window reads the core (item 207): a window subscribes to the core for the sessions it shows and sends their commands to it; main's drain and publish stay for the window's place, focus and layout; a main reload no longer closes the window. 163's tests and specs move with it | 217 | Opus |
 | later | 222. The phone's host reads the core (items 206 and 207): list, open and catch-up from the core's summaries and journal (the cursor is the journal's), Allow and answers through `core_answer` after the passkey check, so a phone works through a reload and with the window closed; best built as part of 206 once 216 and 217 are in | 206, 216, 217 | Opus |
 | later | 223. Kit's dial, its cases shared (item 207): the dial's decisions from `code/kitAsks.ts` and the command reader's tests (`code/command/`) exported as one case file, so a port could be checked; whether to move the dial into the core is not this row's: the lead decides it once row 222 has shipped, from row 212's count of asks a person answered that the dial would have answered, read then | 216 | Sonnet |
@@ -494,7 +504,7 @@ which the plan gave to the desktop's feature coverage on 3 Dec.
 Checked, on 2 Dec 2026, in this worktree (made from `alpha` at `79607d69`), by reading:
 
 - The page: `sessions/sessions.ts` (its head, its outline, the event handler at lines 577 to 906, and on 3 Dec the
-  wrapper that feeds it, `onAgentEvent`, `kitAsk` and `writeTitle`, with `sessions/titleWords.ts`'s `wantsTitle`),
+  wrapper that feeds it, `onAgentEvent`, `kitAsk` and `writeTitle`, with `sessions/titleWords.ts`'s `wantsTitle` and `code/chatPull.ts`'s `noteChatPull` and `link`),
   `sessions/host.ts`, `sessions/host.tauri.ts`, `sessions/sessionTypes.ts`, `sessions/daemonLaneAsks.ts`,
   `sessions/steerQueue.ts`'s head, `windows/main.tsx`, `windows/bridge.ts`, `app/resume.ts`, `app/resumeBoot.ts`,
   `app/hidden.ts`, `state/createStore.ts`'s head, `state/reducer.ts`'s approval cases, `chat/cards/respond.ts`,
