@@ -1,0 +1,65 @@
+# apps/phone
+
+Manut AI for the iPhone and the iPad (item 240, `docs/ios-design.md`): Tauri 2's iOS target hosting the web app's Your
+Mac pages (`apps/web/src/app/mac`) and the phone channel as they are, imported from where they live rather than
+copied. What the app adds is small: its frame and Practice mode's door (`src/PhoneApp.tsx`), the paired Macs kept in
+the iOS Keychain behind Face ID (`src-tauri/vault`, `src/keychain.ts`), and its floor of Watch and Answer under every
+session (`src/answerOnly.ts`). It is one project for the iPhone and the iPad now and for Android later (item 244), so
+it is named for the device's role, not one platform.
+
+## What is where
+
+| Path | What it is |
+| --- | --- |
+| `src/main.tsx` | The page: the kit's styles, the bundled fonts, the app's setup, and the spike or tour builds' switches |
+| `src/PhoneApp.tsx`, `src/phone.css` | The app's one screen: the pages in the web app's frame, "Try without a Mac", Leave practice, Unlock after Face ID was closed, the iPad's one column |
+| `src/setup.ts` | The API the build may reach, the name the app pairs by, the live backend and Practice mode's pretend Mac |
+| `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
+| `src/answerOnly.ts` | Watch and Answer only (the design's question 6), at the one road every request takes |
+| `src/passkeys.ts` | The passkey seam that item 243 fills |
+| `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |
+| `src/tour.ts` | The Simulator tour's taps (a build made with `VITE_PHONE_TOUR=1` only) |
+| `spike/` | Item 240's spikes: Web Crypto, the secure context, the channel's handshake and Practice mode in the iOS web view |
+| `src-tauri/` | The Tauri shell: `tauri.conf.json` (the content policy, iOS 17), `capabilities/default.json`, and `gen/apple`, the Xcode project, with its `Info.plist`, entitlements and icon set |
+| `src-tauri/vault/` | The Keychain plugin: the crate (`src`, `build.rs`, `permissions`), its Swift plugin (`ios`) and the Keychain logic as a Swift package of its own (`core`), tested on any Mac |
+| `scripts/ios-sim.mjs` | Builds for the Simulator, runs the app, the spikes or the tour there, and keeps screenshots |
+| `scripts/app-icon.mjs` | Draws the icon set opaque, as the App Store requires, after `tauri icon` |
+
+## Run it
+
+```bash
+pnpm --filter @manut/phone test                              # vitest, in jsdom
+pnpm --filter @manut/phone typecheck
+(cd apps/phone/src-tauri/vault/core && swift test)          # the Keychain logic, against a stand-in Keychain
+node apps/phone/scripts/ios-sim.mjs --tour                   # build, run in the iPhone Simulator, screenshot each stop
+node apps/phone/scripts/ios-sim.mjs --tour --no-build --device "iPad Air 11-inch (M4)"
+node apps/phone/scripts/ios-sim.mjs --spike                  # the spikes, in the Simulator's web view
+```
+
+The script builds a debug app for the Simulator only (`pnpm tauri ios build --debug --target aarch64-sim --ci`) and
+needs Xcode and Rust's `aarch64-apple-ios-sim` target. Set `CARGO_TARGET_DIR` to keep the build's folder where you want
+it. `VITE_API_ORIGIN` names the API a build reaches (https on manut.xyz or a name under it); without one the app shows
+Practice mode only, and the tour builds for the dev API. Nothing here signs the app or installs it on a phone.
+
+## What waits for the owner's Apple account (item 243)
+
+- **The team ID and signing.** Nothing here names a team; the Simulator needs none.
+- **Passkeys.** The associated-domains entitlement (`webcredentials:` the API's host), `apple-app-site-association` on
+  manut.xyz naming the app by team ID, and a small Swift plugin answering `create` and `get` through
+  AuthenticationServices in place of `noPasskeysYet`. Until then a pairing stops with `no_passkeys` before the code is
+  spent.
+- **The API's health answer for the app's origin.** `/v1/health` sends no CORS header for `tauri://localhost`, so the
+  relay's switch reads as unknown; add the origin there, or read it through the shell.
+- **A phone with no passcode.** The Keychain item asks for Face ID or the passcode, so such a phone cannot keep a
+  pairing; check before pairing (`LAContext.canEvaluatePolicy(.deviceOwnerAuthentication)`) and say so.
+- **A real iPhone.** Face ID, the item's access control and the cover in the app switcher, on a device.
+- **Opening the app by a pairing link**, which also needs associated domains.
+
+Push through the relay is item 241 and the Live Activity item 242.
+
+## CI
+
+The phone's tests run in CI's web job. CI builds no iOS app: a macOS runner could (it has Xcode and the Simulator's
+SDK), at no money on this public repository's standard runners, but it would take one of the macOS places the
+desktop's Rust tests already queue for, and those runners did not start at all on 2 Dec (item 201). The decisions file
+(`docs/decisions/240-iphone-app.md`) says when one is worth adding.

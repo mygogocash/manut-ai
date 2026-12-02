@@ -77,7 +77,9 @@ Not checked by item 240, and why:
   passkey's relying party, so the web view's own `navigator.credentials` cannot make or use the web app's passkey: item
   243's road is a small Swift plugin calling AuthenticationServices for `manut.xyz`. Until then the app says passkeys
   are not available here, and pairing stops before the code is spent.
-- The device key behind Face ID on a real iPhone. The Keychain plugin's logic is tested in the Simulator; a real device
-  needs the owner's signing (item 243).
+- The device key behind Face ID on a real iPhone. The Keychain plugin's logic is tested on this Mac with `swift test`
+  against a stand-in for the Keychain (`apps/phone/src-tauri/vault/core`, nine tests), and the plugin itself runs in the
+  Simulator: the app's first read of its empty item there opens on the pairing screen (the tour, `ios-sim.mjs --tour`).
+  Face ID, the item's access control and a phone with no passcode need a real iPhone and the owner's signing (item 243).
 - iOS 17 itself. This Mac has only the iOS 27.2 Simulator runtime; an older one is a download in Xcode's settings when
   the owner wants that check. The app declares iOS 17 as its lowest.
