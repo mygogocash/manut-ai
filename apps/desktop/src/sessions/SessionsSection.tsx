@@ -37,7 +37,7 @@ import { usePendingRequests } from "./termShare";
 import { countRender, useAnyFlowing, useTermFace } from "./termActivity";
 import { keptMinutes } from "./term/daemon";
 import { keptLine } from "./term/daemonWords";
-import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, pathKey, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
+import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, pathKey, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, useStuckFolders, withAdded } from "./folders";
 import { removeFromList } from "./removeFromList";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { rowChoices } from "../sidebar/RowMenu";
@@ -1151,6 +1151,8 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
   const name = folderName(cwd);
   // a shell asked to start here ran in another folder: this one is no longer on disk (Remove from list still works)
   const gone = useGoneFolders().includes(cwd);
+  // its removal stopped half done and its choices could not be put back: the folder stays listed without them, and says so (sessions/removeFromList.ts)
+  const stuck = useStuckFolders().includes(cwd);
   const toggle = () => setFolderPrefs(toggleFolder(getFolderPrefs(), cwd));
   return (
     <div
@@ -1198,8 +1200,13 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
         )}
       </button>
       {/* an added folder no session runs in: one quiet line, inside the header so a right-click on it is the folder's.
-          A folder found gone says that instead, with or without sessions listed under it. */}
-      {!shut && gone ? (
+          A folder found gone says that instead, with or without sessions listed under it. A removal that could not be put right
+          says that before either, open or shut: it is the one line the person must act on. */}
+      {stuck ? (
+        <div className="tg-empty stuck" role="status" title={t("term.folderStuck")} data-testid="term-group-stuck">
+          {t("term.folderStuck")}
+        </div>
+      ) : !shut && gone ? (
         <div className="tg-empty gone" title={t("term.folderGone")} data-testid="term-group-gone">
           {t("term.folderGone")}
         </div>

@@ -28,7 +28,7 @@ import { useLaneProjects } from "../code/KeptLanes";
 import { PullMerge, type MergeHost } from "../code/PullMerge";
 import { MERGE_METHODS, type MergeMethod } from "../code/source";
 import type { TaskHost } from "./host";
-import { BoardWatch, checksWord, readiness, READINESS, REFRESH_MS, repoKey, reviewWord, rowOf, type BoardRow, type BoardState, type OtherRow } from "./board";
+import { BoardWatch, checksWord, foldersOfRepo, readiness, READINESS, REFRESH_MS, repoKey, reviewWord, rowOf, type BoardRow, type BoardState, type OtherRow } from "./board";
 import { clearPick, useTasks } from "./state";
 import { ago } from "./TasksPage";
 import { SOURCE_NAME } from "./TasksBar";
@@ -347,9 +347,16 @@ function PullDetailPane({ host, merge, row, worktree, root, lane, chat, onClose,
   );
 }
 
-/** A request stays readable after it drops out of the open-only list, until the person dismisses it. */
-export function retainedPull(rows: readonly BoardRow[], selected: BoardRow | null): BoardRow | undefined {
-  return selected ? rows.find((r) => rowKey(r) === rowKey(selected)) ?? selected : undefined;
+/** A request stays readable after it drops out of the open-only list, until the person dismisses it. It names the checkouts of its
+ *  repository from `folders`, the folder map as it is now, and not from the snapshot taken when it was opened, nor from the rows as the
+ *  list last published them: a checkout that has left the map must not go on lending its source-control choices to the merge's method
+ *  and credits, which the person would then be shown as proposed (CodeRabbit's finding on PR 151, item 99d). The row it returns is the
+ *  one it was given when that already names those checkouts. Where the shell is asked (`folder`) stays as it was. */
+export function retainedPull(rows: readonly BoardRow[], selected: BoardRow | null, folders: Readonly<Record<string, string>>): BoardRow | undefined {
+  if (!selected) return undefined;
+  const row = rows.find((r) => rowKey(r) === rowKey(selected)) ?? selected;
+  const now = foldersOfRepo(folders, row.source, row.repo);
+  return row.folders?.length === now.length && now.every((f, i) => row.folders![i] === f) ? row : { ...row, folders: now };
 }
 
 export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost }) {
@@ -416,7 +423,7 @@ export function PullsView({ host, merge }: { host: TaskHost; merge: MergeHost })
   };
   // Keep the request being read when closing removes its row from the next open-only list.
   // Its shell ask still reads state again, so this retained detail can safely offer Reopen.
-  const open = retainedPull(state.rows, sel);
+  const open = retainedPull(state.rows, sel, state.folders);
   return (
     <div className={`prs${open ? " has-detail" : ""}`} data-testid="prs">
       <div className="prs-main" role="region" aria-label={t("prs.list")} data-testid="prs-list" aria-busy={state.loading}>

@@ -13,8 +13,9 @@
 // (⌃1 to ⌃9). Their one chord names the modifiers and carries the digit 1 (`Digit1`), and the other eight digits go with it, so
 // the person sets the modifiers and the numbers stay the numbers. Fixed, and never set here: an approval card's 1, 2 and 3 (an
 // approval's keys stay where its card says they are), and the terminal's own text and pane keys (keyList.ts says why each is).
-// Keys macOS or text editing keep (⌘Q, ⌘W, ⌘C and the like) are refused, and so are keys another action already has. On macOS a
-// family is refused ⌥ with no ⌘ or ⌃ too, since ⌥ and a digit types a character there (`typesCharacter`).
+// Keys macOS or text editing keep (⌘Q, ⌘W, ⌘C and the like) are refused, and so are keys another action already has. On macOS no
+// action is given ⌥ with no ⌘ or ⌃ and a key that types, since that types a character there (`typesCharacter`): a family's ⌥3 is £, and
+// Details on ⌥E would stop é being typed in every field (item 99c for the families, 99d for the rest).
 //
 // Pure but for the small store at the end, so a test reads every rule without a DOM.
 import { changes } from "../lib/changes";
@@ -133,7 +134,8 @@ export const sameChord = (a: Chord, b: Chord) => a.meta === b.meta && a.ctrl ===
 
 type Press = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?: (key: string) => boolean };
 
-/** Keys that type nothing with AltGr held, which a Ctrl+Alt chord on them may still take (the lane keys' arrows). */
+/** Keys that type nothing with AltGr held, which a Ctrl+Alt chord on them may still take (the lane keys' arrows), and nothing with ⌥
+ *  held on a Mac either, which a chord on ⌥ alone may still take (`typesCharacter`). */
 const TYPES_NOTHING = /^(Arrow(Up|Down|Left|Right)|F([1-9]|1[0-2])|Enter|Escape)$/;
 
 /** AltGr, which Windows layouts report as Ctrl and Alt held together (and a French or German one types @ { [ | with): a Ctrl+Alt chord
@@ -324,7 +326,7 @@ export function parseKeys(raw: string | null, mac: boolean): Partial<Record<KeyA
       return c && isFamily(a) ? familyChord(c) : c;
     });
     // every key the action stands for is checked, as the setters do (a family's nine, the lane switcher's chord with Shift added)
-    const refused = chords.some((c) => !c || held(a, [c]).some((k) => reservedFor(k, mac)) || bareKey(a, c) || typesCharacter(a, c, mac));
+    const refused = chords.some((c) => !c || held(a, [c]).some((k) => reservedFor(k, mac)) || bareKey(a, c) || typesCharacter(c, mac));
     // and a split key kept from before a fixed pane key was refused
     if (refused || (PANE_ACTIONS.includes(a) && chords.some((c) => c && fixedPaneKey(c, mac)))) {
       dropped.push(a);
@@ -384,8 +386,8 @@ export function currentKeys(mac: boolean = isMacHere()): Keys {
   return Object.fromEntries(KEY_ACTIONS.map((a) => [a, o[a] ?? d[a]])) as unknown as Keys;
 }
 
-/** What setting keys came to: done, or refused with why. `digit` is a family's chord with no digit key from 1 to 9, `types` is a family's
- *  chord on ⌥ with no ⌘ or ⌃ on macOS, where that types a character, `count` is more than `MAX_KEYS`, `pane` is a fixed terminal pane
+/** What setting keys came to: done, or refused with why. `digit` is a family's chord with no digit key from 1 to 9, `types` is a chord
+ *  on ⌥ with no ⌘ or ⌃ and a key that types, on macOS, where that types a character, `count` is more than `MAX_KEYS`, `pane` is a fixed terminal pane
  *  key, and `taken` names the action that has the chord (`by`). `chord` is the key a refusal is about when the caller did not pass one
  *  (a Reset that would give an action back a key another action has, or a kept key that is one of a family's nine, or the lane
  *  switcher's chord with Shift added, and not the chord that was asked for). */
@@ -418,22 +420,24 @@ function bareKey(action: KeyAction, c: Chord): boolean {
   return !c.meta && !c.ctrl && !c.alt && !/^F([1-9]|1[0-2])$/.test(c.code) && !(action === "stop" && c.code === "Escape");
 }
 
-/** A family's chord on ⌥ with no ⌘ or ⌃ held, on macOS, where ⌥ with a key types a character (⌥3 is £, or # on a British Mac): the team's
- *  nine would open a member whenever one was typed in the composer, and the scripts' nine would run a saved script from a field, the
- *  editor or a terminal. Like a bare key (`bareKey`), it is never one of a family's however it comes (Settings, a kept value, a later
- *  build). Only the families: each of their nine keys types a different character, and the person chose a modifier, not nine characters
- *  to lose (the lead's review of item 99, 99c). Off macOS the rule is AltGr's (`altGr`). */
-function typesCharacter(action: KeyAction, c: Chord, mac: boolean): boolean {
-  return mac && isFamily(action) && c.alt && !c.meta && !c.ctrl;
+/** A chord on ⌥ with no ⌘ or ⌃ held and a key that types, on macOS, where ⌥ with a key types a character (⌥3 is £, ⌥E starts é, and ⌥Space
+ *  is a no-break space): whichever action has it, the key would be taken from the person's typing in the composer, a field, the editor
+ *  or a terminal, and the team's nine would open a member and the scripts' nine run a saved script whenever one was typed (the lead's
+ *  reviews of item 99, 99c for the families and 99d for every other action). Like a bare key (`bareKey`), it is never one of an action's
+ *  however it comes (Settings, a kept value, a later build). A key that types nothing with ⌥ held (an F key, Enter, an arrow) may stand
+ *  on ⌥ alone, as ⌥F9 always could. ⌥ with an arrow does move the caret by a word in a text field, but that costs the person no
+ *  character, so it is left to the lead to refuse (docs/decisions/99d-keys-left.md). Off macOS the rule is AltGr's (`altGr`). */
+function typesCharacter(c: Chord, mac: boolean): boolean {
+  return mac && c.alt && !c.meta && !c.ctrl && !TYPES_NOTHING.test(c.code);
 }
 
-/** Why chord `c` can never be given to `action`, whoever has it: a family's chord with no digit or on ⌥ alone on macOS, a key macOS or
- *  text editing keep, or a fixed pane key for a split. A family's chord is made the one chord it keeps (`familyChord`) before it is
- *  looked at, so its nine digits are what is checked. */
+/** Why chord `c` can never be given to `action`, whoever has it: a family's chord with no digit, a chord on ⌥ alone for a key that types
+ *  on macOS, a key macOS or text editing keep, or a fixed pane key for a split. A family's chord is made the one chord it keeps
+ *  (`familyChord`) before it is looked at, so its nine digits are what is checked. */
 function invalid(action: KeyAction, c: Chord, mac: boolean): Exclude<SetResult, { ok: true }> | null {
   if (isFamily(action) && !familyChord(c)) return { ok: false, why: "digit" };
   if (bareKey(action, c)) return { ok: false, why: "editing" };
-  if (typesCharacter(action, c, mac)) return { ok: false, why: "types" };
+  if (typesCharacter(c, mac)) return { ok: false, why: "types" };
   // every key the action stands for is looked at, and a refusal names the one that is kept when it is not the chord asked for: one of a
   // family's nine, which the person did not press (⇧⌘7 asked for, ⇧⌘3 is the screenshot), or the lane switcher's chord with Shift added
   for (const k of held(action, [c])) {
